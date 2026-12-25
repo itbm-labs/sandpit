@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +24,7 @@ import (
 // sandbox stopped.
 
 const (
-	// maxShadowDirs is the number of different shadow folders that one
+	// maxShadowDirs is the number of different shadow folders and files that one
 	// sandbox can have in its life (guestproto.MaxBootShadows).
 	maxShadowDirs = 64
 	// updateWait is the time that Update waits for another operation of
@@ -39,6 +41,8 @@ type Settings struct {
 	GitDirs    []string          `json:"git_dirs,omitempty"`
 	Shadows    []string          `json:"shadows,omitempty"`
 	ShadowDirs []string          `json:"shadow_dirs,omitempty"`
+	// ShadowFiles are the items of Shadows and ShadowDirs that are files.
+	ShadowFiles []string `json:"shadow_files,omitempty"`
 	// EnvNames are the names of the variables of Env that are not the same
 	// in the run. The values can be private, so clients see only the names.
 	EnvNames []string `json:"env_names,omitempty"`
@@ -59,7 +63,8 @@ type UpdateRequest struct {
 	AddMounts    []backend.Mount
 	RemoveMounts []string
 	// AddShadows and RemoveShadows are paths in the workspace, as in
-	// CreateRequest.Shadows. A removed shadow folder keeps its data.
+	// CreateRequest.Shadows. AddShadows can have patterns, which match the
+	// files that the workspace has now. A removed shadow keeps its data.
 	AddShadows    []string
 	RemoveShadows []string
 	// The other settings apply at once. Nil does not change the setting.
@@ -70,12 +75,14 @@ type UpdateRequest struct {
 
 // currentSettings returns the settings that sb has now.
 func (sb *Sandbox) currentSettings() Settings {
-	return Settings{Resources: sb.Resources, Env: sb.Env, Mounts: sb.Mounts, GitDirs: sb.GitDirs, Shadows: sb.Shadows, ShadowDirs: sb.ShadowDirs}
+	return Settings{Resources: sb.Resources, Env: sb.Env, Mounts: sb.Mounts, GitDirs: sb.GitDirs,
+		Shadows: sb.Shadows, ShadowDirs: sb.ShadowDirs, ShadowFiles: sb.ShadowFiles}
 }
 
 // setSettings gives sb the settings s.
 func (sb *Sandbox) setSettings(s Settings) {
-	sb.Resources, sb.Env, sb.Mounts, sb.GitDirs, sb.Shadows, sb.ShadowDirs = s.Resources, s.Env, s.Mounts, s.GitDirs, s.Shadows, s.ShadowDirs
+	sb.Resources, sb.Env, sb.Mounts, sb.GitDirs = s.Resources, s.Env, s.Mounts, s.GitDirs
+	sb.Shadows, sb.ShadowDirs, sb.ShadowFiles = s.Shadows, s.ShadowDirs, s.ShadowFiles
 	if sb.Mounts == nil {
 		sb.Mounts = []backend.Mount{}
 	}
@@ -95,13 +102,15 @@ func (s Settings) clone() Settings {
 	s.GitDirs = slices.Clone(s.GitDirs)
 	s.Shadows = slices.Clone(s.Shadows)
 	s.ShadowDirs = slices.Clone(s.ShadowDirs)
+	s.ShadowFiles = slices.Clone(s.ShadowFiles)
 	s.EnvNames = slices.Clone(s.EnvNames)
 	return s
 }
 
 // same tells if a guest gets the same from s and t.
 func (s Settings) same(t Settings) bool {
-	return s.Resources == t.Resources && maps.Equal(s.Env, t.Env) && slices.Equal(s.Mounts, t.Mounts) && slices.Equal(s.Shadows, t.Shadows)
+	return s.Resources == t.Resources && maps.Equal(s.Env, t.Env) && slices.Equal(s.Mounts, t.Mounts) &&
+		slices.Equal(s.Shadows, t.Shadows) && slices.Equal(s.shadowFiles(), t.shadowFiles())
 }
 
 // check checks the settings of a state file.
@@ -119,6 +128,11 @@ func (s Settings) check() error {
 	for _, p := range s.Shadows {
 		if !slices.Contains(s.shadowDirs(), p) {
 			return errors.New("a shadow folder has no folder number")
+		}
+	}
+	for _, p := range s.ShadowFiles {
+		if !slices.Contains(s.shadowDirs(), p) {
+			return errors.New("a shadow file is not in the list of the shadows")
 		}
 	}
 	for _, d := range s.GitDirs {
@@ -156,8 +170,19 @@ func (s Settings) shadowDirs() []string {
 	return s.Shadows
 }
 
-// shadowIndex returns the number of the folder of the shadow folder at the
-// guest path p.
+// isShadowFile tells if the shadow at the guest path p is or was a file.
+func (s Settings) isShadowFile(p string) bool { return slices.Contains(s.ShadowFiles, p) }
+
+// shadowFiles returns the items of Shadows that are files.
+func (s Settings) shadowFiles() []string { return ShadowFilesOf(s.Shadows, s.ShadowFiles) }
+
+// ShadowFilesOf returns the items of shadows that are files. files is
+// ShadowFiles of the sandbox or of the settings, and can have more paths.
+func ShadowFilesOf(shadows, files []string) []string {
+	return slices.DeleteFunc(slices.Clone(shadows), func(p string) bool { return !slices.Contains(files, p) })
+}
+
+// shadowIndex returns the number of the shadow at the guest path p.
 func (sb *Sandbox) shadowIndex(p string) int {
 	return slices.Index(sb.currentSettings().shadowDirs(), p)
 }
@@ -209,7 +234,7 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 	if xerr := checkLifecycle(policy, idle, remove); xerr != nil {
 		return nil, xerr
 	}
-	next, xerr := m.newSettings(ctx, e, sb, req)
+	next, warnings, xerr := m.newSettings(ctx, e, sb, req)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -252,7 +277,12 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 	m.log.Info("the settings of a sandbox changed", "sandbox", sb.Name, "restart_needed", sb.Pending != nil)
 	// A client that shows the sandbox reads it again.
 	m.publishState(sb.ID, sb.Name, string(sb.State), sb.Error)
-	return m.get(ctx, sb.ID)
+	sb, err := m.get(ctx, sb.ID)
+	if err != nil {
+		return nil, err
+	}
+	sb.Warnings = append(sb.Warnings, warnings...)
+	return sb, nil
 }
 
 // keepsSettings tells if a guest can run with the settings that the sandbox of
@@ -295,8 +325,9 @@ func changedNames(a, b map[string]string) []string {
 
 // newSettings returns the settings of sb after req. It starts from the
 // settings that wait for a start, so that two updates of a running sandbox
-// add up. The caller holds the operation lock.
-func (m *manager) newSettings(ctx context.Context, e *entry, sb *Sandbox, req UpdateRequest) (Settings, *Error) {
+// add up. It also returns warnings for the user. The caller holds the operation
+// lock.
+func (m *manager) newSettings(ctx context.Context, e *entry, sb *Sandbox, req UpdateRequest) (Settings, []string, *Error) {
 	next := sb.currentSettings()
 	if sb.Pending != nil {
 		next = *sb.Pending
@@ -305,35 +336,36 @@ func (m *manager) newSettings(ctx context.Context, e *entry, sb *Sandbox, req Up
 	next.EnvNames = nil
 	drv := m.drivers[sb.Backend]
 	if xerr := m.newResources(ctx, e, sb, &next, req.Resources, drv); xerr != nil {
-		return next, xerr
+		return next, nil, xerr
 	}
 	if xerr := newEnv(&next, req); xerr != nil {
-		return next, xerr
+		return next, nil, xerr
 	}
 	files := len(req.AddMounts)+len(req.RemoveMounts)+len(req.AddShadows)+len(req.RemoveShadows) > 0
 	if files && sb.Kit != nil {
-		return next, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again with the mounts.",
+		return next, nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again with the mounts.",
 			"the mounts and the shadow folders of sandbox %s cannot change, because it has kits", sb.Name)
 	}
 	if xerr := m.newMounts(sb, &next, req); xerr != nil {
-		return next, xerr
+		return next, nil, xerr
 	}
-	if xerr := newShadows(sb, &next, req); xerr != nil {
-		return next, xerr
+	warnings, xerr := newShadows(ctx, sb, &next, req)
+	if xerr != nil {
+		return next, nil, xerr
 	}
 	if files {
 		if sb.Backend == backendOpenVMM {
 			if xerr := checkOpenVMMMounts(next.Mounts); xerr != nil {
-				return next, xerr
+				return next, nil, xerr
 			}
 		}
 		if drv != nil && usesBaseDisk(drv) && (sb.Docker == nil || *sb.Docker) {
 			if xerr := checkDockerDir(next.Mounts, next.Shadows); xerr != nil {
-				return next, xerr
+				return next, nil, xerr
 			}
 		}
 	}
-	return next, nil
+	return next, warnings, nil
 }
 
 // newResources changes the resources of next to the values of want that are
@@ -466,50 +498,108 @@ func cleanGuestPath(p string) string {
 	return p
 }
 
-// newShadows changes the shadow folders of next.
-func newShadows(sb *Sandbox, next *Settings, req UpdateRequest) *Error {
+// newShadows changes the shadow folders and files of next. It returns
+// warnings for the user.
+func newShadows(ctx context.Context, sb *Sandbox, next *Settings, req UpdateRequest) (warnings []string, xerr *Error) {
 	if len(req.AddShadows)+len(req.RemoveShadows) == 0 {
-		return nil
+		return nil, nil
 	}
 	if sb.Mode != ModeDirect && sb.Mode != ModeReview || len(sb.Mounts) == 0 {
-		return errInvalid("Shadow folders work only in the modes direct and review.", "a sandbox in %s mode cannot have shadow folders", sb.Mode)
+		return nil, errInvalid("Shadow folders and files work only in the modes direct and review.", "a sandbox in %s mode cannot have shadow folders", sb.Mode)
 	}
 	ws := workspace.Info{Path: sb.Workspace, RealPath: sb.Mounts[0].Source}
-	remove, xerr := resolveShadows(req.RemoveShadows, ws)
-	if xerr != nil {
-		return xerr
-	}
-	add, xerr := resolveShadows(req.AddShadows, ws)
-	if xerr != nil {
-		return xerr
-	}
-	// The numbers of the folders before the change.
+	// The numbers of the folders and files before the change.
 	dirs := slices.Clone(next.shadowDirs())
-	for _, p := range remove {
+	for _, s := range req.RemoveShadows {
+		// The host does not tell the type of a shadow that goes.
+		p, xerr := shadowGuestPath(strings.TrimSuffix(s, shadowFileSuffix), ws)
+		if xerr != nil {
+			return nil, xerr
+		}
 		i := slices.Index(next.Shadows, p)
 		if i < 0 {
-			return errInvalid("To see the shadow folders, run: sandpit inspect "+sb.Name, "sandbox %s has no shadow folder %s", sb.Name, p)
+			return nil, errInvalid("To see the shadow folders and files, run: sandpit inspect "+sb.Name, "sandbox %s has no shadow folder or file %s", sb.Name, p)
 		}
 		next.Shadows = slices.Delete(next.Shadows, i, i+1)
 	}
-	for _, p := range add {
-		if !slices.Contains(next.Shadows, p) {
-			next.Shadows = append(next.Shadows, p)
+	paths, patterns, xerr := splitShadows(req.AddShadows, ws)
+	if xerr != nil {
+		return nil, xerr
+	}
+	add, xerr := resolveShadows(paths, ws)
+	if xerr != nil {
+		return nil, xerr
+	}
+	// The shadows after the change. The patterns do not search the shadows that
+	// the sandbox has.
+	all := shadowSet{paths: slices.Clone(add.paths), files: slices.Clone(add.files)}
+	for _, p := range next.Shadows {
+		if !slices.Contains(all.paths, p) {
+			all.paths = append(all.paths, p)
+			if next.isShadowFile(p) {
+				all.files = append(all.files, p)
+			}
 		}
-		if !slices.Contains(dirs, p) {
+	}
+	for _, p := range add.paths {
+		// The host has no such path, and the request does not tell the type:
+		// the type of a shadow that the sandbox has or had stays.
+		if !next.isShadowFile(p) || slices.Contains(add.files, p) {
+			continue
+		}
+		rel := strings.TrimPrefix(p, guestPath(ws.Path)+"/")
+		if _, err := os.Lstat(filepath.Join(shadowBase(ws), filepath.FromSlash(rel))); err != nil {
+			all.files = append(all.files, p)
+		}
+	}
+	if warnings, xerr = all.addMatches(ctx, patterns, ws); xerr != nil {
+		return nil, xerr
+	}
+	if len(all.paths) > maxShadows {
+		return nil, errInvalid("", "too many shadow paths: %d (the limit is %d)", len(all.paths), maxShadows)
+	}
+	if xerr := all.sort(); xerr != nil {
+		return nil, xerr
+	}
+	// Each shadow keeps the number that it has or had.
+	for _, p := range all.paths {
+		file := slices.Contains(all.files, p)
+		i := slices.Index(dirs, p)
+		if i >= 0 && file != next.isShadowFile(p) {
+			// The data on the disk has the other type.
+			dirs[i], i = oldShadowPath(i), -1
+		}
+		if i < 0 {
 			dirs = append(dirs, p)
 		}
-	}
-	if len(next.Shadows) > maxShadows {
-		return errInvalid("", "too many shadow folders: %d (the limit is %d)", len(next.Shadows), maxShadows)
+		if file && !next.isShadowFile(p) {
+			next.ShadowFiles = append(next.ShadowFiles, p)
+		} else if !file {
+			next.ShadowFiles = slices.DeleteFunc(next.ShadowFiles, func(f string) bool { return f == p })
+		}
 	}
 	if len(dirs) > maxShadowDirs {
-		return errInvalid("Make a new sandbox with these shadow folders.", "sandbox %s had %d different shadow folders, and the limit is %d", sb.Name, len(dirs), maxShadowDirs)
+		return nil, errInvalid("Make a new sandbox with these shadow paths.", "sandbox %s had %d different shadow folders and files, and the limit is %d", sb.Name, len(dirs), maxShadowDirs)
 	}
-	// A folder comes before its subfolders.
-	slices.Sort(next.Shadows)
-	next.ShadowDirs = dirs
-	return nil
+	next.Shadows, next.ShadowDirs = all.paths, dirs
+	return warnings, nil
+}
+
+// oldShadowPath is the path in Settings.ShadowDirs of a folder or file
+// shadow/<i> that no shadow can use any more. No workspace can be there.
+func oldShadowPath(i int) string { return "/run/sandbox/old-shadow/" + strconv.Itoa(i) }
+
+// exportShadowDirs returns Sandbox.ShadowDirs for a manifest. A manifest does
+// not tell the type of a removed shadow, so its file does not come back on the
+// other host.
+func exportShadowDirs(sb *Sandbox) []string {
+	dirs := slices.Clone(sb.ShadowDirs)
+	for i, p := range dirs {
+		if sb.isShadowFile(p) && !slices.Contains(sb.Shadows, p) {
+			dirs[i] = oldShadowPath(i)
+		}
+	}
+	return dirs
 }
 
 // inMounts tells if the real path p is in the source of one of mounts.

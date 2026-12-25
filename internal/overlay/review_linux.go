@@ -4,6 +4,7 @@ package overlay
 
 import (
 	"archive/tar"
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -61,6 +63,84 @@ func ReviewList(ctx context.Context, upper string, o ReviewOptions, fn func(gues
 		}
 		return fn(re)
 	})
+}
+
+// WriteReviewList writes the list of ReviewList to w as
+// guestproto.ReviewBatch frames: the stream of guestproto.OpReviewList. The
+// last batch has Done set, and also Truncated when the list stopped at
+// o.MaxEntries. After an error, the stream has no last batch. It returns
+// true when the list is truncated.
+func WriteReviewList(ctx context.Context, upper string, o ReviewOptions, w io.Writer) (bool, error) {
+	var pending []guestproto.ReviewEntry
+	flush := func(done, truncated bool) error {
+		rest := pending
+		for len(rest) > 0 || done {
+			n, err := guestproto.WriteReviewBatch(w, rest, done, truncated)
+			if err != nil {
+				return err
+			}
+			rest = rest[n:]
+			if len(rest) == 0 {
+				break
+			}
+		}
+		pending = pending[:0]
+		return nil
+	}
+	truncated, err := ReviewList(ctx, upper, o, func(e guestproto.ReviewEntry) error {
+		pending = append(pending, e)
+		if len(pending) < guestproto.MaxReviewBatch {
+			return nil
+		}
+		return flush(false, false)
+	})
+	if err != nil {
+		return truncated, err
+	}
+	return truncated, flush(true, truncated)
+}
+
+// WriteBootList writes the entries of the upper layer at upper to the file
+// name in the folder dir, with no SHA-256: the frames of WriteReviewList.
+// The start of a sandbox calls it after Prune and before the mount of the
+// overlay. The daemon then knows which entries the prune removed, and which
+// entries the sandbox had before the start (guestproto.OpReviewBoot). The
+// caller first removes the list of the start before (RemoveBootList), so a
+// list is always the list of the last start.
+//
+// Only the owner can read the file. dir must not be a folder that the
+// sandbox can write. After an error, there is no file.
+func WriteBootList(ctx context.Context, upper, dir, name string, userXattr bool) error {
+	tmp := filepath.Join(dir, name+".tmp")
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	bw := bufio.NewWriterSize(f, copyChunk)
+	_, err = WriteReviewList(ctx, upper, ReviewOptions{UserXattr: userXattr, HashBudget: -1}, bw)
+	if err == nil {
+		err = bw.Flush()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, filepath.Join(dir, name))
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+// RemoveBootList removes the list of WriteBootList in the folder dir. A
+// missing list is no error.
+func RemoveBootList(dir, name string) error {
+	if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // reviewEntry converts an entry of Walk. It does not set SHA256.

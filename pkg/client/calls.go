@@ -81,6 +81,110 @@ func (c *Client) StopSandbox(ctx context.Context, id string, timeout *int) (*api
 	})
 }
 
+// CheckClone counts the commits and the changes that only the clone of a
+// sandbox in clone mode has, and returns the sandbox. With the setting
+// clone.auto_fetch, the daemon first gets the commits into the host
+// repository. The check of a large clone can take some minutes, so give a
+// context with a deadline when the caller must not wait. A sandbox in
+// another mode gives an *Error with the code invalid_argument, and an older
+// daemon gives one with the HTTP status 404.
+func (c *Client) CheckClone(ctx context.Context, id string) (*api.Sandbox, error) {
+	resp, err := c.api.CheckSandboxCloneWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// CheckGuards compares the files of the workspace of a sandbox that run
+// programs on the host with the start of the session. It returns the open
+// alerts of the workspace guards that no earlier call returned. An older daemon
+// gives an *Error with the HTTP status 404.
+func (c *Client) CheckGuards(ctx context.Context, id string) ([]api.GuardAlert, error) {
+	resp, err := c.api.CheckSandboxGuardsWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardAlerts lists the alerts of the workspace guards, the newest first.
+// sandbox is an ID or a name, or empty for all. With closed, it also lists the
+// alerts that the user accepted or restored.
+func (c *Client) GuardAlerts(ctx context.Context, sandbox string, closed bool) ([]api.GuardAlert, error) {
+	p := &api.ListGuardAlertsParams{}
+	if sandbox != "" {
+		p.Sandbox = &sandbox
+	}
+	if closed {
+		p.Closed = &closed
+	}
+	resp, err := c.api.ListGuardAlertsWithResponse(ctx, p)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardChange returns an alert of the workspace guards with its change. The
+// change is untrusted text.
+func (c *Client) GuardChange(ctx context.Context, id string) (*api.GuardChange, error) {
+	resp, err := c.api.GetGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// RestoreGuardAlert puts the copy of an alert back: a Git hook, a Git config
+// value, or the earlier content of a file.
+func (c *Client) RestoreGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.RestoreGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// AcceptGuardAlert closes an alert. The files stay as they are.
+func (c *Client) AcceptGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.AcceptGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// DeleteGuardAlert deletes an alert and its copy.
+func (c *Client) DeleteGuardAlert(ctx context.Context, id string) error {
+	resp, err := c.api.DeleteGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return c.transportErr(err)
+	}
+	if resp.StatusCode() != http.StatusNoContent {
+		return responseError(resp.HTTPResponse, resp.Body)
+	}
+	return nil
+}
+
 // RestartSandbox starts the operation that stops a sandbox and starts it
 // again. timeout is as for StopSandbox. An older daemon does not have the
 // call (IsUnknownCall).
@@ -129,7 +233,7 @@ func AfterStart(sb api.Sandbox) api.Sandbox {
 		sb.Mounts = *p.Mounts
 	}
 	if p.Shadows != nil {
-		sb.Shadows = p.Shadows
+		sb.Shadows, sb.ShadowFiles = p.Shadows, p.ShadowFiles
 	}
 	sb.Pending = nil
 	return sb
@@ -138,7 +242,21 @@ func AfterStart(sb api.Sandbox) api.Sandbox {
 // RemoveSandbox starts the operation that removes a sandbox and its disk.
 // With force, the daemon also removes a sandbox that runs.
 func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api.Operation, error) {
-	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, &api.DeleteSandboxParams{Force: &force})
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force})
+}
+
+// RemoveSandboxAndWorktree starts the operation that removes a sandbox and
+// the Git worktree that is its workspace. The daemon refuses it when the
+// removal of the worktree loses work, also with force: force is only for a
+// sandbox that runs. An older daemon ignores the option and removes only the
+// sandbox.
+func (c *Client) RemoveSandboxAndWorktree(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	worktree := true
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force, Worktree: &worktree})
+}
+
+func (c *Client) removeSandbox(ctx context.Context, id string, params *api.DeleteSandboxParams) (*api.Operation, error) {
+	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}

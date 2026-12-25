@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -219,12 +220,12 @@ func (a *app) moveTarget(v string) (*client.Client, error) {
 func (a *app) moveCommand(name, host string, o moveOpts) string {
 	parts := []string{"sandpit"}
 	if a.host != "" {
-		parts = append(parts, "--host", shellWord(a.host))
+		parts = append(parts, "--host", shellquote.Word(a.host))
 	}
-	parts = append(parts, "move", shellWord(name), shellWord(host))
+	parts = append(parts, "move", shellquote.Word(name), shellquote.Word(host))
 	for _, f := range []struct{ flag, val string }{{"--name", o.name}, {"--workspace", o.workspace}, {"--backend", o.backend}} {
 		if f.val != "" {
-			parts = append(parts, f.flag, shellWord(f.val))
+			parts = append(parts, f.flag, shellquote.Word(f.val))
 		}
 	}
 	for _, f := range []struct {
@@ -263,9 +264,9 @@ func (a *app) moveError(err error, name, host string) error {
 		hint := "When the move stopped the sandbox, it started it again on the source. See the sandbox with: sandpit ps"
 		if strings.Contains(err.Error(), "did not start again") {
 			// client.Move could not start the source sandbox again.
-			start := "sandpit start " + shellWord(name)
+			start := "sandpit start " + shellquote.Word(name)
 			if a.host != "" {
-				start = "sandpit --host " + shellWord(a.host) + " start " + shellWord(name)
+				start = "sandpit --host " + shellquote.Word(a.host) + " start " + shellquote.Word(name)
 			}
 			hint = "The sandbox did not start again on the source. Start it with: " + start
 		}

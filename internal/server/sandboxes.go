@@ -176,6 +176,11 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 
 		AllowNetwork: deref(b.AllowNetwork),
 		DenyNetwork:  deref(b.DenyNetwork),
+
+		WorktreeFrom:       deref(b.WorktreeFrom),
+		Include:            deref(b.Include),
+		IncludeUncommitted: deref(b.IncludeUncommitted),
+		CloneOrigin:        b.CloneOrigin,
 	}
 	if b.Start != nil {
 		req.Start = *b.Start
@@ -383,7 +388,15 @@ func (s *server) DeleteSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 	if !ok {
 		return
 	}
-	op, err := m.Remove(background(r), id, deref(params.Force))
+	remove := m.Remove
+	if deref(params.Worktree) {
+		if e := s.authorizeWorktreeRemove(r, m, id); e != nil {
+			s.writeError(w, r, e)
+			return
+		}
+		remove = m.RemoveWithWorktree
+	}
+	op, err := remove(background(r), id, deref(params.Force))
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -420,6 +433,21 @@ func (s *server) StopSandbox(w http.ResponseWriter, r *http.Request, id api.Sand
 		return
 	}
 	s.writeOperation(w, op)
+}
+
+// CheckSandboxClone implements api.ServerInterface. A client that goes away
+// stops the check.
+func (s *server) CheckSandboxClone(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	sb, err := m.CheckClone(r.Context(), id)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiSandbox(sb))
 }
 
 // RestartSandbox stops a sandbox and starts it.

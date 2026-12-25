@@ -27,9 +27,22 @@ Sandboxes and workspaces:
 - The option `--ask`, which keeps the permission prompts of the agent.
 - The workspace modes direct, mountless, clone and review. In review mode,
   `sandpit diff` shows the changes and `sandpit apply` copies them to the
-  host.
-- Checks of the Git hooks and the Git configuration that a sandbox can
-  write.
+  host. An apply finds the files that you changed on the host, and
+  `sandpit apply --merge` merges the two versions.
+- In clone mode, Sandpit gets the commits of the agent into your repository
+  when the sandbox stops. `rm`, `prune` and `reset` ask before they delete
+  work that is not on the host. `--include` and `--include-uncommitted` copy
+  host files into the clone.
+- Git worktrees with `--worktree` and `--from`. `sandpit rm --worktree`
+  removes the worktree when no work is lost.
+- Checks of the Git hooks, the Git configuration and other files that a
+  sandbox can write and that run programs on the host. Sandpit keeps a copy
+  of each change that it undoes. `sandpit guard` shows the alerts and puts a
+  change back.
+- The option `--shadow`, which gives a sandbox its own version of a folder,
+  a file or the files of a pattern, for example `--shadow '.env*'`.
+- `sandpit fix-ownership`, which gives the files that a sandbox made on the
+  host back to you.
 - Docker Engine in each sandbox, with a registry mirror on the host.
 - Published ports, a virtual screen and the replay of host file events.
   `run` and `create` publish ports with `-p`, and Sandpit shows the ports

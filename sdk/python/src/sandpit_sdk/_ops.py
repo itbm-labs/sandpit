@@ -26,6 +26,12 @@ from ._generated.api.files import apply_sandbox_changes as _apply_sandbox_change
 from ._generated.api.files import get_sandbox_diff as _get_sandbox_diff
 from ._generated.api.files import get_sandbox_patch as _get_sandbox_patch
 from ._generated.api.files import post_sandbox_patch as _post_sandbox_patch
+from ._generated.api.guard import accept_guard_alert as _accept_guard_alert
+from ._generated.api.guard import check_sandbox_guards as _check_sandbox_guards
+from ._generated.api.guard import delete_guard_alert as _delete_guard_alert
+from ._generated.api.guard import get_guard_alert as _get_guard_alert
+from ._generated.api.guard import list_guard_alerts as _list_guard_alerts
+from ._generated.api.guard import restore_guard_alert as _restore_guard_alert
 from ._generated.api.kits import delete_kit_grant as _delete_kit_grant
 from ._generated.api.kits import get_sandbox_kit as _get_sandbox_kit
 from ._generated.api.kits import inspect_kit as _inspect_kit
@@ -74,6 +80,7 @@ from ._generated.api.remote import get_remote_access as _get_remote_access
 from ._generated.api.remote import get_sandbox_export_manifest as _get_sandbox_export_manifest
 from ._generated.api.remote import import_sandbox as _import_sandbox
 from ._generated.api.remote import list_tokens as _list_tokens
+from ._generated.api.sandboxes import check_sandbox_clone as _check_sandbox_clone
 from ._generated.api.sandboxes import create_sandbox as _create_sandbox
 from ._generated.api.sandboxes import delete_sandbox as _delete_sandbox
 from ._generated.api.sandboxes import get_sandbox as _get_sandbox
@@ -140,6 +147,8 @@ from ._generated.models import (
     GetDaemonProfileKind,
     GetPolicyLogDecision,
     GetPolicyLogOcsfDecision,
+    GuardAlert,
+    GuardChange,
     Health,
     HostMount,
     HostMountList,
@@ -340,8 +349,13 @@ def sandbox_logs(id: str, source: str | None, tail: int | None, follow: bool) ->
     return kw
 
 
-def remove_sandbox(id: str, force: bool) -> Call[Operation]:
-    return _json(_delete_sandbox._get_kwargs(id, force=force), 202, Operation.from_dict)
+def remove_sandbox(id: str, force: bool, worktree: bool) -> Call[Operation]:
+    kw = _delete_sandbox._get_kwargs(id, force=force, worktree=True if worktree else UNSET)
+    return _json(kw, 202, Operation.from_dict)
+
+
+def check_sandbox_clone(id: str) -> Call[Sandbox]:
+    return _json(_check_sandbox_clone._get_kwargs(id), 200, Sandbox.from_dict)
 
 
 def recreate_sandbox(id: str, req: SandboxRecreate | Mapping[str, Any], key: str) -> Call[Operation]:
@@ -431,8 +445,14 @@ def unpublish_port(sandbox: str, host_port: int, host_ip: str | None) -> Call[No
     return _empty(_unpublish_port._get_kwargs(sandbox, host_port=host_port, host_ip=_u(host_ip)))
 
 
-def sandbox_diff(sandbox: str, paths: Sequence[str] | None, stat: bool) -> Call[ReviewDiff]:
-    kw = _get_sandbox_diff._get_kwargs(sandbox, path=list(paths) if paths else UNSET, stat=stat or UNSET)
+def sandbox_diff(sandbox: str, paths: Sequence[str] | None, stat: bool, git: bool, ignored: bool) -> Call[ReviewDiff]:
+    kw = _get_sandbox_diff._get_kwargs(
+        sandbox,
+        path=list(paths) if paths else UNSET,
+        stat=stat or UNSET,
+        git=git or UNSET,
+        ignored=ignored or UNSET,
+    )
     return _json(kw, 200, ReviewDiff.from_dict)
 
 
@@ -441,6 +461,8 @@ def sandbox_patch(
     paths: Sequence[str] | None,
     context: int | None,
     expect: Sequence[ReviewExpect | Mapping[str, Any]] | None,
+    binary: bool,
+    ignored: bool,
 ) -> dict[str, Any]:
     """Return the arguments of the stream request of sandbox_patch.
 
@@ -454,8 +476,19 @@ def sandbox_patch(
             body.context = context
         else:
             body.context = UNSET
+        if binary:
+            body.binary = True
+        if ignored:
+            body.ignored = True
         return _post_sandbox_patch._get_kwargs(sandbox, body=body)
-    return _get_sandbox_patch._get_kwargs(sandbox, path=list(paths) if paths else UNSET, context=_u(context))
+    return _get_sandbox_patch._get_kwargs(
+        sandbox,
+        path=list(paths) if paths else UNSET,
+        context=_u(context),
+        binary=binary or UNSET,
+        git=UNSET,
+        ignored=ignored or UNSET,
+    )
 
 
 def apply_sandbox_changes(sandbox: str, req: ReviewApply | Mapping[str, Any], key: str) -> Call[ReviewApplyResult]:
@@ -823,6 +856,31 @@ def list_volumes(sandbox: str | None, name: str | None) -> Call[list[Volume]]:
 
 def remove_volume(name: str, sandbox: str | None) -> Call[None]:
     return _empty(_remove_volume._get_kwargs(name, sandbox=_u(sandbox)))
+
+
+def check_sandbox_guards(id: str) -> Call[list[GuardAlert]]:
+    return _json(_check_sandbox_guards._get_kwargs(id), 200, _list(GuardAlert.from_dict))
+
+
+def list_guard_alerts(sandbox: str | None, closed: bool | None) -> Call[list[GuardAlert]]:
+    kw = _list_guard_alerts._get_kwargs(sandbox=_u(sandbox), closed=_u(closed))
+    return _json(kw, 200, _list(GuardAlert.from_dict))
+
+
+def guard_alert(id: str) -> Call[GuardChange]:
+    return _json(_get_guard_alert._get_kwargs(id), 200, GuardChange.from_dict)
+
+
+def restore_guard_alert(id: str) -> Call[GuardAlert]:
+    return _json(_restore_guard_alert._get_kwargs(id), 200, GuardAlert.from_dict)
+
+
+def accept_guard_alert(id: str) -> Call[GuardAlert]:
+    return _json(_accept_guard_alert._get_kwargs(id), 200, GuardAlert.from_dict)
+
+
+def delete_guard_alert(id: str) -> Call[None]:
+    return _empty(_delete_guard_alert._get_kwargs(id))
 
 
 # API tokens.

@@ -187,7 +187,7 @@ func (m *manager) resumeStop(e *entry) {
 		case stopped && sb.StopReason != StopReasonDiskLimit:
 			// The end of a run removes a sandbox with AutoRemove. A stop
 			// because of the disk limit never does (stopForDisk).
-			m.autoRemoveLater(e, false)
+			m.autoRemoveLater(e)
 			if xerr := m.checkGone(e); xerr != nil {
 				return nil, nil, nil
 			}

@@ -376,18 +376,44 @@ sandboxes:
     template: sandpit/claude:2
     backend: microvm
     mounts: [{source: data, target: /data}]
-    shadows: [node_modules]
+    shadows: [node_modules, "later.env:file"]
     ssh_agent: {keys: ["SHA256:abc"], confirm: false}
 `)
 	e2.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e2.dir), Mode: api.Direct,
 		Labels: labels(f2, "web"), Backend: "libkrun",
 		Template: api.TemplateRef{Ref: "docker.io/sandpit/claude:2"},
 		Mounts:   []api.Mount{{Source: data2, Destination: "/data"}},
-		Shadows:  &[]string{"/workspace/node_modules"},
+		Shadows:  &[]string{"/workspace/node_modules", "/workspace/later.env"},
 		SshAgent: &api.SSHAgentConfig{Enabled: ptr(true), Keys: &[]string{"SHA256:abc"}, Confirm: ptr(false)},
 	})
 	if it := e2.plan(t, f2).Item("web"); len(it.Drift) != 0 {
 		t.Fatalf("drift %+v", it.Drift)
+	}
+}
+
+func TestSameShadows(t *testing.T) {
+	const ws = "/home/me/app"
+	for _, tc := range []struct {
+		want, have []string
+		same       bool
+	}{
+		{nil, nil, true},
+		{[]string{"node_modules", ".env:file"}, []string{ws + "/.env", ws + "/node_modules"}, true},
+		{[]string{"node_modules"}, nil, false},
+		{nil, []string{ws + "/.env"}, false},
+		{[]string{".env"}, []string{ws + "/.env", ws + "/web/.env"}, false},
+		// The sandbox has the paths that a pattern gave.
+		{[]string{".env*"}, []string{ws + "/.env.local", ws + "/web/.env"}, true},
+		{[]string{".env*"}, nil, true},
+		{[]string{".env*", "node_modules"}, []string{ws + "/.env"}, false},
+		{[]string{".env*"}, []string{ws + "/.env", ws + "/node_modules"}, false},
+		{[]string{"config/*.pem"}, []string{ws + "/config/a.pem"}, true},
+		{[]string{"config/*.pem"}, []string{ws + "/a.pem"}, false},
+		{[]string{"app/[id]"}, []string{ws + "/app/[id]"}, true},
+	} {
+		if got := sameShadows(tc.want, tc.have); got != tc.same {
+			t.Errorf("%q and %q: %v", tc.want, tc.have, got)
+		}
 	}
 }
 

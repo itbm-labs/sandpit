@@ -70,9 +70,8 @@ def sync_detailed(
     (`gvisor`), a new disk limit also applies at once.
 
     The disk limit of a microVM sandbox can only grow. A mount or a
-    shadow folder of a sandbox with kits cannot change. With a `run`
-    token, the sources of `add_mounts` must be in the roots of the
-    token.
+    shadow of a sandbox with kits cannot change. With a `run` token,
+    the sources of `add_mounts` must be in the roots of the token.
 
     Args:
         id (str):
@@ -115,9 +114,8 @@ def sync(
     (`gvisor`), a new disk limit also applies at once.
 
     The disk limit of a microVM sandbox can only grow. A mount or a
-    shadow folder of a sandbox with kits cannot change. With a `run`
-    token, the sources of `add_mounts` must be in the roots of the
-    token.
+    shadow of a sandbox with kits cannot change. With a `run` token,
+    the sources of `add_mounts` must be in the roots of the token.
 
     Args:
         id (str):
@@ -155,9 +153,8 @@ async def asyncio_detailed(
     (`gvisor`), a new disk limit also applies at once.
 
     The disk limit of a microVM sandbox can only grow. A mount or a
-    shadow folder of a sandbox with kits cannot change. With a `run`
-    token, the sources of `add_mounts` must be in the roots of the
-    token.
+    shadow of a sandbox with kits cannot change. With a `run` token,
+    the sources of `add_mounts` must be in the roots of the token.
 
     Args:
         id (str):
@@ -198,9 +195,8 @@ async def asyncio(
     (`gvisor`), a new disk limit also applies at once.
 
     The disk limit of a microVM sandbox can only grow. A mount or a
-    shadow folder of a sandbox with kits cannot change. With a `run`
-    token, the sources of `add_mounts` must be in the roots of the
-    token.
+    shadow of a sandbox with kits cannot change. With a `run` token,
+    the sources of `add_mounts` must be in the roots of the token.
 
     Args:
         id (str):

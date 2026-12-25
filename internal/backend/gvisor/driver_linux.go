@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/backend/mountpoint"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -168,10 +168,10 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 	}
 	for i, s := range spec.Shadows {
 		if !filepath.IsAbs(s.GuestPath) || filepath.Clean(s.GuestPath) != s.GuestPath || s.GuestPath == "/" {
-			return "", "", fmt.Errorf("shadow folder %d: bad guest path %q", i, s.GuestPath)
+			return "", "", fmt.Errorf("%s %d: bad guest path %q", shadowKind(s), i, s.GuestPath)
 		}
 		if !strings.HasPrefix(filepath.Clean(s.HostDir), data+"/") {
-			return "", "", fmt.Errorf("shadow folder %d: %s is not in the sandbox folder %s", i, s.HostDir, data)
+			return "", "", fmt.Errorf("%s %d: %s is not in the sandbox folder %s", shadowKind(s), i, s.HostDir, data)
 		}
 	}
 	return data, run, nil
@@ -223,11 +223,30 @@ func prepareData(data string, spec *backend.Spec) error {
 		}
 	}
 	for _, s := range spec.Shadows {
-		if err := os.MkdirAll(s.HostDir, 0o755); err != nil {
+		if err := makeShadowData(s); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// makeShadowData makes the folder or the empty file with the data of a
+// shadow when it does not exist.
+func makeShadowData(s backend.Shadow) error {
+	if !s.File {
+		return os.MkdirAll(s.HostDir, 0o755)
+	}
+	if err := os.MkdirAll(filepath.Dir(s.HostDir), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.HostDir, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // dockerArgs returns the dockerd arguments of this backend. The netstack of
@@ -336,71 +355,35 @@ func hostsFile(name, hostname string) string {
 	return b.String()
 }
 
-// makeShadowMountPoints makes the folder of each shadow folder in the host
-// workspace when it does not exist. Otherwise runsc would make it through
-// the gofer, with a guest owner. The workspace content is untrusted, so
-// os.Root refuses links that lead out of the workspace. The driver never
-// writes to the host folder of a review mount: runsc makes those mount
-// points in the merged view of the overlay, so in the upper layer.
+// makeShadowMountPoints makes the folder or the empty file of each shadow
+// in the host workspace when it does not exist. Otherwise runsc would make
+// it through the gofer, with a guest owner. The driver never writes to the
+// host folder of a review mount: runsc makes those mount points in the
+// merged view of the overlay, so in the upper layer.
 func makeShadowMountPoints(spec *backend.Spec) error {
 	for _, s := range spec.Shadows {
-		var best *backend.Mount
-		for i := range spec.Mounts {
-			m := &spec.Mounts[i]
-			if strings.HasPrefix(s.GuestPath, m.Destination+"/") && (best == nil || len(m.Destination) > len(best.Destination)) {
-				best = m
-			}
-		}
-		if best == nil {
+		i := mountpoint.Find(spec.Mounts, s.GuestPath)
+		if i < 0 {
 			continue // In the root file system: runsc makes it in the overlay.
 		}
+		best := &spec.Mounts[i]
 		if best.Review {
 			continue // In the review overlay: runsc makes it in the upper layer.
 		}
 		rel := strings.TrimPrefix(s.GuestPath, best.Destination+"/")
-		if err := mkdirInRoot(best.Source, rel); err != nil {
-			return fmt.Errorf("make the mount point of the shadow folder %s: %w", s.GuestPath, err)
+		if err := mountpoint.Make(best.Source, rel, s.File); err != nil {
+			return fmt.Errorf("make the mount point of the %s %s: %w", shadowKind(s), s.GuestPath, err)
 		}
 	}
 	return nil
 }
 
-func mkdirInRoot(base, rel string) error {
-	fi, err := os.Stat(base)
-	if err != nil {
-		return err
+// shadowKind returns "shadow file" or "shadow folder".
+func shadowKind(s backend.Shadow) string {
+	if s.File {
+		return "shadow file"
 	}
-	st, _ := fi.Sys().(*syscall.Stat_t)
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	cur := ""
-	for _, part := range strings.Split(rel, "/") {
-		cur = path.Join(cur, part)
-		err := root.Mkdir(cur, 0o755)
-		switch {
-		case err == nil:
-			if os.Geteuid() == 0 && st != nil {
-				// A root daemon gives the folder the owner of the workspace.
-				if err := root.Lchown(cur, int(st.Uid), int(st.Gid)); err != nil {
-					return err
-				}
-			}
-		case errors.Is(err, fs.ErrExist):
-			fi, err := root.Lstat(cur)
-			if err != nil {
-				return err
-			}
-			if !fi.IsDir() {
-				return fmt.Errorf("%s exists and is not a folder", filepath.Join(base, cur))
-			}
-		default:
-			return err
-		}
-	}
-	return nil
+	return "shadow folder"
 }
 
 func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {

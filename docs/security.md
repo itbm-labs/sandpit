@@ -32,8 +32,8 @@ The table shows the controls of this version.
 | Threat | Controls | Residual risk |
 | --- | --- | --- |
 | Escape from the guest to the host | On a Linux host with KVM: a microVM with its own kernel behind hardware virtualisation (libkrun). On other Linux hosts: the gVisor user-space kernel. A jailed helper process for each sandbox, with Landlock and seccomp (also for the system calls of other architectures), in its own network namespace. As root, the gVisor helper keeps no capabilities but `CAP_KILL`. In review mode, the gVisor helper has a small child process that makes the kernel look for changed files again. This process keeps only `CAP_SYS_ADMIN` and has no Landlock rules. Its seccomp filter lets it read, write and reconfigure its one overlay, and refuses all other work, such as to open files, to mount or to start a process. User namespaces with no root. On macOS: a microVM of Virtualization.framework (vz), with a Seatbelt profile on the helper. On Windows: a microVM of OpenVMM on the Windows Hypervisor Platform, in a restricted process with no network card. See [gVisor and virtual machines](#gvisor-and-virtual-machines). | A bug in KVM, libkrun, gVisor, Virtualization.framework, the Windows Hypervisor Platform, OpenVMM or the host kernel. gVisor gives a weaker boundary than a virtual machine. With no Landlock in the kernel, only seccomp restricts a rootless helper (`helper-jail`). A daemon that runs as root gives the guest the user IDs of the host, so root in the sandbox makes root files, setuid programs included, in the workspace and the mounts (`file-ownership`). On Windows without AppContainer, an attacker in the OpenVMM process keeps some rights of your user (see [The openvmm backend on Windows](#the-openvmm-backend-on-windows)). |
-| Read of host files | Only the workspace and the mounts that you give are visible. | The agent can read all workspace files, `.env` files included. |
-| Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode: the changes stay on the sandbox disk until you apply them, and the apply refuses `.git` paths, links out of the workspace and special files (see [Review mode](#review-mode)). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. In review mode, the changes that you apply can contain such changes. |
+| Read of host files | Only the workspace and the mounts that you give are visible. | The agent can read all workspace files, `.env` files included. `--shadow '.env*'` hides files from an agent that reads too much, but not from hostile code. See [Shadow files](workspaces.md#shadow-files). |
+| Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. The daemon undoes a dangerous change, and keeps a copy. At the end of a session, Sandpit tells you about other files that run programs on the host, for example `.vscode/tasks.json` and `.envrc`. See [Files that run on the host](#files-that-run-on-the-host). Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode: the changes stay on the sandbox disk until you apply them, and the apply refuses `.git` paths, links out of the workspace and special files (see [Review mode](#review-mode)). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. In review mode, the changes that you apply can contain such changes. |
 | Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its hosts, and by default only into the headers. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. OAuth tokens stay on the host: the guest gets placeholders, and only the host refreshes a token (see [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim)). The registry mirror keeps the registry credentials of the host in the daemon (see [Registry mirror](#registry-mirror)). A credential helper gives a value from a password manager on the host, and the value stays in the memory of the daemon (see [Credential helpers](#credential-helpers)). A rate limit for each binding stops a sandbox that uses a credential too often (see [Rate limits of credentials](#rate-limits-of-credentials)). | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules and rate limits reduce this risk. Sandpit sets no rate limit by default. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. The agent can pull the private images that your registry credentials allow through the mirror. |
 | Data exfiltration | Deny-by-default egress, DNS filtering, and an audit record for each connection. With `credentials.only_injected`, the model APIs and the code hosts take only the credentials that the gateway writes. | Data can leave through an allowed host. With the default settings, the agent can also use the key of an attacker with a model API or a code host for which you set no secret. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). HTTP rules, for example a deny for `POST` to a paste API, reduce this risk. |
 | Access to the host network | Loopback, private, link-local and metadata ranges are blocked. Host ports need a rule. | Hosts on your intranet that a rule allows. |
@@ -228,6 +228,61 @@ macOS. A process that escapes from the microVM into the helper or into
 
 Use AppContainer mode when it works on your host.
 
+## Files that run on the host
+
+The agent can write files that a program on the host runs later, with your
+rights. The daemon treats three groups in different ways. See [Protected Git
+paths](workspaces.md#protected-git-paths) for the commands.
+
+- **Git hooks.** The daemon removes a new hook and restores a changed one. A
+  hook has no use for the agent on the host, and Git runs it with no question.
+- **Git config that runs programs.** The daemon restores the value of the
+  session start. See the next section.
+- **Other files**, for example `.vscode/tasks.json`, `.envrc` and the install
+  scripts of `package.json`. The daemon only tells you, because the agent also
+  changes these files as a part of its work.
+
+These rules apply to the alerts:
+
+- The daemon keeps a copy before it removes or replaces a hook or a value. When
+  it cannot make a copy, the content stays in the Git directory, in a file with
+  a name that Git does not use. It never deletes the content.
+- The copies are in the state folder of the daemon, with mode 0700. No sandbox
+  can read or change them. The files have mode 0600, so the host cannot run
+  them there.
+- Only you can put a copy back or close an alert. This needs the API scope
+  `admin`. The MCP server of Sandpit shows the alerts to an agent, but it has no
+  tool to restore or accept them.
+- The number and the size of the alerts have limits, so a sandbox cannot fill
+  the disk with them. When the list is full, the daemon still removes each new
+  hook and value, and the sandbox shows the alert as a warning.
+- The daemon reads the files on the host. It does not follow a symbolic link out
+  of the workspace, and it does not run Git or an editor for the check.
+
+### Git config that runs programs
+
+The setting `guard.revert_git_config` is `true` by default. Then the daemon
+undoes a config value that runs a program.
+
+An alert alone comes too late. Many shell prompts and all common IDEs run
+`git status` in the workspace, with no action from you. With `core.fsmonitor`,
+this command already runs the program of the agent. So the agent needs only some
+milliseconds between its write and the next prompt, and you cannot read an alert
+in that time.
+
+The cost of the default is small. The daemon changes only the value and no
+other line of the file. It leaves common harmless values, for example the pager
+`less` and the filter of Git LFS. It keeps a copy of the value, and
+`sandpit guard restore ID` puts the value back.
+
+When the daemon cannot check or edit the file, it moves the file away and writes
+the last good content again. This is so for a file of more than 4 MiB, and for a
+symbolic link in the place of the file.
+
+Set `guard.revert_git_config` to `false` when a tool of yours sets such values
+on the host while sandboxes run. Then look at each alert before you use Git on
+the host.
+
 ## Clone mode
 
 In clone mode, the host repository is read-only in the sandbox, at
@@ -236,7 +291,15 @@ disk.
 
 - The guest cannot write the files or the Git directory of the host
   repository.
-- You get the work of the agent with `git fetch sandpit-<name>` on the
+- The guest can read all files of the repository folder. This includes the
+  files that `.gitignore` ignores and `.git/config`. Do not keep a password or a
+  token in the URL of a Git remote.
+- By default, the daemon gets the commits of the agent into the host
+  repository, for example when the sandbox stops. It gets at most 1 GiB, checks
+  each object with the rules of `git fsck`, and writes only
+  `refs/remotes/sandpit-<name>/*`. To turn this off, set
+  [`clone.auto_fetch`](configuration.md#keys) to `false`.
+- You can also get the commits with `git fetch sandpit-<name>` on the
   host. The Git remote helper `git-remote-sandpit` runs on the host and
   connects only to `git upload-pack` in the sandbox. A push to the sandbox
   is refused.
@@ -353,9 +416,12 @@ only when you apply a change. See [Review mode](workspaces.md#review-mode).
   sandbox. The daemon treats them as untrusted data.
 - The upper layer is read-only in the sandbox, at
   `/run/sandpit-review/upper`. Only root in the sandbox can read it.
-- For a stopped sandbox on the `gvisor` backend, the helper program
-  `sandpit-vmm` reads the upper layer on the host. It never follows a
+- On the `gvisor` backend, the helper program `sandpit-vmm` reads the upper
+  layer on the host, also while the sandbox runs. It never follows a
   symbolic link.
+- When the host changes a file that you applied, the daemon sends the new
+  file to the guest agent. The sandbox can read each file of the workspace,
+  so it gets no data that it could not read before.
 - Apply never copies a symbolic link with an absolute target or a target
   out of the workspace, a FIFO, a socket or a device file. It refuses a
   name that is not valid UTF-8 or that has a backslash.
@@ -389,8 +455,10 @@ Risks that stay:
 - Apply does not check the content of a file. A change to a build script
   or to a file with the note `host-code` can run code on the host when you
   build. Examine these changes before you apply them.
-- The conflict check uses times from the sandbox. A wrong time can hide a
-  conflict. The patch always shows the real host content.
+- The conflict check compares the host with a record that the daemon made. It
+  uses no time from the sandbox. On a microVM backend, the list of the
+  changes comes from the sandbox, so a false list can hide a conflict. The
+  patch always shows the real host content.
 
 ## Text from a sandbox
 
@@ -1238,9 +1306,17 @@ Risks that stay:
 - **Changes in the workspace.** The agent can change or delete all
   workspace files. It can also add code that runs when you build or test on
   the host. Review the changes before you run them.
-- **Dangerous Git configuration.** The daemon sends an alert for dangerous
-  Git config keys, but it does not remove them. Read the alert before you
-  run Git on the host. See [Protected Git paths](workspaces.md#protected-git-paths).
+- **The first moment of a Git hook or a Git config value.** The daemon removes
+  a dangerous one after the agent wrote it, usually in less than a second. A Git
+  command on the host in that time can run it. With
+  `guard.revert_git_config: false`, a config value stays until you remove it.
+  To have no such moment, use clone mode or review mode. See [Protected Git
+  paths](workspaces.md#protected-git-paths).
+- **Editor, shell and package files.** Sandpit tells you about a change of
+  files such as `.vscode/tasks.json`, `.envrc` and the install scripts of
+  `package.json`, but it does not undo it. The list does not have each file that
+  a program on your computer can run. See [Files that run on the
+  host](#files-that-run-on-the-host).
 - **A bug in gVisor, in the virtual machine monitor or in the host
   kernel.** See [gVisor and virtual machines](#gvisor-and-virtual-machines).
 - **Changes in the commits of a clone.** In clone mode, the commits that you

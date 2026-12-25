@@ -39,7 +39,10 @@ func testManifest(formats ...string) *Manifest {
 			SSHAgent:  &SSHAgent{Enabled: true, Keys: []string{"SHA256:abc"}, Confirm: &confirm},
 			Ports:     []Port{{HostIP: "127.0.0.1", HostPort: 8080, GuestPort: 3000, Protocol: "tcp"}},
 			Mounts:    []Mount{{Source: "/data", Destination: "/data", ReadOnly: true}},
-			Shadows:   []string{"node_modules"},
+			Shadows:   []string{"node_modules", ".env"},
+
+			ShadowFiles: []string{".env"},
+
 			CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 		},
 		Services:       []string{"anthropic", "github"},

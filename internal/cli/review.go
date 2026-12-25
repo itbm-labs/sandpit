@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -75,6 +75,9 @@ type diffFlags struct {
 	stat       bool
 	nameOnly   bool
 	nameStatus bool
+	binary     bool
+	git        bool
+	ignored    bool
 	unified    int
 	color      string
 }
@@ -86,23 +89,42 @@ type applyFlags struct {
 	overwrite   bool
 	discard     bool
 	interactive bool
+	ignored     bool
+	merge       bool
+	markers     bool
+	skip        bool
 }
 
 func (a *app) diffCmd() *cobra.Command {
 	var o diffFlags
 	cmd := &cobra.Command{
 		Use:   "diff NAME [PATH...]",
-		Short: "Show the changes of a sandbox in review mode",
-		Long: `Diff shows the changes of a sandbox in review mode. In review mode, the
-writes of the sandbox go to an overlay, and the host workspace does not
+		Short: "Show the changes of a sandbox in review or clone mode",
+		Long: `Diff shows the changes of a sandbox in review or clone mode. In review mode,
+the writes of the sandbox go to an overlay, and the host workspace does not
 change. Diff compares the overlay with the host workspace as it is now.
 
-With no PATH, diff shows all changes. A PATH is relative to the workspace,
-or an absolute path in the workspace. A folder selects all the changes in
-it.
+In clone mode, diff compares the files of the clone with the newest commit
+that the host repository also has. So the diff has the commits of the agent
+and the files that are not committed, also new files. Diff also gets the
+commits into the host repository, as a stop does, and tells how to merge
+them. For a stopped sandbox, the diff has only the commits.
+
+In direct mode, there is no diff: the sandbox writes to the workspace
+itself. Use git diff in the workspace.
+
+With no PATH, diff shows all changes. A folder selects all the changes in it.
+A relative PATH starts at the current folder when that is in the workspace,
+as with git diff. In another folder, it starts at the workspace. An absolute
+PATH must be in the workspace. The output always has paths that start at the
+workspace.
 
 The default output is a patch in the format of git diff. You can give the
-patch to git apply. The patch comes from the sandbox, so it is untrusted.
+patch to git apply. For a binary file, the patch has only a line that tells
+that the file is different, and git apply then refuses the patch. Use
+--binary to put the content of the binary files in the patch.
+
+The patch comes from the sandbox, so it is untrusted.
 On a terminal, and with colour, diff shows each control character as an
 escape sequence, for example \x1b. To a file or a pipe with no colour, diff
 writes the bytes of the patch with no change.
@@ -116,16 +138,26 @@ The other outputs:
     host, x refused) and the path.
   - --format json: the list of changes, with the digests that apply uses.
 
+In review mode, two kinds of changes are not in the output. Diff shows a line
+on stderr that tells how many there are:
+
+  - The changes in .git folders. The Git data of the sandbox is private to
+    it, because apply never copies it. To list these changes, use --git with
+    --name-status, --name-only, --stat or --format json. To get the commits
+    of an agent, use clone mode.
+  - The changes of the paths that .gitignore ignores, for example
+    node_modules. To see them, use --ignored, or give the PATH.
+
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
 get a warning on stderr.
 
-Diff needs a running sandbox. For the gvisor backend, diff also works on a
-stopped sandbox.`,
+In review mode, diff needs a running sandbox. For the gvisor backend, diff
+also works on a stopped sandbox.`,
 		Example: `  sandpit diff claude-my-app
   sandpit diff claude-my-app --stat
   sandpit diff claude-my-app src/ README.md
-  sandpit diff claude-my-app > changes.patch`,
+  sandpit diff claude-my-app --binary > changes.patch`,
 		Args:              minArgs(1, "a sandbox NAME, and optional PATHs"),
 		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,6 +168,9 @@ stopped sandbox.`,
 	fs.BoolVar(&o.stat, "stat", false, "show the number of changed lines of each file, and a summary line")
 	fs.BoolVar(&o.nameOnly, "name-only", false, "show only the paths of the changes (the same as -q)")
 	fs.BoolVar(&o.nameStatus, "name-status", false, "show the kind, a conflict mark and the path of each change")
+	fs.BoolVar(&o.git, "git", false, "list also the changes in .git folders")
+	fs.BoolVar(&o.ignored, "ignored", false, "show also the changes of the paths that .gitignore ignores")
+	fs.BoolVar(&o.binary, "binary", false, "put the content of the binary files in the patch, for git apply")
 	fs.IntVarP(&o.unified, "unified", "U", 3, "number of context lines in the patch, from 0 to 100")
 	fs.StringVar(&o.color, "color", "auto", "colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb)")
 	return cmd
@@ -147,19 +182,38 @@ func (a *app) applyCmd() *cobra.Command {
 		Use:   "apply NAME [PATH...]",
 		Short: "Copy the changes of a sandbox in review mode to the host",
 		Long: `Apply copies the changes of a sandbox in review mode to the host workspace.
-A PATH selects a change, or all the changes in a folder. A PATH is relative
-to the workspace, or an absolute path in the workspace. With no PATH, apply
-copies all changes. It then shows the number of changes and asks first.
+With no PATH, apply copies all changes. It then shows the number of changes
+and asks first.
+
+A PATH selects a change, or all the changes in a folder. A relative PATH
+starts at the current folder when that is in the workspace. In another
+folder, it starts at the workspace. An absolute PATH must be in the
+workspace.
 
 Apply writes nothing when a change is in conflict with the host, for
 example when the host file changed after the sandbox read it. Examine the
-change with sandpit diff. Then use --overwrite to write over the host
-version.
+change with sandpit diff. Then use one of these options:
+
+  - --merge puts the changes of the host and of the sandbox together in each
+    text file, as git merge-file does. When both changed the same lines, the
+    file stays in conflict.
+  - --conflict-markers does the same, and also writes a file in which both
+    changed the same lines. The file then has both versions between conflict
+    markers. Correct the file on the host.
+  - --skip-conflicts copies only the other changes.
+  - --overwrite writes the sandbox version over the host version.
 
 Apply never copies these changes, and shows them as refused: a symbolic link
-that points out of the workspace, a device or a FIFO, a name that is not
-valid UTF-8, and a path in a .git folder. To get Git commits out of a
-sandbox, use clone mode.
+that points out of the workspace, a device or a FIFO, and a name that is not
+valid UTF-8.
+
+Apply leaves out the changes in .git folders. The Git data of the sandbox is
+private to it. To get Git commits out of a sandbox, use clone mode. Apply
+also leaves out the changes of the paths that .gitignore ignores, for
+example node_modules. To copy them, use --ignored, or give the PATH.
+
+Apply does not work in clone mode. There, fetch and merge the commits of the
+sandbox.
 
 With --discard, apply removes the selected changes from the diff, and does
 not copy them. The next start of the sandbox removes them from the sandbox,
@@ -170,10 +224,12 @@ patch and q stops. Apply then copies only the changes that you accepted.
 Apply copies a change of a folder only when you accept all the changes in
 the folder.
 
-Apply exits with code 1 when a change is refused or in conflict.`,
+Apply exits with code 1 when a change is refused or in conflict, and when it
+writes conflict markers.`,
 		Example: `  sandpit apply claude-my-app
   sandpit apply claude-my-app src/main.go docs/
   sandpit apply claude-my-app --dry-run
+  sandpit apply claude-my-app --merge
   sandpit apply claude-my-app README.md --overwrite
   sandpit apply claude-my-app build/ --discard
   sandpit apply claude-my-app -i`,
@@ -186,40 +242,14 @@ Apply exits with code 1 when a change is refused or in conflict.`,
 	fs := cmd.Flags()
 	fs.BoolVarP(&o.dryRun, "dry-run", "n", false, "show what apply would do, and write nothing")
 	fs.BoolVarP(&o.force, "force", "f", false, "do not ask for a confirmation")
+	fs.BoolVar(&o.merge, "merge", false, "merge the text files that the host and the sandbox changed")
+	fs.BoolVar(&o.markers, "conflict-markers", false, "merge as --merge, and write conflict markers where both changed the same lines")
+	fs.BoolVar(&o.skip, "skip-conflicts", false, "leave out the changes that are in conflict with the host")
 	fs.BoolVar(&o.overwrite, "overwrite", false, "copy also the changes that are in conflict with the host")
 	fs.BoolVar(&o.discard, "discard", false, "discard the selected changes, and do not copy them")
+	fs.BoolVar(&o.ignored, "ignored", false, "select also the changes of the paths that .gitignore ignores")
 	fs.BoolVarP(&o.interactive, "interactive", "i", false, "ask about each change")
 	return cmd
-}
-
-// reviewPaths converts the PATH arguments of diff and apply for the API. A
-// relative path stays relative to the workspace, with "/" separators and
-// no "." element. An absolute path, or a path that starts with "~", becomes
-// a clean absolute path, which the daemon finds in the workspace. For the
-// local daemon on Windows, C:\src\app\x becomes /c/src/app/x (guestPath).
-func (a *app) reviewPaths(cmd *cobra.Command, args []string) ([]string, error) {
-	var out []string
-	for _, p := range args {
-		if p == "" {
-			return nil, usagef(cmd, "a PATH must not be empty")
-		}
-		if filepath.IsAbs(p) || p == "~" || strings.HasPrefix(p, "~/") {
-			abs, err := a.absPath(p)
-			if err != nil {
-				return nil, err
-			}
-			if !a.remote() {
-				// The daemon looks for the path that the sandbox sees.
-				if abs, err = guestPath(abs); err != nil {
-					return nil, &cmdError{msg: err.Error()}
-				}
-			}
-			out = append(out, abs)
-			continue
-		}
-		out = append(out, path.Clean(filepath.ToSlash(p)))
-	}
-	return out, nil
 }
 
 // useColor tells if the output gets colour. auto gives colour when stdout
@@ -258,6 +288,12 @@ func (a *app) diffForm(cmd *cobra.Command, o *diffFlags) (diffForm, error) {
 	case n == 0 && a.quiet:
 		form = formNameOnly
 	}
+	if o.git && form == formPatch {
+		return 0, usagef(cmd, "--git lists changes that a patch does not have, so use it with --name-status, --name-only, --stat or --format json")
+	}
+	if o.binary && form != formPatch {
+		return 0, usagef(cmd, "--binary works only with the patch output")
+	}
 	if flagChanged(cmd.Flags(), "unified") {
 		if form != formPatch {
 			return 0, usagef(cmd, "-U works only with the patch output")
@@ -279,16 +315,16 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 	if err != nil {
 		return err
 	}
-	paths, err := a.reviewPaths(cmd, args)
-	if err != nil {
-		return err
-	}
 	c, err := a.client()
 	if err != nil {
 		return err
 	}
+	sel, err := a.reviewPaths(cmd, c, name, args)
+	if err != nil {
+		return err
+	}
 	ctx := cmd.Context()
-	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths, Stat: o.stat})
+	d, err := a.getDiff(ctx, c, name, &client.DiffOptions{Paths: sel.paths, Stat: o.stat, Git: o.git, Ignored: o.ignored})
 	if err != nil {
 		return err
 	}
@@ -296,6 +332,10 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		return a.printJSON(d)
 	}
 	a.reviewWarnings(d)
+	if d.Clone != nil && len(d.Changes) > 0 {
+		defer a.cloneDiffNote(ctx, c, name, d.Clone)
+	}
+	defer a.hiddenNotice(d.Git, d.Ignored, name, "Add --ignored to see them.")
 	color := a.useColor(o.color)
 	switch form {
 	case formNameOnly:
@@ -310,30 +350,93 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		return nil
 	case formStat:
 		if len(d.Changes) == 0 {
-			a.infof("Sandbox %s has no changes.", clean(name))
+			a.noChanges(name, sel)
 			return nil
 		}
 		return a.printStat(d, color)
 	}
 	if len(d.Changes) == 0 {
-		a.infof("Sandbox %s has no changes.", clean(name))
+		a.noChanges(name, sel)
 		return nil
 	}
-	po := &client.PatchOptions{Paths: paths}
+	po := &client.PatchOptions{Paths: sel.paths, Binary: o.binary, Ignored: o.ignored}
 	if flagChanged(cmd.Flags(), "unified") {
 		po.Context = &o.unified
 	}
 	return a.showPatch(ctx, c, name, po, color)
 }
 
+// getDiff gets the changes of the sandbox name.
+func (a *app) getDiff(ctx context.Context, c *client.Client, name string, o *client.DiffOptions) (d *api.ReviewDiff, err error) {
+	err = a.slow(reading(name), func() error {
+		d, err = c.SandboxDiff(ctx, name, o)
+		return err
+	})
+	return d, err
+}
+
 // showPatch gets a patch and writes it to stdout.
 func (a *app) showPatch(ctx context.Context, c *client.Client, name string, po *client.PatchOptions, color bool) error {
-	body, err := c.SandboxPatch(ctx, name, po)
+	var body io.ReadCloser
+	err := a.slow(reading(name), func() (err error) {
+		body, err = c.SandboxPatch(ctx, name, po)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	defer body.Close()
-	return a.copyPatch(body, color)
+	left := &binaryLines{}
+	if err := a.copyPatch(io.TeeReader(body, left), color); err != nil {
+		return err
+	}
+	if left.n == 0 || a.term.StdoutIsTerminal() {
+		// On a terminal, the user sees the lines of the binary files.
+		return nil
+	}
+	if po.Binary {
+		a.warnf("the patch does not have the content of %s, because a file is larger than 64 MiB or the daemon is older than this command. git apply refuses the patch. Use sandpit apply to copy these files.", plural(left.n, "binary file"))
+	} else {
+		a.warnf("the patch does not have the content of %s, so git apply refuses it. Add --binary to put the content in the patch.", plural(left.n, "binary file"))
+	}
+	return nil
+}
+
+// binaryLines counts the lines of a patch that tell that a binary file is
+// different, and so have no content for git apply. A content line of a
+// patch starts with " ", "+", "-" or "\", and a line of binary content with a
+// letter and characters with no space, so only a header line can match.
+type binaryLines struct {
+	n int
+	// line is the start of the current line, at most the length of
+	// binaryLine.
+	line []byte
+}
+
+// binaryLine is the start of the line of a binary file.
+const binaryLine = "Binary files "
+
+// Write implements io.Writer. It gives no error.
+func (b *binaryLines) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		part := p
+		if i >= 0 {
+			part = p[:i]
+		}
+		if free := len(binaryLine) - len(b.line); free > 0 && len(part) > 0 {
+			b.line = append(b.line, part[:min(free, len(part))]...)
+			if string(b.line) == binaryLine {
+				b.n++
+			}
+		}
+		if i < 0 {
+			break
+		}
+		b.line, p = b.line[:0], p[i+1:]
+	}
+	return n, nil
 }
 
 // readErr is a reader that keeps its first error, so that a copy can tell
@@ -390,12 +493,91 @@ func (a *app) reviewWarnings(d *api.ReviewDiff) {
 	}
 	for _, ch := range d.Changes {
 		switch {
+		case inGitDir(ch.Path):
+			// Only --git and a PATH in a .git folder list this change, and
+			// apply refuses each of them.
 		case str(ch.Refused) != "":
 			a.warnf("apply refuses %s: %s", review.QuotePath(ch.Path), oneLine(*ch.Refused))
 		case str(ch.Conflict) != "":
 			a.warnf("%s is in conflict with the host: %s", review.QuotePath(ch.Path), oneLine(*ch.Conflict))
 		}
 	}
+	a.hostEditedWarning(d)
+}
+
+// hostEditedWarning tells which files the host changed while the sandbox
+// ran, before the sandbox wrote them (review.NoteHostEdited). There is no
+// conflict, but the sandbox version can be from before the change of the
+// host.
+func (a *app) hostEditedWarning(d *api.ReviewDiff) {
+	var files []string
+	for _, ch := range d.Changes {
+		if slices.Contains(strs(ch.Notes), review.NoteHostEdited) {
+			files = append(files, review.QuotePath(ch.Path))
+		}
+	}
+	if len(files) == 0 {
+		return
+	}
+	more := ""
+	if n := len(files) - 5; n > 0 {
+		files, more = files[:5], fmt.Sprintf(" and %d more", n)
+	}
+	a.warnf("the host changed %s%s while the sandbox ran, before the sandbox wrote the file. Check in the patch that the sandbox version has the change of the host.", strings.Join(files, ", "), more)
+}
+
+// inGitDir tells if a name of the path p is ".git".
+func inGitDir(p string) bool {
+	return slices.Contains(strings.Split(p, "/"), review.GitDir)
+}
+
+// hiddenNotice tells what the sandbox has that is not in the list of
+// changes: the commits in its .git folder, and the changes of ignored paths.
+// hint tells how to get the changes of the ignored paths. An older daemon
+// gives no counts, because it lists all changes.
+func (a *app) hiddenNotice(git *api.ReviewGitChanges, ignored *api.ReviewIgnoredChanges, name, hint string) {
+	if git != nil {
+		var has []string
+		switch {
+		case git.Commits > 0 && git.CommitsUnknown:
+			has = append(has, "at least "+plural(git.Commits, "commit"))
+		case git.Commits > 0:
+			has = append(has, plural(git.Commits, "commit"))
+		case git.CommitsUnknown:
+			has = append(has, "new Git data")
+		}
+		if git.Stash {
+			has = append(has, "a Git stash")
+		}
+		if len(has) > 0 {
+			a.infof("Sandbox %s has %s in its private .git folder. Apply never copies Git data. To get the commits of an agent, use clone mode.",
+				clean(name), strings.Join(has, " and "))
+		}
+	}
+	if ignored == nil || ignored.Changes <= 0 {
+		return
+	}
+	var paths []string
+	for i, p := range ignored.Paths {
+		if i == 3 {
+			break
+		}
+		paths = append(paths, review.QuotePath(p.Path))
+	}
+	in := strings.Join(paths, ", ")
+	if n := len(ignored.Paths) + ignored.MorePaths - len(paths); n > 0 {
+		in += fmt.Sprintf(" and %d more", n)
+	}
+	a.infof("%s in ignored paths (%s) %s not in the list. %s", plural(ignored.Changes, "change"), in, isOrAre(ignored.Changes), hint)
+	a.ignoredTip(name, ignored)
+}
+
+// isOrAre returns "is" for 1, else "are".
+func isOrAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
 }
 
 // kindLetter returns the letter of the kind of a change, as in git diff
@@ -436,7 +618,7 @@ type statRow struct {
 
 // printStat writes the --stat output, in the layout of git diff --stat:
 // the path, the number of changed lines and a bar of "+" and "-", then a
-// summary line. A binary file shows its sizes.
+// summary line. A binary file shows its sizes, when the daemon gives them.
 func (a *app) printStat(d *api.ReviewDiff, color bool) error {
 	width := 80
 	if a.term.StdoutIsTerminal() {
@@ -450,7 +632,9 @@ func (a *app) printStat(d *api.ReviewDiff, color bool) error {
 		r := statRow{name: review.QuotePath(ch.Path)}
 		if ch.Binary != nil && *ch.Binary {
 			r.count = "Bin"
-			r.binary = fmt.Sprintf("%d -> %d bytes", sideSize(ch.Old), sideSize(ch.New))
+			if hasSize(ch.Old) || hasSize(ch.New) {
+				r.binary = fmt.Sprintf("%d -> %d bytes", sideSize(ch.Old), sideSize(ch.New))
+			}
 		} else {
 			r.add, r.del = max(derefInt(ch.LinesAdded), 0), max(derefInt(ch.LinesDeleted), 0)
 			r.count = strconv.Itoa(r.add + r.del)
@@ -516,6 +700,10 @@ func scaleStat(n, maxChange, width int) int {
 	}
 	return 1 + n*(width-1)/maxChange
 }
+
+// hasSize tells if one side of a change has a size. A diff of a clone has no
+// sizes.
+func hasSize(s *api.ReviewSide) bool { return s != nil && s.Size != nil }
 
 // sideSize returns the size of one side of a change, or 0.
 func sideSize(s *api.ReviewSide) int64 {
@@ -640,12 +828,16 @@ func (p *patchWriter) lineColor(line []byte) string {
 }
 
 func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyFlags) error {
-	if o.discard && o.overwrite {
-		return usagef(cmd, "--overwrite does not work with --discard")
+	if o.markers {
+		o.merge = true
 	}
-	paths, err := a.reviewPaths(cmd, args)
-	if err != nil {
-		return err
+	switch {
+	case o.discard && o.overwrite:
+		return usagef(cmd, "--overwrite does not work with --discard")
+	case o.discard && (o.merge || o.skip):
+		return usagef(cmd, "--merge, --conflict-markers and --skip-conflicts do not work with --discard, because a discard has no conflicts")
+	case o.overwrite && (o.merge || o.skip):
+		return usagef(cmd, "--overwrite does not work with --merge, --conflict-markers or --skip-conflicts")
 	}
 	if o.interactive && !a.canAsk() {
 		return &cmdError{
@@ -657,6 +849,11 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	if err != nil {
 		return err
 	}
+	sel, err := a.reviewPaths(cmd, c, name, args)
+	if err != nil {
+		return err
+	}
+	paths := sel.paths
 	ctx := cmd.Context()
 	req := api.ReviewApply{}
 	if o.dryRun {
@@ -667,6 +864,18 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	}
 	if o.discard {
 		req.Discard = ptr(true)
+	}
+	if o.ignored {
+		req.Ignored = ptr(true)
+	}
+	if o.merge {
+		req.Merge = ptr(true)
+	}
+	if o.markers {
+		req.ConflictMarkers = ptr(true)
+	}
+	if o.skip {
+		req.SkipConflicts = ptr(true)
 	}
 	ask := !o.force && !o.dryRun && len(paths) == 0
 	if !o.interactive && !ask {
@@ -680,19 +889,38 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	// changes that the user accepted, with their digests: apply then
 	// writes no other change, and the daemon gives a conflict when the
 	// sandbox or the host entry changed after the question.
-	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths})
+	d, err := a.getDiff(ctx, c, name, &client.DiffOptions{Paths: paths, Ignored: o.ignored})
 	if err != nil {
 		return err
+	}
+	if d.Clone != nil {
+		// Apply cannot work in clone mode, so there is nothing to ask. The
+		// daemon tells how to take the commits.
+		req.DryRun = ptr(true)
+		if _, err := a.sendApply(ctx, c, name, req); err != nil {
+			return err
+		}
+		return &cmdError{msg: fmt.Sprintf("sandbox %s is in clone mode, and apply works only in review mode", clean(name)),
+			hint: "Fetch and merge the commits of the sandbox: git fetch sandpit-" + name}
+	}
+	if d.Ignored == nil {
+		// An older daemon lists the changes of the ignored paths, and does
+		// not know the field.
+		req.Ignored = nil
 	}
 	for _, w := range strs(d.Warnings) {
 		a.warnf("%s", oneLine(w))
 	}
 	if len(d.Changes) == 0 {
-		a.infof("Sandbox %s has no changes.", clean(name))
+		a.noChanges(name, sel)
 		if a.jsonOut() {
-			return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun})
+			return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun, Git: d.Git, Ignored: d.Ignored})
 		}
+		a.hiddenNotice(d.Git, d.Ignored, name, o.ignoredHint())
 		return nil
+	}
+	if !o.discard {
+		a.hostEditedWarning(d)
 	}
 	if d.Truncated != nil && *d.Truncated && len(paths) == 0 {
 		return &cmdError{
@@ -708,7 +936,7 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 		if len(accepted) == 0 {
 			a.infof("You accepted no changes. Apply wrote nothing.")
 			if a.jsonOut() {
-				return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun})
+				return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun, Git: d.Git, Ignored: d.Ignored})
 			}
 			return nil
 		}
@@ -716,31 +944,34 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 		return a.doApply(ctx, c, name, d.Workspace, req, o)
 	}
 	a.setSeen(&req, d.Changes, paths)
-	refused, conflicts := 0, 0
+	n := applyCounts{}
 	for _, ch := range d.Changes {
 		switch {
 		case str(ch.Refused) != "":
-			refused++
+			n.refused++
+			continue
 		case str(ch.Conflict) != "":
-			conflicts++
+			n.conflicts++
 		}
+		n.apply++
 	}
-	if !o.discard && !o.overwrite && conflicts > 0 {
-		// The daemon writes nothing when a change is in conflict, so
-		// there is nothing to ask. A dry run shows the conflicts, and it
-		// cannot write when the conflicts went away after the diff.
+	if !o.discard && !o.overwrite && n.conflicts > 0 {
+		// The daemon writes nothing when a change is in conflict and has no
+		// merge, so there is nothing to ask. A dry run shows the conflicts
+		// and the merges, and it cannot write when the conflicts went away
+		// after the diff.
 		dry := req
 		dry.DryRun = ptr(true)
-		res, err := c.ApplySandboxChanges(ctx, name, dry)
+		res, err := a.sendApply(ctx, c, name, dry)
 		if err != nil {
-			return err
+			return a.applyError(err)
 		}
-		if res.Conflicts > 0 {
+		if res.Conflicts > 0 && !o.skip || res.Applied == 0 {
 			return a.applyResult(res, name, d.Workspace, o)
 		}
-		// The conflicts went away after the diff. Ask as usual.
+		n = countApply(res)
 	}
-	if q, ok := applyQuestion(d, name, refused, o); ok {
+	if q, ok := applyQuestion(d, name, n, o); ok {
 		if err := a.confirm(q, retryApply(name, o)); err != nil {
 			return err
 		}
@@ -748,20 +979,57 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	return a.doApply(ctx, c, name, d.Workspace, req, o)
 }
 
+// applyCounts are the numbers of changes for the question and for the summary
+// of apply.
+type applyCounts struct {
+	// apply is the number of changes that apply writes, and merged and
+	// markers count those with a merge and with conflict markers.
+	apply, merged, markers int
+	refused, conflicts     int
+}
+
+// countApply counts the items of a result.
+func countApply(res *api.ReviewApplyResult) applyCounts {
+	n := applyCounts{apply: res.Applied, refused: res.Refused, conflicts: res.Conflicts}
+	for _, it := range res.Items {
+		if it.Action != api.ReviewApplyItemActionMerge || it.Status != api.ReviewApplyItemStatusApplied && it.Status != api.ReviewApplyItemStatusPlanned {
+			continue
+		}
+		if n.merged++; derefInt(it.MergeConflicts) > 0 {
+			n.markers++
+		}
+	}
+	return n
+}
+
+// mergedText tells the number of merges, for the end of a sentence, or
+// returns "".
+func (n applyCounts) mergedText() string {
+	switch {
+	case n.merged == 0:
+		return ""
+	case n.markers == 0:
+		return fmt.Sprintf(" (%d merged with the host version)", n.merged)
+	}
+	return fmt.Sprintf(" (%d merged with the host version, %d with conflict markers)", n.merged, n.markers)
+}
+
 // applyQuestion returns the question that apply asks before it applies or
 // discards all the changes of d. It returns false when there is nothing
 // to ask, because apply refuses all the changes.
-func applyQuestion(d *api.ReviewDiff, name string, refused int, o *applyFlags) (string, bool) {
+func applyQuestion(d *api.ReviewDiff, name string, n applyCounts, o *applyFlags) (string, bool) {
 	if o.discard {
 		return fmt.Sprintf("Discard %s of sandbox %s? The host workspace does not change.", plural(len(d.Changes), "change"), clean(name)), true
 	}
-	n := len(d.Changes) - refused
-	if n <= 0 {
+	if n.apply <= 0 {
 		return "", false
 	}
-	q := fmt.Sprintf("Apply %s to %s", plural(n, "change"), clean(d.Workspace))
-	if refused > 0 {
-		q += fmt.Sprintf(" (apply refuses %s more)", plural(refused, "change"))
+	q := fmt.Sprintf("Apply %s to %s", plural(n.apply, "change"), clean(d.Workspace)) + n.mergedText()
+	if n.refused > 0 {
+		q += fmt.Sprintf(" (apply refuses %s more)", plural(n.refused, "change"))
+	}
+	if o.skip && n.conflicts > 0 {
+		q += fmt.Sprintf(" (apply leaves out %s in conflict)", plural(n.conflicts, "change"))
 	}
 	return q + "?", true
 }
@@ -776,7 +1044,27 @@ func retryApply(name string, o *applyFlags) string {
 	if o.discard {
 		s += " --discard"
 	}
+	if o.ignored {
+		s += " --ignored"
+	}
+	switch {
+	case o.markers:
+		s += " --conflict-markers"
+	case o.merge:
+		s += " --merge"
+	}
+	if o.skip {
+		s += " --skip-conflicts"
+	}
 	return s + " -f"
+}
+
+// ignoredHint tells how to select the changes of the ignored paths.
+func (o *applyFlags) ignoredHint() string {
+	if o.discard {
+		return "Add --ignored to discard them too."
+	}
+	return "Add --ignored to apply them too."
 }
 
 // setSeen sets the paths and the expect digests of req to the changes that
@@ -906,7 +1194,7 @@ func (a *app) chooseChanges(ctx context.Context, c *client.Client, name string, 
 				// The patch reads the sandbox again. The digests of the
 				// diff tie it to the apply: the daemon shows only these
 				// changes, and the apply writes only these changes.
-				po := &client.PatchOptions{Paths: []string{ch.Path}, Expect: seenUnder(d.Changes, ch.Path)}
+				po := &client.PatchOptions{Paths: []string{ch.Path}, Ignored: o.ignored && d.Ignored != nil, Expect: seenUnder(d.Changes, ch.Path)}
 				if err := a.showPatch(ctx, c, name, po, a.useColor("auto")); err != nil {
 					return nil, err
 				}
@@ -947,15 +1235,57 @@ func (a *app) chooseChanges(ctx context.Context, c *client.Client, name string, 
 // doApply sends an apply request and shows the result. workspace is the
 // host workspace for the summary, or empty when the CLI does not know it.
 func (a *app) doApply(ctx context.Context, c *client.Client, name, workspace string, req api.ReviewApply, o *applyFlags) error {
-	res, err := c.ApplySandboxChanges(ctx, name, req)
+	res, err := a.sendApply(ctx, c, name, req)
 	if err != nil {
-		return err
+		return a.applyError(err)
 	}
 	return a.applyResult(res, name, workspace, o)
 }
 
+// sendApply sends an apply request.
+func (a *app) sendApply(ctx context.Context, c *client.Client, name string, req api.ReviewApply) (res *api.ReviewApplyResult, err error) {
+	what := "Applying the changes of sandbox " + clean(name)
+	switch {
+	case req.DryRun != nil && *req.DryRun:
+		what = "Checking the changes of sandbox " + clean(name)
+	case req.Discard != nil && *req.Discard:
+		what = "Discarding the changes of sandbox " + clean(name)
+	}
+	err = a.slow(what, func() error {
+		res, err = c.ApplySandboxChanges(ctx, name, req)
+		return err
+	})
+	return res, err
+}
+
+// applyError gives a clear error when the daemon does not know a field of the
+// apply request, because it is older than this CLI.
+func (a *app) applyError(err error) error {
+	switch f := client.UnknownField(err); f {
+	case "":
+		return err
+	case "merge", "conflict_markers", "skip_conflicts", "ignored":
+		return a.oldDaemon("use --" + strings.ReplaceAll(f, "_", "-"))
+	default:
+		return a.oldDaemon(fmt.Sprintf("use the setting %q of an apply", clean(f)))
+	}
+}
+
+// conflictOptions names the options that can still apply a change in
+// conflict.
+func (o *applyFlags) conflictOptions() string {
+	switch {
+	case !o.merge:
+		return "--merge or --overwrite"
+	case !o.markers:
+		return "--conflict-markers or --overwrite"
+	}
+	return "--overwrite"
+}
+
 // applyResult shows the result of an apply. It returns an error (exit code
-// 1) when a change is refused or in conflict.
+// 1) when a change is refused or in conflict, or when a file has conflict
+// markers.
 func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o *applyFlags) error {
 	switch {
 	case a.jsonOut():
@@ -975,7 +1305,7 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 				if reason != "" {
 					reason += "; "
 				}
-				reason += "use --overwrite"
+				reason += "use " + o.conflictOptions()
 			}
 			line := fmt.Sprintf("%-9s %-8s %s", oneLine(string(it.Status)), oneLine(string(it.Action)), review.QuotePath(it.Path))
 			if reason != "" {
@@ -986,6 +1316,7 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 	}
 	if !a.jsonOut() {
 		a.applySummary(res, name, workspace, o)
+		a.hiddenNotice(res.Git, res.Ignored, name, o.ignoredHint())
 	}
 	var msgs, hints []string
 	if res.Conflicts > 0 {
@@ -995,12 +1326,45 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 		} else {
 			// The dry run of runApply for a conflict is not a dry run of
 			// the user, so the text uses o.dryRun.
-			done := "apply wrote nothing"
-			if o.dryRun {
-				done = "apply writes nothing"
+			done := "so apply wrote nothing"
+			switch {
+			case o.skip && o.dryRun:
+				done = "and apply leaves " + itThem(res.Conflicts) + " out"
+			case o.skip:
+				done = "and apply left " + itThem(res.Conflicts) + " out"
+			case o.dryRun:
+				done = "so apply writes nothing"
 			}
-			msgs = append(msgs, fmt.Sprintf("%s in conflict with the host, so %s", isAre(res.Conflicts), done))
-			hints = append(hints, fmt.Sprintf("Examine the changes with: sandpit diff %s. To write over the host versions, add --overwrite.", name))
+			msgs = append(msgs, fmt.Sprintf("%s in conflict with the host, %s", isAre(res.Conflicts), done))
+			hint := fmt.Sprintf("Examine the changes with: sandpit diff %s.", name)
+			switch {
+			case !o.merge:
+				hint += " To put the changes of the host and of the sandbox together in the text files, add --merge."
+			case !o.markers:
+				hint += " To write the files with both versions between conflict markers, add --conflict-markers."
+			}
+			if !o.skip {
+				hint += " To apply only the other changes, add --skip-conflicts."
+			}
+			hints = append(hints, hint+" To write over the host versions, add --overwrite.")
+		}
+	}
+	if marked := markedFiles(res); len(marked) > 0 {
+		has := "have"
+		if len(marked) == 1 {
+			has = "has"
+		}
+		more := ""
+		if n := len(marked) - 5; n > 0 {
+			more = fmt.Sprintf(" and %d more", n)
+		}
+		files := strings.Join(marked[:min(len(marked), 5)], ", ") + more
+		if res.DryRun {
+			msgs = append(msgs, fmt.Sprintf("%s would get conflict markers", plural(len(marked), "file")))
+			hints = append(hints, "The host and the sandbox changed the same lines of "+files+".")
+		} else {
+			msgs = append(msgs, fmt.Sprintf("%s %s conflict markers", plural(len(marked), "file"), has))
+			hints = append(hints, "Correct on the host: "+files+". Each conflict starts with a line <<<<<<< host.")
 		}
 	}
 	if res.Refused > 0 {
@@ -1011,6 +1375,18 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 		return &cmdError{msg: strings.Join(msgs, "; "), hint: strings.Join(hints, " ")}
 	}
 	return nil
+}
+
+// markedFiles returns the files that have conflict markers after the apply, or
+// that would get them, in the form for the terminal.
+func markedFiles(res *api.ReviewApplyResult) []string {
+	var out []string
+	for _, it := range res.Items {
+		if derefInt(it.MergeConflicts) > 0 && (it.Status == api.ReviewApplyItemStatusApplied || it.Status == api.ReviewApplyItemStatusPlanned) {
+			out = append(out, review.QuotePath(it.Path))
+		}
+	}
+	return out
 }
 
 // applySummary prints the summary line of an apply to stderr.
@@ -1027,11 +1403,11 @@ func (a *app) applySummary(res *api.ReviewApplyResult, name, workspace string, o
 	case res.DryRun && o.discard:
 		a.infof("Dry run: apply would discard %s. It changed nothing.", n)
 	case res.DryRun:
-		a.infof("Dry run: apply would write %s to %s. It wrote nothing.", n, where)
+		a.infof("Dry run: apply would write %s to %s%s. It wrote nothing.", n, where, countApply(res).mergedText())
 	case o.discard:
 		a.infof("Discarded %s. The next start of sandbox %s removes them from the sandbox.", n, clean(name))
 	default:
-		a.infof("Applied %s to %s.", n, where)
+		a.infof("Applied %s to %s%s.", n, where, countApply(res).mergedText())
 	}
 }
 

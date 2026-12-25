@@ -16,6 +16,7 @@ import { RefName } from "../../components/RefName.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
+import { cloneWork } from "../../lib/clone.ts";
 import { type AppError, toAppError } from "../../lib/errors.ts";
 import { formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { href } from "../../lib/router.ts";
@@ -104,6 +105,42 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
           <Untrusted value={sb.clone.source} max={Limits.path} className="mono" />
         </Detail>
       ) : null}
+      {sb.clone?.origin ? (
+        <Detail label="Remote origin">
+          <Untrusted value={sb.clone.origin} max={Limits.path} className="mono" />
+        </Detail>
+      ) : null}
+      {sb.clone?.ready ? (
+        <Detail label="Work in the clone" testId="sandbox-clone-work">
+          {cloneWork(sb.clone) || "None"}
+          {sb.clone.checked_at ? <span className="muted"> (checked {formatTime(sb.clone.checked_at)})</span> : <span className="muted"> (not checked)</span>}
+        </Detail>
+      ) : null}
+      {sb.worktree ? (
+        <Detail label="Git worktree">
+          Branch <Untrusted value={sb.worktree.branch} max={Limits.short} className="mono" /> of{" "}
+          <Untrusted value={sb.worktree.repository} max={Limits.path} className="mono" />
+        </Detail>
+      ) : null}
+      {(sb.shared_with ?? []).length > 0 ? (
+        <Detail label="Shared with" testId="sandbox-shared">
+          <Untrusted value={(sb.shared_with ?? []).join(", ")} max={Limits.message} /> <span className="muted">(the same folder)</span>
+        </Detail>
+      ) : null}
+      {(sb.guard?.open ?? 0) > 0 ? (
+        <Detail label="Alerts" testId="sandbox-alerts">
+          <ul className="plain-list">
+            {(sb.guard?.alerts ?? []).slice(0, 5).map((a) => (
+              <li key={a.id}>
+                <Untrusted value={a.message} max={Limits.message} />
+              </li>
+            ))}
+          </ul>
+          <span className="muted">
+            {sb.guard?.open} open. To see and undo the changes, run: <code>sandpit guard ls</code>
+          </span>
+        </Detail>
+      ) : null}
       {sb.workdir ? (
         <Detail label="Start folder">
           <Untrusted value={sb.workdir} max={Limits.path} className="mono" />
@@ -112,7 +149,13 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
       {sb.review ? (
         <Detail label="Changes to review">
           {sb.review.pending ?? 0}
-          {sb.review.checked_at ? <span className="muted"> (checked {formatTime(sb.review.checked_at)})</span> : null}
+          {sb.review.checked_at ? (
+            <span className="muted">
+              {" "}
+              (checked {formatTime(sb.review.checked_at)}
+              {sb.review.unchecked ? "; there can be more now" : ""})
+            </span>
+          ) : null}
         </Detail>
       ) : null}
       <Detail label="Resources">{resourcesText(sb.resources)}</Detail>

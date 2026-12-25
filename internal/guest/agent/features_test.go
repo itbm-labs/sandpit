@@ -27,6 +27,8 @@ var optionalOps = []optionalOp{
 	{guestproto.OpDiskBuild, guestproto.FeatureDiskBuild, guestproto.Request{Layers: []guestproto.Layer{{MediaType: "m", Size: 1}}}},
 	{guestproto.OpReviewList, guestproto.FeatureReview, guestproto.Request{}},
 	{guestproto.OpReviewGet, guestproto.FeatureReview, guestproto.Request{Paths: []string{"a"}}},
+	{guestproto.OpReviewBoot, guestproto.FeatureReviewScan, guestproto.Request{}},
+	{guestproto.OpReviewSync, guestproto.FeatureReviewSync, guestproto.Request{}},
 	{guestproto.OpBrowserAccept, guestproto.FeatureBrowser, guestproto.Request{}},
 	{guestproto.OpAgentFiles, guestproto.FeatureAgentFiles, guestproto.Request{Files: []guestproto.AgentFile{{Path: "f"}}}},
 	{guestproto.OpLayerExport, guestproto.FeatureLayerExport, guestproto.Request{Exclude: []string{"/w"}}},
@@ -37,6 +39,7 @@ var optionalOps = []optionalOp{
 	{guestproto.OpPortWatch, guestproto.FeaturePortWatch, guestproto.Request{}},
 	{guestproto.OpDisplayStatus, guestproto.FeatureDisplay, guestproto.Request{}},
 	{guestproto.OpDisplayConnect, guestproto.FeatureDisplay, guestproto.Request{}},
+	{guestproto.OpQuiesce, guestproto.FeatureQuiesce, guestproto.Request{}},
 }
 
 // flagFeatures are the features of guestproto that have no operation of

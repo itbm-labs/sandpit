@@ -70,9 +70,11 @@ def sync_detailed(
      Copies the selected changes from the sandbox to the host workspace,
     or discards them (`discard`). The daemon first checks each change.
     It never applies a refused change, for example a symbolic link that
-    points out of the workspace, or a path in `.git`. When a change is
+    points out of the workspace, or a path in `.git`. It leaves out the
+    changes in `.git` folders and of ignored paths, as `GET
+    /v1/sandboxes/{id}/diff` does. When a change is
     in conflict with the host, the daemon writes nothing, unless
-    `overwrite` is true.
+    `overwrite`, `merge` or `skip_conflicts` is true.
 
     The answer is 200 also when changes are refused or in conflict. The
     status of each item tells the result. The largest request body is
@@ -116,9 +118,11 @@ def sync(
      Copies the selected changes from the sandbox to the host workspace,
     or discards them (`discard`). The daemon first checks each change.
     It never applies a refused change, for example a symbolic link that
-    points out of the workspace, or a path in `.git`. When a change is
+    points out of the workspace, or a path in `.git`. It leaves out the
+    changes in `.git` folders and of ignored paths, as `GET
+    /v1/sandboxes/{id}/diff` does. When a change is
     in conflict with the host, the daemon writes nothing, unless
-    `overwrite` is true.
+    `overwrite`, `merge` or `skip_conflicts` is true.
 
     The answer is 200 also when changes are refused or in conflict. The
     status of each item tells the result. The largest request body is
@@ -157,9 +161,11 @@ async def asyncio_detailed(
      Copies the selected changes from the sandbox to the host workspace,
     or discards them (`discard`). The daemon first checks each change.
     It never applies a refused change, for example a symbolic link that
-    points out of the workspace, or a path in `.git`. When a change is
+    points out of the workspace, or a path in `.git`. It leaves out the
+    changes in `.git` folders and of ignored paths, as `GET
+    /v1/sandboxes/{id}/diff` does. When a change is
     in conflict with the host, the daemon writes nothing, unless
-    `overwrite` is true.
+    `overwrite`, `merge` or `skip_conflicts` is true.
 
     The answer is 200 also when changes are refused or in conflict. The
     status of each item tells the result. The largest request body is
@@ -201,9 +207,11 @@ async def asyncio(
      Copies the selected changes from the sandbox to the host workspace,
     or discards them (`discard`). The daemon first checks each change.
     It never applies a refused change, for example a symbolic link that
-    points out of the workspace, or a path in `.git`. When a change is
+    points out of the workspace, or a path in `.git`. It leaves out the
+    changes in `.git` folders and of ignored paths, as `GET
+    /v1/sandboxes/{id}/diff` does. When a change is
     in conflict with the host, the daemon writes nothing, unless
-    `overwrite` is true.
+    `overwrite`, `merge` or `skip_conflicts` is true.
 
     The answer is 200 also when changes are refused or in conflict. The
     status of each item tells the result. The largest request body is

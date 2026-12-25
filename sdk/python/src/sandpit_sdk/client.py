@@ -42,6 +42,8 @@ from ._generated.models import (
     EventSinkCredential,
     Exec,
     ExecCreate,
+    GuardAlert,
+    GuardChange,
     Health,
     HostMount,
     Kit,
@@ -852,9 +854,24 @@ class Client(_Common):
             kw["timeout"] = _stream_timeout(self._http.timeout)
         return LogStream(self._open_stream(kw).response)
 
-    def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
-        """Start the operation that removes a sandbox and its disk. force also removes a sandbox that runs."""
-        return self._execute(_ops.remove_sandbox(id, force))
+    def remove_sandbox(self, id: str, *, force: bool = False, worktree: bool = False) -> Operation:
+        """Start the operation that removes a sandbox and its disk.
+
+        force also removes a sandbox that runs. worktree also removes the
+        Git worktree that is the workspace, and its branch when Sandpit
+        made it. The daemon refuses this when work is lost, also with
+        force. An older daemon ignores worktree.
+        """
+        return self._execute(_ops.remove_sandbox(id, force, worktree))
+
+    def check_sandbox_clone(self, id: str) -> Sandbox:
+        """Count the commits and the files that only the clone of a sandbox has.
+
+        The sandbox must be in clone mode. The daemon first gets the
+        commits into the host repository, unless the setting
+        clone.auto_fetch is off. The answer is the sandbox.
+        """
+        return self._execute(_ops.check_sandbox_clone(id))
 
     def recreate_sandbox(
         self, id: str, req: SandboxRecreate | Mapping[str, Any], *, idempotency_key: str | None = None
@@ -1102,13 +1119,23 @@ class Client(_Common):
 
     # Review mode. The paths, link targets and patches come from the guest.
 
-    def sandbox_diff(self, sandbox: str, *, paths: Sequence[str] | None = None, stat: bool = False) -> ReviewDiff:
-        """List the changes of a sandbox in review mode.
+    def sandbox_diff(
+        self,
+        sandbox: str,
+        *,
+        paths: Sequence[str] | None = None,
+        stat: bool = False,
+        git: bool = False,
+        ignored: bool = False,
+    ) -> ReviewDiff:
+        """List the changes of a sandbox in review or clone mode.
 
         paths selects the changes at these paths, or in these folders. stat
-        counts the added and the deleted lines of each text file.
+        counts the added and the deleted lines of each text file. The list
+        does not have the changes in .git folders and the changes of the
+        paths that .gitignore ignores: git and ignored add them.
         """
-        return self._execute(_ops.sandbox_diff(sandbox, paths, stat))
+        return self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
     def sandbox_patch(
         self,
@@ -1117,17 +1144,21 @@ class Client(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
     ) -> ByteStream:
-        """Return the changes of a sandbox in review mode as a patch in the format of git diff.
+        """Return the changes of a sandbox in review or clone mode as a patch in the format of git diff.
 
         context is the number of context lines, from 0 to 100. expect has
         the digests of the changes that you saw, from sandbox_diff: the
         daemon then gives a conflict when the changes of the patch are not
-        exactly these changes. The patch comes from the guest: escape the
+        exactly these changes. binary puts the content of the binary files
+        in the patch, and ignored adds the paths that .gitignore ignores.
+        The patch comes from the guest: escape the
         control characters before you show it on a terminal. Do not use a
         patch whose read failed. Close the stream at the end.
         """
-        return self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect))
+        return self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect, binary, ignored))
 
     def sandbox_patch_text(
         self,
@@ -1136,12 +1167,16 @@ class Client(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
         max_bytes: int | None = None,
     ) -> str:
         """Read the whole patch of sandbox_patch as UTF-8 text, up to max_bytes (default 64 MiB)."""
         limit = max_bytes if max_bytes and max_bytes > 0 else DEFAULT_MAX_PATCH_BYTES
         data = bytearray()
-        with self.sandbox_patch(sandbox, paths=paths, context=context, expect=expect) as s:
+        with self.sandbox_patch(
+            sandbox, paths=paths, context=context, expect=expect, binary=binary, ignored=ignored
+        ) as s:
             for chunk in s.response.iter_raw():
                 data += chunk
                 if len(data) > limit:
@@ -1571,6 +1606,42 @@ class Client(_Common):
         """Remove a volume. sandbox selects a sandbox volume."""
         self._execute(_ops.remove_volume(name, sandbox))
 
+    # The alerts of the workspace guards.
+
+    def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
+        """Give the new alerts of the workspace guards for a sandbox.
+
+        The daemon compares the files of the workspace that run programs on
+        the host with the start of the session. The answer has the open
+        alerts that no earlier call returned.
+        """
+        return self._execute(_ops.check_sandbox_guards(id))
+
+    def list_guard_alerts(self, *, sandbox: str | None = None, closed: bool | None = None) -> list[GuardAlert]:
+        """List the alerts of the workspace guards, the newest first."""
+        return self._execute(_ops.list_guard_alerts(sandbox, closed))
+
+    def guard_alert(self, id: str) -> GuardChange:
+        """Get an alert with its change. The text comes from the sandbox."""
+        return self._execute(_ops.guard_alert(id))
+
+    def restore_guard_alert(self, id: str) -> GuardAlert:
+        """Put the copy of an alert back.
+
+        The copy is a Git hook or a Git config value that Sandpit removed,
+        or a file as it was at the start of the session. A hook runs on the
+        host, so look at the change first.
+        """
+        return self._execute(_ops.restore_guard_alert(id))
+
+    def accept_guard_alert(self, id: str) -> GuardAlert:
+        """Close an alert, and change no file."""
+        return self._execute(_ops.accept_guard_alert(id))
+
+    def delete_guard_alert(self, id: str) -> None:
+        """Delete an alert and its copy."""
+        self._execute(_ops.delete_guard_alert(id))
+
     # API tokens.
 
     def list_tokens(self) -> list[Token]:
@@ -1810,9 +1881,13 @@ class AsyncClient(_Common):
             kw["timeout"] = _stream_timeout(self._http.timeout)
         return AsyncLogStream((await self._open_stream(kw)).response)
 
-    async def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
-        """Start the operation that removes a sandbox and its disk."""
-        return await self._execute(_ops.remove_sandbox(id, force))
+    async def remove_sandbox(self, id: str, *, force: bool = False, worktree: bool = False) -> Operation:
+        """Start the operation that removes a sandbox and its disk. See Client.remove_sandbox."""
+        return await self._execute(_ops.remove_sandbox(id, force, worktree))
+
+    async def check_sandbox_clone(self, id: str) -> Sandbox:
+        """Count the commits and the files that only the clone of a sandbox has. See Client.check_sandbox_clone."""
+        return await self._execute(_ops.check_sandbox_clone(id))
 
     async def recreate_sandbox(
         self, id: str, req: SandboxRecreate | Mapping[str, Any], *, idempotency_key: str | None = None
@@ -1995,9 +2070,17 @@ class AsyncClient(_Common):
         """Remove a published port. See Client.unpublish_port."""
         await self._execute(_ops.unpublish_port(sandbox, host_port, host_ip))
 
-    async def sandbox_diff(self, sandbox: str, *, paths: Sequence[str] | None = None, stat: bool = False) -> ReviewDiff:
-        """List the changes of a sandbox in review mode."""
-        return await self._execute(_ops.sandbox_diff(sandbox, paths, stat))
+    async def sandbox_diff(
+        self,
+        sandbox: str,
+        *,
+        paths: Sequence[str] | None = None,
+        stat: bool = False,
+        git: bool = False,
+        ignored: bool = False,
+    ) -> ReviewDiff:
+        """List the changes of a sandbox in review or clone mode."""
+        return await self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
     async def sandbox_patch(
         self,
@@ -2006,9 +2089,11 @@ class AsyncClient(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
     ) -> AsyncByteStream:
-        """Return the changes of a sandbox in review mode as a patch. See Client.sandbox_patch."""
-        return await self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect))
+        """Return the changes of a sandbox in review or clone mode as a patch. See Client.sandbox_patch."""
+        return await self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect, binary, ignored))
 
     async def sandbox_patch_text(
         self,
@@ -2017,12 +2102,16 @@ class AsyncClient(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
         max_bytes: int | None = None,
     ) -> str:
         """Read the whole patch as UTF-8 text, up to max_bytes (default 64 MiB)."""
         limit = max_bytes if max_bytes and max_bytes > 0 else DEFAULT_MAX_PATCH_BYTES
         data = bytearray()
-        async with await self.sandbox_patch(sandbox, paths=paths, context=context, expect=expect) as s:
+        async with await self.sandbox_patch(
+            sandbox, paths=paths, context=context, expect=expect, binary=binary, ignored=ignored
+        ) as s:
             async for chunk in s.response.aiter_raw():
                 data += chunk
                 if len(data) > limit:
@@ -2367,6 +2456,30 @@ class AsyncClient(_Common):
     async def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume."""
         await self._execute(_ops.remove_volume(name, sandbox))
+
+    async def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
+        """Give the new alerts of the workspace guards for a sandbox. See Client.check_sandbox_guards."""
+        return await self._execute(_ops.check_sandbox_guards(id))
+
+    async def list_guard_alerts(self, *, sandbox: str | None = None, closed: bool | None = None) -> list[GuardAlert]:
+        """List the alerts of the workspace guards, the newest first."""
+        return await self._execute(_ops.list_guard_alerts(sandbox, closed))
+
+    async def guard_alert(self, id: str) -> GuardChange:
+        """Get an alert with its change. The text comes from the sandbox."""
+        return await self._execute(_ops.guard_alert(id))
+
+    async def restore_guard_alert(self, id: str) -> GuardAlert:
+        """Put the copy of an alert back. See Client.restore_guard_alert."""
+        return await self._execute(_ops.restore_guard_alert(id))
+
+    async def accept_guard_alert(self, id: str) -> GuardAlert:
+        """Close an alert, and change no file."""
+        return await self._execute(_ops.accept_guard_alert(id))
+
+    async def delete_guard_alert(self, id: str) -> None:
+        """Delete an alert and its copy."""
+        await self._execute(_ops.delete_guard_alert(id))
 
     async def list_tokens(self) -> list[Token]:
         """List the API tokens, with no values."""

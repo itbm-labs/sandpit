@@ -106,7 +106,8 @@ self-hosted runner or a person on a real host tests these parts:
 | MicroVM helper (Windows) | `sandpit-vmm openvmm` and its child `openvmm.exe` | the user, with a restricted token in a job object | one OpenVMM microVM on WHP, user-space network stack (see [Windows](#windows)) |
 | Builder VM | `sandpit-vmm krun`, `vz` or `openvmm` | the user (rootless) or root | one VM that makes the base disk of a template; it stops with the daemon |
 | Export VM | the same as a builder VM | the same as a builder VM | one VM that reads the upper layer of a stopped microVM sandbox for a template save (see [Template save](#template-save)) |
-| Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a stopped sandbox; one short process for each call |
+| Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a sandbox (for an export, only a stopped one); one short process for each call |
+| Shadow keeper (gVisor, a sandbox with a shadow) | `sandpit-vmm shadow-keep` | as the helper, with only `CAP_SYS_ADMIN` and `CAP_DAC_READ_SEARCH` | a child of the helper that keeps the shadows over their paths (see [Shadows](#shadows)) |
 | Review refresher (gVisor, review mode) | `sandpit-vmm review-refresh` | as the helper, with only `CAP_SYS_ADMIN` | a child of the helper that refreshes the review overlay (see [File event replay](#file-event-replay)) |
 | Desktop app | `sandpit-desktop` | the user | Wails app; an API client of the daemon, like the CLI (see [Desktop app](#desktop-app)) |
 | Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
@@ -149,6 +150,8 @@ their job object, and Windows ends the job when the daemon ends.
   org-policy.json       digest and serial of the last valid organisation bundle
   agent-builds/<name>.log
                         output of the last build of an agent file (at most 8 MiB)
+  guard/                alerts of the workspace guards (package guardstore), mode 0700:
+                        index.json, <alert>/copy and <alert>/new
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
@@ -162,14 +165,21 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/sandboxes/<id>/
   sandbox.json          sandbox state (manager), with ports, ssh_agent,
                         file_events, clone, labels, mirror and the review summary
-  review-state.json     applied and discarded changes of review mode (manager)
+  review-state.json     applied and discarded changes and base records of review
+                        mode (manager)
+  review-base/          content of base files of review mode, by digest (manager),
+                        mode 0700
+  gitguard.json         hooks and config values of the start of the session (manager)
+  hostfiles.json        files that run on the host, at the start of the session (manager)
   kit.json              kit state with the argument values (kit sandbox), mode 0600
   ssh_host_ed25519_key  host key of the SSH endpoint, mode 0600
   upper/  work/         overlay upper and work folders (the sandbox disk)
   review/upper/  review/work/
                         upper and work folders of the review overlay (gVisor)
   docker/               /var/lib/docker of the guest (Docker on)
-  shadow/<n>/           shadow folders
+  shadow/<n>            shadow folders and shadow files
+  stage/<i>/            mount point of the stage of mount i (gVisor, only in
+                        the mount namespace of the helper)
   helper.lock           lock and process ID of the running helper (not on Windows)
   guest-files/          config.json, ca.pem, resolv.conf, hosts and
                         review-prune.json (driver writes)
@@ -312,9 +322,11 @@ the command line of the process. There are two special cases:
 - A sandbox name is 2 to 63 ASCII letters, digits, hyphens or periods. Each
   dot-separated part starts and ends with a letter or a digit. `default`,
   `global` and `system` are reserved. The default name is
-  `<agent>-<workspace base name>`, changed to a valid name. If the name is
-  taken by a sandbox for another workspace, the manager adds `-` and 4 hex
-  digits.
+  `<agent>-<workspace base name>`, changed to a valid name. For a worktree of
+  `--worktree`, the whole branch name is in place of the base name, so that
+  `feat/y` and `fix/y` give other names (`workspace.WorktreeName`). If the
+  name is taken by a sandbox for another workspace, the manager adds `-` and
+  4 hex digits.
 - Policy rules, secrets, audit records and events use the sandbox name as the
   scope, because the user types names. API paths accept an ID or a name.
 - The secret scope is `global`, a sandbox name or `account_<name>`. A
@@ -487,7 +499,10 @@ lock of the sandbox.
 A sandbox with the state `stopping` whose helper still runs does not go back
 to `running`: its guest can have the shutdown request already. The manager
 finishes the stop. The sandbox keeps the reason of the stop, for example the
-idle timeout. With automatic removal, it goes after the stop.
+idle timeout. The manager does not check the work of the agent again, so the
+state of the clone or of the review stays `unchecked`, and a remove asks
+first. With automatic removal, the sandbox goes after the stop, but not when
+it can have work that is not on the host.
 
 ### Faults in the daemon
 
@@ -605,7 +620,9 @@ from the network after the daemon starts. The rules are:
   - The workspace and the extra mounts, at their destinations (`rbind`). In
     clone mode, the workspace is read-only at `/run/sandbox/source` (see
     [Clone mode](#clone-mode)).
-  - The shadow folders, after the workspace.
+    A mount that has a shadow in it comes from its stage, not from the host
+    folder (see [Shadows](#shadows)).
+  - The shadow folders and files, after the workspace.
   - `/var/lib/docker` from `docker/`, when Docker is on.
 - runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=none --overlay2=none --allow-suid`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write --in-sandbox-cgroup=v2` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
 - `--host-uds=none` keeps the Unix sockets of the guest in the memory of
@@ -864,12 +881,14 @@ SSH agent forwarding and the file event replay add four optional calls:
 | `fs.events` | `fs-events` | A stream of batches of host file events for the replay. |
 | `disk.build` | `disk-build` | Only a builder VM: the layers of a new base disk. |
 
-Review mode, OAuth logins and template save add five more optional calls:
+Review mode, OAuth logins and template save add seven more optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
-| `review.list` | `review` | The entries of the upper layer of the review overlay, as `ReviewBatch` frames. |
+| `review.list` | `review` | The entries of the upper layer of the review overlay, as `ReviewBatch` frames. With `no_hash` (feature `review-scan`), the entries have no SHA-256. |
+| `review.boot` | `review-scan` | The entries that the upper layer had at the start of the sandbox, after the prune, in the same frames. |
 | `review.get` | `review` | A tar stream of the named entries of the upper layer. |
+| `review.sync` | `review-sync` | The host versions of applied files (`ReviewSync`), in batches, with one answer for each file (`ReviewSynced`). |
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
@@ -890,6 +909,13 @@ The listening ports add one more optional call:
 | Call | Feature | Use |
 | --- | --- | --- |
 | `port.watch` | `port-watch` | A stream of the TCP ports that programs of the guest listen on (`PortList`). |
+
+The stop of a sandbox in clone mode or in review mode adds one more optional
+call:
+
+| Call | Feature | Use |
+| --- | --- | --- |
+| `quiesce` | `quiesce` | Ends all processes and keeps the guest agent (see [The check at a stop](#the-check-at-a-stop)). |
 
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
@@ -1416,12 +1442,30 @@ and the guest agent replays the events. The pipeline:
    macOS, one FSEvents stream for each watch (see below).
 2. `fsevents.Watch` for each sandbox: 50 ms coalescing, one event for each
    path in a batch, at most 4096 waiting paths, then one `overflow` event.
+   When 128 events or more wait, the time doubles, up to 1 s. 1024 waiting
+   events end the wait. Fewer events set the time back. A batch has at most
+   256 events, so that the guest needs less than 2 s for it.
 3. The `fsLoop` of the runtime calls `Watch.Replayed` before it writes a
-   batch. For 2 s, the watch then drops a host `IN_ATTRIB` on each replayed
-   path and its parent folder (the echo of the replay).
+   batch, and `Watch.Acked` after the ack. For 2 s after each call, the watch
+   then drops a host `IN_ATTRIB` on each replayed path and its parent folder
+   (the echo of the replay).
 4. `guestproto.WriteFSBatch` writes the batch on one `fs.events` stream.
 5. The guest replays the batch and writes one `FSAck`. The daemon reads it
    with `guestproto.ReadFSAck`. The ack is untrusted guest data.
+6. Before each batch, the guest agent looks in `/proc/*/fd` for an inotify or
+   fanotify instance (`fswatchers.go`). With none, it does no operation on the
+   files. It still looks up the names of FUSE roots again. In a Linux guest, it
+   also reads the watches in `fdinfo`, and an instance with no watch on the
+   device of a root does not count. gVisor does not show the watches. A found
+   instance counts for 5 s.
+7. While a program watches files, the guest agent has an inotify instance of its
+   own on the folders of the roots (`fsseen.go`), at most 1024 folders. For each
+   event of the guest, it keeps the state of the path: the inode, the mode, the
+   size and the times. When a host event comes and the path still has this
+   state, the change came from the guest, and there is no replay. The state after
+   a replay counts too, so a late echo makes no loop. An event for the attributes
+   does not cover a host event for the data. A missing or different state gives
+   a replay.
 
 A 30 s deadline covers the write of a batch and the read of its ack. A
 failed stream opens again with a backoff of 0.2 s to 30 s. A confirmed
@@ -1534,6 +1578,142 @@ limited. The stream gives absolute paths and merged flags:
 The mapping of the stream events has no cgo, so its tests and
 `FuzzStreamEvent` also run on Linux.
 
+## Workspace guards
+
+Three parts look for code that a sandbox leaves for the host:
+
+- `workspace.GitGuard` watches the hooks and the config of each Git directory
+  that the sandbox can write.
+- `workspace.ScanHostFiles` and `CompareHostFile` compare the other files that
+  run programs on the host (`hostRules` in `hostrun.go`). The manager takes a
+  baseline at the start of the sandbox (`hostfiles.json`), and compares at the
+  end of an agent session, at a stop and at `POST .../guard/check`. There is no
+  watcher: a scan reads only the names of the rules in the top folder of each
+  writable mount, at most 512 files. It keeps at most 256 KiB of each file and
+  8 MiB of all.
+- `guardstore.Store` keeps the alerts and the copies in the state folder. It is
+  not in the data folder of the sandbox, so a removal of the sandbox does not
+  delete a hook of the user.
+
+Rules:
+
+- The guard first renames a hook to `sandpit-quarantine-<name>-<time>` in the
+  Git directory, then gives the content to `GuardConfig.Keep`, and removes the
+  renamed file only when `Keep` has the copy. A stop of the daemon between two
+  steps leaves the file under the new name.
+- The search compares names as the file system does. When a folder has no `.git`,
+  but an entry that differs only in the letter case or that has a character
+  outside ASCII, `gitEntry` asks the file system for `.git`. It does the same for
+  `HEAD`, `objects` and `refs` of a bare repository. The guard opens all other
+  names through the file system, and compares the names of file events with no
+  regard to the letter case.
+- The guard edits a config file only with `editGitConfig`. It reads its own
+  result again, and gives up when a variable is not as it must be. It writes a
+  temporary file and renames it.
+- A dangerous value never stays because of the limits of the store or of the
+  guard. When `Keep` fails, the value goes to a `sandpit-quarantine-config-…`
+  file. When the guard cannot read or edit the file, it renames the file and
+  writes the content of its last check. After an error it does not note the file
+  as checked, so it tries again at each check. The alert for the error goes out
+  one time, and `Verified` is false.
+- The baseline of a session (`gitguard.json`) has the content of the config
+  files (at most 1 MiB for each file, and 8 MiB for all), so that the guard can
+  do the same after an outage of the daemon.
+- When the store has no room, the manager puts the alert into the warnings of the
+  sandbox (`noteUnkept`), with a limit. `guard/check` returns it one time with
+  no ID.
+- A restore first tells each guard of a running sandbox (`Trust`) and each
+  saved baseline that the hook or the value is good. `Hold` stops the guards
+  while the manager writes the file.
+- The same change again counts up the alert, and makes no new one. An event
+  for the stream goes out each time.
+- `guard/check` marks the alerts that it returns as seen. So `run`, `attach`
+  and `stop` tell each alert one time.
+
+## Files of guest root
+
+On gVisor with no root, a file of guest root has a subordinate ID on the host.
+`sandpit-vmm give-back` runs in the outer user namespace, where the user is ID 0
+and can change the owner of each file with a mapped ID (package `ownership`):
+
+- The walk opens each entry relative to its folder, with `openat2` and
+  `RESOLVE_BENEATH` and `RESOLVE_NO_XDEV`. It reads the owner from the open
+  entry and changes the owner of the open entry (`fchownat` with
+  `AT_EMPTY_PATH`). So a running sandbox cannot make it change another file. A
+  symbolic link gets a new owner itself, and the walk never follows it.
+- The kernel removes the set-user-ID and set-group-ID bits of a file at a change
+  of the owner.
+- The kernel shows an ID with no mapping as 65534, and refuses a change of it.
+  The walk skips such a file.
+- The driver implements `backend.OwnerFixer` with this command. The manager calls
+  it after a stop, after a sandbox ended by itself, and before a remove. It
+  selects only the ID of guest root, and only files whose time of birth is not
+  before the creation of the first sandbox with the folder. The subordinate
+  range is not only for Sandpit: rootless Podman uses it too.
+- A walk at a stop ends after 15 seconds, and a walk before a remove after 30
+  seconds. The remove of a worktree takes all IDs, because the folder goes.
+- `sandpit fix-ownership` runs the same command with no daemon. Both use package
+  `nsexec` to start `sandpit-vmm` in the namespace.
+
+## Shadows
+
+A shadow is a mount of `shadow/<n>` over a path in the workspace. It is a
+folder or a file (`backend.Shadow.File`). `resolveShadows` in
+`internal/sandbox/shadow.go` finds the type at the create, and the state file
+keeps it (`shadow_files`). A pattern such as `.env*` becomes paths at the
+create (`addMatches`), after a new worktree has its files. The state file has
+only the paths.
+
+An update adds and removes shadows in the same way (`newShadows` in
+`internal/sandbox/update.go`). Each path keeps its number `<n>`
+(`shadow_dirs`), also when the shadow goes, so its data comes back with the
+shadow. When the type of the path changed, the shadow gets a new number, and
+the old data stays on the disk with no path. The new mounts apply at the next
+start.
+
+The Linux kernel removes a mount when a program in another mount namespace
+deletes its mount point, or renames another file over it. Many editors save a
+file in this way. Then the sandbox would see the file of the host. So a
+keeper (`internal/cover`) looks at each path and mounts the shadow again when
+another file or folder is there. It never makes a path that the host deleted,
+and it follows no symbolic link. For each shadow, it holds a copy of the
+mount that is not in the mount tree (`open_tree`), and puts it on the new
+file with `move_mount`.
+
+On gVisor, the keeper is the process `sandpit-vmm shadow-keep`:
+
+1. The helper binds each mount that has a shadow in it at `stage/<i>` of the
+   data folder and shares this mount. The stage is not in the runtime
+   folder, because the jail of the helper keeps the access to that folder.
+2. The helper starts the keeper. The keeper mounts all shadows on the stages,
+   drops its capabilities but `CAP_SYS_ADMIN` and `CAP_DAC_READ_SEARCH`, and
+   loads a seccomp filter with no sockets and no processes. When a shadow
+   file cannot cover its path, the start of the sandbox fails.
+3. runsc binds the stage at the path of the workspace. The mounts in the
+   namespace of the gofer are slaves of the stage, so each new mount on the
+   stage comes to them. runsc also binds each shadow at its own path. This
+   second mount makes gVisor refuse to delete or replace the path (`EBUSY`).
+   Without it, a rename in the sandbox would replace the file of the host.
+4. The keeper waits for an inotify event of a folder on a path, or for a
+   change of its mount tree (`/proc/self/mountinfo`), and looks again.
+
+In review mode, the merged view needs no keeper on gVisor: an overlay keeps a
+file while a mount is on it, also when the host replaces the lower file.
+
+In a microVM, the keeper is in the guest agent
+(`internal/guest/agent/shadowkeep_linux.go`). virtio-fs gives no event for a
+change of the host. The kernel finds the new file only at the first look-up
+after the lifetime of the name (5 s in libkrun), and then removes the mount.
+So the keeper asks for each name one time each second. A look-up with
+`LOOKUP_EXCL` always goes to the host and starts the lifetime again, so the
+keeper is the first to see the new file. In review mode, the overlay keeps the
+old name, and each access gives `ESTALE`. The keeper then removes its mount,
+drops the names of the overlay with a remount, and mounts the shadow again.
+
+There is a short time between the change of the host and the new mount. See
+[Shadow files](../workspaces.md#shadow-files) for the limits that the user
+must know.
+
 ## Clone mode
 
 In clone mode, the guest works on its own clone, and the host repository
@@ -1556,13 +1736,91 @@ stays read-only for the guest:
    the agent starts (at most 10 minutes). Then `clone.ready` is true. A
    failed clone gives the state `error`. A stop during the clone gives the
    state `stopped`, and the next start tries again.
-5. Remove removes the remote only when its URL is still `sandpit::<name>`
-   (`workspace.RemoveRemote`). A remote that the user changed stays.
+5. Between the clone and `clone.ready`, `setupClone` adds the remote `origin`
+   and the files that Git does not give (see below). It can run two times,
+   because the daemon can stop in it.
+6. Remove removes the remote only when its URL is still `sandpit::<name>`
+   (`workspace.RemoveRemote`). A remote that the user changed stays. The
+   branches `refs/remotes/sandpit-<name>/*` with commits that no other ref
+   has stay too. A create with the same name moves them to
+   `sandpit-<name>_<N>` (`workspace.KeepRemoteRefs`).
+
+The commits of the agent are only on the sandbox disk. The manager checks the
+clone at a stop, before a forced remove of a running sandbox, and at
+`POST /v1/sandboxes/{id}/clone/check`, which the CLI calls after an attach
+(`internal/sandbox/clonesync.go`):
+
+1. A shell script in the guest gives the branches, the HEAD, the tags, the
+   number of new commits, the number of stash entries and the entries of
+   `git status`. The manager parses this answer with limits (`probeParser`).
+2. When the clone has a tag that the host does not have, a second script gives
+   the commits that no branch, no remote and no commit of the host has
+   (`internal/sandbox/clonetags.go`). Such a tag, and a detached HEAD, get the
+   name of an extra branch: `tags/<tag>` and `detached-HEAD`.
+3. When the host lacks a commit and `clone.auto_fetch` is on, one more script
+   writes a bundle into the Git folder of the clone. The script waits for a
+   line on stdin, because the guest drops the output of a command that nobody
+   reads. The bundle goes through a file and not through stdout, because an
+   exec stream has no back pressure.
+4. The manager reads the bundle header (`workspace.ReadBundle`), and gives
+   the pack, at most 1 GiB, to `git unpack-objects --strict` when it is
+   small, else to `git index-pack --strict --fix-thin`.
+5. The manager checks that the new commits are complete, and writes
+   `refs/remotes/sandpit-<name>/*` with `git update-ref`.
+6. The manager counts the commits that no ref of the host has
+   (`unfetched_commits`) and the commits that only the refs of the remote
+   have (`unmerged_commits`), and writes the numbers to `sandbox.json`.
+
+The agent can change the config of a host repository that another sandbox has
+in direct mode, so the manager does not trust the config. The commands on
+objects run with a private Git directory that has only the plain keys of the
+config (`workspace.ObjectStore`). A check that fails never stops the stop or
+the remove: `clone.unchecked` stays true, and the remove gives a warning. Get
+and List count the commits on the host again when the refs changed
+(`workspace.RefsFingerprint`), so a merge changes the numbers at once.
+
+The remote `origin` (`internal/sandbox/cloneorigin.go`) has the URL of the
+host's `origin`, after `workspace.PublicRemoteURL` removed the credentials,
+the query and the fragment. A path of the host, a `file` URL and the URL of a
+remote helper give no `origin`. A script in the guest writes the config, gets
+the refs `refs/remotes/origin/*` from `/run/sandbox/source`, and sets
+`remote.pushDefault` and the upstream of the branch. An `origin` that does not
+work gives a warning, and the sandbox starts.
+
+The files that Git does not give (`internal/sandbox/includes.go` and
+`internal/workspace/hostfiles.go`) go to a clone and to a new worktree:
+
+- `git status` and `git ls-files` find them, with a private Git directory, so
+  no filter, hook or monitor of the repository runs. Git reads the index of
+  the repository and does not write it. `.worktreeinclude`
+  selects only ignored files. `--include` selects files that Git does not
+  track. `--include-uncommitted` adds the changed files and the new files, and
+  deletes the deleted ones.
+- `workspace.FileSet` reads and writes the files through `os.Root`, with a
+  limit for the number and the size. It skips a link that leads out of the
+  repository. For a clone, the files go as a tar stream to `OpFilesPut`.
+- With no `--include-uncommitted`, a clone gets a warning with the names of the
+  files that are not committed.
+- After the copy into a clone, a script in the guest keeps an index of all files
+  in `.git/sandpit-copied`, and the list of the files that differ from the commit
+  in `.git/sandpit-copied.list`. A later check compares the files with this
+  index, and does not count a file of the list that did not change.
+
+A diff of a clone (`internal/sandbox/clonediff.go`) runs one script in the
+guest. The base is the merge base of the `HEAD` of the clone and the refs of
+the host, but not the refs of `sandpit-<name>`. The script copies the index of
+the agent, adds the new files with `git add --intent-to-add`, and writes the
+output of `git diff` to a file in the Git folder of the clone. The manager reads
+the file with a size limit, and parses the list with `review.ParseGitDiff`. For
+a stopped sandbox, git on the host compares the commits of the last check
+(`workspace.ObjectStore.Diff`).
 
 `git-remote-sandpit` is the `sandpit` binary with another program name
-(`cli.IsGitRemoteHelper`). It offers only the `connect` capability, and it
-connects only to `git-upload-pack`. It refuses push and
-`git archive --remote`. For a fetch it checks with
+(`cli.IsGitRemoteHelper`). It connects only to `git-upload-pack`. It refuses
+push and `git archive --remote`. For a stopped sandbox whose commits are all
+on the host, it answers `fallback` to `connect`, and then gives the branches
+of the last check with the `list` command. The objects are in the repository
+already. For a fetch from a running sandbox, it checks with
 `GET /v1/sandboxes/NAME` that the sandbox is in clone mode, runs and has a
 ready clone. Then it runs `git upload-pack --strict --timeout=600
 <clone.path>/.git` through the exec API, as the agent user and with no TTY.
@@ -1575,6 +1833,42 @@ Sandpit does not set `protocol.sandpit.allow`. Git then allows the
 `sandpit::` transport only for commands that the user runs, so a
 `.gitmodules` URL cannot use it. The Git guard reports `remote.<name>.vcs`
 as a dangerous config key, because it selects a remote helper.
+
+## The check at a stop
+
+In clone mode and in review mode, the work of the agent is only on the sandbox
+disk until the user takes it. Before each stop and before a forced remove, the
+manager counts this work (`internal/sandbox/stopcheck.go`):
+
+1. The state changes to `stopping`, and the manager sends `quiesce` with the
+   timeout of the stop. The guest agent sends SIGTERM to all processes, waits,
+   and then sends SIGKILL. After that, it starts only the scripts of the daemon
+   whose exec ID starts with `sandpit-clone-`.
+2. The manager checks the clone, or lists the upper layer. No process can make
+   a commit or write a file after this count.
+3. The manager stops the guest.
+
+The count is not the last word in these cases: the guest agent is older and has
+no `quiesce`, a process did not end, the count did not work, or the stop has the
+timeout 0. Then `clone.unchecked` or `review.unchecked` stays true, and a remove
+asks also when it knows no lost work. A start sets the field to true.
+
+## Worktrees
+
+`workspace.CreateWorktree` makes the worktree of `--worktree` in
+`<main work tree>.worktrees/<branch>`, also when the workspace is a linked
+worktree. When a later step of the create fails, `Worktree.Undo` removes the
+worktree and the branch that the create made. The state file has the main work
+tree, the branch and whether Sandpit made the branch (`WorktreeState`).
+
+`RemoveWithWorktree` removes the sandbox and then its worktree. The agent can
+write to the worktree until the stop, so the manager checks it two times:
+before the remove, so that a refusal keeps the sandbox, and after it. The check
+(`workspace.InspectWorktree`) refuses files that are not committed, commits
+that only the branch of the worktree or its detached `HEAD` has, submodules and
+a locked worktree. It also looks for Git repositories in the ignored folders, and
+refuses one with commits that no remote of it has. The manager refuses a folder that another sandbox mounts. A
+worktree that stays after the remove gives a warning in the operation.
 
 ## Official agent templates
 
@@ -1686,12 +1980,22 @@ and package `review` compares it with the host workspace.
 
 - A diff, a patch and an apply open a review run (`openReview`): the
   upper layer and an `os.Root` of the host workspace. The upper layer
-  comes from the guest agent of a running sandbox, or from the driver of a
-  stopped sandbox (`backend.ReviewReader`).
+  comes from the driver (`backend.ReviewReader`), or from the guest agent of
+  a running sandbox when the driver cannot read it on the host.
 - `review.Compare` compares each upper entry with the host entry, and
   gives a `Diff`. An upper entry that is the same as the host entry is not
-  a change (`Diff.Hidden`). A change is in conflict when the host changed
-  after the sandbox read the path.
+  a change (`Diff.Hidden`). A change is in conflict when the host entry is
+  not the base record of the path (see [The base records](#the-base-records)).
+- Compare only counts the changes in `.git` folders (`Diff.Git`) and of
+  ignored paths (`Diff.Ignored`), unless the request asks for them. So a
+  patch, an apply, the pending count and a move leave them out. The rules of
+  the ignored paths are in `internal/review/ignore.go`. They are those of
+  Git, with no Git command: a `.gitignore` file of the sandbox is guest
+  data, so the match has a limit of tests, and the daemon reads each file
+  with a limit of size. The host index tells the tracked files
+  (`internal/review/gitread.go`). `CountCommits` reads the loose commit
+  objects of the upper layer, and follows the parents from the branches and
+  `HEAD` of the sandbox to a commit that is not in the upper layer.
 - Compare refuses a symbolic link that points out of the workspace, an
   entry that is not a file, a folder or a link, an entry with an overlay
   redirect or metacopy attribute, a name that is not valid UTF-8, a name
@@ -1699,7 +2003,11 @@ and package `review` compares it with the host workspace.
   `.git` name. Apply never copies a refused change. Thus apply never writes
   Git metadata, hooks or configuration.
 - `review.WritePatch` writes the diff in the format of `git diff`. A file
-  of more than 8 MiB (`DefaultMaxFileBytes`) shows as a binary file. The
+  of more than 8 MiB (`DefaultMaxFileBytes`) shows as a binary file. Each
+  part has an `index` line with the full Git object IDs, because `git
+  apply` drops a binary file with no such line and gives no error. With
+  `binary`, a part has the content of both sides of the file
+  (`internal/review/gitblob.go`), up to 64 MiB for a file. The
   line diff is a copy of the diff package of Go (`internal/review/udiff.go`,
   see `NOTICE`).
 - `review.Apply` works in two passes. The first pass plans each item and
@@ -1710,33 +2018,155 @@ and package `review` compares it with the host workspace.
   renames the file over the target. Apply never writes through a symbolic
   link. When the daemon runs as root, the new entries get the owner of the
   workspace folder.
+- A merge (`merge` in the request) is a part of the first pass. For each text
+  file in conflict, apply reads the host file and the sandbox file, and
+  `mergeText` (`internal/review/merge3.go`) merges them from the content of
+  the base record. It is Go code with the rules of `git merge-file`, so it
+  needs no Git on the host. A limit of work stops a slow diff of guest data:
+  the merge then only finds more conflicts. The second pass writes the merged
+  file as the other files, when the host file is still the file of the first
+  pass.
+- `skip_conflicts` leaves out each change in conflict. A removed folder that
+  keeps an entry, and an entry in a folder that apply does not make, get the
+  status `skipped` too.
 - A discard records the selected upper entries, and copies nothing.
+
+### The base records
+
+The conflict check needs the version of each host entry that the sandbox
+started from. The upper layer does not tell it. The birth time of an upper
+file is not the time of the first write, because a program that saves a
+file with a new file and a rename makes a new upper file each time.
+
+- `review.State.Base` has one record (`review.Base`) for each path: the
+  type, the digest, the mode, the size and the change time of the host entry
+  when a list first had the path. Later lists do not change the record. A
+  path under a folder that the sandbox made has no record of its own.
+- The runtime of a sandbox in review mode scans the upper layer
+  (`reviewLoop` in `internal/sandbox/reviewbase.go`). A scan is a list with
+  no SHA-256. The time between two scans is 3 seconds, and up to 10 seconds
+  while nothing new shows. It is at least 20 times the duration of a scan. A
+  host file event gives a scan after 100 milliseconds. A diff, a patch, an
+  apply and a stop also record their list first. The daemon makes one more
+  scan of each running sandbox when it stops, for at most 2 seconds.
+- An apply writes the host files into a running sandbox (`review.sync`). Then
+  a list of before does not agree with the upper layer. A diff waits for these
+  writes, and makes its list again when they changed the sandbox after the list.
+- `State.ScannedAt` is the start of the last complete scan. When a new path
+  shows and its host entry changed after that time, nobody knows the order
+  of the two changes. The record then has `Changed`, and the change is in
+  conflict. The state file keeps `ScannedAt`, so the rule also covers the
+  time when no daemon ran.
+- A rename of a host folder does not change the times of the files in it. So
+  `Changed` is also set when the change time of a folder above the path is
+  after `ScannedAt`. For the entries of a folder that the sandbox removed, only
+  a folder whose change time is after its modification time counts: a rename
+  gives these times, and a new file in the folder does not.
+- A scan drops the records of the paths that are not in the list any more.
+  Under a removed or opaque folder, it keeps the records of the paths that the
+  host has or had, because the removal is a change of these paths.
+- The records of one sandbox have at most 128 MiB in the state file. After
+  that, a new path gets no record, and `State.Unrecorded` keeps the time. A
+  change with no record is in conflict when the host changed the file after
+  that time. A diff shows a warning until a scan has room for all paths. The
+  manager does not write a state file above 256 MiB, because it could not read
+  it.
+- After a start, the manager first reads the list of that start
+  (`State.Boot`, `review.boot`). It drops the records of the paths that the
+  prune removed. Without this step, a new edit of an applied file would be
+  in conflict with the host edits that the sandbox saw. A guest agent with
+  no such list keeps the old records, so it can show a conflict that is
+  none.
+- When the host and the sandbox have the same entry again, that entry is the
+  new base (`State.Observe`). An apply also sets the base.
+- The content of a text file of at most 1 MiB goes to the folder
+  `review-base` in the data folder, under its SHA-256: at most 128 MiB for
+  one sandbox. The merge of an apply needs it.
+- After a merge, the host file (`Base.Digest`) has more than the sandbox file.
+  The record then has the digest of that sandbox file in `Base.Guest`. While
+  both files stay the same, there is no change. A new version of the sandbox
+  is always in conflict, and its merge starts from the content of
+  `Base.Guest`.
+- A state file of an earlier version has no records. The first scan then
+  uses the create time of the sandbox as `ScannedAt`.
+
+### The host versions of applied files
+
+An applied entry stays in the upper layer until the next start, and it hides
+the host file. A later host change of the file would thus not show in the
+running sandbox. Nobody can remove the entry from the upper layer below a
+mounted overlay: the kernel does not define the result. So the guest agent
+writes the host version in the merged view, as a program of the sandbox does.
+
+- After each scan, `reviewRun.syncHost` looks for applied files whose host
+  version is not the version of the sandbox (`State.HostVersions`). It sends
+  at most 256 files and 32 MiB in one round, and no file of more than 8 MiB.
+- The files go in batches of at most 64 files and 16 MiB, so that the guest
+  agent looks for the writers of the files only two times for each batch.
+- Each item has the SHA-256 of the file that the sandbox must still have. The
+  guest agent changes nothing when the sandbox has another file, when the
+  file has two hard links, or when a process has the file open for writing.
+  A read lease of the kernel (`F_SETLEASE`) tells that. gVisor has no leases,
+  so the guest agent then reads the open files of all processes in `/proc`.
+  It compares the inode number, and also the name with the size and the time:
+  after apply writes the host file, the overlay of gVisor gives the name a
+  new number, but not the files that are open.
+- A round has at most 20 seconds, because it holds the review lock. After a
+  slow round, the next one waits at least four times the duration.
+- The guest agent writes a temporary file in the same folder and renames it
+  over the file. It keeps the old file under a second name. After the changes
+  of the batch, it looks for writers again. When a process opened the old file
+  in the meantime, the process gets its file back.
+- For each file that the sandbox took, `State.TakeHost` sets the applied
+  record and the base record to the host version. The next start then removes
+  the entry from the upper layer, as before.
+- The daemon removes a file in the sandbox only while the host still has the
+  folder of the file, and while the workspace is not empty. An empty
+  workspace can be the mount point of a volume that is not there.
 
 ### The review state and the prune list
 
 - `review-state.json` in the data folder keeps the upper entries that
-  apply copied (`Applied`) and that the user discarded (`Discarded`). The
-  manager writes it before the state file. `sandbox.json` keeps only a
-  summary.
+  apply copied (`Applied`) and that the user discarded (`Discarded`), and
+  the base records (`Base`). The manager writes it before the state file.
+  `sandbox.json` keeps only a summary.
 - At each start, the driver writes the prune list `review-prune.json`
   (`Spec.ReviewPrune`) to the guest files (gVisor) or to the boot share
   (microVM). Before the helper or stage 0 mounts the overlay, it removes
   these upper entries (`overlay.Prune`). So an applied change leaves the
   upper layer, and the guest then reads the host file.
 
-### Stopped sandboxes
+### Where the daemon reads the upper layer
 
-- gVisor: the upper layer is on the host. As root, the driver reads it in
+- gVisor: the upper layer is on the host, so the driver reads it there,
+  also while the sandbox runs (`backend.LiveReviewReader`). This is much
+  faster than a read through the guest. As root, the driver reads it in
   the daemon process. With no root, `sandpit-vmm review-list` and
   `sandpit-vmm review-get` read it in the outer user namespace of the
   sandbox. There they have the rights of root over the files of all the
-  IDs of the sandbox. The driver holds the lock of the sandbox while it
-  reads, and refuses a running sandbox. The review run holds the operation
-  lock of the sandbox, so no start changes the upper layer during the run.
+  IDs of the sandbox.
+- A read of a running gVisor sandbox is complete: a write that returned in
+  the guest is in the upper layer. `runsc` keeps no written data of the
+  merged view, and overlayfs writes to the inode of the upper file. The
+  sandbox can change the upper layer during the read. The driver never
+  follows a symbolic link, opens each name from the file descriptor of its
+  parent folder, and checks the inode after the open. Thus a name that the
+  sandbox swaps gives another entry of the upper layer or an error, and
+  never a file of the host. The daemon checks the content of a file
+  against the SHA-256 of the list.
+- For a stopped sandbox, the driver holds the lock of the sandbox while it
+  reads. The review run holds the operation lock of the sandbox, so no
+  start changes the upper layer during the run. A read of a running
+  sandbox holds no lock, so a stop does not wait for it.
 - MicroVM: the upper layer is in `disk.img`, so the host cannot read it.
-  The driver does not implement `backend.ReviewReader`. A diff of a
-  stopped microVM sandbox fails, and the error tells the user to start the
-  sandbox.
+  The guest agent of a running sandbox reads it. The driver does not
+  implement `backend.ReviewReader`. A diff of a stopped microVM sandbox
+  fails, and the error tells the user to start the sandbox.
+- At each start, after the prune and before the mount, the helper (gVisor)
+  or stage 0 (microVM) writes the list of the entries to `boot.list`, with
+  no SHA-256. The list has the format of `review.list`. The sandbox cannot
+  change it. The daemon reads it from the data folder, or with
+  `review.boot`.
 
 ### Limits of review mode
 
@@ -2310,9 +2740,9 @@ folders. Stage 0:
 5. Mounts the `/run` tmpfs first. Then it binds `docker/` of the read-write
    disk on the Docker folder, mounts the shares in path-depth order
    (`/run/sandbox/source`, then the workspace), and binds the shadow folders
-   of the read-write disk. A mount point in a share must not be a link or
-   be under one. A share with `agent_owner` (vz) gets the mount options
-   `uid` and `gid` of the agent user (see
+   and files of the read-write disk. A mount point in a share must not be a
+   link or be under one. A share with `agent_owner` (vz) gets the mount
+   options `uid` and `gid` of the agent user (see
    [The vz helper](#the-vz-helper-and-its-seatbelt-profile)).
 6. Copies the boot files into a read-only tmpfs on `/.sandpit`.
 7. Configures `eth0` as `192.168.127.2/30` through rtnetlink, and listens on
@@ -2375,8 +2805,8 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
   guest gets `ENOSPC` and the sandbox continues to run. `DiskUsage` is
   `st_blocks × 512`. A bigger limit does not grow an existing `disk.img`.
 - `Start` writes the boot share and `vm.json`. Mount `i` of the spec is the
-  share with the tag `m<i>`, and shadow folder `i` is `shadow/<i>` on the
-  read-write disk. A mount source must be a folder. It sets no Docker
+  share with the tag `m<i>`, and shadow `i` is the folder or the file
+  `shadow/<i>` on the read-write disk. A mount source must be a folder. It sets no Docker
   flags. It refuses a helper whose `Hello.Backend` is not the name of the
   driver.
 - `Stop` sends `shutdown` to the guest agent and waits for the VM to power
@@ -3254,7 +3684,8 @@ Package `internal/backend/plugin` is the host side:
 - The optional capabilities of a plug-in (`base_disk`,
   `device_disk_limit`, `disk_build` and `tree_remove`, and the optional
   interfaces for changes, review and disk moves) turn on the matching
-  interfaces of the backend.
+  interfaces of the backend. A plug-in with no `shadow_file` never gets a
+  shadow file: the create fails.
 
 `gvisorplug` is a test plug-in that serves the built-in gVisor driver over
 the protocol. It is not in a release.

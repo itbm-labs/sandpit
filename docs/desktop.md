@@ -215,6 +215,12 @@ To start, stop or remove more than one sandbox:
 3. For **Remove**, read the names in the dialog, and select the button to
    remove them.
 
+Before the app removes a sandbox, it asks. For a sandbox in clone mode, the
+question gives the commits and the files that only the clone has: this work is
+lost. For one sandbox with a Git worktree, select **Remove also the Git
+worktree** to remove the worktree and its branch too. See
+[Workspaces](workspaces.md#make-a-worktree-for-a-parallel-agent).
+
 #### Make a sandbox
 
 To make a sandbox:
@@ -268,7 +274,7 @@ you changed. For the other options, for example `--account`, `--restart` and
 | **Environment variables** | The variables of the agent, one `NAME=VALUE` on each line. The agent can read the values. For a key or a password, use a secret. |
 | **Agent arguments** | The arguments for each start of the agent. |
 | **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
-| **Shadow folders** | Paths in the workspace that get their own folder in the sandbox, for example `node_modules`. |
+| **Shadow folders** | Paths in the workspace that get their own folder or file in the sandbox, for example `node_modules` or `.env*`. See [Shadow folders](workspaces.md#shadow-folders). |
 | **New Git worktree branch** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
 | **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. You can remove the rule on the **Settings** tab of the sandbox. |
 | **Let the agent sign with SSH keys of this computer** | The sandbox can use the keys that you select. Sandpit asks you before each signature. |
@@ -488,6 +494,11 @@ long line, it shows the first part and a button for more. The app asks you
 before it applies such a file, unless you made it show all of the lines. The
 question names the files that you must look at, with the reason: for
 example, a file that programs on your computer can run.
+
+When a selected change is in conflict with the host, the question can merge
+the text files, or replace the changes on the host. The list does not have
+the Git data of the sandbox and the changes in ignored paths. A note tells how
+many there are. See [Review mode](workspaces.md#review-mode).
 
 The apply sends the digests of the files in the list, so it writes only the
 content that the app showed. When the sandbox changed a file after the

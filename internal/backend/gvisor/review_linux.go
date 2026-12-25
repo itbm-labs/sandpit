@@ -2,6 +2,7 @@ package gvisor
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -32,15 +34,31 @@ import (
 // (Spec.ReviewPrune), which the driver writes to the guest-files folder.
 //
 // The upper layer is on the host, so the driver can read it when the
-// sandbox is stopped (backend.ReviewReader). With root, the driver reads
-// it in this process. With no root, "sandpit-vmm review-list" and
-// "sandpit-vmm review-get" read it in the outer user namespace, where they
-// have the rights of root over the files of all the IDs of the sandbox.
-// The driver holds the lock of the sandbox while it reads, so the sandbox
-// cannot start, and it refuses a running sandbox. All data in the upper
-// layer comes from the guest, so it is untrusted.
+// sandbox is stopped, and also while the sandbox runs
+// (backend.LiveReviewReader). With root, the driver reads it in this
+// process. With no root, "sandpit-vmm review-list" and "sandpit-vmm
+// review-get" read it in the outer user namespace, where they have the
+// rights of root over the files of all the IDs of the sandbox. All data in
+// the upper layer comes from the guest, so it is untrusted.
+//
+// A read of a stopped sandbox holds the lock of the sandbox, so the sandbox
+// cannot start. A read of a running sandbox does not hold it, so that a
+// stop does not wait for a long list. This is safe:
+//
+//   - The driver only reads. The kernel does not allow a change of the
+//     upper layer below a mounted overlay, but it allows reads.
+//   - A write that returned in the guest is in the upper layer. runsc uses
+//     the shared file access for the merged view, so it keeps no written
+//     data, and overlayfs writes to the inode of the upper file.
+//   - The sandbox can change the upper layer during the read. The walk of
+//     the overlay package opens each name with O_NOFOLLOW from the file
+//     descriptor of its parent folder, refuses another file system, opens a
+//     file without a wait for a FIFO, and checks the inode after the open.
+//     So a name that the sandbox swaps can only give another entry of the
+//     upper layer, or an error, never a file of the host. The daemon checks
+//     the content of a file against the SHA-256 of the list.
 
-var _ backend.ReviewReader = (*driver)(nil)
+var _ backend.LiveReviewReader = (*driver)(nil)
 
 // reviewMount returns the mount of spec that is the lower layer of the
 // review overlay. checkSpec makes sure that only Mounts[0] can be one.
@@ -87,13 +105,21 @@ func splitReviewMount(spec *backend.Spec) ([]backend.Mount, *vmmconf.Review) {
 }
 
 // ReviewList writes the entries of the upper layer of the review overlay
-// of the stopped sandbox id to w, as guestproto.ReviewBatch frames: the
-// stream of guestproto.OpReviewList. A sandbox that has no upper layer yet
-// gives an empty list. It implements backend.ReviewReader.
-//
-// It refuses a running sandbox. It holds the lock of the sandbox while it
-// reads. After an error, the stream has no last batch.
+// of the sandbox id to w, as guestproto.ReviewBatch frames: the stream of
+// guestproto.OpReviewList. The sandbox can run. A sandbox that has no upper
+// layer yet gives an empty list. After an error, the stream has no last
+// batch. It implements backend.LiveReviewReader.
 func (d *driver) ReviewList(ctx context.Context, id string, w io.Writer) error {
+	return d.planReviewList(ctx, id, w, true)
+}
+
+// ReviewScan is ReviewList with no SHA-256 of the files. It implements
+// backend.LiveReviewReader.
+func (d *driver) ReviewScan(ctx context.Context, id string, w io.Writer) error {
+	return d.planReviewList(ctx, id, w, false)
+}
+
+func (d *driver) planReviewList(ctx context.Context, id string, w io.Writer, hash bool) error {
 	if _, _, err := d.dirs(id); err != nil {
 		return err
 	}
@@ -101,17 +127,34 @@ func (d *driver) ReviewList(ctx context.Context, id string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return d.reviewList(ctx, id, w, plan)
+	return d.reviewList(ctx, id, w, hash, plan)
+}
+
+// ReviewBoot writes the list that the helper made at the last start
+// (overlay.WriteBootList). The file is in a folder that the guest does not
+// see, and has the frames of the stream. It implements
+// backend.LiveReviewReader.
+func (d *driver) ReviewBoot(_ context.Context, id string, w io.Writer) error {
+	data, _, err := d.dirs(id)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(data, vmmconf.ReviewDir, guestproto.ReviewBootName), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
 }
 
 // ReviewGet writes a tar stream of the named entries of the upper layer of
-// the review overlay of the stopped sandbox id to w, in the sequence of
-// paths: the stream of guestproto.OpReviewGet (overlay.ReviewTar). It
-// implements backend.ReviewReader.
+// the review overlay of the sandbox id to w, in the sequence of paths: the
+// stream of guestproto.OpReviewGet (overlay.ReviewTar). The sandbox can
+// run. It implements backend.LiveReviewReader.
 //
-// It refuses more than guestproto.MaxReviewGetPaths paths, a path that
-// guestproto.CleanReviewPath refuses, and a running sandbox. It holds the
-// lock of the sandbox while it reads. It never follows a symbolic link in
+// It refuses more than guestproto.MaxReviewGetPaths paths, and a path that
+// guestproto.CleanReviewPath refuses. It never follows a symbolic link in
 // the upper layer.
 func (d *driver) ReviewGet(ctx context.Context, id string, paths []string, w io.Writer) error {
 	if _, _, err := d.dirs(id); err != nil {
@@ -124,9 +167,10 @@ func (d *driver) ReviewGet(ctx context.Context, id string, paths []string, w io.
 	return d.reviewGet(ctx, id, paths, w, plan)
 }
 
-// reviewList is ReviewList with the plan of the daemon user. A rootless
-// plan uses sandpit-vmm, a root plan this process.
-func (d *driver) reviewList(ctx context.Context, id string, w io.Writer, plan userns.Plan) error {
+// reviewList is ReviewList, or ReviewScan without hash, with the plan of
+// the daemon user. A rootless plan uses sandpit-vmm, a root plan this
+// process.
+func (d *driver) reviewList(ctx context.Context, id string, w io.Writer, hash bool, plan userns.Plan) error {
 	upper, ok, unlock, err := d.lockReview(id)
 	if err != nil {
 		return err
@@ -138,13 +182,22 @@ func (d *driver) reviewList(ctx context.Context, id string, w io.Writer, plan us
 		return err
 	}
 	if !plan.Rootless {
-		return writeReviewList(ctx, upper, w)
+		o := overlay.ReviewOptions{UserXattr: true}
+		if !hash {
+			o.HashBudget = -1
+		}
+		_, err := overlay.WriteReviewList(ctx, upper, o, w)
+		return err
 	}
 	pj, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
-	return d.reviewWithVMM(ctx, plan, nil, w, "review-list", "--src="+upper, "--plan="+string(pj))
+	args := []string{"review-list", "--src=" + upper, "--plan=" + string(pj)}
+	if !hash {
+		args = append(args, "--no-hash")
+	}
+	return d.reviewWithVMM(ctx, plan, nil, w, args...)
 }
 
 // reviewGet is ReviewGet with the plan of the daemon user. A rootless plan
@@ -170,7 +223,12 @@ func (d *driver) reviewGet(ctx context.Context, id string, paths []string, w io.
 		return tar.NewWriter(w).Close()
 	}
 	if !plan.Rootless {
-		return overlay.ReviewTar(ctx, upper, paths, true, w)
+		// The tar writer makes many small writes, and w is a pipe.
+		bw := bufio.NewWriterSize(w, reviewBuffer)
+		if err := overlay.ReviewTar(ctx, upper, paths, true, bw); err != nil {
+			return err
+		}
+		return bw.Flush()
 	}
 	pj, err := json.Marshal(plan)
 	if err != nil {
@@ -179,10 +237,14 @@ func (d *driver) reviewGet(ctx context.Context, id string, paths []string, w io.
 	return d.reviewWithVMM(ctx, plan, newPathListReader(paths), w, "review-get", "--src="+upper, "--plan="+string(pj))
 }
 
-// lockReview takes the lock of the sandbox id for a read of its review
-// overlay, and returns the upper layer folder and a function that releases
-// the lock. ok is false when the sandbox has no upper layer yet. It
-// refuses a running sandbox and a sandbox with no data folder. When it
+// reviewBuffer is the size of the buffer of the tar stream of reviewGet.
+const reviewBuffer = 256 << 10
+
+// lockReview prepares a read of the review overlay of the sandbox id. It
+// returns the upper layer folder, and a function to call after the read.
+// For a stopped sandbox, it holds the lock of the sandbox until then. For a
+// running sandbox, it holds no lock. ok is false when the sandbox has no
+// upper layer yet. It refuses a sandbox with no data folder. When it
 // returns an error, it does not hold the lock.
 func (d *driver) lockReview(id string) (upper string, ok bool, unlock func(), err error) {
 	data, _, err := d.dirs(id)
@@ -195,7 +257,8 @@ func (d *driver) lockReview(id string) (upper string, ok bool, unlock func(), er
 		return "", false, nil, err
 	}
 	if st, _ := d.status(id); st.State == backend.StateRunning {
-		return fail(fmt.Errorf("sandbox %s is running; the driver reads the review overlay only of a stopped sandbox", id))
+		unlock()
+		unlock = func() {}
 	}
 	switch fi, err := os.Lstat(data); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -279,39 +342,4 @@ func (r *pathListReader) Read(p []byte) (int, error) {
 		r.next++
 	}
 	return r.buf.Read(p)
-}
-
-// writeReviewList writes the entries of the upper layer at upper to w as
-// guestproto.ReviewBatch frames (overlay.ReviewList with the
-// "user.overlay." attributes), as "sandpit-vmm review-list" does. The list
-// stops at guestproto.MaxReviewEntries entries, and the last batch then
-// has Truncated set. After an error, the stream has no last batch.
-func writeReviewList(ctx context.Context, upper string, w io.Writer) error {
-	var pending []guestproto.ReviewEntry
-	flush := func(done, truncated bool) error {
-		rest := pending
-		for len(rest) > 0 || done {
-			n, err := guestproto.WriteReviewBatch(w, rest, done, truncated)
-			if err != nil {
-				return err
-			}
-			rest = rest[n:]
-			if len(rest) == 0 {
-				break
-			}
-		}
-		pending = pending[:0]
-		return nil
-	}
-	truncated, err := overlay.ReviewList(ctx, upper, overlay.ReviewOptions{UserXattr: true}, func(e guestproto.ReviewEntry) error {
-		pending = append(pending, e)
-		if len(pending) < guestproto.MaxReviewBatch {
-			return nil
-		}
-		return flush(false, false)
-	})
-	if err != nil {
-		return err
-	}
-	return flush(true, truncated)
 }

@@ -363,9 +363,10 @@ func (v *validator) shadows(s *Spec, field string) {
 		if !v.text(sub, sh, maxText, false) {
 			continue
 		}
+		sh = strings.TrimSuffix(sh, ":file")
 		clean := path.Clean(filepath.ToSlash(sh))
 		if sh == "" || clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
-			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules", quote(sh, 128))
+			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules or .env", quote(sh, 128))
 		}
 	}
 }

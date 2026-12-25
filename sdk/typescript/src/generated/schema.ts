@@ -69,9 +69,8 @@ export interface paths {
          *     (`gvisor`), a new disk limit also applies at once.
          *
          *     The disk limit of a microVM sandbox can only grow. A mount or a
-         *     shadow folder of a sandbox with kits cannot change. With a `run`
-         *     token, the sources of `add_mounts` must be in the roots of the
-         *     token.
+         *     shadow of a sandbox with kits cannot change. With a `run` token,
+         *     the sources of `add_mounts` must be in the roots of the token.
          */
         patch: operations["updateSandbox"];
         trace?: never;
@@ -348,6 +347,164 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{id}/clone/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count the commits and the changes of a sandbox in clone mode.
+         * @description Counts the commits that only the clone in the sandbox has, and the
+         *     files with changes that are not committed. With the setting
+         *     `clone.auto_fetch`, the daemon first gets the commits into the host
+         *     repository, as the branches `sandpit-<name>/*`. The answer is the
+         *     sandbox, with the numbers in `clone`.
+         *
+         *     The daemon does the same check when the sandbox stops, and before a
+         *     remove with `force`. For a stopped sandbox, the answer has the
+         *     numbers of the last check.
+         *
+         *     The sandbox must be in `clone` mode (else `invalid_argument`).
+         */
+        post: operations["checkSandboxClone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/guard/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare the files that run on the host, and give the new alerts of a sandbox.
+         * @description Compares the files of the workspace that run programs on the host with
+         *     the start of the session, for example `.vscode/tasks.json`. The answer
+         *     has the open alerts of the sandbox that no earlier call of this
+         *     operation returned: also those of the Git hooks and of the Git config.
+         *     The command line shows them at the end of an agent session.
+         *
+         *     The daemon does the same check when the sandbox stops, so the
+         *     operation also works for a stopped sandbox.
+         */
+        post: operations["checkSandboxGuards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the alerts of the workspace guards.
+         * @description The guards tell when a sandbox changes something that can run code on
+         *     the host: a Git hook, a value in the Git config that runs a program,
+         *     or a file such as `.vscode/tasks.json`. For a hook or a value that
+         *     Sandpit removed, the alert has a copy. The alerts with a copy stay
+         *     when you remove the sandbox.
+         */
+        get: operations["listGuardAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        /** Show an alert of the workspace guards with its change. */
+        get: operations["getGuardAlert"];
+        put?: never;
+        post?: never;
+        /** Delete an alert of the workspace guards and its copy. */
+        delete: operations["deleteGuardAlert"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put the copy of an alert back.
+         * @description Writes the Git hook or the Git config value that Sandpit removed
+         *     again, and the Git guards then trust it. For a file such as
+         *     `.vscode/tasks.json`, it writes the content of the start of the
+         *     session, or removes a file that was not there.
+         *
+         *     When another file is in the place, the daemon keeps it as the copy of
+         *     a closed alert with the action `replaced`. An alert with no copy
+         *     (`restorable` is false) gives `conflict`.
+         */
+        post: operations["restoreGuardAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close an alert, and accept the files as they are now. */
+        post: operations["acceptGuardAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sandboxes/{id}/diff": {
         parameters: {
             query?: never;
@@ -359,15 +516,34 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the changes of a sandbox in review mode.
-         * @description Compares the upper layer of the review overlay with the host
+         * List the changes of a sandbox in review or clone mode.
+         * @description This text is for the mode `review`. See the end for the mode `clone`.
+         *
+         *     Compares the upper layer of the review overlay with the host
          *     workspace now. A sandbox entry that is the same as the host file is
          *     not a change. The paths, link targets and line counts come from the
          *     guest, so they are untrusted data. Show them only as escaped text.
          *
-         *     The sandbox must be in `review` mode (else `invalid_argument`).
-         *     A stopped gVisor sandbox works. A stopped microVM sandbox gives
-         *     `conflict`: start it first.
+         *     Two kinds of changes are not in `changes`. `git` counts the changes
+         *     in the `.git` folders, which are private to the sandbox. `ignored`
+         *     counts the changes of the paths that `.gitignore` ignores. To get
+         *     them in `changes`, use the parameters `git` and `ignored`, or give
+         *     a `path` that is in a `.git` folder or that is ignored.
+         *
+         *     In the mode `review`, a stopped gVisor sandbox works. A stopped
+         *     microVM sandbox gives `conflict`: start it first.
+         *
+         *     In the mode `clone`, the answer has the difference between the newest
+         *     commit that the host repository also has and the files of the clone,
+         *     with the files that are not committed. `clone` tells the commits. The
+         *     request fetches no commits into the host repository: `POST
+         *     /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+         *     answer has only the commits that the daemon fetched before. The
+         *     changes have no digests, and `git` and `ignored` are not set. The
+         *     parameters `git` and `ignored` give `invalid_argument`.
+         *
+         *     A sandbox in another mode gives `invalid_argument`: it writes to the
+         *     host folder itself, or it has no workspace.
          */
         get: operations["getSandboxDiff"];
         put?: never;
@@ -389,7 +565,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get the changes of a sandbox in review mode as a patch.
+         * Get the changes of a sandbox in review or clone mode as a patch.
          * @description Streams the changes as a patch in the format of `git diff`. `git
          *     apply` can read it. The daemon finds the changes and reads the first
          *     4 MiB of the patch before it sends the status, so an error in that
@@ -438,9 +614,11 @@ export interface paths {
          * @description Copies the selected changes from the sandbox to the host workspace,
          *     or discards them (`discard`). The daemon first checks each change.
          *     It never applies a refused change, for example a symbolic link that
-         *     points out of the workspace, or a path in `.git`. When a change is
+         *     points out of the workspace, or a path in `.git`. It leaves out the
+         *     changes in `.git` folders and of ignored paths, as `GET
+         *     /v1/sandboxes/{id}/diff` does. When a change is
          *     in conflict with the host, the daemon writes nothing, unless
-         *     `overwrite` is true.
+         *     `overwrite`, `merge` or `skip_conflicts` is true.
          *
          *     The answer is 200 also when changes are refused or in conflict. The
          *     status of each item tells the result. The largest request body is
@@ -2549,13 +2727,46 @@ export interface components {
             backend?: string;
             resources?: components["schemas"]["Resources"];
             mounts?: components["schemas"]["Mount"][];
-            /** @description Workspace-relative paths that get a sandbox-local folder, for example `node_modules`. */
+            /** @description Workspace-relative paths that get a sandbox-local folder or file, for example `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when the host does not have it. An item with `*`, `?` or `[` that is not a path of the host is a pattern with the syntax of `.gitignore`, for example `.env*`. The sandbox gets each path that matches at the create. */
             shadows?: string[];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description Turns on the virtual display with this screen size. The display is fixed at create. */
             display?: components["schemas"]["DisplaySize"];
-            /** @description Make a Git worktree and a branch with this name on the host, and use it as the workspace. */
+            /**
+             * @description Make a Git worktree and a branch with this name on the host, and
+             *     use it as the workspace. The folder is
+             *     `REPOSITORY.worktrees/BRANCH`, next to the main work tree. A
+             *     worktree that has the branch is used as it is.
+             */
             worktree?: string;
+            /**
+             * @description The commit, the branch or the tag at which the new branch of
+             *     `worktree` starts. The default is the `HEAD` of `workspace`. When
+             *     the branch exists, it must contain the commit.
+             */
+            worktree_from?: string;
+            /**
+             * @description Files of the workspace that Git does not track, for the new clone
+             *     (mode `clone`) or the new `worktree`. Each item is a pattern in
+             *     the syntax of `.gitignore`, for example `.env`. A clone and a new
+             *     worktree always get the ignored files that the file
+             *     `.worktreeinclude` of the repository selects.
+             */
+            include?: string[];
+            /**
+             * @description Copy the changes of the workspace that are not committed into the
+             *     new clone or the new `worktree`: the changed files, and the new
+             *     files that Git does not ignore. Files that you deleted are also
+             *     deleted there. When it is false, a sandbox in the mode `clone`
+             *     gets a warning with the names of these files.
+             */
+            include_uncommitted?: boolean;
+            /**
+             * @description Give the clone the remote `origin` of the host repository, with no
+             *     credentials in the URL. Only for the mode `clone`. The default is
+             *     the setting `clone.origin`.
+             */
+            clone_origin?: boolean;
             env?: {
                 [key: string]: string;
             };
@@ -2668,9 +2879,9 @@ export interface components {
             /**
              * @description Remove the sandbox and its disk when it stops: after a stop, after
              *     the idle timeout, and when the agent ends. It stays when it stopped
-             *     because of an error, and when it has changes of review mode that
-             *     are not applied. It does not work with the restart policy
-             *     `unless-stopped`.
+             *     because of an error, when it has changes of review mode that are
+             *     not applied, and when it has work of clone mode that is not on the
+             *     host. It does not work with the restart policy `unless-stopped`.
              * @default false
              */
             auto_remove?: boolean;
@@ -2774,12 +2985,13 @@ export interface components {
             add_mounts?: components["schemas"]["Mount"][];
             /** @description Guest paths of the extra mounts to remove. */
             remove_mounts?: string[];
-            /** @description Workspace-relative paths that get a sandbox-local folder. */
+            /** @description Workspace-relative paths that get a sandbox-local folder or file, as `shadows` of a create. A pattern gives a shadow to each path that matches at the update. */
             add_shadows?: string[];
             /**
-             * @description Shadow folders to remove, as workspace-relative or guest paths. The
-             *     guest then sees the folder of the host. The data of the shadow
-             *     folder stays, and comes back when you add the folder again.
+             * @description Shadow folders and files to remove, as workspace-relative or guest
+             *     paths, not patterns. The guest then sees the folder or the file of
+             *     the host. The data of the shadow stays, and comes back when you add
+             *     the shadow again.
              */
             remove_shadows?: string[];
             restart_policy?: components["schemas"]["RestartPolicy"];
@@ -2794,12 +3006,14 @@ export interface components {
         /**
          * @description Settings of an update that wait for the next start of the sandbox. A
          *     field that is not set does not change. `resources` has only the limits
-         *     that change. `mounts` and `shadows` have the full new lists.
+         *     that change. `mounts` and `shadows` have the full new lists, and
+         *     `shadow_files` has the items of the new `shadows` that are files.
          */
         SandboxPending: {
             resources?: components["schemas"]["Resources"];
             mounts?: components["schemas"]["Mount"][];
             shadows?: string[];
+            shadow_files?: string[];
             /** @description The names of the environment variables that change. The values never show. */
             env?: string[];
         };
@@ -2910,6 +3124,136 @@ export interface components {
             path: string;
             /** @description True when the clone is complete. The daemon makes the clone at the first start. */
             ready: boolean;
+            /** @description The URL of the remote `origin` in the clone, with no credentials. Not set when the clone got no `origin`. */
+            readonly origin?: string;
+            /**
+             * Format: date-time
+             * @description The time of the last check of the clone. The numbers of the fields below are from this check.
+             */
+            readonly checked_at?: string;
+            /**
+             * @description True when the clone can have more commits and changes than the
+             *     numbers tell: the sandbox runs, or the daemon could not check
+             *     the clone before the stop.
+             */
+            readonly unchecked?: boolean;
+            /** @description The number of commits that are only on the disk of the sandbox. They are lost when you remove the sandbox. */
+            readonly unfetched_commits?: number;
+            /** @description The number of commits that the host repository has only in the branches of `remote`. */
+            readonly unmerged_commits?: number;
+            /** @description The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the same content. */
+            readonly uncommitted_files?: number;
+            /** @description The number of Git stash entries in the clone. They are lost when you remove the sandbox. */
+            readonly stashes?: number;
+            /** @description The branch of the clone. Not set when the HEAD of the clone is detached. */
+            readonly branch?: string;
+            /** @description The commit ID of the HEAD of the clone. */
+            readonly head?: string;
+            /**
+             * @description The branches of the clone. The commits that no branch has come
+             *     under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+             *     `detached-HEAD` for a detached HEAD. Not set when the clone has
+             *     more than 200 branches.
+             */
+            readonly branches?: components["schemas"]["CloneBranch"][];
+            /** @description Why the last check of the clone, or the last automatic fetch of its commits, did not work. */
+            readonly note?: string;
+        };
+        /** @description The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace. */
+        WorktreeInfo: {
+            /** @description The folder of the main work tree of the repository. The folder of the worktree is `Sandbox.workspace`. */
+            repository: string;
+            /** @description The branch of the create. The agent can change to another branch. */
+            branch: string;
+            /** @description True when Sandpit made the branch. */
+            new_branch: boolean;
+        };
+        /** @description The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one. */
+        CopiedFiles: {
+            /** @description The number of files. */
+            count: number;
+            /** @description The paths of the first files, relative to the top folder of the repository. */
+            names: string[];
+        };
+        /** @description The open alerts of the workspace guards for this sandbox. Not set when there is none. */
+        GuardInfo: {
+            /** @description The number of the open alerts. */
+            open: number;
+            /** @description The newest open alerts, at most 20, the newest first. */
+            alerts: components["schemas"]["GuardAlert"][];
+        };
+        /**
+         * @description An alert of a workspace guard. The names of files come from the
+         *     sandbox, so they are untrusted. No field has a value of the Git
+         *     config.
+         */
+        GuardAlert: {
+            /** @description The ID of the alert, for example `g-1a2b3c4d`. */
+            id: string;
+            sandbox_id: string;
+            /** @description The name of the sandbox. The sandbox can be removed. */
+            sandbox: string;
+            /**
+             * @description The kind of the alert, as in the `alert` event:
+             *     `git-hook-restored`, `git-config` or `host-file`. A later version
+             *     can have more.
+             */
+            kind: string;
+            /**
+             * @description What Sandpit did: `removed` (it removed a new file or value),
+             *     `restored` (it wrote the earlier file or value again), `moved` (it
+             *     moved the file to `moved_to`), `found` (the change is still
+             *     there), `failed` (it could not verify the file) or `replaced` (you
+             *     restored an alert, and this is the file that was there).
+             */
+            action: string;
+            /** @description The path of the file on the host. */
+            path?: string;
+            /** @description The key in the Git config. */
+            key?: string;
+            /** @description The parts of the file that changed, for example `scripts.postinstall`. */
+            parts?: string[];
+            /** @description What happened. */
+            message: string;
+            /**
+             * @description Who wrote the file: `sandbox` or `host`. Not set when Sandpit does
+             *     not know it. A file of the agent has your user ID, as a file of
+             *     your own programs.
+             */
+            writer?: string;
+            /** @description `open`, `accepted` or `restored`. */
+            state: string;
+            /** @description True when Sandpit has a copy that a restore can write. */
+            restorable: boolean;
+            /** @description The path of the copy on the host. Not set for a symbolic link and for a file that was not there. */
+            copy?: string;
+            /** @description The path where Sandpit moved the file because it could not make a copy. */
+            moved_to?: string;
+            /** @description The command that undoes the action of Sandpit or that removes the change, for example `sandpit guard restore g-1a2b3c4d`. */
+            command?: string;
+            /** Format: date-time */
+            first_at: string;
+            /** Format: date-time */
+            last_at: string;
+            /** @description How often the same change came. */
+            count: number;
+        };
+        GuardChange: {
+            alert: components["schemas"]["GuardAlert"];
+            /**
+             * @description The change as a unified diff, cut at about 256 KiB. For a file
+             *     that is still there, it is the change since the start of the
+             *     session. For a file or a value that Sandpit removed, it has the
+             *     removed text as new lines. It can have secrets of the Git config.
+             *     Empty when Sandpit has no text.
+             */
+            diff: string;
+        };
+        CloneBranch: {
+            /** @description The name of the branch, for example `main`. */
+            name: string;
+            /** @description The commit ID. */
+            commit: string;
         };
         AgentSession: {
             exec_id: string;
@@ -2952,7 +3296,10 @@ export interface components {
             resources: components["schemas"]["Resources"];
             /** @description The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. */
             mounts: components["schemas"]["Mount"][];
+            /** @description The paths in the sandbox that have a sandbox-local folder or file. */
             shadows?: string[];
+            /** @description The items of `shadows` that are files. The others are folders. */
+            shadow_files?: string[];
             /** @description The folder where the agent starts. */
             workdir?: string;
             /** Format: date-time */
@@ -3013,6 +3360,15 @@ export interface components {
              */
             listening_ports?: components["schemas"]["ListeningPort"][];
             clone?: components["schemas"]["CloneInfo"];
+            worktree?: components["schemas"]["WorktreeInfo"];
+            copied_files?: components["schemas"]["CopiedFiles"];
+            /**
+             * @description The names of the other running sandboxes that can write files in
+             *     the workspace of this sandbox. Not set when there is none. For
+             *     parallel agents, use the mode `clone` or `worktree`.
+             */
+            readonly shared_with?: string[];
+            guard?: components["schemas"]["GuardInfo"];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description The screen size of the virtual display. Not set for a sandbox with no display. */
             display?: components["schemas"]["DisplaySize"];
@@ -3959,7 +4315,7 @@ export interface components {
             lines_added: number;
             lines_deleted: number;
         };
-        /** @description The changes of a sandbox in review mode. */
+        /** @description The changes of a sandbox in review or clone mode. */
         ReviewDiff: {
             /** @description The name of the sandbox. */
             sandbox: string;
@@ -3971,7 +4327,53 @@ export interface components {
             truncated?: boolean;
             /** @description The number of sandbox entries that are the same as the host entry, and so are not changes. */
             hidden?: number;
+            git?: components["schemas"]["ReviewGitChanges"];
+            ignored?: components["schemas"]["ReviewIgnoredChanges"];
+            clone?: components["schemas"]["CloneDiff"];
             warnings?: string[];
+        };
+        /** @description The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode. */
+        CloneDiff: {
+            /** @description The newest commit of the clone that the host repository also has outside the remote of the sandbox. Empty when there is none. */
+            base: string;
+            /** @description The commit of the `HEAD` of the clone. Empty when the clone has no commits. */
+            head: string;
+            /** @description The branch of the clone. Not set for a detached `HEAD`. */
+            branch?: string;
+            /** @description The number of commits from `base` to `head`. */
+            commits: number;
+            /** @description True when the changes have also the files that are not committed. False for a stopped sandbox. */
+            uncommitted: boolean;
+        };
+        /**
+         * @description The changes in the `.git` folders of the sandbox that are not in the
+         *     list. They are private to the sandbox, because the daemon never
+         *     applies them. The counts come from the guest, so they are untrusted.
+         */
+        ReviewGitChanges: {
+            /** @description The number of changes in `.git` folders. */
+            changes: number;
+            /** @description The number of commits of the branches and of `HEAD` of the sandbox that the host does not have. */
+            commits: number;
+            /** @description True when the sandbox can have more commits than `commits`, for example in a pack file. */
+            commits_unknown: boolean;
+            /** @description True when the sandbox has a new Git stash. */
+            stash: boolean;
+        };
+        /** @description The changes of the paths that `.gitignore` ignores and that are not in the list. */
+        ReviewIgnoredChanges: {
+            /** @description The number of changes. */
+            changes: number;
+            /** @description The ignored paths with the most changes, for example `node_modules`. They come from the guest, so they are untrusted. */
+            paths: components["schemas"]["ReviewIgnoredPath"][];
+            /** @description The number of ignored paths that are not in `paths`. */
+            more_paths: number;
+        };
+        ReviewIgnoredPath: {
+            /** @description The path of an ignored folder or file. */
+            path: string;
+            /** @description The number of changes at the path. */
+            changes: number;
         };
         /** @description The digests of a change that the client saw. When they are not the digests of the change now, the change is a conflict. */
         ReviewExpect: {
@@ -3987,6 +4389,12 @@ export interface components {
              * @default 3
              */
             context?: number;
+            /** @description Put the content of the binary files in the patch, as `git diff --binary` does. */
+            binary?: boolean;
+            /** @description Also show the changes in the `.git` folders. The patch then has no part for them, because the daemon never applies them. */
+            git?: boolean;
+            /** @description Also show the changes of the paths that `.gitignore` ignores. */
+            ignored?: boolean;
             /** @description The digests of the changes that the client saw. With items, each change of the patch must be one of them, with the same digests. */
             expect?: components["schemas"]["ReviewExpect"][];
         };
@@ -4006,10 +4414,28 @@ export interface components {
              */
             dry_run?: boolean;
             /**
-             * @description Apply also the changes that are in conflict with the host.
+             * @description Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
              * @default false
              */
             overwrite?: boolean;
+            /**
+             * @description Merge the text files that the host and the sandbox changed, as
+             *     `git merge-file` does. The merge starts from the version of the
+             *     file that the sandbox started from. When both sides changed the
+             *     same lines, or the daemon does not have that version, the change
+             *     stays in conflict.
+             */
+            merge?: boolean;
+            /**
+             * @description Write also the merged files that have changes to the same lines.
+             *     Such a file has both versions between conflict markers. It needs
+             *     `merge`.
+             */
+            conflict_markers?: boolean;
+            /** @description Leave out the changes that are in conflict, and the changes that need them, and apply the others. */
+            skip_conflicts?: boolean;
+            /** @description Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path. */
+            ignored?: boolean;
             /**
              * @description The changes that you saw, with their digests. When `expect` has
              *     an item for a folder of `paths`, give an item for each change in
@@ -4020,15 +4446,20 @@ export interface components {
         };
         ReviewApplyItem: {
             path: string;
-            /** @enum {string} */
-            action: "write" | "delete" | "mkdir" | "symlink" | "chmod" | "discard";
             /**
-             * @description `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+             * @description `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
+             * @enum {string}
+             */
+            action: "write" | "merge" | "delete" | "mkdir" | "symlink" | "chmod" | "discard";
+            /**
+             * @description `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
              * @enum {string}
              */
             status: "applied" | "planned" | "skipped" | "refused" | "conflict";
-            /** @description Why the change is refused, in conflict or skipped. */
+            /** @description Why the change is refused, in conflict or skipped. For an applied change, it can hold a note. */
             reason?: string;
+            /** @description The number of conflicts with markers in the merged file. Set only when the file has conflict markers. */
+            merge_conflicts?: number;
         };
         ReviewApplyResult: {
             items: components["schemas"]["ReviewApplyItem"][];
@@ -4036,6 +4467,8 @@ export interface components {
             applied: number;
             refused: number;
             conflicts: number;
+            git?: components["schemas"]["ReviewGitChanges"];
+            ignored?: components["schemas"]["ReviewIgnoredChanges"];
         };
         /**
          * @description The processes in a running sandbox that the kernel of the host
@@ -4066,7 +4499,7 @@ export interface components {
         };
         /** @description The state of a sandbox in review mode. Set only in `review` mode. */
         ReviewInfo: {
-            /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. */
+            /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count. */
             pending: number;
             /**
              * @description The number of the changes in `pending` without the folders that
@@ -4084,6 +4517,12 @@ export interface components {
              * @description The time of the last apply or discard.
              */
             applied_at?: string;
+            /**
+             * @description True when the sandbox can have more changes than `pending` tells:
+             *     it ran after the last check, or the daemon could not count the
+             *     changes at the stop.
+             */
+            unchecked?: boolean;
         };
         /**
          * @description How an OAuth login gets the answer of the provider. `browser`: the
@@ -4849,6 +5288,8 @@ export interface components {
             workspace?: string;
             mounts?: components["schemas"]["Mount"][];
             shadows?: string[];
+            /** @description The items of `shadows` that are files. The others are folders. */
+            shadow_files?: string[];
             workdir?: string;
             template: components["schemas"]["TemplateRef"];
             resources: components["schemas"]["Resources"];
@@ -4865,7 +5306,7 @@ export interface components {
             created_at: string;
             /** @description The virtual display of the sandbox. The target daemon refuses the move when its organisation policy does not allow a display. */
             display?: components["schemas"]["DisplaySize"];
-            /** @description The guest paths of the folders of the shadow folders on the disk image, by the number of the folder. Not set means the order of `shadows`. */
+            /** @description The guest paths of the shadow folders and files on the disk image, by their number. Not set means the order of `shadows`. */
             shadow_dirs?: string[];
             restart_policy?: components["schemas"]["RestartPolicy"];
             /** Format: int64 */
@@ -5346,8 +5787,17 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The ID of the alert. */
+        GuardAlertID: string;
         /** @description Sandbox ID or name. */
         SandboxID: string;
+        /**
+         * @description Also show the changes in the `.git` folders. The daemon never applies
+         *     them, so each of them is refused, and a patch does not have them.
+         */
+        ReviewGit: boolean;
+        /** @description Also show the changes of the paths that `.gitignore` ignores. */
+        ReviewIgnored: boolean;
         /**
          * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
          *     repeated key returns the first response again (the API description
@@ -5469,6 +5919,18 @@ export interface operations {
             query?: {
                 /** @description Remove the sandbox also when it runs. */
                 force?: boolean;
+                /**
+                 * @description Remove also the Git worktree that is the workspace of the
+                 *     sandbox, and its branch when Sandpit made the branch
+                 *     (`Sandbox.worktree`). The request fails with `conflict` and
+                 *     removes nothing when work would be lost: a file is not
+                 *     committed, no other ref has a commit, the worktree is locked or
+                 *     has submodules, or another sandbox has a mount in it. Ignored
+                 *     files go with the worktree. When the sandbox changes the
+                 *     worktree after this check, the worktree stays, and
+                 *     `Operation.sandbox.warnings` tells why.
+                 */
+                worktree?: boolean;
             };
             header?: never;
             path: {
@@ -5844,6 +6306,174 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    checkSandboxClone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkSandboxGuards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alerts, the oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listGuardAlerts: {
+        parameters: {
+            query?: {
+                /** @description Show only the alerts of this sandbox (ID or name). The name of a removed sandbox also works. */
+                sandbox?: string;
+                /** @description Also show the alerts that you accepted or restored. The daemon deletes them after 30 days. */
+                closed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alerts, the newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardChange"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert, with the state `restored`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    acceptGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert, with the state `accepted`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getSandboxDiff: {
         parameters: {
             query?: {
@@ -5855,6 +6485,13 @@ export interface operations {
                 path?: string[];
                 /** @description Count the added and deleted lines of each text file. */
                 stat?: boolean;
+                /**
+                 * @description Also show the changes in the `.git` folders. The daemon never applies
+                 *     them, so each of them is refused, and a patch does not have them.
+                 */
+                git?: components["parameters"]["ReviewGit"];
+                /** @description Also show the changes of the paths that `.gitignore` ignores. */
+                ignored?: components["parameters"]["ReviewIgnored"];
             };
             header?: never;
             path: {
@@ -5888,6 +6525,20 @@ export interface operations {
                 path?: string[];
                 /** @description The number of context lines around each change. */
                 context?: number;
+                /**
+                 * @description Put the content of the binary files in the patch, as `git diff
+                 *     --binary` does. Without it, the patch has only a `Binary files
+                 *     ... differ` line for a binary file, and `git apply` refuses the
+                 *     patch. A file that is larger than 64 MiB always gets this line.
+                 */
+                binary?: boolean;
+                /**
+                 * @description Also show the changes in the `.git` folders. The daemon never applies
+                 *     them, so each of them is refused, and a patch does not have them.
+                 */
+                git?: components["parameters"]["ReviewGit"];
+                /** @description Also show the changes of the paths that `.gitignore` ignores. */
+                ignored?: components["parameters"]["ReviewIgnored"];
             };
             header?: never;
             path: {

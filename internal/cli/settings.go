@@ -19,6 +19,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -272,7 +273,7 @@ password in the URL of the upstream proxy.`,
 			k, err := config.FindKey(args[0])
 			var ke *config.KeyError
 			if errors.As(err, &ke) && ke.Group {
-				return &sandpitError{msg: ke.Error(), hint: "See the keys of the group: sandpit settings ls " + shellWord(args[0])}
+				return &sandpitError{msg: ke.Error(), hint: "See the keys of the group: sandpit settings ls " + shellquote.Word(args[0])}
 			}
 			if err != nil {
 				return settingsError(err)
@@ -324,7 +325,7 @@ credentials.rate_limits.anthropic.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				if k, v, ok := strings.Cut(args[0], "="); ok {
-					return usagef(cmd, "put a space between the key and the value: sandpit settings set %s %s", shellWord(k), shellWord(v))
+					return usagef(cmd, "put a space between the key and the value: sandpit settings set %s %s", shellquote.Word(k), shellquote.Word(v))
 				}
 			}
 			if len(args) < 2 {

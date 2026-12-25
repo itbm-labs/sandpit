@@ -21,17 +21,14 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/nsexec"
 	"github.com/itbm-labs/sandpit/internal/overlay"
 	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/diskusage"
-	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
-// childEnv is the environment of sandpit-vmm. The helper must have no
-// secrets, so it gets nothing from the environment of the daemon.
-var childEnv = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
-
+// launchOptions are the options of launch (nsexec.Options).
 type launchOptions struct {
 	args []string
 	// newNet adds new network and mount namespaces.
@@ -52,62 +49,24 @@ type launchOptions struct {
 // change it.
 var writeMappings = func(plan userns.Plan, pid int) error { return plan.WriteMappings(pid) }
 
-// launch starts sandpit-vmm with the namespace protocol of package vmmconf:
-// it starts the child in new namespaces, writes the user namespace maps
-// (rootless), and then writes one byte to the sync pipe on fd 3.
+func (o launchOptions) nsexec() nsexec.Options {
+	return nsexec.Options{
+		Args:          o.args,
+		NewNet:        o.newNet,
+		Plan:          o.plan,
+		Stdin:         o.stdin,
+		Stdout:        o.stdout,
+		Stderr:        o.stderr,
+		Setsid:        o.setsid,
+		ExtraFiles:    o.extraFiles,
+		BeforeRelease: o.beforeRelease,
+		WriteMappings: writeMappings,
+	}
+}
+
+// launch starts sandpit-vmm (nsexec.Start).
 func launch(vmmPath string, o launchOptions) (*exec.Cmd, error) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(vmmPath, o.args...)
-	cmd.Env = append(append([]string(nil), childEnv...), vmmconf.EnvSync+"=1")
-	cmd.Dir = "/"
-	cmd.Stdin = o.stdin
-	cmd.Stdout = o.stdout
-	cmd.Stderr = o.stderr
-	cmd.ExtraFiles = append([]*os.File{r}, o.extraFiles...)
-	var flags uintptr
-	if o.newNet {
-		flags |= unix.CLONE_NEWNET | unix.CLONE_NEWNS
-	}
-	if o.plan.Rootless {
-		flags |= unix.CLONE_NEWUSER
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: o.setsid, Cloneflags: flags}
-	if err := cmd.Start(); err != nil {
-		r.Close()
-		w.Close()
-		if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EUSERS) {
-			return nil, fmt.Errorf("%w; the host does not allow new namespaces for this user", err)
-		}
-		return nil, err
-	}
-	r.Close()
-	if o.plan.Rootless {
-		if err := writeMappings(o.plan, cmd.Process.Pid); err != nil {
-			w.Close()
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return nil, fmt.Errorf("write the user namespace maps: %w", err)
-		}
-	}
-	if o.beforeRelease != nil {
-		if err := o.beforeRelease(cmd.Process.Pid); err != nil {
-			w.Close()
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return nil, err
-		}
-	}
-	_, werr := w.Write([]byte{1})
-	w.Close()
-	if werr != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return nil, fmt.Errorf("the child stopped at once: %w", werr)
-	}
-	return cmd, nil
+	return nsexec.Start(vmmPath, o.nsexec())
 }
 
 // runVMM runs a short sandpit-vmm command (unpack, rm, probe) and returns
@@ -123,31 +82,7 @@ func runVMMFiles(ctx context.Context, vmmPath string, plan userns.Plan, files []
 }
 
 func runVMMOpts(ctx context.Context, vmmPath string, o launchOptions) ([]byte, error) {
-	args := o.args
-	var stdout, stderr bytes.Buffer
-	o.stdout = &limitedBuffer{buf: &stdout, max: 1 << 20}
-	o.stderr = &limitedBuffer{buf: &stderr, max: 64 << 10}
-	cmd, err := launch(vmmPath, o)
-	if err != nil {
-		return nil, err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		_ = cmd.Process.Kill()
-		<-done
-		return nil, ctx.Err()
-	}
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg != "" {
-			return nil, fmt.Errorf("sandpit-vmm %s: %w: %s", args[0], err, msg)
-		}
-		return nil, fmt.Errorf("sandpit-vmm %s: %w", args[0], err)
-	}
-	return stdout.Bytes(), nil
+	return nsexec.Run(ctx, vmmPath, o.nsexec())
 }
 
 // streamIO are the streams of a sandpit-vmm command that runVMMStream

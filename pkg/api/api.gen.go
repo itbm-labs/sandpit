@@ -912,6 +912,7 @@ const (
 	ReviewApplyItemActionChmod   ReviewApplyItemAction = "chmod"
 	ReviewApplyItemActionDelete  ReviewApplyItemAction = "delete"
 	ReviewApplyItemActionDiscard ReviewApplyItemAction = "discard"
+	ReviewApplyItemActionMerge   ReviewApplyItemAction = "merge"
 	ReviewApplyItemActionMkdir   ReviewApplyItemAction = "mkdir"
 	ReviewApplyItemActionSymlink ReviewApplyItemAction = "symlink"
 	ReviewApplyItemActionWrite   ReviewApplyItemAction = "write"
@@ -925,6 +926,8 @@ func (e ReviewApplyItemAction) Valid() bool {
 	case ReviewApplyItemActionDelete:
 		return true
 	case ReviewApplyItemActionDiscard:
+		return true
+	case ReviewApplyItemActionMerge:
 		return true
 	case ReviewApplyItemActionMkdir:
 		return true
@@ -1979,9 +1982,12 @@ type BundleSandbox struct {
 	// before and nobody stopped it.
 	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
 
-	// ShadowDirs The guest paths of the folders of the shadow folders on the disk image, by the number of the folder. Not set means the order of `shadows`.
+	// ShadowDirs The guest paths of the shadow folders and files on the disk image, by their number. Not set means the order of `shadows`.
 	ShadowDirs *[]string `json:"shadow_dirs,omitempty"`
-	Shadows    *[]string `json:"shadows,omitempty"`
+
+	// ShadowFiles The items of `shadows` that are files. The others are folders.
+	ShadowFiles *[]string `json:"shadow_files,omitempty"`
+	Shadows     *[]string `json:"shadows,omitempty"`
 
 	// SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
 	// sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
@@ -2020,8 +2026,56 @@ type ClientAccess struct {
 // ClientAccessTransport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
 type ClientAccessTransport string
 
+// CloneBranch defines model for CloneBranch.
+type CloneBranch struct {
+	// Commit The commit ID.
+	Commit string `json:"commit"`
+
+	// Name The name of the branch, for example `main`.
+	Name string `json:"name"`
+}
+
+// CloneDiff The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+type CloneDiff struct {
+	// Base The newest commit of the clone that the host repository also has outside the remote of the sandbox. Empty when there is none.
+	Base string `json:"base"`
+
+	// Branch The branch of the clone. Not set for a detached `HEAD`.
+	Branch *string `json:"branch,omitempty"`
+
+	// Commits The number of commits from `base` to `head`.
+	Commits int `json:"commits"`
+
+	// Head The commit of the `HEAD` of the clone. Empty when the clone has no commits.
+	Head string `json:"head"`
+
+	// Uncommitted True when the changes have also the files that are not committed. False for a stopped sandbox.
+	Uncommitted bool `json:"uncommitted"`
+}
+
 // CloneInfo The clone of a sandbox in `clone` mode. Set only in `clone` mode.
 type CloneInfo struct {
+	// Branch The branch of the clone. Not set when the HEAD of the clone is detached.
+	Branch *string `json:"branch,omitempty"`
+
+	// Branches The branches of the clone. The commits that no branch has come
+	// under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+	// `detached-HEAD` for a detached HEAD. Not set when the clone has
+	// more than 200 branches.
+	Branches *[]CloneBranch `json:"branches,omitempty"`
+
+	// CheckedAt The time of the last check of the clone. The numbers of the fields below are from this check.
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+
+	// Head The commit ID of the HEAD of the clone.
+	Head *string `json:"head,omitempty"`
+
+	// Note Why the last check of the clone, or the last automatic fetch of its commits, did not work.
+	Note *string `json:"note,omitempty"`
+
+	// Origin The URL of the remote `origin` in the clone, with no credentials. Not set when the clone got no `origin`.
+	Origin *string `json:"origin,omitempty"`
+
 	// Path The path of the clone in the guest.
 	Path string `json:"path"`
 
@@ -2033,6 +2087,32 @@ type CloneInfo struct {
 
 	// Source The host repository. The guest gets it read-only at `/run/sandbox/source`.
 	Source string `json:"source"`
+
+	// Stashes The number of Git stash entries in the clone. They are lost when you remove the sandbox.
+	Stashes *int `json:"stashes,omitempty"`
+
+	// Unchecked True when the clone can have more commits and changes than the
+	// numbers tell: the sandbox runs, or the daemon could not check
+	// the clone before the stop.
+	Unchecked *bool `json:"unchecked,omitempty"`
+
+	// UncommittedFiles The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the same content.
+	UncommittedFiles *int `json:"uncommitted_files,omitempty"`
+
+	// UnfetchedCommits The number of commits that are only on the disk of the sandbox. They are lost when you remove the sandbox.
+	UnfetchedCommits *int `json:"unfetched_commits,omitempty"`
+
+	// UnmergedCommits The number of commits that the host repository has only in the branches of `remote`.
+	UnmergedCommits *int `json:"unmerged_commits,omitempty"`
+}
+
+// CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+type CopiedFiles struct {
+	// Count The number of files.
+	Count int `json:"count"`
+
+	// Names The paths of the first files, relative to the top folder of the repository.
+	Names []string `json:"names"`
 }
 
 // CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
@@ -2304,6 +2384,91 @@ type ExecCreate struct {
 	// User User name or UID in the guest. The default is the agent user.
 	User    *string `json:"user,omitempty"`
 	Workdir *string `json:"workdir,omitempty"`
+}
+
+// GuardAlert An alert of a workspace guard. The names of files come from the
+// sandbox, so they are untrusted. No field has a value of the Git
+// config.
+type GuardAlert struct {
+	// Action What Sandpit did: `removed` (it removed a new file or value),
+	// `restored` (it wrote the earlier file or value again), `moved` (it
+	// moved the file to `moved_to`), `found` (the change is still
+	// there), `failed` (it could not verify the file) or `replaced` (you
+	// restored an alert, and this is the file that was there).
+	Action string `json:"action"`
+
+	// Command The command that undoes the action of Sandpit or that removes the change, for example `sandpit guard restore g-1a2b3c4d`.
+	Command *string `json:"command,omitempty"`
+
+	// Copy The path of the copy on the host. Not set for a symbolic link and for a file that was not there.
+	Copy *string `json:"copy,omitempty"`
+
+	// Count How often the same change came.
+	Count   int       `json:"count"`
+	FirstAt time.Time `json:"first_at"`
+
+	// Id The ID of the alert, for example `g-1a2b3c4d`.
+	Id string `json:"id"`
+
+	// Key The key in the Git config.
+	Key *string `json:"key,omitempty"`
+
+	// Kind The kind of the alert, as in the `alert` event:
+	// `git-hook-restored`, `git-config` or `host-file`. A later version
+	// can have more.
+	Kind   string    `json:"kind"`
+	LastAt time.Time `json:"last_at"`
+
+	// Message What happened.
+	Message string `json:"message"`
+
+	// MovedTo The path where Sandpit moved the file because it could not make a copy.
+	MovedTo *string `json:"moved_to,omitempty"`
+
+	// Parts The parts of the file that changed, for example `scripts.postinstall`.
+	Parts *[]string `json:"parts,omitempty"`
+
+	// Path The path of the file on the host.
+	Path *string `json:"path,omitempty"`
+
+	// Restorable True when Sandpit has a copy that a restore can write.
+	Restorable bool `json:"restorable"`
+
+	// Sandbox The name of the sandbox. The sandbox can be removed.
+	Sandbox   string `json:"sandbox"`
+	SandboxId string `json:"sandbox_id"`
+
+	// State `open`, `accepted` or `restored`.
+	State string `json:"state"`
+
+	// Writer Who wrote the file: `sandbox` or `host`. Not set when Sandpit does
+	// not know it. A file of the agent has your user ID, as a file of
+	// your own programs.
+	Writer *string `json:"writer,omitempty"`
+}
+
+// GuardChange defines model for GuardChange.
+type GuardChange struct {
+	// Alert An alert of a workspace guard. The names of files come from the
+	// sandbox, so they are untrusted. No field has a value of the Git
+	// config.
+	Alert GuardAlert `json:"alert"`
+
+	// Diff The change as a unified diff, cut at about 256 KiB. For a file
+	// that is still there, it is the change since the start of the
+	// session. For a file or a value that Sandpit removed, it has the
+	// removed text as new lines. It can have secrets of the Git config.
+	// Empty when Sandpit has no text.
+	Diff string `json:"diff"`
+}
+
+// GuardInfo The open alerts of the workspace guards for this sandbox. Not set when there is none.
+type GuardInfo struct {
+	// Alerts The newest open alerts, at most 20, the newest first.
+	Alerts []GuardAlert `json:"alerts"`
+
+	// Open The number of the open alerts.
+	Open int `json:"open"`
 }
 
 // Health defines model for Health.
@@ -3517,6 +3682,11 @@ type RestartPolicy string
 
 // ReviewApply defines model for ReviewApply.
 type ReviewApply struct {
+	// ConflictMarkers Write also the merged files that have changes to the same lines.
+	// Such a file has both versions between conflict markers. It needs
+	// `merge`.
+	ConflictMarkers *bool `json:"conflict_markers,omitempty"`
+
 	// Discard Discard the selected changes, and do not apply them. They leave
 	// the diff at once. The next start of the sandbox removes them, so
 	// the sandbox sees the host files again.
@@ -3531,38 +3701,63 @@ type ReviewApply struct {
 	// `overwrite` does not apply it.
 	Expect *[]ReviewExpect `json:"expect,omitempty"`
 
-	// Overwrite Apply also the changes that are in conflict with the host.
+	// Ignored Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
+	Ignored *bool `json:"ignored,omitempty"`
+
+	// Merge Merge the text files that the host and the sandbox changed, as
+	// `git merge-file` does. The merge starts from the version of the
+	// file that the sandbox started from. When both sides changed the
+	// same lines, or the daemon does not have that version, the change
+	// stays in conflict.
+	Merge *bool `json:"merge,omitempty"`
+
+	// Overwrite Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
 	Overwrite *bool `json:"overwrite,omitempty"`
 
 	// Paths The changes to apply, as paths or folders relative to the workspace. Empty means all changes.
 	Paths *[]string `json:"paths,omitempty"`
+
+	// SkipConflicts Leave out the changes that are in conflict, and the changes that need them, and apply the others.
+	SkipConflicts *bool `json:"skip_conflicts,omitempty"`
 }
 
 // ReviewApplyItem defines model for ReviewApplyItem.
 type ReviewApplyItem struct {
+	// Action `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
 	Action ReviewApplyItemAction `json:"action"`
-	Path   string                `json:"path"`
 
-	// Reason Why the change is refused, in conflict or skipped.
+	// MergeConflicts The number of conflicts with markers in the merged file. Set only when the file has conflict markers.
+	MergeConflicts *int   `json:"merge_conflicts,omitempty"`
+	Path           string `json:"path"`
+
+	// Reason Why the change is refused, in conflict or skipped. For an applied change, it can hold a note.
 	Reason *string `json:"reason,omitempty"`
 
-	// Status `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+	// Status `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
 	Status ReviewApplyItemStatus `json:"status"`
 }
 
-// ReviewApplyItemAction defines model for ReviewApplyItem.Action.
+// ReviewApplyItemAction `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
 type ReviewApplyItemAction string
 
-// ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+// ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
 type ReviewApplyItemStatus string
 
 // ReviewApplyResult defines model for ReviewApplyResult.
 type ReviewApplyResult struct {
-	Applied   int               `json:"applied"`
-	Conflicts int               `json:"conflicts"`
-	DryRun    bool              `json:"dry_run"`
-	Items     []ReviewApplyItem `json:"items"`
-	Refused   int               `json:"refused"`
+	Applied   int  `json:"applied"`
+	Conflicts int  `json:"conflicts"`
+	DryRun    bool `json:"dry_run"`
+
+	// Git The changes in the `.git` folders of the sandbox that are not in the
+	// list. They are private to the sandbox, because the daemon never
+	// applies them. The counts come from the guest, so they are untrusted.
+	Git *ReviewGitChanges `json:"git,omitempty"`
+
+	// Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+	Ignored *ReviewIgnoredChanges `json:"ignored,omitempty"`
+	Items   []ReviewApplyItem     `json:"items"`
+	Refused int                   `json:"refused"`
 }
 
 // ReviewChange One change of a sandbox in review mode. The path and the `new` side come from the guest, so they are untrusted.
@@ -3619,12 +3814,23 @@ type ReviewChange struct {
 // symbolic link.
 type ReviewChangeKind string
 
-// ReviewDiff The changes of a sandbox in review mode.
+// ReviewDiff The changes of a sandbox in review or clone mode.
 type ReviewDiff struct {
 	Changes []ReviewChange `json:"changes"`
 
+	// Clone The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+	Clone *CloneDiff `json:"clone,omitempty"`
+
+	// Git The changes in the `.git` folders of the sandbox that are not in the
+	// list. They are private to the sandbox, because the daemon never
+	// applies them. The counts come from the guest, so they are untrusted.
+	Git *ReviewGitChanges `json:"git,omitempty"`
+
 	// Hidden The number of sandbox entries that are the same as the host entry, and so are not changes.
 	Hidden *int `json:"hidden,omitempty"`
+
+	// Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+	Ignored *ReviewIgnoredChanges `json:"ignored,omitempty"`
 
 	// Sandbox The name of the sandbox.
 	Sandbox string       `json:"sandbox"`
@@ -3645,6 +3851,44 @@ type ReviewExpect struct {
 	Path      string  `json:"path"`
 }
 
+// ReviewGitChanges The changes in the `.git` folders of the sandbox that are not in the
+// list. They are private to the sandbox, because the daemon never
+// applies them. The counts come from the guest, so they are untrusted.
+type ReviewGitChanges struct {
+	// Changes The number of changes in `.git` folders.
+	Changes int `json:"changes"`
+
+	// Commits The number of commits of the branches and of `HEAD` of the sandbox that the host does not have.
+	Commits int `json:"commits"`
+
+	// CommitsUnknown True when the sandbox can have more commits than `commits`, for example in a pack file.
+	CommitsUnknown bool `json:"commits_unknown"`
+
+	// Stash True when the sandbox has a new Git stash.
+	Stash bool `json:"stash"`
+}
+
+// ReviewIgnoredChanges The changes of the paths that `.gitignore` ignores and that are not in the list.
+type ReviewIgnoredChanges struct {
+	// Changes The number of changes.
+	Changes int `json:"changes"`
+
+	// MorePaths The number of ignored paths that are not in `paths`.
+	MorePaths int `json:"more_paths"`
+
+	// Paths The ignored paths with the most changes, for example `node_modules`. They come from the guest, so they are untrusted.
+	Paths []ReviewIgnoredPath `json:"paths"`
+}
+
+// ReviewIgnoredPath defines model for ReviewIgnoredPath.
+type ReviewIgnoredPath struct {
+	// Changes The number of changes at the path.
+	Changes int `json:"changes"`
+
+	// Path The path of an ignored folder or file.
+	Path string `json:"path"`
+}
+
 // ReviewInfo The state of a sandbox in review mode. Set only in `review` mode.
 type ReviewInfo struct {
 	// AppliedAt The time of the last apply or discard.
@@ -3658,17 +3902,31 @@ type ReviewInfo struct {
 	// An older daemon does not send it.
 	Files *int `json:"files,omitempty"`
 
-	// Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
+	// Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
 	Pending int `json:"pending"`
+
+	// Unchecked True when the sandbox can have more changes than `pending` tells:
+	// it ran after the last check, or the daemon could not count the
+	// changes at the stop.
+	Unchecked *bool `json:"unchecked,omitempty"`
 }
 
 // ReviewPatch defines model for ReviewPatch.
 type ReviewPatch struct {
+	// Binary Put the content of the binary files in the patch, as `git diff --binary` does.
+	Binary *bool `json:"binary,omitempty"`
+
 	// Context The number of context lines around each change.
 	Context *int `json:"context,omitempty"`
 
 	// Expect The digests of the changes that the client saw. With items, each change of the patch must be one of them, with the same digests.
 	Expect *[]ReviewExpect `json:"expect,omitempty"`
+
+	// Git Also show the changes in the `.git` folders. The patch then has no part for them, because the daemon never applies them.
+	Git *bool `json:"git,omitempty"`
+
+	// Ignored Also show the changes of the paths that `.gitignore` ignores.
+	Ignored *bool `json:"ignored,omitempty"`
 
 	// Paths Show only the changes at these paths, or in these folders, relative to the workspace or absolute in the workspace. Empty means all changes.
 	Paths *[]string `json:"paths,omitempty"`
@@ -3834,6 +4092,9 @@ type Sandbox struct {
 	// Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
 	Clone *CloneInfo `json:"clone,omitempty"`
 
+	// CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+	CopiedFiles *CopiedFiles `json:"copied_files,omitempty"`
+
 	// CpuUsageNs The CPU time that the sandbox used since it started, in
 	// nanoseconds. On vz and openvmm, the guest reports the time that
 	// its CPUs did work. Not set when the daemon cannot measure it.
@@ -3850,6 +4111,9 @@ type Sandbox struct {
 	// Display The screen size of the virtual display. Not set for a sandbox with no display.
 	Display *DisplaySize `json:"display,omitempty"`
 	Error   *string      `json:"error,omitempty"`
+
+	// Guard The open alerts of the workspace guards for this sandbox. Not set when there is none.
+	Guard *GuardInfo `json:"guard,omitempty"`
 
 	// Helper Set only for a helper sandbox that the daemon made.
 	Helper *SandboxHelper `json:"helper,omitempty"`
@@ -3946,7 +4210,8 @@ type Sandbox struct {
 
 	// Pending Settings of an update that wait for the next start of the sandbox. A
 	// field that is not set does not change. `resources` has only the limits
-	// that change. `mounts` and `shadows` have the full new lists.
+	// that change. `mounts` and `shadows` have the full new lists, and
+	// `shadow_files` has the items of the new `shadows` that are files.
 	Pending *SandboxPending `json:"pending,omitempty"`
 
 	// Ports The published ports of the sandbox, with their live state.
@@ -3981,7 +4246,17 @@ type Sandbox struct {
 
 	// Services Credential services with a placeholder in this sandbox.
 	Services *[]string `json:"services,omitempty"`
-	Shadows  *[]string `json:"shadows,omitempty"`
+
+	// ShadowFiles The items of `shadows` that are files. The others are folders.
+	ShadowFiles *[]string `json:"shadow_files,omitempty"`
+
+	// Shadows The paths in the sandbox that have a sandbox-local folder or file.
+	Shadows *[]string `json:"shadows,omitempty"`
+
+	// SharedWith The names of the other running sandboxes that can write files in
+	// the workspace of this sandbox. Not set when there is none. For
+	// parallel agents, use the mode `clone` or `worktree`.
+	SharedWith *[]string `json:"shared_with,omitempty"`
 
 	// SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
 	// sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
@@ -4016,6 +4291,9 @@ type Sandbox struct {
 
 	// Workspace Empty for a mountless sandbox.
 	Workspace *string `json:"workspace,omitempty"`
+
+	// Worktree The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+	Worktree *WorktreeInfo `json:"worktree,omitempty"`
 }
 
 // SandboxBuilder Set only for a builder sandbox, which builds images and can keep the build cache.
@@ -4102,9 +4380,9 @@ type SandboxCreate struct {
 
 	// AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
 	// the idle timeout, and when the agent ends. It stays when it stopped
-	// because of an error, and when it has changes of review mode that
-	// are not applied. It does not work with the restart policy
-	// `unless-stopped`.
+	// because of an error, when it has changes of review mode that are
+	// not applied, and when it has work of clone mode that is not on the
+	// host. It does not work with the restart policy `unless-stopped`.
 	AutoRemove *bool `json:"auto_remove,omitempty"`
 
 	// Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -4119,6 +4397,11 @@ type SandboxCreate struct {
 	// time (`renewLease`), the daemon ends the build. End the lease with
 	// `releaseBuilder`.
 	Builder *BuilderCreate `json:"builder,omitempty"`
+
+	// CloneOrigin Give the clone the remote `origin` of the host repository, with no
+	// credentials in the URL. Only for the mode `clone`. The default is
+	// the setting `clone.origin`.
+	CloneOrigin *bool `json:"clone_origin,omitempty"`
 
 	// Credentials Give the sandbox the credential services of its agent and the
 	// custom secrets. With false, the sandbox gets no placeholder,
@@ -4139,6 +4422,20 @@ type SandboxCreate struct {
 	// IdleTimeoutSeconds Stop the sandbox when nobody uses it for this time. 0, the
 	// default, turns it off. The smallest time is 60 seconds.
 	IdleTimeoutSeconds *int64 `json:"idle_timeout_seconds,omitempty"`
+
+	// Include Files of the workspace that Git does not track, for the new clone
+	// (mode `clone`) or the new `worktree`. Each item is a pattern in
+	// the syntax of `.gitignore`, for example `.env`. A clone and a new
+	// worktree always get the ignored files that the file
+	// `.worktreeinclude` of the repository selects.
+	Include *[]string `json:"include,omitempty"`
+
+	// IncludeUncommitted Copy the changes of the workspace that are not committed into the
+	// new clone or the new `worktree`: the changed files, and the new
+	// files that Git does not ignore. Files that you deleted are also
+	// deleted there. When it is false, a sandbox in the mode `clone`
+	// gets a warning with the names of these files.
+	IncludeUncommitted *bool `json:"include_uncommitted,omitempty"`
 
 	// KitOptions Host values for some kit capabilities. Each host path needs the
 	// scope `admin`: `ssh_agent_socket`, `ssh_known_hosts`,
@@ -4230,7 +4527,7 @@ type SandboxCreate struct {
 	// before and nobody stopped it.
 	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
 
-	// Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
+	// Shadows Workspace-relative paths that get a sandbox-local folder or file, for example `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when the host does not have it. An item with `*`, `?` or `[` that is not a path of the host is a pattern with the syntax of `.gitignore`, for example `.env*`. The sandbox gets each path that matches at the create.
 	Shadows *[]string `json:"shadows,omitempty"`
 
 	// SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
@@ -4253,8 +4550,16 @@ type SandboxCreate struct {
 	// Workspace Absolute host path of the primary workspace. Empty for a mountless sandbox.
 	Workspace *string `json:"workspace,omitempty"`
 
-	// Worktree Make a Git worktree and a branch with this name on the host, and use it as the workspace.
+	// Worktree Make a Git worktree and a branch with this name on the host, and
+	// use it as the workspace. The folder is
+	// `REPOSITORY.worktrees/BRANCH`, next to the main work tree. A
+	// worktree that has the branch is used as it is.
 	Worktree *string `json:"worktree,omitempty"`
+
+	// WorktreeFrom The commit, the branch or the tag at which the new branch of
+	// `worktree` starts. The default is the `HEAD` of `workspace`. When
+	// the branch exists, it must contain the commit.
+	WorktreeFrom *string `json:"worktree_from,omitempty"`
 }
 
 // SandboxCreatePull When the daemon pulls the template. `missing` pulls it when the
@@ -4445,13 +4750,15 @@ type SandboxMcp struct {
 
 // SandboxPending Settings of an update that wait for the next start of the sandbox. A
 // field that is not set does not change. `resources` has only the limits
-// that change. `mounts` and `shadows` have the full new lists.
+// that change. `mounts` and `shadows` have the full new lists, and
+// `shadow_files` has the items of the new `shadows` that are files.
 type SandboxPending struct {
 	// Env The names of the environment variables that change. The values never show.
-	Env       *[]string  `json:"env,omitempty"`
-	Mounts    *[]Mount   `json:"mounts,omitempty"`
-	Resources *Resources `json:"resources,omitempty"`
-	Shadows   *[]string  `json:"shadows,omitempty"`
+	Env         *[]string  `json:"env,omitempty"`
+	Mounts      *[]Mount   `json:"mounts,omitempty"`
+	Resources   *Resources `json:"resources,omitempty"`
+	ShadowFiles *[]string  `json:"shadow_files,omitempty"`
+	Shadows     *[]string  `json:"shadows,omitempty"`
 }
 
 // SandboxRecreate defines model for SandboxRecreate.
@@ -4495,7 +4802,7 @@ type SandboxUpdate struct {
 	// AddMounts Mounts to add. A mount with the guest path of an extra mount replaces that mount.
 	AddMounts *[]Mount `json:"add_mounts,omitempty"`
 
-	// AddShadows Workspace-relative paths that get a sandbox-local folder.
+	// AddShadows Workspace-relative paths that get a sandbox-local folder or file, as `shadows` of a create. A pattern gives a shadow to each path that matches at the update.
 	AddShadows *[]string `json:"add_shadows,omitempty"`
 
 	// AutoRemove See `SandboxCreate`.
@@ -4513,9 +4820,10 @@ type SandboxUpdate struct {
 	// RemoveMounts Guest paths of the extra mounts to remove.
 	RemoveMounts *[]string `json:"remove_mounts,omitempty"`
 
-	// RemoveShadows Shadow folders to remove, as workspace-relative or guest paths. The
-	// guest then sees the folder of the host. The data of the shadow
-	// folder stays, and comes back when you add the folder again.
+	// RemoveShadows Shadow folders and files to remove, as workspace-relative or guest
+	// paths, not patterns. The guest then sees the folder or the file of
+	// the host. The data of the shadow stays, and comes back when you add
+	// the shadow again.
 	RemoveShadows *[]string `json:"remove_shadows,omitempty"`
 
 	// Resources New limits. A value of 0 does not change the limit.
@@ -5088,6 +5396,21 @@ type VolumeUsage struct {
 // does not fail.
 type WorkspaceMode string
 
+// WorktreeInfo The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+type WorktreeInfo struct {
+	// Branch The branch of the create. The agent can change to another branch.
+	Branch string `json:"branch"`
+
+	// NewBranch True when Sandpit made the branch.
+	NewBranch bool `json:"new_branch"`
+
+	// Repository The folder of the main work tree of the repository. The folder of the worktree is `Sandbox.workspace`.
+	Repository string `json:"repository"`
+}
+
+// GuardAlertID defines model for GuardAlertID.
+type GuardAlertID = string
+
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
@@ -5096,6 +5419,12 @@ type McpName = string
 
 // McpScope defines model for McpScope.
 type McpScope = string
+
+// ReviewGit defines model for ReviewGit.
+type ReviewGit = bool
+
+// ReviewIgnored defines model for ReviewIgnored.
+type ReviewIgnored = bool
 
 // SandboxID defines model for SandboxID.
 type SandboxID = string
@@ -5121,6 +5450,15 @@ type GetEventsParams struct {
 
 // GetEventsParamsFormat defines parameters for GetEvents.
 type GetEventsParamsFormat string
+
+// ListGuardAlertsParams defines parameters for ListGuardAlerts.
+type ListGuardAlertsParams struct {
+	// Sandbox Show only the alerts of this sandbox (ID or name). The name of a removed sandbox also works.
+	Sandbox *string `form:"sandbox,omitempty" json:"sandbox,omitempty"`
+
+	// Closed Also show the alerts that you accepted or restored. The daemon deletes them after 30 days.
+	Closed *bool `form:"closed,omitempty" json:"closed,omitempty"`
+}
 
 // PutKitGrantParams defines parameters for PutKitGrant.
 type PutKitGrantParams struct {
@@ -5351,6 +5689,17 @@ type CheckSandboxImportParams struct {
 type DeleteSandboxParams struct {
 	// Force Remove the sandbox also when it runs.
 	Force *bool `form:"force,omitempty" json:"force,omitempty"`
+
+	// Worktree Remove also the Git worktree that is the workspace of the
+	// sandbox, and its branch when Sandpit made the branch
+	// (`Sandbox.worktree`). The request fails with `conflict` and
+	// removes nothing when work would be lost: a file is not
+	// committed, no other ref has a commit, the worktree is locked or
+	// has submodules, or another sandbox has a mount in it. Ignored
+	// files go with the worktree. When the sandbox changes the
+	// worktree after this check, the worktree stays, and
+	// `Operation.sandbox.warnings` tells why.
+	Worktree *bool `form:"worktree,omitempty" json:"worktree,omitempty"`
 }
 
 // ApplySandboxChangesParams defines parameters for ApplySandboxChanges.
@@ -5370,6 +5719,13 @@ type GetSandboxDiffParams struct {
 
 	// Stat Count the added and deleted lines of each text file.
 	Stat *bool `form:"stat,omitempty" json:"stat,omitempty"`
+
+	// Git Also show the changes in the `.git` folders. The daemon never applies
+	// them, so each of them is refused, and a patch does not have them.
+	Git *ReviewGit `form:"git,omitempty" json:"git,omitempty"`
+
+	// Ignored Also show the changes of the paths that `.gitignore` ignores.
+	Ignored *ReviewIgnored `form:"ignored,omitempty" json:"ignored,omitempty"`
 }
 
 // GetSandboxPatchParams defines parameters for GetSandboxPatch.
@@ -5381,6 +5737,19 @@ type GetSandboxPatchParams struct {
 
 	// Context The number of context lines around each change.
 	Context *int `form:"context,omitempty" json:"context,omitempty"`
+
+	// Binary Put the content of the binary files in the patch, as `git diff
+	// --binary` does. Without it, the patch has only a `Binary files
+	// ... differ` line for a binary file, and `git apply` refuses the
+	// patch. A file that is larger than 64 MiB always gets this line.
+	Binary *bool `form:"binary,omitempty" json:"binary,omitempty"`
+
+	// Git Also show the changes in the `.git` folders. The daemon never applies
+	// them, so each of them is refused, and a patch does not have them.
+	Git *ReviewGit `form:"git,omitempty" json:"git,omitempty"`
+
+	// Ignored Also show the changes of the paths that `.gitignore` ignores.
+	Ignored *ReviewIgnored `form:"ignored,omitempty" json:"ignored,omitempty"`
 }
 
 // CreateExecParams defines parameters for CreateExec.
@@ -6022,6 +6391,46 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/execs/{id}/attach (the `AttachExec` operationId).
 	AttachExec(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListGuardAlerts List the alerts of the workspace guards.
+	//
+	// The guards tell when a sandbox changes something that can run code on
+	// the host: a Git hook, a value in the Git config that runs a program,
+	// or a file such as `.vscode/tasks.json`. For a hook or a value that
+	// Sandpit removed, the alert has a copy. The alerts with a copy stay
+	// when you remove the sandbox.
+	//
+	// Corresponds with GET /v1/guard/alerts (the `ListGuardAlerts` operationId).
+	ListGuardAlerts(ctx context.Context, params *ListGuardAlertsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteGuardAlert Delete an alert of the workspace guards and its copy.
+	//
+	// Corresponds with DELETE /v1/guard/alerts/{id} (the `DeleteGuardAlert` operationId).
+	DeleteGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetGuardAlert Show an alert of the workspace guards with its change.
+	//
+	// Corresponds with GET /v1/guard/alerts/{id} (the `GetGuardAlert` operationId).
+	GetGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AcceptGuardAlert Close an alert, and accept the files as they are now.
+	//
+	// Corresponds with POST /v1/guard/alerts/{id}/accept (the `AcceptGuardAlert` operationId).
+	AcceptGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreGuardAlert Put the copy of an alert back.
+	//
+	// Writes the Git hook or the Git config value that Sandpit removed
+	// again, and the Git guards then trust it. For a file such as
+	// `.vscode/tasks.json`, it writes the content of the start of the
+	// session, or removes a file that was not there.
+	//
+	// When another file is in the place, the daemon keeps it as the copy of
+	// a closed alert with the action `replaced`. An alert with no copy
+	// (`restorable` is false) gives `conflict`.
+	//
+	// Corresponds with POST /v1/guard/alerts/{id}/restore (the `RestoreGuardAlert` operationId).
+	RestoreGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListKits List the kits on the host.
 	//
 	// The names, descriptions and other text of a kit come from the kit
@@ -6544,9 +6953,8 @@ type ClientInterface interface {
 	// (`gvisor`), a new disk limit also applies at once.
 	//
 	// The disk limit of a microVM sandbox can only grow. A mount or a
-	// shadow folder of a sandbox with kits cannot change. With a `run`
-	// token, the sources of `add_mounts` must be in the roots of the
-	// token.
+	// shadow of a sandbox with kits cannot change. With a `run` token,
+	// the sources of `add_mounts` must be in the roots of the token.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6564,9 +6972,8 @@ type ClientInterface interface {
 	// (`gvisor`), a new disk limit also applies at once.
 	//
 	// The disk limit of a microVM sandbox can only grow. A mount or a
-	// shadow folder of a sandbox with kits cannot change. With a `run`
-	// token, the sources of `add_mounts` must be in the roots of the
-	// token.
+	// shadow of a sandbox with kits cannot change. With a `run` token,
+	// the sources of `add_mounts` must be in the roots of the token.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -6578,9 +6985,11 @@ type ClientInterface interface {
 	// Copies the selected changes from the sandbox to the host workspace,
 	// or discards them (`discard`). The daemon first checks each change.
 	// It never applies a refused change, for example a symbolic link that
-	// points out of the workspace, or a path in `.git`. When a change is
+	// points out of the workspace, or a path in `.git`. It leaves out the
+	// changes in `.git` folders and of ignored paths, as `GET
+	// /v1/sandboxes/{id}/diff` does. When a change is
 	// in conflict with the host, the daemon writes nothing, unless
-	// `overwrite` is true.
+	// `overwrite`, `merge` or `skip_conflicts` is true.
 	//
 	// The answer is 200 also when changes are refused or in conflict. The
 	// status of each item tells the result. The largest request body is
@@ -6596,9 +7005,11 @@ type ClientInterface interface {
 	// Copies the selected changes from the sandbox to the host workspace,
 	// or discards them (`discard`). The daemon first checks each change.
 	// It never applies a refused change, for example a symbolic link that
-	// points out of the workspace, or a path in `.git`. When a change is
+	// points out of the workspace, or a path in `.git`. It leaves out the
+	// changes in `.git` folders and of ignored paths, as `GET
+	// /v1/sandboxes/{id}/diff` does. When a change is
 	// in conflict with the host, the daemon writes nothing, unless
-	// `overwrite` is true.
+	// `overwrite`, `merge` or `skip_conflicts` is true.
 	//
 	// The answer is 200 also when changes are refused or in conflict. The
 	// status of each item tells the result. The largest request body is
@@ -6609,21 +7020,57 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/apply (the `ApplySandboxChanges` operationId).
 	ApplySandboxChanges(ctx context.Context, id SandboxID, params *ApplySandboxChangesParams, body ApplySandboxChangesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetSandboxDiff List the changes of a sandbox in review mode.
+	// CheckSandboxClone Count the commits and the changes of a sandbox in clone mode.
+	//
+	// Counts the commits that only the clone in the sandbox has, and the
+	// files with changes that are not committed. With the setting
+	// `clone.auto_fetch`, the daemon first gets the commits into the host
+	// repository, as the branches `sandpit-<name>/*`. The answer is the
+	// sandbox, with the numbers in `clone`.
+	//
+	// The daemon does the same check when the sandbox stops, and before a
+	// remove with `force`. For a stopped sandbox, the answer has the
+	// numbers of the last check.
+	//
+	// The sandbox must be in `clone` mode (else `invalid_argument`).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/clone/check (the `CheckSandboxClone` operationId).
+	CheckSandboxClone(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSandboxDiff List the changes of a sandbox in review or clone mode.
+	//
+	// This text is for the mode `review`. See the end for the mode `clone`.
 	//
 	// Compares the upper layer of the review overlay with the host
 	// workspace now. A sandbox entry that is the same as the host file is
 	// not a change. The paths, link targets and line counts come from the
 	// guest, so they are untrusted data. Show them only as escaped text.
 	//
-	// The sandbox must be in `review` mode (else `invalid_argument`).
-	// A stopped gVisor sandbox works. A stopped microVM sandbox gives
-	// `conflict`: start it first.
+	// Two kinds of changes are not in `changes`. `git` counts the changes
+	// in the `.git` folders, which are private to the sandbox. `ignored`
+	// counts the changes of the paths that `.gitignore` ignores. To get
+	// them in `changes`, use the parameters `git` and `ignored`, or give
+	// a `path` that is in a `.git` folder or that is ignored.
+	//
+	// In the mode `review`, a stopped gVisor sandbox works. A stopped
+	// microVM sandbox gives `conflict`: start it first.
+	//
+	// In the mode `clone`, the answer has the difference between the newest
+	// commit that the host repository also has and the files of the clone,
+	// with the files that are not committed. `clone` tells the commits. The
+	// request fetches no commits into the host repository: `POST
+	// /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+	// answer has only the commits that the daemon fetched before. The
+	// changes have no digests, and `git` and `ignored` are not set. The
+	// parameters `git` and `ignored` give `invalid_argument`.
+	//
+	// A sandbox in another mode gives `invalid_argument`: it writes to the
+	// host folder itself, or it has no workspace.
 	//
 	// Corresponds with GET /v1/sandboxes/{id}/diff (the `GetSandboxDiff` operationId).
 	GetSandboxDiff(ctx context.Context, id SandboxID, params *GetSandboxDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetSandboxPatch Get the changes of a sandbox in review mode as a patch.
+	// GetSandboxPatch Get the changes of a sandbox in review or clone mode as a patch.
 	//
 	// Streams the changes as a patch in the format of `git diff`. `git
 	// apply` can read it. The daemon finds the changes and reads the first
@@ -6762,6 +7209,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 	PutFilesWithBody(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckSandboxGuards Compare the files that run on the host, and give the new alerts of a sandbox.
+	//
+	// Compares the files of the workspace that run programs on the host with
+	// the start of the session, for example `.vscode/tasks.json`. The answer
+	// has the open alerts of the sandbox that no earlier call of this
+	// operation returned: also those of the Git hooks and of the Git config.
+	// The command line shows them at the end of an agent session.
+	//
+	// The daemon does the same check when the sandbox stops, so the
+	// operation also works for a stopped sandbox.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/guard/check (the `CheckSandboxGuards` operationId).
+	CheckSandboxGuards(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSandboxKit Get the kits of a sandbox.
 	//
@@ -7892,6 +8353,96 @@ func (c *Client) AttachExec(ctx context.Context, id string, reqEditors ...Reques
 	return c.Client.Do(req)
 }
 
+// ListGuardAlerts List the alerts of the workspace guards.
+//
+// The guards tell when a sandbox changes something that can run code on
+// the host: a Git hook, a value in the Git config that runs a program,
+// or a file such as `.vscode/tasks.json`. For a hook or a value that
+// Sandpit removed, the alert has a copy. The alerts with a copy stay
+// when you remove the sandbox.
+//
+// Corresponds with GET /v1/guard/alerts (the `ListGuardAlerts` operationId).
+func (c *Client) ListGuardAlerts(ctx context.Context, params *ListGuardAlertsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListGuardAlertsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteGuardAlert Delete an alert of the workspace guards and its copy.
+//
+// Corresponds with DELETE /v1/guard/alerts/{id} (the `DeleteGuardAlert` operationId).
+func (c *Client) DeleteGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteGuardAlertRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetGuardAlert Show an alert of the workspace guards with its change.
+//
+// Corresponds with GET /v1/guard/alerts/{id} (the `GetGuardAlert` operationId).
+func (c *Client) GetGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetGuardAlertRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AcceptGuardAlert Close an alert, and accept the files as they are now.
+//
+// Corresponds with POST /v1/guard/alerts/{id}/accept (the `AcceptGuardAlert` operationId).
+func (c *Client) AcceptGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAcceptGuardAlertRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestoreGuardAlert Put the copy of an alert back.
+//
+// Writes the Git hook or the Git config value that Sandpit removed
+// again, and the Git guards then trust it. For a file such as
+// `.vscode/tasks.json`, it writes the content of the start of the
+// session, or removes a file that was not there.
+//
+// When another file is in the place, the daemon keeps it as the copy of
+// a closed alert with the action `replaced`. An alert with no copy
+// (`restorable` is false) gives `conflict`.
+//
+// Corresponds with POST /v1/guard/alerts/{id}/restore (the `RestoreGuardAlert` operationId).
+func (c *Client) RestoreGuardAlert(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreGuardAlertRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListKits List the kits on the host.
 //
 // The names, descriptions and other text of a kit come from the kit
@@ -8914,9 +9465,8 @@ func (c *Client) GetSandbox(ctx context.Context, id SandboxID, reqEditors ...Req
 // (`gvisor`), a new disk limit also applies at once.
 //
 // The disk limit of a microVM sandbox can only grow. A mount or a
-// shadow folder of a sandbox with kits cannot change. With a `run`
-// token, the sources of `add_mounts` must be in the roots of the
-// token.
+// shadow of a sandbox with kits cannot change. With a `run` token,
+// the sources of `add_mounts` must be in the roots of the token.
 //
 // Takes any type of body and a specified content type.
 //
@@ -8944,9 +9494,8 @@ func (c *Client) UpdateSandboxWithBody(ctx context.Context, id SandboxID, conten
 // (`gvisor`), a new disk limit also applies at once.
 //
 // The disk limit of a microVM sandbox can only grow. A mount or a
-// shadow folder of a sandbox with kits cannot change. With a `run`
-// token, the sources of `add_mounts` must be in the roots of the
-// token.
+// shadow of a sandbox with kits cannot change. With a `run` token,
+// the sources of `add_mounts` must be in the roots of the token.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -8968,9 +9517,11 @@ func (c *Client) UpdateSandbox(ctx context.Context, id SandboxID, body UpdateSan
 // Copies the selected changes from the sandbox to the host workspace,
 // or discards them (`discard`). The daemon first checks each change.
 // It never applies a refused change, for example a symbolic link that
-// points out of the workspace, or a path in `.git`. When a change is
+// points out of the workspace, or a path in `.git`. It leaves out the
+// changes in `.git` folders and of ignored paths, as `GET
+// /v1/sandboxes/{id}/diff` does. When a change is
 // in conflict with the host, the daemon writes nothing, unless
-// `overwrite` is true.
+// `overwrite`, `merge` or `skip_conflicts` is true.
 //
 // The answer is 200 also when changes are refused or in conflict. The
 // status of each item tells the result. The largest request body is
@@ -8996,9 +9547,11 @@ func (c *Client) ApplySandboxChangesWithBody(ctx context.Context, id SandboxID, 
 // Copies the selected changes from the sandbox to the host workspace,
 // or discards them (`discard`). The daemon first checks each change.
 // It never applies a refused change, for example a symbolic link that
-// points out of the workspace, or a path in `.git`. When a change is
+// points out of the workspace, or a path in `.git`. It leaves out the
+// changes in `.git` folders and of ignored paths, as `GET
+// /v1/sandboxes/{id}/diff` does. When a change is
 // in conflict with the host, the daemon writes nothing, unless
-// `overwrite` is true.
+// `overwrite`, `merge` or `skip_conflicts` is true.
 //
 // The answer is 200 also when changes are refused or in conflict. The
 // status of each item tells the result. The largest request body is
@@ -9019,16 +9572,62 @@ func (c *Client) ApplySandboxChanges(ctx context.Context, id SandboxID, params *
 	return c.Client.Do(req)
 }
 
-// GetSandboxDiff List the changes of a sandbox in review mode.
+// CheckSandboxClone Count the commits and the changes of a sandbox in clone mode.
+//
+// Counts the commits that only the clone in the sandbox has, and the
+// files with changes that are not committed. With the setting
+// `clone.auto_fetch`, the daemon first gets the commits into the host
+// repository, as the branches `sandpit-<name>/*`. The answer is the
+// sandbox, with the numbers in `clone`.
+//
+// The daemon does the same check when the sandbox stops, and before a
+// remove with `force`. For a stopped sandbox, the answer has the
+// numbers of the last check.
+//
+// The sandbox must be in `clone` mode (else `invalid_argument`).
+//
+// Corresponds with POST /v1/sandboxes/{id}/clone/check (the `CheckSandboxClone` operationId).
+func (c *Client) CheckSandboxClone(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckSandboxCloneRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSandboxDiff List the changes of a sandbox in review or clone mode.
+//
+// This text is for the mode `review`. See the end for the mode `clone`.
 //
 // Compares the upper layer of the review overlay with the host
 // workspace now. A sandbox entry that is the same as the host file is
 // not a change. The paths, link targets and line counts come from the
 // guest, so they are untrusted data. Show them only as escaped text.
 //
-// The sandbox must be in `review` mode (else `invalid_argument`).
-// A stopped gVisor sandbox works. A stopped microVM sandbox gives
-// `conflict`: start it first.
+// Two kinds of changes are not in `changes`. `git` counts the changes
+// in the `.git` folders, which are private to the sandbox. `ignored`
+// counts the changes of the paths that `.gitignore` ignores. To get
+// them in `changes`, use the parameters `git` and `ignored`, or give
+// a `path` that is in a `.git` folder or that is ignored.
+//
+// In the mode `review`, a stopped gVisor sandbox works. A stopped
+// microVM sandbox gives `conflict`: start it first.
+//
+// In the mode `clone`, the answer has the difference between the newest
+// commit that the host repository also has and the files of the clone,
+// with the files that are not committed. `clone` tells the commits. The
+// request fetches no commits into the host repository: `POST
+// /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+// answer has only the commits that the daemon fetched before. The
+// changes have no digests, and `git` and `ignored` are not set. The
+// parameters `git` and `ignored` give `invalid_argument`.
+//
+// A sandbox in another mode gives `invalid_argument`: it writes to the
+// host folder itself, or it has no workspace.
 //
 // Corresponds with GET /v1/sandboxes/{id}/diff (the `GetSandboxDiff` operationId).
 func (c *Client) GetSandboxDiff(ctx context.Context, id SandboxID, params *GetSandboxDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -9043,7 +9642,7 @@ func (c *Client) GetSandboxDiff(ctx context.Context, id SandboxID, params *GetSa
 	return c.Client.Do(req)
 }
 
-// GetSandboxPatch Get the changes of a sandbox in review mode as a patch.
+// GetSandboxPatch Get the changes of a sandbox in review or clone mode as a patch.
 //
 // Streams the changes as a patch in the format of `git diff`. `git
 // apply` can read it. The daemon finds the changes and reads the first
@@ -9283,6 +9882,30 @@ func (c *Client) GetFiles(ctx context.Context, id SandboxID, params *GetFilesPar
 // Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 func (c *Client) PutFilesWithBody(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutFilesRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckSandboxGuards Compare the files that run on the host, and give the new alerts of a sandbox.
+//
+// Compares the files of the workspace that run programs on the host with
+// the start of the session, for example `.vscode/tasks.json`. The answer
+// has the open alerts of the sandbox that no earlier call of this
+// operation returned: also those of the Git hooks and of the Git config.
+// The command line shows them at the end of an agent session.
+//
+// The daemon does the same check when the sandbox stops, so the
+// operation also works for a stopped sandbox.
+//
+// Corresponds with POST /v1/sandboxes/{id}/guard/check (the `CheckSandboxGuards` operationId).
+func (c *Client) CheckSandboxGuards(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckSandboxGuardsRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -11124,6 +11747,208 @@ func NewAttachExecRequest(server string, id string) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListGuardAlertsRequest constructs an http.Request for the ListGuardAlerts method
+func NewListGuardAlertsRequest(server string, params *ListGuardAlertsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/guard/alerts"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Sandbox != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "sandbox", *params.Sandbox, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Closed != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "closed", *params.Closed, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteGuardAlertRequest constructs an http.Request for the DeleteGuardAlert method
+func NewDeleteGuardAlertRequest(server string, id GuardAlertID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/guard/alerts/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetGuardAlertRequest constructs an http.Request for the GetGuardAlert method
+func NewGetGuardAlertRequest(server string, id GuardAlertID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/guard/alerts/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAcceptGuardAlertRequest constructs an http.Request for the AcceptGuardAlert method
+func NewAcceptGuardAlertRequest(server string, id GuardAlertID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/guard/alerts/" + pathParam0 + "/accept"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRestoreGuardAlertRequest constructs an http.Request for the RestoreGuardAlert method
+func NewRestoreGuardAlertRequest(server string, id GuardAlertID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/guard/alerts/" + pathParam0 + "/restore"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -13160,6 +13985,18 @@ func NewDeleteSandboxRequest(server string, id SandboxID, params *DeleteSandboxP
 
 		}
 
+		if params.Worktree != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "worktree", *params.Worktree, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -13317,6 +14154,40 @@ func NewApplySandboxChangesRequestWithBody(server string, id SandboxID, params *
 	return req, nil
 }
 
+// NewCheckSandboxCloneRequest constructs an http.Request for the CheckSandboxClone method
+func NewCheckSandboxCloneRequest(server string, id SandboxID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/clone/check"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetSandboxDiffRequest constructs an http.Request for the GetSandboxDiff method
 func NewGetSandboxDiffRequest(server string, id SandboxID, params *GetSandboxDiffParams) (*http.Request, error) {
 	var err error
@@ -13367,6 +14238,30 @@ func NewGetSandboxDiffRequest(server string, id SandboxID, params *GetSandboxDif
 		if params.Stat != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "stat", *params.Stat, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Git != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "git", *params.Git, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Ignored != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "ignored", *params.Ignored, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -13440,6 +14335,42 @@ func NewGetSandboxPatchRequest(server string, id SandboxID, params *GetSandboxPa
 		if params.Context != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "context", *params.Context, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Binary != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "binary", *params.Binary, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Git != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "git", *params.Git, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Ignored != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "ignored", *params.Ignored, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -13871,6 +14802,40 @@ func NewPutFilesRequestWithBody(server string, id SandboxID, params *PutFilesPar
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCheckSandboxGuardsRequest constructs an http.Request for the CheckSandboxGuards method
+func NewCheckSandboxGuardsRequest(server string, id SandboxID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/guard/check"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -16501,6 +17466,56 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/execs/{id}/attach (the `AttachExec` operationId).
 	AttachExecWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*AttachExecResponse, error)
 
+	// ListGuardAlertsWithResponse List the alerts of the workspace guards.
+	//
+	// The guards tell when a sandbox changes something that can run code on
+	// the host: a Git hook, a value in the Git config that runs a program,
+	// or a file such as `.vscode/tasks.json`. For a hook or a value that
+	// Sandpit removed, the alert has a copy. The alerts with a copy stay
+	// when you remove the sandbox.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/guard/alerts (the `ListGuardAlerts` operationId).
+	ListGuardAlertsWithResponse(ctx context.Context, params *ListGuardAlertsParams, reqEditors ...RequestEditorFn) (*ListGuardAlertsResponse, error)
+
+	// DeleteGuardAlertWithResponse Delete an alert of the workspace guards and its copy.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/guard/alerts/{id} (the `DeleteGuardAlert` operationId).
+	DeleteGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*DeleteGuardAlertResponse, error)
+
+	// GetGuardAlertWithResponse Show an alert of the workspace guards with its change.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/guard/alerts/{id} (the `GetGuardAlert` operationId).
+	GetGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*GetGuardAlertResponse, error)
+
+	// AcceptGuardAlertWithResponse Close an alert, and accept the files as they are now.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/guard/alerts/{id}/accept (the `AcceptGuardAlert` operationId).
+	AcceptGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*AcceptGuardAlertResponse, error)
+
+	// RestoreGuardAlertWithResponse Put the copy of an alert back.
+	//
+	// Writes the Git hook or the Git config value that Sandpit removed
+	// again, and the Git guards then trust it. For a file such as
+	// `.vscode/tasks.json`, it writes the content of the start of the
+	// session, or removes a file that was not there.
+	//
+	// When another file is in the place, the daemon keeps it as the copy of
+	// a closed alert with the action `replaced`. An alert with no copy
+	// (`restorable` is false) gives `conflict`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/guard/alerts/{id}/restore (the `RestoreGuardAlert` operationId).
+	RestoreGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*RestoreGuardAlertResponse, error)
+
 	// ListKitsWithResponse List the kits on the host.
 	//
 	// The names, descriptions and other text of a kit come from the kit
@@ -17073,9 +18088,8 @@ type ClientWithResponsesInterface interface {
 	// (`gvisor`), a new disk limit also applies at once.
 	//
 	// The disk limit of a microVM sandbox can only grow. A mount or a
-	// shadow folder of a sandbox with kits cannot change. With a `run`
-	// token, the sources of `add_mounts` must be in the roots of the
-	// token.
+	// shadow of a sandbox with kits cannot change. With a `run` token,
+	// the sources of `add_mounts` must be in the roots of the token.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -17093,9 +18107,8 @@ type ClientWithResponsesInterface interface {
 	// (`gvisor`), a new disk limit also applies at once.
 	//
 	// The disk limit of a microVM sandbox can only grow. A mount or a
-	// shadow folder of a sandbox with kits cannot change. With a `run`
-	// token, the sources of `add_mounts` must be in the roots of the
-	// token.
+	// shadow of a sandbox with kits cannot change. With a `run` token,
+	// the sources of `add_mounts` must be in the roots of the token.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -17107,9 +18120,11 @@ type ClientWithResponsesInterface interface {
 	// Copies the selected changes from the sandbox to the host workspace,
 	// or discards them (`discard`). The daemon first checks each change.
 	// It never applies a refused change, for example a symbolic link that
-	// points out of the workspace, or a path in `.git`. When a change is
+	// points out of the workspace, or a path in `.git`. It leaves out the
+	// changes in `.git` folders and of ignored paths, as `GET
+	// /v1/sandboxes/{id}/diff` does. When a change is
 	// in conflict with the host, the daemon writes nothing, unless
-	// `overwrite` is true.
+	// `overwrite`, `merge` or `skip_conflicts` is true.
 	//
 	// The answer is 200 also when changes are refused or in conflict. The
 	// status of each item tells the result. The largest request body is
@@ -17125,9 +18140,11 @@ type ClientWithResponsesInterface interface {
 	// Copies the selected changes from the sandbox to the host workspace,
 	// or discards them (`discard`). The daemon first checks each change.
 	// It never applies a refused change, for example a symbolic link that
-	// points out of the workspace, or a path in `.git`. When a change is
+	// points out of the workspace, or a path in `.git`. It leaves out the
+	// changes in `.git` folders and of ignored paths, as `GET
+	// /v1/sandboxes/{id}/diff` does. When a change is
 	// in conflict with the host, the daemon writes nothing, unless
-	// `overwrite` is true.
+	// `overwrite`, `merge` or `skip_conflicts` is true.
 	//
 	// The answer is 200 also when changes are refused or in conflict. The
 	// status of each item tells the result. The largest request body is
@@ -17138,23 +18155,61 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/apply (the `ApplySandboxChanges` operationId).
 	ApplySandboxChangesWithResponse(ctx context.Context, id SandboxID, params *ApplySandboxChangesParams, body ApplySandboxChangesJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplySandboxChangesResponse, error)
 
-	// GetSandboxDiffWithResponse List the changes of a sandbox in review mode.
+	// CheckSandboxCloneWithResponse Count the commits and the changes of a sandbox in clone mode.
+	//
+	// Counts the commits that only the clone in the sandbox has, and the
+	// files with changes that are not committed. With the setting
+	// `clone.auto_fetch`, the daemon first gets the commits into the host
+	// repository, as the branches `sandpit-<name>/*`. The answer is the
+	// sandbox, with the numbers in `clone`.
+	//
+	// The daemon does the same check when the sandbox stops, and before a
+	// remove with `force`. For a stopped sandbox, the answer has the
+	// numbers of the last check.
+	//
+	// The sandbox must be in `clone` mode (else `invalid_argument`).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/clone/check (the `CheckSandboxClone` operationId).
+	CheckSandboxCloneWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*CheckSandboxCloneResponse, error)
+
+	// GetSandboxDiffWithResponse List the changes of a sandbox in review or clone mode.
+	//
+	// This text is for the mode `review`. See the end for the mode `clone`.
 	//
 	// Compares the upper layer of the review overlay with the host
 	// workspace now. A sandbox entry that is the same as the host file is
 	// not a change. The paths, link targets and line counts come from the
 	// guest, so they are untrusted data. Show them only as escaped text.
 	//
-	// The sandbox must be in `review` mode (else `invalid_argument`).
-	// A stopped gVisor sandbox works. A stopped microVM sandbox gives
-	// `conflict`: start it first.
+	// Two kinds of changes are not in `changes`. `git` counts the changes
+	// in the `.git` folders, which are private to the sandbox. `ignored`
+	// counts the changes of the paths that `.gitignore` ignores. To get
+	// them in `changes`, use the parameters `git` and `ignored`, or give
+	// a `path` that is in a `.git` folder or that is ignored.
+	//
+	// In the mode `review`, a stopped gVisor sandbox works. A stopped
+	// microVM sandbox gives `conflict`: start it first.
+	//
+	// In the mode `clone`, the answer has the difference between the newest
+	// commit that the host repository also has and the files of the clone,
+	// with the files that are not committed. `clone` tells the commits. The
+	// request fetches no commits into the host repository: `POST
+	// /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+	// answer has only the commits that the daemon fetched before. The
+	// changes have no digests, and `git` and `ignored` are not set. The
+	// parameters `git` and `ignored` give `invalid_argument`.
+	//
+	// A sandbox in another mode gives `invalid_argument`: it writes to the
+	// host folder itself, or it has no workspace.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/sandboxes/{id}/diff (the `GetSandboxDiff` operationId).
 	GetSandboxDiffWithResponse(ctx context.Context, id SandboxID, params *GetSandboxDiffParams, reqEditors ...RequestEditorFn) (*GetSandboxDiffResponse, error)
 
-	// GetSandboxPatchWithResponse Get the changes of a sandbox in review mode as a patch.
+	// GetSandboxPatchWithResponse Get the changes of a sandbox in review or clone mode as a patch.
 	//
 	// Streams the changes as a patch in the format of `git diff`. `git
 	// apply` can read it. The daemon finds the changes and reads the first
@@ -17305,6 +18360,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 	PutFilesWithBodyWithResponse(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutFilesResponse, error)
+
+	// CheckSandboxGuardsWithResponse Compare the files that run on the host, and give the new alerts of a sandbox.
+	//
+	// Compares the files of the workspace that run programs on the host with
+	// the start of the session, for example `.vscode/tasks.json`. The answer
+	// has the open alerts of the sandbox that no earlier call of this
+	// operation returned: also those of the Git hooks and of the Git config.
+	// The command line shows them at the end of an agent session.
+	//
+	// The daemon does the same check when the sandbox stops, so the
+	// operation also works for a stopped sandbox.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/guard/check (the `CheckSandboxGuards` operationId).
+	CheckSandboxGuardsWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*CheckSandboxGuardsResponse, error)
 
 	// GetSandboxKitWithResponse Get the kits of a sandbox.
 	//
@@ -18575,6 +19646,239 @@ func (r AttachExecResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AttachExecResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListGuardAlertsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]GuardAlert
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListGuardAlertsResponse) GetJSON200() *[]GuardAlert {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListGuardAlertsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListGuardAlertsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListGuardAlertsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListGuardAlertsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListGuardAlertsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteGuardAlertResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteGuardAlertResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteGuardAlertResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteGuardAlertResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteGuardAlertResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteGuardAlertResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetGuardAlertResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GuardChange
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetGuardAlertResponse) GetJSON200() *GuardChange {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetGuardAlertResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetGuardAlertResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetGuardAlertResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetGuardAlertResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetGuardAlertResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AcceptGuardAlertResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GuardAlert
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AcceptGuardAlertResponse) GetJSON200() *GuardAlert {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AcceptGuardAlertResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AcceptGuardAlertResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AcceptGuardAlertResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AcceptGuardAlertResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AcceptGuardAlertResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RestoreGuardAlertResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GuardAlert
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RestoreGuardAlertResponse) GetJSON200() *GuardAlert {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RestoreGuardAlertResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestoreGuardAlertResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreGuardAlertResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreGuardAlertResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestoreGuardAlertResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -20452,6 +21756,54 @@ func (r ApplySandboxChangesResponse) ContentType() string {
 	return ""
 }
 
+type CheckSandboxCloneResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Sandbox
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckSandboxCloneResponse) GetJSON200() *Sandbox {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CheckSandboxCloneResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckSandboxCloneResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckSandboxCloneResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckSandboxCloneResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckSandboxCloneResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSandboxDiffResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -20884,6 +22236,54 @@ func (r PutFilesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PutFilesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckSandboxGuardsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]GuardAlert
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckSandboxGuardsResponse) GetJSON200() *[]GuardAlert {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CheckSandboxGuardsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckSandboxGuardsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckSandboxGuardsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckSandboxGuardsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckSandboxGuardsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -23608,6 +25008,86 @@ func (c *ClientWithResponses) AttachExecWithResponse(ctx context.Context, id str
 	return ParseAttachExecResponse(rsp)
 }
 
+// ListGuardAlertsWithResponse List the alerts of the workspace guards.
+//
+// The guards tell when a sandbox changes something that can run code on
+// the host: a Git hook, a value in the Git config that runs a program,
+// or a file such as `.vscode/tasks.json`. For a hook or a value that
+// Sandpit removed, the alert has a copy. The alerts with a copy stay
+// when you remove the sandbox.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/guard/alerts (the `ListGuardAlerts` operationId).
+func (c *ClientWithResponses) ListGuardAlertsWithResponse(ctx context.Context, params *ListGuardAlertsParams, reqEditors ...RequestEditorFn) (*ListGuardAlertsResponse, error) {
+	rsp, err := c.ListGuardAlerts(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListGuardAlertsResponse(rsp)
+}
+
+// DeleteGuardAlertWithResponse Delete an alert of the workspace guards and its copy.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/guard/alerts/{id} (the `DeleteGuardAlert` operationId).
+func (c *ClientWithResponses) DeleteGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*DeleteGuardAlertResponse, error) {
+	rsp, err := c.DeleteGuardAlert(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteGuardAlertResponse(rsp)
+}
+
+// GetGuardAlertWithResponse Show an alert of the workspace guards with its change.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/guard/alerts/{id} (the `GetGuardAlert` operationId).
+func (c *ClientWithResponses) GetGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*GetGuardAlertResponse, error) {
+	rsp, err := c.GetGuardAlert(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetGuardAlertResponse(rsp)
+}
+
+// AcceptGuardAlertWithResponse Close an alert, and accept the files as they are now.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/guard/alerts/{id}/accept (the `AcceptGuardAlert` operationId).
+func (c *ClientWithResponses) AcceptGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*AcceptGuardAlertResponse, error) {
+	rsp, err := c.AcceptGuardAlert(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAcceptGuardAlertResponse(rsp)
+}
+
+// RestoreGuardAlertWithResponse Put the copy of an alert back.
+//
+// Writes the Git hook or the Git config value that Sandpit removed
+// again, and the Git guards then trust it. For a file such as
+// `.vscode/tasks.json`, it writes the content of the start of the
+// session, or removes a file that was not there.
+//
+// When another file is in the place, the daemon keeps it as the copy of
+// a closed alert with the action `replaced`. An alert with no copy
+// (`restorable` is false) gives `conflict`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/guard/alerts/{id}/restore (the `RestoreGuardAlert` operationId).
+func (c *ClientWithResponses) RestoreGuardAlertWithResponse(ctx context.Context, id GuardAlertID, reqEditors ...RequestEditorFn) (*RestoreGuardAlertResponse, error) {
+	rsp, err := c.RestoreGuardAlert(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreGuardAlertResponse(rsp)
+}
+
 // ListKitsWithResponse List the kits on the host.
 //
 // The names, descriptions and other text of a kit come from the kit
@@ -24480,9 +25960,8 @@ func (c *ClientWithResponses) GetSandboxWithResponse(ctx context.Context, id San
 // (`gvisor`), a new disk limit also applies at once.
 //
 // The disk limit of a microVM sandbox can only grow. A mount or a
-// shadow folder of a sandbox with kits cannot change. With a `run`
-// token, the sources of `add_mounts` must be in the roots of the
-// token.
+// shadow of a sandbox with kits cannot change. With a `run` token,
+// the sources of `add_mounts` must be in the roots of the token.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -24506,9 +25985,8 @@ func (c *ClientWithResponses) UpdateSandboxWithBodyWithResponse(ctx context.Cont
 // (`gvisor`), a new disk limit also applies at once.
 //
 // The disk limit of a microVM sandbox can only grow. A mount or a
-// shadow folder of a sandbox with kits cannot change. With a `run`
-// token, the sources of `add_mounts` must be in the roots of the
-// token.
+// shadow of a sandbox with kits cannot change. With a `run` token,
+// the sources of `add_mounts` must be in the roots of the token.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -24526,9 +26004,11 @@ func (c *ClientWithResponses) UpdateSandboxWithResponse(ctx context.Context, id 
 // Copies the selected changes from the sandbox to the host workspace,
 // or discards them (`discard`). The daemon first checks each change.
 // It never applies a refused change, for example a symbolic link that
-// points out of the workspace, or a path in `.git`. When a change is
+// points out of the workspace, or a path in `.git`. It leaves out the
+// changes in `.git` folders and of ignored paths, as `GET
+// /v1/sandboxes/{id}/diff` does. When a change is
 // in conflict with the host, the daemon writes nothing, unless
-// `overwrite` is true.
+// `overwrite`, `merge` or `skip_conflicts` is true.
 //
 // The answer is 200 also when changes are refused or in conflict. The
 // status of each item tells the result. The largest request body is
@@ -24550,9 +26030,11 @@ func (c *ClientWithResponses) ApplySandboxChangesWithBodyWithResponse(ctx contex
 // Copies the selected changes from the sandbox to the host workspace,
 // or discards them (`discard`). The daemon first checks each change.
 // It never applies a refused change, for example a symbolic link that
-// points out of the workspace, or a path in `.git`. When a change is
+// points out of the workspace, or a path in `.git`. It leaves out the
+// changes in `.git` folders and of ignored paths, as `GET
+// /v1/sandboxes/{id}/diff` does. When a change is
 // in conflict with the host, the daemon writes nothing, unless
-// `overwrite` is true.
+// `overwrite`, `merge` or `skip_conflicts` is true.
 //
 // The answer is 200 also when changes are refused or in conflict. The
 // status of each item tells the result. The largest request body is
@@ -24569,16 +26051,60 @@ func (c *ClientWithResponses) ApplySandboxChangesWithResponse(ctx context.Contex
 	return ParseApplySandboxChangesResponse(rsp)
 }
 
-// GetSandboxDiffWithResponse List the changes of a sandbox in review mode.
+// CheckSandboxCloneWithResponse Count the commits and the changes of a sandbox in clone mode.
+//
+// Counts the commits that only the clone in the sandbox has, and the
+// files with changes that are not committed. With the setting
+// `clone.auto_fetch`, the daemon first gets the commits into the host
+// repository, as the branches `sandpit-<name>/*`. The answer is the
+// sandbox, with the numbers in `clone`.
+//
+// The daemon does the same check when the sandbox stops, and before a
+// remove with `force`. For a stopped sandbox, the answer has the
+// numbers of the last check.
+//
+// The sandbox must be in `clone` mode (else `invalid_argument`).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/clone/check (the `CheckSandboxClone` operationId).
+func (c *ClientWithResponses) CheckSandboxCloneWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*CheckSandboxCloneResponse, error) {
+	rsp, err := c.CheckSandboxClone(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckSandboxCloneResponse(rsp)
+}
+
+// GetSandboxDiffWithResponse List the changes of a sandbox in review or clone mode.
+//
+// This text is for the mode `review`. See the end for the mode `clone`.
 //
 // Compares the upper layer of the review overlay with the host
 // workspace now. A sandbox entry that is the same as the host file is
 // not a change. The paths, link targets and line counts come from the
 // guest, so they are untrusted data. Show them only as escaped text.
 //
-// The sandbox must be in `review` mode (else `invalid_argument`).
-// A stopped gVisor sandbox works. A stopped microVM sandbox gives
-// `conflict`: start it first.
+// Two kinds of changes are not in `changes`. `git` counts the changes
+// in the `.git` folders, which are private to the sandbox. `ignored`
+// counts the changes of the paths that `.gitignore` ignores. To get
+// them in `changes`, use the parameters `git` and `ignored`, or give
+// a `path` that is in a `.git` folder or that is ignored.
+//
+// In the mode `review`, a stopped gVisor sandbox works. A stopped
+// microVM sandbox gives `conflict`: start it first.
+//
+// In the mode `clone`, the answer has the difference between the newest
+// commit that the host repository also has and the files of the clone,
+// with the files that are not committed. `clone` tells the commits. The
+// request fetches no commits into the host repository: `POST
+// /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+// answer has only the commits that the daemon fetched before. The
+// changes have no digests, and `git` and `ignored` are not set. The
+// parameters `git` and `ignored` give `invalid_argument`.
+//
+// A sandbox in another mode gives `invalid_argument`: it writes to the
+// host folder itself, or it has no workspace.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -24591,7 +26117,7 @@ func (c *ClientWithResponses) GetSandboxDiffWithResponse(ctx context.Context, id
 	return ParseGetSandboxDiffResponse(rsp)
 }
 
-// GetSandboxPatchWithResponse Get the changes of a sandbox in review mode as a patch.
+// GetSandboxPatchWithResponse Get the changes of a sandbox in review or clone mode as a patch.
 //
 // Streams the changes as a patch in the format of `git diff`. `git
 // apply` can read it. The daemon finds the changes and reads the first
@@ -24807,6 +26333,28 @@ func (c *ClientWithResponses) PutFilesWithBodyWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParsePutFilesResponse(rsp)
+}
+
+// CheckSandboxGuardsWithResponse Compare the files that run on the host, and give the new alerts of a sandbox.
+//
+// Compares the files of the workspace that run programs on the host with
+// the start of the session, for example `.vscode/tasks.json`. The answer
+// has the open alerts of the sandbox that no earlier call of this
+// operation returned: also those of the Git hooks and of the Git config.
+// The command line shows them at the end of an agent session.
+//
+// The daemon does the same check when the sandbox stops, so the
+// operation also works for a stopped sandbox.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/guard/check (the `CheckSandboxGuards` operationId).
+func (c *ClientWithResponses) CheckSandboxGuardsWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*CheckSandboxGuardsResponse, error) {
+	rsp, err := c.CheckSandboxGuards(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckSandboxGuardsResponse(rsp)
 }
 
 // GetSandboxKitWithResponse Get the kits of a sandbox.
@@ -26350,6 +27898,167 @@ func ParseAttachExecResponse(rsp *http.Response) (*AttachExecResponse, error) {
 	return response, nil
 }
 
+// ParseListGuardAlertsResponse parses an HTTP response from a ListGuardAlertsWithResponse call
+func ParseListGuardAlertsResponse(rsp *http.Response) (*ListGuardAlertsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListGuardAlertsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []GuardAlert
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteGuardAlertResponse parses an HTTP response from a DeleteGuardAlertWithResponse call
+func ParseDeleteGuardAlertResponse(rsp *http.Response) (*DeleteGuardAlertResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteGuardAlertResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetGuardAlertResponse parses an HTTP response from a GetGuardAlertWithResponse call
+func ParseGetGuardAlertResponse(rsp *http.Response) (*GetGuardAlertResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetGuardAlertResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GuardChange
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAcceptGuardAlertResponse parses an HTTP response from a AcceptGuardAlertWithResponse call
+func ParseAcceptGuardAlertResponse(rsp *http.Response) (*AcceptGuardAlertResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AcceptGuardAlertResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GuardAlert
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreGuardAlertResponse parses an HTTP response from a RestoreGuardAlertWithResponse call
+func ParseRestoreGuardAlertResponse(rsp *http.Response) (*RestoreGuardAlertResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreGuardAlertResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GuardAlert
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListKitsResponse parses an HTTP response from a ListKitsWithResponse call
 func ParseListKitsResponse(rsp *http.Response) (*ListKitsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -27639,6 +29348,39 @@ func ParseApplySandboxChangesResponse(rsp *http.Response) (*ApplySandboxChangesR
 	return response, nil
 }
 
+// ParseCheckSandboxCloneResponse parses an HTTP response from a CheckSandboxCloneWithResponse call
+func ParseCheckSandboxCloneResponse(rsp *http.Response) (*CheckSandboxCloneResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckSandboxCloneResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Sandbox
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSandboxDiffResponse parses an HTTP response from a GetSandboxDiffWithResponse call
 func ParseGetSandboxDiffResponse(rsp *http.Response) (*GetSandboxDiffResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -27920,6 +29662,39 @@ func ParsePutFilesResponse(rsp *http.Response) (*PutFilesResponse, error) {
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckSandboxGuardsResponse parses an HTTP response from a CheckSandboxGuardsWithResponse call
+func ParseCheckSandboxGuardsResponse(rsp *http.Response) (*CheckSandboxGuardsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckSandboxGuardsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []GuardAlert
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -29634,6 +31409,21 @@ type ServerInterface interface {
 	// AttachExec Attach to a command session with a WebSocket.
 	// (GET /v1/execs/{id}/attach)
 	AttachExec(w http.ResponseWriter, r *http.Request, id string)
+	// ListGuardAlerts List the alerts of the workspace guards.
+	// (GET /v1/guard/alerts)
+	ListGuardAlerts(w http.ResponseWriter, r *http.Request, params ListGuardAlertsParams)
+	// DeleteGuardAlert Delete an alert of the workspace guards and its copy.
+	// (DELETE /v1/guard/alerts/{id})
+	DeleteGuardAlert(w http.ResponseWriter, r *http.Request, id GuardAlertID)
+	// GetGuardAlert Show an alert of the workspace guards with its change.
+	// (GET /v1/guard/alerts/{id})
+	GetGuardAlert(w http.ResponseWriter, r *http.Request, id GuardAlertID)
+	// AcceptGuardAlert Close an alert, and accept the files as they are now.
+	// (POST /v1/guard/alerts/{id}/accept)
+	AcceptGuardAlert(w http.ResponseWriter, r *http.Request, id GuardAlertID)
+	// RestoreGuardAlert Put the copy of an alert back.
+	// (POST /v1/guard/alerts/{id}/restore)
+	RestoreGuardAlert(w http.ResponseWriter, r *http.Request, id GuardAlertID)
 	// ListKits List the kits on the host.
 	// (GET /v1/kits)
 	ListKits(w http.ResponseWriter, r *http.Request)
@@ -29754,10 +31544,13 @@ type ServerInterface interface {
 	// ApplySandboxChanges Copy the changes of a sandbox in review mode to the host.
 	// (POST /v1/sandboxes/{id}/apply)
 	ApplySandboxChanges(w http.ResponseWriter, r *http.Request, id SandboxID, params ApplySandboxChangesParams)
-	// GetSandboxDiff List the changes of a sandbox in review mode.
+	// CheckSandboxClone Count the commits and the changes of a sandbox in clone mode.
+	// (POST /v1/sandboxes/{id}/clone/check)
+	CheckSandboxClone(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// GetSandboxDiff List the changes of a sandbox in review or clone mode.
 	// (GET /v1/sandboxes/{id}/diff)
 	GetSandboxDiff(w http.ResponseWriter, r *http.Request, id SandboxID, params GetSandboxDiffParams)
-	// GetSandboxPatch Get the changes of a sandbox in review mode as a patch.
+	// GetSandboxPatch Get the changes of a sandbox in review or clone mode as a patch.
 	// (GET /v1/sandboxes/{id}/diff/patch)
 	GetSandboxPatch(w http.ResponseWriter, r *http.Request, id SandboxID, params GetSandboxPatchParams)
 	// PostSandboxPatch Get the patch of the changes that the client saw.
@@ -29784,6 +31577,9 @@ type ServerInterface interface {
 	// PutFiles Copy a tar stream into a folder in a sandbox.
 	// (PUT /v1/sandboxes/{id}/files)
 	PutFiles(w http.ResponseWriter, r *http.Request, id SandboxID, params PutFilesParams)
+	// CheckSandboxGuards Compare the files that run on the host, and give the new alerts of a sandbox.
+	// (POST /v1/sandboxes/{id}/guard/check)
+	CheckSandboxGuards(w http.ResponseWriter, r *http.Request, id SandboxID)
 	// GetSandboxKit Get the kits of a sandbox.
 	// (GET /v1/sandboxes/{id}/kit)
 	GetSandboxKit(w http.ResponseWriter, r *http.Request, id SandboxID)
@@ -30218,6 +32014,156 @@ func (siw *ServerInterfaceWrapper) AttachExec(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AttachExec(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListGuardAlerts operation middleware
+func (siw *ServerInterfaceWrapper) ListGuardAlerts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListGuardAlertsParams
+
+	// ------------- Optional query parameter "sandbox" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sandbox", r.URL.Query(), &params.Sandbox, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sandbox"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sandbox", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "closed" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "closed", r.URL.Query(), &params.Closed, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "closed"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "closed", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGuardAlerts(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteGuardAlert operation middleware
+func (siw *ServerInterfaceWrapper) DeleteGuardAlert(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id GuardAlertID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteGuardAlert(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGuardAlert operation middleware
+func (siw *ServerInterfaceWrapper) GetGuardAlert(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id GuardAlertID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGuardAlert(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcceptGuardAlert operation middleware
+func (siw *ServerInterfaceWrapper) AcceptGuardAlert(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id GuardAlertID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptGuardAlert(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreGuardAlert operation middleware
+func (siw *ServerInterfaceWrapper) RestoreGuardAlert(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id GuardAlertID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreGuardAlert(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -31752,6 +33698,19 @@ func (siw *ServerInterfaceWrapper) DeleteSandbox(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "worktree" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "worktree", r.URL.Query(), &params.Worktree, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "worktree"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "worktree", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteSandbox(w, r, id, params)
 	}))
@@ -31865,6 +33824,32 @@ func (siw *ServerInterfaceWrapper) ApplySandboxChanges(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// CheckSandboxClone operation middleware
+func (siw *ServerInterfaceWrapper) CheckSandboxClone(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckSandboxClone(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSandboxDiff operation middleware
 func (siw *ServerInterfaceWrapper) GetSandboxDiff(w http.ResponseWriter, r *http.Request) {
 
@@ -31905,6 +33890,32 @@ func (siw *ServerInterfaceWrapper) GetSandboxDiff(w http.ResponseWriter, r *http
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "stat"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "stat", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "git" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "git", r.URL.Query(), &params.Git, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "git"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "git", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ignored" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ignored", r.URL.Query(), &params.Ignored, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ignored"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ignored", Err: err})
 		}
 		return
 	}
@@ -31960,6 +33971,45 @@ func (siw *ServerInterfaceWrapper) GetSandboxPatch(w http.ResponseWriter, r *htt
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "binary" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "binary", r.URL.Query(), &params.Binary, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "binary"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "binary", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "git" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "git", r.URL.Query(), &params.Git, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "git"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "git", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ignored" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ignored", r.URL.Query(), &params.Ignored, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ignored"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ignored", Err: err})
 		}
 		return
 	}
@@ -32272,6 +34322,32 @@ func (siw *ServerInterfaceWrapper) PutFiles(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutFiles(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckSandboxGuards operation middleware
+func (siw *ServerInterfaceWrapper) CheckSandboxGuards(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckSandboxGuards(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -34095,6 +36171,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/execs/{id}/attach", wrapper.AttachExec)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/files", wrapper.GetFiles)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sandboxes/{id}/files", wrapper.PutFiles)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/clone/check", wrapper.CheckSandboxClone)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/guard/check", wrapper.CheckSandboxGuards)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/guard/alerts", wrapper.ListGuardAlerts)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/guard/alerts/{id}", wrapper.DeleteGuardAlert)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/guard/alerts/{id}", wrapper.GetGuardAlert)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/guard/alerts/{id}/restore", wrapper.RestoreGuardAlert)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/guard/alerts/{id}/accept", wrapper.AcceptGuardAlert)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/diff", wrapper.GetSandboxDiff)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/diff/patch", wrapper.GetSandboxPatch)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/diff/patch", wrapper.PostSandboxPatch)

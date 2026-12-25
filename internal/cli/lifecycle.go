@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,6 +36,7 @@ type createFlags struct {
 	memory   string
 	disk     string
 	worktree string
+	from     string
 	mounts   []string
 	shadows  []string
 	env      envOptions
@@ -48,6 +50,11 @@ type createFlags struct {
 	denyNet  []string
 	detach   bool
 	noStart  bool
+	// The host files of a clone or a worktree, and its remote origin (see
+	// hostFileFlags).
+	include     []string
+	uncommitted bool
+	noOrigin    bool
 	// The SSH agent forwarding (see sshAgentRequest).
 	sshAgent   bool
 	sshKeys    []string
@@ -68,13 +75,13 @@ type createFlags struct {
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "from", "include", "include-uncommitted", "no-origin", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
 	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless, clone or review")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
-	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
+	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
 	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
 	fs.Var(&f.cpus, "cpus", "number of CPUs (default from the settings)")
@@ -86,6 +93,10 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	registerPublish(fs, &f.publish)
 	registerNetworkRules(fs, &f.allowNet, &f.denyNet)
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
+	fs.StringVar(&f.from, "from", "", "commit, branch or tag at which the new branch of --worktree starts (default: the current commit of PATH)")
+	fs.StringArrayVar(&f.include, "include", nil, "copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude)")
+	fs.BoolVar(&f.uncommitted, "include-uncommitted", false, "copy the changes and the new files of the host that are not committed into the clone or the new worktree")
+	fs.BoolVar(&f.noOrigin, "no-origin", false, "do not give the clone of --mode clone the remote origin of the host repository")
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
@@ -433,6 +444,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	if f.worktree != "" {
 		req.Worktree = &f.worktree
 	}
+	if err := hostFileFlags(cmd, f, &req); err != nil {
+		return req, err
+	}
 	if len(f.shadows) > 0 {
 		sh := append([]string(nil), f.shadows...)
 		req.Shadows = &sh
@@ -731,10 +745,12 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
 	a.sshCreateWarnings(ctx, c, req.SshAgent)
-	if val(req.AutoRemove) && req.Mode != nil && *req.Mode == api.Clone {
-		a.warnf("with --rm, the commits that you did not fetch are lost when the sandbox stops. Fetch them before that.")
+	sb, err := a.sendCreate(ctx, c, req, kits)
+	if err != nil {
+		return nil, err
 	}
-	return a.sendCreate(ctx, c, req, kits)
+	a.createTips(ctx, c, sb)
+	return sb, nil
 }
 
 // requestKits returns the kits of the sandbox of a create request: the kits
@@ -775,6 +791,7 @@ func (a *app) sendCreate(ctx context.Context, c *client.Client, req api.SandboxC
 	}
 	a.started = sb.CreatedAt
 	a.showWarnings(sb)
+	a.createNotes(sb)
 	if sb.Clone != nil {
 		a.cloneNotes(sb)
 	}
@@ -787,13 +804,13 @@ func (a *app) cloneNotes(sb *api.Sandbox) {
 	cl := sb.Clone
 	if a.remote() {
 		// The source repository and the remote helper are on the server.
-		a.infof("The source repository %s is on the server. To get the commits of the sandbox, run on the server: git -C %s fetch %s", clean(cl.Source), clean(cl.Source), clean(cl.Remote))
+		a.infof("The source repository %s is on the server. To get the commits of the sandbox, run on the server: %s", clean(cl.Source), gitCommand(cl.Source, "fetch", cl.Remote))
 		return
 	}
 	if _, err := a.probes.lookPath(GitRemoteHelper); err != nil {
 		a.warnf("%s is not on your PATH, so git fetch %s does not work. Install it with sandpit, or run: sandpit doctor", GitRemoteHelper, clean(cl.Remote))
 	}
-	a.infof("To get the commits of the sandbox, run: git -C %s fetch %s", clean(cl.Source), clean(cl.Remote))
+	a.infof("To get the commits of the sandbox, run: %s", gitCommand(cl.Source, "fetch", cl.Remote))
 }
 
 func (a *app) showWarnings(sb *api.Sandbox) {
@@ -839,6 +856,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 			a.started = *sb.StartedAt
 		}
 		a.warnFailedPorts(sb)
+		a.sharedNote(sb)
 		a.warnDiskStop(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
@@ -932,17 +950,23 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
 	release()
 	var ex *exitError
-	if err == nil || errors.As(err, &ex) && !ex.signal {
-		// The attach ended: the agent exited, or the user detached.
-		if sb.Mode == api.Review {
-			a.reviewHint(ctx, c, sb.Name)
-		}
-		if !ended || !val(sb.AutoRemove) {
-			// Else the daemon removes the sandbox now.
-			a.portHint(ctx, c, sb.Name)
-		}
-	}
 	if err == nil || errors.As(err, &ex) {
+		// The attach ended: the agent exited, or the user detached. After a
+		// signal, the terminal can be gone. The alerts of the guards then
+		// stay new, and the stop shows them.
+		if ex == nil || !ex.signal {
+			switch sb.Mode {
+			case api.Review:
+				a.reviewHint(ctx, c, sb.Name)
+			case api.Clone:
+				a.cloneHint(ctx, c, sb)
+			}
+			a.guardNotes(ctx, c, sb.Name)
+			if !ended || !val(sb.AutoRemove) {
+				// Else the daemon removes the sandbox now.
+				a.portHint(ctx, c, sb.Name)
+			}
+		}
 		blocks.report()
 	}
 	return ended, err
@@ -1293,7 +1317,17 @@ When stopped sandboxes are not in the list, a line on stderr tells how many.
 
 PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
 the state of each port. LAST USED is the last time that somebody, or the
-agent, used the sandbox.`,
+agent, used the sandbox.
+
+The column CHANGES is there when a sandbox has work that you did not take.
+For review mode, it is the number of changes that you did not apply. For
+clone mode, it is the number of commits that you did not merge, of files that
+are not committed and of Git stash entries. The numbers come from the last
+check: a diff, an apply, the end of an agent session or a stop. "not checked"
+is for a stopped clone that the daemon could not check.
+
+The column ALERTS is there when a sandbox changed something that can run code
+on the host. It is the number of open alerts: see them with sandpit guard ls.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1309,14 +1343,12 @@ agent, used the sandbox.`,
 				return err
 			}
 			out := []api.Sandbox{}
-			hidden := 0
 			for _, sb := range list {
 				if all || sb.State != api.SandboxStateStopped {
 					out = append(out, sb)
-				} else {
-					hidden++
 				}
 			}
+			hidden := len(list) - len(out)
 			sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 			switch {
 			case a.jsonOut():
@@ -1327,33 +1359,7 @@ agent, used the sandbox.`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "PORTS", "LAST USED", "CREATED")
-			for _, sb := range out {
-				agent := sb.Agent
-				if h := sb.Helper; h != nil {
-					if agent = "MCP helper"; h.Kind == api.SandboxHelperKindBuild {
-						agent = "agent build"
-					}
-				}
-				if sb.Builder != nil {
-					agent = "builder"
-				}
-				t.row(sb.Name, agent, stateText(&sb), string(sb.Mode), str(sb.Workspace), sb.Backend, portList(&sb), lastUsed(&sb), ago(sb.CreatedAt))
-			}
-			if err := t.flush(); err != nil {
-				return err
-			}
-			switch {
-			case hidden > 0:
-				verb := "is"
-				if hidden > 1 {
-					verb = "are"
-				}
-				a.infof("%s %s not in this list. To show all sandboxes, run: sandpit ls -a", plural(hidden, "stopped sandbox"), verb)
-			case len(list) == 0 && a.term.StdoutIsTerminal():
-				a.infof("There are no sandboxes. To make one, go to a project folder and run: sandpit run claude")
-			}
-			return nil
+			return a.printSandboxTable(out, hidden, len(list))
 		},
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones, the helper sandboxes and the builder sandboxes")
@@ -1456,8 +1462,14 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 		}
 		t.row("Clone:", clean(cl.Path)+", "+state)
 		t.row("Clone source:", clean(cl.Source))
-		t.row("Git remote:", clean(cl.Remote)+" (fetch with: git -C "+clean(cl.Source)+" fetch "+clean(cl.Remote)+")")
+		t.row("Git remote:", clean(cl.Remote)+" (fetch with: "+gitCommand(cl.Source, "fetch", cl.Remote)+")")
+		if u := str(cl.Origin); u != "" {
+			t.row("Clone origin:", u)
+		}
+		cloneRows(t, sb)
 	}
+	hostRows(t, sb)
+	guardRows(t, sb)
 	t.row("Backend:", sb.Backend)
 	tpl := sb.Template.Ref
 	if d := str(sb.Template.Digest); d != "" {
@@ -1511,7 +1523,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	if r := sb.Review; r != nil {
 		t.row("Review:", reviewText(sb.Name, r))
 	}
-	for _, s := range strs(sb.Shadows) {
+	for _, s := range shadowList(strs(sb.Shadows), strs(sb.ShadowFiles)) {
 		t.row("Shadow:", s)
 	}
 	if p := pendingText(sb); p != "" {
@@ -1617,6 +1629,7 @@ starts too. Use sandpit attach NAME to connect to it.`,
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
 				a.warnModel(cmd.Context(), c, op.Sandbox)
+				a.sharedNote(op.Sandbox)
 			})
 		},
 	}
@@ -1638,8 +1651,9 @@ with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
 programs get no time.
 
 Stop also removes a running sandbox that has --rm (see sandpit create) and
-its disk. When the sandbox has changes of review mode that are not applied,
-it stays, and stop tells why. A sandbox that does not run also stays.
+its disk. When the sandbox has changes of review mode that are not applied, or
+work of clone mode that is not on the host, it stays, and stop tells why. A
+sandbox that does not run also stays.
 
 Stop works on up to 8 sandboxes at the same time.`,
 		Args:              all.args,
@@ -1673,6 +1687,7 @@ Stop works on up to 8 sandboxes at the same time.`,
 					return
 				}
 				a.keptWarnings(op.Sandbox)
+				a.guardNotes(cmd.Context(), c, name)
 			})
 		},
 	}
@@ -1683,8 +1698,8 @@ Stop works on up to 8 sandboxes at the same time.`,
 
 func (a *app) rmCmd() *cobra.Command {
 	var (
-		force bool
-		all   allFlag
+		force, worktree bool
+		all             allFlag
 	)
 	cmd := &cobra.Command{
 		Use:     "rm NAME... | --all",
@@ -1694,18 +1709,34 @@ func (a *app) rmCmd() *cobra.Command {
 secrets. A running sandbox needs --force: its programs get SIGTERM and 1
 second to end.
 
-For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
-the host repository, but only when its URL is still sandpit::NAME. Commits
-that you did not fetch are lost with the disk. Fetch them first:
-git fetch sandpit-NAME
+For a sandbox in clone mode, rm asks first when the clone has work that is
+not on the host: commits, files that are not committed or Git stash entries.
+The numbers come from the check at the last stop, which also gets the
+commits into the host repository (the setting clone.auto_fetch). With
+--force, rm does the same check on a running sandbox, does not ask, and
+warns about the work that it deleted. Rm removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Branches
+sandpit-NAME/* with commits that you did not merge stay.
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.
+from the last check of the changes: a diff, an apply or a stop. Rm also asks
+when Sandpit could not count the changes at the stop.
+
+The Git worktree of --worktree stays, and rm prints the command that removes
+it. With --worktree, rm removes the worktree that is the workspace, and the
+branch when Sandpit made it. It does this only when no work is lost: the
+worktree has no file that is not committed, and another branch or a tag has
+all commits. Else rm says why, and removes nothing, also with --force. The files
+that .gitignore ignores are deleted with the worktree. But rm refuses when an
+ignored folder is a Git repository with commits that no remote of it has.
 
 With --all, rm removes all the sandboxes, also those that run. It asks one
 question first. The question gives the names and what you lose. With
 --all --force, it does not ask.`,
+		Example: `  sandpit rm claude-my-app
+  sandpit rm -f claude-my-app shell-scratch
+  sandpit rm --worktree claude-feature-x`,
 		Args:              all.args,
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1714,6 +1745,9 @@ question first. The question gives the names and what you lose. With
 				return err
 			}
 			if all {
+				if worktree {
+					return usagef(cmd, "--worktree needs sandbox NAMEs; it does not work with --all")
+				}
 				list, err := c.ListSandboxes(cmd.Context(), nil)
 				if err != nil {
 					return err
@@ -1733,48 +1767,115 @@ question first. The question gives the names and what you lose. With
 				force = true
 				args = sandboxNames(list)
 			}
-			// The questions come first, and one at a time.
-			refused := map[string]error{}
-			var agreed []string
-			for _, name := range uniqueNames(args) {
-				if !force {
-					if err := a.confirmPending(cmd.Context(), c, name); err != nil {
-						refused[name] = err
-						continue
-					}
-				}
-				agreed = append(agreed, name)
-			}
-			if len(agreed) > 0 {
-				a.working("Removing", agreed)
-			}
-			return a.eachOperation(args, func(name string) (*api.Operation, error) {
-				if err := refused[name]; err != nil {
-					return nil, err
-				}
-				return a.removeSandbox(cmd.Context(), c, name, force)
-			}, nil)
+			return a.removeSandboxes(cmd.Context(), c, args, force, worktree)
 		},
 	}
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask a question")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about work that is only in the sandbox")
+	cmd.Flags().BoolVar(&worktree, "worktree", false, "remove also the Git worktree that is the workspace, when no work is lost")
 	all.register(cmd, "remove all sandboxes, also those that run (asks one question)")
 	return cmd
 }
 
-// confirmPending asks before the remove of a sandbox in review mode that
-// has changes that are not applied. It asks only when a remove with no
-// --force can work, so not for a running sandbox: the daemon refuses its
-// remove.
-func (a *app) confirmPending(ctx context.Context, c *client.Client, name string) error {
-	sb, err := c.GetSandbox(ctx, name)
-	if err != nil {
-		return err
+// removeSandboxes removes the sandboxes of names for rm. Without force, it
+// first asks for each sandbox that has work that is lost. With worktree, it
+// also removes the Git worktrees that are the workspaces.
+func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []string, force, worktree bool) error {
+	// The sandboxes before the remove, or nil for one that it cannot get.
+	var mu sync.Mutex
+	before := map[string]*api.Sandbox{}
+	// The questions come first, and one at a time.
+	refused := map[string]error{}
+	var agreed []string
+	for _, name := range uniqueNames(names) {
+		if !force {
+			sb, err := a.beforeRemove(ctx, c, name, false)
+			if err == nil {
+				err = a.confirmPending(sb, name, worktree)
+			}
+			if err != nil {
+				refused[name] = err
+				continue
+			}
+			before[name] = sb
+		}
+		agreed = append(agreed, name)
 	}
-	if sb.Review == nil || sb.Review.Pending <= 0 || sb.State == api.SandboxStateRunning {
+	if len(agreed) > 0 {
+		a.working("Removing", agreed)
+	}
+	remove := c.RemoveSandbox
+	if worktree {
+		remove = c.RemoveSandboxAndWorktree
+	}
+	var gone []*api.Sandbox
+	err := a.eachOperation(names, func(name string) (*api.Operation, error) {
+		if err := refused[name]; err != nil {
+			return nil, err
+		}
+		if force {
+			sb, err := a.beforeRemove(ctx, c, name, true)
+			if err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			before[name] = sb
+			mu.Unlock()
+		}
+		return a.removeSandbox(ctx, c, name, force, remove)
+	}, func(name string, op *api.Operation) {
+		mu.Lock()
+		sb := before[name]
+		mu.Unlock()
+		if !worktree {
+			gone = append(gone, sb)
+		} else if op.Sandbox == nil || len(strs(op.Sandbox.Warnings)) == 0 {
+			a.worktreeGone(sb)
+		}
+	})
+	a.worktreeNotes(ctx, c, gone)
+	return err
+}
+
+// confirmPending asks before the remove of a sandbox sb in review mode that
+// has changes that are not applied, and of a sandbox in clone mode with work
+// that is not on the host. It asks only when a remove with no --force can
+// work, so not for a running sandbox: the daemon refuses its remove.
+func (a *app) confirmPending(sb *api.Sandbox, name string, worktree bool) error {
+	if sb.State == api.SandboxStateRunning {
 		return nil
 	}
-	q := fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", clean(sb.Name), plural(sb.Review.Pending, "change"))
-	return a.confirm(q, "sandpit rm -f "+name)
+	q := cloneRemoveQuestion(sb)
+	if q == "" {
+		q = reviewRemoveQuestion(sb)
+	}
+	if q == "" {
+		return nil
+	}
+	command := "sandpit rm -f "
+	if worktree {
+		command += "--worktree "
+	}
+	return a.confirm(q, command+name)
+}
+
+// reviewRemoveQuestion returns the question before the remove of a stopped
+// sandbox in review mode, or "" when the remove loses nothing. An older daemon
+// gives no unchecked field.
+func reviewRemoveQuestion(sb *api.Sandbox) string {
+	r := sb.Review
+	if r == nil {
+		return ""
+	}
+	name, unknown := clean(sb.Name), isTrue(r.Unchecked)
+	switch {
+	case unknown && r.Pending > 0:
+		return fmt.Sprintf("Sandbox %s had %s that you did not apply at the last check, and it can have more. Remove it and lose them?", name, plural(r.Pending, "change"))
+	case unknown:
+		return fmt.Sprintf("Sandpit could not count the changes of sandbox %s at its stop, so it can have changes that you did not apply. Remove it and lose them?", name)
+	case r.Pending > 0:
+		return fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", name, plural(r.Pending, "change"))
+	}
+	return ""
 }
 
 // reviewText returns the Review row of inspect: the number of changes that
@@ -1787,6 +1888,9 @@ func reviewText(name string, r *api.ReviewInfo) string {
 	s := plural(r.Pending, "change") + " not applied (checked " + clock(*r.CheckedAt)
 	if r.AppliedAt != nil {
 		s += ", last apply " + clock(*r.AppliedAt)
+	}
+	if isTrue(r.Unchecked) {
+		s += "; there can be more now"
 	}
 	return s + ")"
 }
@@ -1803,8 +1907,10 @@ func clock(t time.Time) string {
 	return l.Format("2006-01-02 15:04")
 }
 
-func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, force bool) (*api.Operation, error) {
-	op, err := c.RemoveSandbox(ctx, name, force)
+// removeSandbox removes a sandbox with remove, a method of the client, and
+// waits for the end.
+func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, force bool, remove func(context.Context, string, bool) (*api.Operation, error)) (*api.Operation, error) {
+	op, err := remove(ctx, name, force)
 	if err != nil {
 		var ae *client.Error
 		if !force && errors.As(err, &ae) && ae.Code == client.CodeConflict && ae.Hint == "" {

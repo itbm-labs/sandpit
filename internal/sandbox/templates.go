@@ -87,13 +87,13 @@ func (m *manager) pruneTemplatesNow(ctx context.Context, req TemplatePrune) (*Te
 		return nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
 	if !req.DryRun {
-		// As in pruneTemplatesAfter: a create or a recreate can use a
-		// template before its sandbox records the digest.
+		// As in pruneTemplatesAfter: a create, a recreate or an import can
+		// use a template before its sandbox records the digest.
 		if name := m.creating(); name != "" {
 			return nil, newError(CodeConflict, "Wait until the sandbox is ready, then try again.", "the sandbox %s is being made", name)
 		}
-		if m.recreating("") {
-			return nil, newError(CodeConflict, "Wait until the recreate ends, then try again.", "a recreate runs")
+		if m.makesImage("") {
+			return nil, newError(CodeConflict, "Wait until it ends, then try again.", "a recreate or an import runs")
 		}
 		if id := m.unknownTemplate(); id != "" {
 			return nil, newError(CodeConflict, "Correct the state file and restart the daemon, or remove the sandbox: sandpit rm -f "+id,

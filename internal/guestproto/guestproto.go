@@ -35,9 +35,14 @@
 //     disk. It does not wait for the end of the stream. After an error, the
 //     guest writes the second Response frame at once, and then reads and
 //     discards the rest of the stream.
-//   - OpReviewList and OpReviewGet: the upper layer of the review overlay
-//     (see review.go). OpReviewList writes ReviewBatch frames, and
-//     OpReviewGet writes a tar stream of the entries of Request.Paths.
+//   - OpReviewList, OpReviewBoot and OpReviewGet: the upper layer of the
+//     review overlay (see review.go). OpReviewList and OpReviewBoot write
+//     ReviewBatch frames, and OpReviewGet writes a tar stream of the
+//     entries of Request.Paths.
+//   - OpReviewSync: after an OK Response frame, the daemon writes the host
+//     versions of applied files as batches of ReviewSync frames with their
+//     content, and the guest answers each one with a ReviewSynced frame
+//     (see reviewsync.go).
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.
@@ -74,7 +79,10 @@
 //     display (see display.go).
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpClock,
-// OpStats, OpReviewList, OpReviewGet, OpBrowserAccept, OpAgentFiles,
+// OpStats, OpReviewList, OpReviewBoot, OpReviewGet, OpReviewSync,
+// OpBrowserAccept, OpAgentFiles, OpLayerExport, OpKitInstall, OpKitStart,
+// OpPortReverse, OpSSHServe, OpDisplayStatus and OpDisplayConnect are
+// optional.
 // OpLayerExport, OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe,
 // OpPortWatch, OpDisplayStatus and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
@@ -379,8 +387,10 @@ type Request struct {
 
 	// Review fields. Paths are the entries of an OpReviewGet request,
 	// relative to the workspace. They have at most MaxReviewGetPaths
-	// items.
-	Paths []string `json:"paths,omitempty"`
+	// items. NoHash makes an OpReviewList stream with no SHA-256
+	// (FeatureReviewScan).
+	Paths  []string `json:"paths,omitempty"`
+	NoHash bool     `json:"no_hash,omitempty"`
 
 	// Agent file fields. Files are the agent files of an OpAgentFiles
 	// request. They have at most MaxAgentFiles items.
@@ -541,8 +551,8 @@ type BootConfig struct {
 	RWSerial string `json:"rw_serial"`
 	// Shares are the virtio-fs shares that stage 0 mounts.
 	Shares []Share `json:"shares"`
-	// Shadows are the folders on the read-write disk that stage 0 mounts
-	// over guest paths.
+	// Shadows are the folders and the files on the read-write disk that
+	// stage 0 mounts over guest paths.
 	Shadows []Shadow `json:"shadows"`
 	// Net is the configuration of the network card.
 	Net NetConfig `json:"net"`
@@ -581,11 +591,14 @@ type Share struct {
 	AgentOwner bool `json:"agent_owner,omitempty"`
 }
 
-// Shadow is one shadow folder of a microVM. Stage 0 makes folder
-// shadow/<Index> on the read-write disk and mounts it over GuestPath.
+// Shadow is one shadow folder or shadow file of a microVM. Stage 0 makes
+// the folder or the file shadow/<Index> on the read-write disk and mounts it
+// over GuestPath.
 type Shadow struct {
 	Index     int    `json:"index"`
 	GuestPath string `json:"guest_path"`
+	// File tells that the shadow is a file.
+	File bool `json:"file,omitempty"`
 }
 
 // NetConfig is the configuration of the microVM network card.

@@ -29,6 +29,11 @@ port on a loopback address only.
 | `getEvents` | GET | `/v1/events` | `read` |
 | `getExec` | GET | `/v1/execs/{id}` | `read` |
 | `attachExec` | GET | `/v1/execs/{id}/attach` | `run` |
+| `listGuardAlerts` | GET | `/v1/guard/alerts` | `read` |
+| `deleteGuardAlert` | DELETE | `/v1/guard/alerts/{id}` | `admin` |
+| `getGuardAlert` | GET | `/v1/guard/alerts/{id}` | `run` |
+| `acceptGuardAlert` | POST | `/v1/guard/alerts/{id}/accept` | `admin` |
+| `restoreGuardAlert` | POST | `/v1/guard/alerts/{id}/restore` | `admin` |
 | `listKits` | GET | `/v1/kits` | `read` |
 | `listKitGrants` | GET | `/v1/kits/grants` | `read` |
 | `putKitGrant` | PUT | `/v1/kits/grants` | `admin` |
@@ -69,6 +74,7 @@ port on a loopback address only.
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
 | `updateSandbox` | PATCH | `/v1/sandboxes/{id}` | `run` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
+| `checkSandboxClone` | POST | `/v1/sandboxes/{id}/clone/check` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
 | `postSandboxPatch` | POST | `/v1/sandboxes/{id}/diff/patch` | `run` |
@@ -79,6 +85,7 @@ port on a loopback address only.
 | `getSandboxExportManifest` | GET | `/v1/sandboxes/{id}/export/manifest` | `admin` |
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
+| `checkSandboxGuards` | POST | `/v1/sandboxes/{id}/guard/check` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
 | `renewLease` | POST | `/v1/sandboxes/{id}/lease` | `run` |
 | `getSandboxLogs` | GET | `/v1/sandboxes/{id}/logs` | `run` |

@@ -436,6 +436,25 @@ func TestMakeMountPoints(t *testing.T) {
 			t.Errorf("no mount point %s: %v", p, err)
 		}
 	}
+	// The mount point of a shadow file is a file. An existing file stays.
+	if err := os.WriteFile(filepath.Join(ws, ".env"), []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec.Shadows[0].File = true
+	for name, want := range map[string]string{".env": "SECRET", "conf/new.env": ""} {
+		spec.Shadows[0].GuestPath = "/home/me/app/" + name
+		if err := makeMountPoints(spec); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(ws, name)); err != nil || string(b) != want {
+			t.Errorf("the mount point %s = %q, %v; want %q", name, b, err, want)
+		}
+	}
+	spec.Shadows[0].GuestPath = "/home/me/app/web"
+	if err := makeMountPoints(spec); err == nil || !strings.Contains(err.Error(), "is a folder, not a file") {
+		t.Errorf("makeMountPoints of a shadow file on a folder = %v", err)
+	}
+	spec.Shadows[0].File = false
 	// A link on the path of a mount point is refused, also when it
 	// points into the workspace.
 	if err := os.Mkdir(filepath.Join(ws, "real"), 0o755); err != nil {

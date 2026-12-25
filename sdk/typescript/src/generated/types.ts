@@ -71,8 +71,17 @@ export type BundleSource = components["schemas"]["BundleSource"];
 /** The schema ClientAccess of the API. */
 export type ClientAccess = components["schemas"]["ClientAccess"];
 
+/** The schema CloneBranch of the API. */
+export type CloneBranch = components["schemas"]["CloneBranch"];
+
+/** The schema CloneDiff of the API. */
+export type CloneDiff = components["schemas"]["CloneDiff"];
+
 /** The schema CloneInfo of the API. */
 export type CloneInfo = components["schemas"]["CloneInfo"];
+
+/** The schema CopiedFiles of the API. */
+export type CopiedFiles = components["schemas"]["CopiedFiles"];
 
 /** The schema CustomSecretSpec of the API. */
 export type CustomSecretSpec = components["schemas"]["CustomSecretSpec"];
@@ -118,6 +127,15 @@ export type Exec = components["schemas"]["Exec"];
 
 /** The schema ExecCreate of the API. */
 export type ExecCreate = components["schemas"]["ExecCreate"];
+
+/** The schema GuardAlert of the API. */
+export type GuardAlert = components["schemas"]["GuardAlert"];
+
+/** The schema GuardChange of the API. */
+export type GuardChange = components["schemas"]["GuardChange"];
+
+/** The schema GuardInfo of the API. */
+export type GuardInfo = components["schemas"]["GuardInfo"];
 
 /** The schema Health of the API. */
 export type Health = components["schemas"]["Health"];
@@ -353,6 +371,15 @@ export type ReviewDiff = components["schemas"]["ReviewDiff"];
 /** The schema ReviewExpect of the API. */
 export type ReviewExpect = components["schemas"]["ReviewExpect"];
 
+/** The schema ReviewGitChanges of the API. */
+export type ReviewGitChanges = components["schemas"]["ReviewGitChanges"];
+
+/** The schema ReviewIgnoredChanges of the API. */
+export type ReviewIgnoredChanges = components["schemas"]["ReviewIgnoredChanges"];
+
+/** The schema ReviewIgnoredPath of the API. */
+export type ReviewIgnoredPath = components["schemas"]["ReviewIgnoredPath"];
+
 /** The schema ReviewInfo of the API. */
 export type ReviewInfo = components["schemas"]["ReviewInfo"];
 
@@ -556,3 +583,6 @@ export type VolumeUsage = components["schemas"]["VolumeUsage"];
 
 /** The schema WorkspaceMode of the API. */
 export type WorkspaceMode = components["schemas"]["WorkspaceMode"];
+
+/** The schema WorktreeInfo of the API. */
+export type WorktreeInfo = components["schemas"]["WorktreeInfo"];

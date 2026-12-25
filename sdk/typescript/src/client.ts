@@ -30,6 +30,8 @@ import type {
   Exec,
   ExecCreate,
   Health,
+  GuardAlert,
+  GuardChange,
   HostMount,
   Kit,
   KitGrant,
@@ -239,6 +241,8 @@ export type PolicyConnectionsParams = Query<"listPolicyConnections">;
 export type ListHostMountsParams = Query<"listHostMounts">;
 /** The filters of listVolumes. */
 export type ListVolumesParams = Query<"listVolumes">;
+/** The filters of listGuardAlerts. */
+export type ListGuardAlertsParams = Query<"listGuardAlerts">;
 /** The filters of listMCPServers. */
 export type ListMCPServersParams = Query<"listMcpServers">;
 
@@ -273,6 +277,12 @@ export interface PruneTemplatesOptions extends CallOptions {
 export interface RemoveSandboxOptions extends CallOptions {
   /** Also remove a sandbox that runs. */
   force?: boolean;
+  /**
+   * Also remove the Git worktree that is the workspace, and its branch when
+   * Sandpit made it. The daemon refuses this when work is lost, also with
+   * force. An older daemon ignores the option.
+   */
+  worktree?: boolean;
 }
 
 /** The options of unpublishPort. */
@@ -306,6 +316,10 @@ export interface DiffOptions extends CallOptions {
   paths?: string[];
   /** Count the added and deleted lines of each text file. */
   stat?: boolean;
+  /** Also list the changes in the .git folders. */
+  git?: boolean;
+  /** Also list the changes of the paths that .gitignore ignores. */
+  ignored?: boolean;
 }
 
 /** The options of sandboxPatch. */
@@ -314,6 +328,10 @@ export interface PatchOptions extends CallOptions {
   paths?: string[];
   /** The number of context lines around each change, from 0 to 100. The default of the daemon is 3. */
   context?: number;
+  /** Put the content of the binary files in the patch, as git diff --binary does. */
+  binary?: boolean;
+  /** Also show the changes of the paths that .gitignore ignores. */
+  ignored?: boolean;
   /**
    * The digests of the changes that you saw, from the ReviewDiff of
    * sandboxDiff. With items, the call uses POST, and the daemon gives a
@@ -793,13 +811,21 @@ export class Sandpit {
 
   /** removeSandbox starts the operation that removes a sandbox and its disk. */
   async removeSandbox(id: string, o: RemoveSandboxOptions = {}): Promise<Operation> {
-    return this.#json(
-      202,
-      this.api.DELETE("/v1/sandboxes/{id}", {
-        params: { path: { id }, query: { force: o.force ?? false } },
-        signal: o.signal,
-      }),
-    );
+    const query: Query<"deleteSandbox"> = { force: o.force ?? false };
+    if (o.worktree) {
+      query.worktree = true;
+    }
+    return this.#json(202, this.api.DELETE("/v1/sandboxes/{id}", { params: { path: { id }, query }, signal: o.signal }));
+  }
+
+  /**
+   * checkSandboxClone counts the commits and the files that only the clone
+   * of a sandbox in clone mode has, and returns the sandbox. The daemon
+   * first gets the commits into the host repository, unless the setting
+   * clone.auto_fetch is off.
+   */
+  async checkSandboxClone(id: string, o: CallOptions = {}): Promise<Sandbox> {
+    return this.#json(200, this.api.POST("/v1/sandboxes/{id}/clone/check", { params: { path: { id } }, signal: o.signal }));
   }
 
   /**
@@ -1002,9 +1028,12 @@ export class Sandpit {
     );
   }
 
-  // Review mode. The paths, link targets and patches come from the guest.
+  // Review and clone mode. The paths, link targets and patches come from the guest.
 
-  /** sandboxDiff lists the changes of a sandbox in review mode. */
+  /**
+   * sandboxDiff lists the changes of a sandbox in review or clone mode. In
+   * clone mode, the answer has the field clone.
+   */
   async sandboxDiff(sandbox: string, o: DiffOptions = {}): Promise<ReviewDiff> {
     const query: Query<"getSandboxDiff"> = {};
     if (o.paths && o.paths.length > 0) {
@@ -1013,6 +1042,12 @@ export class Sandpit {
     if (o.stat) {
       query.stat = true;
     }
+    if (o.git) {
+      query.git = true;
+    }
+    if (o.ignored) {
+      query.ignored = true;
+    }
     return this.#json(
       200,
       this.api.GET("/v1/sandboxes/{id}/diff", { params: { path: { id: sandbox }, query }, signal: o.signal }),
@@ -1020,7 +1055,7 @@ export class Sandpit {
   }
 
   /**
-   * sandboxPatch returns the changes of a sandbox in review mode as a
+   * sandboxPatch returns the changes of a sandbox in review or clone mode as a
    * patch in the format of git diff. The patch comes from the guest:
    * escape the control characters before you show it on a terminal. When
    * a large patch fails after the start, the daemon breaks the
@@ -1038,6 +1073,12 @@ export class Sandpit {
       if (o.context !== undefined) {
         body.context = o.context;
       }
+      if (o.binary) {
+        body.binary = true;
+      }
+      if (o.ignored) {
+        body.ignored = true;
+      }
       res = await this.fetch(base, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1051,6 +1092,12 @@ export class Sandpit {
       }
       if (o.context !== undefined) {
         q.set("context", String(o.context));
+      }
+      if (o.binary) {
+        q.set("binary", "true");
+      }
+      if (o.ignored) {
+        q.set("ignored", "true");
       }
       const qs = q.toString();
       res = await this.fetch(qs === "" ? base : `${base}?${qs}`, { signal: o.signal });
@@ -1743,6 +1790,46 @@ export class Sandpit {
         signal: o.signal,
       }),
     );
+  }
+
+  // The alerts of the workspace guards.
+
+  /**
+   * checkSandboxGuards compares the files of the workspace that run programs
+   * on the host with the start of the session. It returns the open alerts of
+   * the sandbox that no earlier call returned.
+   */
+  async checkSandboxGuards(id: string, o: CallOptions = {}): Promise<GuardAlert[]> {
+    return this.#json(200, this.api.POST("/v1/sandboxes/{id}/guard/check", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** listGuardAlerts lists the alerts of the workspace guards, the newest first. */
+  async listGuardAlerts(params: ListGuardAlertsParams = {}, o: CallOptions = {}): Promise<GuardAlert[]> {
+    return this.#json(200, this.api.GET("/v1/guard/alerts", { params: { query: params }, signal: o.signal }));
+  }
+
+  /** guardAlert gives an alert with its change. The text comes from the sandbox. */
+  async guardAlert(id: string, o: CallOptions = {}): Promise<GuardChange> {
+    return this.#json(200, this.api.GET("/v1/guard/alerts/{id}", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * restoreGuardAlert puts the copy of an alert back: a Git hook or a Git
+   * config value that Sandpit removed, or a file as it was at the start of
+   * the session. A hook runs on the host, so look at the change first.
+   */
+  async restoreGuardAlert(id: string, o: CallOptions = {}): Promise<GuardAlert> {
+    return this.#json(200, this.api.POST("/v1/guard/alerts/{id}/restore", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** acceptGuardAlert closes an alert, and changes no file. */
+  async acceptGuardAlert(id: string, o: CallOptions = {}): Promise<GuardAlert> {
+    return this.#json(200, this.api.POST("/v1/guard/alerts/{id}/accept", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** deleteGuardAlert deletes an alert and its copy. */
+  async deleteGuardAlert(id: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/guard/alerts/{id}", { params: { path: { id } }, signal: o.signal }));
   }
 
   // API tokens.

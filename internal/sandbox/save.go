@@ -295,10 +295,10 @@ func (m *manager) runSave(ctx context.Context, opID string, e *entry, ref string
 		// The context of the daemon, not of the operation: a cancel
 		// during the stop does not leave the sandbox half stopped. The
 		// save then stops, and the sandbox starts again.
-		m.reviewAtStop(m.ctx, e)
 		// Also when the daemon stops before the save ends (startAgain).
 		m.update(e, func(s *Sandbox) { s.StartAgain = true })
 		defer m.dropStartAgain(e)
+		m.checkAtStop(m.ctx, e, defaultStopTimeout, cloneStopTimeout, progress)
 		if err := m.doStop(m.ctx, e, defaultStopTimeout); err != nil {
 			out, _ := m.snapshot(e)
 			return out, nil, err

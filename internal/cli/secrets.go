@@ -21,6 +21,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/hostopen"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -412,7 +413,7 @@ func (f *customFlags) spec(cmd *cobra.Command) (api.CustomSecretSpec, error) {
 func (f *customFlags) args(cmd *cobra.Command) string {
 	var b strings.Builder
 	for _, h := range splitList(f.hosts) {
-		b.WriteString(" --host " + shellWord(h))
+		b.WriteString(" --host " + shellquote.Word(h))
 	}
 	if in := splitList(f.in); len(in) > 0 {
 		b.WriteString(" --in " + strings.Join(in, ","))
@@ -657,7 +658,7 @@ func (a *app) customPolicy(ctx context.Context, c *client.Client, s *api.Secret,
 			continue
 		}
 		dest := fmt.Sprintf("%s:%d", clean(hostOnly(host)), res.Port)
-		cmd := clean("sandpit policy allow network " + shellWord(host) + scopeFlag)
+		cmd := clean("sandpit policy allow network " + shellquote.Word(host) + scopeFlag)
 		switch boxes := a.sandboxesWith(ctx, c, host, sandbox, len(denied)); {
 		case len(boxes) > 0:
 			a.warnf("the network policy allows %s only in the sandbox %s, so only this sandbox can use the secret. To allow the host in all sandboxes, run: %s",

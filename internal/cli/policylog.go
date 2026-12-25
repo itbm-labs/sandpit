@@ -15,6 +15,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/recordrule"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -337,7 +338,7 @@ type allowHint struct {
 func (a *app) allowHint(r api.NetworkRecord) allowHint {
 	scope := ""
 	if r.Sandbox != "" {
-		scope = " --sandbox " + shellWord(r.Sandbox)
+		scope = " --sandbox " + shellquote.Word(r.Sandbox)
 	}
 	host, port := recordHost(r), r.Port
 	dns := r.PathType == api.PathTypeDns
@@ -357,7 +358,7 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 	case id == policy.RuleHTTPNarrowed:
 		cmd := "policy allow http " + target + " --method " + httpMethod(str(r.Method))
 		if p := policy.PathPattern(str(r.Path)); p != "" {
-			cmd += " --path " + shellWord(p)
+			cmd += " --path " + shellquote.Word(p)
 		}
 		return allowHint{text: a.sandpitCmd(cmd + scope), isCommand: true}
 	case id == policy.RulePrivateAddress:
@@ -378,7 +379,7 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 	case id == policy.RuleHostServices:
 		return network
 	case strings.HasPrefix(id, "r-"):
-		return allowHint{text: a.sandpitCmd("policy rm " + shellWord(id)), isCommand: true}
+		return allowHint{text: a.sandpitCmd("policy rm " + shellquote.Word(id)), isCommand: true}
 	}
 	return allowHint{text: "See the reason: " + a.sandpitCmd("policy log --decision deny"+scope)}
 }

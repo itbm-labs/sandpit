@@ -106,6 +106,16 @@ func (s *SandboxService) Remove(ctx context.Context, id string, force bool) (*ap
 	return s.d.Client.RemoveSandbox(ctx, id, force)
 }
 
+// RemoveWithWorktree removes a sandbox and the Git worktree that is its
+// workspace. The daemon refuses it when the removal of the worktree loses
+// work, also with force.
+func (s *SandboxService) RemoveWithWorktree(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	if err := checkID("sandbox", id); err != nil {
+		return nil, err
+	}
+	return s.d.Client.RemoveSandboxAndWorktree(ctx, id, force)
+}
+
 // Wait waits for the end of an operation and returns it. A failed
 // operation also gives its error.
 func (s *SandboxService) Wait(ctx context.Context, opID string) (*api.Operation, error) {

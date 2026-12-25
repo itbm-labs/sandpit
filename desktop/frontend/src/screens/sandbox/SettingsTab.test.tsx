@@ -39,6 +39,43 @@ describe("Settings tab", () => {
     expect(details.textContent).toContain("4 CPUs, 8.00 GiB memory, 64.0 GiB disk");
   });
 
+  it("shows the work in a clone, the worktree and who else writes to the folder", () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-c4e512");
+    if (!sb) {
+      throw new Error("no sandbox");
+    }
+    sb.worktree = { branch: probes.img, new_branch: false, repository: "/home/dev/src/main" };
+    sb.shared_with = ["one", "two"];
+    const now = new Date().toISOString();
+    sb.guard = {
+      open: 7,
+      alerts: [
+        {
+          id: "g-1a2b3c4d",
+          sandbox_id: sb.id,
+          sandbox: sb.name,
+          kind: "git-hook-restored",
+          action: "removed",
+          message: "Removed the hook " + probes.img,
+          state: "open",
+          restorable: true,
+          first_at: now,
+          last_at: now,
+          count: 1,
+        },
+      ],
+    };
+    const { container } = renderTab("sb-c4e512");
+    expect(screen.getByTestId("sandbox-clone-work").textContent).toContain("2 commits, 1 file");
+    expect(screen.getByTestId("sandbox-shared").textContent).toContain("one, two");
+    expect(screen.getByTestId("sandbox-alerts").textContent).toContain("Removed the hook " + probes.img);
+    expect(screen.getByTestId("sandbox-alerts").textContent).toContain("7 open");
+    const details = screen.getByTestId("sandbox-details").textContent;
+    expect(details).toContain("https://github.com/acme/docs.git");
+    expect(details).toContain("/home/dev/src/main");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("lists, publishes and removes ports", async () => {
     renderTab();
     await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(1));

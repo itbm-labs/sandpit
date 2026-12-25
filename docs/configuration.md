@@ -163,6 +163,12 @@ file_events:
   max_watches: 65536
 ports:
   auto_publish: "off"    # off | ask | on
+clone:
+  auto_fetch: true
+  origin: true
+guard:
+  revert_git_config: true
+  host_files: true
 templates:
   base_image: ghcr.io/itbm-labs/sandpit/base:1
   build_cache_size: 20GiB
@@ -237,6 +243,10 @@ drivers:
 | `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. In review mode on Linux hosts, with gVisor or a microVM backend, the setting makes the sandbox look for changed files again (see [Limits of review mode](workspaces.md#limits-of-review-mode) and [Host changes in a microVM](workspaces.md#host-changes-in-a-microvm)). A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
 | `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. The daemon also watches at most a quarter of the host limit `fs.inotify.max_user_watches` for each sandbox. Above the lower number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. This key does not apply on macOS. See [Large workspaces](workspaces.md#large-workspaces). |
 | `ports.auto_publish` | `off` | What Sandpit does with a port that a program in a sandbox listens on and that is not published. `off`: the CLI only shows the port at the end of `run` and `attach`. `ask`: the CLI also asks if you want to publish it. `on`: the daemon publishes the port on `127.0.0.1` with the same number when that host port is free, and removes it when the program stops. A change applies the next time that a program starts or stops to listen. See [Ports that programs listen on](ports.md#ports-that-programs-listen-on). |
+| `clone.auto_fetch` | `true` | Get the commits of a sandbox in clone mode into your repository, as the branches `sandpit-NAME/*`. The daemon gets them when an agent session ends, when the sandbox stops, and before `sandpit rm -f` removes a running sandbox. With `false`, the daemon only counts the commits. Get them with `git fetch sandpit-NAME` while the sandbox runs. A change has an effect at once. See [Clone mode](workspaces.md#clone-mode). |
+| `clone.origin` | `true` | Give the clone the remote `origin` of your repository, with no credentials in the URL. With `false`, the clone has only the remote `source`. A change has an effect for new sandboxes. See [The remote origin](workspaces.md#the-remote-origin). |
+| `guard.revert_git_config` | `true` | Undo a change of the Git config that makes Git run a program on the host, for example `core.fsmonitor` or `core.hooksPath`. The daemon keeps a copy of the changed file. With `false`, the daemon only sends an alert, and the next Git command on the host can run the program. A change applies at the next start of a sandbox. See [Git config](workspaces.md#git-config). |
+| `guard.host_files` | `true` | Compare the files of the workspace that run programs on the host, for example `.vscode/tasks.json` and `.envrc`, with the start of the session, and tell the changes at the end. A change applies at the next start of a sandbox. See [Other files that run on the host](workspaces.md#other-files-that-run-on-the-host). |
 | `templates.base_image` | `ghcr.io/itbm-labs/sandpit/base:1` | The base image: the template of the `shell` agent and of the builder sandbox, and the base of the [official agent templates](templates.md#official-templates). Give a registry reference. The reference is part of the name of each official agent template, so a change gives new names, and the next use of each agent builds its template again. The daemon and the CLI read this key. A change has an effect at once for new sandboxes. |
 | `templates.build_cache_size` | `20GiB` | The maximum size of the build cache: `0`, or at least `1GiB`. The build cache is the disks of the builder sandboxes that the daemon keeps for the next build. `0` turns the build cache off, and each build then starts with an empty builder. The daemon reads this key when a build starts and when it ends. See [The build cache](templates.md#the-build-cache). |
 | `oauth.browser_shim` | `true` | Set `BROWSER` in each sandbox to the Sandpit browser shim, `/run/sandpit-browser/sandpit-browser`. The shim sends each URL that a program in the sandbox opens to the daemon. The daemon checks the URL and the network policy of the sandbox. Then it opens the URL in a browser on the host. A change applies at the next start of a sandbox. See [OAuth and the browser shim](#oauth-and-the-browser-shim). |
@@ -641,7 +651,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `agents/`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `layout.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
-| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `agent-builds/` |
+| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `agent-builds/`, `guard/` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `~/.sandpit/run` on macOS, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
 macOS removes old files from the temporary folder. For this reason, the
@@ -734,6 +744,7 @@ read the XDG variables there.
 | `<state>/version-check.json` | The time of the last check of the CLI for a daemon with another version. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
+| `<state>/guard/` | The alerts of the workspace guards and the copies of the hooks and files, mode 0700. They stay when a sandbox is removed. See [Alerts](workspaces.md#alerts). |
 | `<state>/desktop-folders.json` | The last 10 workspace folders of the **New sandbox** dialog of the desktop app. Mode 0600. You can remove the file. |
 | `<state>/agent-builds/NAME.log` | The output of the last build of the template of an agent file. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |

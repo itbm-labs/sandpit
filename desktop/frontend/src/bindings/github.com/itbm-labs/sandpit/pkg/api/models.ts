@@ -260,9 +260,87 @@ export enum ClientAccessTransport {
 };
 
 /**
+ * CloneBranch defines model for CloneBranch.
+ */
+export interface CloneBranch {
+    /**
+     * Commit The commit ID.
+     */
+    "commit": string;
+
+    /**
+     * Name The name of the branch, for example `main`.
+     */
+    "name": string;
+}
+
+/**
+ * CloneDiff The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+ */
+export interface CloneDiff {
+    /**
+     * Base The newest commit of the clone that the host repository also has outside the remote of the sandbox. Empty when there is none.
+     */
+    "base": string;
+
+    /**
+     * Branch The branch of the clone. Not set for a detached `HEAD`.
+     */
+    "branch"?: string | null;
+
+    /**
+     * Commits The number of commits from `base` to `head`.
+     */
+    "commits": number;
+
+    /**
+     * Head The commit of the `HEAD` of the clone. Empty when the clone has no commits.
+     */
+    "head": string;
+
+    /**
+     * Uncommitted True when the changes have also the files that are not committed. False for a stopped sandbox.
+     */
+    "uncommitted": boolean;
+}
+
+/**
  * CloneInfo The clone of a sandbox in `clone` mode. Set only in `clone` mode.
  */
 export interface CloneInfo {
+    /**
+     * Branch The branch of the clone. Not set when the HEAD of the clone is detached.
+     */
+    "branch"?: string | null;
+
+    /**
+     * Branches The branches of the clone. The commits that no branch has come
+     * under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+     * `detached-HEAD` for a detached HEAD. Not set when the clone has
+     * more than 200 branches.
+     */
+    "branches"?: CloneBranch[] | null;
+
+    /**
+     * CheckedAt The time of the last check of the clone. The numbers of the fields below are from this check.
+     */
+    "checked_at"?: string | null;
+
+    /**
+     * Head The commit ID of the HEAD of the clone.
+     */
+    "head"?: string | null;
+
+    /**
+     * Note Why the last check of the clone, or the last automatic fetch of its commits, did not work.
+     */
+    "note"?: string | null;
+
+    /**
+     * Origin The URL of the remote `origin` in the clone, with no credentials. Not set when the clone got no `origin`.
+     */
+    "origin"?: string | null;
+
     /**
      * Path The path of the clone in the guest.
      */
@@ -282,6 +360,48 @@ export interface CloneInfo {
      * Source The host repository. The guest gets it read-only at `/run/sandbox/source`.
      */
     "source": string;
+
+    /**
+     * Stashes The number of Git stash entries in the clone. They are lost when you remove the sandbox.
+     */
+    "stashes"?: number | null;
+
+    /**
+     * Unchecked True when the clone can have more commits and changes than the
+     * numbers tell: the sandbox runs, or the daemon could not check
+     * the clone before the stop.
+     */
+    "unchecked"?: boolean | null;
+
+    /**
+     * UncommittedFiles The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the same content.
+     */
+    "uncommitted_files"?: number | null;
+
+    /**
+     * UnfetchedCommits The number of commits that are only on the disk of the sandbox. They are lost when you remove the sandbox.
+     */
+    "unfetched_commits"?: number | null;
+
+    /**
+     * UnmergedCommits The number of commits that the host repository has only in the branches of `remote`.
+     */
+    "unmerged_commits"?: number | null;
+}
+
+/**
+ * CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+ */
+export interface CopiedFiles {
+    /**
+     * Count The number of files.
+     */
+    "count": number;
+
+    /**
+     * Names The paths of the first files, relative to the top folder of the repository.
+     */
+    "names": string[] | null;
 }
 
 /**
@@ -716,6 +836,114 @@ export enum GetPolicyLogParamsDecision {
     GetPolicyLogParamsDecisionAllow = "allow",
     GetPolicyLogParamsDecisionDeny = "deny",
 };
+
+/**
+ * GuardAlert An alert of a workspace guard. The names of files come from the
+ * sandbox, so they are untrusted. No field has a value of the Git
+ * config.
+ */
+export interface GuardAlert {
+    /**
+     * Action What Sandpit did: `removed` (it removed a new file or value),
+     * `restored` (it wrote the earlier file or value again), `moved` (it
+     * moved the file to `moved_to`), `found` (the change is still
+     * there), `failed` (it could not verify the file) or `replaced` (you
+     * restored an alert, and this is the file that was there).
+     */
+    "action": string;
+
+    /**
+     * Command The command that undoes the action of Sandpit or that removes the change, for example `sandpit guard restore g-1a2b3c4d`.
+     */
+    "command"?: string | null;
+
+    /**
+     * Copy The path of the copy on the host. Not set for a symbolic link and for a file that was not there.
+     */
+    "copy"?: string | null;
+
+    /**
+     * Count How often the same change came.
+     */
+    "count": number;
+    "first_at": string;
+
+    /**
+     * Id The ID of the alert, for example `g-1a2b3c4d`.
+     */
+    "id": string;
+
+    /**
+     * Key The key in the Git config.
+     */
+    "key"?: string | null;
+
+    /**
+     * Kind The kind of the alert, as in the `alert` event:
+     * `git-hook-restored`, `git-config` or `host-file`. A later version
+     * can have more.
+     */
+    "kind": string;
+    "last_at": string;
+
+    /**
+     * Message What happened.
+     */
+    "message": string;
+
+    /**
+     * MovedTo The path where Sandpit moved the file because it could not make a copy.
+     */
+    "moved_to"?: string | null;
+
+    /**
+     * Parts The parts of the file that changed, for example `scripts.postinstall`.
+     */
+    "parts"?: string[] | null;
+
+    /**
+     * Path The path of the file on the host.
+     */
+    "path"?: string | null;
+
+    /**
+     * Restorable True when Sandpit has a copy that a restore can write.
+     */
+    "restorable": boolean;
+
+    /**
+     * Sandbox The name of the sandbox. The sandbox can be removed.
+     */
+    "sandbox": string;
+    "sandbox_id": string;
+
+    /**
+     * State `open`, `accepted` or `restored`.
+     */
+    "state": string;
+
+    /**
+     * Writer Who wrote the file: `sandbox` or `host`. Not set when Sandpit does
+     * not know it. A file of the agent has your user ID, as a file of
+     * your own programs.
+     */
+    "writer"?: string | null;
+}
+
+/**
+ * GuardInfo The open alerts of the workspace guards for this sandbox. Not set when there is none.
+ */
+export interface GuardInfo {
+    /**
+     * Alerts The newest open alerts, at most 20, the newest first.
+     */
+    "alerts": GuardAlert[] | null;
+
+    /**
+     * Open The number of the open alerts.
+     */
+    "open": number;
+}
 
 /**
  * HostMount A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
@@ -2088,6 +2316,13 @@ export enum RestartPolicy {
  */
 export interface ReviewApply {
     /**
+     * ConflictMarkers Write also the merged files that have changes to the same lines.
+     * Such a file has both versions between conflict markers. It needs
+     * `merge`.
+     */
+    "conflict_markers"?: boolean | null;
+
+    /**
      * Discard Discard the selected changes, and do not apply them. They leave
      * the diff at once. The next start of the sandbox removes them, so
      * the sandbox sees the host files again.
@@ -2108,7 +2343,21 @@ export interface ReviewApply {
     "expect"?: ReviewExpect[] | null;
 
     /**
-     * Overwrite Apply also the changes that are in conflict with the host.
+     * Ignored Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
+     */
+    "ignored"?: boolean | null;
+
+    /**
+     * Merge Merge the text files that the host and the sandbox changed, as
+     * `git merge-file` does. The merge starts from the version of the
+     * file that the sandbox started from. When both sides changed the
+     * same lines, or the daemon does not have that version, the change
+     * stays in conflict.
+     */
+    "merge"?: boolean | null;
+
+    /**
+     * Overwrite Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
      */
     "overwrite"?: boolean | null;
 
@@ -2116,28 +2365,41 @@ export interface ReviewApply {
      * Paths The changes to apply, as paths or folders relative to the workspace. Empty means all changes.
      */
     "paths"?: string[] | null;
+
+    /**
+     * SkipConflicts Leave out the changes that are in conflict, and the changes that need them, and apply the others.
+     */
+    "skip_conflicts"?: boolean | null;
 }
 
 /**
  * ReviewApplyItem defines model for ReviewApplyItem.
  */
 export interface ReviewApplyItem {
+    /**
+     * Action `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
+     */
     "action": ReviewApplyItemAction;
+
+    /**
+     * MergeConflicts The number of conflicts with markers in the merged file. Set only when the file has conflict markers.
+     */
+    "merge_conflicts"?: number | null;
     "path": string;
 
     /**
-     * Reason Why the change is refused, in conflict or skipped.
+     * Reason Why the change is refused, in conflict or skipped. For an applied change, it can hold a note.
      */
     "reason"?: string | null;
 
     /**
-     * Status `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+     * Status `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
      */
     "status": ReviewApplyItemStatus;
 }
 
 /**
- * ReviewApplyItemAction defines model for ReviewApplyItem.Action.
+ * ReviewApplyItemAction `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
  */
 export enum ReviewApplyItemAction {
     /**
@@ -2151,13 +2413,14 @@ export enum ReviewApplyItemAction {
     ReviewApplyItemActionChmod = "chmod",
     ReviewApplyItemActionDelete = "delete",
     ReviewApplyItemActionDiscard = "discard",
+    ReviewApplyItemActionMerge = "merge",
     ReviewApplyItemActionMkdir = "mkdir",
     ReviewApplyItemActionSymlink = "symlink",
     ReviewApplyItemActionWrite = "write",
 };
 
 /**
- * ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+ * ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
  */
 export enum ReviewApplyItemStatus {
     /**
@@ -2182,6 +2445,18 @@ export interface ReviewApplyResult {
     "applied": number;
     "conflicts": number;
     "dry_run": boolean;
+
+    /**
+     * Git The changes in the `.git` folders of the sandbox that are not in the
+     * list. They are private to the sandbox, because the daemon never
+     * applies them. The counts come from the guest, so they are untrusted.
+     */
+    "git"?: ReviewGitChanges | null;
+
+    /**
+     * Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+     */
+    "ignored"?: ReviewIgnoredChanges | null;
     "items": ReviewApplyItem[] | null;
     "refused": number;
 }
@@ -2282,15 +2557,32 @@ export enum ReviewChangeKind {
 };
 
 /**
- * ReviewDiff The changes of a sandbox in review mode.
+ * ReviewDiff The changes of a sandbox in review or clone mode.
  */
 export interface ReviewDiff {
     "changes": ReviewChange[] | null;
 
     /**
+     * Clone The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+     */
+    "clone"?: CloneDiff | null;
+
+    /**
+     * Git The changes in the `.git` folders of the sandbox that are not in the
+     * list. They are private to the sandbox, because the daemon never
+     * applies them. The counts come from the guest, so they are untrusted.
+     */
+    "git"?: ReviewGitChanges | null;
+
+    /**
      * Hidden The number of sandbox entries that are the same as the host entry, and so are not changes.
      */
     "hidden"?: number | null;
+
+    /**
+     * Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+     */
+    "ignored"?: ReviewIgnoredChanges | null;
 
     /**
      * Sandbox The name of the sandbox.
@@ -2320,6 +2612,68 @@ export interface ReviewExpect {
 }
 
 /**
+ * ReviewGitChanges The changes in the `.git` folders of the sandbox that are not in the
+ * list. They are private to the sandbox, because the daemon never
+ * applies them. The counts come from the guest, so they are untrusted.
+ */
+export interface ReviewGitChanges {
+    /**
+     * Changes The number of changes in `.git` folders.
+     */
+    "changes": number;
+
+    /**
+     * Commits The number of commits of the branches and of `HEAD` of the sandbox that the host does not have.
+     */
+    "commits": number;
+
+    /**
+     * CommitsUnknown True when the sandbox can have more commits than `commits`, for example in a pack file.
+     */
+    "commits_unknown": boolean;
+
+    /**
+     * Stash True when the sandbox has a new Git stash.
+     */
+    "stash": boolean;
+}
+
+/**
+ * ReviewIgnoredChanges The changes of the paths that `.gitignore` ignores and that are not in the list.
+ */
+export interface ReviewIgnoredChanges {
+    /**
+     * Changes The number of changes.
+     */
+    "changes": number;
+
+    /**
+     * MorePaths The number of ignored paths that are not in `paths`.
+     */
+    "more_paths": number;
+
+    /**
+     * Paths The ignored paths with the most changes, for example `node_modules`. They come from the guest, so they are untrusted.
+     */
+    "paths": ReviewIgnoredPath[] | null;
+}
+
+/**
+ * ReviewIgnoredPath defines model for ReviewIgnoredPath.
+ */
+export interface ReviewIgnoredPath {
+    /**
+     * Changes The number of changes at the path.
+     */
+    "changes": number;
+
+    /**
+     * Path The path of an ignored folder or file.
+     */
+    "path": string;
+}
+
+/**
  * ReviewInfo The state of a sandbox in review mode. Set only in `review` mode.
  */
 export interface ReviewInfo {
@@ -2341,9 +2695,16 @@ export interface ReviewInfo {
     "files"?: number | null;
 
     /**
-     * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
+     * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
      */
     "pending": number;
+
+    /**
+     * Unchecked True when the sandbox can have more changes than `pending` tells:
+     * it ran after the last check, or the daemon could not count the
+     * changes at the stop.
+     */
+    "unchecked"?: boolean | null;
 }
 
 /**
@@ -2597,6 +2958,11 @@ export interface Sandbox {
     "clone"?: CloneInfo | null;
 
     /**
+     * CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+     */
+    "copied_files"?: CopiedFiles | null;
+
+    /**
      * CpuUsageNs The CPU time that the sandbox used since it started, in
      * nanoseconds. On vz and openvmm, the guest reports the time that
      * its CPUs did work. Not set when the daemon cannot measure it.
@@ -2618,6 +2984,11 @@ export interface Sandbox {
      */
     "display"?: DisplaySize | null;
     "error"?: string | null;
+
+    /**
+     * Guard The open alerts of the workspace guards for this sandbox. Not set when there is none.
+     */
+    "guard"?: GuardInfo | null;
 
     /**
      * Helper Set only for a helper sandbox that the daemon made.
@@ -2743,7 +3114,8 @@ export interface Sandbox {
     /**
      * Pending Settings of an update that wait for the next start of the sandbox. A
      * field that is not set does not change. `resources` has only the limits
-     * that change. `mounts` and `shadows` have the full new lists.
+     * that change. `mounts` and `shadows` have the full new lists, and
+     * `shadow_files` has the items of the new `shadows` that are files.
      */
     "pending"?: SandboxPending | null;
 
@@ -2789,7 +3161,23 @@ export interface Sandbox {
      * Services Credential services with a placeholder in this sandbox.
      */
     "services"?: string[] | null;
+
+    /**
+     * ShadowFiles The items of `shadows` that are files. The others are folders.
+     */
+    "shadow_files"?: string[] | null;
+
+    /**
+     * Shadows The paths in the sandbox that have a sandbox-local folder or file.
+     */
     "shadows"?: string[] | null;
+
+    /**
+     * SharedWith The names of the other running sandboxes that can write files in
+     * the workspace of this sandbox. Not set when there is none. For
+     * parallel agents, use the mode `clone` or `worktree`.
+     */
+    "shared_with"?: string[] | null;
 
     /**
      * SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
@@ -2834,6 +3222,11 @@ export interface Sandbox {
      * Workspace Empty for a mountless sandbox.
      */
     "workspace"?: string | null;
+
+    /**
+     * Worktree The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+     */
+    "worktree"?: WorktreeInfo | null;
 }
 
 /**
@@ -2906,9 +3299,9 @@ export interface SandboxCreate {
     /**
      * AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
      * the idle timeout, and when the agent ends. It stays when it stopped
-     * because of an error, and when it has changes of review mode that
-     * are not applied. It does not work with the restart policy
-     * `unless-stopped`.
+     * because of an error, when it has changes of review mode that are
+     * not applied, and when it has work of clone mode that is not on the
+     * host. It does not work with the restart policy `unless-stopped`.
      */
     "auto_remove"?: boolean | null;
 
@@ -2928,6 +3321,13 @@ export interface SandboxCreate {
      * `releaseBuilder`.
      */
     "builder"?: BuilderCreate | null;
+
+    /**
+     * CloneOrigin Give the clone the remote `origin` of the host repository, with no
+     * credentials in the URL. Only for the mode `clone`. The default is
+     * the setting `clone.origin`.
+     */
+    "clone_origin"?: boolean | null;
 
     /**
      * Credentials Give the sandbox the credential services of its agent and the
@@ -2956,6 +3356,24 @@ export interface SandboxCreate {
      * default, turns it off. The smallest time is 60 seconds.
      */
     "idle_timeout_seconds"?: number | null;
+
+    /**
+     * Include Files of the workspace that Git does not track, for the new clone
+     * (mode `clone`) or the new `worktree`. Each item is a pattern in
+     * the syntax of `.gitignore`, for example `.env`. A clone and a new
+     * worktree always get the ignored files that the file
+     * `.worktreeinclude` of the repository selects.
+     */
+    "include"?: string[] | null;
+
+    /**
+     * IncludeUncommitted Copy the changes of the workspace that are not committed into the
+     * new clone or the new `worktree`: the changed files, and the new
+     * files that Git does not ignore. Files that you deleted are also
+     * deleted there. When it is false, a sandbox in the mode `clone`
+     * gets a warning with the names of these files.
+     */
+    "include_uncommitted"?: boolean | null;
 
     /**
      * KitOptions Host values for some kit capabilities. Each host path needs the
@@ -3070,7 +3488,7 @@ export interface SandboxCreate {
     "restart_policy"?: RestartPolicy | null;
 
     /**
-     * Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
+     * Shadows Workspace-relative paths that get a sandbox-local folder or file, for example `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when the host does not have it. An item with `*`, `?` or `[` that is not a path of the host is a pattern with the syntax of `.gitignore`, for example `.env*`. The sandbox gets each path that matches at the create.
      */
     "shadows"?: string[] | null;
 
@@ -3103,9 +3521,19 @@ export interface SandboxCreate {
     "workspace"?: string | null;
 
     /**
-     * Worktree Make a Git worktree and a branch with this name on the host, and use it as the workspace.
+     * Worktree Make a Git worktree and a branch with this name on the host, and
+     * use it as the workspace. The folder is
+     * `REPOSITORY.worktrees/BRANCH`, next to the main work tree. A
+     * worktree that has the branch is used as it is.
      */
     "worktree"?: string | null;
+
+    /**
+     * WorktreeFrom The commit, the branch or the tag at which the new branch of
+     * `worktree` starts. The default is the `HEAD` of `workspace`. When
+     * the branch exists, it must contain the commit.
+     */
+    "worktree_from"?: string | null;
 }
 
 /**
@@ -3261,7 +3689,8 @@ export interface SandboxKitSummary {
 /**
  * SandboxPending Settings of an update that wait for the next start of the sandbox. A
  * field that is not set does not change. `resources` has only the limits
- * that change. `mounts` and `shadows` have the full new lists.
+ * that change. `mounts` and `shadows` have the full new lists, and
+ * `shadow_files` has the items of the new `shadows` that are files.
  */
 export interface SandboxPending {
     /**
@@ -3270,6 +3699,7 @@ export interface SandboxPending {
     "env"?: string[] | null;
     "mounts"?: Mount[] | null;
     "resources"?: Resources | null;
+    "shadow_files"?: string[] | null;
     "shadows"?: string[] | null;
 }
 
@@ -3984,3 +4414,23 @@ export enum WorkspaceMode {
     Mountless = "mountless",
     Review = "review",
 };
+
+/**
+ * WorktreeInfo The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+ */
+export interface WorktreeInfo {
+    /**
+     * Branch The branch of the create. The agent can change to another branch.
+     */
+    "branch": string;
+
+    /**
+     * NewBranch True when Sandpit made the branch.
+     */
+    "new_branch": boolean;
+
+    /**
+     * Repository The folder of the main work tree of the repository. The folder of the worktree is `Sandbox.workspace`.
+     */
+    "repository": string;
+}

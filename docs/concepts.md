@@ -103,7 +103,7 @@ $ sandpit restart claude-my-app
 | Disk | `--disk` | At once on the gVisor backend. At the next start of a microVM, and the disk can only grow. |
 | Environment | `--env`, `--rm-env` | At the next start. |
 | Extra mounts | `--mount`, `--rm-mount` | At the next start. |
-| Shadow folders | `--shadow`, `--rm-shadow` | At the next start. |
+| Shadow folders and files | `--shadow`, `--rm-shadow` | At the next start. |
 | Restart policy, idle timeout and automatic removal | `--restart`, `--idle-timeout`, `--rm` | At once. |
 
 While a sandbox runs, `sandpit inspect NAME` shows the settings that wait for
@@ -168,13 +168,16 @@ the sandbox in these cases:
 
 - It is in review mode and has changes that you did not apply. The daemon
   tells how many. Apply them with `sandpit apply NAME`.
+- It is in clone mode and has work that is not on the host: files that are not
+  committed, Git stash entries, or commits that Sandpit could not get into your
+  repository. Sandpit usually gets the commits at the stop. See
+  [Get the commits of the agent](workspaces.md#get-the-commits-of-the-agent).
 - It stopped because of an error or a limit, or because the computer stopped.
   Its files can be useful to you. `sandpit stop` does not remove a sandbox
   that stopped before.
 
 To remove a sandbox that the daemon kept, run `sandpit rm NAME`.
 
-In clone mode, the commits that you did not fetch are lost with the disk.
 `--rm` does not work with `--restart unless-stopped`.
 
 ### Default limits

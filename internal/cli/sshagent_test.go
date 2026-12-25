@@ -116,6 +116,10 @@ func TestRunSSHAgentExisting(t *testing.T) {
 	if !strings.Contains(h.errs(), "sandbox claude-app exists, so these options have no effect: --ssh-agent.") {
 		t.Errorf("no warning about the SSH flags: %q", h.errs())
 	}
+	// With no -f, so that rm asks before it deletes work of the agent.
+	if !strings.Contains(h.errs(), "remove this sandbox first with: sandpit rm claude-app\n") {
+		t.Errorf("the hint is not the remove with a question: %q", h.errs())
+	}
 	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
 		t.Errorf("%d create requests", n)
 	}

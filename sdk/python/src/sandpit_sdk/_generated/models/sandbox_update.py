@@ -29,10 +29,12 @@ class SandboxUpdate:
         add_mounts (list[Mount] | Unset): Mounts to add. A mount with the guest path of an extra mount replaces that
             mount.
         remove_mounts (list[str] | Unset): Guest paths of the extra mounts to remove.
-        add_shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder.
-        remove_shadows (list[str] | Unset): Shadow folders to remove, as workspace-relative or guest paths. The
-            guest then sees the folder of the host. The data of the shadow
-            folder stays, and comes back when you add the folder again.
+        add_shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder or file, as `shadows`
+            of a create. A pattern gives a shadow to each path that matches at the update.
+        remove_shadows (list[str] | Unset): Shadow folders and files to remove, as workspace-relative or guest
+            paths, not patterns. The guest then sees the folder or the file of
+            the host. The data of the shadow stays, and comes back when you add
+            the shadow again.
         restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
             example after a restart of the computer. `no`: the sandbox stays
             stopped. `unless-stopped`: the daemon starts the sandbox when it ran

@@ -23,6 +23,7 @@ export const API_VERSION = "1.0.0";
 
 /** The operations of the API, by operationId. */
 export const operations = {
+  acceptGuardAlert: { method: "POST", path: "/v1/guard/alerts/{id}/accept", scope: "admin", idempotencyKey: false },
   addAgent: { method: "POST", path: "/v1/agents", scope: "admin", idempotencyKey: true },
   answerApproval: { method: "POST", path: "/v1/approvals/{id}", scope: "admin", idempotencyKey: false },
   applySandboxChanges: { method: "POST", path: "/v1/sandboxes/{id}/apply", scope: "run", idempotencyKey: true },
@@ -31,6 +32,8 @@ export const operations = {
   cancelOperation: { method: "DELETE", path: "/v1/operations/{id}", scope: "run", idempotencyKey: false },
   checkModel: { method: "POST", path: "/v1/models/check", scope: "run", idempotencyKey: false },
   checkPolicy: { method: "POST", path: "/v1/policy/check", scope: "read", idempotencyKey: false },
+  checkSandboxClone: { method: "POST", path: "/v1/sandboxes/{id}/clone/check", scope: "run", idempotencyKey: false },
+  checkSandboxGuards: { method: "POST", path: "/v1/sandboxes/{id}/guard/check", scope: "run", idempotencyKey: false },
   checkSandboxImport: { method: "POST", path: "/v1/sandboxes/import/check", scope: "admin", idempotencyKey: true },
   clearBuildCache: { method: "DELETE", path: "/v1/system/build-cache", scope: "admin", idempotencyKey: false },
   clearMirror: { method: "DELETE", path: "/v1/system/mirror", scope: "admin", idempotencyKey: false },
@@ -41,6 +44,7 @@ export const operations = {
   createSandbox: { method: "POST", path: "/v1/sandboxes", scope: "run", idempotencyKey: true },
   createTLSClient: { method: "POST", path: "/v1/system/remote/tls-clients", scope: "admin", idempotencyKey: true },
   createToken: { method: "POST", path: "/v1/tokens", scope: "admin", idempotencyKey: true },
+  deleteGuardAlert: { method: "DELETE", path: "/v1/guard/alerts/{id}", scope: "admin", idempotencyKey: false },
   deleteKitGrant: { method: "DELETE", path: "/v1/kits/grants/{id}", scope: "admin", idempotencyKey: false },
   deleteMcpLogin: { method: "DELETE", path: "/v1/mcp/servers/{scope}/{name}/login", scope: "admin", idempotencyKey: false },
   deleteMcpServer: { method: "DELETE", path: "/v1/mcp/servers/{scope}/{name}", scope: "admin", idempotencyKey: false },
@@ -58,6 +62,7 @@ export const operations = {
   getEvents: { method: "GET", path: "/v1/events", scope: "read", idempotencyKey: false },
   getExec: { method: "GET", path: "/v1/execs/{id}", scope: "read", idempotencyKey: false },
   getFiles: { method: "GET", path: "/v1/sandboxes/{id}/files", scope: "run", idempotencyKey: false },
+  getGuardAlert: { method: "GET", path: "/v1/guard/alerts/{id}", scope: "run", idempotencyKey: false },
   getHealth: { method: "GET", path: "/v1/system/health", scope: "read", idempotencyKey: false },
   getMcpServer: { method: "GET", path: "/v1/mcp/servers/{scope}/{name}", scope: "read", idempotencyKey: false },
   getOperation: { method: "GET", path: "/v1/operations/{id}", scope: "read", idempotencyKey: false },
@@ -83,6 +88,7 @@ export const operations = {
   listApprovals: { method: "GET", path: "/v1/approvals", scope: "read", idempotencyKey: false },
   listDriverPlugins: { method: "GET", path: "/v1/system/plugins", scope: "read", idempotencyKey: false },
   listEventSinks: { method: "GET", path: "/v1/system/sinks", scope: "read", idempotencyKey: false },
+  listGuardAlerts: { method: "GET", path: "/v1/guard/alerts", scope: "read", idempotencyKey: false },
   listHostMounts: { method: "GET", path: "/v1/kits/host-mounts", scope: "read", idempotencyKey: false },
   listKitGrants: { method: "GET", path: "/v1/kits/grants", scope: "read", idempotencyKey: false },
   listKits: { method: "GET", path: "/v1/kits", scope: "read", idempotencyKey: false },
@@ -121,6 +127,7 @@ export const operations = {
   removeVolume: { method: "DELETE", path: "/v1/volumes/{name}", scope: "run", idempotencyKey: false },
   renewLease: { method: "POST", path: "/v1/sandboxes/{id}/lease", scope: "run", idempotencyKey: false },
   restartSandbox: { method: "POST", path: "/v1/sandboxes/{id}/restart", scope: "run", idempotencyKey: true },
+  restoreGuardAlert: { method: "POST", path: "/v1/guard/alerts/{id}/restore", scope: "admin", idempotencyKey: false },
   saveTemplate: { method: "POST", path: "/v1/templates/save", scope: "run", idempotencyKey: true },
   shutdownDaemon: { method: "POST", path: "/v1/system/shutdown", scope: "admin", idempotencyKey: true },
   startMcpLogin: { method: "POST", path: "/v1/mcp/servers/{scope}/{name}/login", scope: "admin", idempotencyKey: true },

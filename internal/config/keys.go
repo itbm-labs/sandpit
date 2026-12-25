@@ -108,6 +108,10 @@ var keyInfo = map[string]struct {
 	"file_events.enabled":             {AppliesStart, "Send the file events of the host to the sandbox."},
 	"file_events.max_watches":         {AppliesStart, "The maximum number of folders to watch for each sandbox."},
 	"ports.auto_publish":              {AppliesNow, "What to do with a port that a program in a sandbox listens on: off, ask or on."},
+	"clone.auto_fetch":                {AppliesNow, "Get the commits of a sandbox in clone mode into your repository."},
+	"clone.origin":                    {AppliesNew, "Give the clone the remote origin of your repository, with no credentials in the URL."},
+	"guard.revert_git_config":         {AppliesStart, "Undo a change of the Git config that makes Git run a program on the host."},
+	"guard.host_files":                {AppliesStart, "Compare the workspace files that run programs on the host with the start of the session."},
 	"templates.base_image":            {AppliesNew, "The base image of the official templates."},
 	"templates.build_cache_size":      {AppliesNow, "The maximum size of the build cache. 0 turns the build cache off."},
 	"oauth.browser_shim":              {AppliesStart, "Open the URLs of a sandbox in the browser of the host."},
@@ -325,6 +329,10 @@ func (s Settings) Resolved() Settings {
 	s.AgentContext = ptrTo(s.AgentContextEnabled())
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
+	s.Clone.AutoFetch = ptrTo(s.CloneAutoFetch())
+	s.Clone.Origin = ptrTo(s.CloneOrigin())
+	s.Guard.RevertGitConfig = ptrTo(s.GuardRevertGitConfig())
+	s.Guard.HostFiles = ptrTo(s.GuardHostFiles())
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())
 	s.Mirror.Enabled = ptrTo(s.MirrorEnabled())
 	s.Mirror.HostCredentials = ptrTo(s.MirrorHostCredentials())

@@ -9,11 +9,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -51,9 +54,12 @@ func IsGitRemoteHelper(argv0 string) bool {
 // remote and the address, which is the part of the URL after "sandpit::".
 //
 // The helper answers the commands of the Git remote helper protocol on
-// stdin and stdout. It offers only the connect capability, and it connects
-// only to git-upload-pack. So Git can fetch from a sandbox in clone mode,
-// but it cannot push to it. For a fetch, the helper runs "git upload-pack"
+// stdin and stdout. It connects only to git-upload-pack. So Git can fetch
+// from a sandbox in clone mode, but it cannot push to it. A stopped sandbox
+// has no Git to connect to. Then the helper gives the branches that the
+// daemon fetched at the stop (storedBranches).
+//
+// For a fetch from a running sandbox, the helper runs "git upload-pack"
 // in the clone of the sandbox as the agent user, through the exec API of
 // the daemon, and copies the bytes in both directions. It never uses a
 // shell. It removes control characters and terminal escape sequences from
@@ -78,6 +84,9 @@ Sandpit adds the remote sandpit-NAME to the host repository of the sandbox.
 To get the branches of the sandbox, run:
 
   git fetch sandpit-NAME
+
+The sandbox must run. For a stopped sandbox, the helper gives the branches
+that Sandpit fetched when the sandbox stopped.
 
 The helper can only fetch. Push and "git archive --remote" do not work.
 `
@@ -108,7 +117,14 @@ func (a *app) gitRemote(ctx context.Context, args []string) error {
 	if err := checkGitService(service, name); err != nil {
 		return err
 	}
-	return a.gitConnect(ctx, name, r)
+	c, sb, err := a.gitSandbox(ctx, name)
+	if err != nil {
+		return err
+	}
+	if sb.Mode == api.Clone && (sb.State == api.SandboxStateStopped || sb.State == api.SandboxStateError) {
+		return a.gitStored(sb, r)
+	}
+	return a.gitConnect(ctx, c, sb, r)
 }
 
 // gitCommands reads the commands of Git from r and answers them on w until
@@ -118,7 +134,8 @@ func (a *app) gitRemote(ctx context.Context, args []string) error {
 //
 // The answers:
 //
-//   - "capabilities": "connect" and an empty line.
+//   - "capabilities": "connect", "fetch" and an empty line. Git uses the
+//     fetch capability only after the helper answers "fallback" to connect.
 //   - "option NAME VALUE": "unsupported". Git sends no option, because the
 //     helper does not offer the option capability.
 //   - "connect SERVICE": the end of the commands. The caller answers.
@@ -138,7 +155,7 @@ func gitCommands(r *bufio.Reader, w io.Writer) (string, error) {
 		case line == "":
 			return "", nil
 		case line == "capabilities":
-			if _, err := io.WriteString(w, "connect\n\n"); err != nil {
+			if _, err := io.WriteString(w, "connect\nfetch\n\n"); err != nil {
 				return "", err
 			}
 		case cmd == "option" && arg != "":
@@ -150,7 +167,7 @@ func gitCommands(r *bufio.Reader, w io.Writer) (string, error) {
 		default:
 			return "", &sandpitError{
 				msg:  fmt.Sprintf("%s does not support the Git command %q", GitRemoteHelper, truncate(cmd, 40)),
-				hint: "The helper supports only fetch, through the connect capability.",
+				hint: "The helper supports only fetch.",
 			}
 		}
 	}
@@ -196,23 +213,134 @@ func checkGitService(service, name string) error {
 	return &cmdError{msg: fmt.Sprintf("%s does not support the Git service %q", GitRemoteHelper, truncate(service, 40))}
 }
 
-// gitConnect connects Git to git upload-pack in the clone of the sandbox
-// name. r is the rest of the input from Git.
-func (a *app) gitConnect(ctx context.Context, name string, r io.Reader) error {
+// gitSandbox gets the sandbox name of a remote URL.
+func (a *app) gitSandbox(ctx context.Context, name string) (*client.Client, *api.Sandbox, error) {
 	c, err := a.client()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	sb, err := c.GetSandbox(ctx, name)
 	if client.IsNotFound(err) {
-		return &sandpitError{
+		return nil, nil, &sandpitError{
 			msg:  apiMessage(err),
 			hint: fmt.Sprintf("Run 'sandpit ls' to see the sandboxes. If you removed the sandbox, remove the remote: git remote remove sandpit-%s", name),
 		}
 	}
+	return c, sb, err
+}
+
+// storedBranches returns the branches of the clone of the stopped sandbox
+// sb that the host repository has. They are from the check of the daemon at
+// the stop. It returns an error that tells what to do when the list can be
+// wrong: an empty or a short list makes "git fetch --prune" delete branches.
+func storedBranches(sb *api.Sandbox) ([]api.CloneBranch, error) {
+	name := clean(sb.Name)
+	hint := fmt.Sprintf("Start the sandbox with: sandpit start %s. Then fetch again: git fetch sandpit-%s", name, name)
+	stopped := fmt.Sprintf("sandbox %s is not running", name)
+	cl := sb.Clone
+	switch {
+	case cl == nil || !cl.Ready || cl.Unchecked == nil || *cl.Unchecked || cl.CheckedAt == nil:
+		return nil, &cmdError{msg: stopped + ", and its clone can have commits that are not on the host", hint: hint}
+	case derefInt(cl.UnfetchedCommits) > 0:
+		return nil, &cmdError{msg: fmt.Sprintf("%s, and its clone has %s", stopped,
+			cloneinfo.Count(*cl.UnfetchedCommits, "commit that is not on the host", "commits that are not on the host")), hint: hint}
+	}
+	list := deref(cl.Branches)
+	for _, b := range list {
+		if !workspace.ValidBranch(b.Name) || !workspace.ValidObjectID(b.Commit) {
+			list = nil
+			break
+		}
+	}
+	if len(list) == 0 {
+		return nil, &cmdError{msg: stopped + ", and Sandpit has no list of its branches", hint: hint}
+	}
+	return list, nil
+}
+
+// gitStored answers Git for the stopped sandbox sb. "fallback" tells Git to
+// use the list and fetch commands. The objects are in the host repository,
+// because the daemon fetched them. Another repository can miss them: the
+// fetch of a branch then fails.
+func (a *app) gitStored(sb *api.Sandbox, r *bufio.Reader) error {
+	list, err := storedBranches(sb)
 	if err != nil {
 		return err
 	}
+	if _, err := io.WriteString(a.out, "fallback\n"); err != nil {
+		return err
+	}
+	a.infof("Sandbox %s is not running. Git uses the branches that Sandpit fetched at %s.", clean(sb.Name), clock(*sb.Clone.CheckedAt))
+	batch := false
+	for {
+		line, err := readGitCommand(r)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		cmd, arg, _ := strings.Cut(line, " ")
+		switch {
+		case line == "" && !batch:
+			return nil
+		case line == "":
+			// The end of the fetch commands.
+			batch = false
+			if _, err := io.WriteString(a.out, "\n"); err != nil {
+				return err
+			}
+		case line == "list":
+			var b strings.Builder
+			for _, br := range list {
+				fmt.Fprintf(&b, "%s refs/heads/%s\n", br.Commit, br.Name)
+			}
+			if head := str(sb.Clone.Branch); slices.ContainsFunc(list, func(br api.CloneBranch) bool { return br.Name == head }) {
+				fmt.Fprintf(&b, "@refs/heads/%s HEAD\n", head)
+			}
+			if _, err := io.WriteString(a.out, b.String()+"\n"); err != nil {
+				return err
+			}
+		case cmd == "option" && arg != "":
+			if _, err := io.WriteString(a.out, "unsupported\n"); err != nil {
+				return err
+			}
+		case cmd == "connect":
+			// Git asks again before the fetch.
+			if err := checkGitService(arg, sb.Name); err != nil {
+				return err
+			}
+			if _, err := io.WriteString(a.out, "fallback\n"); err != nil {
+				return err
+			}
+		case cmd == "fetch" && arg != "":
+			batch = true
+			id, _, _ := strings.Cut(arg, " ")
+			if !workspace.ValidObjectID(id) || !a.gitHasCommit(id) {
+				return &cmdError{
+					msg:  fmt.Sprintf("sandbox %s is not running, and this repository does not have its commit %s", clean(sb.Name), truncate(id, 12)),
+					hint: fmt.Sprintf("Start the sandbox with: sandpit start %s. Or fetch from the repository %s, which has the commit.", clean(sb.Name), clean(sb.Clone.Source)),
+				}
+			}
+		default:
+			return &sandpitError{
+				msg:  fmt.Sprintf("%s does not support the Git command %q", GitRemoteHelper, truncate(cmd, 40)),
+				hint: "The helper supports only fetch.",
+			}
+		}
+	}
+}
+
+// gitHasCommit tells if the repository of Git has the commit id. Git runs the
+// helper with GIT_DIR.
+func (a *app) gitHasCommit(id string) bool {
+	_, err := a.probes.run("git", "cat-file", "-e", id+"^{commit}")
+	return err == nil
+}
+
+// gitConnect connects Git to git upload-pack in the clone of the sandbox sb.
+// r is the rest of the input from Git.
+func (a *app) gitConnect(ctx context.Context, c *client.Client, sb *api.Sandbox, r io.Reader) error {
 	gitDir, err := cloneGitDir(sb)
 	if err != nil {
 		return err

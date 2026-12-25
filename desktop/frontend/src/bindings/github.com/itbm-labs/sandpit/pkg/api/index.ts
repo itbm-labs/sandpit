@@ -60,7 +60,10 @@ export type {
     BrowserApproval,
     BuilderCreate,
     ClientAccess,
+    CloneBranch,
+    CloneDiff,
     CloneInfo,
+    CopiedFiles,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -72,6 +75,8 @@ export type {
     Event,
     EventSink,
     GetPolicyLogParams,
+    GuardAlert,
+    GuardInfo,
     HostMount,
     Kit,
     KitApproval,
@@ -110,6 +115,9 @@ export type {
     ReviewChange,
     ReviewDiff,
     ReviewExpect,
+    ReviewGitChanges,
+    ReviewIgnoredChanges,
+    ReviewIgnoredPath,
     ReviewInfo,
     ReviewSide,
     ReviewTotals,
@@ -141,5 +149,6 @@ export type {
     TemplateSave,
     Token,
     Volume,
-    VolumeUsage
+    VolumeUsage,
+    WorktreeInfo
 } from "./models.js";

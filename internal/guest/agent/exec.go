@@ -74,10 +74,12 @@ type execSpec struct {
 type execManager struct {
 	a *agent
 
-	mu      sync.Mutex
-	execs   map[string]*session
-	seq     uint64
-	closing bool
+	mu    sync.Mutex
+	execs map[string]*session
+	seq   uint64
+	// closing refuses each new exec, and quiet each one but those of
+	// guestproto.QuietExecPrefix.
+	closing, quiet bool
 }
 
 func newExecManager(a *agent) *execManager {
@@ -115,6 +117,9 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	defer m.mu.Unlock()
 	if m.closing {
 		return errResp("the guest is shutting down")
+	}
+	if m.quiet && !strings.HasPrefix(req.ExecID, guestproto.QuietExecPrefix) {
+		return errResp("%v", errQuiet)
 	}
 	if old := m.execs[req.ExecID]; old != nil {
 		if pid, running := old.runState(); running {
@@ -255,8 +260,19 @@ func (m *execManager) attach(id string, st net.Conn) {
 // terminate returns a channel for each exec that is closed when it exits,
 // and the process groups that got the signals.
 func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
+	return m.end(func() { m.closing = true })
+}
+
+// quiesce is terminate, but the execs of guestproto.QuietExecPrefix can start
+// after it.
+func (m *execManager) quiesce() ([]<-chan struct{}, map[int]bool) {
+	return m.end(func() { m.quiet = true })
+}
+
+// end calls mark, and then sends SIGTERM to each exec that runs.
+func (m *execManager) end(mark func()) ([]<-chan struct{}, map[int]bool) {
 	m.mu.Lock()
-	m.closing = true
+	mark()
 	list := make([]*session, 0, len(m.execs))
 	for _, s := range m.execs {
 		list = append(list, s)

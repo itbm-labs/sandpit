@@ -7,6 +7,7 @@ new mode 100644
 diff --git a/tool b/tool
 old mode 100644
 new mode 100755
+index 626799f0f85326a8c1fc522db584e86cdfccd51f..8c1384d825dbbe41309b7dc18ee7991a9085c46e
 --- a/tool
 +++ b/tool
 @@ -1,1 +1,1 @@

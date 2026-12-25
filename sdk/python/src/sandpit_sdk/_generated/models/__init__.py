@@ -34,7 +34,10 @@ from .bundle_sandbox_labels import BundleSandboxLabels
 from .bundle_source import BundleSource
 from .client_access import ClientAccess
 from .client_access_transport import ClientAccessTransport
+from .clone_branch import CloneBranch
+from .clone_diff import CloneDiff
 from .clone_info import CloneInfo
+from .copied_files import CopiedFiles
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
@@ -65,6 +68,9 @@ from .get_daemon_profile_kind import GetDaemonProfileKind
 from .get_events_format import GetEventsFormat
 from .get_policy_log_decision import GetPolicyLogDecision
 from .get_policy_log_ocsf_decision import GetPolicyLogOcsfDecision
+from .guard_alert import GuardAlert
+from .guard_change import GuardChange
+from .guard_info import GuardInfo
 from .health import Health
 from .health_status import HealthStatus
 from .host_mount import HostMount
@@ -168,6 +174,9 @@ from .review_change import ReviewChange
 from .review_change_kind import ReviewChangeKind
 from .review_diff import ReviewDiff
 from .review_expect import ReviewExpect
+from .review_git_changes import ReviewGitChanges
+from .review_ignored_changes import ReviewIgnoredChanges
+from .review_ignored_path import ReviewIgnoredPath
 from .review_info import ReviewInfo
 from .review_patch import ReviewPatch
 from .review_side import ReviewSide
@@ -256,6 +265,7 @@ from .volume_list import VolumeList
 from .volume_storage import VolumeStorage
 from .volume_usage import VolumeUsage
 from .workspace_mode import WorkspaceMode
+from .worktree_info import WorktreeInfo
 
 __all__ = (
     "AgentAdd",
@@ -292,7 +302,10 @@ __all__ = (
     "BundleSource",
     "ClientAccess",
     "ClientAccessTransport",
+    "CloneBranch",
+    "CloneDiff",
     "CloneInfo",
+    "CopiedFiles",
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
@@ -323,6 +336,9 @@ __all__ = (
     "GetEventsFormat",
     "GetPolicyLogDecision",
     "GetPolicyLogOcsfDecision",
+    "GuardAlert",
+    "GuardChange",
+    "GuardInfo",
     "Health",
     "HealthStatus",
     "HostMount",
@@ -426,6 +442,9 @@ __all__ = (
     "ReviewChangeKind",
     "ReviewDiff",
     "ReviewExpect",
+    "ReviewGitChanges",
+    "ReviewIgnoredChanges",
+    "ReviewIgnoredPath",
     "ReviewInfo",
     "ReviewPatch",
     "ReviewSide",
@@ -514,4 +533,5 @@ __all__ = (
     "VolumeStorage",
     "VolumeUsage",
     "WorkspaceMode",
+    "WorktreeInfo",
 )

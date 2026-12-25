@@ -134,7 +134,10 @@ Options:
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable for the agent: K=V, or K to take the value of this computer (repeatable). |
 | `--env-file STRING` | Read environment variables from a file with one K=V or K in each line (repeatable; -e wins). |
+| `--from STRING` | Commit, branch or tag at which the new branch of --worktree starts (default: the current commit of PATH). |
 | `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
+| `--include STRING` | Copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude). |
+| `--include-uncommitted` | Copy the changes and the new files of the host that are not committed into the clone or the new worktree. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -151,14 +154,15 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
 | `--pull STRING` | When to pull the template: always, missing or never (default missing). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
-| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
-| `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox stays when it has changes of review mode that are not applied, or work of clone mode that is not on the host. |
+| `--shadow STRING` | Workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
@@ -285,6 +289,16 @@ PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
 the state of each port. LAST USED is the last time that somebody, or the
 agent, used the sandbox.
 
+The column CHANGES is there when a sandbox has work that you did not take.
+For review mode, it is the number of changes that you did not apply. For
+clone mode, it is the number of commits that you did not merge, of files that
+are not committed and of Git stash entries. The numbers come from the last
+check: a diff, an apply, the end of an agent session or a stop. "not checked"
+is for a stopped clone that the daemon could not check.
+
+The column ALERTS is there when a sandbox changed something that can run code
+on the host. It is the number of open alerts: see them with sandpit guard ls.
+
 Options:
 
 | Option | Description |
@@ -300,8 +314,10 @@ sandpit prune [flags]
 ```
 
 Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.
+question gives the changes of review mode that are not applied, and the work in
+clone mode that is not on the host: commits, files that are not committed and
+Git stash entries. This work is lost with the disks. The numbers come from the
+last check of each sandbox.
 
 --filter selects the sandboxes. You can give it more than one time, and a
 sandbox must then agree with all filters:
@@ -416,14 +432,27 @@ Rm removes sandboxes, their disks, their sandbox rules and their sandbox
 secrets. A running sandbox needs --force: its programs get SIGTERM and 1
 second to end.
 
-For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
-the host repository, but only when its URL is still sandpit::NAME. Commits
-that you did not fetch are lost with the disk. Fetch them first:
-git fetch sandpit-NAME
+For a sandbox in clone mode, rm asks first when the clone has work that is
+not on the host: commits, files that are not committed or Git stash entries.
+The numbers come from the check at the last stop, which also gets the
+commits into the host repository (the setting clone.auto_fetch). With
+--force, rm does the same check on a running sandbox, does not ask, and
+warns about the work that it deleted. Rm removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Branches
+sandpit-NAME/* with commits that you did not merge stay.
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.
+from the last check of the changes: a diff, an apply or a stop. Rm also asks
+when Sandpit could not count the changes at the stop.
+
+The Git worktree of --worktree stays, and rm prints the command that removes
+it. With --worktree, rm removes the worktree that is the workspace, and the
+branch when Sandpit made it. It does this only when no work is lost: the
+worktree has no file that is not committed, and another branch or a tag has
+all commits. Else rm says why, and removes nothing, also with --force. The files
+that .gitignore ignores are deleted with the worktree. But rm refuses when an
+ignored folder is a Git repository with commits that no remote of it has.
 
 With --all, rm removes all the sandboxes, also those that run. It asks one
 question first. The question gives the names and what you lose. With
@@ -434,7 +463,16 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-a, --all` | Remove all sandboxes, also those that run (asks one question). |
-| `-f, --force` | Stop a running sandbox first, and do not ask a question. |
+| `-f, --force` | Stop a running sandbox first, and do not ask about work that is only in the sandbox. |
+| `--worktree` | Remove also the Git worktree that is the workspace, when no work is lost. |
+
+Examples:
+
+```console
+$ sandpit rm claude-my-app
+$ sandpit rm -f claude-my-app shell-scratch
+$ sandpit rm --worktree claude-feature-x
+```
 
 ### sandpit run
 
@@ -513,7 +551,10 @@ Options:
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable for the agent: K=V, or K to take the value of this computer (repeatable). |
 | `--env-file STRING` | Read environment variables from a file with one K=V or K in each line (repeatable; -e wins). |
+| `--from STRING` | Commit, branch or tag at which the new branch of --worktree starts (default: the current commit of PATH). |
 | `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
+| `--include STRING` | Copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude). |
+| `--include-uncommitted` | Copy the changes and the new files of the host that are not committed into the clone or the new worktree. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -530,13 +571,14 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
 | `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
 | `--pull STRING` | When to pull the template: always, missing or never (default missing). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
-| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
-| `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox stays when it has changes of review mode that are not applied, or work of clone mode that is not on the host. |
+| `--shadow STRING` | Workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
@@ -629,8 +671,9 @@ with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
 programs get no time.
 
 Stop also removes a running sandbox that has --rm (see sandpit create) and
-its disk. When the sandbox has changes of review mode that are not applied,
-it stays, and stop tells why. A sandbox that does not run also stays.
+its disk. When the sandbox has changes of review mode that are not applied, or
+work of clone mode that is not on the host, it stays, and stop tells why. A
+sandbox that does not run also stays.
 
 Stop works on up to 8 sandboxes at the same time.
 
@@ -661,9 +704,12 @@ applies at once, and it can also be smaller. The disk of a microVM can only
 grow.
 
 --mount adds a folder of the host. To change a mount, give the same path in
-the sandbox again. --rm-mount and --rm-shadow remove a mount and a shadow
-folder. The data of a shadow folder stays on the disk of the sandbox, and it
-comes back when you add the folder again.
+the sandbox again. --shadow hides a folder or a file of the workspace, and
+gives the sandbox its own in its place. A pattern such as '.env*' hides each
+file and folder that matches now, not the files that you add later.
+--rm-mount and --rm-shadow remove a mount and a shadow. The data of a shadow
+stays on the disk of the sandbox, and it comes back when you add the shadow
+again.
 
 Update cannot change the agent, the workspace, the mode, the template or the
 backend. Make a new sandbox to change them. To change the kits of a sandbox,
@@ -683,11 +729,11 @@ Options:
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] to add, or to put in place of the mount at DST (repeatable). |
 | `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
-| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox stays when it has changes of review mode that are not applied, or work of clone mode that is not on the host. |
 | `--rm-env STRING` | Name of an environment variable to remove (repeatable). |
 | `--rm-mount STRING` | Path in the sandbox of an extra mount to remove (repeatable). |
-| `--rm-shadow STRING` | Shadow folder to remove; its data stays on the disk of the sandbox (repeatable). |
-| `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--rm-shadow STRING` | Shadow folder or file to remove; its data stays on the disk of the sandbox (repeatable). |
+| `--shadow STRING` | Workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable). |
 
 Examples:
 
@@ -695,6 +741,7 @@ Examples:
 $ sandpit update claude-my-app --memory 8GiB --cpus 4
 $ sandpit update claude-my-app --disk 128GiB
 $ sandpit update claude-my-app --mount ~/src/shared:/src/shared:ro --shadow node_modules
+$ sandpit update claude-my-app --shadow .env --shadow '*.pem'
 $ sandpit update claude-my-app --restart unless-stopped --idle-timeout 2h
 $ sandpit update claude-my-app --idle-timeout off --rm=false
 ```
@@ -710,19 +757,38 @@ sandpit apply NAME [PATH...] [flags]
 ```
 
 Apply copies the changes of a sandbox in review mode to the host workspace.
-A PATH selects a change, or all the changes in a folder. A PATH is relative
-to the workspace, or an absolute path in the workspace. With no PATH, apply
-copies all changes. It then shows the number of changes and asks first.
+With no PATH, apply copies all changes. It then shows the number of changes
+and asks first.
+
+A PATH selects a change, or all the changes in a folder. A relative PATH
+starts at the current folder when that is in the workspace. In another
+folder, it starts at the workspace. An absolute PATH must be in the
+workspace.
 
 Apply writes nothing when a change is in conflict with the host, for
 example when the host file changed after the sandbox read it. Examine the
-change with sandpit diff. Then use --overwrite to write over the host
-version.
+change with sandpit diff. Then use one of these options:
+
+  - --merge puts the changes of the host and of the sandbox together in each
+    text file, as git merge-file does. When both changed the same lines, the
+    file stays in conflict.
+  - --conflict-markers does the same, and also writes a file in which both
+    changed the same lines. The file then has both versions between conflict
+    markers. Correct the file on the host.
+  - --skip-conflicts copies only the other changes.
+  - --overwrite writes the sandbox version over the host version.
 
 Apply never copies these changes, and shows them as refused: a symbolic link
-that points out of the workspace, a device or a FIFO, a name that is not
-valid UTF-8, and a path in a .git folder. To get Git commits out of a
-sandbox, use clone mode.
+that points out of the workspace, a device or a FIFO, and a name that is not
+valid UTF-8.
+
+Apply leaves out the changes in .git folders. The Git data of the sandbox is
+private to it. To get Git commits out of a sandbox, use clone mode. Apply
+also leaves out the changes of the paths that .gitignore ignores, for
+example node_modules. To copy them, use --ignored, or give the PATH.
+
+Apply does not work in clone mode. There, fetch and merge the commits of the
+sandbox.
 
 With --discard, apply removes the selected changes from the diff, and does
 not copy them. The next start of the sandbox removes them from the sandbox,
@@ -733,17 +799,22 @@ patch and q stops. Apply then copies only the changes that you accepted.
 Apply copies a change of a folder only when you accept all the changes in
 the folder.
 
-Apply exits with code 1 when a change is refused or in conflict.
+Apply exits with code 1 when a change is refused or in conflict, and when it
+writes conflict markers.
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--conflict-markers` | Merge as --merge, and write conflict markers where both changed the same lines. |
 | `--discard` | Discard the selected changes, and do not copy them. |
 | `-n, --dry-run` | Show what apply would do, and write nothing. |
 | `-f, --force` | Do not ask for a confirmation. |
+| `--ignored` | Select also the changes of the paths that .gitignore ignores. |
 | `-i, --interactive` | Ask about each change. |
+| `--merge` | Merge the text files that the host and the sandbox changed. |
 | `--overwrite` | Copy also the changes that are in conflict with the host. |
+| `--skip-conflicts` | Leave out the changes that are in conflict with the host. |
 
 Examples:
 
@@ -751,6 +822,7 @@ Examples:
 $ sandpit apply claude-my-app
 $ sandpit apply claude-my-app src/main.go docs/
 $ sandpit apply claude-my-app --dry-run
+$ sandpit apply claude-my-app --merge
 $ sandpit apply claude-my-app README.md --overwrite
 $ sandpit apply claude-my-app build/ --discard
 $ sandpit apply claude-my-app -i
@@ -778,10 +850,12 @@ does not run.
   - "-" as SRC reads a tar stream from stdin. "-" as DST writes a tar
     stream to stdout.
 
-A tar stream from a sandbox is untrusted. Cp refuses entries that go out of
-the target folder, links that point out of it, device files and setuid
-bits. It writes only one name in DST: the name of SRC (or the new name),
-and it does not change the mode of a folder that exists.
+A tar stream from a sandbox is untrusted. In a folder, cp skips each link
+that points out of the target folder, for example a link to an absolute
+path, and each device file. It shows a warning for them and copies the rest.
+Cp removes setuid bits. It writes only one name in DST: the name of SRC (or
+the new name), and it does not change the mode of a folder that exists. When
+a copy fails, cp removes the folder that it made.
 
 A sandbox can make symbolic links in its workspace and in the mounts that
 are not read-only. In these folders, cp does not write through a link at
@@ -805,22 +879,37 @@ $ sandpit cp claude-my-app:/var/log - > logs.tar
 
 ### sandpit diff
 
-Show the changes of a sandbox in review mode.
+Show the changes of a sandbox in review or clone mode.
 
 ```text
 sandpit diff NAME [PATH...] [flags]
 ```
 
-Diff shows the changes of a sandbox in review mode. In review mode, the
-writes of the sandbox go to an overlay, and the host workspace does not
+Diff shows the changes of a sandbox in review or clone mode. In review mode,
+the writes of the sandbox go to an overlay, and the host workspace does not
 change. Diff compares the overlay with the host workspace as it is now.
 
-With no PATH, diff shows all changes. A PATH is relative to the workspace,
-or an absolute path in the workspace. A folder selects all the changes in
-it.
+In clone mode, diff compares the files of the clone with the newest commit
+that the host repository also has. So the diff has the commits of the agent
+and the files that are not committed, also new files. Diff also gets the
+commits into the host repository, as a stop does, and tells how to merge
+them. For a stopped sandbox, the diff has only the commits.
+
+In direct mode, there is no diff: the sandbox writes to the workspace
+itself. Use git diff in the workspace.
+
+With no PATH, diff shows all changes. A folder selects all the changes in it.
+A relative PATH starts at the current folder when that is in the workspace,
+as with git diff. In another folder, it starts at the workspace. An absolute
+PATH must be in the workspace. The output always has paths that start at the
+workspace.
 
 The default output is a patch in the format of git diff. You can give the
-patch to git apply. The patch comes from the sandbox, so it is untrusted.
+patch to git apply. For a binary file, the patch has only a line that tells
+that the file is different, and git apply then refuses the patch. Use
+--binary to put the content of the binary files in the patch.
+
+The patch comes from the sandbox, so it is untrusted.
 On a terminal, and with colour, diff shows each control character as an
 escape sequence, for example \x1b. To a file or a pipe with no colour, diff
 writes the bytes of the patch with no change.
@@ -834,18 +923,31 @@ The other outputs:
     host, x refused) and the path.
   - --format json: the list of changes, with the digests that apply uses.
 
+In review mode, two kinds of changes are not in the output. Diff shows a line
+on stderr that tells how many there are:
+
+  - The changes in .git folders. The Git data of the sandbox is private to
+    it, because apply never copies it. To list these changes, use --git with
+    --name-status, --name-only, --stat or --format json. To get the commits
+    of an agent, use clone mode.
+  - The changes of the paths that .gitignore ignores, for example
+    node_modules. To see them, use --ignored, or give the PATH.
+
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
 get a warning on stderr.
 
-Diff needs a running sandbox. For the gvisor backend, diff also works on a
-stopped sandbox.
+In review mode, diff needs a running sandbox. For the gvisor backend, diff
+also works on a stopped sandbox.
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--binary` | Put the content of the binary files in the patch, for git apply. |
 | `--color STRING` | Colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb). The default is `auto`. |
+| `--git` | List also the changes in .git folders. |
+| `--ignored` | Show also the changes of the paths that .gitignore ignores. |
 | `--name-only` | Show only the paths of the changes (the same as -q). |
 | `--name-status` | Show the kind, a conflict mark and the path of each change. |
 | `--stat` | Show the number of changed lines of each file, and a summary line. |
@@ -857,7 +959,7 @@ Examples:
 $ sandpit diff claude-my-app
 $ sandpit diff claude-my-app --stat
 $ sandpit diff claude-my-app src/ README.md
-$ sandpit diff claude-my-app > changes.patch
+$ sandpit diff claude-my-app --binary > changes.patch
 ```
 
 ### sandpit exec
@@ -901,6 +1003,168 @@ $ sandpit exec claude-my-app -- git status
 $ echo data | sandpit exec -i claude-my-app -- wc -c
 $ sandpit exec --no-start claude-my-app -- git status
 ```
+
+### sandpit fix-ownership
+
+Give files that root made in a sandbox back to you.
+
+```text
+sandpit fix-ownership [PATH...] [flags]
+```
+
+Fix-ownership makes you the owner of files that you cannot change or delete,
+because a sandbox made them as root or as another user. This happens on Linux
+with the gVisor backend, when the daemon does not run as root. Without PATH,
+it looks at the current folder and all folders in it.
+
+Sandpit does this by itself for the files of root when a sandbox stops. Use the
+command for the files of other users, for example of a database that ran in a
+container in the sandbox, and for files of an older version of Sandpit. It
+works also when the sandbox is gone, and needs no daemon.
+
+Rootless Podman and rootless Docker on the host use the same user IDs. A
+container that still uses a file can fail when the file gets another owner. So
+the command asks first when there are files of other users than root. It never
+follows a symbolic link, and does not enter another mount.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show the files, and change nothing. |
+| `-y, --yes` | Take also the files of other users than root, and do not ask. |
+
+Examples:
+
+```console
+$ sandpit fix-ownership --dry-run
+$ sandpit fix-ownership ~/src/my-app/data
+```
+
+### sandpit guard
+
+See and undo changes that can run code on the host.
+
+```text
+sandpit guard
+```
+
+Some files of a workspace run programs on the host: the Git hooks, some values
+in the Git config, and files such as .vscode/tasks.json, .envrc and the
+install scripts of package.json. An agent can write them. Sandpit tells you
+at the end of a session, and keeps an alert until you close it.
+
+  - Git hooks: Sandpit removes a hook that is new, and restores one that
+    changed. It cannot know if you or the agent wrote the hook, so it always
+    keeps a copy. For example, "pre-commit install" on the host while a
+    sandbox runs needs "sandpit guard restore ID" after it.
+  - Git config: Sandpit does the same for a value that runs a program, for
+    example core.fsmonitor and core.hooksPath. With the setting
+    guard.revert_git_config set to false, it only tells you.
+  - Other files: Sandpit does not change them. It compares them with the
+    start of the session, and tells you what changed.
+
+The copies stay when you remove the sandbox.
+
+### sandpit guard accept
+
+Close alerts, and keep the files as they are now.
+
+```text
+sandpit guard accept ID|SANDBOX...
+```
+
+Accept closes alerts. It changes no file: a hook that Sandpit removed stays
+away, and a file that changed stays as it is. To put a hook back, use
+"sandpit guard restore ID". With the name of a sandbox, accept closes all open
+alerts of the sandbox.
+
+Examples:
+
+```console
+$ sandpit guard accept g-1a2b3c4d
+$ sandpit guard accept claude-my-app
+```
+
+### sandpit guard ls
+
+List the alerts of the guards.
+
+```text
+sandpit guard ls [SANDBOX] [flags]
+```
+
+Aliases: `list`.
+
+List shows the open alerts, the newest first. Use -a to show also the alerts
+that you accepted or restored. Sandpit deletes these after 30 days. SANDBOX
+can be the name of a sandbox that you removed.
+
+The column ACTION tells what Sandpit did:
+
+  - removed: it removed a new hook or value.
+  - restored: it wrote the earlier hook or value again.
+  - lost: it removed a changed hook, and had no copy of the earlier hook.
+  - moved: it moved the file away in the Git directory.
+  - found: it did not change the file.
+  - failed: it could not check the file. Do not run Git there.
+  - replaced: you restored an alert, and this is the file that was there.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Show also the alerts that you accepted or restored. |
+
+### sandpit guard restore
+
+Put the copies of alerts back.
+
+```text
+sandpit guard restore ID...
+```
+
+Restore puts a file back from the copy of an alert:
+
+  - a Git hook or a value in the Git config that Sandpit removed. The guards
+    then trust it, and protect it against changes.
+  - a file such as .vscode/tasks.json, as it was at the start of the session.
+    A file that was not there goes.
+
+When another file is in the place, Sandpit keeps it as the copy of a closed
+alert. See it with "sandpit guard ls -a".
+
+Look at the change first: a hook from the agent runs on the host.
+
+Examples:
+
+```console
+$ sandpit guard show g-1a2b3c4d
+$ sandpit guard restore g-1a2b3c4d
+```
+
+### sandpit guard rm
+
+Delete alerts and their copies.
+
+```text
+sandpit guard rm ID...
+```
+
+Aliases: `remove`.
+
+### sandpit guard show
+
+Show alerts with their changes.
+
+```text
+sandpit guard show ID...
+```
+
+Show prints an alert and its change. For a file that is still there, the
+change is the difference from the start of the session. For a hook or a value
+that Sandpit removed, it is the removed text. The text comes from the
+sandbox, so show writes control characters as escape sequences.
 
 ## Network
 
@@ -4602,6 +4866,10 @@ Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror and removes the build cache.
 Secrets and templates stay.
+
+Reset asks first. The question gives the changes of review mode that are not
+applied, and the work in clone mode that is not on the host. This work is lost
+with the disks.
 
 With --all, it removes everything: also the templates, the secrets, the
 settings, the user service of the daemon and the folders of Sandpit, as

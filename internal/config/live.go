@@ -41,14 +41,15 @@ import (
 //     credentials.own_key_hosts for each request to a host that they name,
 //     and network.upstream_proxy_resolves for each connection. The daemon
 //     reads the credential_helpers keys each time it calls a credential
-//     helper.
+//     helper. It reads clone.auto_fetch each time it checks a clone, and
+//     clone.origin each time it makes a sandbox in clone mode.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
 //     reads docker_container_ca, file_events.enabled,
-//     file_events.max_watches, oauth.browser_shim, mirror.enabled and
-//     mcp.gateway when a sandbox starts. A running sandbox keeps the
-//     values of its start.
+//     file_events.max_watches, oauth.browser_shim, mirror.enabled,
+//     mcp.gateway, guard.revert_git_config and guard.host_files when a
+//     sandbox starts. A running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
 //     remote.tls keys and drivers.plugins) only when it starts. The

@@ -23,6 +23,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
@@ -277,7 +278,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	if len(req.Shadows) > maxShadows {
-		return nil, errInvalid("", "too many shadow folders: %d (the limit is %d)", len(req.Shadows), maxShadows)
+		return nil, errInvalid("", "too many shadow paths: %d (the limit is %d)", len(req.Shadows), maxShadows)
 	}
 	if len(req.Shadows) > 0 && mode == ModeClone {
 		return nil, errInvalid("Shadow folders work only in the mode direct. The clone is on the sandbox disk.", "a sandbox in clone mode cannot have shadow folders")
@@ -293,7 +294,19 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, xerr
 	}
 
+	if xerr := checkInclude(req, mode); xerr != nil {
+		return nil, xerr
+	}
+	if req.WorktreeFrom != "" && req.Worktree == "" {
+		return nil, errInvalid("Give the branch with --worktree BRANCH.", "the start commit is for the branch of a new worktree")
+	}
+	if req.CloneOrigin != nil && mode != ModeClone {
+		return nil, errInvalid("Use --mode clone, or remove the option.", "the option for the remote origin is only for clone mode")
+	}
+
 	var ws workspace.Info
+	var wt *madeWorktree
+	var patterns []shadowPattern
 	if mode == ModeClone {
 		// buildMounts checks the Git files of the workspace.
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
@@ -304,10 +317,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
 			return nil, xerr
 		}
-		// Check the shadow paths before a worktree exists.
-		if _, xerr := resolveShadows(req.Shadows, ws); xerr != nil {
+		// Check the shadow paths before a worktree exists. The shadows of an
+		// import are paths.
+		if mv == nil {
+			if req.Shadows, patterns, xerr = splitShadows(req.Shadows, ws); xerr != nil {
+				return nil, xerr
+			}
+		}
+		first, xerr := resolveShadows(req.Shadows, ws)
+		if xerr != nil {
 			return nil, xerr
 		}
+		req.Shadows = first.typed
 		if req.Worktree != "" {
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
@@ -326,7 +347,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			if _, xerr := resolveStartDir(req.Workdir, mode, ws, extra, nil); xerr != nil {
 				return nil, xerr
 			}
-			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
+			if ws, wt, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
 				return nil, xerr
 			}
 		}
@@ -335,10 +356,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr != nil {
 		return nil, xerr
 	}
+	notes, xerr := shadows.addMatches(ctx, patterns, ws)
+	if xerr != nil {
+		if wt != nil {
+			wt.Undo(ctx)
+		}
+		return nil, xerr
+	}
 	mounts, gitDirs, warnings, xerr := m.buildMounts(mode, ws, extra)
 	if xerr != nil {
 		return nil, xerr
 	}
+	warnings = append(warnings, notes...)
 	if beName == backendOpenVMM {
 		if xerr := checkOpenVMMMounts(mounts); xerr != nil {
 			return nil, xerr
@@ -353,7 +382,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	startDir, xerr := resolveStartDir(req.Workdir, mode, ws, mounts, shadows)
+	startDir, xerr := resolveStartDir(req.Workdir, mode, ws, mounts, shadows.folders())
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -365,7 +394,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr != nil {
 		return nil, xerr
 	}
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start,
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows.paths, start: req.Start,
 		workdir: req.Workdir, pull: req.Pull, helper: req.helper, def: def, build: build, kits: kitReq, move: mv, model: model}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
@@ -378,7 +407,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// that exists.
 	var dockerDirErr *Error
 	if docker && usesBaseDisk(drv) {
-		dockerDirErr = checkDockerDir(mounts, shadows)
+		dockerDirErr = checkDockerDir(mounts, shadows.paths)
 	}
 
 	// Find the sandbox for the same workspace and agent, or add a new one.
@@ -505,7 +534,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Repair:    RepairCreate,
 		Resources: res,
 		Mounts:    mounts,
-		Shadows:   shadows,
+		Shadows:   shadows.paths,
 		CreatedAt: time.Now().UTC(),
 		Limited:   limited,
 		Warnings:  warnings,
@@ -538,6 +567,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if modelNote != "" {
 		sb.Warnings = append(sb.Warnings, modelNote)
 	}
+	sb.ShadowFiles = shadows.files
 	if mv != nil {
 		// The bundle of an import is gone after a stop of the daemon.
 		sb.Repair = RepairRemove
@@ -558,7 +588,24 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		sb.Workdir = guestPath(ws.Path)
 	}
 	if mode == ModeClone {
-		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: guestPath(ws.Path)}
+		sb.Clone = &CloneState{
+			Source: ws.Path, Remote: cloneRemote(name), Path: guestPath(ws.Path),
+			Include: slices.Clone(req.Include), IncludeUncommitted: req.IncludeUncommitted,
+			NoOrigin: !s.CloneOrigin(),
+		}
+		if req.CloneOrigin != nil {
+			sb.Clone.NoOrigin = !*req.CloneOrigin
+		}
+	}
+	if wt != nil {
+		sb.Worktree = m.newWorktreeStateLocked(wt.Worktree, ws)
+		if broken != nil && !wt.New && broken.sb.CopiedFiles != nil {
+			// The create that did not end made the worktree, with the files.
+			sb.CopiedFiles = broken.sb.CopiedFiles
+		} else {
+			sb.CopiedFiles = wt.copied
+			addWarnings(sb, wt.warnings)
+		}
 	}
 	if mode == ModeReview {
 		sb.Review = &review.State{}
@@ -645,13 +692,30 @@ func (m *manager) checkNameLocked(name, agent string, mode Mode, ws workspace.In
 		return nil, checkRepair(e.sb)
 	case e.sb.Agent != agent || !sameKey(e.sb, mode, ws):
 		return nil, newError(CodeConflict, "Use another name, or remove the sandbox: sandpit rm "+name,
-			"the name %s is taken by a sandbox for another workspace or agent", name)
+			"the name %s is taken by a sandbox with %s", name, keyDifference(e.sb, agent, mode, ws))
 	case e.sb.Helper != nil:
 		return nil, newError(CodeConflict, "Use another name.", "the name %s is taken by an MCP helper sandbox", name)
 	case e.sb.Builder != nil:
 		return nil, newError(CodeConflict, "Use another name.", "the name %s is taken by a builder sandbox", name)
 	}
 	return e, nil
+}
+
+// keyDifference tells how the sandbox sb differs from a create request, for
+// example "another mode (clone, not direct) and another workspace". It does not
+// give the workspace: a client with a scope can have no access to it.
+func keyDifference(sb *Sandbox, agent string, mode Mode, ws workspace.Info) string {
+	var parts []string
+	if sb.Agent != agent {
+		parts = append(parts, fmt.Sprintf("another agent (%s, not %s)", sb.Agent, agent))
+	}
+	if sb.Mode != mode {
+		parts = append(parts, fmt.Sprintf("another mode (%s, not %s)", sb.Mode, mode))
+	}
+	if hasWorkspace(mode) && hasWorkspace(sb.Mode) && !sameWorkspace(sb, ws.Path, ws.RealPath) {
+		parts = append(parts, "another workspace")
+	}
+	return cloneinfo.List(parts)
 }
 
 // runCreate is the create operation of a new sandbox. The caller took the
@@ -695,8 +759,14 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// Before the template pull, so that a remote with another URL
 		// fails the create at once. The rollback removes the remote.
 		progress("adding the Git remote " + cloneRemote(name))
-		if xerr := m.addCloneRemote(ctx, snap); xerr != nil {
+		w, xerr := m.addCloneRemote(ctx, snap)
+		if xerr != nil {
 			return fail(xerr)
+		}
+		if w != "" {
+			m.mu.Lock()
+			e.sb.Warnings = append(e.sb.Warnings, w)
+			m.mu.Unlock()
 		}
 	}
 	var (
@@ -969,7 +1039,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	m.kitRemoved(e)
 	if snap.Clone != nil {
 		// A remote with another URL stays: the user made it.
-		if w := m.removeCloneRemote(snap); w != "" {
+		if w, _ := m.removeCloneRemote(snap); w != "" {
 			m.log.Info("the Git remote of a sandbox whose create failed stays", "sandbox", name, "reason", w)
 		}
 	}
@@ -1831,39 +1901,58 @@ func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 	return info, nil
 }
 
-// makeWorktree makes the Git worktree of a create request and returns it as
-// the workspace. Before it runs git, it checks the repository
-// configuration, and it checks the request with the folder that the
-// worktree gets, so that a refused create leaves no worktree and no branch.
-func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) (workspace.Info, *Error) {
+// madeWorktree is the result of makeWorktree.
+type madeWorktree struct {
+	*workspace.Worktree
+	copied   *CopiedFiles
+	warnings []string
+}
+
+// makeWorktree makes the Git worktree of a create request, copies the host
+// files into it (copyIntoWorktree) and returns it as the workspace. Before it
+// runs git, it checks the repository configuration, and it checks the request
+// with the folder that the worktree gets, so that a refused create leaves no
+// worktree and no branch.
+func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) (workspace.Info, *madeWorktree, *Error) {
 	branch := req.Worktree
 	const hint = "Check the branch name and the repository."
 	if !plausibleBranch(branch) {
-		return workspace.Info{}, errInvalid(hint, "invalid branch name %q", cleanText(branch, 128))
+		return workspace.Info{}, nil, errInvalid(hint, "invalid branch name %q", cleanText(branch, 128))
 	}
 	if xerr := checkWorktreeRepo(repo); xerr != nil {
-		return workspace.Info{}, xerr
+		return workspace.Info{}, nil, xerr
 	}
 	if xerr := m.precheckWorktree(req, agent, mode, repo, extra); xerr != nil {
-		return workspace.Info{}, xerr
+		return workspace.Info{}, nil, xerr
 	}
 	wctx, cancel := context.WithTimeout(ctx, worktreeLimit)
-	p, err := m.createWorktree(wctx, repo.RealPath, branch)
-	cancel()
+	defer cancel()
+	wt, err := m.createWorktree(wctx, repo.RealPath, workspace.WorktreeOptions{Branch: branch, From: req.WorktreeFrom})
+	if errors.Is(err, workspace.ErrNoCommits) {
+		return workspace.Info{}, nil, errInvalid("Make a first commit, then try again: "+gitCommand(repo.WorkTree, "commit", "--allow-empty", "-m", "First commit"),
+			"the repository %s has no commits, so Git cannot make a worktree", repo.WorkTree)
+	}
 	if err != nil {
-		return workspace.Info{}, errInvalid(hint, "cannot make the worktree %q: %s",
+		return workspace.Info{}, nil, errInvalid(hint, "cannot make the worktree %q: %s",
 			cleanText(branch, 128), cleanText(err.Error(), maxErrText))
 	}
-	ws, xerr := m.inspectWorkspace(p)
+	ws, xerr := m.inspectWorkspace(wt.Path)
 	if xerr != nil {
-		return workspace.Info{}, xerr
+		return workspace.Info{}, nil, xerr
 	}
 	// The error does not give the folder: the caller must not see it.
 	if req.WorktreeAllowed != nil && !req.WorktreeAllowed(ws) {
-		return workspace.Info{}, newError(CodeForbidden, "Use another branch, or remove the worktree of the branch with git worktree remove.",
+		return workspace.Info{}, nil, newError(CodeForbidden, "Use another branch, or remove the worktree of the branch with git worktree remove.",
 			"the worktree of the branch %q is not in a folder that the request can use", cleanText(branch, 128))
 	}
-	return ws, nil
+	made := &madeWorktree{Worktree: wt}
+	if made.copied, made.warnings, xerr = copyIntoWorktree(wctx, req, repo, wt); xerr != nil {
+		// Without the files, the next create would find the worktree and
+		// copy nothing.
+		wt.Undo(ctx)
+		return workspace.Info{}, nil, xerr
+	}
+	return ws, made, nil
 }
 
 // plausibleBranch refuses branch names that Git never accepts, so that a
@@ -2163,48 +2252,6 @@ func extraGitDirs(dirs []string, mounts, extra []backend.Mount) []string {
 		}
 	}
 	return dirs
-}
-
-// resolveShadows returns the guest paths of the shadow folders, sorted, so
-// that a parent folder comes before its subfolders. A shadow folder is a
-// path relative to the workspace, a guest path in the workspace, or a host
-// path in the workspace. On Windows, a relative path can have
-// backslashes.
-func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
-	var out []string
-	gws := guestPath(ws.Path)
-	for _, s := range in {
-		if s == "" || strings.IndexByte(s, 0) >= 0 {
-			return nil, errInvalid("Give a path in the workspace, for example node_modules.", "bad shadow folder %q", cleanText(s, 256))
-		}
-		var guest string
-		c := path.Clean(filepath.ToSlash(s))
-		h := filepath.Clean(s)
-		switch {
-		case gws != "" && path.IsAbs(c) && strings.HasPrefix(c, gws+"/"):
-			// A guest path. The guest is Linux, so the compare is case
-			// sensitive, also on Windows, where within is not.
-			guest = c
-		case gws != "" && filepath.IsAbs(h) && within(h, ws.RealPath) && h != ws.RealPath:
-			rel, _ := filepath.Rel(ws.RealPath, h)
-			guest = path.Join(gws, filepath.ToSlash(rel))
-		case gws != "" && filepath.IsAbs(h) && within(h, ws.Path) && h != ws.Path:
-			rel, _ := filepath.Rel(ws.Path, h)
-			guest = path.Join(gws, filepath.ToSlash(rel))
-		case gws != "" && !path.IsAbs(c) && !filepath.IsAbs(h) && filepath.VolumeName(h) == "" &&
-			c != "." && c != ".." && !strings.HasPrefix(c, "../"):
-			guest = path.Join(gws, c)
-		default:
-			return nil, errInvalid("Give a path in the workspace, for example node_modules.",
-				"the shadow folder %q is not in the workspace %s", cleanText(s, 256), ws.Path)
-		}
-		if slices.Contains(out, guest) {
-			return nil, errInvalid("", "the shadow folder %s is in the list twice", guest)
-		}
-		out = append(out, guest)
-	}
-	sort.Strings(out)
-	return out, nil
 }
 
 // sameKey tells if a sandbox has the same workspace key: the same mode,

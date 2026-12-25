@@ -302,8 +302,12 @@ func TestCreateLifecycleFlags(t *testing.T) {
 		t.Errorf("stop = %q, %q", h.out(), h.errs())
 	}
 	ws := h.workspace("app")
+	h.srv.OnCreate = func(_ api.SandboxCreate, sb *api.Sandbox) {
+		sb.Clone = &api.CloneInfo{Source: ws, Remote: "sandpit-app", Path: ws}
+	}
 	h.mustRun(0, "create", "claude", ws, "--mode", "clone", "--rm")
-	if !strings.Contains(h.errs(), "the commits that you did not fetch are lost") {
+	// The daemon keeps a sandbox with work that is not on the host.
+	if !strings.Contains(h.errs(), "To get the commits of the sandbox, run: git -C ") || strings.Contains(h.errs(), "lost") {
 		t.Errorf("clone: %q", h.errs())
 	}
 }
@@ -389,6 +393,41 @@ func TestCreateExisting(t *testing.T) {
 	// An update that waits for a restart counts.
 	h.mustRun(0, "update", "claude-app", "--memory", "8GiB")
 	h.mustRun(0, "create", "claude", ws, "--memory", "8GiB")
+}
+
+// TestCreateExistingShadowFiles checks the shadow files and the patterns of
+// --shadow for a sandbox that exists.
+func TestCreateExistingShadowFiles(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	for _, name := range []string{".env", ".env.local"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("A=1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guest, err := guestPath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []string{guest + "/.env", guest + "/.env.local"}
+	sb := h.srv.AddSandbox(api.Sandbox{Name: "claude-app", Agent: "claude", Workspace: &ws, Workdir: &guest, State: api.SandboxStateStopped,
+		Shadows: &files, ShadowFiles: ptr([]string{files[0]})})
+	h.mustRun(0, "create", "claude", ws, "--shadow", ".env:file", "--shadow", ".env.local", "--shadow", ".env*")
+	if code := h.run("create", "claude", ws, "--shadow", ".env.local:file"); code != exitFailed || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow .env.local:file") {
+		t.Errorf("another type: exit %d, %q", code, h.errs())
+	}
+	// A new file that the pattern matches has no shadow.
+	if err := os.WriteFile(filepath.Join(ws, ".env.test"), []byte("A=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.run("create", "claude", ws, "--shadow", ".env*"); code != exitFailed || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow '.env*'") {
+		t.Errorf("new file: exit %d, %q", code, h.errs())
+	}
+
+	sb.Pending = &api.SandboxPending{Shadows: &files, ShadowFiles: ptr([]string{files[0]})}
+	if got := pendingText(sb); !strings.Contains(got, files[0]+" (file) "+files[1]) {
+		t.Errorf("pending = %q", got)
+	}
 }
 
 // TestRunExistingOptions checks that run warns only about the options that

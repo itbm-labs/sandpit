@@ -139,7 +139,7 @@ Some helpers send or return a tar stream, a file or a stream of lines:
 | `import_sandbox` | Sends a move bundle, and returns the operation. |
 | `import_template` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `policy_log_ocsf` | Returns the network log as OCSF records, one JSON object on each line. |
-| `sandbox_patch` | Returns the patch of a sandbox in review mode. |
+| `sandbox_patch` | Returns the patch of a sandbox in review or clone mode. |
 
 A returned stream is a `ByteStream` (`AsyncByteStream` for the async
 client). Read it with `iter_bytes` or `read`, and close it, or use it in

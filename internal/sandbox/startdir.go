@@ -58,7 +58,8 @@ func joinStartDir(base, dir string) string {
 // relative folder of a mountless sandbox, whose working folder comes from
 // the template (runCreate). A start folder in the workspace, or in another
 // folder of the host, must exist, unless it is in a shadow folder. mounts
-// are the mounts of the sandbox, and shadows are guest paths.
+// are the mounts of the sandbox, and shadows are the guest paths of the shadow
+// folders.
 func resolveStartDir(dir string, mode Mode, ws workspace.Info, mounts []backend.Mount, shadows []string) (string, *Error) {
 	if dir == "" || mode == ModeMountless && !path.IsAbs(dir) {
 		return "", nil

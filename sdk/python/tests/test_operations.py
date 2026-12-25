@@ -115,8 +115,13 @@ CASES = [
         body={"resources": {"cpus": 4}, "remove_env": ["A"]},
     ),
     Case(
-        "delete_sandbox", 202, lambda s: s.remove_sandbox("sb1", force=True), "/v1/sandboxes/sb1", [("force", "true")]
+        "delete_sandbox",
+        202,
+        lambda s: s.remove_sandbox("sb1", force=True, worktree=True),
+        "/v1/sandboxes/sb1",
+        [("force", "true"), ("worktree", "true")],
     ),
+    Case("check_sandbox_clone", 200, lambda s: s.check_sandbox_clone("sb1"), "/v1/sandboxes/sb1/clone/check"),
     Case("recreate_sandbox", 202, lambda s: s.recreate_sandbox("sb1", {}), "/v1/sandboxes/sb1/recreate", body={}),
     Case(
         "renew_lease", 204, lambda s: s.renew_lease("sb1", "abc"), "/v1/sandboxes/sb1/lease", body={"lease_id": "abc"}
@@ -195,23 +200,23 @@ CASES = [
     Case(
         "get_sandbox_diff",
         200,
-        lambda s: s.sandbox_diff("sb1", paths=["a", "b c"], stat=True),
+        lambda s: s.sandbox_diff("sb1", paths=["a", "b c"], stat=True, git=True, ignored=True),
         "/v1/sandboxes/sb1/diff",
-        [("path", "a"), ("path", "b c"), ("stat", "true")],
+        [("path", "a"), ("path", "b c"), ("stat", "true"), ("git", "true"), ("ignored", "true")],
     ),
     Case(
         "get_sandbox_patch",
         200,
-        lambda s: s.sandbox_patch_text("sb1", paths=["a"], context=5),
+        lambda s: s.sandbox_patch_text("sb1", paths=["a"], context=5, binary=True, ignored=True),
         "/v1/sandboxes/sb1/diff/patch",
-        [("path", "a"), ("context", "5")],
+        [("path", "a"), ("context", "5"), ("binary", "true"), ("ignored", "true")],
     ),
     Case(
         "post_sandbox_patch",
         200,
-        lambda s: s.sandbox_patch_text("sb1", expect=[{"path": "a", "sha256": "x"}], context=1),
+        lambda s: s.sandbox_patch_text("sb1", expect=[{"path": "a", "sha256": "x"}], context=1, binary=True),
         "/v1/sandboxes/sb1/diff/patch",
-        body={"expect": [{"path": "a", "sha256": "x"}], "context": 1},
+        body={"expect": [{"path": "a", "sha256": "x"}], "context": 1, "binary": True},
     ),
     Case(
         "apply_sandbox_changes",
@@ -437,6 +442,18 @@ CASES = [
     Case("remove_host_mount", 204, lambda s: s.remove_host_mount("m1"), "/v1/kits/host-mounts/m1"),
     Case("list_volumes", 200, lambda s: s.list_volumes(sandbox="sb1"), "/v1/volumes", [("sandbox", "sb1")]),
     Case("remove_volume", 204, lambda s: s.remove_volume("v1", sandbox="sb1"), "/v1/volumes/v1", [("sandbox", "sb1")]),
+    Case("check_sandbox_guards", 200, lambda s: s.check_sandbox_guards("sb1"), "/v1/sandboxes/sb1/guard/check"),
+    Case(
+        "list_guard_alerts",
+        200,
+        lambda s: s.list_guard_alerts(sandbox="sb1", closed=True),
+        "/v1/guard/alerts",
+        [("sandbox", "sb1"), ("closed", "true")],
+    ),
+    Case("get_guard_alert", 200, lambda s: s.guard_alert("g-1"), "/v1/guard/alerts/g-1"),
+    Case("restore_guard_alert", 200, lambda s: s.restore_guard_alert("g-1"), "/v1/guard/alerts/g-1/restore"),
+    Case("accept_guard_alert", 200, lambda s: s.accept_guard_alert("g-1"), "/v1/guard/alerts/g-1/accept"),
+    Case("delete_guard_alert", 204, lambda s: s.delete_guard_alert("g-1"), "/v1/guard/alerts/g-1"),
     Case("list_tokens", 200, lambda s: s.list_tokens(), "/v1/tokens"),
     Case(
         "create_token",

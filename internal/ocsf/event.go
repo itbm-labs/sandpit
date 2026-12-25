@@ -142,6 +142,7 @@ var alertSeverity = map[string]int{
 	events.AlertOrgPolicy:        severityHigh,
 	events.AlertGitHookRestored:  severityMedium,
 	events.AlertGitConfig:        severityMedium,
+	events.AlertHostFile:         severityMedium,
 	events.AlertDiskLimit:        severityMedium,
 	events.AlertMemoryLimit:      severityMedium,
 }
@@ -152,6 +153,7 @@ var alertTitles = map[string]string{
 	events.AlertCredentialMisuse: "Credential misuse",
 	events.AlertGitHookRestored:  "Git hook restored",
 	events.AlertGitConfig:        "Git configuration",
+	events.AlertHostFile:         "Workspace file that runs on the host",
 	events.AlertHardLink:         "Hard link in the workspace",
 	events.AlertNetworkFolder:    "Network folder",
 	events.AlertDiskLimit:        "Disk limit",

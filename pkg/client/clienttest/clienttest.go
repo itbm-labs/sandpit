@@ -83,6 +83,24 @@ type Server struct {
 	opPulls map[string]bool
 	// opReuses holds the IDs of the creates that use a sandbox that existed.
 	opReuses map[string]bool
+	// CloneCheck, if set, changes the sandbox of a clone check. When it
+	// returns a text, the check fails with it.
+	CloneCheck func(sb *api.Sandbox) (failure string)
+	// GuardAlerts are the alerts of the workspace guards, the newest first,
+	// and GuardDiffs their changes by ID. NewGuardAlerts are the IDs that the
+	// next check of the guards returns.
+	GuardAlerts    []api.GuardAlert
+	GuardDiffs     map[string]string
+	NewGuardAlerts []string
+	// OnCreate, if set, changes the sandbox of a create request that the fake
+	// accepted, for example its copied files.
+	OnCreate func(req api.SandboxCreate, sb *api.Sandbox)
+	// WorktreeRefusal, if set, is the message of the conflict for each
+	// DELETE of a sandbox with its worktree.
+	WorktreeRefusal string
+	// RemovedWorktrees records the workspaces of the sandboxes that a DELETE
+	// removed with their worktrees. The fake deletes no folder.
+	RemovedWorktrees []string
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
 	// StrictCreate makes a create follow more rules of the daemon (see
@@ -834,6 +852,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if incomplete {
 		sb.Id, sb.Name = old.Id, old.Name
 	}
+	if s.OnCreate != nil {
+		s.OnCreate(req, &sb)
+	}
 	created := s.addSandbox(sb)
 	if req.Builder != nil {
 		s.builders.leases[created.Id] = req.Builder.LeaseId
@@ -948,6 +969,13 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is running", sb.Name), "sandpit rm -f "+sb.Name)
 		return
 	}
+	if deref(params.Worktree) {
+		if s.WorktreeRefusal != "" {
+			writeError(w, http.StatusConflict, "conflict", s.WorktreeRefusal, "")
+			return
+		}
+		s.RemovedWorktrees = append(s.RemovedWorktrees, deref(sb.Workspace))
+	}
 	sid := sb.Id
 	fail := s.FailRemove[sb.Name]
 	if force && fail == nil {
@@ -1004,6 +1032,29 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 		op.Sandbox = &c
 	})
 	writeJSON(w, http.StatusAccepted, op)
+}
+
+// CheckSandboxClone implements api.ServerInterface. It calls CloneCheck, when
+// it is set, to change the sandbox.
+func (s *Server) CheckSandboxClone(w http.ResponseWriter, _ *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	switch {
+	case sb == nil:
+		notFound(w, "sandbox", id)
+		return
+	case sb.Clone == nil:
+		writeError(w, http.StatusBadRequest, "invalid_argument", "sandbox "+sb.Name+" is not in clone mode", "")
+		return
+	}
+	if s.CloneCheck != nil {
+		if msg := s.CloneCheck(sb); msg != "" {
+			writeError(w, http.StatusInternalServerError, "internal", msg, "")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, sb)
 }
 
 // GetOperation implements api.ServerInterface. An operation finishes after

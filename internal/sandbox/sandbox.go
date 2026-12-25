@@ -175,9 +175,38 @@
 // runs git clone in the guest as the agent user, from /run/sandbox/source to
 // the workspace path on the sandbox disk. The clone has the remote source.
 // While the clone runs (at most 10 minutes), the sandbox has the state
-// starting. Then CloneState.Ready is true, and the agent session starts. A
-// clone that fails stops the sandbox with the state error. A stop during
-// the clone stops git and the sandbox. The next start tries again.
+// starting. A clone that fails stops the sandbox with the state error. A stop
+// during the clone stops git and the sandbox. The next start tries again.
+//
+// After git clone, the manager adds the remote origin of the host repository
+// with no credentials in its URL (CloneOrigin), and copies the host files that
+// Git does not have: the ignored files that .worktreeinclude selects, the files
+// of CreateRequest.Include, and with IncludeUncommitted the changes that are
+// not committed. Without IncludeUncommitted, a warning names these changes.
+// A step that does not work gives a warning. Then CloneState.Ready is true,
+// and the agent session starts.
+//
+// The commits of the agent are only on the sandbox disk. At a stop, before a
+// forced remove of a running sandbox, and in CheckClone, the manager counts
+// the commits that no ref of the host repository has and the files that are
+// not committed, and keeps the numbers in CloneState. With the setting
+// clone.auto_fetch, it first gets the commits: git in the guest writes a
+// bundle, and the manager imports it and writes the branches
+// refs/remotes/sandpit-<name>/*. A check that does not work never stops the
+// operation. CloneState.Unknown then tells that the numbers can be too
+// small, and the remove gives a warning. Get and List count the commits on
+// the host again when its refs changed.
+//
+// Remove keeps the branches refs/remotes/sandpit-<name>/* that have commits
+// that no other ref has, and gives a warning with their names. The next
+// create with the same name moves such branches to sandpit-<name>_<N>.
+//
+// Diff and Patch show the difference between the newest commit that the host
+// repository also has and the files of the clone, with the files that are not
+// committed (clonediff.go). In a running sandbox, git in the guest makes it. For
+// a stopped sandbox, git on the host compares the commits that the last check
+// fetched. The branches of sandpit-<name> do not count as commits of the host.
+// Apply is only for review mode.
 //
 // Remove removes the remote, but only when its URL is still
 // sandpit::<name>. A remote that the user changed stays. A remote that the
@@ -186,6 +215,21 @@
 // changes the config of a host repository, the Git guard of each running
 // sandbox takes the sums of that config again, so that the change gives no
 // alert after a restart of the daemon.
+//
+// # Worktrees
+//
+// CreateRequest.Worktree makes a Git worktree of the workspace on the host in
+// "<main work tree>.worktrees/<branch>", and copies the same host files into it
+// as into a clone. A worktree that is there is used as it is. The Git commands
+// run no command of the repository configuration. Sandbox.Worktree has the
+// repository and the branch.
+//
+// Remove leaves the worktree. RemoveWithWorktree also removes it, and the
+// branch when Sandpit made it, but only when nothing is lost: no file is
+// uncommitted, another ref has each commit, no lock and no submodule is there,
+// and no other sandbox has a mount in the folder. It checks this before the
+// remove and again after it, because the sandbox can write until its stop. In
+// the second case, the worktree stays with a warning.
 //
 // # Template save
 //
@@ -512,6 +556,10 @@ type Sandbox struct {
 	DiskStop int64 `json:"disk_stop,omitempty"`
 	// GitDirs are the Git directories that the GitGuard watches.
 	GitDirs []string `json:"git_dirs,omitempty"`
+	// ShadowFiles are the shadows that are files, also those that Update
+	// removed (ShadowDirs). The others are folders. ShadowFilesOf gives the
+	// files of Shadows.
+	ShadowFiles []string `json:"shadow_files,omitempty"`
 	// Docker tells if the sandbox has the Docker Engine. The docker
 	// setting gives it at create; a later change of the setting is for new
 	// sandboxes only. A state file of an older daemon has no value: the
@@ -536,6 +584,11 @@ type Sandbox struct {
 	// Clone is the clone of a sandbox in clone mode, and nil in the other
 	// modes.
 	Clone *CloneState `json:"clone,omitempty"`
+	// Worktree is the Git worktree of CreateRequest.Worktree, or nil.
+	Worktree *WorktreeState `json:"worktree,omitempty"`
+	// CopiedFiles are the host files that Sandpit copied into the clone or
+	// the new worktree, or nil.
+	CopiedFiles *CopiedFiles `json:"copied_files,omitempty"`
 	// Review is the summary of the review state of a sandbox in review
 	// mode, and nil in the other modes. It has only Pending, CheckedAt and
 	// AppliedAt. The manager keeps the records of the applied and the
@@ -564,6 +617,13 @@ type Sandbox struct {
 	MemoryKill *MemoryKill `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
+	// SharedWith is filled by Get, List, and the create and start
+	// operations: the names of the other running sandboxes that can write
+	// files in the workspace of this sandbox (sharedWith).
+	SharedWith []string `json:"-"`
+	// Guard has the open alerts of the workspace guards. Get and List fill
+	// it. Nil means that there is none.
+	Guard *GuardInfo `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
 	AgentSession *Exec `json:"-"`
 	// PortStatus is filled by Get, List and the start and stop
@@ -612,10 +672,9 @@ type Sandbox struct {
 	// from the workspace and not from the user. Zero means that a daemon
 	// before Update made the sandbox (baseMounts).
 	BaseMounts int `json:"base_mounts,omitempty"`
-	// ShadowDirs are the guest paths of the folders shadow/<n> of the
-	// sandbox, by n. A removed shadow folder keeps its place, so that no
-	// other folder gets its data. Nil means that the folders have the order
-	// of Shadows.
+	// ShadowDirs are the guest paths of the folders and files shadow/<n> of
+	// the sandbox, by n. A removed shadow keeps its place, so that no other
+	// shadow gets its data. Nil means that they have the order of Shadows.
 	ShadowDirs []string `json:"shadow_dirs,omitempty"`
 	// Pending are the settings of an Update that a run cannot get. The
 	// sandbox gets them when it stops, and at the next start at the latest.
@@ -671,6 +730,47 @@ type CloneState struct {
 	Path string `json:"path"`
 	// Ready tells that the clone is complete. The first start makes it.
 	Ready bool `json:"ready"`
+	// Include and IncludeUncommitted select the host files that the first
+	// start copies into the clone (CreateRequest).
+	Include            []string `json:"include,omitempty"`
+	IncludeUncommitted bool     `json:"include_uncommitted,omitempty"`
+	// NoOrigin tells that the clone gets no remote origin. Origin is the URL
+	// of origin, with no credentials, or empty when the clone got none.
+	NoOrigin bool   `json:"no_origin,omitempty"`
+	Origin   string `json:"origin,omitempty"`
+
+	// The result of the last check of the clone (clonesync.go). Unknown
+	// tells if it can be too old.
+
+	// CheckedAt is the time of the last check that worked.
+	CheckedAt time.Time `json:"checked_at,omitzero"`
+	// Unchecked tells that the clone can have more commits and changes than
+	// the numbers tell: the sandbox started after the last check of a stop, or
+	// the check did not see all commits.
+	Unchecked bool `json:"unchecked,omitempty"`
+	// UnfetchedCommits is the number of commits that are only on the
+	// sandbox disk: no ref of the host repository has them.
+	UnfetchedCommits int `json:"unfetched_commits,omitempty"`
+	// UnmergedCommits is the number of commits that the host repository has
+	// only in the refs refs/remotes/<Remote>/*.
+	UnmergedCommits int `json:"unmerged_commits,omitempty"`
+	// UncommittedFiles is the number of files that git status shows in the
+	// clone, without the files that Sandpit copied from the host and that did
+	// not change.
+	UncommittedFiles int `json:"uncommitted_files,omitempty"`
+	// Stashes is the number of Git stash entries of the clone.
+	Stashes int `json:"stashes,omitempty"`
+	// Branch is the branch of HEAD, or empty for a detached HEAD, and Head
+	// is its commit.
+	Branch string `json:"branch,omitempty"`
+	Head   string `json:"head,omitempty"`
+	// Branches are the branches of the clone, and the branches that Sandpit
+	// makes for commits that no branch has (clonetags.go). The list is empty
+	// when there are more than maxStoredBranches.
+	Branches []CloneBranch `json:"branches,omitempty"`
+	// Note tells why the last check or the last automatic fetch did not
+	// work, or is empty.
+	Note string `json:"note,omitempty"`
 }
 
 // CreateRequest is the input of Create.
@@ -690,7 +790,10 @@ type CreateRequest struct {
 	Backend   string
 	Resources backend.Resources
 	Mounts    []backend.Mount
-	Shadows   []string
+	// Shadows are paths in the workspace that get a folder or a file on the
+	// sandbox disk. A path that ends with ":file" is a file, also when the
+	// host does not have it. See resolveShadows.
+	Shadows []string
 	// Worktree makes a Git worktree and branch of Workspace on the host and
 	// uses it as the workspace.
 	Worktree string
@@ -698,6 +801,20 @@ type CreateRequest struct {
 	// for Worktree. The create is refused when it returns false. Nil allows
 	// each folder.
 	WorktreeAllowed func(workspace.Info) bool
+	// WorktreeFrom is the commit, the branch or the tag at which the new
+	// branch of Worktree starts. Empty means the HEAD of Workspace.
+	WorktreeFrom string
+	// Include are patterns in the syntax of .gitignore. The new clone or
+	// the new worktree gets the files of the workspace that Git does not
+	// track and that a pattern matches. It always gets the ignored files that
+	// the file .worktreeinclude of the repository selects.
+	Include []string
+	// IncludeUncommitted copies the changes of the workspace that are not
+	// committed into the new clone or the new worktree.
+	IncludeUncommitted bool
+	// CloneOrigin tells if the clone gets the remote origin of the host
+	// repository. Nil means the setting clone.origin. It needs ModeClone.
+	CloneOrigin *bool
 
 	Env       map[string]string
 	AgentArgs []string
@@ -1136,6 +1253,14 @@ func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operatio
 	return m.impl.remove(ctx, key, force)
 }
 
+// RemoveWithWorktree removes a sandbox as Remove does, then the Git worktree
+// that is its workspace, and the branch when Sandpit made it. It refuses a
+// worktree with files that are not committed or with commits that no other
+// ref has, and then removes nothing.
+func (m *Manager) RemoveWithWorktree(ctx context.Context, key string, force bool) (*Operation, error) {
+	return m.impl.removeWithWorktree(ctx, key, force)
+}
+
 // Get returns a copy of a sandbox. It fills DiskUsage, Services and
 // AgentSession, and MemoryUsage and CPUUsage, so it can measure the disk
 // and call the guest and the helper.
@@ -1152,6 +1277,39 @@ func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCop
 // f.Usage, it also fills MemoryUsage and CPUUsage of the running
 // sandboxes.
 func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.impl.list(ctx, f) }
+
+// GuardAlerts returns the alerts of the workspace guards, the newest first.
+// key is the ID or the name of a sandbox, also of a removed one, or empty for
+// all. With closed, it also returns the alerts that the user accepted or
+// restored.
+func (m *Manager) GuardAlerts(key string, closed bool) ([]GuardAlert, error) {
+	return m.impl.listGuardAlerts(key, closed)
+}
+
+// GuardChange returns an alert with the change that it tells about.
+func (m *Manager) GuardChange(id string) (*GuardChange, error) { return m.impl.guardChange(id) }
+
+// RestoreGuardAlert writes the copy of an alert back: a Git hook or Git config
+// values that a guard removed, or the content of a file at the start of the
+// session. The Git guards then trust it. When another file is in the place, it
+// stays as the copy of a closed alert.
+func (m *Manager) RestoreGuardAlert(ctx context.Context, id string) (*GuardAlert, error) {
+	return m.impl.restoreGuardAlert(ctx, id)
+}
+
+// AcceptGuardAlert closes an alert: the user accepts the files as they are.
+func (m *Manager) AcceptGuardAlert(id string) (*GuardAlert, error) {
+	return m.impl.acceptGuardAlert(id)
+}
+
+// RemoveGuardAlert deletes an alert and its copy.
+func (m *Manager) RemoveGuardAlert(id string) error { return m.impl.removeGuardAlert(id) }
+
+// CheckGuards compares the files of the workspace that run on the host now, and
+// returns the open alerts of the sandbox that no earlier call returned.
+func (m *Manager) CheckGuards(ctx context.Context, key string) ([]GuardAlert, error) {
+	return m.impl.checkSandboxGuards(ctx, key)
+}
 
 // Operation returns an operation. Finished operations stay for 1 hour.
 func (m *Manager) Operation(id string) (*Operation, error) { return m.impl.operation(id) }
@@ -1226,6 +1384,9 @@ type DiffOptions struct {
 	// Stat also counts the added and deleted lines of each change
 	// (review.Stat). This reads the content of the changed files.
 	Stat bool
+	// Git and Ignored also give the changes in the .git folders and in the
+	// ignored paths (review.CompareOptions).
+	Git, Ignored bool
 }
 
 // PatchOptions are the options of Patch.
@@ -1235,6 +1396,11 @@ type PatchOptions struct {
 	// Context is the number of context lines around each change, from 0
 	// to review.MaxContext. The API default is review.DefaultContext.
 	Context int
+	// Binary puts the content of the binary files in the patch
+	// (review.PatchOptions.Binary).
+	Binary bool
+	// Git and Ignored select the changes, as in DiffOptions.
+	Git, Ignored bool
 	// Expect holds the digests of the changes that the client saw, in the
 	// form of review.ApplyRequest.Expect. With expect items, Patch first
 	// checks that the changes are exactly these changes
@@ -1291,6 +1457,14 @@ func (m *Manager) Patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 // changes when the list of the changes is not complete.
 func (m *Manager) Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error) {
 	return m.impl.apply(ctx, key, req)
+}
+
+// CheckClone counts the commits and the files that are only in the clone of a
+// running sandbox in clone mode, and returns the sandbox with the numbers.
+// With clone.auto_fetch, it first fetches the commits into the host
+// repository. For a stopped sandbox, it returns the numbers of its stop.
+func (m *Manager) CheckClone(ctx context.Context, key string) (*Sandbox, error) {
+	return m.impl.checkCloneNow(ctx, key)
 }
 
 // PullTemplate starts a template pull operation.
@@ -1365,7 +1539,7 @@ func (m *Manager) BuildCacheUsage(ctx context.Context) int64 { return m.impl.bui
 
 // PruneTemplates removes the templates that no sandbox uses, and the files
 // that a pull left when it stopped. It returns a conflict while a pull, a
-// create or a recreate runs.
+// create, a recreate or an import runs.
 func (m *Manager) PruneTemplates(ctx context.Context, req TemplatePrune) (*TemplatePruneResult, error) {
 	return m.impl.pruneTemplatesNow(ctx, req)
 }

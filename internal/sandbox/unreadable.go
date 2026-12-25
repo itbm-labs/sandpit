@@ -242,6 +242,7 @@ func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) (
 		}
 	}
 	m.gw.Forget(sb.ID)
+	m.guards.SandboxRemoved(sb.ID)
 	m.mu.Lock()
 	e.gone = true
 	delete(m.byID, sb.ID)

@@ -108,6 +108,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if err := checkCloneState(sb); err != nil {
 		return nil, agentState{}, err
 	}
+	if err := sb.Worktree.check(); err != nil {
+		return nil, agentState{}, err
+	}
 	if err := checkReviewSandbox(sb); err != nil {
 		return nil, agentState{}, err
 	}
@@ -218,6 +221,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		c.Mounts = []backend.Mount{}
 	}
 	c.Shadows = slices.Clone(sb.Shadows)
+	c.ShadowFiles = slices.Clone(sb.ShadowFiles)
 	c.Limited = slices.Clone(sb.Limited)
 	c.Warnings = slices.Clone(sb.Warnings)
 	c.Env = maps.Clone(sb.Env)
@@ -242,6 +246,15 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		cl := *sb.Clone
 		c.Clone = &cl
 	}
+	if sb.Worktree != nil {
+		wt := *sb.Worktree
+		c.Worktree = &wt
+	}
+	if sb.CopiedFiles != nil {
+		cf := CopiedFiles{Count: sb.CopiedFiles.Count, Names: slices.Clone(sb.CopiedFiles.Names)}
+		c.CopiedFiles = &cf
+	}
+	c.SharedWith = slices.Clone(sb.SharedWith)
 	c.Review = sb.Review.Clone()
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
