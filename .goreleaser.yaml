@@ -5,7 +5,10 @@
 #   - .deb and .rpm packages,
 #   - sandpit-guest-src_<version>.tar, the source code of the GPL parts
 #     (the guest kernel in libkrunfw.so.5, and mke2fs),
+#   - install.sh, the installer script,
 #   - checksums.txt and a keyless cosign (Sigstore) signature bundle of it,
+#   - checksums.txt.sig, an OpenSSH signature of checksums.txt, when the
+#     repository has the release key (scripts/release-key.sh),
 #   - an SBOM (SPDX JSON, made with syft) for each archive and package.
 #
 # A release has no macOS files until the end-to-end tests of the vz
@@ -454,23 +457,33 @@ checksum:
   algorithm: sha256
   # The files that the release gets from outside GoReleaser. checksums.txt
   # and its signature thus cover them too.
-  extra_files: &extra_files
+  extra_files:
+    # The installer script. Its address in the documentation is
+    # releases/latest/download/install.sh.
+    - &installer
+      glob: scripts/install.sh
     # The source code of the GPL parts of the guest artefacts. A release
     # without it is not complete, so a hook in "before" checks that the
     # file exists.
-    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/sandpit-guest-src.tar"
+    - &guest_source
+      glob: "{{ .Env.SANDPIT_GUEST_DIR }}/sandpit-guest-src.tar"
       name_template: "sandpit-guest-src_{{ .Version }}.tar"
     # The macOS tarball. It exists only when the macOS job of release.yml
     # ran. With no file, the glob adds nothing.
-    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/darwin/sandpit_*_darwin_*.tar.gz"
+    - &darwin
+      glob: "{{ .Env.SANDPIT_GUEST_DIR }}/darwin/sandpit_*_darwin_*.tar.gz"
     # The Windows installers and the winget manifests. They exist only
     # when the Windows jobs of release.yml ran.
-    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/windows/sandpit_*_windows_*.msi"
-    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/windows/sandpit_*_windows_winget.zip"
+    - &windows
+      glob: "{{ .Env.SANDPIT_GUEST_DIR }}/windows/sandpit_*_windows_*.msi"
+    - &winget
+      glob: "{{ .Env.SANDPIT_GUEST_DIR }}/windows/sandpit_*_windows_winget.zip"
     # The desktop app files. They exist only when the desktop jobs of
     # release.yml ran.
-    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/sandpit-desktop*"
-    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/Sandpit_*"
+    - &desktop
+      glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/sandpit-desktop*"
+    - &desktop_macos
+      glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/Sandpit_*"
 
 sboms:
   - id: archives
@@ -480,16 +493,17 @@ sboms:
 
 signs:
   # Keyless signature of the checksum file with cosign. In GitHub Actions,
-  # cosign uses the OIDC token of the workflow (id-token: write).
+  # cosign uses the OIDC token of the workflow (id-token: write). The script
+  # also makes the OpenSSH signature checksums.txt.sig when the release key
+  # exists. GoReleaser does not know that file, because it expects a file
+  # from each entry here. So "extra_files" of the release adds it.
   - id: checksums
-    cmd: cosign
+    cmd: scripts/sign-checksums.sh
     artifacts: checksum
     signature: "${artifact}.sigstore.json"
     args:
-      - sign-blob
-      - "--bundle=${signature}"
       - "${artifact}"
-      - "--yes"
+      - "${signature}"
     output: true
 
 snapshot:
@@ -509,8 +523,30 @@ release:
     owner: itbm-labs
     name: sandpit
   prerelease: auto
-  extra_files: *extra_files
+  # The files of checksum.extra_files, and the OpenSSH signature.
+  extra_files:
+    - *installer
+    - *guest_source
+    - *darwin
+    - *windows
+    - *winget
+    - *desktop
+    - *desktop_macos
+    # GoReleaser stops when a path with no wildcard does not exist. The
+    # brackets make a pattern, which can match nothing.
+    - glob: "dist/checksums.txt.si[g]"
   footer: |
+    ## Install
+
+    On Linux and macOS:
+
+    ```sh
+    curl -fsSL https://github.com/itbm-labs/sandpit/releases/download/v{{ .Version }}/install.sh | sh -s -- --version {{ .Version }}
+    ```
+
+    The script checks the files before it installs them. To update an
+    install, run `sandpit upgrade`.
+
     ## Verify this release
 
     Check the signature of the checksum file, then check the files:

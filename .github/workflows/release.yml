@@ -43,7 +43,10 @@
 #   7. release: GoReleaser builds the tarballs and the .deb and .rpm
 #      packages with the guest artefacts, writes checksums.txt and the
 #      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and
-#      publishes a GitHub release. The release also has the GPL source
+#      publishes a GitHub release. When the secret SANDPIT_RELEASE_KEY
+#      exists, it also signs checksums.txt with this OpenSSH key
+#      (scripts/release-key.sh). The release also has the installer
+#      (scripts/install.sh), the GPL source
 #      archive of the guest artefacts (packaging/guest/build-source.sh),
 #      the macOS tarball when the darwin job ran, the Windows installers
 #      and winget manifests when the windows job ran, and the desktop
@@ -884,13 +887,14 @@ jobs:
       # against glibc 2.35. apt installs the C library of the target
       # (libc6-dev-arm64-cross) only as a recommended package, so the step
       # names it. The GoReleaser hooks use make and readelf (binutils).
-      # scripts/fetch-runsc.sh uses zstd.
+      # scripts/fetch-runsc.sh uses zstd. scripts/sign-checksums.sh uses
+      # ssh-keygen (openssh-client).
       - name: Install the build tools
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             binutils ca-certificates curl gcc gcc-aarch64-linux-gnu git gzip libc6-dev \
-            libc6-dev-arm64-cross make tar xz-utils zstd
+            libc6-dev-arm64-cross make openssh-client tar xz-utils zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -982,6 +986,14 @@ jobs:
             -exec cp {} "$SANDPIT_GUEST_DIR/desktop/" \;
           ls -l "$SANDPIT_GUEST_DIR/desktop"
 
+      # The step stops the release when the key does not agree with
+      # packaging/release/allowed_signers, because users could not install
+      # or update to that release. With no key at all, it does nothing.
+      - name: Prepare the release key
+        env:
+          SANDPIT_RELEASE_KEY: ${{ secrets.SANDPIT_RELEASE_KEY }}
+        run: scripts/release-key.sh prepare "$RUNNER_TEMP/release-key" >> "$GITHUB_ENV"
+
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
@@ -989,6 +1001,10 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Remove the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-key"
 
   desktop-update-manifest:
     name: Desktop app update manifests
