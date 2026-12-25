@@ -35,6 +35,11 @@ export function isFolder(c: api.ReviewChange): boolean {
   return (c.new ?? c.old)?.type === dir;
 }
 
+/** filesOf returns the number of the changes without the folders that only hold other changes, as the daemon does. */
+export function filesOf(changes: readonly api.ReviewChange[]): number {
+  return changes.filter((c) => !isFolder(c) || !changes.some((x) => x.path.startsWith(`${c.path}/`))).length;
+}
+
 const patches: Record<string, string> = {
   Makefile: `diff --git a/Makefile b/Makefile
 old mode 100644

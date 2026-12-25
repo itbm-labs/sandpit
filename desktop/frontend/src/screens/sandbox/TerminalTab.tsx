@@ -63,7 +63,7 @@ function statusText(st: Status, kind: Kind): string {
     case "closed":
       return "The terminal is not connected. The command keeps running in the sandbox.";
     case "failed":
-      return "The terminal is not connected.";
+      return kind === "shell" ? "The terminal is not connected. The shell can still run in the sandbox." : "The terminal is not connected.";
   }
 }
 
@@ -150,11 +150,12 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
     if (s.kind !== "shell") {
       return;
     }
+    // A terminal that lost its connection can have a shell that still runs.
     const st = statuses[s.id]?.state;
-    if (st === "open" || st === "closed" || st === "connecting") {
-      setEnding(s);
-    } else {
+    if (st === "exited" || (s.execID === "" && st !== "connecting")) {
       remove(s);
+    } else {
+      setEnding(s);
     }
   };
   const onTabKey = (e: KeyboardEvent, s: Session) => {
@@ -186,7 +187,8 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
       <div className="terminal-bar">
         <div className="term-tabs" role="tablist" aria-label="Terminals of the sandbox" ref={tabs} data-testid="terminal-sessions">
           {sessions.map((s) => {
-            const ended = ["exited", "failed"].includes(statuses[s.id]?.state ?? "");
+            const st = statuses[s.id]?.state;
+            const mark = !running ? "" : st === "exited" ? " (ended)" : st === "failed" ? " (not connected)" : "";
             return (
               <button
                 key={s.id}
@@ -209,7 +211,7 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
                 }}
               >
                 {labelOf(s)}
-                {ended && running ? <span className="muted"> (ended)</span> : null}
+                {mark ? <span className="muted">{mark}</span> : null}
                 {s.kind === "shell" ? (
                   <span
                     className="term-close"
@@ -318,7 +320,7 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
       </div>
       {ending ? (
         <ConfirmDialog title={`End ${labelOf(ending)}?`} confirmLabel="End the shell" danger onConfirm={() => remove(ending)} onCancel={() => setEnding(null)}>
-          <p>Each program that runs in the shell ends too.</p>
+          <p>The programs that run in the shell end too. A program that you started with nohup or setsid keeps running.</p>
         </ConfirmDialog>
       ) : null}
     </div>

@@ -61,7 +61,7 @@ export interface MockState {
   opened: string[];
   /** clipboard is the text that TerminalService.Paste gives. "" is a cancel. */
   clipboard: string;
-  execs: Record<string, { sandbox: string; kind: string; number?: number }>;
+  execs: Record<string, { sandbox: string; kind: string; number?: number; ended?: boolean }>;
   /** displays are the open display sessions (DisplayService.Open), by session ID. */
   displays: Record<string, { sandbox: string; claimed: boolean }>;
   /**

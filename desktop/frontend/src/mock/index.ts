@@ -13,7 +13,7 @@ import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, 
 import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
 import { hasTemplate, jobService } from "./jobs.ts";
 import { probeText } from "./probes.ts";
-import { isFolder, totalsOf } from "./review.ts";
+import { filesOf, isFolder, totalsOf } from "./review.ts";
 import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
@@ -463,7 +463,7 @@ service("SandboxService", {
       d.totals = totalsOf(d.changes);
       if (sb.review) {
         sb.review.pending = d.changes.length;
-        sb.review.files = d.changes.filter((c) => !isFolder(c)).length;
+        sb.review.files = filesOf(d.changes);
       }
       sendEvents([{ type: "review", sandbox: sb.id, data: { action: req.discard ? "discard" : "apply", applied: items.length } }]);
     }
@@ -504,7 +504,14 @@ service("TerminalService", {
   },
   Shells: (sandbox: string) => {
     needDaemon();
-    return shellsOf(findSandbox(sandbox).id);
+    const sb = findSandbox(sandbox);
+    // As the app: the list forgets the shells that ended.
+    for (const [id, e] of Object.entries(state.execs)) {
+      if (e.ended && e.kind === "shell") {
+        delete state.execs[id];
+      }
+    }
+    return shellsOf(sb.id);
   },
   Paste: (execID: string) => {
     if (!state.execs[execID]) {
@@ -524,7 +531,8 @@ service("TerminalService", {
 
 // The terminal stream: the first message is {"exec_id","cols","rows"};
 // then each message is a frame of the daemon (pkg/client/attach.go): one
-// type byte and the payload. The mock echoes stdin.
+// type byte and the payload. The mock echoes stdin. The line "exit" ends
+// the command, and "drop" breaks the connection to the daemon.
 registerStream("sandpit.attach", (peer) => {
   const enc = new TextEncoder();
   const frame = (type: number, data: string | Uint8Array) => {
@@ -565,7 +573,15 @@ registerStream("sandpit.attach", (peer) => {
         if (ch === "\r") {
           frame(1, "\r\n");
           if (line.trim() === "exit") {
+            if (state.execs[exec]) {
+              state.execs[exec].ended = true;
+            }
             frame(4, JSON.stringify({ exit_code: 0 }));
+            peer.close();
+            return;
+          }
+          if (line.trim() === "drop") {
+            frame(9, "the connection to the daemon ended");
             peer.close();
             return;
           }

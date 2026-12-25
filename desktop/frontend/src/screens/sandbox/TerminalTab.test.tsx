@@ -194,6 +194,73 @@ describe("Terminal tab", () => {
     expect(mockCalls("TerminalService.Close")).toEqual([]);
   });
 
+  // The end of a connection is not the end of the command.
+  it("connects to the same shell after the connection failed", async () => {
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    await connected();
+    fireEvent.click(screen.getByTestId("terminal-new-shell"));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1"]));
+    await connected();
+    act(() => term().type("drop\r"));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1 (not connected)"]));
+    expect(screen.getByTestId("terminal-status").textContent).toContain("The shell can still run");
+    // The daemon is away: the app opens no other shell.
+    mockState().daemonUp = false;
+    fireEvent.click(screen.getByRole("button", { name: "Connect again" }));
+    await waitFor(() => expect(screen.getByTestId("error-note").dataset.code).toBe("unavailable"));
+    mockState().daemonUp = true;
+    fireEvent.click(await screen.findByRole("button", { name: "Connect again" }));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1"]));
+    await waitFor(() => expect(screen.getByTestId("terminal-status").dataset.state).toBe("open"));
+    expect(mockCalls("TerminalService.Open").map((c) => c.args[1])).toEqual(["agent", "shell"]);
+    expect(Object.values(mockState().execs).filter((e) => e.kind === "shell").length).toBe(1);
+  });
+
+  it("starts a new shell only after the daemon has no such session", async () => {
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    await connected();
+    fireEvent.click(screen.getByTestId("terminal-new-shell"));
+    await connected();
+    act(() => term().type("drop\r"));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1 (not connected)"]));
+    // The user can end a shell that has no connection, after a question.
+    fireEvent.click(screen.getByTestId("session-close"));
+    fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name: "Cancel" }));
+    for (const [id, e] of Object.entries(mockState().execs)) {
+      if (e.kind === "shell") {
+        delete mockState().execs[id];
+      }
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Connect again" }));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1 (ended)"]));
+    expect(screen.getByTestId("terminal-status").textContent).toBe("The command ended.");
+    expect(mockCalls("TerminalService.Open").length).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1"]));
+    expect(mockCalls("TerminalService.Open").length).toBe(3);
+  });
+
+  // The app has a limit for its sessions, so it must forget each one that
+  // it does not use any more.
+  it("forgets a session that ended before it opens the next one", async () => {
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    await connected();
+    act(() => term().type("exit\r"));
+    await waitFor(() => expect(screen.getByTestId("terminal-status").dataset.state).toBe("exited"));
+    fireEvent.click(screen.getByRole("button", { name: "Connect again" }));
+    await waitFor(() => expect(mockCalls("TerminalService.Open").length).toBe(2));
+    await connected();
+    expect(Object.keys(mockState().execs).length).toBe(1);
+    fireEvent.click(screen.getByTestId("terminal-new-shell"));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1"]));
+    await connected();
+    act(() => term().type("exit\r"));
+    fireEvent.click(await screen.findByRole("button", { name: "Start again" }));
+    await waitFor(() => expect(mockCalls("TerminalService.Open").length).toBe(4));
+    await waitFor(() => expect(tabNames()).toEqual(["Agent session", "Shell 1"]));
+    expect(Object.keys(mockState().execs).length).toBe(2);
+  });
+
   it("drops the shells when the sandbox stops, and has a limit", async () => {
     const sb = sandbox("sb-7f3a9c");
     for (let i = 1; i <= MaxShells; i++) {

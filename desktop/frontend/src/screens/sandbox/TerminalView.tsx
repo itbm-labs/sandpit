@@ -104,6 +104,12 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
   // exec is the session of this terminal. It stays after a disconnect, so
   // that a shell connects to the same session again.
   const exec = useRef(execID);
+  // ended is the session of a shell that ended. The app forgets it before it
+  // opens the next one, so that the shell keeps its number.
+  const ended = useRef("");
+  // afterFail tells that the last connection failed. The command can still
+  // run, so the view asks for the shells before it connects again.
+  const afterFail = useRef(false);
   const [wanted, setWanted] = useState(true);
   const [generation, setGeneration] = useState(0);
   const [status, setStatus] = useState<Status>({ state: "idle", detail: {} });
@@ -149,9 +155,11 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
     ];
   };
   const connect = () => {
-    if (status.state === "exited" || status.state === "failed") {
+    if (kind === "shell" && status.state === "exited") {
+      ended.current = exec.current;
       exec.current = "";
     }
+    afterFail.current = status.state === "failed";
     setWanted(true);
     setGeneration((g) => g + 1);
   };
@@ -314,8 +322,13 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
     setError(null);
     now.current.onTitle("");
     setStatus({ state: "connecting", detail: {} });
-    term.reset();
+    const fail = (e: AppError) => {
+      setError(e);
+      setStatus({ state: "failed", detail: {} });
+    };
     const attach = (id: string) => {
+      // The daemon sends the last output of the session again.
+      term.reset();
       const s = new AttachSession({
         execID: id,
         cols: term.cols,
@@ -337,10 +350,33 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
         term.focus();
       }
     };
-    if (kind === "shell" && exec.current !== "") {
-      attach(exec.current);
+    const old = exec.current;
+    if (kind === "shell" && old !== "" && afterFail.current) {
+      void attempt(TerminalService.Shells(sandboxID)).then((r) => {
+        if (!live) {
+          return;
+        }
+        if (r.error) {
+          fail(r.error);
+        } else if ((r.value ?? []).some((x) => x.exec_id === old)) {
+          attach(old);
+        } else {
+          // The daemon does not have the shell any more. The user decides
+          // if a new one starts.
+          setStatus({ state: "exited", detail: {} });
+        }
+      });
+    } else if (kind === "shell" && old !== "") {
+      attach(old);
     } else {
-      TerminalService.Open(sandboxID, kind, term.cols, term.rows).then(
+      const open = async () => {
+        if (ended.current !== "") {
+          await attempt(TerminalService.Close(ended.current));
+          ended.current = "";
+        }
+        return TerminalService.Open(sandboxID, kind, term.cols, term.rows);
+      };
+      open().then(
         (info) => {
           const id = typeof info?.exec_id === "string" ? info.exec_id : "";
           if (!live) {
@@ -359,8 +395,7 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
         },
         (err: unknown) => {
           if (live) {
-            setError(toAppError(err));
-            setStatus({ state: "failed", detail: {} });
+            fail(toAppError(err));
           }
         },
       );
