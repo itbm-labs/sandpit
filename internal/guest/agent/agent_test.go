@@ -748,6 +748,11 @@ func TestAgentSession(t *testing.T) {
 	if again.PID != st.PID {
 		t.Fatalf("start returned PID %d, want %d", again.PID, st.PID)
 	}
+	// A start of a new session does not get the one that runs.
+	fresh := guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, New: true, Argv: []string{"/bin/sh", "-c", "echo other; read x"}}
+	if resp, err := g.client.Call(fresh); err == nil || resp.Error != guestproto.ErrAgentRunning {
+		t.Fatalf("a new start of the running agent: %+v, %v", resp, err)
+	}
 	a.send(guestproto.FrameStdin, []byte("\n"))
 	if code := a.wait(); code != 7 {
 		t.Fatalf("exit code %d", code)
@@ -763,6 +768,16 @@ func TestAgentSession(t *testing.T) {
 	if runs := readTestFile(t, marker); runs != "run\nrun\n" {
 		t.Fatalf("runs %q", runs)
 	}
+	b.send(guestproto.FrameStdin, []byte("\n"))
+	b.wait()
+	// A start with a command is for this session only.
+	g.start(fresh)
+	c := g.attach(guestproto.AgentExecID)
+	c.waitFor("other")
+	c.send(guestproto.FrameStdin, []byte("\n"))
+	c.wait()
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID})
+	g.attach(guestproto.AgentExecID).waitFor("agent-up")
 }
 
 // TestTerminalOfSessions checks which terminal variables a session gets: the

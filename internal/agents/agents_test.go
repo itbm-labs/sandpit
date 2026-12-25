@@ -69,6 +69,7 @@ func TestBuiltin(t *testing.T) {
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:         claudeMCP,
 		Setup:       claudeSetup,
+		Resume:      claudeResume,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -112,6 +113,7 @@ func TestBuiltin(t *testing.T) {
 		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
 		Phase:       2,
 		MCP:         copilotMCP,
+		Resume:      copilotResume,
 		available:   true,
 	}
 	if !sameAgent(copilot, wantCopilot) {
@@ -133,6 +135,7 @@ func TestBuiltin(t *testing.T) {
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
 		MCP:       opencodeMCP,
+		Resume:    opencodeResume,
 		available: true,
 	}
 	if !sameAgent(opencode, wantOpencode) {
@@ -155,6 +158,7 @@ func TestBuiltin(t *testing.T) {
 		Phase:     2,
 		MCP:       kiroMCP,
 		Setup:     kiroSetup,
+		Resume:    kiroResume,
 		available: true,
 	}
 	if !sameAgent(kiro, wantKiro) {
@@ -166,6 +170,7 @@ func TestBuiltin(t *testing.T) {
 		Description: dockerAgent.Description,
 		Template:    mustRef(t, "docker-agent"),
 		Command:     []string{"docker-agent", "run", "--yolo", "/etc/docker-agent/sandpit.yaml"},
+		Resume:      dockerAgentResume,
 		Prompt:      []string{"docker-agent", "run", "--exec", "--yolo", "--last", "/etc/docker-agent/sandpit.yaml", PromptPlaceholder},
 		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
 		Rules: []string{
@@ -216,8 +221,8 @@ func TestBuiltin(t *testing.T) {
 
 // sameAgent tells if two adapters are equal. reflect.DeepEqual is false
 // for two func values that are not nil, so the OAuth adapters compare by
-// their service and by the address of their Files function, and the MCP
-// adapters by their files.
+// their service and by the address of their Files function, the MCP
+// adapters by their files, and the resume adapters by their commands.
 func sameAgent(a, b Agent) bool {
 	oa, ob := a.OAuth, b.OAuth
 	ma, mb := a.MCPFiles("http://mcp.test:1/mcp", "t"), b.MCPFiles("http://mcp.test:1/mcp", "t")
@@ -231,6 +236,11 @@ func sameAgent(a, b Agent) bool {
 	a.OAuth, b.OAuth = nil, nil
 	a.MCP, b.MCP = nil, nil
 	a.Setup, b.Setup = nil, nil
+	ra, rb := a.Resume, b.Resume
+	if (ra == nil) != (rb == nil) || ra != nil && (!reflect.DeepEqual(ra.Args, rb.Args) || !reflect.DeepEqual(ra.Prompt, rb.Prompt)) {
+		return false
+	}
+	a.Resume, b.Resume = nil, nil
 	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
 		return false
 	}

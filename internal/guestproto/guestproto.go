@@ -59,6 +59,8 @@
 //     bytes of one SSH connection, with the guest agent as the SSH server
 //     (see ssh.go). Request.SSH holds a private key: it never goes in a
 //     log.
+//   - OpAgentConversation: the guest answers with one Response frame with
+//     Response.Found (see conversation.go).
 //   - OpDisplayStatus: the guest answers with one Response frame with
 //     Response.Display (see display.go).
 //   - OpDisplayConnect: after an OK Response frame, the stream carries the
@@ -67,8 +69,8 @@
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
 // OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus,
+// OpDisplayConnect and OpAgentConversation are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -115,6 +117,10 @@ const CACertPath = GuestDir + "/ca.pem"
 
 // AgentExecID is the ID of the agent session.
 const AgentExecID = "agent"
+
+// ErrAgentRunning is the error text of an OpExecStart with Request.New for
+// an agent session that runs.
+const ErrAgentRunning = "the agent session is already running"
 
 // Operations.
 const (
@@ -315,6 +321,10 @@ type Request struct {
 	// Terminal are the variables of the terminal of the client (package
 	// termenv), for a session with TTY. Config.Env and Env win.
 	Terminal map[string]string `json:"terminal,omitempty"`
+	// New asks for a new agent session: the guest refuses the start with
+	// ErrAgentRunning when the session runs. Without it, the answer is the
+	// session that runs. An older guest agent ignores the field.
+	New bool `json:"new,omitempty"`
 	// Unset are the names of the variables that an OpAgentEnv request
 	// removes. Env has the variables that it sets.
 	Unset []string `json:"unset,omitempty"`
@@ -352,6 +362,10 @@ type Request struct {
 	// Layer export fields. Exclude are the guest paths that an
 	// OpLayerExport request leaves out of the layer.
 	Exclude []string `json:"exclude,omitempty"`
+
+	// Find are the files of an OpAgentConversation request (see
+	// conversation.go).
+	Find []ConversationFind `json:"find,omitempty"`
 
 	// Reverse is the protocol and the guest port of an OpPortReverse
 	// request.
@@ -391,6 +405,9 @@ type Response struct {
 
 	// Changed tells that an OpAgentEnv request changed a variable.
 	Changed bool `json:"changed,omitempty"`
+
+	// Found tells that an OpAgentConversation request found a conversation.
+	Found bool `json:"found,omitempty"`
 
 	// Process lookup.
 	Command string `json:"command,omitempty"`

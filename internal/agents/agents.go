@@ -27,8 +27,12 @@
 //
 // An adapter can have a prompt command (Prompt): the command that runs the
 // agent for one prompt, with no terminal and with no question to the user.
-// The tool agent_run of "sandpit mcp serve" uses it. The shell adapter has
-// none.
+// "sandpit run --prompt" and the tool agent_run of "sandpit mcp serve" use
+// it. The shell adapter has none.
+//
+// An agent that keeps its conversations has a resume adapter (Resume): the
+// arguments that open the last conversation, and the files that tell that
+// there is one.
 //
 // Each built-in adapter has a phase and an availability flag. Available
 // tells if this version of Sandpit supports the adapter. Phase is data for
@@ -81,10 +85,14 @@ type Agent struct {
 	OmitEnv []string `json:"-"`
 	// Prompt is the command that runs the agent for one prompt, with no
 	// terminal and with no question to the user, or nil when the agent
-	// has no such mode. Exactly one item is PromptPlaceholder. The tool
-	// agent_run of "sandpit mcp serve" uses it. The template labels do not
-	// change it. See PromptArgv.
+	// has no such mode. Exactly one item is PromptPlaceholder. "sandpit
+	// run --prompt" and the tool agent_run of "sandpit mcp serve" use it.
+	// The template labels do not change it. See PromptArgv.
 	Prompt []string `json:"prompt,omitempty"`
+	// Resume is the resume adapter, or nil when the agent has no
+	// conversation that it can open again. The template labels do not
+	// change it. See ResumeArgs.
+	Resume *Resume `json:"-"`
 
 	// available is true when this version of Sandpit supports the agent.
 	// Only the built-in table sets it.

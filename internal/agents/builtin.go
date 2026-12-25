@@ -112,6 +112,7 @@ var builtins = []Agent{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
 		},
+		Resume:    claudeResume,
 		available: true,
 	},
 	{
@@ -135,6 +136,7 @@ var builtins = []Agent{
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
+		Resume:     codexResume,
 		available:  true,
 	},
 	{
@@ -161,6 +163,7 @@ var builtins = []Agent{
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
+		Resume:     geminiResume,
 		available:  true,
 	},
 	{
@@ -198,6 +201,7 @@ var builtins = []Agent{
 		},
 		Phase:     2,
 		MCP:       copilotMCP,
+		Resume:    copilotResume,
 		available: true,
 	},
 	{
@@ -222,6 +226,7 @@ var builtins = []Agent{
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
 		MCP:       opencodeMCP,
+		Resume:    opencodeResume,
 		available: true,
 	},
 	{
@@ -244,6 +249,7 @@ var builtins = []Agent{
 		Phase:     2,
 		MCP:       kiroMCP,
 		Setup:     kiroSetup,
+		Resume:    kiroResume,
 		available: true,
 	},
 	{
@@ -284,6 +290,7 @@ var builtins = []Agent{
 		// The session database and the logs, and the OAuth tokens of
 		// the remote MCP servers with the key that seals them.
 		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		Resume:     dockerAgentResume,
 		available:  true,
 	},
 }
@@ -333,6 +340,7 @@ func (a Agent) clone() Agent {
 		st := *a.Setup
 		a.Setup = &st
 	}
+	a.Resume = a.Resume.clone()
 	a.OmitEnv = slices.Clone(a.OmitEnv)
 	return a
 }

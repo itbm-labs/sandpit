@@ -106,6 +106,9 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	}
 	if old := m.execs[req.ExecID]; old != nil {
 		if pid, running := old.runState(); running {
+			if isAgent && req.New {
+				return errResp(guestproto.ErrAgentRunning)
+			}
 			if isAgent {
 				return guestproto.Response{OK: true, PID: pid, Running: true}
 			}

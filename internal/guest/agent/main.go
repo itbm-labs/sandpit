@@ -593,6 +593,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.agentFiles(req, st)
 	case guestproto.OpAgentEnv:
 		a.agentEnv(req, st)
+	case guestproto.OpAgentConversation:
+		_ = guestproto.WriteJSON(st, a.agentConversation(req))
 	case guestproto.OpLayerExport:
 		a.layerExport(req, st)
 	case guestproto.OpKitInstall:
