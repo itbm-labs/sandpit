@@ -2,7 +2,7 @@
 # "ssh-keygen -Y verify" (see ALLOWED SIGNERS in ssh-keygen(1)).
 #
 # scripts/release-key.sh adds a key here and in scripts/install.sh.
-# "sandpit upgrade" has this file in its binary. CONTRIBUTING.md
+# "sandpit upgrade" has this file in its binary. docs/dev/releasing.md
 # ("The release key") has the steps for the maintainers.
 #
 # With no key here, a release has only its cosign signature.

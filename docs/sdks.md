@@ -491,8 +491,16 @@ time:
    workflow then stops when one of these texts is still there.
 
 npmjs.com can add a trusted publisher only to a package that exists. If
-the package does not exist, do step 4 first. Then publish the first version
-by hand with `npm publish`, and add the trusted publisher.
+the package does not exist, do step 4 first. Then publish the version of the
+source by hand, and add the trusted publisher. npm 11 refuses a pre-release,
+such as `0.1.0-dev`, with no `--tag`:
+
+```console
+$ cd sdk/typescript
+$ npm ci --ignore-scripts
+$ npm login
+$ npm publish --access public --tag next
+```
 
 The next tag `vX.Y.Z` publishes the SDK packages with the version
 `X.Y.Z`.

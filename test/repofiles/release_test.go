@@ -128,6 +128,7 @@ func TestReleaseCheck(t *testing.T) {
 		install = "# Install\n\nThere is no release yet. Build it.\n"
 		wrapped = "# Security\n\n> Text. There is no\n> release yet, sorry.\n"
 		until   = "# Support\n\nUntil the first release, use main.\n"
+		final   = "# Changelog\n\nThere is no final release yet.\n"
 		npm     = "# SDK\n\nThis package is not on npm yet.\n"
 	)
 	tests := []struct {
@@ -140,9 +141,9 @@ func TestReleaseCheck(t *testing.T) {
 		{name: "ready", args: []string{"--sdk", "v0.2.0"}, want: []string{"0.2.0"}},
 		{
 			name:  "notes that no release exists",
-			files: map[string]string{"docs/install.md": install, "SECURITY.md": wrapped, "SUPPORT.md": until, "ok.md": "The latest release.\n"},
+			files: map[string]string{"docs/install.md": install, "SECURITY.md": wrapped, "SUPPORT.md": until, "NEWS.md": final, "ok.md": "The latest release.\n"},
 			args:  []string{"v0.2.0"}, code: 1,
-			want: []string{"docs/install.md:3", "SECURITY.md:4", "SUPPORT.md:3"},
+			want: []string{"docs/install.md:3", "SECURITY.md:4", "SUPPORT.md:3", "NEWS.md:3"},
 		},
 		{
 			name:  "workflow",

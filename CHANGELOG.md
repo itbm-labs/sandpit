@@ -8,8 +8,8 @@ entry then says so.
 
 ## [Unreleased]
 
-There is no release yet. The `main` branch has the features in this
-section.
+There is no final release yet. The `main` branch and the pre-releases have
+the features in this section.
 
 ### Added
 

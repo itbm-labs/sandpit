@@ -131,6 +131,20 @@ func (u *upgradeHost) result() upgradeResult {
 	return r
 }
 
+// TestUpgradePrerelease is about a user of a pre-release, before the project
+// has a final release.
+func TestUpgradePrerelease(t *testing.T) {
+	u := newUpgradeHost(t)
+	setVersion(t, "0.1.0-rc.1")
+	u.dir = updatetest.Install(t, "0.1.0-rc.1")
+	u.mustRun(125, "upgrade")
+	has(t, u.errs(), "there is no final release of Sandpit yet. This is the pre-release 0.1.0-rc.1", "use the command on its page: "+u.rel.Base())
+
+	u.rel.Add(t, "0.1.0")
+	u.mustRun(0, "upgrade", "--check")
+	has(t, u.out(), "Sandpit 0.1.0 is available. This is Sandpit 0.1.0-rc.1.", "To update, run: sandpit upgrade")
+}
+
 func TestUpgradeCheck(t *testing.T) {
 	u := newUpgradeHost(t)
 	u.mustRun(125, "upgrade", "--check")
