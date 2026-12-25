@@ -174,6 +174,14 @@ func (p Paths) SandboxesDir() string { return filepath.Join(p.DataDir, "sandboxe
 // SandboxDataDir holds the disk and the state file of one sandbox.
 func (p Paths) SandboxDataDir(id string) string { return filepath.Join(p.SandboxesDir(), id) }
 
+// CheckpointsDir holds one folder for each sandbox with checkpoints. It is
+// not in the data folder of the sandbox, so that the checkpoints do not
+// count for the disk limit of the sandbox.
+func (p Paths) CheckpointsDir() string { return filepath.Join(p.DataDir, "checkpoints") }
+
+// SandboxCheckpointsDir holds the checkpoints of one sandbox.
+func (p Paths) SandboxCheckpointsDir(id string) string { return filepath.Join(p.CheckpointsDir(), id) }
+
 // SandboxRuntimeDir holds the sockets and the runtime files of one sandbox.
 func (p Paths) SandboxRuntimeDir(id string) string {
 	return filepath.Join(p.RuntimeDir, "sb", id)

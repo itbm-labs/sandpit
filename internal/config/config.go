@@ -158,6 +158,8 @@ type Settings struct {
 	CredentialHelpers CredentialHelpers `yaml:"credential_helpers" json:"credential_helpers"`
 	// Drivers configures the backend drivers that are plug-ins.
 	Drivers Drivers `yaml:"drivers" json:"drivers"`
+	// Checkpoints configures the checkpoints that the daemon makes itself.
+	Checkpoints Checkpoints `yaml:"checkpoints" json:"checkpoints"`
 }
 
 // OAuth configures the OAuth logins of agents. The daemon keeps the
@@ -889,6 +891,7 @@ func Defaults() Settings {
 			Helper:      MCPHelper{Resources: Resources{CPUs: DefaultMCPHelperCPUs, Memory: DefaultMCPHelperMemory}},
 		},
 		CredentialHelpers: CredentialHelpers{Timeout: Duration(DefaultHelperTimeout)},
+		Checkpoints:       Checkpoints{Keep: DefaultKeepCheckpoints},
 	}
 }
 
@@ -925,8 +928,9 @@ func Load(path string) (Settings, error) {
 }
 
 // Validate checks the settings. It refuses a zero file_events.max_watches,
-// mcp.call_timeout, mcp.max_result and credential_helpers.timeout, so
-// start from Defaults when you make a Settings value to validate.
+// mcp.call_timeout, mcp.max_result, credential_helpers.timeout and
+// checkpoints.keep, so start from Defaults when you make a Settings value to
+// validate.
 func (s Settings) Validate() error {
 	if err := validateBackend(s.Backend, s.Drivers.Plugins); err != nil {
 		return err
@@ -982,6 +986,9 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.CredentialHelpers.validate(); err != nil {
+		return err
+	}
+	if err := s.Checkpoints.validate(); err != nil {
 		return err
 	}
 	return s.Drivers.validate()
