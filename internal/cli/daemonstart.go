@@ -388,7 +388,7 @@ func (a *app) stopDaemonOf(ctx context.Context, c *client.Client, viaService boo
 		// API.
 		triedAPI = !serviceManaged(st.Kind)
 		sctx, cancel := ctx, context.CancelFunc(func() {})
-		if state == daemonHangs {
+		if state == daemonHangs && st.Kind == service.KindLaunchd {
 			// launchd waits 30 seconds before it kills the daemon. The
 			// signals below are quicker.
 			sctx, cancel = context.WithTimeout(ctx, hungStopWait)

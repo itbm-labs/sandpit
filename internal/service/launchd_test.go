@@ -240,6 +240,25 @@ func TestLaunchdSlowStop(t *testing.T) {
 	if err := m.Stop(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Stop with an end of the context: %v", err)
 	}
+
+	// The context ends while launchctl looks at the agent, and launchctl then
+	// fails. This is not the end of the daemon.
+	ended, end := context.WithCancel(ctx)
+	defer end()
+	run, stopped := m.o.Run, false
+	m.o.Run = RunnerFunc(func(ctx context.Context, name string, args ...string) (string, error) {
+		if stopped {
+			end()
+			return "", errors.New("signal: killed")
+		}
+		stopped = args[0] == "bootout"
+		return run.Run(ctx, name, args...)
+	})
+	for range 2 {
+		if err := m.Stop(ended); !errors.Is(err, context.Canceled) || !fl.loaded {
+			t.Errorf("Stop with an end of the context in launchctl: %v, loaded %v", err, fl.loaded)
+		}
+	}
 }
 
 func TestLaunchdInProgress(t *testing.T) {

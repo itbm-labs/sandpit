@@ -174,7 +174,7 @@ func (m *launchdManager) Start(ctx context.Context) error {
 
 func (m *launchdManager) Stop(ctx context.Context) error {
 	if _, ok := m.print(ctx); !ok {
-		return nil
+		return ctx.Err()
 	}
 	// bootout unloads the agent, so KeepAlive does not start the daemon
 	// again. AbandonProcessGroup keeps the sandbox helpers running. Start
@@ -201,7 +201,8 @@ func (m *launchdManager) waitUnloaded(ctx context.Context) error {
 	deadline := time.Now().Add(m.unloadWait)
 	for {
 		if _, ok := m.print(ctx); !ok {
-			return nil
+			// A look that the end of ctx stopped tells nothing.
+			return ctx.Err()
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("launchd did not stop the daemon within %s", m.unloadWait)
