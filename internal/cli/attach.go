@@ -31,7 +31,8 @@ type attachOpts struct {
 
 // attachExec attaches the terminal to a command session. It returns nil
 // for exit code 0, an *exitError for another exit code, and nil after a
-// detach. It restores the terminal on each path.
+// detach. It restores the terminal on each path: the mode of the input, and
+// the modes that the output of the session set (modeWriter).
 func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o attachOpts) error {
 	opts := client.AttachOptions{Stdout: a.out, Stderr: a.errOut}
 	if o.stdin {
@@ -39,6 +40,11 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 		opts.CloseStdin = o.closeStdin
 	}
 	isTerm := a.term.StdinIsTerminal()
+	var modes *modeWriter
+	if o.tty && a.term.StdoutIsTerminal() {
+		modes = newModeWriter(a.out)
+		opts.Stdout = modes
+	}
 	if o.tty {
 		if cols, rows, err := a.term.Size(); err == nil {
 			opts.Cols, opts.Rows = cols, rows
@@ -102,12 +108,22 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	}()
 
 	code, err := s.Wait()
-	restore()
 	var sig os.Signal
 	select {
 	case sig = <-ended:
 	default:
 	}
+	switch {
+	case modes == nil:
+	case sig != nil && sig == sigHup:
+		// The terminal of a SIGHUP is gone: write nothing to it.
+		modes.end()
+	default:
+		// Before restore: in raw mode, the mouse and focus reports that
+		// come until the reset do not show.
+		modes.reset(err != nil)
+	}
+	restore()
 	switch {
 	case errors.Is(err, client.ErrDetached):
 		if sig != nil {

@@ -42,6 +42,9 @@ type ExecIO struct {
 	Stderr  io.Writer
 	Signals <-chan string
 	Resizes <-chan string
+	// Drop closes the connection with no exit frame, as a daemon that ends
+	// or a network that fails does.
+	Drop func()
 }
 
 // DefaultExec runs these commands:
@@ -271,6 +274,7 @@ func (s *Server) AttachExec(w http.ResponseWriter, r *http.Request, id string) {
 		Stderr:  &frameWriter{mu: &mu, conn: conn, ctx: ctx, typ: 2},
 		Signals: sigs,
 		Resizes: resizes,
+		Drop:    func() { conn.CloseNow() },
 	}
 	code := fn(xio)
 	if ctx.Err() != nil {
