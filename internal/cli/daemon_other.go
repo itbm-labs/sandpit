@@ -29,10 +29,10 @@ type otherDaemon struct {
 	earlier bool
 }
 
-// findOtherDaemon finds a sandpitd with another runtime folder: the daemon of
-// the lock file in the data folder, or a daemon in a runtime folder of an
-// earlier version. It returns nil when no such daemon runs. On Windows, it
-// finds none: the default folder there did not change.
+// findOtherDaemon finds a sandpitd with another runtime folder: the daemon
+// of the lock file in the data folder, or a daemon in a runtime folder of
+// an earlier version. It returns nil when no such daemon runs. On Windows,
+// it finds none: the default folder there did not change.
 func (a *app) findOtherDaemon(p paths.Paths) *otherDaemon {
 	if runtime.GOOS == "windows" {
 		return nil

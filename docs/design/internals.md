@@ -337,12 +337,15 @@ One daemon owns these folders. At start, `daemon.acquireInstance` takes a
 `flock` on `<runtime>/sandpitd.pid` (it opens the path again when a stopping
 daemon removed the file between the open and the lock) and on
 `sandpitd.lock` in the config, data and state folders. A runtime folder of
-another `XDG_RUNTIME_DIR` does not hide a second daemon: the lock of the data
-folder stops it. `paths.CheckRuntimeDir` refuses a runtime folder that is a
-symbolic link, belongs to another user or that others can write to; the
-daemon (`Ensure`) and the SDK (for the local daemon) call it. The SDK also
-reads `SO_PEERCRED` of the socket and refuses a server of another user
-(root passes).
+another `XDG_RUNTIME_DIR` does not hide a second daemon: the lock of the
+data folder stops it. `sandpit daemon start` and `stop` read the lock file
+of the data folder to find such a daemon (`internal/cli/daemon_other.go`).
+Stop ends it only when its runtime folder was the default of an earlier
+version (`paths.Paths.Earlier`). `paths.CheckRuntimeDir` refuses a runtime
+folder that is a symbolic link, belongs to another user or that others can
+write to; the daemon (`Ensure`) and the SDK (for the local daemon) call it.
+The SDK also reads `SO_PEERCRED` of the socket and refuses a server of
+another user (root passes).
 
 The helper can write to `<runtime>/sb/<id>`, so the daemon and the helper do
 not trust its entries. They work in an `os.Root` of that folder
