@@ -23,6 +23,9 @@ type State struct {
 	Discarded map[string]Record `json:"discarded,omitempty"`
 	// Pending is the number of changes at the last check.
 	Pending int `json:"pending"`
+	// Folders is the number of the changes in Pending that are only a
+	// folder (Change.IsFolder).
+	Folders int `json:"folders,omitempty"`
 	// CheckedAt is the time of the last check of the changes.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	// AppliedAt is the time of the last apply or discard.
@@ -168,7 +171,7 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 //     and Discarded whose path has no upper entry: the prune removed the
 //     entry, or the sandbox removed it.
 //   - When the diff has all paths (no CompareOptions.Paths), it sets
-//     Pending to the number of changes and CheckedAt to at.
+//     Pending and Folders to the number of changes and CheckedAt to at.
 func (s *State) Observe(d *Diff, at time.Time) {
 	if s == nil || d == nil {
 		return
@@ -186,9 +189,28 @@ func (s *State) Observe(d *Diff, at time.Time) {
 		}
 	}
 	if !d.filtered {
-		s.Pending = len(d.Changes)
+		s.Pending, s.Folders = len(d.Changes), countFolders(d.Changes)
 		s.CheckedAt = at
 	}
+}
+
+// Files gives the number of the changes in Pending that are not folders.
+func (s *State) Files() int {
+	if s == nil {
+		return 0
+	}
+	return max(0, s.Pending-max(0, s.Folders))
+}
+
+// countFolders gives the number of the changes that are only a folder.
+func countFolders(changes []Change) int {
+	n := 0
+	for i := range changes {
+		if changes[i].IsFolder() {
+			n++
+		}
+	}
+	return n
 }
 
 // matches tells if the record r describes the upper entry e now: the same

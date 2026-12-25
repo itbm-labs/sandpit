@@ -440,7 +440,7 @@ A sandbox object has these fields, and others:
 | `services` | The credential services with a placeholder in the sandbox. |
 | `mode` | `direct`, `mountless`, `clone` or `review`. |
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
-| `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
+| `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `files` is the number of these changes that are not folders. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |

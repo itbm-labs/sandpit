@@ -2818,6 +2818,11 @@ export interface components {
             /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. */
             pending: number;
             /**
+             * @description The number of the changes in `pending` that are not folders. An
+             *     older daemon does not send it.
+             */
+            files?: number;
+            /**
              * Format: date-time
              * @description The time of the last check of the changes.
              */

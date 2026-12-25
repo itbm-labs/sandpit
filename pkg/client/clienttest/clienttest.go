@@ -667,7 +667,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	if sb.Mode == api.Review {
 		// As in the daemon, a sandbox in review mode has a review summary.
-		sb.Review = &api.ReviewInfo{}
+		sb.Review = &api.ReviewInfo{Files: ptr(0)}
 	}
 	if req.Resources != nil {
 		sb.Resources = *req.Resources

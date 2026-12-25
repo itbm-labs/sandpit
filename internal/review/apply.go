@@ -1983,26 +1983,30 @@ func (a *applier) recordDiscard(it *item) {
 	a.st.Discarded[src] = r
 }
 
-// updateState updates Pending and AppliedAt of the state after phase 2.
+// updateState updates Pending, Folders and AppliedAt of the state after
+// phase 2.
 func (a *applier) updateState() {
 	if a.st == nil {
 		return
 	}
-	n := 0
+	n, folders := 0, 0
 	for _, it := range a.items {
 		if it.status == StatusApplied && it.c != nil && !it.synth {
 			n++
+			if it.c.IsFolder() {
+				folders++
+			}
 		}
 	}
 	if n == 0 {
 		return
 	}
 	a.st.AppliedAt = a.now
-	if a.d.filtered {
-		a.st.Pending = max(0, a.st.Pending-n)
-	} else {
-		a.st.Pending = max(0, len(a.d.Changes)-n)
+	if !a.d.filtered {
+		a.st.Pending, a.st.Folders = len(a.d.Changes), countFolders(a.d.Changes)
 	}
+	a.st.Pending = max(0, a.st.Pending-n)
+	a.st.Folders = max(0, a.st.Folders-folders)
 }
 
 // dirCache opens host folders of the workspace for phase 2. It keeps the

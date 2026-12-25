@@ -84,7 +84,8 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 // apiReviewInfo converts the summary of the review state of a sandbox in
 // review mode. A sandbox with no summary yet has no pending changes.
 func apiReviewInfo(st *review.State) *api.ReviewInfo {
-	out := &api.ReviewInfo{}
+	files := st.Files()
+	out := &api.ReviewInfo{Files: &files}
 	if st != nil {
 		out.Pending = max(st.Pending, 0)
 		out.CheckedAt = timePtr(st.CheckedAt)

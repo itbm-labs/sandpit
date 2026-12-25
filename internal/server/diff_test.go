@@ -111,7 +111,7 @@ func reviewBox(m *fakeManager) *sandbox.Sandbox {
 		ID: "0123456789ab", Name: "box", Agent: "claude", Mode: sandbox.ModeReview, State: sandbox.StateRunning,
 		Backend: "gvisor", Workspace: "/home/u/proj", CreatedAt: time.Now().UTC(),
 		Mounts: []backend.Mount{{Source: "/home/u/proj", Destination: "/home/u/proj", ReadOnly: true, Review: true}},
-		Review: &review.State{Pending: 4, CheckedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
+		Review: &review.State{Pending: 4, Folders: 1, CheckedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
 	}
 	m.add(sb)
 	return sb
@@ -715,7 +715,7 @@ func TestReviewModeSandbox(t *testing.T) {
 	sb.Review.AppliedAt = time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 	var got api.Sandbox
 	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box", nil, &got)
-	if got.Review == nil || got.Review.Pending != 4 || !deref(got.Review.CheckedAt).Equal(sb.Review.CheckedAt) ||
+	if got.Review == nil || got.Review.Pending != 4 || got.Review.Files == nil || *got.Review.Files != 3 || !deref(got.Review.CheckedAt).Equal(sb.Review.CheckedAt) ||
 		!deref(got.Review.AppliedAt).Equal(sb.Review.AppliedAt) {
 		t.Errorf("review %+v", got.Review)
 	}
@@ -729,7 +729,7 @@ func TestReviewModeSandbox(t *testing.T) {
 	m.add(&sandbox.Sandbox{ID: "aaaaaaaaaaaa", Name: "plain", Mode: sandbox.ModeDirect, State: sandbox.StateStopped,
 		Mounts: []backend.Mount{{Source: "/w", Destination: "/w"}}})
 	_, raw := h.do("GET", "/v1/sandboxes/fresh", nil)
-	if !bytes.Contains(raw, []byte(`"review":{"pending":0}`)) {
+	if !bytes.Contains(raw, []byte(`"review":{"files":0,"pending":0}`)) {
 		t.Errorf("fresh sandbox %s", raw)
 	}
 	_, raw = h.do("GET", "/v1/sandboxes/plain", nil)
