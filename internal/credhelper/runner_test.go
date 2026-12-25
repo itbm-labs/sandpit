@@ -16,6 +16,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 func skipNoUnix(t *testing.T) {
@@ -625,28 +626,28 @@ func TestFromSettings(t *testing.T) {
 func TestParallelLimit(t *testing.T) {
 	skipNoUnix(t)
 	dir := helperDir(t, "fake")
-	r := newTestRunner(Config{Dirs: []string{dir}, Timeout: time.Second})
+	r := newTestRunner(Config{Dirs: []string{dir}, Timeout: time.Minute})
 	// MaxParallel calls that sleep take all the places. One more call
 	// waits, and its context ends first.
 	done := make(chan error, MaxParallel)
+	sleep, stop := context.WithCancel(context.Background())
+	defer stop()
 	for range MaxParallel {
 		go func() {
-			_, err := r.Get(context.Background(), "fake", "sleep")
+			_, err := r.Get(sleep, "fake", "sleep")
 			done <- err
 		}()
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.sem) < MaxParallel && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waittest.Until(t, "the calls take all the places", func() bool { return len(r.sem) == MaxParallel })
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	if _, err := r.Get(ctx, "fake", "k"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want the context error", err)
 	}
+	stop()
 	for range MaxParallel {
-		if err := <-done; !errors.Is(err, ErrTimeout) {
-			t.Errorf("err = %v, want ErrTimeout", err)
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want the context error", err)
 		}
 	}
 }

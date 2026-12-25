@@ -275,8 +275,10 @@ func (s *store) sweep() {
 	if s.blobMu.TryLock() {
 		now := time.Now()
 		for _, b := range s.unreferencedBlobs() {
-			// A clock that went back must not keep a blob.
-			if left := leftoverAge - now.Sub(b.mod); left > 0 && left <= leftoverAge {
+			// A clock that went back must not keep a blob. But the clock of
+			// Windows moves in steps of 16 ms, so the time of a new file can
+			// be a little later than now.
+			if left := leftoverAge - now.Sub(b.mod); left > 0 && left <= leftoverAge+time.Second {
 				wait = max(wait, left)
 				continue
 			}

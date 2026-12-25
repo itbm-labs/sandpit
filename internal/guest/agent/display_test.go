@@ -32,7 +32,8 @@ func init() {
 }
 
 func fakeXvncFile(port, name string) string {
-	return filepath.Join(os.TempDir(), "sandpit-fake-xvnc-"+port+"."+name)
+	// Not os.TempDir: the server does not get the TMPDIR of the test.
+	return filepath.Join("/tmp", "sandpit-fake-xvnc-"+port+"."+name)
 }
 
 func fakeXvnc(args []string) int {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agents"
@@ -578,8 +579,9 @@ func TestTaskEndedInStop(t *testing.T) {
 		}
 	}
 	news := make(chan *Task, 10)
-	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t },
-		Settings: func() config.Settings { return config.Settings{Tasks: config.Tasks{Parallel: 2}} }})
+	// The default limit is 1 on a computer with 3 processors or less.
+	two := func() config.Settings { return config.Settings{Tasks: config.Tasks{Parallel: 2}} }
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Settings: two, Ended: func(t *Task) { news <- t }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -815,6 +817,53 @@ func TestLogResumeQuiet(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("log %q", b)
 		}
+	}
+}
+
+// A guest or a host with much work can send the output again in parts, and the
+// connection can close in the meantime. The log has each line one time.
+func TestLogResumeParts(t *testing.T) {
+	var all []byte
+	for i := range 3000 {
+		all = fmt.Appendf(all, "line %d\n", i)
+	}
+	have, half := all[:len(all)-1000], all[:len(all)/2]
+	for name, connect := range map[string]func(l *logFile){
+		"a pause": func(l *logFile) {
+			l.write(half)
+			time.Sleep(3 * replayQuiet)
+			l.write(all[len(half):])
+		},
+		"a lost connection": func(l *logFile) {
+			l.write(half)
+			l.resume()
+			l.write(all)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				file := filepath.Join(t.TempDir(), "log")
+				l, err := openLog(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l.write(have)
+				l.resume()
+				connect(l)
+				time.Sleep(2 * replayQuiet)
+				synctest.Wait()
+				if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, all) {
+					t.Errorf("the log has %d bytes, want %d: %v", len(got), len(all), err)
+				}
+				// The end of the command in a part of the output.
+				l.resume()
+				l.write(half)
+				l.close()
+				if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, all) {
+					t.Errorf("after the end, the log has %d bytes, want %d: %v", len(got), len(all), err)
+				}
+			})
+		})
 	}
 }
 

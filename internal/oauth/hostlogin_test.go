@@ -1096,18 +1096,18 @@ func TestHostLoginCancel(t *testing.T) {
 // of the login, the deadline of the context, or the device timeout of the
 // provider.
 func TestHostLoginTimeout(t *testing.T) {
+	const limit, deviceLimit = 100 * time.Millisecond, 150 * time.Millisecond
 	fx := newHostFixture(t, func(o *Options) {
-		o.HostLoginTimeout = 100 * time.Millisecond
+		o.HostLoginTimeout = limit
 		p := o.Providers[1]
-		p.Device.Timeout = 150 * time.Millisecond
+		p.Device.Timeout = deviceLimit
 		o.Providers[1] = p
 	})
-	start := time.Now()
 	hl, ch, err := fx.m.StartHostLogin(context.Background(), secrets.ScopeGlobal, "anthropic", LoginBrowser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hl.ExpiresAt.Sub(start) > time.Second {
+	if hl.ExpiresAt.After(time.Now().Add(limit)) {
 		t.Errorf("expires at %v", hl.ExpiresAt)
 	}
 	if res := waitResult(t, ch); !errors.Is(res.Err, ErrLoginTimeout) {
@@ -1137,7 +1137,7 @@ func TestHostLoginTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hl.ExpiresAt.Sub(start) > time.Second {
+	if hl.ExpiresAt.After(time.Now().Add(deviceLimit)) {
 		t.Errorf("a device login expires at %v, after the device timeout", hl.ExpiresAt)
 	}
 	if res := waitResult(t, ch); !errors.Is(res.Err, ErrLoginTimeout) {

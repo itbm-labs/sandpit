@@ -5,9 +5,11 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agentstate"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
@@ -51,7 +53,9 @@ func stateEvent(s api.AgentState) api.Event {
 
 // TestAgentNotePasses: a notification of the agent that the daemon did not
 // tell goes to the terminal, with the name of the sandbox.
-func TestAgentNotePasses(t *testing.T) {
+func TestAgentNotePasses(t *testing.T) { synctest.Test(t, testAgentNotePasses) }
+
+func testAgentNotePasses(t *testing.T) {
 	n, out := newTestNotes(t, 20*time.Millisecond)
 	n.say(t, "abc\x1b]777;notify;Build;all done\x1b\\def\a")
 	if got := out.String(); got != "abcdef\a" {
@@ -62,7 +66,9 @@ func TestAgentNotePasses(t *testing.T) {
 
 // TestAgentNoteOnce: the user gets one notification when the daemon tells
 // the same state, before or after the agent.
-func TestAgentNoteOnce(t *testing.T) {
+func TestAgentNoteOnce(t *testing.T) { synctest.Test(t, testAgentNoteOnce) }
+
+func testAgentNoteOnce(t *testing.T) {
 	n, out := newTestNotes(t, 30*time.Millisecond)
 	n.say(t, "\x1b]9;Claude needs your permission\a")
 	n.event(notification("waiting-permission", "box waits for your permission", "Permission to use Bash", "desktop", false))
@@ -96,7 +102,9 @@ func TestAgentNoteOnce(t *testing.T) {
 
 // TestAgentNoteNobodyTold: when the settings turn all the notifications
 // off, or for an approval, the notification of the agent passes.
-func TestAgentNoteNobodyTold(t *testing.T) {
+func TestAgentNoteNobodyTold(t *testing.T) { synctest.Test(t, testAgentNoteNobodyTold) }
+
+func testAgentNoteNobodyTold(t *testing.T) {
 	n, out := newTestNotes(t, 20*time.Millisecond)
 	n.say(t, "\x1b]9;ready\a")
 	n.event(notification("finished", "box finished", "", "none", false))
@@ -107,7 +115,9 @@ func TestAgentNoteNobodyTold(t *testing.T) {
 // TestAgentNoteWaitsForDaemon: the daemon tells a wait only when the user is
 // not at the terminal any more. The notification of the agent for the same
 // wait must not come before it.
-func TestAgentNoteWaitsForDaemon(t *testing.T) {
+func TestAgentNoteWaitsForDaemon(t *testing.T) { synctest.Test(t, testAgentNoteWaitsForDaemon) }
+
+func testAgentNoteWaitsForDaemon(t *testing.T) {
 	const ask = "\x1b]9;Claude needs your permission\a"
 	start := func() (*agentNotes, *lockedBuffer) {
 		n, out := newTestNotes(t, 20*time.Millisecond)
@@ -163,7 +173,9 @@ func TestAgentNoteWaitsForDaemon(t *testing.T) {
 }
 
 // TestAgentNoteReplay: the first output of an attach has old sequences.
-func TestAgentNoteReplay(t *testing.T) {
+func TestAgentNoteReplay(t *testing.T) { synctest.Test(t, testAgentNoteReplay) }
+
+func testAgentNoteReplay(t *testing.T) {
 	old := noteReplay
 	t.Cleanup(func() { noteReplay = old })
 	noteReplay = 100 * time.Millisecond
@@ -182,7 +194,9 @@ func TestAgentNoteReplay(t *testing.T) {
 
 // TestAgentNoteRestart: a new connection sends old sequences again, also
 // after a connection that cut a sequence.
-func TestAgentNoteRestart(t *testing.T) {
+func TestAgentNoteRestart(t *testing.T) { synctest.Test(t, testAgentNoteRestart) }
+
+func testAgentNoteRestart(t *testing.T) {
 	old := noteReplay
 	t.Cleanup(func() { noteReplay = old })
 	noteReplay = 100 * time.Millisecond
@@ -336,7 +350,7 @@ func TestAttachNotifications(t *testing.T) {
 	go func() { done <- h.run("attach", "box") }()
 	waitUntil(t, "attach reads the events", func() bool { return len(h.srv.RequestsTo("GET", "/v1/events")) == 1 })
 	waitUntil(t, "attach reads the sandbox", func() bool { return len(h.srv.RequestsTo("GET", "/v1/system/info")) == 1 })
-	time.Sleep(50 * time.Millisecond)
+	waittest.Gone(t, "cli.(*agentNotes).present")
 	say <- "\x1b]9;the same wait\a"
 	time.Sleep(500 * time.Millisecond)
 	h.srv.Publish("notification", "box", notification("finished", "box finished", "All tests pass", "none", true).Data)
@@ -344,8 +358,10 @@ func TestAttachNotifications(t *testing.T) {
 	say <- "hello"
 	waitUntil(t, "the notification of the daemon", func() bool { return strings.Contains(h.out(), "\x1b]9;box finished: All tests pass\x1b\\") })
 	h.srv.Publish("agent.state", "box", stateEvent(api.AgentStateWorking).Data)
-	// An event of a new state drops the notifications before it.
-	time.Sleep(200 * time.Millisecond)
+	// An event of a new state drops the notifications before it. The next
+	// event shows that attach has it.
+	h.srv.Publish("notification", "box", notification("approval", "box asks", "", "none", true).Data)
+	waitUntil(t, "the event of the new state", func() bool { return strings.Contains(h.out(), "\x1b]9;box asks\x1b\\") })
 	say <- "\x1b]9;from the agent\a"
 	say <- "bye"
 	waitUntil(t, "the notification of the agent", func() bool { return strings.Contains(h.out(), "\x1b]9;box: from the agent\x1b\\") })

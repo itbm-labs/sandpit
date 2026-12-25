@@ -102,6 +102,13 @@ func TestStoppedPull(t *testing.T) {
 		},
 	} {
 		fail()
+		// The clock of the files can be a little later.
+		near := time.Now().Add(500 * time.Millisecond)
+		for _, p := range storeBlobs(t, dir) {
+			if err := os.Chtimes(p, near, near); err != nil {
+				t.Fatal(err)
+			}
+		}
 		sweep()
 		if leftover() != left {
 			t.Error("the blobs of a new pull are gone")

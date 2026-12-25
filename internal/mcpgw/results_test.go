@@ -99,13 +99,16 @@ func TestStatusSlowServer(t *testing.T) {
 		}
 		return next(ctx, sb, srv)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	st := h.broker.Status(ctx, h.sb, true)
-	if len(st.Tools) != 1 || st.Servers[0].State != StateReady {
-		t.Errorf("status = %+v", st)
-	}
-	if s := st.Servers[1]; s.State != StateFailed || !strings.Contains(s.Error, "did not answer the request tools/list in") {
-		t.Errorf("slow = %+v", s)
-	}
+	// The good server always answers before the end of the time.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		st := h.broker.Status(ctx, h.sb, true)
+		if len(st.Tools) != 1 || st.Servers[0].State != StateReady {
+			t.Errorf("status = %+v", st)
+		}
+		if s := st.Servers[1]; s.State != StateFailed || !strings.Contains(s.Error, "did not answer the request tools/list in") {
+			t.Errorf("slow = %+v", s)
+		}
+	})
 }
