@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
@@ -114,15 +116,50 @@ func TestTemplateBuildSecretInImage(t *testing.T) {
 			if code != 1 || imports != 0 || !strings.Contains(h.errs(), tc.want) || strings.Contains(h.errs(), testBuildSecret) {
 				t.Errorf("exit %d, %d imports, stderr %q, want %q", code, imports, h.errs(), tc.want)
 			}
-			// The build cache has the value too, so the builder goes.
+			// The disk of the builder has the value too, so the builder goes.
 			h.srv.Lock()
 			left := len(h.srv.Sandboxes)
 			h.srv.Unlock()
-			if left != 0 || len(h.srv.BuilderReleases()) != 0 {
+			if left != 0 || len(h.srv.BuilderReleases()) != 1 {
 				t.Errorf("%d sandboxes stay, releases %+v", left, h.srv.BuilderReleases())
 			}
 			wantEmpty(t, tmp)
 		})
+	}
+}
+
+// A step can write a secret to a layer of the build cache. So a build with
+// --secret, also one that fails, leaves no builder for the next build, and
+// does not use the kept one.
+func TestTemplateBuildSecretNoCache(t *testing.T) {
+	h := newHarness(t)
+	buildSetup(t, h)
+	h.env["TOKEN"] = testBuildSecret
+	h.mustRun(0, "template", "build", "app")
+	h.srv.Lock()
+	exec := h.srv.ExecFunc
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+		if x.Cmd[0] == "sh" {
+			return 1
+		}
+		return exec(x)
+	}
+	h.srv.Unlock()
+	h.mustRun(1, "template", "build", "--secret", "id=token,env=TOKEN", "app")
+	h.srv.Lock()
+	h.srv.ExecFunc = exec
+	h.srv.Unlock()
+	h.mustRun(0, "template", "build", "app")
+	rel := h.srv.BuilderReleases()
+	if len(rel) != 3 || rel[1] == rel[0] || rel[2] != rel[0] {
+		t.Errorf("releases %+v, want the kept builder, a temporary one and the kept one", rel)
+	}
+	var create api.SandboxCreate
+	if err := json.Unmarshal(h.srv.RequestsTo("POST", "/v1/sandboxes")[1].Body, &create); err != nil {
+		t.Fatal(err)
+	}
+	if create.Builder == nil || create.Builder.Cache != nil {
+		t.Errorf("the build with a secret asks for the cache: %+v", create.Builder)
 	}
 }
 

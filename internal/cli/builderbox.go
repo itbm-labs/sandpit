@@ -92,9 +92,6 @@ type builderBox struct {
 	since time.Time
 	// built tells that the build command succeeded.
 	built bool
-	// leaked tells that a layer of the build has the value of a build
-	// secret. The build cache then has it too, so the builder sandbox goes.
-	leaked bool
 }
 
 func (a *app) newBuilderBox(ctx context.Context, c *client.Client, j *buildJob) *builderBox {
@@ -269,11 +266,6 @@ func (b *builderBox) end(err error) error {
 func (b *builderBox) release() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), builderEndTimeout)
 	defer cancel()
-	if b.leaked && !b.j.keep {
-		b.a.infof("Removing the builder sandbox %s, because its build cache also has the value...", clean(b.name))
-		b.remove(ctx)
-		return
-	}
 	if b.built && b.cached() && !b.j.keep && b.ctx.Err() == nil {
 		// The Docker data has the content of the layers and the files of
 		// the layers. The build cache counts only the files, so it gets

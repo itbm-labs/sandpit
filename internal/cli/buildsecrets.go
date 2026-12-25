@@ -27,6 +27,12 @@ import (
 // the CLI hides it in the output of the build (maskWriter), and looks for it
 // in the image before the import (checkImageSecrets).
 //
+// A step that copies the value puts it into a layer of the build cache, also
+// when the build fails or the layer is not in the image. BuildKit does not
+// make the secret a part of the cache key, so a later build with no --secret
+// would get that layer with no check. Thus a build with a secret has a
+// builder sandbox with no build cache, which goes at the end of the build.
+//
 // No message, error or log of the CLI has a value.
 
 const (
@@ -266,17 +272,11 @@ func (a *app) checkImageSecrets(ctx context.Context, file string, s buildSecrets
 		more = fmt.Sprintf(" and %d more", n)
 		where = where[:maxSecretFindings]
 	}
-	return &secretLeakError{err: &cmdError{
+	return &cmdError{
 		msg:  fmt.Sprintf("the image has the value of a build secret: %s%s. Sandpit did not import the image", strings.Join(where, ", "), more),
 		hint: "Change the Dockerfile. Read the secret only in a RUN step with --mount=type=secret, and do not write it to a file, a variable or a label.",
-	}}
+	}
 }
-
-// secretLeakError tells that an image has the value of a build secret.
-type secretLeakError struct{ err *cmdError }
-
-func (e *secretLeakError) Error() string { return e.err.Error() }
-func (e *secretLeakError) Unwrap() error { return e.err }
 
 // scanArchive scans each blob of the image archive file.
 func scanArchive(ctx context.Context, file string, sc *savelayer.Scanner) (savelayer.Result, error) {

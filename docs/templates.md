@@ -574,13 +574,18 @@ $ sandpit template build -t my-tools:1 --secret id=npm,src=$HOME/.npmrc .
   `--secret id=ID,env=NAME` reads it from an environment variable. The limit
   is 500 KiB for each secret.
 - The value goes to the memory of the builder sandbox, not to its disk. The
-  command line, the build cache and the logs do not have it.
+  command line and the logs do not have it.
+- A build with `--secret` does not use [the build cache](#the-build-cache),
+  because a step can write the value to a layer, and the cache would keep
+  that layer for the next build. The build gets a temporary builder sandbox,
+  and each step runs. The daemon removes the builder sandbox at the end, also
+  when the build fails. With `--keep`, the builder sandbox stays and can have
+  the value on its disk.
 - The build output shows `[secret]` in place of the value.
 - Before the import, the command looks for the complete value in each file and
   in the configuration of the image. When it finds the value, it does not
-  import the image, and it removes the builder sandbox. It does not look
-  for a value with fewer than 8 bytes, and it does not find a value that a
-  step changed, for example with Base64.
+  import the image. It does not look for a value with fewer than 8 bytes, and
+  it does not find a value that a step changed, for example with Base64.
 - `--secret` is not for `--official` and `sandpit kit build`.
 
 ### Rules for a custom template

@@ -773,7 +773,8 @@ the host needs no download. --pull looks for a new one in the registry.
 --secret gives a secret to a RUN step with --mount=type=secret,id=ID. The
 value comes from a file or from an environment variable of this computer,
 and it stays in the memory of the builder sandbox. Build hides the value in
-the output. It does not import an image that has the value.`,
+the output. It does not import an image that has the value. A build with
+--secret does not use the build cache, so each step runs again.`,
 		Example: `  sandpit template build -t my-template:1 .
   sandpit template build -t my-tools -f docker/Dockerfile.agent .
   sandpit template build -t my-tools --target dev --pull .
@@ -862,6 +863,11 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 		return err
 	}
 	secrets.warnShort(a)
+	cache := cacheDocker
+	if len(secrets) > 0 {
+		// See buildsecrets.go: the cache could keep a value.
+		cache = ""
+	}
 
 	c, err := a.client()
 	if err != nil {
@@ -878,7 +884,7 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 		tag:         tag,
 		want:        wantTag,
 		keep:        o.keep,
-		cache:       cacheDocker,
+		cache:       cache,
 		localImages: !o.pull && !hasPlatform(dockerfile),
 		secrets:     secrets,
 		prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {

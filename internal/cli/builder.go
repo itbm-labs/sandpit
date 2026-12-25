@@ -55,8 +55,8 @@ type buildJob struct {
 	// normalised form.
 	tag, want string
 	keep      bool
-	// cache is the key of the build cache that the build uses, for example
-	// cacheDocker, or "" for a new builder sandbox with no cache.
+	// cache is the key of the build cache that the build uses (projectCache),
+	// or "" for a new builder sandbox with no cache.
 	cache string
 	// localImages lets the build use the templates of the host for its FROM
 	// images, with no download.
@@ -155,8 +155,6 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 		return nil, err
 	}
 	if err := a.checkImageSecrets(ctx, archive, j.secrets); err != nil {
-		var le *secretLeakError
-		b.leaked = errors.As(err, &le)
 		return nil, err
 	}
 	if j.finish != nil {

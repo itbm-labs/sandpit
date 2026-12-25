@@ -338,6 +338,8 @@ These rules also apply to a builder sandbox:
   trust can change the cache for the next build. Remove the cache with
   `sandpit template cache prune` before and after such a build.
 - The value of `--secret` stays in the memory of the builder sandbox. A step
+  can write the value to a layer, so a build with `--secret` does not use the
+  build cache, and its builder sandbox goes at the end of the build. A step
   that uses the secret can still send it to a host that the policy allows, so
   give a secret only to a Dockerfile that you trust.
 
