@@ -35,7 +35,7 @@ const (
 
 var customPlaceholderRE = regexp.MustCompile(`^sandpit-cs-[A-Za-z0-9]{32}$`)
 
-// customSetup returns a sandbox with the phase 1 services and the custom
+// customSetup returns a sandbox with oneKeyServices and the custom
 // secret tok for customHost, with the value realCustom.
 func customSetup(t *testing.T) (*Sandbox, secrets.Store, *CustomStore, *Injector) {
 	t.Helper()

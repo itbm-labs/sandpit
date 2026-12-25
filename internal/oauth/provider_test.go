@@ -497,7 +497,7 @@ func TestPlaceholderForms(t *testing.T) {
 	if got := placeholder("pfx-"); !strings.HasPrefix(got, "pfx-"+PlaceholderMark) {
 		t.Errorf("placeholder with no %%s = %q", got)
 	}
-	if placeholder("%s") == placeholder("%s") {
+	if a, b := placeholder("%s"), placeholder("%s"); a == b {
 		t.Error("two placeholders are the same")
 	}
 }

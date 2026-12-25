@@ -585,7 +585,7 @@ func TestPlanJSONHasNoControlText(t *testing.T) {
 	withClaims(t, planClaims...)
 	d := webKit()
 	d.DisplayName = "Web\x1b[31m kit"
-	d.Description = "line\nbreak‮"
+	d.Description = "line\nbreak\u202e"
 	src := newMemSource()
 	src.add(t, agentRef, kitSpec{desc: d})
 	c := composeKits(t, src, []RefArgs{{Ref: agentRef}})

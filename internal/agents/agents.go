@@ -1,13 +1,13 @@
 // Package agents holds the agent adapters: the template, the start command,
 // the credential services and the default network rules of each agent.
 //
-// Phase 1 has Claude Code ("claude"), Codex ("codex") and Gemini CLI
-// ("gemini"), and a plain "shell". Phase 2 adds GitHub Copilot CLI
-// ("copilot"), OpenCode ("opencode") and Kiro CLI ("kiro"). Docker Agent
-// ("docker-agent") also has an adapter. Another agent
-// runs with the shell adapter and a template that sets the command label,
-// for example "sandpit run shell --template my-agent:1". A template can
-// override the values with OCI labels (see package templates).
+// The built-in adapters are for Claude Code ("claude"), Codex ("codex"),
+// Gemini CLI ("gemini"), GitHub Copilot CLI ("copilot"), OpenCode
+// ("opencode"), Kiro CLI ("kiro") and Docker Agent ("docker-agent"), and
+// for a plain "shell". Another agent runs with the shell adapter and a
+// template that sets the command label, for example "sandpit run shell
+// --template my-agent:1". A template can override the values with OCI
+// labels (see package templates).
 //
 // The Dockerfile of each official template is in the folder templates/ of
 // the repository. Its labels have the same command, services and rules as
@@ -26,13 +26,10 @@
 // The tool agent_run of "sandpit mcp serve" uses it. The shell adapter has
 // none.
 //
-// Each built-in adapter has a phase and an availability flag. Available
-// tells if this version of Sandpit supports the adapter. Phase is data for
-// the documentation and the API: it tells which phase of the Sandpit plan
-// added the adapter. Use Available, not Phase, to decide if a sandbox can
-// use an adapter. A sandbox with an adapter that is not available gets the
-// error "The <name> agent is not available in this version of Sandpit."
-// (code not_implemented).
+// Each built-in adapter has an availability flag. Available tells if this
+// version of Sandpit supports the adapter. A sandbox with an adapter that
+// is not available gets the error "The <name> agent is not available in
+// this version of Sandpit." (code not_implemented).
 package agents
 
 // Agent is an agent adapter.
@@ -51,8 +48,6 @@ type Agent struct {
 	Rules []string `json:"rules"`
 	// Env is added to the agent environment.
 	Env map[string]string `json:"env,omitempty"`
-	// Phase is the phase of the Sandpit plan that added the agent.
-	Phase int `json:"phase"`
 	// StatePaths are the guest paths of the agent state, for example the
 	// session history and the credential files. A template save leaves
 	// them out of the template. A path is absolute, or it starts with

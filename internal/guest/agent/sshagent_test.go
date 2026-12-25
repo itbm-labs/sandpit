@@ -598,7 +598,7 @@ func checkGuestText(t *testing.T, field, s string, limit int) {
 func FuzzSSHPeerInfo(f *testing.F) {
 	f.Add([]byte("ssh\x00-T\x00git@github.com\x00"), []byte("ssh\n"), []byte("agent:x:1000:1000::/home/agent:/bin/sh\n"), uint32(1000))
 	f.Add([]byte{}, []byte("\x1b[31m\n"), []byte("\xff\xfe:x:7:7::/:/bin/sh\n"), uint32(7))
-	f.Add(bytes.Repeat([]byte("‮\x00\xc2"), 300), []byte{}, []byte(strings.Repeat("\u009b", 100)+":x:0:0::/:/bin/sh"), uint32(0))
+	f.Add(bytes.Repeat([]byte("\u202e\x00\xc2"), 300), []byte{}, []byte(strings.Repeat("\u009b", 100)+":x:0:0::/:/bin/sh"), uint32(0))
 	proc := f.TempDir()
 	s := sysRoot(f.TempDir())
 	if err := os.MkdirAll(filepath.Join(proc, "42"), 0o755); err != nil {

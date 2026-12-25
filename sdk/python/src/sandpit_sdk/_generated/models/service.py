@@ -19,7 +19,6 @@ class Service:
         name (str):
         env (list[str]):
         hosts (list[str]):
-        phase (int): The phase of the Sandpit plan that added the service.
         injection (str | Unset):
         available (bool | Unset): True when this version of the daemon supports the service. False when this version
             cannot use the service.
@@ -30,7 +29,6 @@ class Service:
     name: str
     env: list[str]
     hosts: list[str]
-    phase: int
     injection: str | Unset = UNSET
     available: bool | Unset = UNSET
     login_methods: list[SecretLoginMethod] | Unset = UNSET
@@ -42,8 +40,6 @@ class Service:
         env = self.env
 
         hosts = self.hosts
-
-        phase = self.phase
 
         injection = self.injection
 
@@ -63,7 +59,6 @@ class Service:
                 "name": name,
                 "env": env,
                 "hosts": hosts,
-                "phase": phase,
             }
         )
         if injection is not UNSET:
@@ -84,8 +79,6 @@ class Service:
 
         hosts = cast(list[str], d.pop("hosts"))
 
-        phase = d.pop("phase")
-
         injection = d.pop("injection", UNSET)
 
         available = d.pop("available", UNSET)
@@ -103,7 +96,6 @@ class Service:
             name=name,
             env=env,
             hosts=hosts,
-            phase=phase,
             injection=injection,
             available=available,
             login_methods=login_methods,

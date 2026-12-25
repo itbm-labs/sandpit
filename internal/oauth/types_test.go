@@ -29,7 +29,7 @@ func TestCleanText(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"plain", "plain"},
 		{"a\nb\tc", "a b c"},
-		{"x‮y⁦z", "x y z"},
+		{"x\u202ey\u2066z", "x y z"},
 		{"bad\xffutf8", "bad utf8"},
 		{"  trim  ", "trim"},
 		{strings.Repeat("a", 20), strings.Repeat("a", 10) + "..."},

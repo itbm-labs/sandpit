@@ -45,6 +45,50 @@ For more detail, start the daemon with debug logs:
 
 The logs never contain secret values, header values or request bodies.
 
+## The sandpit command is another program
+
+Other projects also use the name `sandpit`. The package `sandpit` on PyPI
+installs a command with this name. When that command comes first in your
+`PATH`, `sandpit run claude` prints `[sandpit] tracing claude`, and the other
+commands of this documentation fail with the text `invalid choice`.
+
+1. List each `sandpit` in your `PATH`. The shell uses the first one:
+
+   ```console
+   $ type -a sandpit
+   ```
+
+2. Ask that program for its version:
+
+   ```console
+   $ sandpit version
+   ```
+
+   The `sandpit` of this project prints a line that starts with `Client:`
+   and has the text `API v1`. Another output comes from another program.
+
+3. If another program is first, do one of these steps:
+   - Remove the other package, for example with `pip uninstall sandpit` or
+     `pipx uninstall sandpit`.
+   - Leave the Python virtual environment that has it (`deactivate`).
+   - Put the folder of this `sandpit` first in your `PATH`. The packages
+     use `/usr/bin`, and `make install` uses `/usr/local/bin`.
+
+4. Tell your shell to look for the command again:
+
+   ```console
+   $ hash -r
+   ```
+
+For a remote daemon over SSH, do the same checks on the server. The client
+runs `sandpit system dial-stdio` there, with the `PATH` of an SSH session
+with no terminal. To see that program, run
+`ssh USER@HOST 'command -v sandpit'`.
+
+The Python SDK of this project has the package name `sandpit-sdk` and the
+import name `sandpit_sdk`. It installs no command, and it can be in one
+virtual environment with the other package.
+
 ## The CLI cannot connect to the daemon
 
 1. Check that the daemon runs:
@@ -1313,5 +1357,7 @@ $ sandpit daemon logs --tail 200
 $ journalctl --user -u sandpitd --since "1 hour ago"
 ```
 
-Remove private data, such as host names and paths, before you share it.
-Report security problems privately. See [SECURITY.md](../SECURITY.md).
+Remove private data, such as host names, paths and the names of your SSH
+keys, before you share it. [Get help](../SUPPORT.md) tells where to send the
+report. Report security problems privately. See
+[SECURITY.md](../SECURITY.md).

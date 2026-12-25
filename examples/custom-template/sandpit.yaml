@@ -1,0 +1,11 @@
+# A sandbox of the template team-tools:1. Build the template first, see
+# README.md in this folder.
+version: 1
+sandboxes:
+  tools:
+    agent: shell
+    template: team-tools:1
+    # The first command fails when a tool is not in the template.
+    setup:
+      - dot -V
+      - shellcheck --version

@@ -1,0 +1,31 @@
+# The sandbox of this project. "sandpit env up" makes and starts it, and
+# "sandpit env down" stops it. For all keys, see
+# https://github.com/itbm-labs/sandpit/blob/main/docs/environment-files.md
+version: 1
+sandboxes:
+  web:
+    agent: claude
+    name: example-web
+
+    # http://127.0.0.1:8080 on this computer is the port 3000 of the sandbox.
+    ports: ["8080:3000"]
+
+    # The agent can install npm packages. For the other hosts, your network
+    # policy applies.
+    network:
+      allow: [registry.npmjs.org]
+
+    # The API key of the agent must be in your keychain. The sandbox gets
+    # only a placeholder. Set the key with: sandpit secret set anthropic
+    secrets:
+      require: [anthropic]
+
+    resources:
+      cpus: 2
+      memory: 4GiB
+
+    # These lines run one time, when Sandpit makes the sandbox. The base
+    # template has the Valkey server, but does not start it.
+    setup:
+      - sudo service valkey-server start
+      - npm test

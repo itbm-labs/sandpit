@@ -36,7 +36,7 @@ func (t scopeTable) need(pattern string) tokens.Scope {
 
 // loadScopes reads the scope table from the embedded spec once.
 var loadScopes = sync.OnceValues(func() (scopeTable, error) {
-	doc, err := api.GetSwagger()
+	doc, err := api.GetSpec()
 	if err != nil {
 		return nil, fmt.Errorf("read the embedded API spec: %w", err)
 	}

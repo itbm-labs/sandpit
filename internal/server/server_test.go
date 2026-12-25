@@ -398,10 +398,10 @@ func TestServices(t *testing.T) {
 		found[s.Name] = s
 	}
 	a, ok := found["anthropic"]
-	if !ok || a.Phase != 1 || len(a.Env) == 0 || a.Env[0] != "ANTHROPIC_API_KEY" || len(a.Hosts) == 0 || a.Injection == nil {
+	if !ok || len(a.Env) == 0 || a.Env[0] != "ANTHROPIC_API_KEY" || len(a.Hosts) == 0 || a.Injection == nil {
 		t.Errorf("anthropic %+v", a)
 	}
-	if aws, ok := found["aws"]; !ok || aws.Phase != 2 {
+	if aws, ok := found["aws"]; !ok || aws.Available == nil || !*aws.Available {
 		t.Errorf("aws %+v", aws)
 	}
 	if gh := found["github"]; gh.Injection == nil || !strings.Contains(*gh.Injection, "bearer") {

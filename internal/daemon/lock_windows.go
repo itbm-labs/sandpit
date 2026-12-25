@@ -24,6 +24,3 @@ func lockFile(f *os.File) error {
 // daemon that stops removes its PID file while it holds the lock, and
 // os.OpenFile does not let it do that on Windows.
 func openPIDFile(path string) (*os.File, error) { return winsec.OpenLockFile(path) }
-
-// processAlive tells if a process with this ID runs.
-func processAlive(pid int) bool { return winsec.ProcessAlive(pid) }

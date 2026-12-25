@@ -14,7 +14,7 @@ func TestLineLog(t *testing.T) {
 	var out bytes.Buffer
 	w := &lineLog{out: &out, prefix: "console: "}
 	long := strings.Repeat("é", maxLogLine) // 2 bytes for each rune
-	for _, p := range []string{"boot\r\n", "par", "tial\n\n  \n", "\x1b[31mred\x1b[0m\ttab‮evil x\xff\n", long + "\n", "end"} {
+	for _, p := range []string{"boot\r\n", "par", "tial\n\n  \n", "\x1b[31mred\x1b[0m\ttab\u202eevil x\xff\n", long + "\n", "end"} {
 		if n, err := w.Write([]byte(p)); n != len(p) || err != nil {
 			t.Fatalf("Write %d %v", n, err)
 		}
@@ -62,7 +62,7 @@ func TestCappedLog(t *testing.T) {
 // valid UTF-8 with no control characters, and not longer than the limit.
 func FuzzLineLog(f *testing.F) {
 	f.Add([]byte("boot\r\n\x1b[0mok\n"), uint8(3))
-	f.Add([]byte("‮\xff\xfe"+strings.Repeat("a", 3000)), uint8(0))
+	f.Add([]byte("\u202e\xff\xfe"+strings.Repeat("a", 3000)), uint8(0))
 	f.Add([]byte(strings.Repeat("é", 700)+"\n"), uint8(1))
 	f.Fuzz(func(t *testing.T, data []byte, step uint8) {
 		// A few lines are enough; longer inputs make the minimisation slow.
