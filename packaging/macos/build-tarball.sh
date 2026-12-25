@@ -23,6 +23,8 @@
 #   git-remote-sandpit                  a link to sandpit
 #   lib/sandpit/Image or bzImage        the guest kernel (arm64 or amd64)
 #   lib/sandpit/guest/<ARCH>/mke2fs     a guest tool, a Linux program
+#   share/...                           the shell completions
+#   share/man/...                       the man pages
 #   LICENSE, NOTICE, README.md
 #
 # DIGESTS pins the base templates in the programs: it is the output of
@@ -40,7 +42,8 @@
 #
 # "programs" builds only the programs and sandpit-init into BINDIR.
 #
-# "list" prints the files of the tarball for ARCH. It also runs on Linux.
+# "list" prints the files of the tarball for ARCH, without the man pages. It
+# also runs on Linux.
 #
 # The variable GO selects the Go command. The default is go.
 set -eu
@@ -90,12 +93,17 @@ done
 shift $((OPTIND - 1))
 [ $# -eq 1 ] || usage
 
-# list_files prints the files of the tarball for the architecture $1.
+completions="share/bash-completion/completions/sandpit
+share/zsh/site-functions/_sandpit
+share/fish/vendor_completions.d/sandpit.fish"
+
+# list_files prints the files of the tarball for the architecture $1, without
+# the man pages: there is one for each command.
 list_files() {
 	kernel="$(kernel_name "$1")"
 	for f in $MACOS_PROGRAMS "$GUEST_AGENT" "$GIT_REMOTE_LINK" \
 		"lib/sandpit/$kernel" "lib/sandpit/guest/$1/mke2fs" \
-		LICENSE NOTICE README.md; do
+		$completions LICENSE NOTICE README.md; do
 		echo "$f"
 	done | LC_ALL=C sort
 }
@@ -104,13 +112,31 @@ list_files() {
 # other file.
 check_files() {
 	want="$(list_files "$2")"
-	got="$(cd "$1" && find . ! -type d | sed 's|^\./||' | LC_ALL=C sort)"
+	got="$(cd "$1" && find . -path ./share/man -prune -o ! -type d -print | sed 's|^\./||' | LC_ALL=C sort)"
 	if [ "$got" != "$want" ]; then
 		printf 'The files in %s:\n%s\n\nThe files of the tarball:\n%s\n\n' "$1" "$got" "$want" >&2
 		fail "$1 does not have the files of the tarball"
 	fi
+	for f in man1/sandpit.1.gz man8/sandpitd.8.gz; do
+		[ -s "$1/share/man/$f" ] || fail "$1 has no share/man/$f"
+	done
 	[ "$(readlink "$1/$GIT_REMOTE_LINK")" = sandpit ] ||
 		fail "$1/$GIT_REMOTE_LINK is not a link to sandpit"
+}
+
+# write_share writes the man pages and the shell completions into the folder $1.
+write_share() {
+	(cd "$repo" && SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" "${GO:-go}" run ./packaging/man \
+		-version "$version" "$1/share/man")
+	for f in $completions; do
+		mkdir -p "$(dirname "$1/$f")"
+		case "$f" in
+		*bash*) shell=bash ;;
+		*zsh*) shell=zsh ;;
+		*) shell=fish ;;
+		esac
+		"$1/sandpit" completion "$shell" >"$1/$f"
+	done
 }
 
 check_build_options() {
@@ -134,6 +160,7 @@ make_folder() {
 	install_guest_files "$guestdir" "$dir/lib/sandpit" "$arch"
 	build_programs "$dir" "$version" "$commit" "$digests"
 	ln -s sandpit "$dir/$GIT_REMOTE_LINK"
+	write_share "$dir"
 	for f in LICENSE NOTICE README.md; do
 		install -m 0644 "$repo/$f" "$dir/$f"
 	done

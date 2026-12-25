@@ -474,13 +474,10 @@ func TestPackage(t *testing.T) {
 	if arch == "" {
 		t.Skip("no packages for " + runtime.GOARCH)
 	}
-	deb, rpm := "sandpit_0.3.0~rc.1_"+runtime.GOARCH+".deb", "sandpit-0.3.0~rc.1-1."+arch+".rpm"
+	deb, rpm := "sandpit_0.3.0-rc.1_"+runtime.GOARCH+".deb", "sandpit-0.3.0-rc.1-1."+arch+".rpm"
 	s.Set("0.3.0-rc.1", deb, []byte("deb"))
 	s.Set("0.3.0-rc.1", rpm, []byte("rpm"))
 	s.Sign(t, "0.3.0-rc.1")
-	// GitHub writes "~" as ".".
-	s.Set("0.3.0-rc.1", strings.ReplaceAll(deb, "~", "."), s.Get("0.3.0-rc.1", deb))
-	s.Remove("0.3.0-rc.1", deb)
 	u := s.updater(t)
 	dir := filepath.Join(t.TempDir(), "updates")
 	for _, c := range []struct {

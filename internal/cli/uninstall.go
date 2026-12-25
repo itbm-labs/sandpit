@@ -514,6 +514,7 @@ func (a *app) removePrograms() string {
 		for _, p := range []struct{ tool, query, remove string }{
 			{"dpkg", "-S", "sudo apt remove sandpit"},
 			{"rpm", "-qf", "sudo dnf remove sandpit"},
+			{"pacman", "-Qo", "sudo pacman -R sandpit-bin"},
 		} {
 			if _, err := a.probes.lookPath(p.tool); err != nil {
 				continue

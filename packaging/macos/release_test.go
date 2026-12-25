@@ -73,6 +73,7 @@ func linuxPrograms(t *testing.T) []string {
 			IDs   []string `yaml:"ids"`
 			Files []struct {
 				Src string `yaml:"src"`
+				Dst string `yaml:"dst"`
 			} `yaml:"files"`
 		} `yaml:"archives"`
 	}
@@ -94,6 +95,10 @@ func linuxPrograms(t *testing.T) []string {
 		out = append(out, binaries[id])
 	}
 	for _, f := range c.Archives[0].Files {
+		// The completion files also have the name of the program.
+		if strings.HasPrefix(f.Dst, "share/") {
+			continue
+		}
 		if base := filepath.Base(f.Src); strings.HasPrefix(f.Src, "bin/") && isProgram(base) {
 			out = append(out, base)
 		}
@@ -157,7 +162,14 @@ func TestGuestFiles(t *testing.T) {
 // the programs. codesign writes its arguments to the file CODESIGN_LOG.
 var standIns = map[string]string{
 	"uname": `case "$1" in -m) echo "$MACHINE" ;; *) echo Darwin ;; esac`,
-	"go": `while [ $# -gt 0 ]; do
+	"go": `if [ "$1" = run ]; then
+	for out; do :; done
+	mkdir -p "$out/man1" "$out/man8"
+	echo page >"$out/man1/sandpit.1.gz"
+	echo page >"$out/man8/sandpitd.8.gz"
+	exit
+fi
+while [ $# -gt 0 ]; do
 	case "$1" in -o) out="$2"; shift ;; -ldflags) flags="$2"; shift ;; esac
 	shift
 done

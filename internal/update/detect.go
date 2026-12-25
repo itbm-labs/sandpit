@@ -100,7 +100,7 @@ func packageKind(h Host, program string) Kind {
 }
 
 // releaseFiles are the names in the top folder of a release tarball.
-var releaseFiles = []string{"LICENSE", "NOTICE", "README.md", "docs", "git-remote-sandpit", "lib", "licenses", "packaging",
+var releaseFiles = []string{"LICENSE", "NOTICE", "README.md", "docs", "git-remote-sandpit", "lib", "licenses", "packaging", "share",
 	"sandpit", "sandpitd", "sandpit-init", "sandpit-vmm"}
 
 // isRelease tells if a folder has the files of a release tarball.

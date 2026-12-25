@@ -412,8 +412,9 @@ func TestUninstallRemote(t *testing.T) {
 func TestRemovePrograms(t *testing.T) {
 	h := newHarness(t)
 	host := newFakeHost(t)
+	manager, query := "rpm", "-qf"
 	host.run = func(name string, args ...string) (string, error) {
-		if name == "rpm" && len(args) == 2 && args[0] == "-qf" {
+		if name == manager && len(args) == 2 && args[0] == query {
 			return "sandpit-1.0", nil
 		}
 		return "", errors.New("exit status 1")
@@ -427,5 +428,9 @@ func TestRemovePrograms(t *testing.T) {
 		if got := a.removePrograms(); !strings.Contains(got, want) {
 			t.Errorf("%s: %q", goos, got)
 		}
+	}
+	a.probes.goos, manager, query = "linux", "pacman", "-Qo"
+	if got := a.removePrograms(); !strings.Contains(got, "sudo pacman -R sandpit-bin") {
+		t.Errorf("Arch Linux: %q", got)
 	}
 }

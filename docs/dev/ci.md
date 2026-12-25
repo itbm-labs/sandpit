@@ -33,15 +33,17 @@ commit SHAs.
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
 | `e2e-vz.yml` | Programs for macOS, Round 1 to Round 4, End-to-end tests (vz) | Pushes to `main` and pull requests that change the vz backend or its packaging: the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on Intel macOS runners of GitHub (`macos-15-intel`). It leaves out the end-to-end tests of the SDKs. The first job builds the programs. Each round (`e2e-vz-round.yml`) runs the tests that have no result yet in small groups, one group on each Mac. The last job reads all results: see [The end-to-end tests on a Mac](testing.md#the-end-to-end-tests-on-a-mac). On a manual run, the input `run` is a `-run` pattern, and the input `runner` selects the runner. For Apple silicon, select `self-hosted`: a Mac with the labels `self-hosted`, `macOS` and `ARM64`. At the end, each job stops the programs of the run that still run, because the helper of a sandbox keeps running when the daemon stops. A pull request never uses the self-hosted runner. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](testing.md#benchmarks). |
-| `templates.yml` | Build all templates | Pull requests only: builds the three base templates and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
+| `templates.yml` | Build all templates (amd64 and arm64) | Pull requests only: builds the three base templates and all agent templates with `templates/docker-bake.hcl`, for each architecture on its own runner. It pushes no image. |
 | `templates.yml` | Test the base templates | On all events: builds the base templates for amd64 to Docker archives, and runs `TestBaseTemplates` on them. |
-| `templates.yml` | Build base | On `main`, each week and on a manual run, after the test of the base templates: builds, pushes and signs the base templates. The summary of the run shows their sizes. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the templates and shows a warning. |
-| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new docker image, the default base template, or on a docker image that it builds itself when the base job pushed no image. It pushes no image. |
+| `templates.yml` | Build base (amd64 and arm64) | On `main`, each week and on a manual run, after the test of the base templates: builds the base templates for each architecture on its own runner, and pushes them with no tag. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the templates and shows a warning. |
+| `templates.yml` | Publish base | After the base job, when it pushed the images: makes one image index of the two architectures for each base template, gives it the tags, and signs it. The summary of the run shows the sizes. |
+| `templates.yml` | Check `<template>` (amd64 and arm64) | After the base jobs: builds each agent template, for each architecture on its own runner, on the digest of the new docker image, the default base template, or on a docker image that it builds itself when the base job pushed no image. It pushes no image. |
 | `templates.yml` | Check the pinned checksums | Pull requests only: `make agent-pins AGENT_PINS_FLAGS=-check`. |
 | `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive. It compares the image with the layer that the daemon makes (`TestDockerfileImage`), and runs `TestAgentSmoke`, `TestAgentSmokeTerminal`, `TestAgentOAuth` and `TestModelServerAgents` on the image. A pull request that changes `internal/agents` also starts this workflow. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
 | `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex`, `gemini`, `opencode` and `docker-agent` with the latest version of the agent, and runs `TestAgentSmoke`, `TestAgentSmokeTerminal`, `TestAgentOAuth` and `TestModelServerAgents` on them. It pushes no image. |
+| `agents-latest.yml` | Pull request with the tested versions | When the drift check and the MCP check passed: `scripts/raise-agent-pins.sh` writes the versions that passed the smoke test into `templates/*/Dockerfile` and updates their checksums. Then the job opens a pull request, or changes the open one. GitHub starts no checks for it: close the pull request and open it again. The job needs the setting **Allow GitHub Actions to create and approve pull requests**. |
 | `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
 | `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
 | `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |
@@ -63,15 +65,20 @@ commit SHAs.
 | `security.yml` | Dependency review | Pull requests only: it fails when the pull request adds a dependency with a known vulnerability. |
 | `security.yml` | OpenSSF Scorecard | Weekly and manual runs on `main` only: the checks of [OpenSSF Scorecard](https://scorecard.dev/). The results are on the **Security** tab. The job does not publish them. |
 | `dco.yml` | Sign-off of the commits | Pull requests only: `scripts/dco-check.sh` looks for commits with no `Signed-off-by` line of their author or committer. It skips merge commits and the commits of Dependabot. See [Sign your commits](../../CONTRIBUTING.md#sign-your-commits). |
-| `release.yml` | Changelog and documentation, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula | See [Releases](releasing.md). |
+| `release-dry-run.yml` | GoReleaser (first, second and earlier) | Each week, on a manual run, and when a file of the release changes: `scripts/release-dry-run.sh` in the container of the release job, with the real guest artefacts. It publishes and signs nothing. The build `earlier` has a lower version. |
+| `release-dry-run.yml` | Reproducible builds | `scripts/release-compare.sh` on the files of the two builds. |
+| `release-dry-run.yml` | Packages (amd64 and arm64) | `scripts/test-packages.sh` for Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora and Rocky Linux 9: it installs the package, starts the daemon as a normal user, and runs `sandpit doctor --json` and one gVisor sandbox. While the sandbox runs, it goes back to the earlier version and upgrades again. |
+| `release-dry-run.yml` | Package repositories | The tests of `test/repofiles/packagerepo_test.go` with a new key: `apt` and `dnf` install from a local server that sends the redirects of GitHub. |
+| `release.yml` | Changelog, documentation and tests, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, digests of the base templates, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula, dnf repository, AUR package | See [Releases](releasing.md). |
 
 ### When the workflows run
 
 `guest.yml` also runs when `internal/vmm`, `internal/backend/microvm`,
 `internal/guestproto` or `internal/guest/agent` changes, for the KVM smoke
-test. `templates.yml` runs when `templates/` changes. All end-to-end jobs
-on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. `desktop.yml` runs when
-the desktop app, or the Go code or packaging that it uses, changes.
+test. `templates.yml` runs when `templates/` changes. It builds for Arm64 on
+Arm64 runners, because Node.js crashes at times in the emulation of QEMU. All
+end-to-end jobs on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. `desktop.yml` runs
+when the desktop app, or the Go code or packaging that it uses, changes.
 `security.yml` runs when source code, a package file, a workflow or the
 `Makefile` changes, and each week. The weekly run finds the
 vulnerabilities that become known when the code does not change. The
@@ -128,6 +135,9 @@ These repository variables and secrets turn on jobs or give them keys:
 | `SANDPIT_RELEASE_WINDOWS` | Variable | `true` turns on the jobs `openvmm` and `windows` of `release.yml`. |
 | `SANDPIT_RELEASE_DESKTOP` | Variable | `true` turns on the desktop jobs of `release.yml`. |
 | `SANDPIT_RELEASE_SDK` | Variable | `true` turns on the SDK jobs of `release.yml`. See [Releases](releasing.md). |
+| `SANDPIT_RELEASE_KEY` | Secret | The OpenSSH key that signs `checksums.txt` of a release. The installer and `sandpit upgrade` check this signature. See [The release key](releasing.md#the-release-key). |
+| `SANDPIT_PACKAGE_KEY` | Secret | The OpenPGP key that signs the `.rpm` packages and the apt and dnf repositories. Without it, a release has no repositories. See [Turn on the package repositories](releasing.md#turn-on-the-package-repositories). |
+| `SANDPIT_AUR_KEY` | Secret | The SSH key of the AUR account. Without it, `release.yml` pushes nothing to the AUR. See [Turn on the AUR package](releasing.md#turn-on-the-aur-package). |
 | `SANDPIT_UPDATE_PUBLIC_KEY` | Variable | The public release key of the updater of the desktop app (the output of `sandpit-update-manifest public-key`). Without it, the released apps never look for updates. |
 | `SANDPIT_UPDATE_KEY` | Secret | The ed25519 private release key in the PKCS#8 PEM form. Only the job `desktop-update-manifest` gets it. |
 | `SANDPIT_WINDOWS_CERT_PFX`, `SANDPIT_WINDOWS_CERT_PASSWORD` | Secrets | The Authenticode certificate (a PFX file in base64) and its password. Without them, the Windows files have no signature. |

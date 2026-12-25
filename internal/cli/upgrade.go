@@ -85,7 +85,8 @@ The way of the update depends on the install:
     "sandpit upgrade --rollback" goes back.
   - The .deb or .rpm package: upgrade downloads the new package, checks it
     and shows the command that installs it. In a terminal, upgrade also
-    offers to run the command.
+    offers to run the command. With the apt or dnf repository of Sandpit,
+    "apt upgrade" and "dnf upgrade" also install new versions.
   - Another way, for example Homebrew or winget: upgrade shows the command
     or the steps.
 
@@ -242,7 +243,7 @@ func (r *upgradeRun) steps() (text, command string) {
 	case update.KindPacman:
 		return "pacman installed Sandpit. Update it in the same way as you installed it, for example with your AUR helper.", ""
 	case update.KindNix:
-		return "Nix installed Sandpit. Update the flake or the channel that has it.", ""
+		return "Nix installed Sandpit. Update the flake that has it. For a Nix profile, run: nix profile upgrade sandpit", ""
 	case update.KindApp:
 		return "This program is a part of the Sandpit app. To update, open the app and go to Settings > Updates.", ""
 	case update.KindSource:

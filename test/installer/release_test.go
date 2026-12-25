@@ -60,13 +60,13 @@ func TestReleaseKeys(t *testing.T) {
 	}
 }
 
-// TestReleaseKeyScript goes through the steps of CONTRIBUTING.md ("The
+// TestReleaseKeyScript goes through the steps of docs/dev/releasing.md ("The
 // release key") in a copy of the files.
 func TestReleaseKeyScript(t *testing.T) {
 	root := repository(t)
 	dir := t.TempDir()
 	const signers, installer = "packaging/release/allowed_signers", "scripts/install.sh"
-	for _, f := range []string{signers, installer, "scripts/release-key.sh", "scripts/sign-checksums.sh"} {
+	for _, f := range []string{signers, installer, "scripts/release-key.sh", "scripts/sign-checksums.sh", "scripts/package-repository.sh"} {
 		data, err := os.ReadFile(filepath.Join(root, f))
 		if err != nil {
 			t.Fatal(err)
@@ -251,12 +251,13 @@ func TestGoReleaser(t *testing.T) {
 		t.Errorf("checksum: %+v", c.Checksum)
 	}
 	// checksums.txt covers each extra file of the release. Only its own
-	// signature is not in it.
+	// signature and the apt repository, which has a signature too, are not in
+	// it.
 	want := slices.Clone(c.Checksum.ExtraFiles)
 	if !slices.ContainsFunc(want, func(f struct{ Glob string }) bool { return f.Glob == "scripts/install.sh" }) {
 		t.Error("the release has no scripts/install.sh")
 	}
-	want = append(want, struct{ Glob string }{"dist/checksums.txt.si[g]"})
+	want = append(want, struct{ Glob string }{"dist/repository/*"}, struct{ Glob string }{"dist/checksums.txt.si[g]"})
 	if !slices.Equal(c.Release.ExtraFiles, want) {
 		t.Errorf("release.extra_files is %+v, want %+v", c.Release.ExtraFiles, want)
 	}

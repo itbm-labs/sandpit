@@ -9,7 +9,13 @@
 #   - checksums.txt and a keyless cosign (Sigstore) signature bundle of it,
 #   - checksums.txt.sig, an OpenSSH signature of checksums.txt, when the
 #     repository has the release key (scripts/release-key.sh),
-#   - an SBOM (SPDX JSON, made with syft) for each archive and package.
+#   - InRelease, Packages, sandpit.sources, sandpit.repo and
+#     sandpit-packages.asc: the apt repository and the files that add the
+#     repositories to a computer, only when the repository has the key of the
+#     packages (scripts/package-repository.sh). The .rpm packages then also
+#     have a signature,
+#   - an SBOM (SPDX JSON, made with syft and packaging/sbom) for each archive
+#     and package.
 #
 # A release has no macOS files until the end-to-end tests of the vz
 # backend (e2e-vz.yml) pass. release.yml has the macOS job, and a repository
@@ -23,7 +29,7 @@
 # the commit time. sandpit, sandpitd, sandpit-init and the credential
 # helpers are static (CGO_ENABLED=0). sandpit-vmm is the only cgo build
 # (CGO_ENABLED=1), so its result also depends on the version of the C
-# compiler and of glibc.
+# compiler and of glibc. scripts/release-compare.sh compares two builds.
 #
 # The cgo build needs gcc for amd64 and aarch64-linux-gnu-gcc for arm64.
 # On Debian and Ubuntu, install the packages gcc, gcc-aarch64-linux-gnu and
@@ -45,12 +51,10 @@
 #     app packages, tarballs, update archives and disk images of
 #     release.yml.
 #
-# Local test (no publish, no signature). Put the guest artefacts in a
-# folder, or files with any content in their place, and run:
-#   SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off \
-#     goreleaser release --snapshot --clean --skip=publish,sign
-# GLIBC_MAX=off turns the glibc check off. Use it only when the build host
-# has a newer glibc, or when the libraries are not real.
+# Local test (no publish, no signature): scripts/release-dry-run.sh. The
+# workflow release-dry-run.yml runs the same script, and installs the
+# packages. GLIBC_MAX=off turns the glibc check off. Use it only when the
+# build host has a newer glibc, or when the libraries are not real.
 
 version: 2
 
@@ -62,14 +66,18 @@ git:
   # of a release.
   ignore_tags:
     - desktop-updates
+    # The release dnf/repodata holds the metadata of the dnf repository.
+    - dnf/repodata
 
 before:
   hooks:
     - go mod download
     # gVisor runsc for the Linux packages, pinned and checked with SHA-512.
     - sh scripts/fetch-runsc.sh -a amd64 -a arm64 bin/runsc
-    # Shell completion files for the Linux packages.
+    # Shell completion files and man pages for the Linux packages and the
+    # tarballs.
     - sh scripts/completions.sh bin/completions
+    - env SOURCE_DATE_EPOCH={{ .CommitTimestamp }} go run ./packaging/man -version "{{ .Version }}" bin/man
     # The git-remote-sandpit link for the tarballs. It points to sandpit in
     # the same folder.
     - sh -c "mkdir -p bin && ln -sf sandpit bin/git-remote-sandpit"
@@ -78,6 +86,8 @@ before:
     # (bin/guest/<arch>/lib/sandpit). The target also checks the glibc
     # version that the libraries need.
     - make --no-print-directory guest-tree "GUEST_DIR={{ .Env.SANDPIT_GUEST_DIR }}"
+    # The program that writes the SBOMs, for this host (see "sboms").
+    - go build -o bin/release-sbom ./packaging/sbom
     # The GPL source archive must exist before the long builds start.
     - >-
       sh -c 'test -s "$0" || { echo "error: $0 is missing; make it with
@@ -241,6 +251,19 @@ archives:
       - src: "bin/guest/{{ .Arch }}/lib"
         dst: lib
         info: *file_info
+      # Shell completion and man pages, in the layout of /usr/share.
+      - src: bin/completions/sandpit.bash
+        dst: share/bash-completion/completions/sandpit
+        info: *file_info
+      - src: bin/completions/_sandpit
+        dst: share/zsh/site-functions/_sandpit
+        info: *file_info
+      - src: bin/completions/sandpit.fish
+        dst: share/fish/vendor_completions.d/sandpit.fish
+        info: *file_info
+      - src: bin/man
+        dst: share/man
+        info: *file_info
       # gVisor runsc and its helper binaries (scripts/fetch-runsc.sh), in
       # the same layout: lib/sandpit/runsc and lib/sandpit/gvisor-bin. The
       # daemon finds them there (internal/backend/gvisor/runscpath). So the
@@ -269,10 +292,16 @@ nfpms:
       - sandpit-credential-aws
       - sandpit-credential-gcp
       - sandpit-credential-azure
-    file_name_template: "{{ .ConventionalFileName }}"
+    # A pre-release has the version 1.4.0~rc.1 in the package, so that the
+    # final version is newer. GitHub changes a "~" in the name of a release
+    # file, and checksums.txt would then name a file that does not exist. So
+    # the file names have "-".
+    file_name_template: '{{ replace .ConventionalFileName "~" "-" }}'
     vendor: The Sandpit Authors
     homepage: https://github.com/itbm-labs/sandpit
-    maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
+    # The same address as in packaging/desktop/nfpm.yaml. The project
+    # controls this GitHub account name.
+    maintainer: The Sandpit Authors <itbm-labs@users.noreply.github.com>
     description: |-
       Sandboxes for coding agents.
       Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
@@ -397,6 +426,18 @@ nfpms:
           mode: 0644
           mtime: "{{ .CommitDate }}"
 
+      # Man pages (packaging/man).
+      - src: bin/man/man1/*.gz
+        dst: /usr/share/man/man1/
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: bin/man/man8/*.gz
+        dst: /usr/share/man/man8/
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+
       # Documentation and licence.
       - src: LICENSE
         dst: /usr/share/doc/sandpit/copyright
@@ -455,9 +496,19 @@ nfpms:
           # newuidmap and newgidmap for the rootless gVisor backend.
           - shadow-utils
 
+    # The oldest supported systems can read zstd: dpkg of Debian 12 and of
+    # Ubuntu 22.04, and rpm of RHEL 9. The package is smaller than with gzip
+    # and with the xz encoder of nfpm, and it unpacks faster.
+    deb:
+      compression: "zstd:19"
     rpm:
       summary: Sandboxes for coding agents
       group: Development/Tools
+      compression: "zstd:19"
+      # The private key of the packages (scripts/package-repository.sh key).
+      # Without it, the package has no signature.
+      signature:
+        key_file: '{{ envOrDefault "SANDPIT_PACKAGE_KEY_FILE" "" }}'
 
 checksum:
   name_template: checksums.txt
@@ -492,18 +543,31 @@ checksum:
     - &desktop_macos
       glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/Sandpit_*"
 
+# packaging/sbom unpacks each file and runs syft on its programs. So the SBOM
+# has the Go modules, and also gVisor, libkrun, the guest kernel and mke2fs.
+# GoReleaser runs the command in the folder dist.
 sboms:
   - id: archives
     artifacts: archive
+    cmd: ../bin/release-sbom
+    args: &sbom_args [-root, .., -version, "{{ .Version }}", -o, $document, $artifact]
+    env: &sbom_env
+      - SOURCE_DATE_EPOCH={{ .CommitTimestamp }}
   - id: packages
     artifacts: package
+    cmd: ../bin/release-sbom
+    args: *sbom_args
+    env: *sbom_env
 
 signs:
   # Keyless signature of the checksum file with cosign. In GitHub Actions,
   # cosign uses the OIDC token of the workflow (id-token: write). The script
   # also makes the OpenSSH signature checksums.txt.sig when the release key
-  # exists. GoReleaser does not know that file, because it expects a file
-  # from each entry here. So "extra_files" of the release adds it.
+  # exists, and it writes the signed apt repository to dist/repository when the
+  # key of the packages exists. GoReleaser does not know these files, because
+  # it expects one file from each entry here. So "extra_files" of the release
+  # adds them. The script is the last step before the upload, so all files of a
+  # release become public at the same time.
   - id: checksums
     cmd: scripts/sign-checksums.sh
     artifacts: checksum
@@ -514,7 +578,9 @@ signs:
     output: true
 
 snapshot:
-  version_template: "{{ incpatch .Version }}-next"
+  # scripts/release-dry-run.sh -V sets another version, for the test of an
+  # upgrade.
+  version_template: '{{ envOrDefault "SANDPIT_SNAPSHOT_VERSION" (print (incpatch .Version) "-next") }}'
 
 # The text of the release comes from CHANGELOG.md: release.yml gives the
 # output of scripts/release-notes.sh to GoReleaser with --release-notes. So
@@ -524,7 +590,8 @@ release:
     owner: itbm-labs
     name: sandpit
   prerelease: auto
-  # The files of checksum.extra_files, and the OpenSSH signature.
+  # The files of checksum.extra_files, the OpenSSH signature and the apt
+  # repository.
   extra_files:
     - *installer
     - *guest_source
@@ -533,6 +600,7 @@ release:
     - *winget
     - *desktop
     - *desktop_macos
+    - glob: dist/repository/*
     # GoReleaser stops when a path with no wildcard does not exist. The
     # brackets make a pattern, which can match nothing.
     - glob: "dist/checksums.txt.si[g]"

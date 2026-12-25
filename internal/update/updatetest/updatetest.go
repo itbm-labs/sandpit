@@ -241,6 +241,7 @@ func Release(version, says string) []Entry {
 		{tar.TypeReg, top + "/sandpit-credential-vault", "helper", 0o755},
 		{tar.TypeDir, top + "/lib/sandpit/", "", 0o700},
 		{tar.TypeReg, top + "/lib/sandpit/runsc", "runsc " + version, 0o755},
+		{tar.TypeReg, top + "/share/man/man1/sandpit.1.gz", "man page\n", 0o644},
 	}
 }
 

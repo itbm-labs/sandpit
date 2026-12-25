@@ -935,10 +935,10 @@ func TestDryRunPackage(t *testing.T) {
 	}
 	s := newServer(t)
 	const version = "0.3.0-rc.1"
-	s.set(version, "sandpit_0.3.0~rc.1_"+runtime.GOARCH+".deb", []byte("deb"))
-	s.set(version, "sandpit-0.3.0~rc.1-1."+rpmArch+".rpm", []byte("rpm"))
-	s.set(version, "sandpit-desktop_0.3.0~rc.1_"+runtime.GOARCH+".deb", []byte("desktop"))
-	s.set(version, "sandpit-desktop-0.3.0~rc.1-1."+rpmArch+".rpm", []byte("desktop"))
+	s.set(version, "sandpit_0.3.0-rc.1_"+runtime.GOARCH+".deb", []byte("deb"))
+	s.set(version, "sandpit-0.3.0-rc.1-1."+rpmArch+".rpm", []byte("rpm"))
+	s.set(version, "sandpit-desktop_0.3.0-rc.1_"+runtime.GOARCH+".deb", []byte("desktop"))
+	s.set(version, "sandpit-desktop-0.3.0-rc.1-1."+rpmArch+".rpm", []byte("desktop"))
 	s.release(t, version)
 
 	h := newHost(t, s, []string{"sh"}, "curl")
@@ -961,9 +961,9 @@ func TestDryRunPackage(t *testing.T) {
 	}
 	switch {
 	case debian:
-		want = "Would run: sudo apt-get install -y './sandpit_0.3.0~rc.1_" + runtime.GOARCH + ".deb'"
+		want = "Would run: sudo apt-get install -y ./sandpit_0.3.0-rc.1_" + runtime.GOARCH + ".deb"
 	case fedora:
-		want = "Would run: sudo dnf install -y './sandpit-0.3.0~rc.1-1." + rpmArch + ".rpm'"
+		want = "Would run: sudo dnf install -y ./sandpit-0.3.0-rc.1-1." + rpmArch + ".rpm"
 	}
 	h.mustRun(0, []string{want}, "--dry-run")
 

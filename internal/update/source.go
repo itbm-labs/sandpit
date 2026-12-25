@@ -272,24 +272,19 @@ func TarballName(v Version) string {
 	return "sandpit_" + v.String() + "_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz"
 }
 
-// packageNames returns the possible names of the package of a release. A
-// package writes 1.2.3-rc.1 as 1.2.3~rc.1, and an .rpm package also writes
-// each other "-" as "_".
-func packageNames(kind Kind, v Version) []string {
-	number, pre, isPre := strings.Cut(v.String(), "-")
-	tilde := func(pre string) string {
-		if !isPre {
-			return number
-		}
-		return number + "~" + pre
-	}
+// packageName returns the name of the package of a release, or "" for a kind
+// with no package. An .rpm package writes each other "-" of a pre-release as
+// "_".
+func packageName(kind Kind, v Version) string {
 	switch kind {
 	case KindDeb:
-		return []string{"sandpit_" + tilde(pre) + "_" + runtime.GOARCH + ".deb", "sandpit_" + v.String() + "_" + runtime.GOARCH + ".deb"}
+		return "sandpit_" + v.String() + "_" + runtime.GOARCH + ".deb"
 	case KindRPM:
-		arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
-		return []string{"sandpit-" + tilde(strings.ReplaceAll(pre, "-", "_")) + "-1." + arch + ".rpm",
-			"sandpit-" + v.String() + "-1." + arch + ".rpm", "sandpit_" + v.String() + "_" + runtime.GOARCH + ".rpm"}
+		number, pre, isPre := strings.Cut(v.String(), "-")
+		if isPre {
+			number += "-" + strings.ReplaceAll(pre, "-", "_")
+		}
+		return "sandpit-" + number + "-1." + map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH] + ".rpm"
 	}
-	return nil
+	return ""
 }

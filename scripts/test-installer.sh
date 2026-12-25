@@ -49,7 +49,7 @@ SH
 name: sandpit
 arch: $arch
 version: $version
-maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
+maintainer: The Sandpit Authors <itbm-labs@users.noreply.github.com>
 description: A made-up package for the tests of install.sh.
 contents:
   - src: $out/sandpit
@@ -57,6 +57,9 @@ contents:
 YAML
 	for format in deb rpm; do
 		make --no-print-directory nfpm NFPM_ARGS="package --config $out/nfpm.yaml --packager $format --target $dir/"
+	done
+	for file in "$dir"/*"~"*; do
+		[ ! -e "$file" ] || mv "$file" "$dir/$(basename "$file" | tr '~' '-')"
 	done
 done
 rm -f "$out/sandpit" "$out/nfpm.yaml"

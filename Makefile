@@ -187,7 +187,9 @@ GLIBC_CHECK_FILES ?= $(BIN_DIR)/$(VMM_BIN)
 
 # desktop_nfpm runs nfpm with packaging/desktop/nfpm.yaml for the packager
 # $(1) (deb or rpm). It writes the package to DESKTOP_DIST with the usual
-# file name of the packager. go run builds nfpm for this host.
+# file name of the packager, but with "-" for each "~" of a pre-release
+# version: GitHub changes a "~" in the name of a release file. go run builds
+# nfpm for this host.
 desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 		echo "error: the desktop packages are for Linux; GOOS is $(DESKTOP_GOOS)" >&2; exit 1; }; \
 	case '$(DESKTOP_ARCH)' in amd64|arm64) ;; *) \
@@ -200,7 +202,9 @@ desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 	DESKTOP_PKG_GLIBC='$(DESKTOP_GLIBC)' \
 	$(if $(SOURCE_DATE_EPOCH),SOURCE_DATE_EPOCH='$(SOURCE_DATE_EPOCH)') \
 	GOOS= GOARCH= CGO_ENABLED=0 $(NFPM) package --config packaging/desktop/nfpm.yaml \
-		--packager $(1) --target '$(DESKTOP_DIST)/'
+		--packager $(1) --target '$(DESKTOP_DIST)/' && \
+	(cd '$(DESKTOP_DIST)' && for f in *~*.$(1); do \
+		[ ! -f "$$f" ] || mv -f -- "$$f" "$$(printf '%s' "$$f" | tr '~' '-')" || exit 1; done)
 
 # install_file installs the file $(2) as $(3) with the mode $(1). It writes
 # a temporary file in the folder of $(3), then renames it to $(3). A
@@ -666,7 +670,7 @@ desktop-deb: desktop
 	@$(MAKE) --no-print-directory check-glibc GLIBC_CHECK_FILES=$(BIN_DIR)/$(DESKTOP_BIN) GLIBC_MAX=$(DESKTOP_GLIBC)
 	$(call desktop_nfpm,deb)
 	@if command -v dpkg-deb >/dev/null 2>&1; then \
-		deb='$(DESKTOP_DIST)/$(DESKTOP_BIN)_$(SANDPIT_DEB_VERSION)_$(DESKTOP_ARCH).deb'; \
+		deb='$(DESKTOP_DIST)/$(DESKTOP_BIN)_$(subst ~,-,$(SANDPIT_DEB_VERSION))_$(DESKTOP_ARCH).deb'; \
 		[ -f "$$deb" ] || { echo "error: nfpm did not write $$deb" >&2; exit 1; }; \
 		v="$$(dpkg-deb -f "$$deb" Version)"; \
 		[ "$$v" = '$(SANDPIT_DEB_VERSION)' ] || { \

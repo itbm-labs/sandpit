@@ -11,6 +11,10 @@
 # image of each Dockerfile with the layer that the daemon makes. It does not
 # push or sign the agent templates.
 #
+# Each build for linux/arm64 runs on an Arm64 runner of GitHub, and not in the
+# emulation of QEMU on an amd64 runner: Node.js crashes in the emulation at
+# times. So these jobs have a matrix over the architecture.
+#
 # The workflow runs each week, so that the base templates get security
 # fixes and the agents job checks the agent Dockerfiles on the new docker
 # image, the default base template. It also runs on changes in templates/.
@@ -22,14 +26,16 @@
 #     commands of each one, the message of the docker command in slim, a
 #     container in docker and full, and the display in full.
 #   - On main, on the schedule and on a manual run, the base job then
-#     builds, pushes and signs the base images. The agents job builds each
-#     agent template with templates/docker-bake.hcl on the exact digest of
-#     the new docker image.
+#     builds the base images of each platform, and pushes them with no tag.
+#     The base-index job makes one image index of the two platforms for each
+#     base template, gives it the tags, and signs it. The agents job builds
+#     each agent template with templates/docker-bake.hcl on the exact digest
+#     of the new docker image.
 #     When this repository cannot push to the registry (see Set-up), the
-#     base job only builds the base images and shows a warning. The agents
-#     job then builds each agent template on the base-docker target of the
-#     bake file. So the checks of the Dockerfiles also run before the
-#     registry is ready.
+#     base job only builds the base images and shows a warning, and the
+#     base-index job does not run. The agents job then builds each agent
+#     template on the base-docker target of the bake file. So the checks of
+#     the Dockerfiles also run before the registry is ready.
 #   - On all events, the smoke job builds each agent template for
 #     linux/amd64 with templates/docker-bake.hcl. It writes the
 #     agent image to a Docker archive. It compares the files and the config
@@ -105,23 +111,31 @@ concurrency:
 env:
   REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/itbm-labs/sandpit' }}
   TEMPLATE_VERSION: "1"
-  PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
   # A pull request cannot push a base image for the agent templates, so one
-  # job builds all the templates together.
+  # job for each architecture builds all the templates together.
   pull-request:
-    name: Build all templates
+    name: Build all templates (${{ matrix.arch }})
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      # Bake reads PLATFORMS from the environment.
+      PLATFORMS: linux/${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Bake reads PLATFORMS from the environment.
       - name: Build
         run: docker buildx bake --progress plain --file templates/docker-bake.hcl
 
@@ -210,24 +224,33 @@ jobs:
           export SANDPIT_E2E_BASE_TEMPLATES="slim=${dir}/base-slim.tar,docker=${dir}/base-docker.tar,full=${dir}/base.tar"
           make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run TestBaseTemplates"
 
-  # Builds the three base templates for all platforms. When the repository
-  # can push to the registry, the job pushes them with zstd layers,
-  # provenance and an SBOM (templates/base/publish.hcl), and signs them.
+  # Builds the three base templates for one platform. When the repository can
+  # push to the registry, the job pushes them with zstd layers, provenance
+  # and an SBOM (templates/base/publish.hcl). The images have no tag yet, so
+  # no user gets them: the base-index job gets their digests.
   base:
-    name: Build base
+    name: Build base (${{ matrix.arch }})
     needs: base-test
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      PLATFORMS: linux/${{ matrix.arch }}
     permissions:
       contents: read
       packages: write
-      id-token: write
     outputs:
-      # "true" when the job pushed and signed the images.
+      # "true" when the job pushed the images. It is the same for each
+      # architecture.
       published: ${{ steps.publish.outputs.publish }}
-      # The digest of the docker image, the base of the agent templates.
-      digest: ${{ steps.build.outputs.docker }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -249,7 +272,6 @@ jobs:
             echo "::warning title=Base images not published::This repository cannot push to ${REGISTRY}. The job only builds the base images. Set the secret GHCR_TOKEN or the variable TEMPLATE_REGISTRY (see templates.yml)."
           fi
           echo "publish=${publish}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to the registry
         if: steps.publish.outputs.publish == 'true'
@@ -258,53 +280,104 @@ jobs:
           registry: ghcr.io
           username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
           password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
-      # Bake reads PLATFORMS, REGISTRY, TEMPLATE_VERSION, DATE and REVISION
-      # from the environment. Each target pushes two tags: one with the
-      # template version, and one with the date of the build. The scheduled
-      # run uses no cache, so that it gets the security fixes.
+      # Bake reads PLATFORMS, REGISTRY, REVISION and BY_DIGEST from the
+      # environment. The scheduled run uses no cache, so that it gets the
+      # security fixes. The metadata file has the digest of each image.
       - name: Build, and push if possible
-        id: build
         env:
           PUSH: ${{ steps.publish.outputs.publish }}
           NO_CACHE: ${{ github.event_name == 'schedule' }}
           REVISION: ${{ github.sha }}
+          BY_DIGEST: ${{ steps.publish.outputs.publish }}
+          METADATA: ${{ runner.temp }}/${{ matrix.arch }}.json
         run: |
-          DATE="$(date -u +%Y%m%d)"
-          export DATE
           set --
           if [ "$PUSH" = true ]; then set -- "$@" --push; fi
           if [ "$NO_CACHE" = true ]; then set -- "$@" --no-cache; fi
-          metadata="${RUNNER_TEMP}/base-metadata.json"
-          docker buildx bake --progress plain --pull --metadata-file "$metadata" \
+          docker buildx bake --progress plain --pull --metadata-file "$METADATA" \
             --file templates/docker-bake.hcl --file templates/base/publish.hcl "$@" base-slim base-docker base
-          if [ "$PUSH" != true ]; then exit 0; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.publish.outputs.publish == 'true'
+        with:
+          name: base-digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # Makes one image index for each base template from the images of the base
+  # job, with two tags: one with the template version, and one with the date
+  # of the build. Then it signs the index and the images in it.
+  base-index:
+    name: Publish base
+    needs: base
+    if: needs.base.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      # The digest of the docker image, the base of the agent templates.
+      digest: ${{ steps.index.outputs.docker }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
+          password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: base-digests-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      # publish.hcl has the tags. The new index refers to the images of the
+      # base job and to their provenance and SBOM.
+      - name: Make the image indexes
+        id: index
+        run: |
+          DATE="$(date -u +%Y%m%d)"
+          export DATE
+          docker buildx bake --print --file templates/docker-bake.hcl --file templates/base/publish.hcl \
+            base-slim base-docker base > "${RUNNER_TEMP}/bake.json"
           for name in slim docker full; do
             target="base-${name}"
             if [ "$name" = full ]; then target=base; fi
-            digest="$(jq -er --arg target "$target" '.[$target]["containerimage.digest"]' "$metadata")"
+            tags="$(jq -er --arg target "$target" '.target[$target].tags[]' "${RUNNER_TEMP}/bake.json")"
+            set --
+            for tag in $tags; do set -- "$@" --tag "$tag"; done
+            for arch in amd64 arm64; do
+              digest="$(jq -er --arg target "$target" '.[$target]["containerimage.digest"]' "${RUNNER_TEMP}/digests/${arch}.json")"
+              set -- "$@" "${REGISTRY}/base@${digest}"
+            done
+            docker buildx imagetools create "$@"
+            digest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag" | jq -er .digest)"
             echo "${name}=${digest}" >> "$GITHUB_OUTPUT"
           done
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: steps.publish.outputs.publish == 'true'
         with:
           cosign-release: v3.1.6
       - name: Sign
-        if: steps.publish.outputs.publish == 'true'
         env:
-          SLIM: ${{ steps.build.outputs.slim }}
-          DOCKER: ${{ steps.build.outputs.docker }}
-          FULL: ${{ steps.build.outputs.full }}
+          SLIM: ${{ steps.index.outputs.slim }}
+          DOCKER: ${{ steps.index.outputs.docker }}
+          FULL: ${{ steps.index.outputs.full }}
         run: cosign sign --yes --recursive "${REGISTRY}/base@${SLIM}" "${REGISTRY}/base@${DOCKER}" "${REGISTRY}/base@${FULL}"
       # The size is the sum of the compressed layers: what a user downloads.
       # docs/templates.md has these numbers. The images are published and
       # signed at this point, so an error here does not fail the job.
       - name: Show the sizes
-        if: steps.publish.outputs.publish == 'true'
         continue-on-error: true
         env:
-          SLIM: ${{ steps.build.outputs.slim }}
-          DOCKER: ${{ steps.build.outputs.docker }}
-          FULL: ${{ steps.build.outputs.full }}
+          SLIM: ${{ steps.index.outputs.slim }}
+          DOCKER: ${{ steps.index.outputs.docker }}
+          FULL: ${{ steps.index.outputs.full }}
         run: |
           {
             echo "| Base template | Platform | Compressed size | Digest |"
@@ -320,16 +393,17 @@ jobs:
               done
           done
 
-  # Builds each agent template FROM the docker image that the base job
-  # pushed, and does not push it. When the base job did not push the image,
-  # the job builds the base-docker target of the bake file first. The matrix
-  # lists all the agent templates in templates/docker-bake.hcl (a test in
-  # internal/agents checks this).
+  # Builds each agent template FROM the docker image that the base-index job
+  # published, and does not push it. When the repository cannot push to the
+  # registry, the base-index job does not run, and this job builds the
+  # base-docker target of the bake file first. The matrix lists all the agent
+  # templates in templates/docker-bake.hcl (a test in internal/agents checks
+  # this) for each architecture.
   agents:
-    name: Check ${{ matrix.template }}
-    needs: base
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    name: Check ${{ matrix.template }} (${{ matrix.arch }})
+    needs: [base, base-index]
+    if: ${{ !cancelled() && needs.base.result == 'success' && needs.base-index.result != 'failure' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -338,6 +412,14 @@ jobs:
       fail-fast: false
       matrix:
         template: [antigravity, claude-code, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      PLATFORMS: linux/${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -346,14 +428,13 @@ jobs:
         id: base
         if: needs.base.outputs.published == 'true'
         env:
-          BASE_DIGEST: ${{ needs.base.outputs.digest }}
+          BASE_DIGEST: ${{ needs.base-index.outputs.digest }}
         run: |
           if [ -z "$BASE_DIGEST" ]; then
-            echo "::error::The base job gave no image digest."
+            echo "::error::The base-index job gave no image digest."
             exit 1
           fi
           echo "image=${REGISTRY}/base@${BASE_DIGEST}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # The login lets the job pull a base image that is not public, for
       # example in a fork.

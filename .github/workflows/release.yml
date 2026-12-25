@@ -1,4 +1,4 @@
-# Release of Sandpit. A tag v* starts this workflow. It has fourteen jobs:
+# Release of Sandpit. A tag v* starts this workflow. It has seventeen jobs:
 #
 #   1. guest: .github/workflows/guest.yml builds the guest artefacts of
 #      the microVM backends for amd64 and arm64, or gets them from its
@@ -47,10 +47,12 @@
 #      packages with the guest artefacts, writes checksums.txt and the
 #      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and
 #      publishes a GitHub release with the text of CHANGELOG.md for this
-#      version (scripts/release-notes.sh). When the secret
-#      SANDPIT_RELEASE_KEY exists, it also signs checksums.txt with this
-#      OpenSSH key (scripts/release-key.sh). The release also has the
-#      installer (scripts/install.sh), the GPL source
+#      version (scripts/release-notes.sh). When the secret SANDPIT_RELEASE_KEY
+#      exists, it also signs checksums.txt with this OpenSSH key
+#      (scripts/release-key.sh). When the secret SANDPIT_PACKAGE_KEY exists, it
+#      signs the .rpm packages and makes the apt and the dnf repository
+#      (scripts/package-repository.sh). The release also has the installer
+#      (scripts/install.sh), the GPL source
 #      archive of the guest artefacts (packaging/guest/build-source.sh),
 #      the macOS tarballs when the darwin job ran, the Windows installers
 #      and winget manifests when the windows job ran, and the desktop
@@ -91,7 +93,9 @@
 #      stops the release when CHANGELOG.md has no section for the version,
 #      or when a page still says that there is no release. When the SDK jobs
 #      are on, it also looks for pages that say that the SDK packages are
-#      not published.
+#      not published. Then scripts/release-gate.sh stops the release when the
+#      commit of the tag is not on main. It waits for the workflows of the
+#      push to main, and stops the release when one of them is not green.
 #  14. base-digests: before the builds, it gets the digests of the published
 #      base templates (make base-digests) and checks that templates.yml
 #      signed these images on the main branch. The builds pin the base
@@ -105,6 +109,15 @@
 #      repository variable SANDPIT_HOMEBREW_TAP (OWNER/homebrew-NAME) and
 #      the secret SANDPIT_HOMEBREW_TAP_TOKEN (a token that can write to
 #      that repository) exist. A pre-release does not go to the tap.
+#  16. dnf-repository: after a release with package repositories, it uploads
+#      the signed metadata of the dnf repository to the GitHub release with
+#      the tag dnf/repodata. Without the secret SANDPIT_PACKAGE_KEY, it does
+#      not run. A pre-release does not go to the repository. The apt repository
+#      needs no job: it is in the files of the release.
+#  17. aur: after the release, it writes the files of the AUR package
+#      sandpit-bin (scripts/aur-package.sh) for the .deb packages. It pushes
+#      them to the AUR only when the secret SANDPIT_AUR_KEY (the private SSH key
+#      of the AUR account) exists. A pre-release does not go to the AUR.
 #
 # The release job runs in an Ubuntu 22.04 container, pinned by digest.
 # sandpit-vmm is a cgo build, and it needs the glibc version of the build
@@ -113,6 +126,16 @@
 # later. A GoReleaser hook ("make check-glibc") stops the release when
 # sandpit-vmm or libkrun needs a newer glibc. Change the tag and the digest
 # of the image together.
+#
+# No job uses a shared cache of Go modules or of builds (cache: false). A job
+# of another workflow can write such a cache, and a release must not depend on
+# it. The guest artefacts come from the cache of guest.yml, which only a run on
+# main writes for a tag to read.
+#
+# release-dry-run.yml builds the same files with no publish and no signature,
+# and installs the packages on each distribution. When you change the
+# container, the tools or the steps of the release job, change that workflow
+# too. A test in test/repofiles compares the versions.
 #
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 # GoReleaser is pinned to the version that checked .goreleaser.yaml.
@@ -128,9 +151,14 @@ permissions:
 
 jobs:
   check:
-    name: Changelog and documentation
+    name: Changelog, documentation and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The job waits for the tests of the commit on main.
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      # Read the results of the workflow runs.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,6 +172,18 @@ jobs:
             set -- --sdk
           fi
           sh scripts/release-check.sh "$@" "$GITHUB_REF_NAME"
+      # The end-to-end tests of the vz backend take up to three hours. While
+      # the release has no macOS files, it does not wait for them.
+      - name: Check that the commit is on main and that its tests are green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DARWIN_JOBS: ${{ vars.SANDPIT_RELEASE_DARWIN }}
+        run: |
+          set -eu
+          if [ "$DARWIN_JOBS" != true ]; then
+            set -- -o e2e-vz.yml
+          fi
+          sh scripts/release-gate.sh "$@" "$(git rev-parse HEAD)"
 
   guest:
     name: Guest artefacts
@@ -168,6 +208,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -228,6 +269,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # The vz backend boots the guest kernel of the architecture of the
       # Mac: Image on arm64 and bzImage on amd64. The guest tools (mke2fs)
       # and the guest agent are Linux programs of the same architecture.
@@ -413,6 +455,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # The lowest version that desktop/frontend/package.json permits.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -724,6 +767,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # The lowest version that desktop/frontend/package.json permits.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -809,6 +853,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # The lowest version that desktop/frontend/package.json permits.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -978,6 +1023,8 @@ jobs:
     if: ${{ !cancelled() && needs.guest.result == 'success' && needs.base-digests.result == 'success' && (needs.darwin.result == 'success' || needs.darwin.result == 'skipped') && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.openvmm.result == 'skipped')) && (needs.desktop-linux-packages.result == 'success' || needs.desktop-linux-packages.result == 'skipped') && (needs.desktop-macos-dmg.result == 'success' || needs.desktop-macos-dmg.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      dnf: ${{ steps.dnf.outputs.dnf }}
     container:
       image: ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     permissions:
@@ -987,22 +1034,17 @@ jobs:
       id-token: write
     steps:
       # The image has no Git, and actions/checkout needs Git for a clone
-      # with the tags. gcc and the arm64 cross compiler build sandpit-vmm
-      # against glibc 2.35. apt installs the C library of the target
-      # (libc6-dev-arm64-cross) only as a recommended package, so the step
-      # names it. The GoReleaser hooks use make and readelf (binutils).
-      # scripts/fetch-runsc.sh uses zstd. scripts/sign-checksums.sh uses
-      # ssh-keygen (openssh-client).
-      - name: Install the build tools
+      # with the tags. scripts/release-tools.sh installs the other tools.
+      - name: Install Git
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            binutils ca-certificates curl gcc gcc-aarch64-linux-gnu git gzip libc6-dev \
-            libc6-dev-arm64-cross make openssh-client tar xz-utils zstd
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install the build tools
+        run: sh scripts/release-tools.sh
       # The container runs as root, but the runner user owns the checkout.
       # Git refuses a repository of another user without this setting.
       - name: Trust the checkout
@@ -1010,6 +1052,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -1100,6 +1143,18 @@ jobs:
         env:
           SANDPIT_RELEASE_KEY: ${{ secrets.SANDPIT_RELEASE_KEY }}
         run: scripts/release-key.sh prepare "$RUNNER_TEMP/release-key" >> "$GITHUB_ENV"
+      # The key signs the .rpm packages and the package repositories. The step
+      # stops the release when the key does not agree with
+      # packaging/release/packages.asc. With no key at all, it only tells it.
+      - name: Prepare the key of the packages
+        env:
+          SANDPIT_PACKAGE_KEY: ${{ secrets.SANDPIT_PACKAGE_KEY }}
+        run: scripts/package-repository.sh key "$RUNNER_TEMP/package-key" >> "$GITHUB_ENV"
+      # GoReleaser signs its own packages. The signature comes before
+      # checksums.txt.
+      - name: Sign the packages of the desktop app
+        if: needs.desktop-linux-packages.result == 'success'
+        run: scripts/package-repository.sh sign "$SANDPIT_GUEST_DIR"/desktop/*.rpm
 
       # GoReleaser refuses a checkout with new files, but Git ignores bin/.
       - name: Write the release notes
@@ -1111,7 +1166,9 @@ jobs:
         with:
           distribution: goreleaser
           version: v2.20.3
-          args: release --clean --release-notes=bin/release-notes.md
+          # The order of the programs in the archives is the order in which the
+          # builds end. With one task at a time, it is always the same.
+          args: release --clean --parallelism=1 --release-notes=bin/release-notes.md
         env:
           BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1124,6 +1181,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The job dnf-repository publishes the metadata. It does not get the key.
+      - name: Write the metadata of the dnf repository
+        id: dnf
+        run: |
+          set -eu
+          set -- dist/*.rpm
+          for f in "$SANDPIT_GUEST_DIR"/desktop/*.rpm; do
+            [ ! -f "$f" ] || set -- "$@" "$f"
+          done
+          scripts/package-repository.sh dnf -v "${GITHUB_REF_NAME#v}" dist/dnf "$@"
+          [ ! -d dist/dnf ] || echo "dnf=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.dnf.outputs.dnf == 'true'
+        with:
+          name: sandpit-dnf-repository
+          path: dist/dnf
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove the key of the packages
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/package-key"
       - name: Remove the release key
         if: always()
         run: rm -f "$RUNNER_TEMP/release-key"
@@ -1248,6 +1326,119 @@ jobs:
             commit -m "sandpit $version"
           git -C "$tap" -c credential.helper= -c credential.helper="$helper" push origin HEAD
 
+  dnf-repository:
+    name: dnf repository
+    needs: release
+    # The release job needs jobs that can be off, so "if" checks its result. A
+    # version with a "-" is a pre-release.
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.dnf == 'true' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: dnf-repository
+    permissions:
+      # Upload the metadata to the release dnf/repodata.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-dnf-repository
+          path: metadata
+      # The release is a pre-release, so that it is never the latest release of
+      # the repository. The file repomd.xml and its signature come last: until
+      # then, dnf reads the old lists. The old lists stay, because a computer
+      # can read them at this moment. A fix of an older version does not replace
+      # a newer version.
+      - name: Publish the metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=dnf/repodata
+          newest="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts \
+            --limit 100 --json tagName --jq '.[].tagName' | grep '^v[0-9]' | sort -V | tail -n 1)"
+          if [ "$newest" != "$GITHUB_REF_NAME" ]; then
+            echo "::notice::The newest release is $newest, so $GITHUB_REF_NAME does not go to the dnf repository."
+            exit 0
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "dnf repository" \
+              --notes "The metadata of the dnf repository of Sandpit. dnf reads it. To install Sandpit, use the files of the other releases."
+          fi
+          find metadata -type f ! -name 'repomd.xml*' -exec \
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber {} +
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber metadata/repomd.xml metadata/repomd.xml.asc
+
+  aur:
+    name: AUR package
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # A step cannot use secrets in "if", so this variable tells the steps
+      # if the key exists.
+      HAVE_AUR_KEY: ${{ secrets.SANDPIT_AUR_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-checksums
+          path: ${{ runner.temp }}/checksums
+      - name: Write the files of the package
+        run: |
+          set -eu
+          sh scripts/aur-package.sh -v "${GITHUB_REF_NAME#v}" -c "$RUNNER_TEMP/checksums/checksums.txt" "$RUNNER_TEMP/sandpit-bin"
+          cat "$RUNNER_TEMP/sandpit-bin/PKGBUILD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-bin-aur
+          path: ${{ runner.temp }}/sandpit-bin
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+      - name: No AUR key
+        if: env.HAVE_AUR_KEY != 'true'
+        run: |
+          echo "::notice::The secret SANDPIT_AUR_KEY is not set: the job does not push the package to the AUR. The files are in the artefact sandpit-bin-aur."
+      # The host key is the ed25519 key that https://aur.archlinux.org shows. A
+      # version that is older than the version in the AUR does not go there.
+      - name: Push the package to the AUR
+        if: env.HAVE_AUR_KEY == 'true'
+        env:
+          AUR_KEY: ${{ secrets.SANDPIT_AUR_KEY }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/aur-key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$AUR_KEY" > "$key")
+          echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > "$RUNNER_TEMP/aur-hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/aur-hosts"
+          git clone ssh://aur@aur.archlinux.org/sandpit-bin.git "$RUNNER_TEMP/aur"
+          version="${GITHUB_REF_NAME#v}"
+          if [ -f "$RUNNER_TEMP/aur/PKGBUILD" ]; then
+            old="$(sed -n 's/^pkgver=//p' "$RUNNER_TEMP/aur/PKGBUILD")"
+            if [ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              echo "::notice::The AUR has the newer version $old, so $version does not go to the AUR."
+              exit 0
+            fi
+          fi
+          cp "$RUNNER_TEMP"/sandpit-bin/* "$RUNNER_TEMP/sandpit-bin/.SRCINFO" "$RUNNER_TEMP/aur/"
+          cd "$RUNNER_TEMP/aur"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The AUR has this package already."
+            exit 0
+          fi
+          git -c user.name='The Sandpit Authors' -c user.email='itbm-labs@users.noreply.github.com' \
+            commit -m "sandpit-bin $version"
+          git push origin HEAD:master
+
   desktop-update-manifest:
     name: Desktop app update manifests
     needs: [release, desktop-linux-packages, desktop-macos-dmg]
@@ -1271,6 +1462,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: sandpit-desktop-*
@@ -1375,6 +1567,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.22.2

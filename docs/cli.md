@@ -5821,7 +5821,8 @@ The way of the update depends on the install:
     "sandpit upgrade --rollback" goes back.
   - The .deb or .rpm package: upgrade downloads the new package, checks it
     and shows the command that installs it. In a terminal, upgrade also
-    offers to run the command.
+    offers to run the command. With the apt or dnf repository of Sandpit,
+    "apt upgrade" and "dnf upgrade" also install new versions.
   - Another way, for example Homebrew or winget: upgrade shows the command
     or the steps.
 

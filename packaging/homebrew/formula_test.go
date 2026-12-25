@@ -129,6 +129,10 @@ func TestFormulaInstallsAllPrograms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The list has no man pages.
+	if !strings.Contains(string(template), `man1.install Dir["share/man/man1/*"]`) {
+		t.Error("the formula does not install the man pages")
+	}
 	for _, f := range strings.Fields(string(out)) {
 		want := `"` + f + `"`
 		switch {
@@ -136,6 +140,9 @@ func TestFormulaInstallsAllPrograms(t *testing.T) {
 			want = `*Dir["sandpit-credential-*"]`
 		case strings.HasPrefix(f, "lib/"):
 			want = `lib.install "lib/sandpit"`
+		case strings.HasPrefix(f, "share/"):
+			// Homebrew puts the completion files into its own folders.
+			want = "generate_completions_from_executable"
 		case f == "LICENSE", f == "NOTICE", f == "README.md":
 			// Homebrew installs these files itself.
 			continue
