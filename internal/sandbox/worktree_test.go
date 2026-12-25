@@ -147,6 +147,16 @@ func TestRemoveWithWorktree(t *testing.T) {
 		t.Error("the worktree stays, or the branch is gone")
 	}
 
+	// The empty file of a shadow file does not keep the worktree.
+	sb = te.create(CreateRequest{Agent: "shell", Workspace: repo, Worktree: "shadow", Shadows: []string{"key.txt:file"}})
+	put(t, sb.Workspace, "key.txt", "x")
+	refused("a key of the user", "has 1 file that is not committed: key.txt")
+	put(t, sb.Workspace, "key.txt", "")
+	te.mustOp(te.m.RemoveWithWorktree(bg, sb.Name, false))
+	if pathExists(sb.Workspace) {
+		t.Error("the worktree with a shadow file stays")
+	}
+
 	// No worktree.
 	sb = te.create(CreateRequest{Agent: "shell", Workspace: repo})
 	refused("the main work tree", "is not a linked Git worktree")

@@ -186,18 +186,33 @@ func (u *Uncommitted) All() []string {
 // status returns the paths that git status shows, with no submodules: a check
 // of a submodule would use its configuration. A Git repository in the work
 // tree has a "/" at the end.
-func (t *HostTree) status(ctx context.Context) ([]string, error) {
+// An untracked file with no content at one of places is not in the result.
+func (t *HostTree) status(ctx context.Context, places ...string) ([]string, error) {
 	list, err := t.list(ctx, nil, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil {
 		return nil, fmt.Errorf("read the changes of %s: %w", t.top, err)
 	}
 	var out []string
 	for _, e := range list {
-		if len(e) >= 4 && e[2] == ' ' {
-			out = append(out, e[3:])
+		if len(e) < 4 || e[2] != ' ' {
+			continue
+		}
+		if name := e[3:]; e[:2] != "??" || !slices.Contains(places, name) || !t.empty(name) {
+			out = append(out, name)
 		}
 	}
 	return out, nil
+}
+
+// empty tells if name, a path of git status, is a file with no content.
+func (t *HostTree) empty(name string) bool {
+	root, err := os.OpenRoot(t.top)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	fi, err := root.Lstat(filepath.FromSlash(name))
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == 0
 }
 
 // Uncommitted returns the files that git status shows. It leaves out

@@ -103,7 +103,13 @@ func (m *manager) checkWorktreeRemove(ctx context.Context, sb *Sandbox) (*worksp
 	}
 	ctx, cancel := context.WithTimeout(ctx, worktreeLimit)
 	defer cancel()
-	s, err := workspace.InspectWorktree(ctx, ws.Path, drop)
+	var places []string
+	for _, p := range sb.ShadowFiles {
+		if rel, ok := strings.CutPrefix(p, sb.Workdir+"/"); ok {
+			places = append(places, rel)
+		}
+	}
+	s, err := workspace.InspectWorktree(ctx, ws.Path, drop, places...)
 	if err != nil {
 		return nil, newError(CodeInternal, "Check it with: "+gitCommand(ws.Path, "status")+". "+only,
 			"cannot check the worktree %s: %s", ws.Path, cleanText(err.Error(), maxErrText))
