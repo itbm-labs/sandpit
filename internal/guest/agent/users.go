@@ -200,7 +200,7 @@ func (s sysRoot) lookupGroupID(name string) int {
 	}
 	d := parseDB(data, 4)
 	if i := d.find(name); i >= 0 {
-		if gid, err := strconv.ParseUint(d.lines[i].fields[2], 10, 32); err == nil {
+		if gid, err := strconv.ParseUint(d.lines[i].fields[2], 10, 31); err == nil {
 			return int(gid)
 		}
 	}
