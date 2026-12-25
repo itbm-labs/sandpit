@@ -531,6 +531,10 @@ The manager builds `guestproto.Config.Env`:
   secret variable wins over a variable of a built-in service.
 - The adapter environment, then the user environment (`--env`).
 - `SANDPIT=1`, `SANDPIT_SANDBOX=<name>`.
+- `IS_SANDBOX=1`, `SANDBOX_NAME=<name>`, `SANDBOX_ID=<id>` and
+  `WORKSPACE_DIR=<workdir>` (`markerEnv`). Other sandbox products have the
+  same names. The user environment cannot change them. A kit with `sbx@1`
+  sets them again in the guest.
 - `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`, only when the sandbox
   forwards the SSH agent. The user environment cannot change it.
 

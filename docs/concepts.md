@@ -692,6 +692,9 @@ The guest gets these environment variables:
 | `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal` |
 | `SANDPIT` | `1` |
 | `SANDPIT_SANDBOX` | The sandbox name. |
+| `IS_SANDBOX` | `1` |
+| `SANDBOX_NAME`, `SANDBOX_ID` | The name and the ID of the sandbox. |
+| `WORKSPACE_DIR` | The folder in which the agent starts: the workspace, or the working folder of the template for a sandbox with no workspace. |
 | `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |
 | `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` | The system CA bundle, with the Sandpit CA added. |
 | Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |
