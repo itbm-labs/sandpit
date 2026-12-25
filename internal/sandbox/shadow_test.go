@@ -201,10 +201,10 @@ func TestUpdateShadowFiles(t *testing.T) {
 	te.reopen()
 	step([]string{"node_modules"}, nil, "new.env 3 file, node_modules 1 folder")
 	now := te.get(sb.ID)
-	if files := now.currentSettings().shadowFiles(); !slices.Equal(files, []string{ws + "/new.env"}) {
+	if files := now.currentSettings().shadowFiles(); !slices.Equal(files, []string{guestPath(ws) + "/new.env"}) {
 		t.Errorf("files %q", files)
 	}
-	if want := []string{oldShadowPath(0), ws + "/node_modules", oldShadowPath(2), ws + "/new.env"}; !slices.Equal(exportShadowDirs(now), want) {
+	if want := []string{oldShadowPath(0), guestPath(ws) + "/node_modules", oldShadowPath(2), guestPath(ws) + "/new.env"}; !slices.Equal(exportShadowDirs(now), want) {
 		t.Errorf("folders of the manifest %q, want %q", exportShadowDirs(now), want)
 	}
 }
