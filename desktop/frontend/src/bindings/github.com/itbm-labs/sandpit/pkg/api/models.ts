@@ -186,6 +186,39 @@ export interface BrowserApproval {
 }
 
 /**
+ * BuilderCreate Makes the sandbox a builder sandbox for one build of an image. The
+ * client has a lease on it. When the client does not renew the lease in
+ * time (`renewLease`), the daemon ends the build. End the lease with
+ * `releaseBuilder`.
+ */
+export interface BuilderCreate {
+    /**
+     * Cache The key of the build cache. The builders with the same key,
+     * template and backend share one cache. While a build uses the
+     * cache, another build gets a builder with no cache. With no key,
+     * the builder goes at the end of the build.
+     */
+    "cache"?: string | null;
+
+    /**
+     * LeaseId The ID of the lease. Make it from random bytes, and keep it private.
+     */
+    "lease_id": string;
+
+    /**
+     * LeaseSeconds How long the builder stays with no `renewLease`.
+     */
+    "lease_seconds": number;
+
+    /**
+     * LocalImages Let the registry mirror give the builder the images of the
+     * templates on the host. A build that starts from a template then
+     * downloads nothing.
+     */
+    "local_images"?: boolean | null;
+}
+
+/**
  * ClientAccess How the client of this request is connected, and its scope.
  */
 export interface ClientAccess {
@@ -356,6 +389,12 @@ export interface DaemonSettingsUpdate {
  */
 export interface DiskUsage {
     /**
+     * BuildCacheBytes The size of the builder sandboxes, which keep the build cache.
+     * They are not in `sandboxes`. `total_bytes` includes it.
+     */
+    "build_cache_bytes"?: number | null;
+
+    /**
      * MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
      */
     "mirror_bytes"?: number | null;
@@ -453,6 +492,8 @@ export interface Error {
      *   the operation needs.
      * - `display_off`: the sandbox has no display. The display is
      *   fixed at create.
+     * - `builder_lost`: the builder sandbox with the build cache did
+     *   not start, and the daemon removed it. Try again one time.
      */
     "reason"?: string | null;
 }
@@ -1153,6 +1194,7 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
+    OperationKindBuilderRelease = "builder.release",
     OperationKindKitPull = "kit.pull",
     OperationKindMcpLogin = "mcp.login",
     OperationKindSandboxCreate = "sandbox.create",
@@ -1164,6 +1206,7 @@ export enum OperationKind {
     OperationKindSecretLogin = "secret.login",
     OperationKindTemplateImport = "template.import",
     OperationKindTemplatePull = "template.pull",
+    OperationKindTemplatePush = "template.push",
     OperationKindTemplateSave = "template.save",
 };
 
@@ -2242,6 +2285,11 @@ export interface Sandbox {
     "backend": string;
 
     /**
+     * Builder Set only for a builder sandbox, which builds images and can keep the build cache.
+     */
+    "builder"?: SandboxBuilder | null;
+
+    /**
      * Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
      */
     "clone"?: CloneInfo | null;
@@ -2379,6 +2427,26 @@ export interface Sandbox {
 }
 
 /**
+ * SandboxBuilder Set only for a builder sandbox, which builds images and can keep the build cache.
+ */
+export interface SandboxBuilder {
+    /**
+     * Cache The key of the build cache. Not set for a builder with no cache.
+     */
+    "cache"?: string | null;
+
+    /**
+     * InUse True while a build uses the builder.
+     */
+    "in_use": boolean;
+
+    /**
+     * UsedAt The end of the last build, or the start of the first one.
+     */
+    "used_at"?: string | null;
+}
+
+/**
  * SandboxCreate defines model for SandboxCreate.
  */
 export interface SandboxCreate {
@@ -2407,6 +2475,14 @@ export interface SandboxCreate {
      * host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
      */
     "backend"?: string | null;
+
+    /**
+     * Builder Makes the sandbox a builder sandbox for one build of an image. The
+     * client has a lease on it. When the client does not renew the lease in
+     * time (`renewLease`), the daemon ends the build. End the lease with
+     * `releaseBuilder`.
+     */
+    "builder"?: BuilderCreate | null;
 
     /**
      * Credentials Give the sandbox the credential services of its agent and the

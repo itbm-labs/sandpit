@@ -23,6 +23,18 @@ export type BackendInfo = components["schemas"]["BackendInfo"];
 /** The schema BrowserApproval of the API. */
 export type BrowserApproval = components["schemas"]["BrowserApproval"];
 
+/** The schema BuildCacheClear of the API. */
+export type BuildCacheClear = components["schemas"]["BuildCacheClear"];
+
+/** The schema BuilderCreate of the API. */
+export type BuilderCreate = components["schemas"]["BuilderCreate"];
+
+/** The schema BuilderLease of the API. */
+export type BuilderLease = components["schemas"]["BuilderLease"];
+
+/** The schema BuilderRelease of the API. */
+export type BuilderRelease = components["schemas"]["BuilderRelease"];
+
 /** The schema BundleDisk of the API. */
 export type BundleDisk = components["schemas"]["BundleDisk"];
 
@@ -320,6 +332,9 @@ export type SSHSignRequest = components["schemas"]["SSHSignRequest"];
 /** The schema Sandbox of the API. */
 export type Sandbox = components["schemas"]["Sandbox"];
 
+/** The schema SandboxBuilder of the API. */
+export type SandboxBuilder = components["schemas"]["SandboxBuilder"];
+
 /** The schema SandboxBundleManifest of the API. */
 export type SandboxBundleManifest = components["schemas"]["SandboxBundleManifest"];
 
@@ -415,6 +430,9 @@ export type Template = components["schemas"]["Template"];
 
 /** The schema TemplatePull of the API. */
 export type TemplatePull = components["schemas"]["TemplatePull"];
+
+/** The schema TemplatePush of the API. */
+export type TemplatePush = components["schemas"]["TemplatePush"];
 
 /** The schema TemplateRef of the API. */
 export type TemplateRef = components["schemas"]["TemplateRef"];

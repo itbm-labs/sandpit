@@ -11,6 +11,7 @@ from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.builder_create import BuilderCreate
     from ..models.display_size import DisplaySize
     from ..models.kit_options import KitOptions
     from ..models.kit_ref_args import KitRefArgs
@@ -129,6 +130,10 @@ class SandboxCreate:
             not change after the create. It does not change the credentials
             of the kits.
              Default: True.
+        builder (BuilderCreate | Unset): Makes the sandbox a builder sandbox for one build of an image. The
+            client has a lease on it. When the client does not renew the lease in
+            time (`renewLease`), the daemon ends the build. End the lease with
+            `releaseBuilder`.
     """
 
     agent: str
@@ -157,6 +162,7 @@ class SandboxCreate:
     kit_options: KitOptions | Unset = UNSET
     mcp: bool | Unset = True
     credentials: bool | Unset = True
+    builder: BuilderCreate | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -253,6 +259,10 @@ class SandboxCreate:
 
         credentials = self.credentials
 
+        builder: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.builder, Unset):
+            builder = self.builder.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -310,11 +320,14 @@ class SandboxCreate:
             field_dict["mcp"] = mcp
         if credentials is not UNSET:
             field_dict["credentials"] = credentials
+        if builder is not UNSET:
+            field_dict["builder"] = builder
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.builder_create import BuilderCreate  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.kit_options import KitOptions  # noqa: PLC0415
         from ..models.kit_ref_args import KitRefArgs  # noqa: PLC0415
@@ -439,6 +452,13 @@ class SandboxCreate:
 
         credentials = d.pop("credentials", UNSET)
 
+        _builder = d.pop("builder", UNSET)
+        builder: BuilderCreate | Unset
+        if isinstance(_builder, Unset):
+            builder = UNSET
+        else:
+            builder = BuilderCreate.from_dict(_builder)
+
         sandbox_create = cls(
             agent=agent,
             name=name,
@@ -466,6 +486,7 @@ class SandboxCreate:
             kit_options=kit_options,
             mcp=mcp,
             credentials=credentials,
+            builder=builder,
         )
 
         sandbox_create.additional_properties = d

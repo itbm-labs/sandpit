@@ -85,6 +85,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	}
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
+	fillSandboxBuilder(&out, sb)
 	return out
 }
 

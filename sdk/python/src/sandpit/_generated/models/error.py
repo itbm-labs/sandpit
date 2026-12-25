@@ -41,6 +41,8 @@ class Error:
               the operation needs.
             - `display_off`: the sandbox has no display. The display is
               fixed at create.
+            - `builder_lost`: the builder sandbox with the build cache did
+              not start, and the daemon removed it. Try again one time.
     """
 
     code: str

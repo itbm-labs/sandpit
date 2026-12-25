@@ -43,7 +43,7 @@ var wantScopes = map[string][]string{
 		"deleteTemplate",
 		"pullKit", "removeKit", "removeHostMount", "removeVolume", "recreateSandbox", "importTemplate",
 		"connectSandboxSSH",
-		"connectSandboxDisplay",
+		"connectSandboxDisplay", "renewLease", "releaseBuilder",
 	},
 	"admin": {
 		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret",
@@ -53,7 +53,7 @@ var wantScopes = map[string][]string{
 		"getSandboxExportManifest", "exportSandbox", "checkSandboxImport", "importSandbox",
 		"putMcpServer", "deleteMcpServer", "approveMcpServer", "startMcpLogin", "deleteMcpLogin",
 		"reloadOrgPolicy", "putEventSinkCredential", "putSecretHelper", "listSecretHelperKeys",
-		"getDaemonProfile",
+		"getDaemonProfile", "clearBuildCache", "exportTemplate", "pushTemplate",
 	},
 }
 

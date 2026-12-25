@@ -72,11 +72,13 @@ port on a loopback address only.
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
+| `renewLease` | POST | `/v1/sandboxes/{id}/lease` | `run` |
 | `getSandboxMcp` | GET | `/v1/sandboxes/{id}/mcp` | `read` |
 | `unpublishPort` | DELETE | `/v1/sandboxes/{id}/ports` | `run` |
 | `listPorts` | GET | `/v1/sandboxes/{id}/ports` | `read` |
 | `publishPort` | POST | `/v1/sandboxes/{id}/ports` | `run` |
 | `recreateSandbox` | POST | `/v1/sandboxes/{id}/recreate` | `run` |
+| `releaseBuilder` | POST | `/v1/sandboxes/{id}/release` | `run` |
 | `getSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh` | `read` |
 | `connectSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh/connect` | `run` |
 | `startSandbox` | POST | `/v1/sandboxes/{id}/start` | `run` |
@@ -89,6 +91,7 @@ port on a loopback address only.
 | `putSecretHelper` | PUT | `/v1/secrets/{scope}/{name}/helper` | `admin` |
 | `startSecretLogin` | POST | `/v1/secrets/{scope}/{name}/login` | `admin` |
 | `listServices` | GET | `/v1/services` | `read` |
+| `clearBuildCache` | DELETE | `/v1/system/build-cache` | `admin` |
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |
 | `getSystemInfo` | GET | `/v1/system/info` | `read` |
@@ -105,8 +108,10 @@ port on a loopback address only.
 | `listTemplates` | GET | `/v1/templates` | `read` |
 | `importTemplate` | POST | `/v1/templates/import` | `run` |
 | `pullTemplate` | POST | `/v1/templates/pull` | `run` |
+| `pushTemplate` | POST | `/v1/templates/push` | `admin` |
 | `saveTemplate` | POST | `/v1/templates/save` | `run` |
 | `deleteTemplate` | DELETE | `/v1/templates/{id}` | `run` |
+| `exportTemplate` | GET | `/v1/templates/{id}/archive` | `admin` |
 | `listTokens` | GET | `/v1/tokens` | `admin` |
 | `createToken` | POST | `/v1/tokens` | `admin` |
 | `deleteToken` | DELETE | `/v1/tokens/{id}` | `admin` |

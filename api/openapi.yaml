@@ -130,7 +130,8 @@ paths:
           in: query
           description: |
             Also show the helper sandboxes that run local MCP servers (the
-            sandboxes with `helper`). The daemon makes and removes them.
+            sandboxes with `helper`) and the builder sandboxes (the
+            sandboxes with `builder`). The daemon makes and removes them.
           schema: {type: boolean, default: false}
       responses:
         "200":
@@ -161,6 +162,11 @@ paths:
         and the host paths of `kit_options`. With a `run` token, the
         workspace, the sources of `mounts` and the base of `worktree` must
         be in the roots of the token.
+
+        With `builder`, the answer is the operation of a builder sandbox.
+        Only `agent` (`shell`), `template`, `backend`, `resources` and
+        `pull` can have a value then. When the operation fails with the
+        reason `builder_lost`, send the request again one time.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -244,6 +250,52 @@ paths:
       responses:
         "202":
           description: The operation that stops the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/lease:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [sandboxes]
+      operationId: renewLease
+      x-sandpit-scope: run
+      summary: Renew the lease of a builder sandbox.
+      description: |
+        Starts the lease time of a builder sandbox again. When the lease
+        ended, or when the lease is not the one of the builder, the answer
+        is `conflict`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BuilderLease"}
+      responses:
+        "204":
+          description: The lease time starts again.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/release:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [sandboxes]
+      operationId: releaseBuilder
+      x-sandpit-scope: run
+      summary: End the lease of a builder sandbox at the end of a build.
+      description: |
+        A builder with a build cache stops, and the next build gets it.
+        Another builder goes. With `keep`, the builder becomes an ordinary
+        sandbox and runs on. You do not have to wait for the end of the
+        operation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BuilderRelease"}
+      responses:
+        "202":
+          description: The operation that ends the use of the builder.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
@@ -677,7 +729,7 @@ paths:
       summary: Cancel a long operation.
       description: |
         Cancels an operation that has not ended. These kinds can be
-        cancelled: `secret.login`, `template.save`, `template.import`,
+        cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
         `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
         ends in the state `failed`, with the error code `conflict` and the
         message "the operation was cancelled". An operation of another kind,
@@ -1108,6 +1160,57 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/templates/push:
+    post:
+      tags: [templates]
+      operationId: pushTemplate
+      x-sandpit-scope: admin
+      summary: Push a template to a registry.
+      description: |
+        Copies a template to a registry, with the registry credentials of
+        the host user (the Docker configuration and its credential
+        helpers). The daemon first looks for secret values and placeholders
+        in the image, and refuses the push with `conflict` when it finds
+        one. The operation has the kind `template.push`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TemplatePush"}
+      responses:
+        "202":
+          description: The operation that pushes the template.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/templates/{id}/archive:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Template ID, digest or reference.
+        schema: {type: string}
+    get:
+      tags: [templates]
+      operationId: exportTemplate
+      x-sandpit-scope: admin
+      summary: Export a template as an image archive.
+      description: |
+        Streams the image of a template as a tar archive. The archive is an
+        OCI image layout and also a Docker archive, so `docker load` and
+        `importTemplate` read it. The daemon first looks for secret values
+        and placeholders in the image, and answers `conflict` when it finds
+        one.
+      responses:
+        "200":
+          description: The image archive.
+          content:
+            application/x-tar:
+              schema: {type: string, format: binary}
+        default: {$ref: "#/components/responses/Error"}
   /v1/templates/{id}:
     parameters:
       - name: id
@@ -1341,6 +1444,22 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/MirrorClear"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/build-cache:
+    delete:
+      tags: [system]
+      operationId: clearBuildCache
+      x-sandpit-scope: admin
+      summary: Remove the build cache.
+      description: |
+        Removes the builder sandboxes that keep the build cache and that no
+        build uses.
+      responses:
+        "200":
+          description: The builder sandboxes are gone.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BuildCacheClear"}
         default: {$ref: "#/components/responses/Error"}
   /v1/system/settings:
     get:
@@ -2454,6 +2573,8 @@ components:
               the operation needs.
             - `display_off`: the sandbox has no display. The display is
               fixed at create.
+            - `builder_lost`: the builder sandbox with the build cache did
+              not start, and the daemon removed it. Try again one time.
     SandboxState:
       type: string
       enum: [creating, stopped, starting, running, stopping, removing, error]
@@ -2645,6 +2766,60 @@ components:
             and the gateway adds no secret to its requests. This value does
             not change after the create. It does not change the credentials
             of the kits.
+        builder: {$ref: "#/components/schemas/BuilderCreate"}
+    BuilderCreate:
+      type: object
+      description: |
+        Makes the sandbox a builder sandbox for one build of an image. The
+        client has a lease on it. When the client does not renew the lease in
+        time (`renewLease`), the daemon ends the build. End the lease with
+        `releaseBuilder`.
+      required: [lease_id, lease_seconds]
+      properties:
+        cache:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+          description: |
+            The key of the build cache. The builders with the same key,
+            template and backend share one cache. While a build uses the
+            cache, another build gets a builder with no cache. With no key,
+            the builder goes at the end of the build.
+        lease_id:
+          type: string
+          pattern: "^[0-9a-f]{16,64}$"
+          description: The ID of the lease. Make it from random bytes, and keep it private.
+        lease_seconds:
+          type: integer
+          minimum: 10
+          maximum: 3600
+          description: How long the builder stays with no `renewLease`.
+        local_images:
+          type: boolean
+          default: false
+          description: |
+            Let the registry mirror give the builder the images of the
+            templates on the host. A build that starts from a template then
+            downloads nothing.
+    BuilderLease:
+      type: object
+      required: [lease_id]
+      properties:
+        lease_id: {type: string, description: The ID of the lease from the create request.}
+    BuilderRelease:
+      type: object
+      required: [lease_id]
+      properties:
+        lease_id: {type: string, description: The ID of the lease from the create request.}
+        keep: {type: boolean, default: false, description: Keep the builder as an ordinary sandbox.}
+    SandboxBuilder:
+      type: object
+      readOnly: true
+      description: Set only for a builder sandbox, which builds images and can keep the build cache.
+      required: [in_use]
+      properties:
+        cache: {type: string, description: The key of the build cache. Not set for a builder with no cache.}
+        in_use: {type: boolean, description: True while a build uses the builder.}
+        used_at: {type: string, format: date-time, description: "The end of the last build, or the start of the first one."}
     SSHAgentConfig:
       type: object
       description: |
@@ -2779,6 +2954,7 @@ components:
         review: {$ref: "#/components/schemas/ReviewInfo"}
         kit: {$ref: "#/components/schemas/SandboxKitSummary"}
         helper: {$ref: "#/components/schemas/SandboxHelper"}
+        builder: {$ref: "#/components/schemas/SandboxBuilder"}
     TemplateRef:
       type: object
       required: [ref]
@@ -2795,7 +2971,7 @@ components:
         id: {type: string}
         kind:
           type: string
-          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login]
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login, builder.release, template.push]
         target:
           type: string
           description: |
@@ -3408,6 +3584,12 @@ components:
           type: integer
           format: int64
           description: The size of the cache of the registry mirror. `total_bytes` includes it.
+        build_cache_bytes:
+          type: integer
+          format: int64
+          description: |
+            The size of the builder sandboxes, which keep the build cache.
+            They are not in `sandboxes`. `total_bytes` includes it.
         total_bytes: {type: integer, format: int64}
     ReviewSide:
       type: object
@@ -3696,6 +3878,19 @@ components:
       required: [freed_bytes]
       properties:
         freed_bytes: {type: integer, format: int64, description: The bytes that the daemon removed.}
+    BuildCacheClear:
+      type: object
+      required: [removed, freed_bytes, in_use]
+      properties:
+        removed: {type: integer, description: The number of builder sandboxes that the daemon removed.}
+        freed_bytes: {type: integer, format: int64, description: The bytes that the daemon removed.}
+        in_use: {type: integer, description: The number of builder sandboxes that a build uses. They stay.}
+    TemplatePush:
+      type: object
+      required: [template, destination]
+      properties:
+        template: {type: string, description: "Template ID, digest or reference."}
+        destination: {type: string, description: "The reference in the registry, for example `ghcr.io/acme/agent:1`. The tag `latest` is the default."}
     DaemonSettings:
       type: object
       description: The settings of new sandboxes.

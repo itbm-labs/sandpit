@@ -52,7 +52,7 @@ def sync_detailed(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
+    cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
     ends in the state `failed`, with the error code `conflict` and the
     message "the operation was cancelled". An operation of another kind,
@@ -90,7 +90,7 @@ def sync(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
+    cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
     ends in the state `failed`, with the error code `conflict` and the
     message "the operation was cancelled". An operation of another kind,
@@ -123,7 +123,7 @@ async def asyncio_detailed(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
+    cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
     ends in the state `failed`, with the error code `conflict` and the
     message "the operation was cancelled". An operation of another kind,
@@ -159,7 +159,7 @@ async def asyncio(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
+    cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
     ends in the state `failed`, with the error code `conflict` and the
     message "the operation was cancelled". An operation of another kind,

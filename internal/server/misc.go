@@ -486,5 +486,9 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 		out.MirrorBytes = mb
 		out.TotalBytes += *mb
 	}
+	if bb := s.buildCacheBytes(r.Context()); bb != nil {
+		out.BuildCacheBytes = bb
+		out.TotalBytes += *bb
+	}
 	writeJSON(w, http.StatusOK, out)
 }

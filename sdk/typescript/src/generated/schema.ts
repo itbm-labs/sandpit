@@ -27,6 +27,11 @@ export interface paths {
          *     and the host paths of `kit_options`. With a `run` token, the
          *     workspace, the sources of `mounts` and the base of `worktree` must
          *     be in the roots of the token.
+         *
+         *     With `builder`, the answer is the operation of a builder sandbox.
+         *     Only `agent` (`shell`), `template`, `backend`, `resources` and
+         *     `pull` can have a value then. When the operation fails with the
+         *     reason `builder_lost`, send the request again one time.
          */
         post: operations["createSandbox"];
         delete?: never;
@@ -90,6 +95,57 @@ export interface paths {
         put?: never;
         /** Stop a sandbox. The disk stays. */
         post: operations["stopSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew the lease of a builder sandbox.
+         * @description Starts the lease time of a builder sandbox again. When the lease
+         *     ended, or when the lease is not the one of the builder, the answer
+         *     is `conflict`.
+         */
+        post: operations["renewLease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the lease of a builder sandbox at the end of a build.
+         * @description A builder with a build cache stops, and the next build gets it.
+         *     Another builder goes. With `keep`, the builder becomes an ordinary
+         *     sandbox and runs on. You do not have to wait for the end of the
+         *     operation.
+         */
+        post: operations["releaseBuilder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -399,7 +455,7 @@ export interface paths {
         /**
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
-         *     cancelled: `secret.login`, `template.save`, `template.import`,
+         *     cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
          *     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
          *     ends in the state `failed`, with the error code `conflict` and the
          *     message "the operation was cancelled". An operation of another kind,
@@ -741,6 +797,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/templates/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push a template to a registry.
+         * @description Copies a template to a registry, with the registry credentials of
+         *     the host user (the Docker configuration and its credential
+         *     helpers). The daemon first looks for secret values and placeholders
+         *     in the image, and refuses the push with `conflict` when it finds
+         *     one. The operation has the kind `template.push`.
+         */
+        post: operations["pushTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Template ID, digest or reference. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Export a template as an image archive.
+         * @description Streams the image of a template as a tar archive. The archive is an
+         *     OCI image layout and also a Docker archive, so `docker load` and
+         *     `importTemplate` read it. The daemon first looks for secret values
+         *     and placeholders in the image, and answers `conflict` when it finds
+         *     one.
+         */
+        get: operations["exportTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/templates/{id}": {
         parameters: {
             query?: never;
@@ -962,6 +1069,27 @@ export interface paths {
         post?: never;
         /** Remove all data from the cache of the registry mirror. */
         delete: operations["clearMirror"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/system/build-cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove the build cache.
+         * @description Removes the builder sandboxes that keep the build cache and that no
+         *     build uses.
+         */
+        delete: operations["clearBuildCache"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1994,6 +2122,8 @@ export interface components {
              *       the operation needs.
              *     - `display_off`: the sandbox has no display. The display is
              *       fixed at create.
+             *     - `builder_lost`: the builder sandbox with the build cache did
+             *       not start, and the daemon removed it. Try again one time.
              */
             reason?: string;
         };
@@ -2158,6 +2288,58 @@ export interface components {
              * @default true
              */
             credentials?: boolean;
+            builder?: components["schemas"]["BuilderCreate"];
+        };
+        /**
+         * @description Makes the sandbox a builder sandbox for one build of an image. The
+         *     client has a lease on it. When the client does not renew the lease in
+         *     time (`renewLease`), the daemon ends the build. End the lease with
+         *     `releaseBuilder`.
+         */
+        BuilderCreate: {
+            /**
+             * @description The key of the build cache. The builders with the same key,
+             *     template and backend share one cache. While a build uses the
+             *     cache, another build gets a builder with no cache. With no key,
+             *     the builder goes at the end of the build.
+             */
+            cache?: string;
+            /** @description The ID of the lease. Make it from random bytes, and keep it private. */
+            lease_id: string;
+            /** @description How long the builder stays with no `renewLease`. */
+            lease_seconds: number;
+            /**
+             * @description Let the registry mirror give the builder the images of the
+             *     templates on the host. A build that starts from a template then
+             *     downloads nothing.
+             * @default false
+             */
+            local_images?: boolean;
+        };
+        BuilderLease: {
+            /** @description The ID of the lease from the create request. */
+            lease_id: string;
+        };
+        BuilderRelease: {
+            /** @description The ID of the lease from the create request. */
+            lease_id: string;
+            /**
+             * @description Keep the builder as an ordinary sandbox.
+             * @default false
+             */
+            keep?: boolean;
+        };
+        /** @description Set only for a builder sandbox, which builds images and can keep the build cache. */
+        SandboxBuilder: {
+            /** @description The key of the build cache. Not set for a builder with no cache. */
+            cache?: string;
+            /** @description True while a build uses the builder. */
+            in_use: boolean;
+            /**
+             * Format: date-time
+             * @description The end of the last build, or the start of the first one.
+             */
+            used_at?: string;
         };
         /**
          * @description SSH agent forwarding for a sandbox. The settings are fixed when the
@@ -2271,6 +2453,7 @@ export interface components {
             review?: components["schemas"]["ReviewInfo"];
             kit?: components["schemas"]["SandboxKitSummary"];
             helper?: components["schemas"]["SandboxHelper"];
+            builder?: components["schemas"]["SandboxBuilder"];
         };
         TemplateRef: {
             ref: string;
@@ -2281,7 +2464,7 @@ export interface components {
         Operation: {
             id: string;
             /** @enum {string} */
-            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login";
+            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "builder.release" | "template.push";
             /**
              * @description Sandbox ID, template reference or kit reference. For
              *     `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
@@ -2809,6 +2992,12 @@ export interface components {
              * @description The size of the cache of the registry mirror. `total_bytes` includes it.
              */
             mirror_bytes?: number;
+            /**
+             * Format: int64
+             * @description The size of the builder sandboxes, which keep the build cache.
+             *     They are not in `sandboxes`. `total_bytes` includes it.
+             */
+            build_cache_bytes?: number;
             /** Format: int64 */
             total_bytes: number;
         };
@@ -3081,6 +3270,23 @@ export interface components {
              * @description The bytes that the daemon removed.
              */
             freed_bytes: number;
+        };
+        BuildCacheClear: {
+            /** @description The number of builder sandboxes that the daemon removed. */
+            removed: number;
+            /**
+             * Format: int64
+             * @description The bytes that the daemon removed.
+             */
+            freed_bytes: number;
+            /** @description The number of builder sandboxes that a build uses. They stay. */
+            in_use: number;
+        };
+        TemplatePush: {
+            /** @description Template ID, digest or reference. */
+            template: string;
+            /** @description The reference in the registry, for example `ghcr.io/acme/agent:1`. The tag `latest` is the default. */
+            destination: string;
         };
         /** @description The settings of new sandboxes. */
         DaemonSettings: {
@@ -4082,7 +4288,8 @@ export interface operations {
                 usage?: boolean;
                 /**
                  * @description Also show the helper sandboxes that run local MCP servers (the
-                 *     sandboxes with `helper`). The daemon makes and removes them.
+                 *     sandboxes with `helper`) and the builder sandboxes (the
+                 *     sandboxes with `builder`). The daemon makes and removes them.
                  */
                 helpers?: boolean;
             };
@@ -4241,6 +4448,60 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The operation that stops the sandbox. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    renewLease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuilderLease"];
+            };
+        };
+        responses: {
+            /** @description The lease time starts again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    releaseBuilder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuilderRelease"];
+            };
+        };
+        responses: {
+            /** @description The operation that ends the use of the builder. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -5191,6 +5452,62 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    pushTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatePush"];
+            };
+        };
+        responses: {
+            /** @description The operation that pushes the template. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Template ID, digest or reference. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-tar": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteTemplate: {
         parameters: {
             query?: never;
@@ -5353,6 +5670,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MirrorClear"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearBuildCache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The builder sandboxes are gone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuildCacheClear"];
                 };
             };
             default: components["responses"]["Error"];

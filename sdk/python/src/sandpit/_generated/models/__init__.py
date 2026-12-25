@@ -12,6 +12,10 @@ from .backend_info import BackendInfo
 from .backend_info_details import BackendInfoDetails
 from .backend_info_kind import BackendInfoKind
 from .browser_approval import BrowserApproval
+from .build_cache_clear import BuildCacheClear
+from .builder_create import BuilderCreate
+from .builder_lease import BuilderLease
+from .builder_release import BuilderRelease
 from .bundle_disk import BundleDisk
 from .bundle_extensions import BundleExtensions
 from .bundle_kit_extension import BundleKitExtension
@@ -150,6 +154,7 @@ from .review_totals import ReviewTotals
 from .rule_decision import RuleDecision
 from .rule_kind import RuleKind
 from .sandbox import Sandbox
+from .sandbox_builder import SandboxBuilder
 from .sandbox_bundle_manifest import SandboxBundleManifest
 from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
 from .sandbox_create import SandboxCreate
@@ -198,6 +203,7 @@ from .system_org_policy_info import SystemOrgPolicyInfo
 from .template import Template
 from .template_labels import TemplateLabels
 from .template_pull import TemplatePull
+from .template_push import TemplatePush
 from .template_ref import TemplateRef
 from .template_save import TemplateSave
 from .tls_client_bundle import TLSClientBundle
@@ -226,6 +232,10 @@ __all__ = (
     "BackendInfoDetails",
     "BackendInfoKind",
     "BrowserApproval",
+    "BuildCacheClear",
+    "BuilderCreate",
+    "BuilderLease",
+    "BuilderRelease",
     "BundleDisk",
     "BundleExtensions",
     "BundleKitExtension",
@@ -364,6 +374,7 @@ __all__ = (
     "RuleDecision",
     "RuleKind",
     "Sandbox",
+    "SandboxBuilder",
     "SandboxBundleManifest",
     "SandboxBundleManifestFormat",
     "SandboxCreate",
@@ -412,6 +423,7 @@ __all__ = (
     "Template",
     "TemplateLabels",
     "TemplatePull",
+    "TemplatePush",
     "TemplateRef",
     "TemplateSave",
     "TLSClientBundle",

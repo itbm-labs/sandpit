@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.port import Port
     from ..models.resources import Resources
     from ..models.review_info import ReviewInfo
+    from ..models.sandbox_builder import SandboxBuilder
     from ..models.sandbox_helper import SandboxHelper
     from ..models.sandbox_kit_summary import SandboxKitSummary
     from ..models.sandbox_labels import SandboxLabels
@@ -107,6 +108,8 @@ class Sandbox:
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
+        builder (SandboxBuilder | Unset): Set only for a builder sandbox, which builds images and can keep the build
+            cache.
     """
 
     id: str
@@ -140,6 +143,7 @@ class Sandbox:
     review: ReviewInfo | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
+    builder: SandboxBuilder | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -248,6 +252,10 @@ class Sandbox:
         if not isinstance(self.helper, Unset):
             helper = self.helper.to_dict()
 
+        builder: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.builder, Unset):
+            builder = self.builder.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -306,6 +314,8 @@ class Sandbox:
             field_dict["kit"] = kit
         if helper is not UNSET:
             field_dict["helper"] = helper
+        if builder is not UNSET:
+            field_dict["builder"] = builder
 
         return field_dict
 
@@ -319,6 +329,7 @@ class Sandbox:
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
         from ..models.review_info import ReviewInfo  # noqa: PLC0415
+        from ..models.sandbox_builder import SandboxBuilder  # noqa: PLC0415
         from ..models.sandbox_helper import SandboxHelper  # noqa: PLC0415
         from ..models.sandbox_kit_summary import SandboxKitSummary  # noqa: PLC0415
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
@@ -462,6 +473,13 @@ class Sandbox:
         else:
             helper = SandboxHelper.from_dict(_helper)
 
+        _builder = d.pop("builder", UNSET)
+        builder: SandboxBuilder | Unset
+        if isinstance(_builder, Unset):
+            builder = UNSET
+        else:
+            builder = SandboxBuilder.from_dict(_builder)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -494,6 +512,7 @@ class Sandbox:
             review=review,
             kit=kit,
             helper=helper,
+            builder=builder,
         )
 
         sandbox.additional_properties = d

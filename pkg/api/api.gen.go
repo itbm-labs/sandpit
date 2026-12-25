@@ -525,6 +525,7 @@ func (e NetworkRecordDecision) Valid() bool {
 
 // Defines values for OperationKind.
 const (
+	OperationKindBuilderRelease  OperationKind = "builder.release"
 	OperationKindKitPull         OperationKind = "kit.pull"
 	OperationKindMcpLogin        OperationKind = "mcp.login"
 	OperationKindSandboxCreate   OperationKind = "sandbox.create"
@@ -536,12 +537,15 @@ const (
 	OperationKindSecretLogin     OperationKind = "secret.login"
 	OperationKindTemplateImport  OperationKind = "template.import"
 	OperationKindTemplatePull    OperationKind = "template.pull"
+	OperationKindTemplatePush    OperationKind = "template.push"
 	OperationKindTemplateSave    OperationKind = "template.save"
 )
 
 // Valid indicates whether the value is a known member of the OperationKind enum.
 func (e OperationKind) Valid() bool {
 	switch e {
+	case OperationKindBuilderRelease:
+		return true
 	case OperationKindKitPull:
 		return true
 	case OperationKindMcpLogin:
@@ -563,6 +567,8 @@ func (e OperationKind) Valid() bool {
 	case OperationKindTemplateImport:
 		return true
 	case OperationKindTemplatePull:
+		return true
+	case OperationKindTemplatePush:
 		return true
 	case OperationKindTemplateSave:
 		return true
@@ -1514,6 +1520,56 @@ type BrowserApproval struct {
 	Url string `json:"url"`
 }
 
+// BuildCacheClear defines model for BuildCacheClear.
+type BuildCacheClear struct {
+	// FreedBytes The bytes that the daemon removed.
+	FreedBytes int64 `json:"freed_bytes"`
+
+	// InUse The number of builder sandboxes that a build uses. They stay.
+	InUse int `json:"in_use"`
+
+	// Removed The number of builder sandboxes that the daemon removed.
+	Removed int `json:"removed"`
+}
+
+// BuilderCreate Makes the sandbox a builder sandbox for one build of an image. The
+// client has a lease on it. When the client does not renew the lease in
+// time (`renewLease`), the daemon ends the build. End the lease with
+// `releaseBuilder`.
+type BuilderCreate struct {
+	// Cache The key of the build cache. The builders with the same key,
+	// template and backend share one cache. While a build uses the
+	// cache, another build gets a builder with no cache. With no key,
+	// the builder goes at the end of the build.
+	Cache *string `json:"cache,omitempty"`
+
+	// LeaseId The ID of the lease. Make it from random bytes, and keep it private.
+	LeaseId string `json:"lease_id"`
+
+	// LeaseSeconds How long the builder stays with no `renewLease`.
+	LeaseSeconds int `json:"lease_seconds"`
+
+	// LocalImages Let the registry mirror give the builder the images of the
+	// templates on the host. A build that starts from a template then
+	// downloads nothing.
+	LocalImages *bool `json:"local_images,omitempty"`
+}
+
+// BuilderLease defines model for BuilderLease.
+type BuilderLease struct {
+	// LeaseId The ID of the lease from the create request.
+	LeaseId string `json:"lease_id"`
+}
+
+// BuilderRelease defines model for BuilderRelease.
+type BuilderRelease struct {
+	// Keep Keep the builder as an ordinary sandbox.
+	Keep *bool `json:"keep,omitempty"`
+
+	// LeaseId The ID of the lease from the create request.
+	LeaseId string `json:"lease_id"`
+}
+
 // BundleDisk defines model for BundleDisk.
 type BundleDisk struct {
 	// Formats The disk forms in the bundle: `rootfs-layer` or `disk-image`.
@@ -1698,6 +1754,10 @@ type DaemonSettingsUpdate struct {
 
 // DiskUsage defines model for DiskUsage.
 type DiskUsage struct {
+	// BuildCacheBytes The size of the builder sandboxes, which keep the build cache.
+	// They are not in `sandboxes`. `total_bytes` includes it.
+	BuildCacheBytes *int64 `json:"build_cache_bytes,omitempty"`
+
 	// MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
 	MirrorBytes    *int64         `json:"mirror_bytes,omitempty"`
 	Sandboxes      []SandboxUsage `json:"sandboxes"`
@@ -1768,6 +1828,8 @@ type Error struct {
 	//   the operation needs.
 	// - `display_off`: the sandbox has no display. The display is
 	//   fixed at create.
+	// - `builder_lost`: the builder sandbox with the build cache did
+	//   not start, and the daemon removed it. Try again one time.
 	Reason *string `json:"reason,omitempty"`
 }
 
@@ -3106,6 +3168,9 @@ type Sandbox struct {
 	AgentSession *AgentSession `json:"agent_session,omitempty"`
 	Backend      string        `json:"backend"`
 
+	// Builder Set only for a builder sandbox, which builds images and can keep the build cache.
+	Builder *SandboxBuilder `json:"builder,omitempty"`
+
 	// Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
 	Clone *CloneInfo `json:"clone,omitempty"`
 
@@ -3209,6 +3274,18 @@ type Sandbox struct {
 	Workspace *string `json:"workspace,omitempty"`
 }
 
+// SandboxBuilder Set only for a builder sandbox, which builds images and can keep the build cache.
+type SandboxBuilder struct {
+	// Cache The key of the build cache. Not set for a builder with no cache.
+	Cache *string `json:"cache,omitempty"`
+
+	// InUse True while a build uses the builder.
+	InUse bool `json:"in_use"`
+
+	// UsedAt The end of the last build, or the start of the first one.
+	UsedAt *time.Time `json:"used_at,omitempty"`
+}
+
 // SandboxBundleManifest The first member of a move bundle (`sandpit-move.json`, at most
 // 1 MiB). It has the names of the secrets, never their values.
 type SandboxBundleManifest struct {
@@ -3265,6 +3342,12 @@ type SandboxCreate struct {
 	// `gvisor` when it is not. `microvm` is the microVM backend of the
 	// host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
 	Backend *string `json:"backend,omitempty"`
+
+	// Builder Makes the sandbox a builder sandbox for one build of an image. The
+	// client has a lease on it. When the client does not renew the lease in
+	// time (`renewLease`), the daemon ends the build. End the lease with
+	// `releaseBuilder`.
+	Builder *BuilderCreate `json:"builder,omitempty"`
 
 	// Credentials Give the sandbox the credential services of its agent and the
 	// custom secrets. With false, the sandbox gets no placeholder,
@@ -3861,6 +3944,15 @@ type TemplatePull struct {
 	Ref string `json:"ref"`
 }
 
+// TemplatePush defines model for TemplatePush.
+type TemplatePush struct {
+	// Destination The reference in the registry, for example `ghcr.io/acme/agent:1`. The tag `latest` is the default.
+	Destination string `json:"destination"`
+
+	// Template Template ID, digest or reference.
+	Template string `json:"template"`
+}
+
 // TemplateRef defines model for TemplateRef.
 type TemplateRef struct {
 	Digest *string `json:"digest,omitempty"`
@@ -4183,7 +4275,8 @@ type ListSandboxesParams struct {
 	Usage *bool `form:"usage,omitempty" json:"usage,omitempty"`
 
 	// Helpers Also show the helper sandboxes that run local MCP servers (the
-	// sandboxes with `helper`). The daemon makes and removes them.
+	// sandboxes with `helper`) and the builder sandboxes (the
+	// sandboxes with `builder`). The daemon makes and removes them.
 	Helpers *bool `form:"helpers,omitempty" json:"helpers,omitempty"`
 }
 
@@ -4419,6 +4512,14 @@ type PullTemplateParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// PushTemplateParams defines parameters for PushTemplate.
+type PushTemplateParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // SaveTemplateParams defines parameters for SaveTemplate.
 type SaveTemplateParams struct {
 	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
@@ -4495,11 +4596,17 @@ type PostSandboxPatchJSONRequestBody = ReviewPatch
 // CreateExecJSONRequestBody defines body for CreateExec for application/json ContentType.
 type CreateExecJSONRequestBody = ExecCreate
 
+// RenewLeaseJSONRequestBody defines body for RenewLease for application/json ContentType.
+type RenewLeaseJSONRequestBody = BuilderLease
+
 // PublishPortJSONRequestBody defines body for PublishPort for application/json ContentType.
 type PublishPortJSONRequestBody = Port
 
 // RecreateSandboxJSONRequestBody defines body for RecreateSandbox for application/json ContentType.
 type RecreateSandboxJSONRequestBody = SandboxRecreate
+
+// ReleaseBuilderJSONRequestBody defines body for ReleaseBuilder for application/json ContentType.
+type ReleaseBuilderJSONRequestBody = BuilderRelease
 
 // PutSecretJSONRequestBody defines body for PutSecret for application/json ContentType.
 type PutSecretJSONRequestBody = SecretValue
@@ -4521,6 +4628,9 @@ type PutEventSinkCredentialJSONRequestBody = EventSinkCredential
 
 // PullTemplateJSONRequestBody defines body for PullTemplate for application/json ContentType.
 type PullTemplateJSONRequestBody = TemplatePull
+
+// PushTemplateJSONRequestBody defines body for PushTemplate for application/json ContentType.
+type PushTemplateJSONRequestBody = TemplatePush
 
 // SaveTemplateJSONRequestBody defines body for SaveTemplate for application/json ContentType.
 type SaveTemplateJSONRequestBody = TemplateSave
@@ -4949,7 +5059,7 @@ type ClientInterface interface {
 	// CancelOperation Cancel a long operation.
 	//
 	// Cancels an operation that has not ended. These kinds can be
-	// cancelled: `secret.login`, `template.save`, `template.import`,
+	// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
 	// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
 	// ends in the state `failed`, with the error code `conflict` and the
 	// message "the operation was cancelled". An operation of another kind,
@@ -5116,6 +5226,11 @@ type ClientInterface interface {
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
 	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -5137,6 +5252,11 @@ type ClientInterface interface {
 	// and the host paths of `kit_options`. With a `run` token, the
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
+	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -5389,6 +5509,28 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/sandboxes/{id}/kit (the `GetSandboxKit` operationId).
 	GetSandboxKit(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RenewLeaseWithBody Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLeaseWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenewLease Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLease(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSandboxMcp Get the MCP gateway state of a sandbox.
 	//
 	// Returns the MCP servers that the sandbox can use, with their state.
@@ -5505,6 +5647,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/sandboxes/{id}/recreate (the `RecreateSandbox` operationId).
 	RecreateSandbox(ctx context.Context, id SandboxID, params *RecreateSandboxParams, body RecreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseBuilderWithBody End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilderWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseBuilder End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilder(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSandboxSSH Get the SSH endpoint of a sandbox.
 	//
@@ -5695,6 +5861,14 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/services (the `ListServices` operationId).
 	ListServices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ClearBuildCache Remove the build cache.
+	//
+	// Removes the builder sandboxes that keep the build cache and that no
+	// build uses.
+	//
+	// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+	ClearBuildCache(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDiskUsage Get disk usage of templates and sandboxes.
 	//
 	// Corresponds with GET /v1/system/df (the `GetDiskUsage` operationId).
@@ -5878,6 +6052,32 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/templates/pull (the `PullTemplate` operationId).
 	PullTemplate(ctx context.Context, params *PullTemplateParams, body PullTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PushTemplateWithBody Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplateWithBody(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PushTemplate Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplate(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SaveTemplateWithBody Save a sandbox as a template.
 	//
 	// Makes a new template from a sandbox: the template of the sandbox,
@@ -5920,6 +6120,17 @@ type ClientInterface interface {
 	//
 	// Corresponds with DELETE /v1/templates/{id} (the `DeleteTemplate` operationId).
 	DeleteTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportTemplate Export a template as an image archive.
+	//
+	// Streams the image of a template as a tar archive. The archive is an
+	// OCI image layout and also a Docker archive, so `docker load` and
+	// `importTemplate` read it. The daemon first looks for secret values
+	// and placeholders in the image, and answers `conflict` when it finds
+	// one.
+	//
+	// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+	ExportTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTokens List the API tokens.
 	//
@@ -6593,7 +6804,7 @@ func (c *Client) StartMcpLogin(ctx context.Context, scope McpScope, name McpName
 // CancelOperation Cancel a long operation.
 //
 // Cancels an operation that has not ended. These kinds can be
-// cancelled: `secret.login`, `template.save`, `template.import`,
+// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
 // `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
 // ends in the state `failed`, with the error code `conflict` and the
 // message "the operation was cancelled". An operation of another kind,
@@ -6940,6 +7151,11 @@ func (c *Client) ListSandboxes(ctx context.Context, params *ListSandboxesParams,
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
 //
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -6971,6 +7187,11 @@ func (c *Client) CreateSandboxWithBody(ctx context.Context, params *CreateSandbo
 // and the host paths of `kit_options`. With a `run` token, the
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
+//
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -7433,6 +7654,48 @@ func (c *Client) GetSandboxKit(ctx context.Context, id SandboxID, reqEditors ...
 	return c.Client.Do(req)
 }
 
+// RenewLeaseWithBody Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *Client) RenewLeaseWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewLeaseRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenewLease Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *Client) RenewLease(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewLeaseRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSandboxMcp Get the MCP gateway state of a sandbox.
 //
 // Returns the MCP servers that the sandbox can use, with their state.
@@ -7610,6 +7873,50 @@ func (c *Client) RecreateSandboxWithBody(ctx context.Context, id SandboxID, para
 // Corresponds with POST /v1/sandboxes/{id}/recreate (the `RecreateSandbox` operationId).
 func (c *Client) RecreateSandbox(ctx context.Context, id SandboxID, params *RecreateSandboxParams, body RecreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRecreateSandboxRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseBuilderWithBody End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *Client) ReleaseBuilderWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseBuilderRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseBuilder End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *Client) ReleaseBuilder(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseBuilderRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7949,6 +8256,24 @@ func (c *Client) StartSecretLogin(ctx context.Context, scope string, name string
 // Corresponds with GET /v1/services (the `ListServices` operationId).
 func (c *Client) ListServices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListServicesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClearBuildCache Remove the build cache.
+//
+// Removes the builder sandboxes that keep the build cache and that no
+// build uses.
+//
+// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+func (c *Client) ClearBuildCache(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClearBuildCacheRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -8342,6 +8667,52 @@ func (c *Client) PullTemplate(ctx context.Context, params *PullTemplateParams, b
 	return c.Client.Do(req)
 }
 
+// PushTemplateWithBody Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *Client) PushTemplateWithBody(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPushTemplateRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PushTemplate Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *Client) PushTemplate(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPushTemplateRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // SaveTemplateWithBody Save a sandbox as a template.
 //
 // Makes a new template from a sandbox: the template of the sandbox,
@@ -8405,6 +8776,27 @@ func (c *Client) SaveTemplate(ctx context.Context, params *SaveTemplateParams, b
 // Corresponds with DELETE /v1/templates/{id} (the `DeleteTemplate` operationId).
 func (c *Client) DeleteTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteTemplateRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportTemplate Export a template as an image archive.
+//
+// Streams the image of a template as a tar archive. The archive is an
+// OCI image layout and also a Docker archive, so `docker load` and
+// `importTemplate` read it. The daemon first looks for secret values
+// and placeholders in the image, and answers `conflict` when it finds
+// one.
+//
+// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+func (c *Client) ExportTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportTemplateRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -11326,6 +11718,53 @@ func NewGetSandboxKitRequest(server string, id SandboxID) (*http.Request, error)
 	return req, nil
 }
 
+// NewRenewLeaseRequest calls the generic RenewLease builder with application/json body
+func NewRenewLeaseRequest(server string, id SandboxID, body RenewLeaseJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenewLeaseRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewRenewLeaseRequestWithBody constructs an http.Request for the RenewLease method, with any body, and a specified content type
+func NewRenewLeaseRequestWithBody(server string, id SandboxID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/lease"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetSandboxMcpRequest constructs an http.Request for the GetSandboxMcp method
 func NewGetSandboxMcpRequest(server string, id SandboxID, params *GetSandboxMcpParams) (*http.Request, error) {
 	var err error
@@ -11595,6 +12034,53 @@ func NewRecreateSandboxRequestWithBody(server string, id SandboxID, params *Recr
 		}
 
 	}
+
+	return req, nil
+}
+
+// NewReleaseBuilderRequest calls the generic ReleaseBuilder builder with application/json body
+func NewReleaseBuilderRequest(server string, id SandboxID, body ReleaseBuilderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReleaseBuilderRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewReleaseBuilderRequestWithBody constructs an http.Request for the ReleaseBuilder method, with any body, and a specified content type
+func NewReleaseBuilderRequestWithBody(server string, id SandboxID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/release"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -12133,6 +12619,33 @@ func NewListServicesRequest(server string) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewClearBuildCacheRequest constructs an http.Request for the ClearBuildCache method
+func NewClearBuildCacheRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/system/build-cache"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -12782,6 +13295,61 @@ func NewPullTemplateRequestWithBody(server string, params *PullTemplateParams, c
 	return req, nil
 }
 
+// NewPushTemplateRequest calls the generic PushTemplate builder with application/json body
+func NewPushTemplateRequest(server string, params *PushTemplateParams, body PushTemplateJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPushTemplateRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPushTemplateRequestWithBody constructs an http.Request for the PushTemplate method, with any body, and a specified content type
+func NewPushTemplateRequestWithBody(server string, params *PushTemplateParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/templates/push"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewSaveTemplateRequest calls the generic SaveTemplate builder with application/json body
 func NewSaveTemplateRequest(server string, params *SaveTemplateParams, body SaveTemplateJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -12864,6 +13432,40 @@ func NewDeleteTemplateRequest(server string, id string) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewExportTemplateRequest constructs an http.Request for the ExportTemplate method
+func NewExportTemplateRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/templates/" + pathParam0 + "/archive"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -13535,7 +14137,7 @@ type ClientWithResponsesInterface interface {
 	// CancelOperationWithResponse Cancel a long operation.
 	//
 	// Cancels an operation that has not ended. These kinds can be
-	// cancelled: `secret.login`, `template.save`, `template.import`,
+	// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
 	// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
 	// ends in the state `failed`, with the error code `conflict` and the
 	// message "the operation was cancelled". An operation of another kind,
@@ -13722,6 +14324,11 @@ type ClientWithResponsesInterface interface {
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
 	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -13743,6 +14350,11 @@ type ClientWithResponsesInterface interface {
 	// and the host paths of `kit_options`. With a `run` token, the
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
+	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -14015,6 +14627,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/sandboxes/{id}/kit (the `GetSandboxKit` operationId).
 	GetSandboxKitWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*GetSandboxKitResponse, error)
 
+	// RenewLeaseWithBodyWithResponse Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLeaseWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error)
+
+	// RenewLeaseWithResponse Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLeaseWithResponse(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error)
+
 	// GetSandboxMcpWithResponse Get the MCP gateway state of a sandbox.
 	//
 	// Returns the MCP servers that the sandbox can use, with their state.
@@ -14137,6 +14771,30 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/sandboxes/{id}/recreate (the `RecreateSandbox` operationId).
 	RecreateSandboxWithResponse(ctx context.Context, id SandboxID, params *RecreateSandboxParams, body RecreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*RecreateSandboxResponse, error)
+
+	// ReleaseBuilderWithBodyWithResponse End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilderWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error)
+
+	// ReleaseBuilderWithResponse End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilderWithResponse(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error)
 
 	// GetSandboxSSHWithResponse Get the SSH endpoint of a sandbox.
 	//
@@ -14345,6 +15003,16 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/services (the `ListServices` operationId).
 	ListServicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListServicesResponse, error)
 
+	// ClearBuildCacheWithResponse Remove the build cache.
+	//
+	// Removes the builder sandboxes that keep the build cache and that no
+	// build uses.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+	ClearBuildCacheWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ClearBuildCacheResponse, error)
+
 	// GetDiskUsageWithResponse Get disk usage of templates and sandboxes.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -14550,6 +15218,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/templates/pull (the `PullTemplate` operationId).
 	PullTemplateWithResponse(ctx context.Context, params *PullTemplateParams, body PullTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*PullTemplateResponse, error)
 
+	// PushTemplateWithBodyWithResponse Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplateWithBodyWithResponse(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error)
+
+	// PushTemplateWithResponse Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplateWithResponse(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error)
+
 	// SaveTemplateWithBodyWithResponse Save a sandbox as a template.
 	//
 	// Makes a new template from a sandbox: the template of the sandbox,
@@ -14594,6 +15288,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with DELETE /v1/templates/{id} (the `DeleteTemplate` operationId).
 	DeleteTemplateWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*DeleteTemplateResponse, error)
+
+	// ExportTemplateWithResponse Export a template as an image archive.
+	//
+	// Streams the image of a template as a tar archive. The archive is an
+	// OCI image layout and also a Docker archive, so `docker load` and
+	// `importTemplate` read it. The daemon first looks for secret values
+	// and placeholders in the image, and answers `conflict` when it finds
+	// one.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+	ExportTemplateWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*ExportTemplateResponse, error)
 
 	// ListTokensWithResponse List the API tokens.
 	//
@@ -17049,6 +17756,47 @@ func (r GetSandboxKitResponse) ContentType() string {
 	return ""
 }
 
+type RenewLeaseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RenewLeaseResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RenewLeaseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RenewLeaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RenewLeaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RenewLeaseResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSandboxMcpResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -17318,6 +18066,54 @@ func (r RecreateSandboxResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RecreateSandboxResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReleaseBuilderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r ReleaseBuilderResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReleaseBuilderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReleaseBuilderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReleaseBuilderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReleaseBuilderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReleaseBuilderResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -17880,6 +18676,54 @@ func (r ListServicesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListServicesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ClearBuildCacheResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BuildCacheClear
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ClearBuildCacheResponse) GetJSON200() *BuildCacheClear {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ClearBuildCacheResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ClearBuildCacheResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ClearBuildCacheResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ClearBuildCacheResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ClearBuildCacheResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -18640,6 +19484,54 @@ func (r PullTemplateResponse) ContentType() string {
 	return ""
 }
 
+type PushTemplateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r PushTemplateResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PushTemplateResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PushTemplateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PushTemplateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PushTemplateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PushTemplateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type SaveTemplateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -18723,6 +19615,47 @@ func (r DeleteTemplateResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DeleteTemplateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ExportTemplateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ExportTemplateResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ExportTemplateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ExportTemplateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ExportTemplateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExportTemplateResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -19494,7 +20427,7 @@ func (c *ClientWithResponses) StartMcpLoginWithResponse(ctx context.Context, sco
 // CancelOperationWithResponse Cancel a long operation.
 //
 // Cancels an operation that has not ended. These kinds can be
-// cancelled: `secret.login`, `template.save`, `template.import`,
+// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
 // `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
 // ends in the state `failed`, with the error code `conflict` and the
 // message "the operation was cancelled". An operation of another kind,
@@ -19789,6 +20722,11 @@ func (c *ClientWithResponses) ListSandboxesWithResponse(ctx context.Context, par
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
 //
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -19816,6 +20754,11 @@ func (c *ClientWithResponses) CreateSandboxWithBodyWithResponse(ctx context.Cont
 // and the host paths of `kit_options`. With a `run` token, the
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
+//
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -20214,6 +21157,40 @@ func (c *ClientWithResponses) GetSandboxKitWithResponse(ctx context.Context, id 
 	return ParseGetSandboxKitResponse(rsp)
 }
 
+// RenewLeaseWithBodyWithResponse Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *ClientWithResponses) RenewLeaseWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error) {
+	rsp, err := c.RenewLeaseWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenewLeaseResponse(rsp)
+}
+
+// RenewLeaseWithResponse Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *ClientWithResponses) RenewLeaseWithResponse(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error) {
+	rsp, err := c.RenewLease(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenewLeaseResponse(rsp)
+}
+
 // GetSandboxMcpWithResponse Get the MCP gateway state of a sandbox.
 //
 // Returns the MCP servers that the sandbox can use, with their state.
@@ -20377,6 +21354,42 @@ func (c *ClientWithResponses) RecreateSandboxWithResponse(ctx context.Context, i
 		return nil, err
 	}
 	return ParseRecreateSandboxResponse(rsp)
+}
+
+// ReleaseBuilderWithBodyWithResponse End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *ClientWithResponses) ReleaseBuilderWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error) {
+	rsp, err := c.ReleaseBuilderWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseBuilderResponse(rsp)
+}
+
+// ReleaseBuilderWithResponse End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *ClientWithResponses) ReleaseBuilderWithResponse(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error) {
+	rsp, err := c.ReleaseBuilder(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseBuilderResponse(rsp)
 }
 
 // GetSandboxSSHWithResponse Get the SSH endpoint of a sandbox.
@@ -20674,6 +21687,22 @@ func (c *ClientWithResponses) ListServicesWithResponse(ctx context.Context, reqE
 		return nil, err
 	}
 	return ParseListServicesResponse(rsp)
+}
+
+// ClearBuildCacheWithResponse Remove the build cache.
+//
+// Removes the builder sandboxes that keep the build cache and that no
+// build uses.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+func (c *ClientWithResponses) ClearBuildCacheWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ClearBuildCacheResponse, error) {
+	rsp, err := c.ClearBuildCache(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClearBuildCacheResponse(rsp)
 }
 
 // GetDiskUsageWithResponse Get disk usage of templates and sandboxes.
@@ -21001,6 +22030,44 @@ func (c *ClientWithResponses) PullTemplateWithResponse(ctx context.Context, para
 	return ParsePullTemplateResponse(rsp)
 }
 
+// PushTemplateWithBodyWithResponse Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *ClientWithResponses) PushTemplateWithBodyWithResponse(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error) {
+	rsp, err := c.PushTemplateWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePushTemplateResponse(rsp)
+}
+
+// PushTemplateWithResponse Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *ClientWithResponses) PushTemplateWithResponse(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error) {
+	rsp, err := c.PushTemplate(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePushTemplateResponse(rsp)
+}
+
 // SaveTemplateWithBodyWithResponse Save a sandbox as a template.
 //
 // Makes a new template from a sandbox: the template of the sandbox,
@@ -21062,6 +22129,25 @@ func (c *ClientWithResponses) DeleteTemplateWithResponse(ctx context.Context, id
 		return nil, err
 	}
 	return ParseDeleteTemplateResponse(rsp)
+}
+
+// ExportTemplateWithResponse Export a template as an image archive.
+//
+// Streams the image of a template as a tar archive. The archive is an
+// OCI image layout and also a Docker archive, so `docker load` and
+// `importTemplate` read it. The daemon first looks for secret values
+// and placeholders in the image, and answers `conflict` when it finds
+// one.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+func (c *ClientWithResponses) ExportTemplateWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*ExportTemplateResponse, error) {
+	rsp, err := c.ExportTemplate(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseExportTemplateResponse(rsp)
 }
 
 // ListTokensWithResponse List the API tokens.
@@ -22800,6 +23886,35 @@ func ParseGetSandboxKitResponse(rsp *http.Response) (*GetSandboxKitResponse, err
 	return response, nil
 }
 
+// ParseRenewLeaseResponse parses an HTTP response from a RenewLeaseWithResponse call
+func ParseRenewLeaseResponse(rsp *http.Response) (*RenewLeaseResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RenewLeaseResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSandboxMcpResponse parses an HTTP response from a GetSandboxMcpWithResponse call
 func ParseGetSandboxMcpResponse(rsp *http.Response) (*GetSandboxMcpResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -22979,6 +24094,39 @@ func ParseRecreateSandboxResponse(rsp *http.Response) (*RecreateSandboxResponse,
 	}
 
 	response := &RecreateSandboxResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReleaseBuilderResponse parses an HTTP response from a ReleaseBuilderWithResponse call
+func ParseReleaseBuilderResponse(rsp *http.Response) (*ReleaseBuilderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReleaseBuilderResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -23374,6 +24522,39 @@ func ParseListServicesResponse(rsp *http.Response) (*ListServicesResponse, error
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest []Service
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseClearBuildCacheResponse parses an HTTP response from a ClearBuildCacheWithResponse call
+func ParseClearBuildCacheResponse(rsp *http.Response) (*ClearBuildCacheResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ClearBuildCacheResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BuildCacheClear
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -23908,6 +25089,39 @@ func ParsePullTemplateResponse(rsp *http.Response) (*PullTemplateResponse, error
 	return response, nil
 }
 
+// ParsePushTemplateResponse parses an HTTP response from a PushTemplateWithResponse call
+func ParsePushTemplateResponse(rsp *http.Response) (*PushTemplateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PushTemplateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseSaveTemplateResponse parses an HTTP response from a SaveTemplateWithResponse call
 func ParseSaveTemplateResponse(rsp *http.Response) (*SaveTemplateResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -23958,6 +25172,32 @@ func ParseDeleteTemplateResponse(rsp *http.Response) (*DeleteTemplateResponse, e
 	case rsp.StatusCode == 204:
 		break // No content-type
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseExportTemplateResponse parses an HTTP response from a ExportTemplateWithResponse call
+func ParseExportTemplateResponse(rsp *http.Response) (*ExportTemplateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ExportTemplateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -24285,6 +25525,9 @@ type ServerInterface interface {
 	// GetSandboxKit Get the kits of a sandbox.
 	// (GET /v1/sandboxes/{id}/kit)
 	GetSandboxKit(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// RenewLease Renew the lease of a builder sandbox.
+	// (POST /v1/sandboxes/{id}/lease)
+	RenewLease(w http.ResponseWriter, r *http.Request, id SandboxID)
 	// GetSandboxMcp Get the MCP gateway state of a sandbox.
 	// (GET /v1/sandboxes/{id}/mcp)
 	GetSandboxMcp(w http.ResponseWriter, r *http.Request, id SandboxID, params GetSandboxMcpParams)
@@ -24300,6 +25543,9 @@ type ServerInterface interface {
 	// RecreateSandbox Make the root disk of a kit sandbox again.
 	// (POST /v1/sandboxes/{id}/recreate)
 	RecreateSandbox(w http.ResponseWriter, r *http.Request, id SandboxID, params RecreateSandboxParams)
+	// ReleaseBuilder End the lease of a builder sandbox at the end of a build.
+	// (POST /v1/sandboxes/{id}/release)
+	ReleaseBuilder(w http.ResponseWriter, r *http.Request, id SandboxID)
 	// GetSandboxSSH Get the SSH endpoint of a sandbox.
 	// (GET /v1/sandboxes/{id}/ssh)
 	GetSandboxSSH(w http.ResponseWriter, r *http.Request, id SandboxID)
@@ -24336,6 +25582,9 @@ type ServerInterface interface {
 	// ListServices List the built-in credential services.
 	// (GET /v1/services)
 	ListServices(w http.ResponseWriter, r *http.Request)
+	// ClearBuildCache Remove the build cache.
+	// (DELETE /v1/system/build-cache)
+	ClearBuildCache(w http.ResponseWriter, r *http.Request)
 	// GetDiskUsage Get disk usage of templates and sandboxes.
 	// (GET /v1/system/df)
 	GetDiskUsage(w http.ResponseWriter, r *http.Request)
@@ -24384,12 +25633,18 @@ type ServerInterface interface {
 	// PullTemplate Pull a template image.
 	// (POST /v1/templates/pull)
 	PullTemplate(w http.ResponseWriter, r *http.Request, params PullTemplateParams)
+	// PushTemplate Push a template to a registry.
+	// (POST /v1/templates/push)
+	PushTemplate(w http.ResponseWriter, r *http.Request, params PushTemplateParams)
 	// SaveTemplate Save a sandbox as a template.
 	// (POST /v1/templates/save)
 	SaveTemplate(w http.ResponseWriter, r *http.Request, params SaveTemplateParams)
 	// DeleteTemplate Remove a template that no sandbox uses.
 	// (DELETE /v1/templates/{id})
 	DeleteTemplate(w http.ResponseWriter, r *http.Request, id string)
+	// ExportTemplate Export a template as an image archive.
+	// (GET /v1/templates/{id}/archive)
+	ExportTemplate(w http.ResponseWriter, r *http.Request, id string)
 	// ListTokens List the API tokens.
 	// (GET /v1/tokens)
 	ListTokens(w http.ResponseWriter, r *http.Request)
@@ -26529,6 +27784,32 @@ func (siw *ServerInterfaceWrapper) GetSandboxKit(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// RenewLease operation middleware
+func (siw *ServerInterfaceWrapper) RenewLease(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewLease(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSandboxMcp operation middleware
 func (siw *ServerInterfaceWrapper) GetSandboxMcp(w http.ResponseWriter, r *http.Request) {
 
@@ -26719,6 +28000,32 @@ func (siw *ServerInterfaceWrapper) RecreateSandbox(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RecreateSandbox(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseBuilder operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseBuilder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseBuilder(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -27140,6 +28447,20 @@ func (siw *ServerInterfaceWrapper) ListServices(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListServices(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearBuildCache operation middleware
+func (siw *ServerInterfaceWrapper) ClearBuildCache(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearBuildCache(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -27575,6 +28896,47 @@ func (siw *ServerInterfaceWrapper) PullTemplate(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// PushTemplate operation middleware
+func (siw *ServerInterfaceWrapper) PushTemplate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PushTemplateParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PushTemplate(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SaveTemplate operation middleware
 func (siw *ServerInterfaceWrapper) SaveTemplate(w http.ResponseWriter, r *http.Request) {
 
@@ -27633,6 +28995,32 @@ func (siw *ServerInterfaceWrapper) DeleteTemplate(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteTemplate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExportTemplate operation middleware
+func (siw *ServerInterfaceWrapper) ExportTemplate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportTemplate(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -27937,6 +29325,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}", wrapper.GetSandbox)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/start", wrapper.StartSandbox)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/stop", wrapper.StopSandbox)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/lease", wrapper.RenewLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/release", wrapper.ReleaseBuilder)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/exec", wrapper.CreateExec)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/execs/{id}", wrapper.GetExec)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/execs/{id}/attach", wrapper.AttachExec)
@@ -27969,6 +29359,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/templates", wrapper.ListTemplates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/pull", wrapper.PullTemplate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/save", wrapper.SaveTemplate)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/push", wrapper.PushTemplate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/templates/{id}/archive", wrapper.ExportTemplate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/templates/{id}", wrapper.DeleteTemplate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/events", wrapper.GetEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/info", wrapper.GetSystemInfo)
@@ -27976,6 +29368,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/df", wrapper.GetDiskUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/profile", wrapper.GetDaemonProfile)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/system/mirror", wrapper.ClearMirror)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/system/build-cache", wrapper.ClearBuildCache)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/settings", wrapper.GetDaemonSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/system/settings", wrapper.UpdateDaemonSettings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/system/shutdown", wrapper.ShutdownDaemon)

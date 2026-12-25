@@ -134,6 +134,13 @@ type Server struct {
 	// FailSave, if set, makes the template save operations fail with this
 	// error at their end.
 	FailSave *api.Error
+	// LoseBuilder makes the next use of a kept builder sandbox fail (see
+	// builder.go).
+	LoseBuilder bool
+	// FailExport, if set, makes the export and the push of a template fail
+	// with this error.
+	FailExport *api.Error
+	builders   builderState
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
 	// MirrorBytes is the size of the cache of the registry mirror (see
@@ -709,7 +716,14 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeAPIError(w, e)
 		return
 	}
+	// The builder sandboxes are in builder.go.
+	if s.builderLocked(w, &req, &sb) {
+		return
+	}
 	created := s.addSandbox(sb)
+	if req.Builder != nil {
+		s.builders.leases[created.Id] = req.Builder.LeaseId
+	}
 	for _, p := range deref(req.Ports) {
 		if _, err := s.publishLocked(created, p); err != nil {
 			delete(s.Sandboxes, created.Id)
@@ -1531,7 +1545,13 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	defer s.mu.Unlock()
 	du := api.DiskUsage{TemplatesBytes: 3 << 30, Sandboxes: []api.SandboxUsage{}}
 	du.TotalBytes = du.TemplatesBytes
+	du.BuildCacheBytes = ptr(int64(0))
 	for _, sb := range s.Sandboxes {
+		if sb.Builder != nil {
+			*du.BuildCacheBytes += BuilderBytes
+			du.TotalBytes += BuilderBytes
+			continue
+		}
 		du.Sandboxes = append(du.Sandboxes, api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20})
 		du.TotalBytes += 1 << 20
 	}
