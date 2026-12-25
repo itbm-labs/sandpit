@@ -523,8 +523,11 @@ network policy.
 
 ### Settings in the daemon environment
 
-The daemon runs as a systemd user service. To give it environment
-variables, for example `HTTPS_PROXY`, add a drop-in file:
+Some settings are environment variables of the daemon, for example
+`HTTPS_PROXY`. The variables of your shell do not change a daemon that runs.
+
+On Linux, the daemon usually runs as a systemd user service. Add a drop-in
+file:
 
 1. Open the editor for a drop-in:
 
@@ -545,6 +548,36 @@ variables, for example `HTTPS_PROXY`, add a drop-in file:
    ```console
    $ systemctl --user restart sandpitd
    ```
+
+With no service, for example on macOS, `sandpit daemon start` gives the
+daemon the variables of your shell. Set them, and start the daemon again:
+
+1. Stop the daemon. The sandboxes keep running:
+
+   ```console
+   $ sandpit daemon stop
+   ```
+
+2. Set the variables, and start the daemon from the same shell:
+
+   ```console
+   $ export HTTPS_PROXY=http://proxy.example.com:3128
+   $ export NO_PROXY=localhost,127.0.0.1
+   $ sandpit daemon start
+   ```
+
+To keep the variables for the next start, add the two `export` lines to the
+profile of your shell, for example `~/.zprofile`.
+
+When the desktop app installed the daemon as a launchd agent on macOS,
+launchd starts the daemon, and the variables of the shell have no effect.
+Between the stop and the start, use `launchctl setenv` for each variable. Do
+this again after each login:
+
+```console
+$ launchctl setenv HTTPS_PROXY http://proxy.example.com:3128
+$ launchctl setenv NO_PROXY localhost,127.0.0.1
+```
 
 The proxy in `HTTPS_PROXY` and `HTTP_PROXY` must be an `http://` or
 `https://` proxy, as for `network.upstream_proxy`. When the settings have no
