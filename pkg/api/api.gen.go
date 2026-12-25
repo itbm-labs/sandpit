@@ -6074,7 +6074,9 @@ type ClientInterface interface {
 	// Removes the templates that have no reference any more and the files
 	// that a pull left when it stopped. With `all`, it also removes each
 	// template that no sandbox uses. Kits stay. While a pull or a create
-	// runs, the answer is `409 conflict`.
+	// runs, the answer is `409 conflict`. The answer is the same when the
+	// daemon cannot read the state file of a sandbox, because it does not
+	// know the template of that sandbox.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6086,7 +6088,9 @@ type ClientInterface interface {
 	// Removes the templates that have no reference any more and the files
 	// that a pull left when it stopped. With `all`, it also removes each
 	// template that no sandbox uses. Kits stay. While a pull or a create
-	// runs, the answer is `409 conflict`.
+	// runs, the answer is `409 conflict`. The answer is the same when the
+	// daemon cannot read the state file of a sandbox, because it does not
+	// know the template of that sandbox.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8608,7 +8612,9 @@ func (c *Client) ImportTemplateWithBody(ctx context.Context, params *ImportTempl
 // Removes the templates that have no reference any more and the files
 // that a pull left when it stopped. With `all`, it also removes each
 // template that no sandbox uses. Kits stay. While a pull or a create
-// runs, the answer is `409 conflict`.
+// runs, the answer is `409 conflict`. The answer is the same when the
+// daemon cannot read the state file of a sandbox, because it does not
+// know the template of that sandbox.
 //
 // Takes any type of body and a specified content type.
 //
@@ -8630,7 +8636,9 @@ func (c *Client) PruneTemplatesWithBody(ctx context.Context, contentType string,
 // Removes the templates that have no reference any more and the files
 // that a pull left when it stopped. With `all`, it also removes each
 // template that no sandbox uses. Kits stay. While a pull or a create
-// runs, the answer is `409 conflict`.
+// runs, the answer is `409 conflict`. The answer is the same when the
+// daemon cannot read the state file of a sandbox, because it does not
+// know the template of that sandbox.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -15061,7 +15069,9 @@ type ClientWithResponsesInterface interface {
 	// Removes the templates that have no reference any more and the files
 	// that a pull left when it stopped. With `all`, it also removes each
 	// template that no sandbox uses. Kits stay. While a pull or a create
-	// runs, the answer is `409 conflict`.
+	// runs, the answer is `409 conflict`. The answer is the same when the
+	// daemon cannot read the state file of a sandbox, because it does not
+	// know the template of that sandbox.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -15073,7 +15083,9 @@ type ClientWithResponsesInterface interface {
 	// Removes the templates that have no reference any more and the files
 	// that a pull left when it stopped. With `all`, it also removes each
 	// template that no sandbox uses. Kits stay. While a pull or a create
-	// runs, the answer is `409 conflict`.
+	// runs, the answer is `409 conflict`. The answer is the same when the
+	// daemon cannot read the state file of a sandbox, because it does not
+	// know the template of that sandbox.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21724,7 +21736,9 @@ func (c *ClientWithResponses) ImportTemplateWithBodyWithResponse(ctx context.Con
 // Removes the templates that have no reference any more and the files
 // that a pull left when it stopped. With `all`, it also removes each
 // template that no sandbox uses. Kits stay. While a pull or a create
-// runs, the answer is `409 conflict`.
+// runs, the answer is `409 conflict`. The answer is the same when the
+// daemon cannot read the state file of a sandbox, because it does not
+// know the template of that sandbox.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -21742,7 +21756,9 @@ func (c *ClientWithResponses) PruneTemplatesWithBodyWithResponse(ctx context.Con
 // Removes the templates that have no reference any more and the files
 // that a pull left when it stopped. With `all`, it also removes each
 // template that no sandbox uses. Kits stay. While a pull or a create
-// runs, the answer is `409 conflict`.
+// runs, the answer is `409 conflict`. The answer is the same when the
+// daemon cannot read the state file of a sandbox, because it does not
+// know the template of that sandbox.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -29641,25 +29657,26 @@ var swaggerSpec = []string{
 	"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",
-	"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",
+	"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",
+	"ggQY/WaxJHqyWVTxT1OvANb4/z8A",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
