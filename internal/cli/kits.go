@@ -999,10 +999,19 @@ func (a *app) kitLsCmd() *cobra.Command {
 				}
 				return nil
 			}
-			t := newTable(a.out, "ID", "REFERENCE", "KIND", "NAME", "VERSION", "CAPABILITIES", "SIZE", "PULLED", "IN USE")
+			head := []string{"ID", "REFERENCE", "KIND", "NAME", "VERSION", "CAPABILITIES", "SIZE", "PULLED", "IN USE"}
+			signed := slices.ContainsFunc(list, func(k api.Kit) bool { return k.SignedBy != nil })
+			if signed {
+				head = append(head, signedHead)
+			}
+			t := newTable(a.out, head...)
 			for _, k := range list {
-				t.row(kitCell(k.Id), kitCell(k.Ref), kitCell(string(k.Kind)), kitCell(str(k.DisplayName)), kitCell(str(k.Version)),
-					fmt.Sprint(len(k.Capabilities)), humanSize(k.SizeBytes), ago(k.PulledAt), yesNo(k.InUse != nil && *k.InUse))
+				row := []string{kitCell(k.Id), kitCell(k.Ref), kitCell(string(k.Kind)), kitCell(str(k.DisplayName)), kitCell(str(k.Version)),
+					fmt.Sprint(len(k.Capabilities)), humanSize(k.SizeBytes), ago(k.PulledAt), yesNo(k.InUse != nil && *k.InUse)}
+				if signed {
+					row = append(row, signedCell(k.SignedBy))
+				}
+				t.row(row...)
 			}
 			return t.flush()
 		},

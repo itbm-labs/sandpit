@@ -132,6 +132,9 @@ event_sinks:
   - name: audit-file
     type: jsonl
     path: /home/me/sandpit-events.jsonl
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys: ["ssh-ed25519 AAAA..."]
 credentials:
   rate_limits:
     anthropic: 100/m
@@ -202,6 +205,9 @@ drivers:
 | `event_sinks[].endpoint` | none | For `otlp` and `http` only: the URL of the collector. It starts with `https://`, or with `http://` for a loopback address such as `127.0.0.1` or `localhost`. It has no user name, password or fragment. With the `grpc` protocol, it has no path and no query. Errors do not show the URL. Put credentials, such as the API key of a collector, in the secret store, not in the URL. |
 | `event_sinks[].protocol` | `http/protobuf` | For `otlp` only: `http/protobuf`, `http/json` or `grpc`. |
 | `event_sinks[].tls_ca_file` | empty | For `otlp`, `http` and `syslog` with `tls` only: a PEM file of CA certificates that the sink trusts in addition to the system certificates. Give an absolute path. |
+| `signatures` | empty | The rules for the signatures of kits and templates, at most 64. The daemon reads this key again when you reload the settings. See [Signatures](#signatures). |
+| `signatures[].images` | none | 1 to 256 patterns of image references, for example `ghcr.io/acme/**`. `*` matches the text in one part between `/` characters. A part `**` matches any number of parts. A pattern with no tag and no digest also matches the reference with a tag or a digest. |
+| `signatures[].keys` | none | 1 to 32 public keys: a PEM public key, such as the text of `cosign.pub`, or a line of an SSH public key. A signature of one of the keys is enough. |
 | `credentials.rate_limits` | empty | A map from a binding name to a rate limit: `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999, for example `100/m`. A binding name is a service such as `anthropic`, a custom secret, `kit:<credential name>` or `mcp:<server>`, with at most 64 characters. The name `"*"` sets the limit of each other binding; put it in quotes in YAML. The limit counts, for each sandbox, the requests into which the gateway writes the credential of the binding. Above the limit, the gateway refuses the request. At most 256 entries. Empty means no limit. A change has an effect at once. See [Rate limits](credentials.md#rate-limits). |
 | `credential_helpers.dirs` | `<config>/helpers` | The folders in which the daemon finds credential helpers (programs named `sandpit-credential-<name>`), at most 16. After them, the daemon also looks in the folder of the daemon program (`sandpitd`), which has the built-in helpers. Give absolute paths. A change has an effect at once. See [Credential helpers](credentials.md#credential-helpers). |
 | `credential_helpers.timeout` | `10s` | The longest time of one call to a credential helper, from 1 second to 2 minutes. A change has an effect at once. |
@@ -449,6 +455,55 @@ server, an OpenTelemetry collector or an HTTP endpoint. See
   `network.upstream_proxy` does not apply to sinks.
 - An organisation policy can add sinks that you cannot change. See
   [Organisation sinks](event-sinks.md#organisation-sinks).
+
+### Signatures
+
+`signatures` names the images of kits and templates that must have a
+signature, and the public keys that can sign them:
+
+```yaml
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFUHglVyondunw9muuPx5iK6kAly94X72cNq2+pWEfSk
+      - |
+        -----BEGIN PUBLIC KEY-----
+        ...
+        -----END PUBLIC KEY-----
+```
+
+- The daemon looks for the signature in the registry each time that it pulls
+  a kit or a template that a rule names. With no signature of a key of the
+  rule, the pull fails with the code `forbidden`, and the store does not keep
+  the image.
+- A create and a recreate compare the image in the store with the rules
+  again. An image that was there before the rule needs a new pull. The same
+  is true for an image that you built, saved or imported with a name that a
+  rule matches.
+- When more than one rule matches an image, the image needs a signature for
+  each of them. The rules of the
+  [organisation policy](org-policy.md#signatures) add to your rules.
+- An image that no rule names needs no signature.
+- `sandpit template ls` and `sandpit kit ls` show the fingerprints of the
+  keys in the column `SIGNED BY`.
+
+Sign an image with [cosign](https://docs.sigstore.dev/cosign/) and a key:
+
+```sh
+cosign sign --key cosign.key ghcr.io/acme/tools@sha256:DIGEST
+```
+
+The daemon reads the signature tag of cosign (`sha256-DIGEST.sig`) and the
+Sigstore bundles that refer to the image.
+
+Limits:
+
+- The daemon does not accept a keyless signature (a signature with a
+  certificate for an identity). It also does not look in a transparency log.
+- The rules do not apply to the official templates. Sandpit pins the base
+  templates by digest, and makes the agent templates on your computer.
+- The rules do not apply to a sandbox that exists, and to the template of a
+  sandbox that you import.
 
 ### Rate limits of credentials
 

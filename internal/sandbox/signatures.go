@@ -1,0 +1,75 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+
+	"github.com/itbm-labs/sandpit/internal/signing"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
+)
+
+// The signature rules for kits and templates (package signing).
+//
+// The rules come from the settings (signatures) and from the organisation
+// policy (signatures), and an image must obey both. The store checks the
+// signatures at each pull from a registry, and keeps the IDs of the keys. A
+// create compares them with the rules again: so a rule also counts for an image
+// that was on the host before, and for one that a tar stream, a build or a save
+// put there under the name of a signed image.
+//
+// The official templates are not in the rules: Sandpit pins their base images by
+// digest, and makes the agent templates on the host.
+
+// signatureNeeds returns the signatures that the image ref needs.
+func (m *manager) signatureNeeds(ref string) []signing.Need {
+	if _, _, ok := officialtemplates.ParseRef(ref); ok || basePin(ref) != "" {
+		return nil
+	}
+	needs := signing.Needs(m.settings().Signatures, ref)
+	if oc := m.orgConstraints(); oc != nil {
+		needs = append(needs, signing.Needs(oc.Signatures, ref)...)
+	}
+	return needs
+}
+
+// checkPullSignature is the templates.SignatureCheck of the store.
+func (m *manager) checkPullSignature(ctx context.Context, ref, digest string) ([]string, error) {
+	needs := m.signatureNeeds(ref)
+	if len(needs) == 0 {
+		return nil, nil
+	}
+	r, err := name.ParseReference(ref)
+	if err != nil {
+		return nil, err
+	}
+	signed, err := signing.Check(ctx, r, digest, needs, remote.WithAuthFromKeychain(authn.DefaultKeychain), remote.WithUserAgent("sandpit"))
+	if errors.Is(err, signing.ErrUnsigned) {
+		m.log.Warn("an image has no signature of an allowed key; the pull is refused", "ref", ref, "digest", digest)
+		return nil, errUnsigned(ref)
+	}
+	return signed, err
+}
+
+// checkSigned checks the stored image t of ref against the rules of now.
+// pullCommand is the command that pulls it again.
+func (m *manager) checkSigned(ref string, t *templates.Template, pullCommand string) *Error {
+	needs := m.signatureNeeds(ref)
+	if signing.Met(needs, t.SignedBy) {
+		return nil
+	}
+	xerr := errUnsigned(ref)
+	xerr.Hint = "Pull the image again, so that Sandpit looks for a signature: " + pullCommand + " " + cleanText(ref, 256)
+	return xerr
+}
+
+// errUnsigned is the error for an image that no allowed key signed.
+func errUnsigned(ref string) *Error {
+	return newError(CodeForbidden,
+		"Ask the publisher for a signed image, or correct the key: the rules are in signatures of settings.yaml and in the organisation policy (sandpit policy org show).",
+		"the signature rules need a signature for %s, and no allowed key signed it", cleanText(ref, 512))
+}

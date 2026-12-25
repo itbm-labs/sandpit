@@ -67,6 +67,9 @@
 //	  - name: local
 //	    type: jsonl           # jsonl | syslog | otlp | http
 //	    path: /home/me/.local/state/sandpit/events.jsonl
+//	signatures:               # kits and templates that need a signature
+//	  - images: ["ghcr.io/acme/**"]
+//	    keys: ["ssh-ed25519 AAAA..."] # SSH or PEM public keys
 //	credentials:
 //	  rate_limits:            # N/s, N/m or N/h for each sandbox
 //	    anthropic: 600/m
@@ -107,6 +110,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/signing"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -182,6 +186,10 @@ type Settings struct {
 	// EventSinks are the places outside the daemon that get a copy of
 	// the daemon events.
 	EventSinks []EventSink `yaml:"event_sinks,omitempty" json:"event_sinks,omitempty"`
+	// Signatures are the signature rules for the images of kits and
+	// templates: an image that a rule names needs a signature of one of its
+	// keys.
+	Signatures []signing.Rule `yaml:"signatures,omitempty" json:"signatures,omitempty"`
 	// Credentials configures the credential bindings of the gateway.
 	Credentials Credentials `yaml:"credentials" json:"credentials"`
 	// CredentialHelpers configures the programs that get secret values
@@ -1058,6 +1066,9 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := ValidateEventSinks(s.EventSinks); err != nil {
+		return err
+	}
+	if err := signing.CheckRules(s.Signatures); err != nil {
 		return err
 	}
 	if err := s.Credentials.validate(); err != nil {

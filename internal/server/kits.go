@@ -224,6 +224,7 @@ func apiKit(k sandbox.KitInfo) api.Kit {
 		PulledAt:     t.PulledAt,
 		Capabilities: []string{},
 		InUse:        ptr(k.InUse),
+		SignedBy:     slicePtr(t.SignedBy),
 	}
 	if len(t.Refs) > 0 {
 		out.Refs = ptr(slices.Clone(t.Refs))

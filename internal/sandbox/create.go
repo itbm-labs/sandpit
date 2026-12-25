@@ -861,6 +861,10 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 		return pulled{}, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
 	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
+		if xerr := m.checkSigned(ref, t, "sandpit template pull"); xerr != nil {
+			release()
+			return pulled{}, nil, xerr
+		}
 		return pulled{tpl: t, ref: ref}, release, nil
 	}
 	progress(fetchText(ref))
@@ -952,8 +956,9 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 // pullError maps an error of a template pull.
 func pullError(ref string, err error) *Error {
 	var xerr *Error
-	if errors.As(err, &xerr) && xerr.Code == CodeNotImplemented {
-		// The error of a host with no backend (NoBackendError).
+	if errors.As(err, &xerr) && (xerr.Code == CodeNotImplemented || xerr.Code == CodeForbidden) {
+		// The error of a host with no backend (NoBackendError), or of the
+		// signature rules (errUnsigned).
 		return xerr
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

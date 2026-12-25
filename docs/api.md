@@ -1286,6 +1286,9 @@ the template tells it. It also gives these sizes:
 - `shared_bytes` is the part of `disk_bytes` that other templates or kits
   also use. A removal of the template frees `disk_bytes` minus
   `shared_bytes`.
+- `signed_by` has the fingerprints of the keys whose signatures the daemon
+  checked at the pull. It is not there when no rule asked for a signature.
+  A kit has this field too. See [Signatures](configuration.md#signatures).
 - `shares` lists the parts of `shared_bytes`. The templates that use the same
   part have it with the same `id`. For the disk space of all templates, add
   `disk_bytes` minus `shared_bytes` of each template, and the `bytes` of each

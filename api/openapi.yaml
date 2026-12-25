@@ -3789,6 +3789,12 @@ components:
             `disk_bytes` minus `shared_bytes` of each one, and add the share
             of each `id` one time.
           items: {$ref: "#/components/schemas/TemplateShare"}
+        signed_by:
+          type: array
+          description: |
+            The fingerprints of the allowed keys that signed the image. Not
+            set when no signature rule names the image.
+          items: {type: string}
         pulled_at: {type: string, format: date-time}
         agent: {type: string}
         agent_version:
@@ -4489,6 +4495,12 @@ components:
         refs:
           type: array
           description: All references of the kit image on the host.
+          items: {type: string}
+        signed_by:
+          type: array
+          description: |
+            The fingerprints of the allowed keys that signed the image. Not
+            set when no signature rule names the image.
           items: {type: string}
         digest: {type: string}
         kind: {$ref: "#/components/schemas/KitKind"}
@@ -5504,6 +5516,10 @@ components:
         denied_kit_capabilities:
           type: array
           description: Kit capability types that sandboxes cannot use.
+          items: {type: string}
+        signed_images:
+          type: array
+          description: Patterns of the kit and template references that need a signature of a key of the organisation policy.
           items: {type: string}
         sinks:
           type: array

@@ -388,6 +388,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	m.cleanImportDir()
 	if m.tpl != nil {
 		m.tpl.SetInUse(m.digestInUse)
+		m.tpl.SetSignatureCheck(m.checkPullSignature)
 	}
 	if err := m.load(ctx); err != nil {
 		m.cancel()

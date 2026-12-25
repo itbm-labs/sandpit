@@ -427,6 +427,17 @@ func TestKitLs(t *testing.T) {
 	}
 	assertClean(t, "kit ls", out)
 
+	// The column of the signatures shows only when a signature was checked.
+	if strings.Contains(lines[0], "SIGNED") {
+		t.Errorf("header %q", lines[0])
+	}
+	h.srv.AddKit(api.Kit{Ref: "docker.io/acme/signed:1", SignedBy: &[]string{"SHA256:abc"}})
+	h.mustRun(0, "kit", "ls")
+	if out := h.out(); !strings.Contains(out, "SIGNED BY") || !strings.Contains(out, "SHA256:abc") {
+		t.Errorf("table:\n%s", out)
+	}
+	h.mustRun(0, "kit", "rm", "docker.io/acme/signed:1")
+
 	h.mustRun(0, "-q", "kit", "ls")
 	if h.out() != "docker.io/acme/a:1\ndocker.io/acme/kit:1\n" {
 		t.Errorf("quiet: %q", h.out())

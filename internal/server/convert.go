@@ -503,6 +503,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		Workdir:      ptrIf(t.Config.Workdir),
 		Labels:       labels,
 		InUse:        ti.InUse,
+		SignedBy:     slicePtr(t.SignedBy),
 	}
 	// Only a template with a base disk has base_disk_bytes.
 	if t.BaseDisk != "" {

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/signing"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 )
 
 // DefaultCapabilityNamespace is the namespace of a kit capability type
@@ -53,6 +55,9 @@ type Constraints struct {
 	DeniedKitCapabilities []string
 	// Sinks are the event sinks of the organisation.
 	Sinks []config.EventSink
+	// Signatures are the signature rules of the organisation for the images
+	// of kits and templates.
+	Signatures []signing.Rule
 }
 
 // Constraints returns the limits of a valid bundle. The lists are copies.
@@ -76,6 +81,7 @@ func (b *Bundle) Constraints() *Constraints {
 		NoKits:                d.Kits.DenyAll,
 		DeniedKitCapabilities: slices.Clone(d.Kits.DeniedCapabilities),
 		Sinks:                 slices.Clone(d.EventSinks),
+		Signatures:            slices.Clone(d.Signatures),
 	}
 }
 
@@ -203,6 +209,18 @@ func (c *Constraints) SinkNames() []string {
 	return names
 }
 
+// SignedImages returns the patterns of the images that need a signature.
+func (c *Constraints) SignedImages() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, r := range c.Signatures {
+		out = append(out, r.Images...)
+	}
+	return out
+}
+
 // noSwitches gives the switches of a nil receiver: all allowed.
 var noSwitches Constraints
 
@@ -272,93 +290,5 @@ func splitCapability(s string) (ns, name, version string) {
 // MatchKitRef tells if the kit reference pattern matches ref. See
 // Constraints.KitAllowed.
 func MatchKitRef(pattern, ref string) bool {
-	if pattern == "" || ref == "" {
-		return false
-	}
-	if matchParts(strings.Split(pattern, "/"), strings.Split(ref, "/")) {
-		return true
-	}
-	// A pattern with no tag and no digest also matches the reference
-	// with them.
-	if name, ok := refName(ref); ok && !hasTagOrDigest(pattern) {
-		return matchParts(strings.Split(pattern, "/"), strings.Split(name, "/"))
-	}
-	return false
-}
-
-// refName returns ref without its tag and digest. It returns false when
-// ref has neither.
-func refName(ref string) (string, bool) {
-	name := ref
-	if i := strings.IndexByte(name, '@'); i >= 0 {
-		name = name[:i]
-	}
-	last := strings.LastIndexByte(name, '/')
-	if i := strings.LastIndexByte(name, ':'); i > last {
-		name = name[:i]
-	}
-	return name, name != ref
-}
-
-// hasTagOrDigest tells if a pattern has a tag or a digest in its last
-// part.
-func hasTagOrDigest(pattern string) bool {
-	last := pattern[strings.LastIndexByte(pattern, '/')+1:]
-	return strings.ContainsAny(last, ":@")
-}
-
-// matchParts matches the parts of a pattern against the parts of a
-// reference. A part "**" matches any number of parts, also none.
-func matchParts(pat, parts []string) bool {
-	// The number of "**" parts is small (a pattern has at most
-	// maxKitPattern bytes), but a plain recursion could take time for
-	// many of them. This loop backtracks to the last "**" only, which is
-	// enough because each "**" matches any number of parts.
-	pi, ri := 0, 0
-	starP, starR := -1, 0
-	for ri < len(parts) {
-		switch {
-		case pi < len(pat) && pat[pi] == "**":
-			starP, starR = pi, ri
-			pi++
-		case pi < len(pat) && matchPart(pat[pi], parts[ri]):
-			pi++
-			ri++
-		case starP >= 0:
-			starR++
-			pi, ri = starP+1, starR
-		default:
-			return false
-		}
-	}
-	for pi < len(pat) && pat[pi] == "**" {
-		pi++
-	}
-	return pi == len(pat)
-}
-
-// matchPart matches one part of a pattern, where "*" matches any text,
-// against one part of a reference.
-func matchPart(pat, s string) bool {
-	pi, si := 0, 0
-	starP, starS := -1, 0
-	for si < len(s) {
-		switch {
-		case pi < len(pat) && pat[pi] == '*':
-			starP, starS = pi, si
-			pi++
-		case pi < len(pat) && pat[pi] == s[si]:
-			pi++
-			si++
-		case starP >= 0:
-			starS++
-			pi, si = starP+1, starS
-		default:
-			return false
-		}
-	}
-	for pi < len(pat) && pat[pi] == '*' {
-		pi++
-	}
-	return pi == len(pat)
+	return imageref.Match(pattern, ref)
 }

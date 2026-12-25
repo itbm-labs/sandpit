@@ -999,6 +999,22 @@ kits. The commands show each control character and each bidi control in
 them as an escape, for example `\x1b` or `\u202e`. See
 [the command reference](cli.md) for all the flags.
 
+## Signatures
+
+A signature rule says that the kits of a publisher need a signature of a key
+that you know. Put the rule in `settings.yaml`:
+
+```yaml
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys: ["ssh-ed25519 AAAA..."]
+```
+
+The daemon then refuses a kit with a reference that matches and with no
+signature of the key: at a pull, and at a create with a kit that is in the
+store. The same rule applies to templates. See
+[Signatures](configuration.md#signatures).
+
 ## Organisation policy
 
 The organisation policy can limit kits:
@@ -1012,6 +1028,10 @@ The daemon checks these limits at each create, start and recreate. A kit
 or a type that the policy does not allow gives the code `forbidden` and
 the reason `org_locked`. When the policy changes after the create, the
 sandbox cannot start. Recreate it with other kits, or turn the type off.
+
+The policy can also have [signature rules](#signatures). They add to the
+rules of the user. The daemon checks them at each pull, create and recreate,
+not at a start.
 
 ## Limits
 

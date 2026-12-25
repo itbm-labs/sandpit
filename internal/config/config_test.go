@@ -1173,3 +1173,21 @@ func TestShortText(t *testing.T) {
 		}
 	}
 }
+
+func TestSignatures(t *testing.T) {
+	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFUHglVyondunw9muuPx5iK6kAly94X72cNq2+pWEfSk"
+	s, err := loadText(t, "signatures:\n  - images: [\"ghcr.io/acme/**\"]\n    keys: [\""+key+"\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Signatures) != 1 || s.Signatures[0].Images[0] != "ghcr.io/acme/**" || s.Signatures[0].Keys[0] != key {
+		t.Errorf("signatures %+v", s.Signatures)
+	}
+	// A rule that no image can obey is an error, not a rule that Sandpit leaves
+	// out.
+	for _, bad := range []string{"[{images: [a/b]}]", "[{images: [a/b], keys: [no-key]}]"} {
+		if _, err := loadText(t, "signatures: "+bad+"\n"); err == nil || !strings.Contains(err.Error(), "signatures[0].keys") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

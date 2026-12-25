@@ -420,6 +420,12 @@ func (s *store) doPullKit(ctx context.Context, r kits.Ref, emit func(string)) (*
 			Message: fmt.Sprintf("the reference resolved to %s, not to %s", st.Digest, r.Digest)})
 	}
 	emit("resolved " + r.Image + " to " + st.Digest.String())
+	var signed []string
+	if r.Kind == kits.RefRegistry {
+		if signed, err = s.signatures(ctx, r.Image, st.Digest.String(), emit); err != nil {
+			return nil, kitPullError(r, err)
+		}
+	}
 	k, err := kits.NewLoader(oneKit{st})(ctx, r.Image)
 	if err != nil {
 		return nil, kitPullError(r, err)
@@ -443,6 +449,9 @@ func (s *store) doPullKit(ctx context.Context, r kits.Ref, emit func(string)) (*
 	t, dangling, err := s.storeKit(ctx, r, st, k.Manifest, info, rh, emit)
 	unlock()
 	s.dropDangling(dangling)
+	if err == nil {
+		t, err = s.setSigned(t, signed)
+	}
 	if err != nil {
 		return nil, kitPullError(r, err)
 	}

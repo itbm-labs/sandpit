@@ -299,3 +299,20 @@ func TestValidCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDocumentSignatures(t *testing.T) {
+	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFUHglVyondunw9muuPx5iK6kAly94X72cNq2+pWEfSk"
+	d, err := ParseDocument([]byte(minimalDoc + "signatures:\n  - images: [\"ghcr.io/acme/**\"]\n    keys: [\"" + key + "\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := (&Bundle{Doc: *d}).Constraints()
+	if len(c.Signatures) != 1 || !slices.Equal(c.Signatures[0].Keys, []string{key}) || !slices.Equal(c.SignedImages(), []string{"ghcr.io/acme/**"}) {
+		t.Errorf("signatures %+v", c.Signatures)
+	}
+	for _, bad := range []string{"[{images: [a/b]}]", "[{keys: [\"" + key + "\"]}]", "[{images: [a/b], keys: [x]}]", "[{images: [a/b], identities: [x]}]"} {
+		if _, err := ParseDocument([]byte(minimalDoc + "signatures: " + bad + "\n")); err == nil {
+			t.Errorf("%s: no error", bad)
+		}
+	}
+}

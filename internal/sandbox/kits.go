@@ -722,13 +722,23 @@ func (m *manager) pullKits(ctx context.Context, refs []kits.RefArgs, refresh boo
 	pctx, cancel := context.WithTimeout(ctx, m.pullTimeout)
 	defer cancel()
 	for _, r := range refs {
-		_, findErr := m.tpl.FindKit(r.Ref)
+		have, findErr := m.tpl.FindKit(r.Ref)
 		if findErr == nil && !refresh {
+			if xerr := m.checkSigned(r.Ref, have, "sandpit kit pull"); xerr != nil {
+				return xerr
+			}
 			continue
 		}
 		progress("pulling the kit " + r.Ref)
 		if _, err := m.tpl.PullKit(pctx, r.Ref, progress); err != nil {
+			var xerr *Error
+			if errors.As(err, &xerr) && xerr.Code == CodeForbidden {
+				return xerr // The signature rules.
+			}
 			if findErr == nil && ctx.Err() == nil {
+				if xerr := m.checkSigned(r.Ref, have, "sandpit kit pull"); xerr != nil {
+					return xerr
+				}
 				m.log.Info("the kit pull failed; the sandbox uses the kit in the store", "kit", r.Ref, "err", cleanText(err.Error(), maxErrText))
 				continue
 			}

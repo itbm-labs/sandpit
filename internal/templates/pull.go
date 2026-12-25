@@ -160,6 +160,12 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 		return nil, fmt.Errorf("pull %s: the manifest has digest %s", src.norm, h)
 	}
 	emit("resolved " + src.norm + " to " + h.String())
+	var signed []string
+	if src.kind == kindRegistry && opts.Digest == "" {
+		if signed, err = s.signatures(ctx, src.norm, h.String(), emit); err != nil {
+			return nil, fmt.Errorf("pull %s: %w", src.norm, err)
+		}
+	}
 	if src.kind == kindArchive {
 		src.tags = archiveTags(src.path)
 	}
@@ -174,6 +180,9 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 	// disk build of PullWith fails. Also then, drop the templates that
 	// lost their last reference.
 	s.dropDangling(dangling)
+	if err == nil {
+		t, err = s.setSigned(t, signed)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
 	}

@@ -238,6 +238,9 @@ func orgConstraintRows(t *table, c *api.OrgConstraints) {
 	if d := strs(c.DeniedKitCapabilities); len(d) > 0 {
 		t.row("Denied kit capabilities:", strings.Join(d, ", "))
 	}
+	if s := strs(c.SignedImages); len(s) > 0 {
+		t.row("Images that need a signature:", strings.Join(s, ", "))
+	}
 	if s := strs(c.Sinks); len(s) > 0 {
 		t.row("Event sinks:", strings.Join(s, ", "))
 	}

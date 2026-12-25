@@ -82,14 +82,23 @@ the shared layers one time, so it is less than the sum of the sizes.`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "VERSION", "SIZE", "SHARED", "PULLED", "IN USE")
+			head := []string{"ID", "REFERENCE", "AGENT", "VERSION", "SIZE", "SHARED", "PULLED", "IN USE"}
+			signed := slices.ContainsFunc(list, func(t api.Template) bool { return t.SignedBy != nil })
+			if signed {
+				head = append(head, signedHead)
+			}
+			t := newTable(a.out, head...)
 			for _, tp := range list {
 				use := "no"
 				if tp.InUse {
 					use = "yes"
 				}
 				disk, shared := tp.Space()
-				t.row(tp.Id, tp.Ref, str(tp.Agent), str(tp.AgentVersion), humanSize(disk), humanSize(shared), ago(tp.PulledAt), use)
+				row := []string{tp.Id, tp.Ref, str(tp.Agent), str(tp.AgentVersion), humanSize(disk), humanSize(shared), ago(tp.PulledAt), use}
+				if signed {
+					row = append(row, signedCell(tp.SignedBy))
+				}
+				t.row(row...)
 			}
 			if len(list) > 1 {
 				disk, shared := api.TemplatesSpace(list)
@@ -98,6 +107,18 @@ the shared layers one time, so it is less than the sum of the sizes.`,
 			return t.flush()
 		},
 	}
+}
+
+// signedHead is the column of the lists of templates and kits for the keys
+// that signed an image. The lists show it only when a signature was checked.
+const signedHead = "SIGNED BY"
+
+// signedCell is the cell of signedHead: the IDs of the keys.
+func signedCell(keys *[]string) string {
+	if keys == nil || len(*keys) == 0 {
+		return "-"
+	}
+	return clean(strings.Join(*keys, ","))
 }
 
 // pullTemplate pulls the template ref on the daemon and waits for the end.
