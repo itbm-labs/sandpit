@@ -450,7 +450,7 @@ func (s *setupRun) test(ctx context.Context) error {
 		}
 		return &cmdError{msg: "the test sandbox does not work: " + msg, hint: hint}
 	}
-	s.say(stepOK, stepTest, fmt.Sprintf("a sandbox started and ran a command in %.1f seconds. It is removed", took.Seconds()), "")
+	s.say(stepOK, stepTest, fmt.Sprintf("a sandbox started and ran a command in %.1f seconds", took.Seconds()), "")
 	return nil
 }
 

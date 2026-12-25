@@ -492,3 +492,89 @@ func TestSetupBestAgent(t *testing.T) {
 		}
 	}
 }
+
+// TestSetupOldDaemon starts the new daemon after an update of Sandpit.
+func TestSetupOldDaemon(t *testing.T) {
+	s := newSetupHost(t)
+	args := []string{"setup", "--skip", "linger,preset,credentials,agent,completion,test"}
+	starts := 0
+	s.daemon = func(srv *clienttest.Server) {
+		if starts++; starts == 1 {
+			srv.Info.Version = "v0.0.1"
+		}
+	}
+	s.answers("", "n")
+	s.mustRun(0, args...)
+	s.has("The daemon that runs has version v0.0.1, and this command has version "+version.Version+". Start the new daemon? The sandboxes keep running. [Y/n]", "ok    sandboxes:")
+	if starts != 1 {
+		t.Errorf("%d starts after a no", starts)
+	}
+	s.mustRun(0, append(args, "--no-input")...)
+	if starts != 2 {
+		t.Errorf("%d starts with --no-input", starts)
+	}
+	s.answers()
+	s.mustRun(0, args...)
+	s.hasNot("version")
+}
+
+// TestSetupLinger checks a server where only root can turn on the
+// lingering.
+func TestSetupLinger(t *testing.T) {
+	s := newSetupHost(t)
+	args := []string{"setup", "--skip", "preset,credentials,agent,completion,test"}
+	s.svc.lingerErr = errors.New("Could not enable linger: Access denied")
+	s.answers("", "y", "y")
+	s.mustRun(0, args...)
+	s.has("systemd stops the daemon and the sandboxes when you log out. Keep them running? [Y/n]",
+		"Only an administrator can let your sandboxes run after you log out.", "  sudo loginctl enable-linger user\n", "Run it now? It can ask for your password. [y/N]", "ok    linger: corrected")
+	if !slices.Equal(s.ran, []string{"sudo loginctl enable-linger user"}) {
+		t.Errorf("ran %q", s.ran)
+	}
+	s.answers("n")
+	s.mustRun(0, args...)
+	s.has("skip  linger: the sandboxes stop when you log out. To keep them: sandpit daemon install --linger")
+	// Without a question, setup never runs sudo, also with --yes.
+	s.ran = nil
+	s.mustRun(0, append(args, "--yes")...)
+	s.has("todo  linger:", "linger: Run: sudo loginctl enable-linger user")
+	if len(s.ran) != 0 {
+		t.Errorf("--yes ran %q", s.ran)
+	}
+	// A desktop needs no question.
+	s.env["DISPLAY"] = ":0"
+	s.answers()
+	s.mustRun(0, args...)
+	s.hasNot("linger")
+}
+
+func TestSetupWhere(t *testing.T) {
+	s := newSetupHost(t)
+	home := s.env["HOME"]
+	repo := filepath.Join(home, "app")
+	for _, d := range []string{filepath.Join(home, ".git"), filepath.Join(repo, ".git"), filepath.Join(repo, "cmd"), filepath.Join(home, "other")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dir, want := range map[string]string{home: " in the folder of your project", filepath.Join(home, "other"): " in the folder of your project", repo: " here", filepath.Join(repo, "cmd"): " here"} {
+		d := s.deps()
+		d.Getwd = func() (string, error) { return dir, nil }
+		if got := (&setupRun{a: newApp(d)}).where(); got != want {
+			t.Errorf("%s: %q, want %q", dir, got, want)
+		}
+	}
+}
+
+func TestLimitedWriter(t *testing.T) {
+	var b strings.Builder
+	w := &limitedWriter{w: &b, n: 5}
+	for _, x := range []string{"abc", "defg", "h"} {
+		if n, err := io.WriteString(w, x); n != len(x) || err != nil {
+			t.Errorf("%q: %d, %v", x, n, err)
+		}
+	}
+	if b.String() != "abcde" {
+		t.Errorf("got %q", b.String())
+	}
+}
