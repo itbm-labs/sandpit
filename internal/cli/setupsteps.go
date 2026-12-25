@@ -435,7 +435,7 @@ func (s *setupRun) completion(ctx context.Context) error {
 		}
 		return nil
 	case p.installed != "":
-		s.say(stepOK, stepCompletion, "on in "+p.shell, "")
+		s.completionOn(p, "on in "+p.shell)
 		return nil
 	}
 	yes := s.o.completion || p.old
@@ -451,8 +451,18 @@ func (s *setupRun) completion(ctx context.Context) error {
 	if err := p.install(); err != nil {
 		return err
 	}
-	s.say(stepOK, stepCompletion, "on in "+p.shell+", in each new terminal ("+p.file+")", "")
+	s.completionOn(p, "on in "+p.shell+", in each new terminal ("+p.file+")")
 	return nil
+}
+
+// completionOn tells that the file of the completion is there, and which
+// package the shell also needs.
+func (s *setupRun) completionOn(p completionPlan, msg string) {
+	if need := s.a.completionNeeds(p); need != "" {
+		s.say(stepTodo, stepCompletion, "the file for "+p.shell+" is there, but "+p.shell+" reads it only with the package bash-completion, which is not installed", need)
+		return
+	}
+	s.say(stepOK, stepCompletion, msg, "")
 }
 
 // updates offers the hint about new versions (updatehint.go). The default

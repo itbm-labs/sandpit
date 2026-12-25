@@ -716,7 +716,7 @@ it again at any time.
 | `credentials` | Finds the API keys of this computer, and offers to import each one. It shows the names of the keys, never their values. See [Import the keys of this computer](credentials.md#import-the-keys-of-this-computer). |
 | `agent` | Asks which agent you want to use. When the agent has no credential, you can log in with your account or type a key. |
 | `template` | Offers to prepare the template of the agent. If you say no, the first run of the agent does it. If the network policy blocks the hosts of the build, for example with `deny-all`, setup shows the command that allows them. See [The first run of an agent](#the-first-run-of-an-agent). |
-| `completion` | Offers to complete the `sandpit` commands with the Tab key in Bash, Zsh or fish. |
+| `completion` | Offers to complete the `sandpit` commands with the Tab key in Bash, Zsh or fish. Bash also needs the package `bash-completion`. When it is not installed, setup shows the command that installs it. |
 | `updates` | Asks if you want a hint when there is a new version. The default is no. See [Look for a new version each day](#look-for-a-new-version-each-day). |
 | `test` | Starts a small sandbox, runs a command in it, and removes it. |
 
@@ -726,6 +726,8 @@ it again at any time.
 - To skip steps, use `--skip`, for example `--skip completion,test`.
 - Setup stops first when `settings.yaml` has an error, because the daemon
   does not start with it. Correct the file with `sandpit settings edit`.
+- When your shell does not find `sandpit` in `PATH`, setup writes its next
+  commands with the full path of the program.
 - Each result is one line that starts with `ok`, `skip`, `todo` or `fail`.
   `todo` is a step that waits for you. The end of setup shows what to do for
   it.

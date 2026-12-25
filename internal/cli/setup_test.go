@@ -68,13 +68,26 @@ func newSetupHost(t *testing.T) *setupHost {
 	h, f := installHarness(t, service.KindSystemd)
 	s := &setupHost{harness: h, svc: f, host: newFakeHost(t)}
 	useManager(t, setupManager{f, s}, f.fakeService)
-	exe := h.probes.executable
+	exe, err := h.probes.executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.host.files["/etc/subgid"] = "user:100000:65536\n"
 	s.host.files["/proc/sys/kernel/apparmor_restrict_unprivileged_userns"] = "0\n"
 	s.host.stats["/usr/bin/sudo"] = true
 	delete(s.host.stats, "/dev/kvm")
 	h.probes = s.host.probes(t)
-	h.probes.goos, h.probes.executable = "linux", exe
+	h.probes.goos = "linux"
+	h.probes.executable = func() (string, error) { return exe, nil }
+	// This sandpit is in PATH.
+	look := h.probes.lookPath
+	h.probes.lookPath = func(n string) (string, error) {
+		if n == programName {
+			return exe, nil
+		}
+		return look(n)
+	}
+	s.host.stats[bashCompletion[0]] = true
 	h.probes.stat = osStatFirst(h.probes.stat)
 	h.probes.terminal = func(_ context.Context, argv []string, _ io.Reader, _ io.Writer) error {
 		line := shellQuote(argv)
@@ -644,6 +657,79 @@ func TestSetupLinger(t *testing.T) {
 	s.answers()
 	s.mustRun(0, args...)
 	s.hasNot("linger")
+}
+
+// TestSetupProgram checks the commands of setup when the shell finds no
+// sandpit in PATH, or another one.
+func TestSetupProgram(t *testing.T) {
+	s := newSetupHost(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"lib dir", "bin"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe := filepath.Join(dir, "lib dir", "sandpit")
+	for _, f := range []string{exe, filepath.Join(dir, "lib dir", daemonExe()), filepath.Join(dir, "other")} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, "bin", "sandpit")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	s.probes.executable = func() (string, error) { return exe, nil }
+	look, found := s.probes.lookPath, ""
+	s.probes.lookPath = func(n string) (string, error) {
+		if n != programName {
+			return look(n)
+		}
+		if found == "" {
+			return "", os.ErrNotExist
+		}
+		return found, nil
+	}
+	const use = "Your shell does not find this sandpit in PATH. In the commands above, use: "
+	for _, found = range []string{"", filepath.Join(dir, "other")} {
+		s.mustRun(0, "setup", "--no-input", "--agent", "claude", "--skip", "template,test")
+		if want := "'" + exe + "' secret login anthropic\n'" + exe + "' run claude\n"; s.out() != want {
+			t.Errorf("PATH has %q: %q, want %q", found, s.out(), want)
+		}
+		s.has("Still to do:", use+"'"+exe+"'\n")
+	}
+	found = link
+	s.mustRun(0, "setup", "--no-input", "--agent", "claude", "--skip", "template,test")
+	if s.out() != "sandpit secret login anthropic\nsandpit run claude\n" {
+		t.Errorf("a link in PATH: %q", s.out())
+	}
+	s.hasNot(use)
+}
+
+// TestSetupBashCompletion checks a computer where bash cannot read the file.
+func TestSetupBashCompletion(t *testing.T) {
+	s := newSetupHost(t)
+	delete(s.host.stats, bashCompletion[0])
+	s.host.files["/etc/os-release"] = "ID=ubuntu\nID_LIKE=debian\n"
+	s.host.stats["/usr/bin/apt-get"] = true
+	args := []string{"setup", "--no-input", "--completion", "--skip", "agent,test"}
+	for range 2 { // The second run finds the file.
+		s.mustRun(0, args...)
+		s.has("todo  completion: the file for bash is there, but bash reads it only with the package bash-completion", "completion: Run: sudo apt-get install -y bash-completion. Then open a new terminal")
+	}
+	s.host.stats["/etc/bash_completion"] = true
+	s.mustRun(0, args...)
+	s.has("ok    completion: on in bash")
+	delete(s.host.stats, "/etc/bash_completion")
+	if got := (&app{probes: &probes{goos: "darwin", stat: s.probes.stat}}).completionNeeds(completionPlan{shell: "bash"}); !strings.Contains(got, "brew install bash-completion@2") {
+		t.Errorf("macOS: %q", got)
+	}
+	s.env["SHELL"] = "/usr/bin/fish"
+	s.mustRun(0, args...)
+	s.has("ok    completion: on in fish")
 }
 
 func TestSetupWhere(t *testing.T) {

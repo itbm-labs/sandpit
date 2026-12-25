@@ -150,11 +150,13 @@ func (a *app) uidmapPackage() []string {
 	return a.packageCommand(uidmapPackages)
 }
 
-// The packages with newuidmap and newgidmap, and with git, for each package
-// manager.
+// The packages with newuidmap and newgidmap, with git and with the
+// completion of bash, for each package manager.
 var (
-	uidmapPackages = map[string]string{"apt-get": "uidmap", "dnf": "shadow-utils", "pacman": "shadow", "zypper": "shadow", "apk": "shadow-uidmap"}
-	gitPackages    = map[string]string{"apt-get": "git", "dnf": "git", "pacman": "git", "zypper": "git", "apk": "git"}
+	uidmapPackages         = map[string]string{"apt-get": "uidmap", "dnf": "shadow-utils", "pacman": "shadow", "zypper": "shadow", "apk": "shadow-uidmap"}
+	bashCompletionPackages = map[string]string{"apt-get": "bash-completion", "dnf": "bash-completion", "pacman": "bash-completion",
+		"zypper": "bash-completion", "apk": "bash-completion"}
+	gitPackages = map[string]string{"apt-get": "git", "dnf": "git", "pacman": "git", "zypper": "git", "apk": "git"}
 )
 
 // packageCommand returns the command that installs a package on this

@@ -374,7 +374,7 @@ func (s *setupRun) finish(ctx context.Context, end error) error {
 		}
 	}
 	if ctx.Err() != nil {
-		fmt.Fprintln(a.errOut, "Setup stopped. To go on, run: sandpit setup")
+		fmt.Fprintln(a.errOut, "Setup stopped. To go on, run: "+a.program()+" setup")
 		return &exitError{code: signalExit(os.Interrupt)}
 	}
 	if !a.jsonOut() {
@@ -404,6 +404,12 @@ func (s *setupRun) finish(ctx context.Context, end error) error {
 // failed, each with its hint.
 func (s *setupRun) printTodo() {
 	first := true
+	defer func() {
+		// The hints have the short name. next has the path.
+		if p := s.a.program(); !first && p != programName {
+			fmt.Fprintf(s.a.errOut, "Your shell does not find this sandpit in PATH. In the commands above, use: %s\n", clean(p))
+		}
+	}()
 	for _, st := range s.steps {
 		if st.Hint == "" || st.Status != stepTodo && st.Status != stepFail {
 			continue
@@ -416,8 +422,37 @@ func (s *setupRun) printTodo() {
 	}
 }
 
+// programName is the name of the CLI in the texts.
+const programName = "sandpit"
+
+// program returns the name of this program for a command that the user
+// copies: sandpit, or its path when the shell finds no sandpit in PATH, or
+// another one. That is so after an install into a new folder, until the user
+// opens a new terminal.
+func (a *app) program() string {
+	exe, err := a.probes.executable()
+	if err != nil || exe == "" || a.probes.goos == "windows" {
+		return programName
+	}
+	if p, err := a.probes.lookPath(programName); err == nil && a.realPath(p) == a.realPath(exe) {
+		return programName
+	}
+	return shellQuote([]string{exe})
+}
+
 // next returns the commands to run after setup.
 func (s *setupRun) next(ctx context.Context, ready bool) []string {
+	out := s.nextCommands(ctx, ready)
+	p := s.a.program()
+	for i, c := range out {
+		if rest, ok := strings.CutPrefix(c, programName+" "); ok {
+			out[i] = p + " " + rest
+		}
+	}
+	return out
+}
+
+func (s *setupRun) nextCommands(ctx context.Context, ready bool) []string {
 	if !ready {
 		return []string{"sandpit setup"}
 	}

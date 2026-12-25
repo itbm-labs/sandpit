@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -42,6 +43,28 @@ var completionDirs = map[string][]string{
 		"/opt/homebrew/share/zsh/site-functions/_sandpit"},
 	"fish": {"/usr/share/fish/vendor_completions.d/sandpit.fish", "/usr/local/share/fish/vendor_completions.d/sandpit.fish",
 		"/opt/homebrew/share/fish/vendor_completions.d/sandpit.fish"},
+}
+
+// bashCompletion are the scripts that make bash load the files of
+// completionPlan: the package bash-completion of a distribution, of NixOS
+// and of Homebrew. Without the package, bash does not look for the files.
+var bashCompletion = []string{"/usr/share/bash-completion/bash_completion", "/usr/local/share/bash-completion/bash_completion", "/etc/bash_completion",
+	"/run/current-system/sw/share/bash-completion/bash_completion", "/home/linuxbrew/.linuxbrew/etc/profile.d/bash_completion.sh",
+	"/opt/homebrew/etc/profile.d/bash_completion.sh", "/usr/local/etc/profile.d/bash_completion.sh", "/usr/local/etc/bash_completion"}
+
+// completionNeeds returns the hint for a package that the shell needs for
+// the completion and that this computer does not have, or "".
+func (a *app) completionNeeds(p completionPlan) string {
+	if p.shell != "bash" || slices.ContainsFunc(bashCompletion, func(f string) bool {
+		_, err := a.probes.stat(f)
+		return err == nil
+	}) {
+		return ""
+	}
+	if a.probes.goos == "darwin" {
+		return "Run: brew install bash-completion@2. Then do the steps that brew shows, and open a new terminal"
+	}
+	return a.packageHint(bashCompletionPackages) + ". Then open a new terminal"
 }
 
 // zshMark starts the lines that setup adds to .zshrc.
