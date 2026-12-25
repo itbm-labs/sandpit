@@ -66,7 +66,7 @@ func TestUsage(t *testing.T) {
 		}
 	}
 
-	h.mustRun(0, "usage", "--by", "model", "--since", "2026-01-31", "--format", "json")
+	h.mustRun(0, "usage", "--by", "model", "--since", "2026-01-31", "--json")
 	if q := h.srv.UsageQuery(); *q.By != api.UsageGroupModel || q.Since.Local().Format(time.DateOnly) != "2026-01-31" || !strings.Contains(h.out(), `"cache_read": 5600000`) {
 		t.Errorf("query %+v, output %s", q, h.out())
 	}

@@ -19,6 +19,7 @@ import (
 
 func (a *app) usageCmd() *cobra.Command {
 	var since, by, sandbox string
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "usage",
 		Short: "Show the tokens and the estimated cost of the agents",
@@ -38,7 +39,7 @@ Sandpit counts in whole hours and keeps the numbers for 400 days.`,
 		Example: `  sandpit usage
   sandpit usage --since 24h --by model
   sandpit usage --by day --sandbox claude-my-app
-  sandpit usage --since all --format json`,
+  sandpit usage --since all --json`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p := &api.GetUsageParams{}
@@ -67,7 +68,7 @@ Sandpit counts in whole hours and keeps the numbers for 400 days.`,
 			if err != nil {
 				return noUsageError(err)
 			}
-			if a.jsonOut() {
+			if asJSON || a.jsonOut() {
 				return a.printJSON(rep)
 			}
 			return a.printUsage(rep)
@@ -76,6 +77,7 @@ Sandpit counts in whole hours and keeps the numbers for 400 days.`,
 	cmd.Flags().StringVar(&since, "since", "30d", "the start of the time: 24h, 7d, a date such as 2026-01-31, or all")
 	cmd.Flags().StringVar(&by, "by", "sandbox", "one line for each: sandbox, agent, model or day")
 	cmd.Flags().StringVar(&sandbox, "sandbox", "", "count only this sandbox (a name or an ID; the sandbox can be removed already)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the usage as JSON (the same as --format json)")
 	cmd.AddCommand(a.usageBudgetCmd())
 	return cmd
 }
