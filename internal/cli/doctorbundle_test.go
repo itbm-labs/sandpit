@@ -82,6 +82,10 @@ var leaks = []string{
 	"secret-client",
 	"moon-launch",
 	"/srv/", "Volumes/Clients",
+	// The parts of a password around a character that ends a URL in a text.
+	"Pr0xyLEAK", "Tail99LEAK",
+	"opaque-LEAK-plugin",
+	"envproxyLEAK",
 }
 
 // leakHarness is a harness with private data in each source of a report: the
@@ -106,7 +110,8 @@ func leakHarness(t *testing.T) *harness {
 	h.probes.username = func() string { return "zoe" }
 	h.probes.identity = func() identity {
 		return identity{user: "zoe", fullName: "Zoe Example", host: "zoebook.example.com", home: home,
-			environ: []string{"SOME_SERVICE_TOKEN=" + leaks[4], "ANTHROPIC_API_KEY=" + leaks[0], "PATH=/usr/bin", "EMPTY_TOKEN="}}
+			environ: []string{"SOME_SERVICE_TOKEN=" + leaks[4], "ANTHROPIC_API_KEY=" + leaks[0], "PATH=/usr/bin", "EMPTY_TOKEN=",
+				"http_proxy=http://zoe:envproxyLEAK%21@proxy.example.com:3128"}}
 	}
 	h.env["HTTPS_PROXY"] = "http://zoe:" + leaks[6] + "@proxy.example.com:3128"
 
@@ -119,6 +124,11 @@ event_sinks:
     format: ocsf
 ssh_agent:
   socket: ` + home + `/.ssh/agent.sock
+network:
+  upstream_proxy: "http://zoe:Pr0xyLEAK'Tail99LEAK@proxy.example.com:3128"
+drivers:
+  plugins:
+    - {name: one, path: /opt/one, sha256: ` + strings.Repeat("a", 64) + `, args: ["--api-token", "opaque-LEAK-plugin"]}
 `)
 
 	ws := filepath.Join(home, "work", "secret-client", "moon-launch")
@@ -146,6 +156,7 @@ ssh_agent:
 		`{"level":"ERROR","msg":"open ` + ws + `/main.go: no","headers":"{\"authorization\":\"` + leaks[5] + `\",\"x\":\"` + leaks[3] + `\"}"}`,
 		`{"level":"WARN","msg":"the value ` + base64.StdEncoding.EncodeToString([]byte(leaks[4])) + ` and ` + leaks[4] + ` and ` + leaks[9] + `"}`,
 		`{"level":"WARN","msg":"-----BEGIN OPENSSH PRIVATE KEY-----\n` + leaks[8] + `\n-----END OPENSSH PRIVATE KEY-----\n","token":"` + leaks[10] + `"}`,
+		`{"level":"WARN","msg":"the proxy refused the login Pr0xyLEAK'Tail99LEAK and envproxyLEAK! of zoe"}`,
 		`{"level":"INFO","msg":"sandbox claude-moon-launch started in ` + h.paths.DataDir + `/sandboxes/0123456789ab"}`,
 	}, "\n") + "\n"
 	run := h.paths.SandboxRuntimeDir("0123456789ab")

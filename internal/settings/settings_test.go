@@ -166,6 +166,64 @@ agents: {claude: "reg.example.com/x:1"}
 	}
 }
 
+// TestHideURL checks a password with characters that are legal in the user
+// part of a URL and that end a URL in a text.
+func TestHideURL(t *testing.T) {
+	for _, pw := range []string{"Pr0xyPw'Tail99", "Pr0xyPw!$&'()*+,;=Tail99", "Pr0xyPw@Tail99", "Pr0xyPw%2FTail99", "'Tail99", "Tail99'"} {
+		all := list(t, `network: {upstream_proxy: "http://bob:`+pw+`@proxy.example.com:3128"}
+decision_hooks: [{url: "https://bob:`+pw+`@hook.example.com/x"}, {exec: /bin/hook}]
+event_sinks: [{name: one, type: http, endpoint: "https://x.example.com/in'?token=`+pw+`"}]
+`)
+		for i := range all {
+			if err := Hide(&all[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b, err := json.Marshal(all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, no := range []string{"bob", "Pr0xyPw", "Tail99", "in'"} {
+			if strings.Contains(string(b), no) {
+				t.Errorf("%s: the answer has %s", pw, no)
+			}
+		}
+		if x := find(t, all, "network.upstream_proxy"); x.Text != "http://[hidden]@proxy.example.com:3128" || x.Value != x.Text || x.Summary != x.Text {
+			t.Errorf("%s: %+v", pw, x)
+		}
+		if x := find(t, all, "decision_hooks"); !strings.Contains(x.Text, "https://[hidden]@hook.example.com/[hidden]") || !strings.Contains(x.Text, "/bin/hook") {
+			t.Errorf("%s: %+v", pw, x)
+		}
+	}
+}
+
+// TestHideArgs checks the arguments of programs.
+func TestHideArgs(t *testing.T) {
+	all := list(t, `drivers: {plugins: [{name: one, path: /opt/one, sha256: `+strings.Repeat("a", 64)+`, args: ["--api-token", "PLUGINSECRET1", "--token=PLUGINSECRET2", "PLUGINSECRET3"]}, {name: two, path: /opt/two, sha256: `+strings.Repeat("b", 64)+`}]}
+oauth: {open_command: ["/bin/open", "--token", "OPENSECRET", "--new"]}
+`)
+	for i := range all {
+		if err := Hide(&all[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := json.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, no := range []string{"PLUGINSECRET", "OPENSECRET"} {
+		if strings.Contains(string(b), no) {
+			t.Errorf("the answer has %s", no)
+		}
+	}
+	if x := find(t, all, "drivers.plugins"); !strings.Contains(x.Text, "/opt/one") || strings.Count(x.Text, "[hidden]") != 4 || x.Summary != "2 entries: one, two" {
+		t.Errorf("%+v", x)
+	}
+	if x := find(t, all, "oauth.open_command"); x.Text != "/bin/open\n--token\n[hidden]\n--new" || x.Summary != "/bin/open, --token, [hidden], --new" {
+		t.Errorf("%+v", x)
+	}
+}
+
 func TestEffectiveEnv(t *testing.T) {
 	env := map[string]string{"HTTP_PROXY": "http://plain.example.com", "HTTPS_PROXY": "http://me:pw@tls.example.com"}
 	e := Effective{Getenv: func(k string) string { return env[k] }}
@@ -177,6 +235,13 @@ func TestEffectiveEnv(t *testing.T) {
 	}
 	if err := Hide(x); err != nil || strings.Contains(x.Text+x.Summary+noteOf(x), "pw@") {
 		t.Errorf("%+v, %v", x, err)
+	}
+	// Go reads a proxy variable with no scheme too.
+	env["HTTPS_PROXY"] = "me:pw@tls.example.com:3128"
+	all = list(t, "")
+	e.Apply(all)
+	if x := find(t, all, "network.upstream_proxy"); Hide(x) != nil || x.Text != "[hidden]@tls.example.com:3128" {
+		t.Errorf("%+v", x)
 	}
 	// The settings win over the environment.
 	all = list(t, "network: {upstream_proxy: \"http://mine.example.com\"}\n")

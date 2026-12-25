@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/scrub"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -70,6 +72,37 @@ func (a *app) newReport(ctx context.Context) *report {
 	return r
 }
 
+// proxyPasswords returns the password in the URL of a proxy as it is in the
+// URL and as the proxy gets it.
+func proxyPasswords(raw string) []string {
+	if _, rest, ok := strings.Cut(raw, "://"); ok {
+		raw = rest
+	}
+	i := strings.LastIndexByte(raw, '@')
+	if i < 0 {
+		return nil
+	}
+	_, pw, _ := strings.Cut(raw[:i], ":")
+	out := []string{pw}
+	if dec, err := url.PathUnescape(pw); err == nil {
+		out = append(out, dec)
+	}
+	return out
+}
+
+// settingsProxy returns network.upstream_proxy of settings.yaml, or "".
+func (a *app) settingsProxy() string {
+	p, err := a.d.Paths()
+	if err != nil {
+		return ""
+	}
+	s, err := config.Load(p.SettingsFile())
+	if err != nil {
+		return ""
+	}
+	return s.Network.UpstreamProxy
+}
+
 // scrubber returns a scrubber that knows the private values of this user, of
 // the folders of Sandpit and of the sandboxes.
 func (a *app) scrubber(r *report) *scrub.Scrubber {
@@ -84,10 +117,16 @@ func (a *app) scrubber(r *report) *scrub.Scrubber {
 		o.Names[short] = "[host]"
 	}
 	for _, kv := range id.environ {
-		if k, v, ok := strings.Cut(kv, "="); ok && scrub.SecretName(k) {
+		k, v, ok := strings.Cut(kv, "=")
+		switch {
+		case !ok:
+		case scrub.SecretName(k):
 			o.Secrets = append(o.Secrets, v)
+		case strings.HasSuffix(strings.ToLower(k), "_proxy"):
+			o.Secrets = append(o.Secrets, proxyPasswords(v)...)
 		}
 	}
+	o.Secrets = append(o.Secrets, proxyPasswords(a.settingsProxy())...)
 	// A path can be a link, for example /tmp on macOS.
 	add := func(m map[string]string, path, text string) {
 		if path == "" {

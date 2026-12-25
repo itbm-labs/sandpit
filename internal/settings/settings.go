@@ -90,6 +90,54 @@ func Entry(name string) (x api.Setting, ok bool) {
 	return api.Setting{}, false
 }
 
+// hideValue hides the private parts of a value of a key in a JSON form. A
+// key is here when it can hold a credential in a form that a search in a
+// text does not find for sure: a URL, or the arguments of a program of the
+// user.
+var hideValue = map[string]func(any) any{
+	"network.upstream_proxy": hideURL,
+	"event_sinks":            hideField("endpoint", hideURL),
+	"decision_hooks":         hideField("url", hideURL),
+	"drivers.plugins":        hideField("args", hideAll),
+}
+
+// hideURL keeps only the scheme and the host of a URL.
+func hideURL(v any) any {
+	if s, ok := v.(string); ok {
+		return scrub.Endpoint(s)
+	}
+	return v
+}
+
+// hideAll hides each item of a list.
+func hideAll(v any) any {
+	list, _ := v.([]any)
+	out := make([]any, len(list))
+	for i := range out {
+		out[i] = scrub.Hidden
+	}
+	return out
+}
+
+// hideField changes the field name of each entry of a list with hide, and
+// removes the secrets of the other fields.
+func hideField(name string, hide func(any) any) func(any) any {
+	return func(v any) any {
+		list, ok := v.([]any)
+		if !ok {
+			return scrub.Value(v)
+		}
+		out := make([]any, len(list))
+		for i, e := range list {
+			out[i] = scrub.Value(e)
+			if m, ok := out[i].(map[string]any); ok && m[name] != nil {
+				m[name] = hide(e.(map[string]any)[name])
+			}
+		}
+		return out
+	}
+}
+
 // Hide removes the passwords and the tokens from the values of x. A URL
 // keeps only its scheme and its host.
 func Hide(x *api.Setting) error {
@@ -106,15 +154,31 @@ func Hide(x *api.Setting) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	x.Value = scrub.Value(v)
-	x.Summary = scrub.Secrets(x.Summary)
+	hide := hideValue[x.Key]
+	if hide == nil {
+		hide = scrub.Value
+	}
+	x.Value = hide(v)
+	// The text and the summary come from the value, so that they hide the
+	// same parts.
 	switch x.Type {
 	case string(config.TypeEntries), string(config.TypeMap):
+		x.Summary = scrub.Secrets(x.Summary)
 		x.Text, err = config.YAMLText(x.Value)
-	default:
-		x.Text = scrub.Secrets(x.Text)
+		return err
+	case string(config.TypeTexts):
+		list, _ := x.Value.([]any)
+		items := make([]string, len(list))
+		for i, e := range list {
+			items[i], _ = e.(string)
+		}
+		x.Text, x.Summary = strings.Join(items, "\n"), strings.Join(items, ", ")
+		return nil
 	}
-	return err
+	if s, ok := x.Value.(string); ok {
+		x.Text, x.Summary = s, s
+	}
+	return nil
 }
 
 // Select returns the settings with the names, in the order of the names. A

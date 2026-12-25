@@ -2,6 +2,7 @@ package scrub
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/url"
 	"reflect"
 	"strings"
@@ -35,7 +36,7 @@ func TestSecrets(t *testing.T) {
 		"key sk-ant-api03-abcdefghij used":                 "key [hidden] used",
 		"ghp_0123456789abcdef and github_pat_0123456789_a": "[hidden] and [hidden]",
 		"AKIAIOSFODNN7EXAMPLE":                             "[hidden]",
-		"Authorization: Bearer abc.def-ghi":                "Authorization: [hidden] [hidden]",
+		"Authorization: Bearer abc.def-ghi":                "Authorization: [hidden]",
 		"proxy says Basic dXNlcjpwYXNz":                    "proxy says Basic [hidden]",
 		`{"token":"abc def","n":1}`:                        `{"token":"[hidden]","n":1}`,
 		`{\"api_key\":\"abc\"}`:                            `{\"api_key\":\"[hidden]\"}`,
@@ -52,9 +53,85 @@ func TestSecrets(t *testing.T) {
 		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc":                                        "[hidden]",
 		"sandpit_abcdef012345_0123456789abcdef":                                           "[hidden]",
 		"the skill risk-free is fine":                                                     "the skill risk-free is fine",
+
+		// A password can have each character that is legal in a URL.
+		"use http://bob:Pr0xyPw'Tail99@proxy.example.com:3128 now": "use http://[hidden]@proxy.example.com:3128 now",
+		`{"p":"http://bob:Pr0x\u0026yPw@proxy.example.com:3128"}`:  `{"p":"http://[hidden]@proxy.example.com:3128"}`,
+		"'http://a.example.com' 'b@c'":                             "'http://a.example.com' 'b@c'",
+
+		// A quote in a JSON text, and in a JSON text in a JSON text.
+		`{"password":"abc\"SECRETTAIL","n":1}`:   `{"password":"[hidden]","n":1}`,
+		`{\"password\":\"abc\\\"TAIL\",\"n\":1}`: `{\"password\":\"[hidden]\",\"n\":1}`,
+		`{\"password\":\"abc\\\\\",\"n\":1}`:     `{\"password\":\"[hidden]\",\"n\":1}`,
+		`{"password":"the line is cut`:           `{"password":"[hidden]`,
+		"password: 'it''s x' next":               "password: '[hidden]' next",
+		"password=ab,cd next":                    "password=[hidden] next",
+		"user=x;password=ab;cd;host=y":           "user=x;password=[hidden];host=y",
+		"token=ab&next=x":                        "token=[hidden]&next=x",
+		"f(token=ab)":                            "f(token=[hidden])",
+		"{token: ab, n: 1}":                      "{token: [hidden], n: 1}",
+		`{"msg":"password=ab","n":1}`:            `{"msg":"password=[hidden]","n":1}`,
+		`{"msg":"password=ab\"cd x","n":1}`:      `{"msg":"password=[hidden] x","n":1}`,
+		`{"msg":"password=ab\nnext"}`:            `{"msg":"password=[hidden]\nnext"}`,
+		"password=12345678":                      "password=[hidden]",
+		"token=":                                 "token=",
+		`{"msg":"no token: ","n":1}`:             `{"msg":"no token: ","n":1}`,
+		"password=[hidden],tail":                 "password=[hidden]",
+
+		// A header goes to the end of its line.
+		"Authorization: token 0123456789\r\nHost: x":   "Authorization: [hidden]\r\nHost: x",
+		"Authorization: ApiKey X":                      "Authorization: [hidden]",
+		"Cookie: a=b; session=SECRET\nHost: x":         "Cookie: [hidden]\nHost: x",
+		`Set-Cookie: a="b"; session="SECRET"`:          "Set-Cookie: [hidden]",
+		`curl -H "Cookie: a=b; s=S" https://x.example`: `curl -H "Cookie: [hidden]" https://x.example`,
+		`curl -H 'Cookie: a=b; s=S' https://x.example`: `curl -H 'Cookie: [hidden]' https://x.example`,
+		`{"Cookie":["a=b; s=\"S\"","c=d"],"n":1}`:      `{"Cookie":[[hidden]],"n":1}`,
+		"map[Authorization:[token abc] Host:[x]]":      "map[Authorization:[[hidden]] Host:[x]]",
+		`{"d":"GET /\r\nCookie: a=b; s=S\r\nHost: x"}`: `{"d":"GET /\r\nCookie: [hidden]\r\nHost: x"}`,
+		`{"d":"Cookie: a=\"b\"; s=S","n":1}`:           `{"d":"Cookie: [hidden]","n":1}`,
+
+		// The value of a flag is the next word.
+		"run --token VALUE --x":                  "run --token [hidden] --x",
+		"run --api-key 'a b' x":                  "run --api-key '[hidden]' x",
+		"run -password abc":                      "run -password [hidden]",
+		`["--api-token", "VALUE", "--x", "y"]`:   `["--api-token", "[hidden]", "--x", "y"]`,
+		`{"cmd":"x --token VALUE","n":1}`:        `{"cmd":"x --token [hidden]","n":1}`,
+		`{"cmd":"[\"--token\",\"VALUE\"]"}`:      `{"cmd":"[\"--token\",\"[hidden]\"]"}`,
+		"the flag --token-file x and a--token x": "the flag --token-file x and a--token x",
+		"Flags:\n  --token\n  --x":               "Flags:\n  --token\n  --x",
 	} {
 		if got := Secrets(in); got != want {
 			t.Errorf("Secrets(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}
+
+func TestEndpoint(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                              "",
+		"http://proxy.example.com:3128": "http://proxy.example.com:3128",
+		"http://bob:Pr0xyPw'Tail99@proxy.example.com:3128": "http://[hidden]@proxy.example.com:3128",
+		"http://bob:!$&'()*+,;=@proxy.example.com:3128":    "http://[hidden]@proxy.example.com:3128",
+		"http://me:pa@ss@proxy.example.com:3128":           "http://[hidden]@proxy.example.com:3128",
+		"http://token@proxy.example.com":                   "http://[hidden]@proxy.example.com",
+		"https://x.example.com/in?token=abc":               "https://x.example.com/[hidden]",
+		"https://x.example.com/":                           "https://x.example.com/",
+		"https://x.example.com?a=b":                        "https://x.example.com/[hidden]",
+		"https://x.example.com#a":                          "https://x.example.com/[hidden]",
+		// The variables of a proxy need no scheme.
+		"proxy.example.com:3128":        "proxy.example.com:3128",
+		"bob:pw@proxy.example.com:3128": "[hidden]@proxy.example.com:3128",
+		// A text that is not a URL, or that has the password in the wrong
+		// part.
+		"http://bob:pa ss@proxy.example.com":  Hidden,
+		"http://bob:pa\"ss@proxy.example.com": Hidden,
+		"http://bob:12/34@proxy.example.com":  Hidden,
+		"http://bob:12?34@proxy.example.com":  Hidden,
+		"http://bob:12#34@proxy.example.com":  Hidden,
+		"http://":                             Hidden,
+	} {
+		if got := Endpoint(raw); got != want {
+			t.Errorf("Endpoint(%q) = %q, want %q", raw, got, want)
 		}
 	}
 }
@@ -131,12 +208,14 @@ func TestValue(t *testing.T) {
 	in := map[string]any{
 		"endpoint": "https://x.example.com/hook/abc", "token": "abc", "api_key": "k", "key_file": "/etc/x.pem",
 		"host_credentials": true, "n": 3, "list": []any{"sk-ant-0123456789", map[string]any{"password": "p", "secret": ""}},
-		"names": []string{"GH_TOKEN", "https://u:p@h"},
+		"names": []string{"GH_TOKEN", "https://u:p@h"}, "tokens": []any{"a", 1, []any{"b"}},
+		"args": []any{"--api-token", "PLUGINSECRET", "--x", "y", "--token=EQSECRET", "z"}, "argv": []string{"-password", "x", "y"},
 	}
 	want := map[string]any{
 		"endpoint": "https://x.example.com/[hidden]", "token": Hidden, "api_key": Hidden, "key_file": "/etc/x.pem",
 		"host_credentials": true, "n": 3, "list": []any{Hidden, map[string]any{"password": Hidden, "secret": ""}},
-		"names": []string{"GH_TOKEN", "https://[hidden]@h"},
+		"names": []string{"GH_TOKEN", "https://[hidden]@h"}, "tokens": []any{Hidden, 1, []any{Hidden}},
+		"args": []any{"--api-token", Hidden, "--x", "y", "--token=[hidden]", "z"}, "argv": []string{"-password", Hidden, "y"},
 	}
 	if got := Value(in); !reflect.DeepEqual(got, want) {
 		t.Errorf("Value\n got %v\nwant %v", got, want)
@@ -157,6 +236,43 @@ func FuzzText(f *testing.F) {
 			t.Errorf("Text(%q) is not UTF-8: %q", in, out)
 		}
 		URL(in)
+	})
+}
+
+// FuzzSecrets puts a value with bad characters into each form that Secrets
+// knows, as the program that writes the text does.
+func FuzzSecrets(f *testing.F) {
+	for _, s := range []string{"", "'", `"`, `\`, ",", `\"`, "@", "]", "[hidden]", "'x'", `",x`, "&a=b", "é"} {
+		f.Add(s, s)
+	}
+	const start, end = "Kq7STARTx", "xEND7Kq"
+	f.Fuzz(func(t *testing.T, mid, after string) {
+		if !utf8.ValidString(mid) || strings.ContainsAny(mid, "\r\n") {
+			return
+		}
+		val := start + mid + end
+		b, err := json.Marshal(map[string]string{"a": "b", "password": val, "x": after})
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := json.Marshal(string(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, err := json.Marshal("GET /\r\nCookie: a=b; c=" + val + "\r\nHost: x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := url.URL{Scheme: "http", User: url.UserPassword("bob", val), Host: "proxy.example.com"}
+		for _, in := range []string{
+			string(b), string(again), string(header), "GET /\r\nCookie: a=b; c=" + val + "\r\nHost: x",
+			"password: '" + strings.ReplaceAll(val, "'", "''") + "'\n" + after, "see " + proxy.String() + " " + after,
+		} {
+			if out := Secrets(in); strings.Contains(out, start) || strings.Contains(out, end) {
+				t.Errorf("Secrets(%q) = %q", in, out)
+			}
+		}
+		Endpoint(mid)
 	})
 }
 

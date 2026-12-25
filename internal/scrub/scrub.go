@@ -275,11 +275,16 @@ func isWord(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
+// secretNames are the ends of the names of fields, variables and flags that
+// hold a credential.
+const secretNames = `token|passw(?:or)?d|passphrase|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie`
+
 var (
 	email = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
 	// urls has the URLs with a host. A unix:// or a file:// URL has only a
-	// path.
-	urls = regexp.MustCompile("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'`<>\\\\]+")
+	// path. The part before the @ can have a ' and, in a JSON text, a
+	// character such as \u0026.
+	urls = regexp.MustCompile("(?i)\\b[a-z][a-z0-9+.-]*://(?:(?:[^\\s\"`<>\\\\/?#]|\\\\u[0-9a-f]{4})*@)?[^\\s\"'`<>\\\\]+")
 	// pemKey is a private key, also in a JSON text and with no end.
 	pemKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
 	// pemEnd is the end of a private key whose start is not in the text, for
@@ -301,9 +306,20 @@ var (
 	}, "|") + `)`)
 	// scheme is a credential after the name of its HTTP scheme.
 	scheme = regexp.MustCompile(`(?i)\b(bearer|basic|digest|negotiate)(\s+)[A-Za-z0-9+/=._~-]{6,}`)
-	// field is a field or a variable whose name tells that it holds a
-	// credential, with its value: token=x, "api_key": "x", X-Api-Key: x.
-	field = regexp.MustCompile(`(?i)(\b[\w.-]*(?:token|passw(?:or)?d|passphrase|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie)\\?["']?\s*[:=]\s*)(\\?"(?:[^"\\]|\\[^"])*\\?"|'[^']*'|[^\s"',;&}\])]+)`)
+	// field is the name of a field or of a variable that holds a credential,
+	// up to its value: token=x, "api_key": "x", X-Api-Key: x.
+	field = regexp.MustCompile(`(?i)\b[\w.-]*(?:` + secretNames + `)\\?["']?\s*[:=]\s*`)
+	// flag is a flag that holds a credential, up to its value in the next
+	// word: --token x, "--token", "x".
+	flag = regexp.MustCompile(`(?i)(?:^|[^\w-])--?[\w-]*(?:` + secretNames + `)(?:[ \t]+|\\?["']\s*,\s*)`)
+	// lineField is a field whose value goes to the end of the line, because
+	// the value can have more words: Cookie: a=x; b=y.
+	lineField = regexp.MustCompile(`(?i)(?:authorization|cookie)\\?["']?\s*[:=]\s*$`)
+	// secretField is a field whose value is a secret also when it is a
+	// number.
+	secretField = regexp.MustCompile(`(?i)passw|passphrase|authorization|cookie`)
+	// nextField is the start of a field.
+	nextField = regexp.MustCompile(`^[\w.-]+\s*[:=]\s*\S`)
 )
 
 // Secrets returns text with no value that looks like a secret. It also hides
@@ -319,28 +335,210 @@ func Secrets(text string) string {
 	}
 	text = known.ReplaceAllString(text, Hidden)
 	text = scheme.ReplaceAllString(text, "$1$2"+Hidden)
-	return field.ReplaceAllStringFunc(text, func(m string) string {
-		p := field.FindStringSubmatchIndex(m)
-		name, val := m[p[2]:p[3]], m[p[4]:p[5]]
-		bare := strings.Trim(val, `\"'`)
-		if plainValue(bare) {
-			return m
+	text = hideValues(text, field)
+	return hideValues(text, flag)
+}
+
+// hideValues hides the value after each match of name in text.
+func hideValues(text string, name *regexp.Regexp) string {
+	var out strings.Builder
+	done := 0
+	// pos and quoted tell if a text in double quotes is open at pos, for
+	// example a text of a JSON line.
+	pos, quoted := 0, false
+	for _, m := range name.FindAllStringIndex(text, -1) {
+		if m[0] < done {
+			continue // It is a part of a hidden value.
 		}
-		i := strings.Index(val, bare)
-		return name + val[:i] + Hidden + val[i+len(bare):]
-	})
+		quoted = openQuote(text[pos:m[1]], quoted)
+		pos = m[1]
+		start, end := valueAt(text, m, quoted)
+		if v := text[start:end]; plainValue(v, secretField.MatchString(text[m[0]:m[1]])) {
+			continue
+		}
+		out.WriteString(text[done:start])
+		out.WriteString(Hidden)
+		done = end
+	}
+	out.WriteString(text[done:])
+	return out.String()
+}
+
+// openQuote tells if a text in double quotes is open at the end of s. open
+// is the state at the start of s. Each line starts with no open text.
+func openQuote(s string, open bool) bool {
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		s, open = s[i+1:], false
+	}
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			open = !open
+		}
+	}
+	return open
+}
+
+// valueAt returns the start and the end of the value after the name m in
+// text, with no quotes. quoted tells if a text in double quotes is open at
+// the start of the value. A value whose end is not in the text, for example in a line that
+// is cut, goes to the end of the line.
+func valueAt(text string, m []int, quoted bool) (start, end int) {
+	start = m[1]
+	rest := text[start:]
+	line := len(text)
+	if i := strings.IndexByte(rest, '\n'); i >= 0 {
+		line = start + i
+	}
+	in := func(open int, n int) (int, int) {
+		if n < 0 {
+			return min(start+open, line), line
+		}
+		return start + open, start + open + n
+	}
+	switch {
+	case strings.HasPrefix(rest, `\"`):
+		return in(2, stringEnd(rest[2:], true))
+	case strings.HasPrefix(rest, `"`) && (!quoted || !endsWord(rest[1:])):
+		return in(1, stringEnd(rest[1:], false))
+	case strings.HasPrefix(rest, `'`):
+		return in(1, singleEnd(rest[1:]))
+	case strings.HasPrefix(rest, `[`) && !strings.HasPrefix(rest, Hidden):
+		return in(1, listEnd(rest[1:]))
+	case !lineField.MatchString(text[m[0]:m[1]]):
+		return start, start + wordEnd(rest, quoted)
+	case quoted:
+		return start, start + lineEnd(text[start:line], '"')
+	case m[0] > 0 && text[m[0]-1] == '\'':
+		return start, start + lineEnd(text[start:line], '\'')
+	}
+	return start, start + len(strings.TrimRight(text[start:line], "\r"))
+}
+
+// stringEnd returns the length of a JSON text up to its last quote, or -1.
+// With escaped, the text is a part of another JSON text, so each quote has a
+// backslash before it.
+func stringEnd(s string, escaped bool) int {
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '"':
+			return i
+		case s[i] != '\\':
+		case !escaped:
+			i++
+		case strings.HasPrefix(s[i:], `\"`):
+			return i
+		case strings.HasPrefix(s[i:], `\\\\`), strings.HasPrefix(s[i:], `\\\"`):
+			i += 3
+		default:
+			i++
+		}
+	}
+	return -1
+}
+
+// singleEnd returns the length of a text up to its last single quote, or
+// -1. As in YAML, two quotes are one quote of the text.
+func singleEnd(s string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\'' {
+			continue
+		}
+		if i+1 == len(s) || s[i+1] != '\'' {
+			return i
+		}
+		i++
+	}
+	return -1
+}
+
+// listEnd returns the length of a list up to its last bracket, or -1.
+func listEnd(s string) int {
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == ']':
+			return i
+		case strings.HasPrefix(s[i:], Hidden):
+			i += len(Hidden) - 1
+		case s[i] == '"' || strings.HasPrefix(s[i:], `\"`):
+			escaped := s[i] != '"'
+			if escaped {
+				i++
+			}
+			n := stringEnd(s[i+1:], escaped)
+			if n < 0 {
+				return -1
+			}
+			if i += 1 + n; escaped && s[i] == '\\' {
+				i++
+			}
+		}
+	}
+	return -1
+}
+
+// lineEnd returns the length of the value of a header in a text that ends
+// with quote. s has no end of line. In a JSON text, \r and \n are the end of
+// the header.
+func lineEnd(s string, quote byte) int {
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == quote:
+			return i
+		case s[i] == '\\' && quote == '"':
+			if i+1 < len(s) && (s[i+1] == 'n' || s[i+1] == 'r') {
+				return i
+			}
+			i++
+		}
+	}
+	return len(s)
+}
+
+// wordEnd returns the length of a value with no quotes. A quote, a comma or
+// another separator is a part of the value, except when a new field or the
+// end of a word comes after it.
+func wordEnd(s string, quoted bool) int {
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c <= ' ':
+			return i
+		case strings.HasPrefix(s[i:], Hidden):
+			i += len(Hidden) - 1
+		case c == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\''):
+			if endsWord(s[i+2:]) {
+				return i
+			}
+			i++
+		case c == '\\' && quoted && i+1 < len(s) && strings.IndexByte("nrt", s[i+1]) >= 0:
+			return i
+		case strings.IndexByte("\"',;&)}]", c) >= 0 && endsWord(s[i+1:]):
+			return i
+		}
+	}
+	return len(s)
+}
+
+// endsWord tells if a value ends before the character before rest: rest
+// starts with no letter or digit, or with a new field.
+func endsWord(rest string) bool {
+	if rest == "" || nextField.MatchString(rest) {
+		return true
+	}
+	return !isWord(rest[0]) && !strings.HasPrefix(rest, Hidden)
 }
 
 // plainValue tells if v is the value of a field that holds no credential,
-// for example a switch, a number or a value that is hidden already.
-func plainValue(v string) bool {
+// for example a switch, or a value that is hidden already. With secret, a
+// number can be a credential.
+func plainValue(v string, secret bool) bool {
 	switch strings.ToLower(v) {
-	case "", "true", "false", "null", "none", "yes", "no", "on", "off", strings.ToLower(Hidden):
-		return true
-	case "[hidden":
+	case "", "true", "false", "null", "none", "yes", "no", "on", "off", Hidden:
 		return true
 	}
-	return strings.Trim(v, "0123456789.") == ""
+	return !secret && strings.Trim(v, "0123456789.") == ""
 }
 
 // URL returns the URL raw with its scheme and its host only. It hides the
@@ -369,6 +567,40 @@ func URL(raw string) string {
 	}
 }
 
+// Endpoint is URL for a value that is a URL, or a host with a port, and
+// nothing else, for example the URL of a proxy. It hides a value that it
+// cannot read completely, so that no part of a password stays.
+func Endpoint(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	full, scheme := raw, strings.Contains(raw, "://")
+	if !scheme {
+		full = "http://" + raw
+	}
+	u, err := url.Parse(full)
+	// An @ after the host can come from a password with a character that ends
+	// the host, such as a slash.
+	if err != nil || u.Host == "" || strings.Contains(u.Path+u.RawQuery+u.Fragment, "@") {
+		return Hidden
+	}
+	out := ""
+	if scheme {
+		out = u.Scheme + "://"
+	}
+	if u.User != nil {
+		out += Hidden + "@"
+	}
+	out += u.Host
+	if u.Path == "/" && u.RawQuery == "" && u.Fragment == "" {
+		return out + "/"
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		out += "/" + Hidden
+	}
+	return out
+}
+
 // secretWords are the parts of a key name that tell that its value is a
 // credential.
 var secretWords = regexp.MustCompile(`(?i)(?:tokens?|password|passwd|passphrase|secrets?|authorization|apikey|(?:^|[_.-])(?:api|access|private|secret)[_-]?key)$`)
@@ -377,9 +609,16 @@ var secretWords = regexp.MustCompile(`(?i)(?:tokens?|password|passwd|passphrase|
 // example the environment variable GH_TOKEN.
 func SecretName(name string) bool { return secretWords.MatchString(name) }
 
+// secretFlag tells if arg is a flag whose value is a credential, and is the
+// next argument, for example --api-token.
+func secretFlag(arg string) bool {
+	return strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=") && SecretName(arg)
+}
+
 // Value returns a copy of v, a value from JSON or YAML, with no value that
 // looks like a secret. The value of a key with a name such as "token" is
-// hidden, and each URL has only its host.
+// hidden, and also the item of a list after a flag such as "--token". Each
+// URL has only its host.
 func Value(v any) any {
 	switch t := v.(type) {
 	case string:
@@ -387,20 +626,28 @@ func Value(v any) any {
 	case []string:
 		out := make([]string, len(t))
 		for i, x := range t {
-			out[i] = Secrets(x)
+			if out[i] = Secrets(x); i > 0 && secretFlag(t[i-1]) {
+				out[i] = Hidden
+			}
 		}
 		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, x := range t {
 			out[i] = Value(x)
+			if i == 0 {
+				continue
+			}
+			if prev, ok := t[i-1].(string); ok && secretFlag(prev) {
+				out[i] = Hidden
+			}
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, x := range t {
-			if s, ok := x.(string); ok && s != "" && secretWords.MatchString(k) {
-				out[k] = Hidden
+			if secretWords.MatchString(k) {
+				out[k] = hideTexts(x)
 				continue
 			}
 			out[k] = Value(x)
@@ -408,4 +655,23 @@ func Value(v any) any {
 		return out
 	}
 	return v
+}
+
+// hideTexts hides v, the value of a key that holds a credential: a text, or
+// each item of a list.
+func hideTexts(v any) any {
+	switch t := v.(type) {
+	case string:
+		if t == "" {
+			return t
+		}
+		return Hidden
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = hideTexts(x)
+		}
+		return out
+	}
+	return Value(v)
 }

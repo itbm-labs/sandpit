@@ -73,7 +73,8 @@ $ sandpit --host build settings set approvals.timeout 2m
 ```
 
 - The output does not have the passwords and the tokens of the file. It
-  shows `[hidden]` in their place.
+  shows `[hidden]` in their place, and in place of each argument of a
+  driver plug-in.
 - `settings edit` does not work.
 - Some keys change only on the host itself. These keys name a program or a
   file of the host, or open the host to other computers:
