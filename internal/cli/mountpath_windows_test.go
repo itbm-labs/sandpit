@@ -45,10 +45,30 @@ func TestWindowsReviewPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wd = filepath.Join(ws, "src")
-	h.mustRun(0, "diff", "box", "--name-only", `C:\src\app\x.txt`, `sub\y.txt`)
-	want := []string{"/c/src/app/x.txt", "src/sub/y.txt"}
+	h.mustRun(0, "diff", "box", "--name-only", filepath.Join(ws, "app", "x.txt"), `sub\y.txt`)
+	want := []string{"/" + strings.ToLower(ws[:1]) + filepath.ToSlash(ws[2:]) + "/app/x.txt", "src/sub/y.txt"}
 	if got := queryOf(t, h, "GET", "/v1/sandboxes/box/diff")["path"]; !slices.Equal(got, want) {
 		t.Errorf("the paths %q, want %q", got, want)
+	}
+}
+
+// TestWindowsAbsPath checks the paths that are not absolute, and that do not
+// start at the current folder.
+func TestWindowsAbsPath(t *testing.T) {
+	h := newHarness(t)
+	h.wd = `D:\work`
+	h.env["HOME"] = `C:\Users\me`
+	a := newApp(h.deps())
+	for in, want := range map[string]string{
+		`\src\app`: `D:\src\app`, "/src/app": `D:\src\app`, "/": `D:\`, `src\app`: `D:\work\src\app`, "C:/src/": `C:\src`,
+		`~\src`: `C:\Users\me\src`, "~/src": `C:\Users\me\src`, "~": `C:\Users\me`, "~src": `D:\work\~src`,
+	} {
+		if got, err := a.absPath(in); err != nil || got != want {
+			t.Errorf("absPath(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	if got, err := a.absPath("Q:x"); err != nil || !strings.HasPrefix(got, `Q:\`) {
+		t.Errorf("absPath of a folder of a drive = %q, %v", got, err)
 	}
 }
 

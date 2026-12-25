@@ -91,7 +91,7 @@ func (a *app) reviewPaths(cmd *cobra.Command, c *client.Client, name string, arg
 // absReviewPath tells if the PATH argument p does not depend on the current
 // folder.
 func absReviewPath(p string) bool {
-	return filepath.IsAbs(p) || p == "~" || strings.HasPrefix(p, "~/")
+	return filepath.IsAbs(p) || inHome(p)
 }
 
 // folderIn gives the current folder relative to the host folder ws, with "/"

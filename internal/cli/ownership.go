@@ -174,9 +174,9 @@ func (a *app) ownershipPaths(args []string) ([]string, error) {
 	}
 	var out []string
 	for _, arg := range args {
-		p := arg
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(wd, p)
+		p, err := a.absPath(arg)
+		if err != nil {
+			return nil, err
 		}
 		real, err := realpath.Eval(p)
 		if errors.Is(err, fs.ErrPermission) {

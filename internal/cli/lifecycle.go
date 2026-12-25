@@ -217,10 +217,16 @@ func (a *app) hostPathKeepLink(p string) (string, error) {
 	return filepath.Join(dir, filepath.Base(p)), nil
 }
 
+// inHome tells if p is "~" or starts with it and a separator. A shell of
+// Windows does not expand ~ for a program.
+func inHome(p string) bool {
+	return p == "~" || len(p) > 1 && p[0] == '~' && os.IsPathSeparator(p[1])
+}
+
 // absPath makes p an absolute and clean host path. It expands "~" and it
 // does not resolve links.
 func (a *app) absPath(p string) (string, error) {
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if inHome(p) {
 		home := a.d.Getenv("HOME")
 		if home == "" {
 			h, err := os.UserHomeDir()
@@ -236,7 +242,16 @@ func (a *app) absPath(p string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		p = filepath.Join(wd, p)
+		switch {
+		case filepath.VolumeName(p) != "":
+			// On Windows, C:src starts at the current folder of the drive.
+			return filepath.Abs(p)
+		case p != "" && os.IsPathSeparator(p[0]):
+			// On Windows, \src is on the current drive.
+			p = filepath.VolumeName(wd) + p
+		default:
+			p = filepath.Join(wd, p)
+		}
 	}
 	return filepath.Clean(p), nil
 }
