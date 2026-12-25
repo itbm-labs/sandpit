@@ -6,7 +6,7 @@
   gap: 10px;
 }
 
-.kit-approval h3 {
+.kit-approval :is(h2, h3, h4) {
   font-size: 13.5px;
   margin: 0 0 4px;
 }

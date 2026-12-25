@@ -18,11 +18,12 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 )
 
-// Defaults of Options.
-const (
-	defaultTimeout    = 30 * time.Second
-	defaultMaxPending = 5
-)
+// defaultTimeout is the default of Options.Timeout.
+const defaultTimeout = 30 * time.Second
+
+// DefaultMaxPending is the default of Options.MaxPendingPerSandbox. The
+// daemon uses it. The desktop app tells the user when a sandbox reaches it.
+const DefaultMaxPending = 5
 
 // maxProcessText limits each text field of untrusted data from the guest:
 // the process data, the signature data and the host of a browser
@@ -77,7 +78,7 @@ type entry struct {
 
 func newManager(opts Options) *Manager {
 	if opts.MaxPendingPerSandbox <= 0 {
-		opts.MaxPendingPerSandbox = defaultMaxPending
+		opts.MaxPendingPerSandbox = DefaultMaxPending
 	}
 	return &Manager{impl: &manager{
 		opts:       opts,

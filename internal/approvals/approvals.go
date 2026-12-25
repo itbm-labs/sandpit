@@ -221,7 +221,7 @@ type Options struct {
 	// Timeout returns the current approval timeout.
 	Timeout func() time.Duration
 	// MaxPendingPerSandbox limits the approvals that wait for one sandbox.
-	// The default is 5.
+	// The default is DefaultMaxPending.
 	MaxPendingPerSandbox int
 }
 

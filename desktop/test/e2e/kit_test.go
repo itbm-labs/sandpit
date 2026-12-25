@@ -139,7 +139,7 @@ return {
 	a.EvalInto(t, "approval", `const card = $('[data-testid="approval-item"][data-id="kit1"]');
 await waitFor(() => document.activeElement && document.activeElement.dataset.testid === "approval-deny", 5000, "the focus on Deny");
 return {
-  title: norm($("h2", card).textContent),
+  title: norm($("h1", card).textContent),
   buttons: $$("button", card).map((b) => norm(b.textContent)),
   focused: document.activeElement.dataset.testid,
   widenings: $$('[data-testid="kit-widening"]', card).map((w) => norm(w.textContent)),
@@ -148,8 +148,8 @@ return {
   kits: norm(card.textContent),
   optional: $$('[data-testid="kit-optional-box"]', card).length,
 };`, &card)
-	if card.Title != "Kits ask for new permissions" {
-		t.Errorf("the window shows the title %q", card.Title)
+	if want := "The kits of " + nameClaude + " ask for new permissions"; card.Title != want {
+		t.Errorf("the window shows the headline %q, want %q", card.Title, want)
 	}
 	if want := []string{"Deny", "Allow once", "Always for these kits"}; !slices.Equal(card.Buttons, want) {
 		t.Errorf("the buttons are %q, want %q", card.Buttons, want)
@@ -174,6 +174,7 @@ return {
 	if card.Optional != 1 {
 		t.Errorf("the window shows %d optional boxes, want 1", card.Optional)
 	}
+	buttonsInView(t, a, false)
 	screenshot(t, a, "approval", "approval-window-kit")
 
 	// 3. Allow once with the optional port@1 turned off.

@@ -125,6 +125,24 @@ func TestApprovalWindowOptions(t *testing.T) {
 	}
 }
 
+func TestTopOnScreen(t *testing.T) {
+	for _, c := range []struct{ y, height, top, screen, want int }{
+		{100, 340, 0, 800, 100},
+		{460, 340, 0, 800, 460},
+		{515, 461, 0, 800, 339},
+		// A second screen under the first one.
+		{1500, 400, 800, 1000, 1400},
+		// The window is higher than the screen.
+		{50, 700, 30, 600, 30},
+		// The size of the screen is not known.
+		{515, 461, 0, 0, 515},
+	} {
+		if got := topOnScreen(c.y, c.height, c.top, c.screen); got != c.want {
+			t.Errorf("topOnScreen(%d, %d, %d, %d) = %d, want %d", c.y, c.height, c.top, c.screen, got, c.want)
+		}
+	}
+}
+
 func TestAddMenuItems(t *testing.T) {
 	clicked := make(chan string, 1)
 	m := application.NewMenu()

@@ -101,6 +101,10 @@ type ApprovalQueue struct {
 	// Shown counts the times that the approval window showed. When it
 	// changes, the page disables its buttons for a short time again.
 	Shown int `json:"shown"`
+	// Limit is the most approvals that wait for one sandbox. The daemon
+	// denies each new request of a sandbox that has this many, and asks no
+	// question. Zero: not known.
+	Limit int `json:"limit"`
 }
 
 // ApprovalQueuer is the approval queue of package approvalui. The
@@ -122,6 +126,10 @@ type ApprovalQueuer interface {
 	// for a short time after the approval window shows, so that a click
 	// that the user meant for another window does not allow a request.
 	AllowReady() bool
+	// FitWindow gives the approval window the height of its content.
+	// content is the height that the page needs, and view is the height
+	// that it has, in pixels.
+	FitWindow(content, view int)
 }
 
 // ApprovalService lists and answers the approvals that wait, and shows
@@ -146,6 +154,23 @@ func (s *ApprovalService) queue() ApprovalQueuer {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	return s.q
+}
+
+// maxPageHeight is the largest height of a page that FitWindow takes.
+const maxPageHeight = 100000
+
+// FitWindow gives the approval window the height of its content, so that the
+// user sees the request and the buttons with no scrolling. content is the
+// height that the page needs, and view is the height that it has now, in
+// pixels. The queue keeps the height between a smallest and a largest value.
+func (s *ApprovalService) FitWindow(content, view int) error {
+	if content < 1 || content > maxPageHeight || view < 0 || view > maxPageHeight {
+		return invalidf("the height of the approval page is not valid")
+	}
+	if q := s.queue(); q != nil {
+		q.FitWindow(content, view)
+	}
+	return nil
 }
 
 // List returns the approvals that wait.

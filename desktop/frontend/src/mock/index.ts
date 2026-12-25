@@ -787,7 +787,7 @@ function approvalQueue(): ApprovalQueue {
     }));
   items.push(...state.queue.items);
   items.sort((x, y) => Date.parse(x.time) - Date.parse(y.time));
-  return { items, tray: state.queue.tray, notifications: state.queue.notifications, shown: state.queue.shown };
+  return { items, tray: state.queue.tray, notifications: state.queue.notifications, shown: state.queue.shown, limit: 5 };
 }
 
 /** queueChanged sends the queue to the page, as the Go side does. */
@@ -826,6 +826,8 @@ service("ApprovalService", {
     return ap;
   },
   Queue: () => approvalQueue(),
+  // A browser cannot change the height of its page.
+  FitWindow: () => undefined,
   Dismiss: (id: string) => {
     const it = queueItem(id, "");
     state.queue.items = state.queue.items.filter((i) => i !== it);

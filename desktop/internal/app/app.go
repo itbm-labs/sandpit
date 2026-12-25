@@ -646,7 +646,8 @@ func MainWindowOptions(hidden bool) application.WebviewWindowOptions {
 
 // ApprovalWindowOptions returns the options of the approval window. It
 // starts hidden, stays on top of the other windows, and refuses the same
-// permissions as the main window.
+// permissions as the main window. The page changes the height to fit its
+// content (approvalWindow.Grow).
 func ApprovalWindowOptions() application.WebviewWindowOptions {
 	return application.WebviewWindowOptions{
 		Name:        ApprovalWindow,
@@ -654,7 +655,7 @@ func ApprovalWindowOptions() application.WebviewWindowOptions {
 		Width:       420,
 		Height:      340,
 		MinWidth:    360,
-		MinHeight:   300,
+		MinHeight:   approvalui.MinPageHeight,
 		URL:         "/#/approval",
 		Hidden:      true,
 		AlwaysOnTop: true,
@@ -687,18 +688,53 @@ type approvalWindow struct {
 // buttons stay disabled for a short time, so a key that the user meant
 // for another window cannot allow a request.
 func (a *approvalWindow) Show() {
-	placed := false
-	if a.tray != nil && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
-		placed = a.tray.PositionWindow(a.win, approvalOffset) == nil
-	}
-	if !placed {
+	if !a.atTray() {
 		a.win.Center()
 	}
 	a.win.Show()
 }
 
+// atTray puts the window next to the tray icon. It returns false when the
+// app does not know the place of the icon.
+func (a *approvalWindow) atTray() bool {
+	return a.tray != nil && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") &&
+		a.tray.PositionWindow(a.win, approvalOffset) == nil
+}
+
 // Hide hides the window.
 func (a *approvalWindow) Hide() { a.win.Hide() }
+
+// Grow changes the height of the window and keeps all of it on the screen,
+// because the buttons are at its lower edge.
+func (a *approvalWindow) Grow(by int) {
+	width, height := a.win.Size()
+	if width <= 0 || height <= 0 {
+		return
+	}
+	height = max(height+by, approvalui.MinPageHeight)
+	a.win.SetSize(width, height)
+	if a.atTray() || !a.win.IsVisible() {
+		return
+	}
+	screen, err := a.win.GetScreen()
+	if err != nil || screen == nil {
+		return
+	}
+	x, y := a.win.Position()
+	if top := topOnScreen(y, height, screen.WorkArea.Y, screen.WorkArea.Height); top != y {
+		a.win.SetPosition(x, top)
+	}
+}
+
+// topOnScreen returns the top edge of a window that has its place at y, so
+// that the lower edge is on the screen. A window that is higher than the
+// screen starts at the top edge of the screen.
+func topOnScreen(y, height, screenTop, screenHeight int) int {
+	if screenHeight <= 0 || y+height <= screenTop+screenHeight {
+		return y
+	}
+	return max(screenTop, screenTop+screenHeight-height)
+}
 
 // trayUI is the tray icon of package tray, on the Wails system tray. Each
 // call waits for the main thread, so the tray controller calls it from its

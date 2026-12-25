@@ -1,8 +1,10 @@
-// useArm keeps the buttons of an approval disabled for a short time
-// (ArmDelay) after the window shows, after the page becomes visible, and
-// after the key changes: the top item of the window, or the list of the
-// Approvals view. So a click that the user meant for another window, or
-// for an item that has just gone away, does not answer a request.
+// useArm keeps the buttons of an item disabled for a short time (ArmDelay)
+// after the window shows, after the page becomes visible, and after the key
+// changes. The key of a card has what decides its place on the screen: its
+// own item and the items before it. So a click that the user meant for
+// another window, or for a card that has just gone away, does not answer a
+// request. A new item after a card does not change the key, so the user can
+// answer while more requests come.
 
 import { useEffect, useState } from "react";
 import { ArmDelay } from "./model.ts";

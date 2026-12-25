@@ -1,6 +1,6 @@
 // The Approvals view of the main window against the mock services.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { sendEvents, mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { kitApproval } from "../../mock/data.ts";
@@ -21,8 +21,32 @@ async function items(n: number): Promise<HTMLElement[]> {
   return screen.queryAllByTestId("approval-item");
 }
 
+/** armed waits until the buttons of all cards are enabled. */
 async function armed(): Promise<void> {
-  await waitFor(() => expect(document.querySelector(".approval-list")?.getAttribute("data-armed")).toBe("true"), wait);
+  await waitFor(() => {
+    const cards = screen.getAllByTestId("approval-item");
+    expect(cards.map((el) => el.dataset.armed)).toEqual(cards.map(() => "true"));
+  }, wait);
+}
+
+function card(id: string): HTMLElement {
+  const el = screen.getAllByTestId("approval-item").find((c) => c.dataset.id === id);
+  expect(el, id).toBeTruthy();
+  return el as HTMLElement;
+}
+
+/** add puts a network approval into the mock, newer than the ones before. */
+function add(id: string, sandbox: string, host = `${id}.example`): void {
+  const st = mockState();
+  st.approvals.push({ ...st.approvals[0], id, sandbox, host, state: "pending" as never, created_at: new Date(Date.now() + st.approvals.length * 1000).toISOString() });
+}
+
+function changed(): void {
+  act(() => sendEvents([{ type: "approval.requested", sandbox: "", data: {} }]));
+}
+
+function answers(): unknown[][] {
+  return mockCalls("ApprovalService.Answer").map((c) => c.args);
 }
 
 describe("Approvals view", () => {
@@ -53,7 +77,8 @@ describe("Approvals view", () => {
     st.approvals.push({ ...st.approvals[0], id: "ap-9", created_at: new Date().toISOString() });
     sendEvents([{ type: "approval.requested", sandbox: "sb-7f3a9c", data: { id: "ap-9" } }]);
     const list = await items(4);
-    expect(list[list.length - 1].dataset.id).toBe("ap-9");
+    // The new item is next to the other item of its sandbox.
+    expect(list.map((el) => el.dataset.id)).toEqual(["ap-1", "ap-9", "alert-41", "login-42"]);
   });
 
   it("opens the network tab of the sandbox of an alert", async () => {
@@ -69,9 +94,9 @@ describe("Approvals view", () => {
     renderScreen();
     const list = await items(4);
     expect(screen.getByText("2 approvals wait. 2 alerts or login pages.")).toBeTruthy();
-    const card = list.find((el) => el.dataset.kind === "kit");
-    expect(card).toBeTruthy();
-    const kit = card as HTMLElement;
+    const found = list.find((el) => el.dataset.kind === "kit");
+    expect(found).toBeTruthy();
+    const kit = found as HTMLElement;
     expect(within(kit).getAllByTestId("kit-widening")).toHaveLength(3);
     expect(within(kit).getAllByTestId("kit-kept-volume")[0].textContent).toBe(
       "Kept volume: /home/agent/.npm (volume 0123456789abcdef, 1.50 GiB)",
@@ -83,6 +108,156 @@ describe("Approvals view", () => {
     expect(mockCalls("ApprovalService.AnswerKit").map((c) => c.args)).toEqual([
       ["ap-kit", "allow", "once", ["com.docker.sandbox/port@1"]],
     ]);
+  });
+
+  it("puts the items of a sandbox together, with a link to the sandbox", async () => {
+    add("ap-2", "codex-webapp");
+    add("ap-3", "sb-7f3a9c");
+    renderScreen();
+    await items(5);
+    const groups = screen.getAllByTestId("approval-group");
+    expect(groups.map((g) => g.dataset.sandbox)).toEqual(["sb-7f3a9c", "codex-webapp", "claude-sandpit"].slice(0, groups.length));
+    expect(within(groups[0]).getAllByTestId("approval-item").map((el) => el.dataset.id)).toEqual(["ap-1", "ap-3"]);
+    const link = within(within(groups[0]).getByRole("heading", { level: 2 })).getByRole("link", { name: "sb-7f3a9c" });
+    expect(link.getAttribute("href")).toBe("#/sandboxes/sb-7f3a9c");
+  });
+
+  it("arms each card on its own", async () => {
+    add("ap-2", "sb-7f3a9c");
+    renderScreen();
+    await items(4);
+    await armed();
+    // A new item of the first sandbox goes after ap-2 and moves the cards of
+    // the other sandboxes. The cards before it stay enabled.
+    add("ap-3", "sb-7f3a9c");
+    changed();
+    await items(5);
+    expect(card("ap-1").dataset.armed).toBe("true");
+    expect(card("ap-2").dataset.armed).toBe("true");
+    expect(card("ap-3").dataset.armed).toBe("false");
+    expect(card("alert-41").dataset.armed).toBe("false");
+    await armed();
+    // The next card takes the place of the card that goes away.
+    fireEvent.click(within(card("ap-1")).getByRole("button", { name: "Deny" }));
+    await items(4);
+    expect(card("ap-2").dataset.armed).toBe("false");
+    fireEvent.click(within(card("ap-2")).getByRole("button", { name: "Allow once" }));
+    expect(answers()).toEqual([["ap-1", "deny", "once"]]);
+    await armed();
+  });
+
+  it("takes an answer while the answer of another card runs", async () => {
+    add("ap-2", "sb-7f3a9c");
+    renderScreen();
+    await items(4);
+    await armed();
+    fireEvent.click(within(card("ap-1")).getByRole("button", { name: "Allow once" }));
+    fireEvent.click(within(card("ap-1")).getByRole("button", { name: "Deny" }));
+    fireEvent.click(within(card("ap-2")).getByRole("button", { name: "Deny" }));
+    await items(2);
+    expect(answers()).toEqual([
+      ["ap-1", "allow", "once"],
+      ["ap-2", "deny", "once"],
+    ]);
+  });
+
+  it("keeps the order of the groups after an answer", async () => {
+    add("ap-3", "sb-7f3a9c");
+    renderScreen();
+    await items(4);
+    const order = () => screen.getAllByTestId("approval-group").map((g) => g.dataset.sandbox);
+    const before = order();
+    await armed();
+    fireEvent.click(within(card("ap-1")).getByRole("button", { name: "Deny" }));
+    await items(3);
+    // ap-3 is newer than the alert of the next group.
+    expect(order()).toEqual(before);
+  });
+
+  it("denies and allows all requests of one sandbox", async () => {
+    add("ap-2", "sb-7f3a9c");
+    add("ap-3", "sb-7f3a9c");
+    add("ap-4", "codex-webapp");
+    add("ap-5", "codex-webapp");
+    renderScreen();
+    await items(7);
+    const group = (name: string) => screen.getAllByTestId("approval-group").find((g) => g.dataset.sandbox === name) as HTMLElement;
+    const allow = within(group("sb-7f3a9c")).getByRole("button", { name: "Allow all 3 connections for this sandbox" }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+    await armed();
+    fireEvent.click(allow);
+    await items(4);
+    expect(answers().sort()).toEqual([
+      ["ap-1", "allow", "sandbox"],
+      ["ap-2", "allow", "sandbox"],
+      ["ap-3", "allow", "sandbox"],
+    ]);
+    await armed();
+    fireEvent.click(within(group("codex-webapp")).getByRole("button", { name: "Deny all 2" }));
+    await items(2);
+    expect(answers().slice(3).sort()).toEqual([
+      ["ap-4", "deny", "once"],
+      ["ap-5", "deny", "once"],
+    ]);
+  });
+
+  it("disables Allow all for a moment when a new host joins the list", async () => {
+    add("ap-2", "sb-7f3a9c");
+    renderScreen();
+    await items(4);
+    await armed();
+    const button = (name: RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    expect(button(/^Allow all 2/).disabled).toBe(false);
+    add("ap-3", "sb-7f3a9c");
+    changed();
+    await items(5);
+    expect(button(/^Allow all 3/).disabled).toBe(true);
+    expect(button(/^Deny all 3/).disabled).toBe(false);
+    await waitFor(() => expect(button(/^Allow all 3/).disabled).toBe(false), wait);
+  });
+
+  it("says how many answers of an Allow all failed, but a request that ended is denied already", async () => {
+    add("ap-2", "sb-7f3a9c");
+    add("ap-3", "sb-7f3a9c");
+    renderScreen();
+    await items(5);
+    await armed();
+    const st = mockState();
+    const end = (id: string) => {
+      const a = st.approvals.find((x) => x.id === id);
+      if (a) {
+        a.state = "expired" as never;
+      }
+    };
+    end("ap-1");
+    fireEvent.click(screen.getByRole("button", { name: /^Allow all 3/ }));
+    const note = await screen.findByTestId("error-note");
+    expect(note.textContent).toContain("Cannot allow 1 of 3 requests");
+    await items(2);
+
+    add("ap-4", "sb-7f3a9c");
+    add("ap-5", "sb-7f3a9c");
+    changed();
+    await items(4);
+    await armed();
+    end("ap-4");
+    fireEvent.click(screen.getByRole("button", { name: "Deny all 2" }));
+    await items(2);
+    expect(screen.queryByTestId("error-note")).toBeNull();
+  });
+
+  it("says when the daemon keeps no more requests of a sandbox", async () => {
+    for (const id of ["ap-2", "ap-3", "ap-4"]) {
+      add(id, "sb-7f3a9c");
+    }
+    renderScreen();
+    await items(6);
+    expect(screen.queryByTestId("approvals-limit")).toBeNull();
+    add("ap-5", "sb-7f3a9c");
+    changed();
+    const note = await screen.findByTestId("approvals-limit");
+    expect(note.textContent).toContain("Sandpit keeps no more than 5 for each sandbox, and denies each new request until you answer.");
+    expect(within(note).getByRole("link", { name: "network tab" }).getAttribute("href")).toBe("#/sandboxes/sb-7f3a9c/network");
   });
 
   it("shows a note when the desktop has no tray icon", async () => {

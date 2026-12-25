@@ -169,6 +169,13 @@ export interface ApprovalQueue {
      * changes, the page disables its buttons for a short time again.
      */
     "shown": number;
+
+    /**
+     * Limit is the most approvals that wait for one sandbox. The daemon
+     * denies each new request of a sandbox that has this many, and asks no
+     * question. Zero: not known.
+     */
+    "limit": number;
 }
 
 /**

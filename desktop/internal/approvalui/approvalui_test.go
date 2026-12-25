@@ -77,10 +77,13 @@ func (f *fakeClient) AnswerApproval(_ context.Context, id string, a api.Approval
 type fakeWindow struct {
 	mu          sync.Mutex
 	shows, hide int
+	grown       []int
 }
 
 func (w *fakeWindow) Show() { w.mu.Lock(); w.shows++; w.mu.Unlock() }
 func (w *fakeWindow) Hide() { w.mu.Lock(); w.hide++; w.mu.Unlock() }
+
+func (w *fakeWindow) Grow(by int) { w.mu.Lock(); w.grown = append(w.grown, by); w.mu.Unlock() }
 
 func (w *fakeWindow) counts() (int, int) {
 	w.mu.Lock()
@@ -808,4 +811,21 @@ func TestOnQueue(t *testing.T) {
 	if len(got) != 2 || len(got[1].Items) != 0 {
 		t.Fatalf("OnQueue after the answer = %+v", got)
 	}
+}
+
+// TestFitWindow checks that the window gets the height of its page, within
+// the limits, and that the queue tells the limit of the daemon.
+func TestFitWindow(t *testing.T) {
+	r := newRig(t)
+	if got := r.c.Snapshot().Limit; got != 5 {
+		t.Errorf("the limit of a sandbox is %d, want 5 as in the daemon", got)
+	}
+	for _, f := range [][2]int{{461, 340}, {250, 340}, {340, 340}, {9000, 400}, {10, 340}, {300, 0}} {
+		r.c.FitWindow(f[0], f[1])
+	}
+	want := []int{121, -90, MaxPageHeight - 400, MinPageHeight - 340}
+	if !slices.Equal(r.win.grown, want) {
+		t.Errorf("the window grows by %v, want %v", r.win.grown, want)
+	}
+	New(Options{}).FitWindow(400, 340) // No window: no panic.
 }

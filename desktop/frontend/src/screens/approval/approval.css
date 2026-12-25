@@ -1,43 +1,126 @@
 /* Styles of the approval window and of the Approvals view. */
 
+/* The approval window has no scroll bar of its own: the body of the card
+   takes the space that is left and scrolls, and the buttons stay in view. */
 .approval-window {
-  padding: 12px 14px;
+  height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
-.approval-window > p {
-  margin: 0;
+.approval-window > .note {
+  margin: 10px 14px 0;
+}
+
+.approval-window > .empty {
+  margin: auto;
+}
+
+.approval-window .approval-card {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.approval-window .approval-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.approval-window .approval-body:focus-visible {
+  outline-offset: -2px;
+}
+
+/* On a very small page the body keeps one line, and the part with the
+   buttons scrolls. The Go side does not make the window that small. */
+.approval-window .approval-foot {
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
 }
 
 .approval-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 20px;
   max-width: 760px;
+}
+
+.approval-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.approval-group > .note {
+  margin: 0;
+}
+
+.approval-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 28px;
+}
+
+.approval-group-head h2 {
+  font-size: 15px;
+  margin: 0;
+  min-width: 0;
+}
+
+.approval-group-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .approval-card {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+}
+
+.approval-content {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-
-.approval-card header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
 
-.approval-card h2 {
-  font-size: 15px;
+.approval-content > .note {
   margin: 0;
+}
+
+/* The buttons of a card that is higher than the window stay at the lower
+   edge of the window while the card is in view. */
+.approval-foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius) var(--radius);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.approval-headline {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.4;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-headline strong {
+  font-weight: 650;
 }
 
 .approval-message {
@@ -75,6 +158,35 @@
   word-break: break-all;
 }
 
+.approval-more summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.approval-more[open] summary {
+  margin-bottom: 6px;
+}
+
+.approval-others {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12.5px;
+}
+
+.approval-limit {
+  flex: 1 0 100%;
+}
+
+.approval-others-buttons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .approval-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -84,4 +196,12 @@
 .approval-note {
   margin: 0;
   font-size: 12.5px;
+}
+
+.approval-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.approval-time.soon {
+  color: var(--danger);
 }
