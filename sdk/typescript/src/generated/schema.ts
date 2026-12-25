@@ -243,6 +243,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{id}/guard/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare the files that run on the host, and give the new alerts of a sandbox.
+         * @description Compares the files of the workspace that run programs on the host with
+         *     the start of the session, for example `.vscode/tasks.json`. The answer
+         *     has the open alerts of the sandbox that no earlier call of this
+         *     operation returned: also those of the Git hooks and of the Git config.
+         *     The command line shows them at the end of an agent session.
+         *
+         *     The daemon does the same check when the sandbox stops, so the
+         *     operation also works for a stopped sandbox.
+         */
+        post: operations["checkSandboxGuards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the alerts of the workspace guards.
+         * @description The guards tell when a sandbox changes something that can run code on
+         *     the host: a Git hook, a value in the Git config that runs a program,
+         *     or a file such as `.vscode/tasks.json`. For a hook or a value that
+         *     Sandpit removed, the alert has a copy. The alerts with a copy stay
+         *     when you remove the sandbox.
+         */
+        get: operations["listGuardAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        /** Show an alert of the workspace guards with its change. */
+        get: operations["getGuardAlert"];
+        put?: never;
+        post?: never;
+        /** Delete an alert of the workspace guards and its copy. */
+        delete: operations["deleteGuardAlert"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put the copy of an alert back.
+         * @description Writes the Git hook or the Git config value that Sandpit removed
+         *     again, and the Git guards then trust it. For a file such as
+         *     `.vscode/tasks.json`, it writes the content of the start of the
+         *     session, or removes a file that was not there.
+         *
+         *     When another file is in the place, the daemon keeps it as the copy of
+         *     a closed alert with the action `replaced`. An alert with no copy
+         *     (`restorable` is false) gives `conflict`.
+         */
+        post: operations["restoreGuardAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/guard/alerts/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close an alert, and accept the files as they are now. */
+        post: operations["acceptGuardAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sandboxes/{id}/diff": {
         parameters: {
             query?: never;
@@ -2217,6 +2342,80 @@ export interface components {
             /** @description The paths of the first files, relative to the top folder of the repository. */
             names: string[];
         };
+        /** @description The open alerts of the workspace guards for this sandbox. Not set when there is none. */
+        GuardInfo: {
+            /** @description The number of the open alerts. */
+            open: number;
+            /** @description The newest open alerts, at most 20, the newest first. */
+            alerts: components["schemas"]["GuardAlert"][];
+        };
+        /**
+         * @description An alert of a workspace guard. The names of files come from the
+         *     sandbox, so they are untrusted. No field has a value of the Git
+         *     config.
+         */
+        GuardAlert: {
+            /** @description The ID of the alert, for example `g-1a2b3c4d`. */
+            id: string;
+            sandbox_id: string;
+            /** @description The name of the sandbox. The sandbox can be removed. */
+            sandbox: string;
+            /**
+             * @description The kind of the alert, as in the `alert` event:
+             *     `git-hook-restored`, `git-config` or `host-file`. A later version
+             *     can have more.
+             */
+            kind: string;
+            /**
+             * @description What Sandpit did: `removed` (it removed a new file or value),
+             *     `restored` (it wrote the earlier file or value again), `moved` (it
+             *     moved the file to `moved_to`), `found` (the change is still
+             *     there), `failed` (it could not verify the file) or `replaced` (you
+             *     restored an alert, and this is the file that was there).
+             */
+            action: string;
+            /** @description The path of the file on the host. */
+            path?: string;
+            /** @description The key in the Git config. */
+            key?: string;
+            /** @description The parts of the file that changed, for example `scripts.postinstall`. */
+            parts?: string[];
+            /** @description What happened. */
+            message: string;
+            /**
+             * @description Who wrote the file: `sandbox` or `host`. Not set when Sandpit does
+             *     not know it. A file of the agent has your user ID, as a file of
+             *     your own programs.
+             */
+            writer?: string;
+            /** @description `open`, `accepted` or `restored`. */
+            state: string;
+            /** @description True when Sandpit has a copy that a restore can write. */
+            restorable: boolean;
+            /** @description The path of the copy on the host. Not set for a symbolic link and for a file that was not there. */
+            copy?: string;
+            /** @description The path where Sandpit moved the file because it could not make a copy. */
+            moved_to?: string;
+            /** @description The command that undoes the action of Sandpit or that removes the change, for example `sandpit guard restore g-1a2b3c4d`. */
+            command?: string;
+            /** Format: date-time */
+            first_at: string;
+            /** Format: date-time */
+            last_at: string;
+            /** @description How often the same change came. */
+            count: number;
+        };
+        GuardChange: {
+            alert: components["schemas"]["GuardAlert"];
+            /**
+             * @description The change as a unified diff, cut at about 256 KiB. For a file
+             *     that is still there, it is the change since the start of the
+             *     session. For a file or a value that Sandpit removed, it has the
+             *     removed text as new lines. It can have secrets of the Git config.
+             *     Empty when Sandpit has no text.
+             */
+            diff: string;
+        };
         CloneBranch: {
             /** @description The name of the branch, for example `main`. */
             name: string;
@@ -2283,6 +2482,7 @@ export interface components {
              *     parallel agents, use the mode `clone` or `worktree`.
              */
             readonly shared_with?: string[];
+            guard?: components["schemas"]["GuardInfo"];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description The screen size of the virtual display. Not set for a sandbox with no display. */
             display?: components["schemas"]["DisplaySize"];
@@ -4099,6 +4299,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The ID of the alert. */
+        GuardAlertID: string;
         /** @description Sandbox ID or name. */
         SandboxID: string;
         /**
@@ -4482,6 +4684,150 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkSandboxGuards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alerts, the oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listGuardAlerts: {
+        parameters: {
+            query?: {
+                /** @description Show only the alerts of this sandbox (ID or name). The name of a removed sandbox also works. */
+                sandbox?: string;
+                /** @description Also show the alerts that you accepted or restored. The daemon deletes them after 30 days. */
+                closed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alerts, the newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardChange"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert, with the state `restored`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    acceptGuardAlert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the alert. */
+                id: components["parameters"]["GuardAlertID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert, with the state `accepted`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardAlert"];
                 };
             };
             default: components["responses"]["Error"];

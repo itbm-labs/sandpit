@@ -21,6 +21,12 @@ from ._generated.api.files import apply_sandbox_changes as _apply_sandbox_change
 from ._generated.api.files import get_sandbox_diff as _get_sandbox_diff
 from ._generated.api.files import get_sandbox_patch as _get_sandbox_patch
 from ._generated.api.files import post_sandbox_patch as _post_sandbox_patch
+from ._generated.api.guard import accept_guard_alert as _accept_guard_alert
+from ._generated.api.guard import check_sandbox_guards as _check_sandbox_guards
+from ._generated.api.guard import delete_guard_alert as _delete_guard_alert
+from ._generated.api.guard import get_guard_alert as _get_guard_alert
+from ._generated.api.guard import list_guard_alerts as _list_guard_alerts
+from ._generated.api.guard import restore_guard_alert as _restore_guard_alert
 from ._generated.api.kits import delete_kit_grant as _delete_kit_grant
 from ._generated.api.kits import get_sandbox_kit as _get_sandbox_kit
 from ._generated.api.kits import inspect_kit as _inspect_kit
@@ -116,6 +122,8 @@ from ._generated.models import (
     ExportSandboxDisk,
     GetPolicyLogDecision,
     GetPolicyLogOcsfDecision,
+    GuardAlert,
+    GuardChange,
     Health,
     HostMount,
     HostMountList,
@@ -702,6 +710,31 @@ def list_volumes(sandbox: str | None, name: str | None) -> Call[list[Volume]]:
 
 def remove_volume(name: str, sandbox: str | None) -> Call[None]:
     return _empty(_remove_volume._get_kwargs(name, sandbox=_u(sandbox)))
+
+
+def check_sandbox_guards(id: str) -> Call[list[GuardAlert]]:
+    return _json(_check_sandbox_guards._get_kwargs(id), 200, _list(GuardAlert.from_dict))
+
+
+def list_guard_alerts(sandbox: str | None, closed: bool | None) -> Call[list[GuardAlert]]:
+    kw = _list_guard_alerts._get_kwargs(sandbox=_u(sandbox), closed=_u(closed))
+    return _json(kw, 200, _list(GuardAlert.from_dict))
+
+
+def guard_alert(id: str) -> Call[GuardChange]:
+    return _json(_get_guard_alert._get_kwargs(id), 200, GuardChange.from_dict)
+
+
+def restore_guard_alert(id: str) -> Call[GuardAlert]:
+    return _json(_restore_guard_alert._get_kwargs(id), 200, GuardAlert.from_dict)
+
+
+def accept_guard_alert(id: str) -> Call[GuardAlert]:
+    return _json(_accept_guard_alert._get_kwargs(id), 200, GuardAlert.from_dict)
+
+
+def delete_guard_alert(id: str) -> Call[None]:
+    return _empty(_delete_guard_alert._get_kwargs(id))
 
 
 # API tokens.

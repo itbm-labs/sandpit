@@ -344,6 +344,18 @@ CASES = [
     Case("remove_host_mount", 204, lambda s: s.remove_host_mount("m1"), "/v1/kits/host-mounts/m1"),
     Case("list_volumes", 200, lambda s: s.list_volumes(sandbox="sb1"), "/v1/volumes", [("sandbox", "sb1")]),
     Case("remove_volume", 204, lambda s: s.remove_volume("v1", sandbox="sb1"), "/v1/volumes/v1", [("sandbox", "sb1")]),
+    Case("check_sandbox_guards", 200, lambda s: s.check_sandbox_guards("sb1"), "/v1/sandboxes/sb1/guard/check"),
+    Case(
+        "list_guard_alerts",
+        200,
+        lambda s: s.list_guard_alerts(sandbox="sb1", closed=True),
+        "/v1/guard/alerts",
+        [("sandbox", "sb1"), ("closed", "true")],
+    ),
+    Case("get_guard_alert", 200, lambda s: s.guard_alert("g-1"), "/v1/guard/alerts/g-1"),
+    Case("restore_guard_alert", 200, lambda s: s.restore_guard_alert("g-1"), "/v1/guard/alerts/g-1/restore"),
+    Case("accept_guard_alert", 200, lambda s: s.accept_guard_alert("g-1"), "/v1/guard/alerts/g-1/accept"),
+    Case("delete_guard_alert", 204, lambda s: s.delete_guard_alert("g-1"), "/v1/guard/alerts/g-1"),
     Case("list_tokens", 200, lambda s: s.list_tokens(), "/v1/tokens"),
     Case(
         "create_token",

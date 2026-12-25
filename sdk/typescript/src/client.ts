@@ -27,6 +27,8 @@ import type {
   Exec,
   ExecCreate,
   Health,
+  GuardAlert,
+  GuardChange,
   HostMount,
   Kit,
   KitGrant,
@@ -219,6 +221,8 @@ export type PolicyLogParams = Query<"getPolicyLog">;
 export type ListHostMountsParams = Query<"listHostMounts">;
 /** The filters of listVolumes. */
 export type ListVolumesParams = Query<"listVolumes">;
+/** The filters of listGuardAlerts. */
+export type ListGuardAlertsParams = Query<"listGuardAlerts">;
 /** The filters of listMCPServers. */
 export type ListMCPServersParams = Query<"listMcpServers">;
 
@@ -1448,6 +1452,46 @@ export class Sandpit {
         signal: o.signal,
       }),
     );
+  }
+
+  // The alerts of the workspace guards.
+
+  /**
+   * checkSandboxGuards compares the files of the workspace that run programs
+   * on the host with the start of the session. It returns the open alerts of
+   * the sandbox that no earlier call returned.
+   */
+  async checkSandboxGuards(id: string, o: CallOptions = {}): Promise<GuardAlert[]> {
+    return this.#json(200, this.api.POST("/v1/sandboxes/{id}/guard/check", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** listGuardAlerts lists the alerts of the workspace guards, the newest first. */
+  async listGuardAlerts(params: ListGuardAlertsParams = {}, o: CallOptions = {}): Promise<GuardAlert[]> {
+    return this.#json(200, this.api.GET("/v1/guard/alerts", { params: { query: params }, signal: o.signal }));
+  }
+
+  /** guardAlert gives an alert with its change. The text comes from the sandbox. */
+  async guardAlert(id: string, o: CallOptions = {}): Promise<GuardChange> {
+    return this.#json(200, this.api.GET("/v1/guard/alerts/{id}", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * restoreGuardAlert puts the copy of an alert back: a Git hook or a Git
+   * config value that Sandpit removed, or a file as it was at the start of
+   * the session. A hook runs on the host, so look at the change first.
+   */
+  async restoreGuardAlert(id: string, o: CallOptions = {}): Promise<GuardAlert> {
+    return this.#json(200, this.api.POST("/v1/guard/alerts/{id}/restore", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** acceptGuardAlert closes an alert, and changes no file. */
+  async acceptGuardAlert(id: string, o: CallOptions = {}): Promise<GuardAlert> {
+    return this.#json(200, this.api.POST("/v1/guard/alerts/{id}/accept", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** deleteGuardAlert deletes an alert and its copy. */
+  async deleteGuardAlert(id: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/guard/alerts/{id}", { params: { path: { id } }, signal: o.signal }));
   }
 
   // API tokens.

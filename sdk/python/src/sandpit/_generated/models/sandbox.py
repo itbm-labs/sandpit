@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.clone_info import CloneInfo
     from ..models.copied_files import CopiedFiles
     from ..models.display_size import DisplaySize
+    from ..models.guard_info import GuardInfo
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -96,6 +97,7 @@ class Sandbox:
         shared_with (list[str] | Unset): The names of the other running sandboxes that can write files in
             the workspace of this sandbox. Not set when there is none. For
             parallel agents, use the mode `clone` or `worktree`.
+        guard (GuardInfo | Unset): The open alerts of the workspace guards for this sandbox. Not set when there is none.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
@@ -138,6 +140,7 @@ class Sandbox:
     worktree: WorktreeInfo | Unset = UNSET
     copied_files: CopiedFiles | Unset = UNSET
     shared_with: list[str] | Unset = UNSET
+    guard: GuardInfo | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
     display: DisplaySize | Unset = UNSET
     labels: SandboxLabels | Unset = UNSET
@@ -232,6 +235,10 @@ class Sandbox:
         if not isinstance(self.shared_with, Unset):
             shared_with = self.shared_with
 
+        guard: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.guard, Unset):
+            guard = self.guard.to_dict()
+
         ssh_agent: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ssh_agent, Unset):
             ssh_agent = self.ssh_agent.to_dict()
@@ -306,6 +313,8 @@ class Sandbox:
             field_dict["copied_files"] = copied_files
         if shared_with is not UNSET:
             field_dict["shared_with"] = shared_with
+        if guard is not UNSET:
+            field_dict["guard"] = guard
         if ssh_agent is not UNSET:
             field_dict["ssh_agent"] = ssh_agent
         if display is not UNSET:
@@ -329,6 +338,7 @@ class Sandbox:
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.copied_files import CopiedFiles  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.guard_info import GuardInfo  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -440,6 +450,13 @@ class Sandbox:
 
         shared_with = cast(list[str], d.pop("shared_with", UNSET))
 
+        _guard = d.pop("guard", UNSET)
+        guard: GuardInfo | Unset
+        if isinstance(_guard, Unset):
+            guard = UNSET
+        else:
+            guard = GuardInfo.from_dict(_guard)
+
         _ssh_agent = d.pop("ssh_agent", UNSET)
         ssh_agent: SSHAgentConfig | Unset
         if isinstance(_ssh_agent, Unset):
@@ -511,6 +528,7 @@ class Sandbox:
             worktree=worktree,
             copied_files=copied_files,
             shared_with=shared_with,
+            guard=guard,
             ssh_agent=ssh_agent,
             display=display,
             labels=labels,

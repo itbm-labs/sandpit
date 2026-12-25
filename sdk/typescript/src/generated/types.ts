@@ -95,6 +95,15 @@ export type Exec = components["schemas"]["Exec"];
 /** The schema ExecCreate of the API. */
 export type ExecCreate = components["schemas"]["ExecCreate"];
 
+/** The schema GuardAlert of the API. */
+export type GuardAlert = components["schemas"]["GuardAlert"];
+
+/** The schema GuardChange of the API. */
+export type GuardChange = components["schemas"]["GuardChange"];
+
+/** The schema GuardInfo of the API. */
+export type GuardInfo = components["schemas"]["GuardInfo"];
+
 /** The schema Health of the API. */
 export type Health = components["schemas"]["Health"];
 

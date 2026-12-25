@@ -39,6 +39,8 @@ from ._generated.models import (
     EventSinkCredential,
     Exec,
     ExecCreate,
+    GuardAlert,
+    GuardChange,
     Health,
     HostMount,
     Kit,
@@ -1373,6 +1375,42 @@ class Client(_Common):
         """Remove a volume. sandbox selects a sandbox volume."""
         self._execute(_ops.remove_volume(name, sandbox))
 
+    # The alerts of the workspace guards.
+
+    def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
+        """Give the new alerts of the workspace guards for a sandbox.
+
+        The daemon compares the files of the workspace that run programs on
+        the host with the start of the session. The answer has the open
+        alerts that no earlier call returned.
+        """
+        return self._execute(_ops.check_sandbox_guards(id))
+
+    def list_guard_alerts(self, *, sandbox: str | None = None, closed: bool | None = None) -> list[GuardAlert]:
+        """List the alerts of the workspace guards, the newest first."""
+        return self._execute(_ops.list_guard_alerts(sandbox, closed))
+
+    def guard_alert(self, id: str) -> GuardChange:
+        """Get an alert with its change. The text comes from the sandbox."""
+        return self._execute(_ops.guard_alert(id))
+
+    def restore_guard_alert(self, id: str) -> GuardAlert:
+        """Put the copy of an alert back.
+
+        The copy is a Git hook or a Git config value that Sandpit removed,
+        or a file as it was at the start of the session. A hook runs on the
+        host, so look at the change first.
+        """
+        return self._execute(_ops.restore_guard_alert(id))
+
+    def accept_guard_alert(self, id: str) -> GuardAlert:
+        """Close an alert, and change no file."""
+        return self._execute(_ops.accept_guard_alert(id))
+
+    def delete_guard_alert(self, id: str) -> None:
+        """Delete an alert and its copy."""
+        self._execute(_ops.delete_guard_alert(id))
+
     # API tokens.
 
     def list_tokens(self) -> list[Token]:
@@ -2094,6 +2132,30 @@ class AsyncClient(_Common):
     async def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume."""
         await self._execute(_ops.remove_volume(name, sandbox))
+
+    async def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
+        """Give the new alerts of the workspace guards for a sandbox. See Client.check_sandbox_guards."""
+        return await self._execute(_ops.check_sandbox_guards(id))
+
+    async def list_guard_alerts(self, *, sandbox: str | None = None, closed: bool | None = None) -> list[GuardAlert]:
+        """List the alerts of the workspace guards, the newest first."""
+        return await self._execute(_ops.list_guard_alerts(sandbox, closed))
+
+    async def guard_alert(self, id: str) -> GuardChange:
+        """Get an alert with its change. The text comes from the sandbox."""
+        return await self._execute(_ops.guard_alert(id))
+
+    async def restore_guard_alert(self, id: str) -> GuardAlert:
+        """Put the copy of an alert back. See Client.restore_guard_alert."""
+        return await self._execute(_ops.restore_guard_alert(id))
+
+    async def accept_guard_alert(self, id: str) -> GuardAlert:
+        """Close an alert, and change no file."""
+        return await self._execute(_ops.accept_guard_alert(id))
+
+    async def delete_guard_alert(self, id: str) -> None:
+        """Delete an alert and its copy."""
+        await self._execute(_ops.delete_guard_alert(id))
 
     async def list_tokens(self) -> list[Token]:
         """List the API tokens, with no values."""

@@ -52,6 +52,9 @@ from .export_sandbox_disk import ExportSandboxDisk
 from .get_events_format import GetEventsFormat
 from .get_policy_log_decision import GetPolicyLogDecision
 from .get_policy_log_ocsf_decision import GetPolicyLogOcsfDecision
+from .guard_alert import GuardAlert
+from .guard_change import GuardChange
+from .guard_info import GuardInfo
 from .health import Health
 from .health_status import HealthStatus
 from .host_mount import HostMount
@@ -269,6 +272,9 @@ __all__ = (
     "GetEventsFormat",
     "GetPolicyLogDecision",
     "GetPolicyLogOcsfDecision",
+    "GuardAlert",
+    "GuardChange",
+    "GuardInfo",
     "Health",
     "HealthStatus",
     "HostMount",
