@@ -184,10 +184,25 @@ with sandpit.Client.from_env() as sp:
 The async client of the Python SDK has the same helpers. Use it with
 `async with sandpit.AsyncClient.from_env() as sp:`.
 
+## Change, restart and watch a sandbox
+
+These helpers do the work of `sandpit update`, `sandpit restart`,
+`sandpit logs` and `sandpit template prune`:
+
+| TypeScript | Python | Result |
+| --- | --- | --- |
+| `updateSandbox` | `update_sandbox` | The sandbox with the new settings. A setting that waits for the next start is in `pending`. |
+| `restartSandbox` | `restart_sandbox` | The operation that stops the sandbox and starts it again. |
+| `sandboxLogs` | `sandbox_logs` | A stream of log entries. The daemon keeps the logs after the sandbox stops. |
+| `pruneTemplates` | `prune_templates` | The templates and the bytes that the daemon removed. |
+
+An older daemon does not have these calls. It answers with the status 404
+or 405.
+
 ## Text and files from a sandbox
 
 Some data comes from the guest, for example the output of a command, the
-events of a sandbox, a patch or a tar stream. Do not trust this data.
+events or the logs of a sandbox, a patch or a tar stream. Do not trust this data.
 
 - Remove the control characters from guest text before you show it on a
   terminal. The Python SDK has `sandpit.clean_text` for this.

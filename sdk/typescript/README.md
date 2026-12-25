@@ -175,6 +175,27 @@ throws `NoExitCodeError`.
 
 Each attach frame is at most 1 MiB.
 
+## Logs of a sandbox
+
+`sandboxLogs` returns the output of the agent and the log of the helper
+process as a `LogStream`. Read it with `for await`:
+
+```ts
+for await (const entry of await sandpit.sandboxLogs("my-box", { tail: 100 })) {
+  console.log(entry.source, entry.message);
+}
+```
+
+The daemon keeps the logs after the sandbox stops, and removes them with
+the sandbox. Set `source` to `"agent"` or `"helper"` to get one of the two
+logs. With `follow`, the stream waits for new entries until the sandbox
+stops. Call `close`, stop the loop, or abort the `signal` to end it. The
+stream does not connect again when the connection breaks. A line of the
+stream is at most 1 MiB.
+
+The messages come from the sandbox. The daemon removes the control
+characters from them. Do not trust the text.
+
 ## SSH streams
 
 `dialSSH` opens an SSH connection to a sandbox. It returns a Node.js

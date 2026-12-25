@@ -155,6 +155,27 @@ The stream has no read time limit. A line of the stream can have at most
 stream from any thread to stop a loop that waits. The events hold data
 from sandboxes, for example host names: do not trust them.
 
+## Logs of a sandbox
+
+`sandbox_logs` returns the output of the agent and the log of the helper
+process as an iterator of `SandboxLogEntry` models:
+
+```python
+with sp.sandbox_logs("my-box", tail=100) as logs:
+    for entry in logs:
+        print(entry.source, entry.message)
+```
+
+The daemon keeps the logs after the sandbox stops, and removes them with
+the sandbox. Set `source` to `"agent"` or `"helper"` to get one of the two
+logs. With `follow=True`, the stream waits for new entries until the
+sandbox stops, and it has no read time limit. Close the stream from any
+thread to stop a loop that waits. The stream does not connect again when
+the connection breaks. A line of the stream can have at most 1 MiB.
+
+The messages come from the sandbox. The daemon removes the control
+characters from them. Do not trust the text.
+
 ## Attach
 
 `attach` connects to a command session that `create_exec` made:

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.restart_policy import RestartPolicy
 from ..models.sandbox_state import SandboxState
 from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from ..models.sandbox_helper import SandboxHelper
     from ..models.sandbox_kit_summary import SandboxKitSummary
     from ..models.sandbox_labels import SandboxLabels
+    from ..models.sandbox_pending import SandboxPending
     from ..models.ssh_agent_config import SSHAgentConfig
     from ..models.template_ref import TemplateRef
 
@@ -77,6 +79,8 @@ class Sandbox:
               and the kernel of the host stopped it.
             - `host-memory`: the host had no free memory, and its kernel
               stopped the sandbox.
+            - `idle-timeout`: nobody used the sandbox for its idle timeout,
+              and the daemon stopped it.
         shadows (list[str] | Unset):
         workdir (str | Unset): The folder where the agent starts.
         started_at (datetime.datetime | None | Unset):
@@ -115,6 +119,22 @@ class Sandbox:
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
+        network_received_bytes (int | Unset): The bytes that the sandbox received from the network since the
+            daemon connected to this run. Not set for a sandbox that does not
+            run.
+        network_sent_bytes (int | Unset): The bytes that the sandbox sent, as `network_received_bytes`.
+        last_used_at (datetime.datetime | Unset): The last time that somebody or the agent used the sandbox. The
+            daemon measures it about each 30 seconds. Not set for a sandbox
+            that never ran.
+        restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
+            example after a restart of the computer. `no`: the sandbox stays
+            stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+            before and nobody stopped it.
+        idle_timeout_seconds (int | Unset): The daemon stops the sandbox when nobody uses it for this time. Not set when
+            the idle timeout is off.
+        auto_remove (bool | Unset): The daemon removes the sandbox when it stops.
+        pending (SandboxPending | Unset): Settings of an update that wait for the next start of the sandbox. A
+            field that is not set does not change.
     """
 
     id: str
@@ -149,6 +169,13 @@ class Sandbox:
     review: ReviewInfo | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
+    network_received_bytes: int | Unset = UNSET
+    network_sent_bytes: int | Unset = UNSET
+    last_used_at: datetime.datetime | Unset = UNSET
+    restart_policy: RestartPolicy | Unset = UNSET
+    idle_timeout_seconds: int | Unset = UNSET
+    auto_remove: bool | Unset = UNSET
+    pending: SandboxPending | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -254,6 +281,26 @@ class Sandbox:
         if not isinstance(self.helper, Unset):
             helper = self.helper.to_dict()
 
+        network_received_bytes = self.network_received_bytes
+
+        network_sent_bytes = self.network_sent_bytes
+
+        last_used_at: str | Unset = UNSET
+        if not isinstance(self.last_used_at, Unset):
+            last_used_at = self.last_used_at.isoformat()
+
+        restart_policy: str | Unset = UNSET
+        if not isinstance(self.restart_policy, Unset):
+            restart_policy = self.restart_policy.value
+
+        idle_timeout_seconds = self.idle_timeout_seconds
+
+        auto_remove = self.auto_remove
+
+        pending: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.pending, Unset):
+            pending = self.pending.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -314,6 +361,20 @@ class Sandbox:
             field_dict["kit"] = kit
         if helper is not UNSET:
             field_dict["helper"] = helper
+        if network_received_bytes is not UNSET:
+            field_dict["network_received_bytes"] = network_received_bytes
+        if network_sent_bytes is not UNSET:
+            field_dict["network_sent_bytes"] = network_sent_bytes
+        if last_used_at is not UNSET:
+            field_dict["last_used_at"] = last_used_at
+        if restart_policy is not UNSET:
+            field_dict["restart_policy"] = restart_policy
+        if idle_timeout_seconds is not UNSET:
+            field_dict["idle_timeout_seconds"] = idle_timeout_seconds
+        if auto_remove is not UNSET:
+            field_dict["auto_remove"] = auto_remove
+        if pending is not UNSET:
+            field_dict["pending"] = pending
 
         return field_dict
 
@@ -329,6 +390,7 @@ class Sandbox:
         from ..models.sandbox_helper import SandboxHelper  # noqa: PLC0415
         from ..models.sandbox_kit_summary import SandboxKitSummary  # noqa: PLC0415
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
+        from ..models.sandbox_pending import SandboxPending  # noqa: PLC0415
         from ..models.ssh_agent_config import SSHAgentConfig  # noqa: PLC0415
         from ..models.template_ref import TemplateRef  # noqa: PLC0415
 
@@ -464,6 +526,35 @@ class Sandbox:
         else:
             helper = SandboxHelper.from_dict(_helper)
 
+        network_received_bytes = d.pop("network_received_bytes", UNSET)
+
+        network_sent_bytes = d.pop("network_sent_bytes", UNSET)
+
+        _last_used_at = d.pop("last_used_at", UNSET)
+        last_used_at: datetime.datetime | Unset
+        if isinstance(_last_used_at, Unset):
+            last_used_at = UNSET
+        else:
+            last_used_at = datetime.datetime.fromisoformat(_last_used_at)
+
+        _restart_policy = d.pop("restart_policy", UNSET)
+        restart_policy: RestartPolicy | Unset
+        if isinstance(_restart_policy, Unset):
+            restart_policy = UNSET
+        else:
+            restart_policy = RestartPolicy(_restart_policy)
+
+        idle_timeout_seconds = d.pop("idle_timeout_seconds", UNSET)
+
+        auto_remove = d.pop("auto_remove", UNSET)
+
+        _pending = d.pop("pending", UNSET)
+        pending: SandboxPending | Unset
+        if isinstance(_pending, Unset):
+            pending = UNSET
+        else:
+            pending = SandboxPending.from_dict(_pending)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -497,6 +588,13 @@ class Sandbox:
             review=review,
             kit=kit,
             helper=helper,
+            network_received_bytes=network_received_bytes,
+            network_sent_bytes=network_sent_bytes,
+            last_used_at=last_used_at,
+            restart_policy=restart_policy,
+            idle_timeout_seconds=idle_timeout_seconds,
+            auto_remove=auto_remove,
+            pending=pending,
         )
 
         sandbox.additional_properties = d

@@ -174,6 +174,8 @@ class Raw:
     """A handler result: write these bytes as the answer, then close the connection."""
 
     data: bytes
+    wait: threading.Event | None = None
+    """Keep the connection open until this event is set, for at most 20 seconds."""
 
 
 @dataclass
@@ -285,6 +287,8 @@ class TestServer:
                 if isinstance(result, Raw):
                     self.wfile.write(result.data)
                     self.wfile.flush()
+                    if result.wait is not None:
+                        result.wait.wait(20)
                     self.close_connection = True
                     self.connection.shutdown(socket.SHUT_RDWR)
                     return

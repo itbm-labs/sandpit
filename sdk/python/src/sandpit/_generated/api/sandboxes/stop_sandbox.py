@@ -67,6 +67,11 @@ def sync_detailed(
 ) -> Response[Error | Operation]:
     """Stop a sandbox. The disk stays.
 
+     Stops the sandbox. When the sandbox has `auto_remove`, the operation
+    also removes it, and then has no `sandbox` at its end. When the
+    daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why.
+
     Args:
         id (str):
         timeout (int | Unset):  Default: 10.
@@ -102,6 +107,11 @@ def sync(
 ) -> Error | Operation | None:
     """Stop a sandbox. The disk stays.
 
+     Stops the sandbox. When the sandbox has `auto_remove`, the operation
+    also removes it, and then has no `sandbox` at its end. When the
+    daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why.
+
     Args:
         id (str):
         timeout (int | Unset):  Default: 10.
@@ -131,6 +141,11 @@ async def asyncio_detailed(
     idempotency_key: str | Unset = UNSET,
 ) -> Response[Error | Operation]:
     """Stop a sandbox. The disk stays.
+
+     Stops the sandbox. When the sandbox has `auto_remove`, the operation
+    also removes it, and then has no `sandbox` at its end. When the
+    daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why.
 
     Args:
         id (str):
@@ -164,6 +179,11 @@ async def asyncio(
     idempotency_key: str | Unset = UNSET,
 ) -> Error | Operation | None:
     """Stop a sandbox. The disk stays.
+
+     Stops the sandbox. When the sandbox has `auto_remove`, the operation
+    also removes it, and then has no `sandbox` at its end. When the
+    daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why.
 
     Args:
         id (str):
