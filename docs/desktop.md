@@ -259,17 +259,17 @@ The title shows how many options you changed.
 | **Agent arguments** | The arguments for each start of the agent. |
 | **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
 | **Shadow folders** | Paths in the workspace that get their own folder in the sandbox, for example `node_modules`. |
-| **Branch of a new Git worktree** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
+| **New Git worktree branch** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
 | **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. You can remove the rule on the **Settings** tab of the sandbox. |
 | **Let the agent sign with SSH keys of this computer** | The sandbox can use the keys that you select. Sandpit asks you before each signature. |
 | **Give the agent the MCP servers of Sandpit** | Clear the box to turn the MCP gateway off for this sandbox. |
 
 The dialog shows only the options that the workspace mode has.
 
-**Command of the CLI** shows the command that makes the same sandbox in a
-terminal. **Copy** copies the command. With a choice in **Network**, there
-are more commands: one makes the sandbox, one adds the rule, and one starts
-the sandbox. When one of them fails, the next ones do not run.
+Open **Show the command for the terminal** to see the command that makes the
+same sandbox in a terminal. **Copy** copies the command. With a choice in
+**Network**, there are more commands: one makes the sandbox, one adds the
+rule, and one starts the sandbox. When one of them fails, the next ones do not run.
 
 #### Agents that need a first download
 

@@ -27,7 +27,7 @@ test("the Advanced section is closed, and Create opens it at a mistake", async (
   // The keyboard goes past the fields of a closed section.
   await dialog.getByTestId("advanced").locator("summary").focus();
   await page.keyboard.press("Tab");
-  await expect(dialog.getByText("Command of the CLI")).toBeFocused();
+  await expect(dialog.getByText("Show the command for the terminal")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Enter");
   await dialog.getByLabel("Memory").fill("32m");
@@ -61,7 +61,7 @@ test("a line over the buttons tells that the dialog has more below", async ({ pa
   await expect(body).toHaveAttribute("data-more", "false");
   expect(await shadow()).toBe("none");
   // A section that opens makes the content longer.
-  await dialog.getByText("Command of the CLI").click();
+  await dialog.getByText("Show the command for the terminal").click();
   await expect(body).toHaveAttribute("data-more", "true");
 });
 
@@ -110,7 +110,7 @@ test("Copy puts the command of the CLI in the clipboard", async ({ page, context
   const dialog = await open(page);
   await dialog.getByLabel("Workspace folder").fill("~/src/my api");
   await dialog.getByLabel("Mode", { exact: true }).selectOption("review");
-  await dialog.getByText("Command of the CLI").click();
+  await dialog.getByText("Show the command for the terminal").click();
   await dialog.getByRole("button", { name: "Copy" }).click();
   await expect(dialog.getByText("The command is in the clipboard.")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("sandpit create claude '~/src/my api' --mode review");
@@ -137,7 +137,7 @@ test("the dialog has no wide content in a small window", async ({ page }) => {
   await dialog.getByTestId("advanced").locator("summary").click();
   await dialog.getByRole("button", { name: "Add a folder" }).click();
   await dialog.getByLabel("Let the agent sign with SSH keys of this computer").check();
-  await dialog.getByText("Command of the CLI").click();
+  await dialog.getByText("Show the command for the terminal").click();
   const wide = await dialog.locator(".dialog-body").evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(wide).toBeLessThanOrEqual(0);
 });

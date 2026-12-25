@@ -356,7 +356,7 @@ export function DisplayTab({ sandbox, busy, onStart }: DisplayTabProps) {
         data-testid="display-screen"
         data-scale={scale ? "fit" : "full"}
         role="group"
-        aria-label="Screen of the sandbox"
+        aria-label="Sandbox screen"
       />
       <section className="display-type" aria-labelledby="display-type-title">
         <h2 id="display-type-title">Copy text to the sandbox</h2>

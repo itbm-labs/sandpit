@@ -369,7 +369,7 @@ function Definition({ m }: { m: McpServer }) {
             <Row label="Secrets" testId="mcp-def-secrets">
               <List items={m.secrets} mono />
             </Row>
-            <Row label="Hosts of the helper" testId="mcp-def-hosts">
+            <Row label="Helper hosts" testId="mcp-def-hosts">
               <List items={m.network_allow} mono />
             </Row>
           </>
@@ -407,12 +407,12 @@ function Definition({ m }: { m: McpServer }) {
             <Untrusted value={m.tool_prefix} max={64} className="mono" />
           </Row>
         ) : null}
-        {m.timeout_seconds > 0 ? <Row label="Time limit of a call">{`${m.timeout_seconds} s`}</Row> : null}
+        {m.timeout_seconds > 0 ? <Row label="Call time limit">{`${m.timeout_seconds} s`}</Row> : null}
         <Row label="Agents">
           {(m.agents ?? []).length > 0 ? <List items={m.agents} /> : <span className="muted">All agents</span>}
         </Row>
         {(m.forward ?? []).length > 0 ? (
-          <Row label="Requests to the agent">
+          <Row label="Agent requests">
             <List items={m.forward} />
           </Row>
         ) : null}

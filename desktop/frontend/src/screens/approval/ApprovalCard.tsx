@@ -182,7 +182,7 @@ export function ApprovalCard({
             <strong
               className={left <= SoonSeconds ? "approval-time soon" : "approval-time"}
               role="timer"
-              aria-label="Time that is left"
+              aria-label="Time left"
               data-testid="approval-countdown"
             >
               {countdown(left)}

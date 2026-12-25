@@ -29,7 +29,7 @@ export default function SettingsScreen({ params }: ScreenProps) {
   return (
     <Page title="Settings" testId="screen-settings">
       <div className="settings-layout">
-        <nav className="settings-list" aria-label="Parts of the settings">
+        <nav className="settings-list" aria-label="Settings sections">
           {sections.map((s) => (
             <a
               key={s.id}

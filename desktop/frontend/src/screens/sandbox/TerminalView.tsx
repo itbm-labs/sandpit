@@ -431,7 +431,7 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
         <div className="terminal-box" ref={box} data-own-keys data-testid="terminal" role="group" aria-label={label} />
       </div>
       {menu ? (
-        <ContextMenu label="Actions of the terminal" items={items()} x={menu.x} y={menu.y} from={menu.from} onClose={() => setMenu(null)} onFocusBack={focus} />
+        <ContextMenu label="Terminal actions" items={items()} x={menu.x} y={menu.y} from={menu.from} onClose={() => setMenu(null)} onFocusBack={focus} />
       ) : null}
     </div>
   );
@@ -492,7 +492,7 @@ function FindBar({ search, onClose }: { search: { current: SearchAddon | null };
       <span className="muted find-count" role="status">
         {found}
       </span>
-      <button type="button" className="btn small icon-btn" onClick={() => find(text, true)} disabled={text === ""} aria-label="Match before" title="Match before (Enter)">
+      <button type="button" className="btn small icon-btn" onClick={() => find(text, true)} disabled={text === ""} aria-label="Previous match" title="Previous match (Enter)">
         <Icon name="up" />
       </button>
       <button type="button" className="btn small icon-btn" onClick={() => find(text, false)} disabled={text === ""} aria-label="Next match" title="Next match (Shift+Enter)">

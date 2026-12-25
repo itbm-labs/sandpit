@@ -126,7 +126,7 @@ function Usage({ sandbox }: { sandbox: api.Sandbox }) {
       <h2 id="usage-title">
         Use <span className="muted">in the last {minutes(span)}</span>
       </h2>
-      <ErrorNote error={error} title="Cannot load the use of the sandbox" />
+      <ErrorNote error={error} title="Cannot load the resource use of the sandbox" />
       <div className="tiles">
         <MeasureTile
           title="CPU"

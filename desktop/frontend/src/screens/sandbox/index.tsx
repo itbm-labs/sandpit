@@ -256,7 +256,7 @@ function SandboxDetail({ params }: ScreenProps) {
       {sb && job ? <JobPanel job={job} onRetry={() => undefined} /> : null}
       {sb && !job ? (
         <>
-          <nav className="tabs" aria-label="Views of the sandbox" data-testid="sandbox-tabs">
+          <nav className="tabs" aria-label="Sandbox views" data-testid="sandbox-tabs">
             {tabs.map((t) => (
               <a
                 key={t}

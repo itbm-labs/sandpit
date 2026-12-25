@@ -518,7 +518,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
                   </div>
                 ) : null}
               </header>
-              <div className="review-lines" role="region" aria-label="Lines of the change" tabIndex={0} key={versionOf(change)}>
+              <div className="review-lines" role="region" aria-label="Changed lines" tabIndex={0} key={versionOf(change)}>
                 <FileDiff sandboxID={sandboxID} change={change} changes={changes} patches={patches} view={view} onReload={() => void load()} onPatch={setPatch} />
               </div>
             </section>

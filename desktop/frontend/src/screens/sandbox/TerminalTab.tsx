@@ -185,7 +185,7 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
   return (
     <div className="terminal-tab" data-testid="terminal-tab">
       <div className="terminal-bar">
-        <div className="term-tabs" role="tablist" aria-label="Terminals of the sandbox" ref={tabs} data-testid="terminal-sessions">
+        <div className="term-tabs" role="tablist" aria-label="Sandbox terminals" ref={tabs} data-testid="terminal-sessions">
           {sessions.map((s) => {
             const st = statuses[s.id]?.state;
             const mark = !running ? "" : st === "exited" ? " (ended)" : st === "failed" ? " (not connected)" : "";

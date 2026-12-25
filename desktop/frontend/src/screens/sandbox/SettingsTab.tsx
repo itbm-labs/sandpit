@@ -130,7 +130,7 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
         </Detail>
       ) : null}
       {(sb.limited ?? []).length > 0 ? (
-        <Detail label="Works only partly">
+        <Detail label="Works in part">
           <Untrusted value={(sb.limited ?? []).join(", ")} max={Limits.message} />
         </Detail>
       ) : null}

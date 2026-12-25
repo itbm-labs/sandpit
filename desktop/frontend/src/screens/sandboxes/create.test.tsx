@@ -136,7 +136,7 @@ describe("New sandbox dialog", () => {
     await waitFor(() => expect((d.getByLabelText("Folder 2") as HTMLInputElement).value).toBe("/home/dev/src/new-project"));
     fireEvent.click(d.getByLabelText("Folder 2 is read-only"));
     type(dialog, "Shadow folders", "node_modules");
-    type(dialog, "Branch of a new Git worktree", "feature/login");
+    type(dialog, "New Git worktree branch", "feature/login");
     fireEvent.change(d.getByLabelText("Network"), { target: { value: "deny-all" } });
     fireEvent.click(d.getByLabelText("Let the agent sign with SSH keys of this computer"));
     fireEvent.click(d.getByLabelText(/^deploy/));
@@ -180,7 +180,7 @@ describe("New sandbox dialog", () => {
     expect([ro.checked, ro.disabled]).toEqual([true, true]);
     fireEvent.change(d.getByLabelText("Mode"), { target: { value: "clone" } });
     expect(d.queryByLabelText("Shadow folders")).toBeNull();
-    expect(d.queryByLabelText("Branch of a new Git worktree")).toBeNull();
+    expect(d.queryByLabelText("New Git worktree branch")).toBeNull();
     fireEvent.change(d.getByLabelText("Mode"), { target: { value: "mountless" } });
     expect(d.queryByLabelText("Workspace folder")).toBeNull();
   });
@@ -276,7 +276,7 @@ describe("New sandbox dialog", () => {
 
     const taken: string[] = [];
     let works = true;
-    const box = () => within(dialog).getByLabelText(/^This command makes/) as HTMLTextAreaElement;
+    const box = () => within(dialog).getByLabelText(/^Run this command/) as HTMLTextAreaElement;
     const doc = document as unknown as { execCommand?: (c: string) => boolean };
     doc.execCommand = (c) => {
       taken.push(c, box().value.slice(box().selectionStart, box().selectionEnd));

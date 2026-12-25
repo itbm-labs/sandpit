@@ -216,7 +216,7 @@ export function UpdatesSection() {
               <progress
                 max={progress.total > 0 ? progress.total : undefined}
                 value={progress.total > 0 ? Math.min(progress.written, progress.total) : undefined}
-                aria-label="Progress of the download"
+                aria-label="Download progress"
               />
               <span className="muted">{progressText(progress)}</span>
             </div>

@@ -33,14 +33,14 @@ export function CommandFold({ commands }: CommandFoldProps) {
   };
   return (
     <details className="fold" data-testid="cli-command">
-      <summary>Command of the CLI</summary>
+      <summary>Show the command for the terminal</summary>
       <div className="fold-body">
         {commands.problem ? (
           <p className="muted">{commands.problem}</p>
         ) : (
           <>
             <label htmlFor="ns-command" className="help">
-              {commands.lines.length > 1 ? "These commands make the same sandbox in a terminal. When one of them fails, the next ones do not run." : "This command makes the same sandbox in a terminal."}
+              {commands.lines.length > 1 ? "Run these commands in a terminal to make the same sandbox. When one of them fails, the next ones do not run." : "Run this command in a terminal to make the same sandbox."}
             </label>
             <textarea
               id="ns-command"

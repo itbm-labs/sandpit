@@ -74,7 +74,7 @@ export function Advanced({ form, onChange, problems, info, open, onToggle, onErr
       <div className="fold-body">
         <Group title="Template and resources">
           <Field id="ns-template" label="Template" problem={problems.template} help="An image from a container registry, or a template of this list. Leave the field empty to use the template of the agent.">
-            {(control) => <input {...control} {...text("template")} className="input mono" list="ns-templates" placeholder="Template of the agent" />}
+            {(control) => <input {...control} {...text("template")} className="input mono" list="ns-templates" placeholder="Agent default" />}
           </Field>
           <datalist id="ns-templates">
             {(templates ?? []).slice(0, maxTemplates).map((t) => (
@@ -129,7 +129,7 @@ export function Advanced({ form, onChange, problems, info, open, onToggle, onErr
           {applies.worktree ? (
             <Field
               id="ns-worktree"
-              label="Branch of a new Git worktree"
+              label="New Git worktree branch"
               problem={problems.worktree}
               help="Sandpit makes a worktree with this branch on your computer, and the sandbox uses it as its workspace. For a private clone, select the mode Clone."
             >
