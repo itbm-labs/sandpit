@@ -28,13 +28,17 @@ type fakeOAuth struct {
 	mu sync.Mutex
 	// tokens are the placeholders by "sandbox/service".
 	tokens map[string]oauth.GuestTokens
+	// given has a key of tokens when GuestTokens returned its placeholders.
+	given map[string]bool
 	// err, when it is not nil, is the error of GuestTokens.
 	err    error
 	asked  []string
 	forgot []string
 }
 
-func newFakeOAuth() *fakeOAuth { return &fakeOAuth{tokens: map[string]oauth.GuestTokens{}} }
+func newFakeOAuth() *fakeOAuth {
+	return &fakeOAuth{tokens: map[string]oauth.GuestTokens{}, given: map[string]bool{}}
+}
 
 func (f *fakeOAuth) set(sandbox, service string, t oauth.GuestTokens) {
 	f.mu.Lock()
@@ -50,6 +54,9 @@ func (f *fakeOAuth) GuestTokens(sandbox, service string) (oauth.GuestTokens, boo
 		return oauth.GuestTokens{}, false, f.err
 	}
 	t, ok := f.tokens[sandbox+"/"+service]
+	if ok {
+		f.given[sandbox+"/"+service] = true
+	}
 	return t, ok, nil
 }
 
@@ -58,7 +65,7 @@ func (f *fakeOAuth) Placeholders(sandbox string) []string {
 	defer f.mu.Unlock()
 	var out []string
 	for k, t := range f.tokens {
-		if strings.HasPrefix(k, sandbox+"/") {
+		if strings.HasPrefix(k, sandbox+"/") && f.given[k] {
 			out = append(out, t.Placeholders()...)
 		}
 	}
@@ -76,6 +83,7 @@ func (f *fakeOAuth) Forget(sandbox string) {
 	for k := range f.tokens {
 		if strings.HasPrefix(k, sandbox+"/") {
 			delete(f.tokens, k)
+			delete(f.given, k)
 		}
 	}
 }

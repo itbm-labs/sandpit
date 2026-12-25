@@ -53,7 +53,8 @@ type sandboxManager interface {
 	RunHostOp(kind, target string, fn func(ctx context.Context, op *sandbox.Operation) error) (*sandbox.Operation, error)
 	CancelOperation(id string) (*sandbox.Operation, error)
 	SetOperationLogin(id string, l *oauth.HostLogin) error
-	PushOAuthFiles(ctx context.Context, scope, service string) error
+	SetOperationSandboxes(id string, list []sandbox.CredentialSandbox) error
+	PushCredential(ctx context.Context, c sandbox.CredentialChange) []sandbox.CredentialSandbox
 }
 
 var _ sandboxManager = (*sandbox.Manager)(nil)

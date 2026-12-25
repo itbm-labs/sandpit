@@ -155,6 +155,7 @@ func copyOp(op *Operation) *Operation {
 		l := *op.Login
 		c.Login = &l
 	}
+	c.Sandboxes = slices.Clone(op.Sandboxes)
 	return &c
 }
 

@@ -250,6 +250,44 @@ export interface CloneInfo {
 }
 
 /**
+ * CredentialSandbox A running sandbox that uses a credential that changed. The gateway
+ * uses a new value at once. A credential that is new for the sandbox
+ * also needs guest variables or credential files. The daemon gives
+ * them to the sandbox, and each process that starts later has them.
+ */
+export interface CredentialSandbox {
+    "name": string;
+
+    /**
+     * Restart `none`: the agent can use the credential now. `agent`: the agent
+     * runs since before the change. End the agent and start it again:
+     * the sandbox can run on. `sandbox`: only the next start of the
+     * sandbox gives the credential to the agent.
+     */
+    "restart": CredentialSandboxRestart;
+}
+
+/**
+ * CredentialSandboxRestart `none`: the agent can use the credential now. `agent`: the agent
+ * runs since before the change. End the agent and start it again:
+ * the sandbox can run on. `sandbox`: only the next start of the
+ * sandbox gives the credential to the agent.
+ */
+export enum CredentialSandboxRestart {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for CredentialSandboxRestart.
+     */
+    CredentialRestartAgent = "agent",
+    CredentialRestartNone = "none",
+    CredentialRestartSandbox = "sandbox",
+};
+
+/**
  * CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
  * with the value only in requests to `host`, in headers, in the query
  * and in the body. The placeholder in a request to another host is a
@@ -2585,6 +2623,11 @@ export interface Secret {
      * Oauth The OAuth record of a secret. The tokens stay on the host, and no field has a token.
      */
     "oauth"?: SecretOAuth | null;
+
+    /**
+     * Sandboxes The running sandboxes that use the secret, and what each of them needs. Only in the answer of a `PUT`.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
     "scope": string;
 
     /**
@@ -2686,6 +2729,11 @@ export interface SecretLogin {
      * RedirectUri The address that gets the answer of the provider.
      */
     "redirect_uri"?: string | null;
+
+    /**
+     * Sandboxes The running sandboxes that use the login, and what each of them needs. Set when the login is complete.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
 
     /**
      * Scope `global`, or the name of a sandbox.

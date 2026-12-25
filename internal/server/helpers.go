@@ -83,32 +83,40 @@ func (s *server) PutSecretHelper(w http.ResponseWriter, r *http.Request, scope s
 		return
 	}
 	ref.Scope, ref.Name = sc, name
-	// The lock keeps the definition of a custom secret while the
-	// reference changes, as for a value.
-	s.customMu.Lock()
-	defer s.customMu.Unlock()
-	if custom {
-		if _, ok := s.opts.CustomSecrets.Get(sc, name); !ok {
-			s.writeError(w, r, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name", name, sc).
-				withHint(setCustomHelperHint(sc, name, ref.Helper)))
-			return
-		}
-	} else if e := s.refuseOAuthRecord(hs, sc, name); e != nil {
-		s.writeError(w, r, e)
-		return
-	}
-	if e := s.helperLimit(hs, sc, name); e != nil {
-		s.writeError(w, r, e)
-		return
-	}
-	entry, err := hs.SetHelper(ref)
+	entry, err := s.setHelper(hs, ref, custom)
 	if err != nil {
-		s.writeError(w, r, helperAPIError(err))
+		s.writeError(w, r, err)
 		return
 	}
 	// The log has the helper, never the key.
 	s.log.Info("secret helper set", "scope", sc, "name", name, "helper", ref.Helper, "cache", ref.CacheTTL.String())
-	writeJSON(w, http.StatusOK, s.helperSecret(entry))
+	out := s.helperSecret(entry)
+	out.Sandboxes = apiCredentialSandboxes(s.pushCredential(r.Context(), sandbox.CredentialChange{Scope: sc, Name: name, Custom: custom}))
+	writeJSON(w, http.StatusOK, out)
+}
+
+// setHelper checks and sets the helper reference of a secret. The lock keeps
+// the definition of a custom secret while the reference changes, as for a
+// value.
+func (s *server) setHelper(hs secrets.HelperLister, ref secrets.HelperRef, custom bool) (secrets.Entry, error) {
+	s.customMu.Lock()
+	defer s.customMu.Unlock()
+	if custom {
+		if _, ok := s.opts.CustomSecrets.Get(ref.Scope, ref.Name); !ok {
+			return secrets.Entry{}, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name", ref.Name, ref.Scope).
+				withHint(setCustomHelperHint(ref.Scope, ref.Name, ref.Helper))
+		}
+	} else if e := s.refuseOAuthRecord(hs, ref.Scope, ref.Name); e != nil {
+		return secrets.Entry{}, e
+	}
+	if e := s.helperLimit(hs, ref.Scope, ref.Name); e != nil {
+		return secrets.Entry{}, e
+	}
+	entry, err := hs.SetHelper(ref)
+	if err != nil {
+		return secrets.Entry{}, helperAPIError(err)
+	}
+	return entry, nil
 }
 
 // helperRefOf checks the body of PUT /v1/secrets/{scope}/{name}/helper and

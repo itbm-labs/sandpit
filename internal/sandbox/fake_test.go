@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -148,6 +149,9 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	b.running = true
 	b.startedAt = time.Now()
 	b.guest.reset()
+	b.guest.mu.Lock()
+	b.guest.env = maps.Clone(spec.Guest.Env)
+	b.guest.mu.Unlock()
 	if spec.Guest.Review != nil {
 		// As a backend does before it mounts the review overlay.
 		b.guest.upper.prune(spec.ReviewPrune)
@@ -412,6 +416,18 @@ type fakeGuest struct {
 	// request other than hello, health and shutdown waits for its end
 	// (ready_test.go).
 	boot *fakeBoot
+	// env is the environment of the new sessions. OpAgentEnv changes it. The
+	// calls need guestproto.FeatureAgentEnv in features. envFail, when it is
+	// not empty, is the error of each call.
+	env     map[string]string
+	envFail string
+}
+
+// sessionEnv returns the environment of the new sessions.
+func (g *fakeGuest) sessionEnv() map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return maps.Clone(g.env)
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -714,6 +730,29 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		reverse(req, st)
+	case guestproto.OpAgentEnv:
+		g.mu.Lock()
+		supported, failText := slices.Contains(g.features, guestproto.FeatureAgentEnv), g.envFail
+		old := maps.Clone(g.env)
+		err := guestproto.CheckAgentEnv(req.Env, req.Unset)
+		if supported && failText == "" && err == nil {
+			maps.Copy(g.env, req.Env)
+			for _, k := range req.Unset {
+				delete(g.env, k)
+			}
+		}
+		changed := !maps.Equal(old, g.env)
+		g.mu.Unlock()
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+		case failText != "":
+			fail("%s", failText)
+		case err != nil:
+			fail("%v", err)
+		default:
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Changed: changed})
+		}
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:

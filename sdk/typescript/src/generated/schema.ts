@@ -534,6 +534,10 @@ export interface paths {
          * Set a secret. The daemon puts the value in the keychain.
          * @description For a built-in service, send only `value`.
          *
+         *     The daemon gives a credential that is new for a running sandbox to
+         *     the sandbox. `sandboxes` in the answer tells which sandboxes use the
+         *     secret, and if you must start the agent or the sandbox again.
+         *
          *     For a custom secret, send `custom` with the value. `custom` sets the
          *     one host that gets the value, and the guest variables that hold the
          *     placeholder. A PUT with `custom` makes the definition or replaces it.
@@ -2403,6 +2407,25 @@ export interface components {
             oauth?: components["schemas"]["SecretOAuth"];
             /** @description The name of the credential helper that gives the value. Set only for a helper secret. */
             helper?: string;
+            /** @description The running sandboxes that use the secret, and what each of them needs. Only in the answer of a `PUT`. */
+            sandboxes?: components["schemas"]["CredentialSandbox"][];
+        };
+        /**
+         * @description A running sandbox that uses a credential that changed. The gateway
+         *     uses a new value at once. A credential that is new for the sandbox
+         *     also needs guest variables or credential files. The daemon gives
+         *     them to the sandbox, and each process that starts later has them.
+         */
+        CredentialSandbox: {
+            name: string;
+            /**
+             * @description `none`: the agent can use the credential now. `agent`: the agent
+             *     runs since before the change. End the agent and start it again:
+             *     the sandbox can run on. `sandbox`: only the next start of the
+             *     sandbox gives the credential to the agent.
+             * @enum {string}
+             */
+            restart: "none" | "agent" | "sandbox";
         };
         /**
          * @description The definition of a custom secret. The daemon replaces the placeholder
@@ -2847,6 +2870,8 @@ export interface components {
             expires_at?: string;
             /** @description The email address of the account. Set when the login is complete. */
             account_email?: string;
+            /** @description The running sandboxes that use the login, and what each of them needs. Set when the login is complete. */
+            sandboxes?: components["schemas"]["CredentialSandbox"][];
         };
         LoginCode: {
             /** @description The code that the provider showed after the sign-in. */

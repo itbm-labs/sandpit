@@ -44,6 +44,9 @@ export type ClientAccess = components["schemas"]["ClientAccess"];
 /** The schema CloneInfo of the API. */
 export type CloneInfo = components["schemas"]["CloneInfo"];
 
+/** The schema CredentialSandbox of the API. */
+export type CredentialSandbox = components["schemas"]["CredentialSandbox"];
+
 /** The schema CustomSecretSpec of the API. */
 export type CustomSecretSpec = components["schemas"]["CustomSecretSpec"];
 

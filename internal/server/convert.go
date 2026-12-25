@@ -322,6 +322,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 	}
 	if op.Login != nil {
 		out.Login = apiSecretLogin(op.Login)
+		out.Login.Sandboxes = apiCredentialSandboxes(op.Sandboxes)
 	}
 	if t := op.Template; t != nil {
 		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}
@@ -368,6 +369,19 @@ func apiSecretLogin(l *oauth.HostLogin) *api.SecretLogin {
 		ExpiresAt:       timePtr(l.ExpiresAt),
 		AccountEmail:    ptrIf(l.AccountEmail),
 	}
+}
+
+// apiCredentialSandboxes converts the sandboxes of a credential push to the
+// API model. No sandboxes give nil.
+func apiCredentialSandboxes(list []sandbox.CredentialSandbox) *[]api.CredentialSandbox {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]api.CredentialSandbox, len(list))
+	for i, s := range list {
+		out[i] = api.CredentialSandbox{Name: s.Name, Restart: api.CredentialSandboxRestart(s.Restart)}
+	}
+	return &out
 }
 
 // apiSecretOAuth converts an OAuth record to the API model. The model has

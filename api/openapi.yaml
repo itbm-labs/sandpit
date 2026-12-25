@@ -871,6 +871,10 @@ paths:
       description: |
         For a built-in service, send only `value`.
 
+        The daemon gives a credential that is new for a running sandbox to
+        the sandbox. `sandboxes` in the answer tells which sandboxes use the
+        secret, and if you must start the agent or the sandbox again.
+
         For a custom secret, send `custom` with the value. `custom` sets the
         one host that gets the value, and the guest variables that hold the
         placeholder. A PUT with `custom` makes the definition or replaces it.
@@ -2938,6 +2942,29 @@ components:
         helper:
           type: string
           description: The name of the credential helper that gives the value. Set only for a helper secret.
+        sandboxes:
+          type: array
+          description: The running sandboxes that use the secret, and what each of them needs. Only in the answer of a `PUT`.
+          items: {$ref: "#/components/schemas/CredentialSandbox"}
+    CredentialSandbox:
+      type: object
+      description: |
+        A running sandbox that uses a credential that changed. The gateway
+        uses a new value at once. A credential that is new for the sandbox
+        also needs guest variables or credential files. The daemon gives
+        them to the sandbox, and each process that starts later has them.
+      required: [name, restart]
+      properties:
+        name: {type: string}
+        restart:
+          type: string
+          description: |
+            `none`: the agent can use the credential now. `agent`: the agent
+            runs since before the change. End the agent and start it again:
+            the sandbox can run on. `sandbox`: only the next start of the
+            sandbox gives the credential to the agent.
+          enum: [none, agent, sandbox]
+          x-enum-varnames: [CredentialRestartNone, CredentialRestartAgent, CredentialRestartSandbox]
     CustomSecretSpec:
       type: object
       description: |
@@ -3442,6 +3469,10 @@ components:
         verification_uri: {type: string, description: "The page where you type `user_code` (`device`)."}
         expires_at: {type: string, format: date-time, description: The time when the login stops if it is not complete.}
         account_email: {type: string, description: The email address of the account. Set when the login is complete.}
+        sandboxes:
+          type: array
+          description: The running sandboxes that use the login, and what each of them needs. Set when the login is complete.
+          items: {$ref: "#/components/schemas/CredentialSandbox"}
     LoginCode:
       type: object
       required: [code]

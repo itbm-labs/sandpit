@@ -152,24 +152,25 @@ func (m *manager) startFiles(sb *Sandbox, launch []string, env map[string]string
 		files = nil
 	}
 	login := len(files) > 0
-	for _, more := range []struct {
-		name  string
-		files []guestproto.AgentFile
-	}{
-		{"the sandbox starts with no MCP gateway entry", m.mcpFiles(sb)},
-		{"the sandbox starts without the answers to the first questions of the agent", m.setupFiles(sb, launch, env, login)},
-	} {
-		if len(more.files) == 0 {
-			continue
-		}
-		all := append(slices.Clip(files), more.files...)
-		if err := guestproto.ValidateAgentFiles(all); err != nil {
-			m.log.Warn(more.name, "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
-			continue
-		}
-		files = all
+	files = m.addFiles(sb, files, "the sandbox starts with no MCP gateway entry", m.mcpFiles(sb))
+	return m.addFiles(sb, files, noSetupFiles, m.setupFiles(sb, launch, env, login))
+}
+
+// noSetupFiles is the log message for setup files that a guest does not get.
+const noSetupFiles = "the sandbox does not get the answers to the first questions of the agent"
+
+// addFiles returns files with more. When the files do not go together, it
+// writes the message msg to the log, and returns files.
+func (m *manager) addFiles(sb *Sandbox, files []guestproto.AgentFile, msg string, more []guestproto.AgentFile) []guestproto.AgentFile {
+	if len(more) == 0 {
+		return files
 	}
-	return files
+	all := append(slices.Clip(files), more...)
+	if err := guestproto.ValidateAgentFiles(all); err != nil {
+		m.log.Warn(msg, "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
+		return files
+	}
+	return all
 }
 
 // mcpGateway tells if a start of the sandbox gets the MCP gateway entry
@@ -301,6 +302,12 @@ func (m *manager) pushFiles(ctx context.Context, e *entry, files func(*Sandbox) 
 	if xerr != nil {
 		return xerr
 	}
+	return m.sendFiles(ctx, rt, sb, list)
+}
+
+// sendFiles sends agent files to the guest of a running sandbox. No files
+// means no call. The caller holds the operation lock.
+func (m *manager) sendFiles(ctx context.Context, rt *runtime, sb *Sandbox, list []guestproto.AgentFile) error {
 	if len(list) == 0 {
 		return nil
 	}

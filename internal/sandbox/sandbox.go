@@ -117,8 +117,9 @@
 // data of an agent file.
 //
 // The API server runs an OAuth login on the host in a host operation
-// (RunHostOp with OpSecretLogin). After a login, PushOAuthFiles sends the
-// new agent files to the running sandboxes that use the login.
+// (RunHostOp with OpSecretLogin). After a login, and after each other
+// change of a secret, PushCredential gives the credential to the running
+// sandboxes that use it (credpush.go).
 //
 // # Review mode
 //
@@ -666,6 +667,11 @@ type Operation struct {
 	// not in the JSON form of the operation, and an operation event never
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
+	// Sandboxes are the running sandboxes that got the login of an
+	// operation of the kind OpSecretLogin, with what each of them needs.
+	// It is set when the login is complete (SetOperationSandboxes). Only
+	// the API answers of the operation show it.
+	Sandboxes []CredentialSandbox `json:"-"`
 }
 
 // ExecRequest is the input of Exec.

@@ -29,10 +29,9 @@ import (
 // The operation ends with the login:
 //
 //   - When the login completes, the operation succeeds, and its login
-//     shows the account. The daemon then sends the new agent files to the
-//     sandboxes that use the login (sandbox.Manager.PushOAuthFiles). A
-//     push that fails goes to the log only: the sandbox gets the files at
-//     its next start.
+//     shows the account. Before the end, the daemon gives the login to the
+//     running sandboxes that use it (sandbox.Manager.PushCredential). The
+//     login then shows what each of them needs.
 //   - When the login fails or its time ends, the operation fails.
 //   - DELETE /v1/operations/{id} cancels the context of the operation,
 //     and so the login. The operation then fails with the code conflict.
@@ -52,8 +51,9 @@ import (
 // removes the secret with oauth.Manager.RemoveRecord. That also revokes an
 // OAuth record at the provider (best effort, openai only).
 
-// pushTimeout limits the push of the agent files after a login.
-const pushTimeout = 2 * time.Minute
+// pushTimeout limits the wait for the sandboxes that get a new credential.
+// The answer then says that a sandbox which did not answer needs a restart.
+const pushTimeout = 10 * time.Second
 
 // errLoginsOff is the error of the login endpoints when the daemon has no
 // OAuth manager.
@@ -200,13 +200,10 @@ func (s *server) runLogin(ctx context.Context, mgr sandboxManager, id, scope, sa
 	}
 	s.publishLogin(id, scope, service, events.OAuthLoginSucceeded, "", res.Account.Email)
 
-	// The sandboxes that use the login get the new agent files. The login
-	// is saved, so a cancel from now on does not stop the push.
-	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushTimeout)
-	defer cancel()
-	if err := mgr.PushOAuthFiles(pctx, scope, service); err != nil {
-		s.log.Warn("some sandboxes did not get the agent files of the login; they get them at their next start",
-			"op", id, "scope", scope, "service", service, "error", err)
+	// The login is saved, so a cancel from now on does not stop the push.
+	list := s.pushCredential(context.WithoutCancel(ctx), sandbox.CredentialChange{Scope: scope, Name: service})
+	if err := mgr.SetOperationSandboxes(id, list); err != nil {
+		s.log.Warn("cannot show the sandboxes of a login on the host", "op", id, "error", err)
 	}
 	return nil
 }
