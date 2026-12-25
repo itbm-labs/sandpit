@@ -1,0 +1,370 @@
+package sandbox
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/workspace"
+)
+
+// workDriver is a cloneDriver whose guest runs the scripts of CollectWork
+// with the shell of the host, on the clone in dir.
+type workDriver struct {
+	*cloneDriver
+	dir string
+	// pack, when it is not nil, changes the pack that the guest gives.
+	pack func([]byte) []byte
+}
+
+func newWorkEnv(t *testing.T) (*testEnv, *workDriver) {
+	allowTempClones(t)
+	wd := &workDriver{cloneDriver: newCloneDriver(nil)}
+	te := newTestEnv(t, func(te *testEnv, o *Options) {
+		wd.fakeDriver = te.drv
+		o.Drivers = map[string]backend.Driver{"gvisor": wd}
+	})
+	return te, wd
+}
+
+func (d *workDriver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
+	c, err := d.cloneDriver.DialGuest(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	c.Close()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b := d.boxes[id]
+	c1, c2 := net.Pipe()
+	b.conns = append(b.conns, c2)
+	g := &workGuest{cloneGuest: &cloneGuest{fakeGuest: b.guest, d: d.cloneDriver}, d: d}
+	go func() {
+		_ = guestproto.Serve(c2, g)
+		c2.Close()
+	}()
+	return c1, nil
+}
+
+type workGuest struct {
+	*cloneGuest
+	d *workDriver
+}
+
+func (g *workGuest) Serve(req guestproto.Request, st net.Conn) {
+	switch {
+	case req.Op == guestproto.OpExecAttach && strings.HasPrefix(req.ExecID, workExecID):
+		defer st.Close()
+		g.mu.Lock()
+		r := g.execs[req.ExecID]
+		g.mu.Unlock()
+		argv := slices.Clone(r.Argv)
+		if argv[0] == "sh" {
+			argv[4] = g.d.dir
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		for k, v := range r.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, _ := cmd.CombinedOutput()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true})
+		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, out)
+		code := cmd.ProcessState.ExitCode()
+		g.mu.Lock()
+		g.exited[req.ExecID] = code
+		g.mu.Unlock()
+		b, _ := json.Marshal(guestproto.Exit{ExitCode: code})
+		_ = guestproto.WriteTyped(st, guestproto.FrameExit, b)
+	case req.Op == guestproto.OpFilesGet:
+		defer st.Close()
+		data, err := os.ReadFile(req.Path)
+		if err != nil {
+			_ = guestproto.WriteJSON(st, guestproto.Response{Error: "no such file"})
+			return
+		}
+		if g.d.pack != nil {
+			data = g.d.pack(data)
+		}
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
+		tw := tar.NewWriter(st)
+		_ = tw.WriteHeader(&tar.Header{Name: filepath.Base(req.Path), Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write(data)
+		_ = tw.Close()
+	default:
+		g.cloneGuest.Serve(req, st)
+	}
+}
+
+// workBox makes a started sandbox in clone mode with a real clone of repo.
+func workBox(te *testEnv, d *workDriver, repo string) *Sandbox {
+	te.t.Helper()
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeClone, Name: "cl"})
+	te.mustOp(te.m.Start(bg, sb.Name))
+	d.dir = filepath.Join(te.t.TempDir(), "clone")
+	runGitT(te.t, repo, "clone", "-q", "-o", cloneOrigin, repo, d.dir)
+	return te.get(sb.Name)
+}
+
+func agentCommit(t *testing.T, dir, file, body, message string) string {
+	t.Helper()
+	writeText(t, filepath.Join(dir, file), body)
+	runGitT(t, dir, "add", "-A")
+	runGitT(t, dir, "-c", "user.name=Agent", "-c", "user.email=agent@example.com", "commit", "-q", "-m", message)
+	return strings.TrimSpace(runGitT(t, dir, "rev-parse", "HEAD"))
+}
+
+// failBranch makes a branch, and returns the error of the operation.
+func failBranch(te *testEnv, req BranchRequest) *Error {
+	te.t.Helper()
+	op, err := te.m.MakeBranch(bg, req)
+	if err != nil {
+		te.t.Fatal(err)
+	}
+	if op = te.wait(op); op.State != OpFailed || op.Err == nil {
+		te.t.Fatalf("the operation did not fail: %+v", op)
+	}
+	return op.Err
+}
+
+func rev(t *testing.T, repo, name string) string {
+	t.Helper()
+	return strings.TrimSpace(runGitT(t, repo, "rev-parse", name))
+}
+
+func TestBranchOfClone(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	base := rev(t, repo, "HEAD")
+	workBox(te, d, repo)
+
+	// No work: there is no branch.
+	o := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"}))
+	if o.Branch == nil || o.Branch.Branch != "" || !o.Branch.Empty() || branchExists(t, repo, "sandpit/cl") {
+		t.Fatalf("branch with no work: %+v", o.Branch)
+	}
+
+	c1 := agentCommit(t, d.dir, "b.txt", "new\n", "add b")
+	writeText(t, filepath.Join(d.dir, "c.txt"), "not in a commit\n")
+	status := runGitT(t, d.dir, "status", "--porcelain")
+	o = te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"}))
+	res := o.Branch
+	if o.Kind != OpBranch || res.Branch != "sandpit/cl" || !res.Created || res.Base != base || res.CommitCount != 2 || res.Uncommitted != 1 || len(res.Commits) != 2 {
+		t.Fatalf("result %+v", res)
+	}
+	if rev(t, repo, "sandpit/cl") != res.Commit || rev(t, repo, "sandpit/cl~1") != c1 {
+		t.Fatalf("branch %s, want %s after %s", rev(t, repo, "sandpit/cl"), res.Commit, c1)
+	}
+	if got := runGitT(t, repo, "show", "sandpit/cl:c.txt"); got != "not in a commit\n" {
+		t.Errorf("c.txt = %q", got)
+	}
+	// The agent sees no change, and no file stays.
+	if rev(t, d.dir, "HEAD") != c1 || runGitT(t, d.dir, "status", "--porcelain") != status {
+		t.Error("the clone changed")
+	}
+	if left, _ := filepath.Glob(filepath.Join(d.dir, ".git", "sandpit-*")); len(left) != 0 {
+		t.Errorf("files in the clone: %v", left)
+	}
+	if rev(t, repo, "HEAD") != base || runGitT(t, repo, "status", "--porcelain") != "" {
+		t.Error("the work tree of the host changed")
+	}
+
+	// The agent commits the file itself: the branch moves forward with no
+	// force, and its files are the files of the clone.
+	agentCommit(t, d.dir, "c.txt", "now in a commit\n", "add c")
+	old := res.Commit
+	res = te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if !res.Moved || runGitT(t, repo, "merge-base", old, res.Commit) != old+"\n" {
+		t.Fatalf("the branch did not move forward: %+v", res)
+	}
+	if got := runGitT(t, repo, "show", "sandpit/cl:c.txt"); got != "now in a commit\n" {
+		t.Errorf("c.txt = %q", got)
+	}
+	// Again with no new work.
+	again := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if again.Moved || again.Created || again.Commit != res.Commit || again.Base != base || again.Branch != "sandpit/cl" {
+		t.Errorf("second branch %+v", again)
+	}
+}
+
+func TestBranchCommitted(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	workBox(te, d, repo)
+	c1 := agentCommit(t, d.dir, ".github/workflows/ci.yml", "on: push\n", "add ci")
+	writeText(t, filepath.Join(d.dir, "c.txt"), "x\n")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", Branch: "fix/ci", WorkRequest: WorkRequest{Committed: true}})).Branch
+	if res.Commit != c1 || res.Uncommitted != 1 || rev(t, repo, "fix/ci") != c1 {
+		t.Fatalf("result %+v", res)
+	}
+	all := strings.Join(res.Warnings, "\n")
+	if !strings.Contains(all, "1 file that is not in a commit") || !strings.Contains(all, ".github/workflows/ci.yml") {
+		t.Errorf("warnings %q", all)
+	}
+}
+
+func TestBranchConflicts(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	workBox(te, d, repo)
+	agentCommit(t, d.dir, "b.txt", "new\n", "add b")
+
+	_, err := te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", Branch: "-bad"})
+	wantCode(t, err, CodeInvalid)
+
+	// A pack that is not valid adds nothing to the repository.
+	d.pack = func(b []byte) []byte { return b[:len(b)/2] }
+	before := runGitT(t, repo, "count-objects", "-v")
+	o := failBranch(te, BranchRequest{Sandbox: "cl"})
+	if branchExists(t, repo, "sandpit/cl") || runGitT(t, repo, "count-objects", "-v") != before {
+		t.Errorf("bad pack: %v", o)
+	}
+	d.pack = nil
+
+	// A branch with commits of the user, and the branch of the work tree.
+	runGitT(t, repo, "checkout", "-q", "-b", "mine")
+	agentCommit(t, repo, "mine.txt", "mine\n", "mine")
+	tip := rev(t, repo, "mine")
+	o = failBranch(te, BranchRequest{Sandbox: "cl", Branch: "mine"})
+	if o.Code != CodeConflict || !strings.Contains(o.Message, "checked out") {
+		t.Errorf("checked out branch: %v", o)
+	}
+	runGitT(t, repo, "checkout", "-q", "main")
+	o = failBranch(te, BranchRequest{Sandbox: "cl", Branch: "mine"})
+	if o.Code != CodeConflict || !strings.Contains(o.Hint, "--branch") || rev(t, repo, "mine") != tip {
+		t.Errorf("other branch: %v", o)
+	}
+}
+
+func TestBranchStartsStopped(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	sb := workBox(te, d, repo)
+	agentCommit(t, d.dir, "b.txt", "new\n", "add b")
+	te.mustOp(te.m.Stop(bg, "cl", 0))
+	starts := len(execStarts(te.drv.guest(sb.ID)))
+	te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"}))
+	if !branchExists(t, repo, "sandpit/cl") {
+		t.Error("no branch")
+	}
+	if s := te.get("cl").State; s != StateStopped {
+		t.Errorf("state %s after the branch", s)
+	}
+	if ids := execStarts(te.drv.guest(sb.ID)); len(ids) >= starts && slices.Contains(ids[starts:], guestproto.AgentExecID) {
+		t.Errorf("the agent started: %v", ids[starts:])
+	}
+	if te.drv.spec(sb.ID).Guest.AgentAutostart {
+		t.Error("the guest starts the agent")
+	}
+}
+
+func TestCollectAndImportWork(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	sb := workBox(te, d, repo)
+	c1 := agentCommit(t, d.dir, "b.txt", "new\n", "add b")
+	var pack, patch bytes.Buffer
+	var w Work
+	err := te.m.CollectWork(bg, "cl", WorkRequest{}, func(got *Work, p, diff func(context.Context, io.Writer) error) error {
+		w = *got
+		return errors.Join(p(bg, &pack), diff(bg, &patch))
+	})
+	if err != nil || w.Commit != c1 || !strings.Contains(patch.String(), "+new") {
+		t.Fatalf("work %+v, patch %q: %v", w, patch.String(), err)
+	}
+	// The sandbox is gone, and the pack has the work.
+	te.mustOp(te.m.Remove(bg, "cl", true))
+	res, err := te.m.ImportWork(bg, sb.ID, w, &pack, "pick/one")
+	if err != nil || !res.Created || rev(t, repo, "pick/one") != c1 {
+		t.Fatalf("import %+v: %v", res, err)
+	}
+	if _, err := te.m.ImportWork(bg, sb.ID, Work{Repository: repo, Base: w.Base, Commit: strings.Repeat("a", 40)}, nil, "pick/two"); err == nil {
+		t.Error("an import with no pack passed")
+	}
+}
+
+func TestBranchOfReview(t *testing.T) {
+	te := newTestEnv(t)
+	repo := gitRepo(t, "proj")
+	writeText(t, filepath.Join(repo, "gone.txt"), "x\n")
+	agentCommit(t, repo, ".gitignore", "*.log\n", "ignore")
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeReview, Name: "rev"})
+	g := te.drv.guest(sb.ID)
+	g.setForward(reviewFeatures, nil)
+	te.mustOp(te.m.Start(bg, "rev"))
+	g.upper.file("a.txt", "changed\n")
+	g.upper.file("out.log", "log\n")
+	g.upper.whiteout("gone.txt")
+	base := rev(t, repo, "HEAD")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "rev", WorkRequest: WorkRequest{Message: "The fix"}})).Branch
+	if res.Branch != "sandpit/rev" || res.Base != base || res.CommitCount != 1 {
+		t.Fatalf("result %+v", res)
+	}
+	if got := runGitT(t, repo, "diff", "--name-status", base, "sandpit/rev"); got != "M\ta.txt\nD\tgone.txt\n" {
+		t.Errorf("changes %q", got)
+	}
+	if got := runGitT(t, repo, "log", "-1", "--format=%s", "sandpit/rev"); got != "The fix\n" {
+		t.Errorf("message %q", got)
+	}
+	if runGitT(t, repo, "status", "--porcelain") != "" {
+		t.Error("the workspace changed")
+	}
+	_, err := te.m.MakeBranch(bg, BranchRequest{Sandbox: "rev", WorkRequest: WorkRequest{Committed: true}})
+	wantCode(t, err, CodeInvalid)
+}
+
+func TestBranchOfDirect(t *testing.T) {
+	te := newTestEnv(t)
+	repo := gitRepo(t, "proj")
+	base := rev(t, repo, "HEAD")
+	te.create(CreateRequest{Agent: "claude", Workspace: repo, Name: "dir"})
+	writeText(t, filepath.Join(repo, "b.txt"), "new\n")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "dir"})).Branch
+	if res.Branch != "sandpit/dir" || res.Base != base || res.CommitCount != 1 || res.Uncommitted != 1 {
+		t.Fatalf("result %+v", res)
+	}
+	if rev(t, repo, "HEAD") != base || runGitT(t, repo, "status", "--porcelain") != "?? b.txt\n" {
+		t.Error("the work tree changed")
+	}
+	// A second run after another change makes one more commit.
+	writeText(t, filepath.Join(repo, "b.txt"), "newer\n")
+	next := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "dir"})).Branch
+	if !next.Moved || rev(t, repo, "sandpit/dir~1") != res.Commit {
+		t.Errorf("second branch %+v", next)
+	}
+
+	te.create(CreateRequest{Agent: "claude", Mode: ModeMountless, Name: "none"})
+	_, err := te.m.MakeBranch(bg, BranchRequest{Sandbox: "none"})
+	wantCode(t, err, CodeInvalid)
+	te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "plain"), Name: "plain"})
+	if o := failBranch(te, BranchRequest{Sandbox: "plain"}); o.Code != CodeInvalid {
+		t.Errorf("no repository: %v", o)
+	}
+}
+
+func FuzzWorkAnswer(f *testing.F) {
+	id := strings.Repeat("a", 40)
+	f.Add([]byte("warning: x\nwork " + id + "\nfiles 3\npack /w/.git/p.pack\nbranch main\n"))
+	f.Add([]byte("work " + id + "\nfiles -1\npack ../p.pack\n"))
+	f.Fuzz(func(t *testing.T, out []byte) {
+		a, err := parseWorkAnswer(out, "p.pack")
+		if err != nil {
+			return
+		}
+		if !workspace.ValidObjectID(a.commit) || a.files < 0 || filepath.Base(a.pack) != "p.pack" || !filepath.IsAbs(a.pack) || filepath.Clean(a.pack) != a.pack {
+			t.Errorf("answer %+v", a)
+		}
+	})
+}

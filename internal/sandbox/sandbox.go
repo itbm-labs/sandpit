@@ -237,6 +237,14 @@
 // files checkpoint.go, checkpoint_restore.go, checkpoint_diff.go and
 // fork.go describe the steps and what a stop of the daemon leaves.
 //
+// # The work of a sandbox as a branch
+//
+// MakeBranch makes a branch of the host repository from the work of a
+// sandbox: the commits of a clone, and the files that are not in a commit.
+// It never changes a branch that a work tree has checked out, and it moves
+// a branch only forward. CollectWork gives the same work with no change of
+// the repository. The file work.go describes the steps.
+//
 // # Labels
 //
 // A sandbox can have labels (Sandbox.Labels), for example the labels
@@ -684,6 +692,9 @@ const (
 	OpCheckpointRestore = "checkpoint.restore"
 	// OpFork makes a new sandbox from the state of a sandbox.
 	OpFork = "sandbox.fork"
+	// OpBranch makes a branch of the host repository from the work of a
+	// sandbox.
+	OpBranch = "sandbox.branch"
 )
 
 // Operation is a long operation.
@@ -702,6 +713,8 @@ type Operation struct {
 	// checkpoint of an OpCheckpointCreate, and the state that an
 	// OpCheckpointRestore replaced.
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	// Branch is the branch that an OpBranch made, or nil.
+	Branch *BranchResult `json:"branch,omitempty"`
 	// Login is the OAuth login on the host of an operation of the kind
 	// OpSecretLogin or OpMCPLogin, or nil. The function of RunHostOp sets it with
 	// SetOperationLogin. Its AuthorizeURL has the state value of the

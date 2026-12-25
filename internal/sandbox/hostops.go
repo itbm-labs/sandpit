@@ -67,13 +67,14 @@ var cancelKinds = map[string]bool{
 	OpCheckpointCreate:  true,
 	OpCheckpointRestore: true,
 	OpFork:              true,
+	OpBranch:            true,
 }
 
 // cancelHint is the hint of the error for an operation that cannot be
 // cancelled.
 const cancelHint = "Only an OAuth login (secret.login or mcp.login), a template save (template.save), " +
 	"an import (sandbox.import or template.import), a kit pull (kit.pull), a checkpoint " +
-	"(checkpoint.create or checkpoint.restore) or a fork (sandbox.fork) can be cancelled."
+	"(checkpoint.create or checkpoint.restore), a fork (sandbox.fork) or a branch (sandbox.branch) can be cancelled."
 
 // loginKinds are the kinds of the operations that SetOperationLogin
 // accepts.
@@ -106,7 +107,7 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 // state. The operation ends soon after: see RunHostOp. Only an operation
 // of a kind of cancelKinds can be cancelled: OpSecretLogin, OpMCPLogin,
 // OpTemplateSave, OpSandboxImport, OpTemplateImport, OpKitPull,
-// OpCheckpointCreate, OpCheckpointRestore or OpFork. A
+// OpCheckpointCreate, OpCheckpointRestore, OpFork or OpBranch. A
 // cancelled template save stops the export, and the template store
 // removes the part of the layer that it wrote.
 //

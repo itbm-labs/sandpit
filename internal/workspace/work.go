@@ -10,9 +10,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -155,9 +157,9 @@ func (s *ObjectStore) Log(ctx context.Context, tip string, not []string, max int
 // Identity is the author and committer of a commit that Sandpit makes.
 type Identity struct{ Name, Email string }
 
-// env returns the variables of git commit-tree. Git needs a name and an
+// Env returns the variables of git commit-tree. Git needs a name and an
 // address, so a host with no Git identity gets a neutral one.
-func (i Identity) env() []string {
+func (i Identity) Env() []string {
 	name, email := cleanIdentity(i.Name), cleanIdentity(i.Email)
 	if name == "" {
 		name = "Sandpit"
@@ -191,7 +193,7 @@ func (s *ObjectStore) CommitTree(ctx context.Context, tree string, parents []str
 	for _, p := range parents {
 		args = append(args, "-p", p)
 	}
-	env := append(slices.Clone(s.env), by.env()...)
+	env := append(slices.Clone(s.env), by.Env()...)
 	return s.oneID(ctx, strings.NewReader(strings.TrimSpace(message)+"\n"), env, "", append(args, "-F", "-")...)
 }
 
@@ -750,4 +752,27 @@ func HeadOf(ctx context.Context, repo string) (commit, branch string, err error)
 	}
 	branch, _ = strings.CutPrefix(strings.TrimSpace(out), "refs/heads/")
 	return commit, branch, nil
+}
+
+// OpenRegular opens the file at name in root to read it. It does not wait for
+// a FIFO, and it refuses all that is not a regular file. An agent can change
+// the files of a workspace at any time.
+func OpenRegular(root *os.Root, name string) (*os.File, error) {
+	flag := os.O_RDONLY
+	if runtime.GOOS != "windows" {
+		flag |= syscall.O_NONBLOCK
+	}
+	f, err := root.OpenFile(filepath.FromSlash(name), flag, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%q is not a regular file", name)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
