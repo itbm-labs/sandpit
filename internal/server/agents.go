@@ -5,18 +5,28 @@ import (
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Agents.
 
-// ListAgents implements api.ServerInterface.
+// ListAgents implements api.ServerInterface. A check sends requests to the
+// vendors, and the setting latest uses its answer, so it needs the run
+// scope.
 func (s *server) ListAgents(w http.ResponseWriter, r *http.Request, params api.ListAgentsParams) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	list := m.Agents(r.Context(), deref(params.Check))
+	check := deref(params.Check)
+	if check {
+		if e := needScope(r, tokens.ScopeRun); e != nil {
+			s.writeError(w, r, e)
+			return
+		}
+	}
+	list := m.Agents(r.Context(), check)
 	out := make([]api.AgentInfo, 0, len(list))
 	for _, a := range list {
 		out = append(out, apiAgent(a))

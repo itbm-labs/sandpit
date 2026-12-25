@@ -64,15 +64,22 @@ func TestUpdateAgent(t *testing.T) {
 }
 
 // An agent update changes the settings of the daemon, so the start and the
-// cancel need the admin scope.
+// cancel need the admin scope. A check for new versions needs the run
+// scope.
 func TestAgentScopes(t *testing.T) {
 	th := newTokenHarness(t)
 	mgr := th.withFakeManager()
 	_, read := th.token("viewer", tokens.ScopeRead)
 	_, run := th.token("ci", tokens.ScopeRun)
 	_, admin := th.token("root", tokens.ScopeAdmin)
-	if a := th.send(TransportSSH, "GET", "/v1/agents?check=true", read, nil); a.status != http.StatusOK {
+	if a := th.send(TransportSSH, "GET", "/v1/agents", read, nil); a.status != http.StatusOK {
 		t.Errorf("list: status %d %s", a.status, a.body)
+	}
+	if a := th.send(TransportSSH, "GET", "/v1/agents?check=true", read, nil); a.status != http.StatusForbidden || mgr.agentCheck {
+		t.Errorf("read check: status %d %s", a.status, a.body)
+	}
+	if a := th.send(TransportSSH, "GET", "/v1/agents?check=true", run, nil); a.status != http.StatusOK || !mgr.agentCheck {
+		t.Errorf("run check: status %d %s", a.status, a.body)
 	}
 	if a := th.send(TransportSSH, "POST", "/v1/agents/claude/update", run, map[string]string{}); a.status != http.StatusForbidden {
 		t.Errorf("run update: status %d %s", a.status, a.body)

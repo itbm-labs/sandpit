@@ -35,6 +35,7 @@ var wantScopes = map[string][]string{
 		"getRemoteAccess", "listMcpServers", "getMcpServer", "getSandboxMcp", "getSandboxSSH",
 		"getOrgPolicy", "getPolicyLogOCSF", "listEventSinks", "listSecretHelpers", "listDriverPlugins",
 		"getSandboxDisplay",
+		"listAgents",
 	},
 	"run": {
 		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "createExec", "attachExec",
@@ -53,6 +54,7 @@ var wantScopes = map[string][]string{
 		"getSandboxExportManifest", "exportSandbox", "checkSandboxImport", "importSandbox",
 		"putMcpServer", "deleteMcpServer", "approveMcpServer", "startMcpLogin", "deleteMcpLogin",
 		"reloadOrgPolicy", "putEventSinkCredential", "putSecretHelper", "listSecretHelperKeys",
+		"updateAgent",
 	},
 }
 

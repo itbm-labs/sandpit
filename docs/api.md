@@ -1056,8 +1056,8 @@ An approval has a `kind`:
 - `custom_template`: true when the settings have a template for the agent.
 
 With `check=true`, the daemon first asks the vendors for the newest
-versions, which can take up to one minute. An agent whose vendor does not
-answer has `check_error`.
+versions, which can take up to one minute. A token then needs the `run`
+scope. An agent whose vendor does not answer has `check_error`.
 
 `POST /v1/agents/{name}/update` needs the `admin` scope, because it changes
 the settings of the daemon. `version` is `pinned`, `latest` or a version

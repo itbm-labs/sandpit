@@ -71,7 +71,8 @@ def sync_detailed(
     newest version, for example the npm registry. This can take up to
     one minute. An error of one vendor is in `check_error` of its
     agent. Without `check`, the daemon sends no request, and
-    `latest_version` is the answer of the last check.
+    `latest_version` is the answer of the last check. For `check`, a
+    token needs the scope `run`.
 
     Args:
         check (bool | Unset):  Default: False.
@@ -110,7 +111,8 @@ def sync(
     newest version, for example the npm registry. This can take up to
     one minute. An error of one vendor is in `check_error` of its
     agent. Without `check`, the daemon sends no request, and
-    `latest_version` is the answer of the last check.
+    `latest_version` is the answer of the last check. For `check`, a
+    token needs the scope `run`.
 
     Args:
         check (bool | Unset):  Default: False.
@@ -144,7 +146,8 @@ async def asyncio_detailed(
     newest version, for example the npm registry. This can take up to
     one minute. An error of one vendor is in `check_error` of its
     agent. Without `check`, the daemon sends no request, and
-    `latest_version` is the answer of the last check.
+    `latest_version` is the answer of the last check. For `check`, a
+    token needs the scope `run`.
 
     Args:
         check (bool | Unset):  Default: False.
@@ -181,7 +184,8 @@ async def asyncio(
     newest version, for example the npm registry. This can take up to
     one minute. An error of one vendor is in `check_error` of its
     agent. Without `check`, the daemon sends no request, and
-    `latest_version` is the answer of the last check.
+    `latest_version` is the answer of the last check. For `check`, a
+    token needs the scope `run`.
 
     Args:
         check (bool | Unset):  Default: False.
