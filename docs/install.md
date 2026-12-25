@@ -655,7 +655,8 @@ The repository has a Nix flake for Linux on x86-64 and Arm64. It builds
 Sandpit from source, so you can use it with no release. The package has the
 gVisor backend with `runsc`. It does not have the files of the libkrun backend.
 
-To install Sandpit into your profile:
+To install Sandpit into your profile, with the features `nix-command` and
+`flakes` of Nix on:
 
 ```console
 $ nix profile add github:itbm-labs/sandpit
@@ -761,6 +762,13 @@ The tarball does not contain `runsc`.
    ```console
    $ mkdir -p ~/.local/share
    $ cp -r sandpit_0.1.0_linux_amd64/share/. ~/.local/share/
+   ```
+
+   Bash and fish find the completion there. For Zsh, add this line to
+   `~/.zshrc`, before the line with `compinit`:
+
+   ```zsh
+   fpath+=(~/.local/share/zsh/site-functions)
    ```
 
 9. Start the daemon. See [Start the daemon](#start-the-daemon).
@@ -1265,6 +1273,9 @@ replaces each file by rename, so a running sandbox keeps the old files. A
 sandbox that you start after the update uses the new helper, guest agent
 and libkrun files.
 
+For the AUR package, update it as you installed it. For a Nix profile, run
+`nix profile upgrade sandpit`. Then do step 2.
+
 For a tarball install, install the new files with `install`, as in
 [Install from the tarball](#install-from-the-tarball). Do not use `cp`.
 
@@ -1306,8 +1317,9 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    $ sudo apt remove sandpit
    ```
 
-   On Fedora or RHEL, use `sudo dnf remove sandpit`. For a tarball install or
-   a source install, see
+   On Fedora or RHEL, use `sudo dnf remove sandpit`. For the AUR package, use
+   `sudo pacman -R sandpit-bin`. For a Nix profile, use
+   `nix profile remove sandpit`. For a tarball install or a source install, see
    [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
 
 To remove only the package and keep your data, stop your sandboxes with
@@ -1362,7 +1374,7 @@ $ sudo make uninstall
 ```
 
 `make uninstall` does not remove `runsc` and `gvisor-bin`. Remove them as
-in step 3 below. Also do step 4 if you installed the AppArmor profile.
+in step 4 below. Also do step 5 if you installed the AppArmor profile.
 
 For a tarball install, remove the files that you copied:
 
@@ -1381,7 +1393,17 @@ For a tarball install, remove the files that you copied:
    $ systemctl --user daemon-reload
    ```
 
-3. Remove the files in `/usr/lib/sandpit`: `runsc`, `gvisor-bin` and the
+3. Remove the shell completion and the man pages, if you installed them:
+
+   ```console
+   $ rm -f ~/.local/share/bash-completion/completions/sandpit \
+       ~/.local/share/zsh/site-functions/_sandpit \
+       ~/.local/share/fish/vendor_completions.d/sandpit.fish \
+       ~/.local/share/man/man1/sandpit.1.gz ~/.local/share/man/man1/sandpit-*.1.gz \
+       ~/.local/share/man/man8/sandpitd.8.gz
+   ```
+
+4. Remove the files in `/usr/lib/sandpit`: `runsc`, `gvisor-bin` and the
    files of the libkrun backend. Do this step only when no package of
    Sandpit is installed, because the package owns this folder:
 
@@ -1389,7 +1411,7 @@ For a tarball install, remove the files that you copied:
    $ sudo rm -rf /usr/lib/sandpit
    ```
 
-4. If you installed the AppArmor profile yourself, remove it:
+5. If you installed the AppArmor profile yourself, remove it:
 
    ```console
    $ sudo apparmor_parser -R /etc/apparmor.d/sandpit
