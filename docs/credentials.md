@@ -774,6 +774,53 @@ It removes the tokens also when the revoke fails. For `anthropic` and
 the access of Gemini CLI in your Google account. `sandpit rm NAME` removes
 the logins in the scope of the sandbox.
 
+### Claude Code with a Claude account
+
+Sandpit starts Claude Code with these variables. They keep the agent to its
+API host, `api.anthropic.com`:
+
+| Variable | What it does |
+| --- | --- |
+| `DISABLE_AUTOUPDATER=1` | Claude Code does not update itself. A new version comes with the template. |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | Turns off the telemetry, the error reports, the `/feedback` command and the feature flags. |
+| `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` | Claude Code does not download the official plugin marketplace at its first start. |
+| `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` | Claude Code gets the plugins that you add with HTTPS, not with SSH. |
+| `ENABLE_CLAUDEAI_MCP_SERVERS=false` | Claude Code does not use the connectors of your Claude account. |
+
+`--env` changes a variable for one sandbox. A sandbox that exists keeps its
+variables until you make it again.
+
+What works:
+
+- The login, all models of your account, and the web fetch tool for the
+  hosts that a rule allows.
+- Plugins. Add the official marketplace in the sandbox:
+  `claude plugin marketplace add anthropics/claude-plugins-official`. The
+  `balanced` preset allows `github.com`.
+
+What does not work, or needs a variable:
+
+- **Connectors** of your Claude account, for example for mail and files.
+  They are off, because they act outside the sandbox: an agent with a
+  hostile instruction can then read your mail. To use them in one sandbox,
+  start it with `--env ENABLE_CLAUDEAI_MCP_SERVERS=true`.
+- **Features that need the feature flags**, for example `/restart`, channels
+  and the sync of your skills. To turn the flags on, start the sandbox with
+  the empty value `--env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=`. Claude
+  Code reads `0` and `false` as on. The telemetry is then on too, and Claude
+  Code also asks for `downloads.claude.ai`. It works when you deny that
+  host.
+- **Remote Control.** Sandpit does not support it. It needs the feature
+  flags or `DISABLE_TELEMETRY=1` in place of
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. But the gateway writes the
+  access token of your login into each request to the API, also into a
+  request that has another token from the provider. Remote Control can fail
+  because of this.
+
+These statements come from the documentation of Claude Code and from a start
+of the version in the template with a made-up key. The connectors and Remote
+Control are not tested with a real account.
+
 ### Limits of OAuth logins
 
 - Sandpit uses the public client IDs of Claude Code, Codex and Gemini CLI,

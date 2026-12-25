@@ -159,6 +159,7 @@ run_agent() {
 	(cd "$CWD" && env -i PATH="$PREFIX/bin:$(dirname "$(command -v node)"):/usr/bin:/bin" \
 		HOME="$HOMES/$agent" TERM=dumb NO_COLOR=1 CI=1 \
 		DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+		CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
 		COPILOT_AUTO_UPDATE=false COPILOT_TELEMETRY_DISABLED=true OPENCODE_DISABLE_AUTOUPDATE=1 \
 		timeout "$TIMEOUT" "$PREFIX/bin/$agent" "$@" </dev/null >"$OUT" 2>&1) || true
 }

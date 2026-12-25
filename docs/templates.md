@@ -764,7 +764,7 @@ The `env` labels of the agent templates:
 
 | Template | Variables |
 | --- | --- |
-| `claude-code` | `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` |
+| `claude-code` | `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The adapter adds more variables, also for a template that you made before. See [Claude Code with a Claude account](credentials.md#claude-code-with-a-claude-account). |
 | `copilot` | `COPILOT_ALLOW_ALL=true`, `COPILOT_AUTO_UPDATE=false`, `COPILOT_TELEMETRY_DISABLED=true` |
 | `opencode` | `OPENCODE_DISABLE_AUTOUPDATE=1` |
 | `kiro` | `KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json` |

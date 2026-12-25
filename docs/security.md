@@ -395,6 +395,9 @@ The real OAuth tokens stay on the host. See
   [Blocked OAuth endpoints](credentials.md#blocked-oauth-endpoints).
 - A login in a sandbox goes to the scope of that sandbox, never to the
   global scope.
+- The connectors of a Claude account (mail, files and others) act outside
+  the sandbox. They are off in each sandbox with Claude Code. See
+  [Claude Code with a Claude account](credentials.md#claude-code-with-a-claude-account).
 - Sandpit uses the public client IDs of the agents. The client secret of
   Gemini CLI is the public secret of an installed application. It does not
   protect the login.
