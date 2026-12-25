@@ -127,6 +127,50 @@ func TestCloneDiff(t *testing.T) {
 	}
 }
 
+// TestCloneDiffSameTime changes a file in the same second as the index of the
+// clone, with the same size. Git then sees the change only from the time of
+// the index. An old diff goes, with its index, and a new one stays.
+func TestCloneDiffSameTime(t *testing.T) {
+	ctx := context.Background()
+	te, gd := newGitEnv(t)
+	autoFetchOff(te)
+	if err := os.WriteFile(filepath.Join(gd.repo, "same.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, gd.repo, "add", "same.txt")
+	runGitT(t, gd.repo, "commit", "-q", "-m", "same")
+	te.create(CreateRequest{Agent: "claude", Workspace: gd.repo, Mode: ModeClone, Name: "cl", Start: true})
+	clone := gd.clone(te.get("cl").ID)
+	file, index := filepath.Join(clone, "same.txt"), filepath.Join(clone, ".git", "index")
+	at := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	set := func(names ...string) {
+		t.Helper()
+		for _, p := range names {
+			if err := os.Chtimes(p, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	set(file)
+	runGitT(t, clone, "update-index", "--refresh")
+	old, fresh := filepath.Join(clone, ".git", cloneDiffFile+"old"), filepath.Join(clone, ".git", cloneDiffFile+"new")
+	for p, text := range map[string]string{file: "two\n", old: "", old + ".index": "", fresh: "", fresh + ".index": ""} {
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(file, index, old, old+".index", fresh+".index")
+	d, err := te.m.Diff(ctx, "cl", DiffOptions{})
+	if err != nil || len(d.Changes) != 1 || d.Changes[0].Path != "same.txt" {
+		t.Errorf("diff %+v, %v, want the change of same.txt", d, err)
+	}
+	for p, want := range map[string]bool{old: false, old + ".index": false, fresh: true, fresh + ".index": true} {
+		if fileExists(p) != want {
+			t.Errorf("%s exists: %v, want %v", filepath.Base(p), !want, want)
+		}
+	}
+}
+
 func TestCloneDiffErrors(t *testing.T) {
 	ctx := context.Background()
 	te, gd := newGitEnv(t)

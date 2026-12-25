@@ -551,7 +551,7 @@ func namePaths(paths []string) string {
 // as a commit with the message $4. The refs of the remote $5 are commits that
 // the host has. The exit codes from 90 to 95 tell which step failed. The lines
 // "repo" name the submodules with files that are not in a commit, at most
-// maxWorkRepos.
+// maxWorkRepos. The copy of the index keeps its time (see cloneDiffScript).
 const workScript = `cd "$1" || exit 90
 g() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 dir=$(g rev-parse --absolute-git-dir) || exit 91
@@ -561,7 +561,7 @@ work=$head
 files=$(g status --porcelain --untracked-files=all --ignore-submodules=dirty --no-renames | wc -l) || exit 93
 if [ "$files" -gt 0 ] && [ "$3" = all ]; then
   index=$dir/sandpit-index.$$
-  cp "$(g rev-parse --git-path index)" "$index" 2>/dev/null
+  cp -p "$(g rev-parse --git-path index)" "$index" 2>/dev/null
   export GIT_INDEX_FILE="$index"
   tree=$(g add -A >&2 && g write-tree)
   code=$?
