@@ -172,7 +172,7 @@ func TestRunscProblem(t *testing.T) {
 	h.writeSettingsFile("runsc: {path: /opt/runsc}\n")
 	restrict(f, pkgProfile)
 	ps = a.hostProblems(nil)
-	if i := len(ps); i == 0 || ps[0].name != "runsc" || len(ps[0].cmds) != 0 || !strings.Contains(ps[0].hint, "Correct runsc.path") {
+	if i := len(ps); i == 0 || ps[0].name != "runsc" || len(ps[0].cmds) != 0 || !strings.Contains(ps[0].hint, "Correct the setting: "+setRunscPath) {
 		t.Errorf("runsc.path: %+v", ps)
 	}
 }

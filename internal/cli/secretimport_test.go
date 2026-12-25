@@ -289,8 +289,9 @@ func TestSecretImportErrors(t *testing.T) {
 	h, _ := importHarness(t)
 	h.env["GROQ_API_KEY"] = "gsk_test"
 	h.env["ANTHROPIC_API_KEY"] = "sk-ant-test"
-	// The daemon refuses a value for a secret that has a credential helper.
-	h.srv.Secrets["global/anthropic"] = api.Secret{Scope: "global", Name: "anthropic", Kind: api.SecretKindService, Helper: ptr("pass")}
+	// The daemon refuses one value. The import of the others continues.
+	h.srv.SecretErrors = map[string]string{"global/anthropic": "the value is not a key"}
+	h.srv.Secrets["global/anthropic"] = api.Secret{Scope: "global", Name: "anthropic", Kind: api.SecretKindService}
 	if code := h.run("secret", "import", "--all", "--force"); code != 1 || !strings.Contains(h.errs(), "cannot import anthropic") || secretValue(h, "global/groq") != "gsk_test" {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}

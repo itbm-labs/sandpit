@@ -26,7 +26,7 @@ func noRunsc(p *probes, host *fakeHost) {
 // TestDoctorNoRunsc checks that doctor names the gVisor release and the exact
 // commands, for a build from source and for a release.
 func TestDoctorNoRunsc(t *testing.T) {
-	const tested = "Hint: Install gVisor " + runscpath.TestedRelease + ", the release that Sandpit is tested with, or set runsc.path in settings.yaml. "
+	const tested = "Hint: Install gVisor " + runscpath.TestedRelease + ", the release that Sandpit is tested with, or give the path of runsc: " + setRunscPath + ". "
 	doctor := func(set func(*probes, *fakeHost)) string {
 		h := newHarness(t)
 		noSocket(t, h)

@@ -142,6 +142,9 @@ type Server struct {
 	SecretWarnings map[string][]string
 	HelperStates   map[string]api.SecretStatus
 	Verifications  map[string]api.SecretVerification
+	// SecretErrors has the message of the error 400 of PutSecret for a key
+	// "scope/name": the daemon refuses the value.
+	SecretErrors map[string]string
 	// NoDryRun makes the fake a daemon that does not know the parameter
 	// dry_run of a secret PUT.
 	NoDryRun bool
@@ -1297,6 +1300,10 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 	// A secret from a credential helper is in helpers.go.
 	if e := s.refuseHelperSecret(scope, name); e != nil {
 		writeAPIError(w, e)
+		return
+	}
+	if msg := s.SecretErrors[scope+"/"+name]; msg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
 		return
 	}
 	known := false
