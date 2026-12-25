@@ -55,13 +55,16 @@ func TestCheckEditor(t *testing.T) {
 	}
 	win := map[string]bool{
 		`C:\Program Files\Microsoft VS Code\Code.exe`: true,
-		`C:\Tools\zed.exe`:        true,
-		`\\server\share\subl.exe`: true,
-		`C:\Tools\code.cmd`:       false,
-		`C:\Tools\code.bat`:       false,
-		`code.exe`:                false,
-		`C:\Tools\..\code.exe`:    false,
-		`C:\Tools\notepad.exe`:    false,
+		`C:\Tools\zed.exe`:             true,
+		`\\server\share\subl.exe`:      true,
+		`C:\Tools\Code - Insiders.exe`: true,
+		`C:\Tools\VSCodium.exe`:        true,
+		`C:\Tools\Devin.exe`:           true,
+		`C:\Tools\code.cmd`:            false,
+		`C:\Tools\code.bat`:            false,
+		`code.exe`:                     false,
+		`C:\Tools\..\code.exe`:         false,
+		`C:\Tools\notepad.exe`:         false,
 	}
 	for e, ok := range win {
 		err := checkEditor(e, "windows")

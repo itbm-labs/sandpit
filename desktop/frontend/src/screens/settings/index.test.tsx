@@ -168,7 +168,7 @@ describe("App part", () => {
     const remote = (await screen.findByTestId("app-editor-remote")) as HTMLInputElement;
     expect(remote.checked).toBe(true);
     expect(screen.getByText(/Editor for “Open in an editor”/)).toBeTruthy();
-    expect(screen.getByTestId("app-editor-remote-help").textContent).toContain("Remote - SSH extension");
+    expect(screen.getByTestId("app-editor-remote-help").textContent).toContain("needs its SSH extension");
     fireEvent.click(remote);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
@@ -179,7 +179,7 @@ describe("App part", () => {
   it("refuses a program that is not one of the editors", async () => {
     renderPart("app");
     fireEvent.click(await screen.findByTestId("app-editor-pick"));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("code, cursor, zed"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("code, cursor, code-insiders, codium, windsurf, zed"));
     expect(mockCalls("AppService.PickFile").length).toBe(1);
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });

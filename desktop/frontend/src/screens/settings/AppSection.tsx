@@ -198,7 +198,8 @@ export function AppSection() {
             </label>
             <p className="help" data-testid="app-editor-remote-help">
               VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf then open the files in the sandbox over SSH, also when the sandbox
-              has no folder on the host. The editor needs its SSH extension. The other editors always open the host folder of the sandbox.
+              has no folder on the host. The editor needs its SSH extension. Windsurf has it built in. The other editors always open the
+              host folder of the sandbox.
             </p>
           </div>
 
