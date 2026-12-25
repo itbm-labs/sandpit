@@ -46,7 +46,7 @@ buildGoModule (finalAttrs: {
     if version != null then version else value "	Version = " ../../internal/version/version.go;
   inherit src;
 
-  vendorHash = "sha256-gzktSfo1HfuNYU0t4zsmoGXMsbBc9HBAWvWkKwew1vQ=";
+  vendorHash = "sha256-1LGEDy3fjMtS4FTLKeMETNpNY6b6nvWpZP6TbV9jjjw=";
 
   # Sandpit looks for its files in the folder of the packages.
   postPatch = ''
