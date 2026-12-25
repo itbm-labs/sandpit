@@ -44,8 +44,8 @@ func TestRmCloneQuestion(t *testing.T) {
 				h.mustRun(0, "rm", tc.name)
 				return
 			}
-			// With no terminal: the command names the flag.
-			if code := h.run("rm", tc.name); code == 0 || !strings.Contains(h.errs(), "sandpit rm -f "+tc.name) {
+			// With no terminal: the error tells the work and names the flag.
+			if code := h.run("rm", tc.name); code == 0 || !strings.Contains(h.errs(), "sandpit rm -f "+tc.name) || !strings.Contains(h.errs(), tc.want) {
 				t.Errorf("exit %d, stderr %q", code, h.errs())
 			}
 			h.term.isTerm = true
@@ -165,8 +165,8 @@ func TestDiffClone(t *testing.T) {
 	h.srv.SetReview("cl", d, "diff --git a/a.txt b/a.txt\nnew file mode 100644\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+x\n")
 	h.mustRun(0, "diff", "cl")
 	for _, want := range []string{
-		"The diff has 2 commits of the branch main, after the commit abababababab.",
-		"The diff also has 1 file that is not committed. To merge it with Git, commit it in the sandbox first.",
+		"The clone has 2 commits of the branch main, after the commit abababababab.",
+		"The clone also has 1 file that is not committed. To merge it with Git, commit it in the sandbox first.",
 		"The branches sandpit-cl/* of /src/repo have the commits. Merge them with: git -C /src/repo merge sandpit-cl/main",
 	} {
 		if !strings.Contains(h.errs(), want) {

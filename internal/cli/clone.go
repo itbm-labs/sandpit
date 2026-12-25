@@ -163,7 +163,7 @@ func (a *app) cloneDiffNote(ctx context.Context, c *client.Client, name string, 
 	if d.Base != "" {
 		what += ", after the commit " + clean(d.Base[:min(len(d.Base), 12)])
 	}
-	a.infof("The diff has %s.", what)
+	a.infof("The clone has %s.", what)
 	ctx, cancel := context.WithTimeout(ctx, cloneHintTimeout)
 	defer cancel()
 	var sb *api.Sandbox
@@ -176,7 +176,7 @@ func (a *app) cloneDiffNote(ctx context.Context, c *client.Client, name string, 
 	}
 	cl := sb.Clone
 	if n := derefInt(cl.UncommittedFiles); n > 0 && d.Uncommitted {
-		a.infof("The diff also has %s. To merge %s with Git, commit %s in the sandbox first.",
+		a.infof("The clone also has %s. To merge %s with Git, commit %s in the sandbox first.",
 			cloneinfo.Count(n, "file that is not committed", "files that are not committed"), itThem(n), itThem(n))
 	}
 	switch {

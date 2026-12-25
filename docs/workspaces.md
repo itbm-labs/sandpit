@@ -128,7 +128,7 @@ $ sandpit diff claude-my-app --stat
  main.go   | 12 +++++++-----
  README.md |  3 +++
  2 changes, 10 insertions(+), 5 deletions(-)
-The diff has 2 commits of the branch main, after the commit 1f6c0a9d2b7e.
+The clone has 2 commits of the branch main, after the commit 1f6c0a9d2b7e.
 The branches sandpit-claude-my-app/* of /home/me/src/my-app have the commits. Merge them with: git -C /home/me/src/my-app merge sandpit-claude-my-app/main
 ```
 

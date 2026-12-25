@@ -49,7 +49,7 @@ func TestCreateNotes(t *testing.T) {
 	}
 	h.mustRun(0, "create", "shell", repo, "--name", "a")
 	want := "Sandbox one also writes to the folder " + repo + ". For parallel agents, give each sandbox its own copy: use --mode clone or --worktree BRANCH."
-	if !strings.Contains(h.errs(), want) || !strings.Contains(h.errs(), "Sandpit copied into the worktree 3 host files: .env, a") || !strings.Contains(h.errs(), " and 1 more.") {
+	if !strings.Contains(h.errs(), want) || !strings.Contains(h.errs(), "Sandpit copied 3 host files into the worktree: .env, a") || !strings.Contains(h.errs(), " and 1 more.") {
 		t.Errorf("stderr %q", h.errs())
 	}
 	noControl(t, "create", h.errs())

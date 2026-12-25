@@ -312,7 +312,7 @@ func (a *app) canAsk() bool { return !a.noInput && a.term.StdinIsTerminal() }
 // question.
 func (a *app) confirm(question, command string) error {
 	if !a.canAsk() {
-		return &cmdError{msg: "this command needs a confirmation", hint: "Run: " + command}
+		return &cmdError{msg: "this command needs a confirmation: " + question, hint: "Run: " + command}
 	}
 	fmt.Fprintf(a.errOut, "%s [y/N] ", question)
 	ans, err := a.readLine()

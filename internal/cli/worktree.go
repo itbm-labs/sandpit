@@ -24,8 +24,8 @@ const forceGetTimeout = 10 * time.Second
 // after a remove, and the work in the CHANGES column of ls.
 
 // copiedText tells which host files a clone or a worktree has that Git did
-// not give, or "".
-func copiedText(sb *api.Sandbox) string {
+// not give, or "". where comes after the number of files.
+func copiedText(sb *api.Sandbox, where string) string {
 	c := sb.CopiedFiles
 	if c == nil || c.Count <= 0 {
 		return ""
@@ -34,13 +34,10 @@ func copiedText(sb *api.Sandbox) string {
 	for _, n := range c.Names {
 		names = append(names, oneLine(n))
 	}
-	text := plural(c.Count, "host file")
-	if more := c.Count - len(names); more > 0 && len(names) > 0 {
-		return text + ": " + strings.Join(names, ", ") + " and " + fmt.Sprint(more) + " more"
-	} else if len(names) == 0 {
-		return text
+	if more := c.Count - len(names); more > 0 {
+		names = append(names, fmt.Sprintf("%d more", more))
 	}
-	return text + ": " + cloneinfo.List(names)
+	return plural(c.Count, "host file") + where + ": " + cloneinfo.List(names)
 }
 
 // hostFileFlags puts the flags for the host files and the remote of a clone or
@@ -76,12 +73,12 @@ func hostFileFlags(cmd *cobra.Command, f *createFlags, req *api.SandboxCreate) e
 // createNotes tells what a new sandbox got from the host, and which other
 // sandbox writes to its folder.
 func (a *app) createNotes(sb *api.Sandbox) {
-	if text := copiedText(sb); text != "" {
-		where := "worktree"
-		if sb.Mode == api.Clone {
-			where = "clone"
-		}
-		a.infof("Sandpit copied into the %s %s.", where, text)
+	where := " into the worktree"
+	if sb.Mode == api.Clone {
+		where = " into the clone"
+	}
+	if text := copiedText(sb, where); text != "" {
+		a.infof("Sandpit copied %s.", text)
 	}
 	a.sharedNote(sb)
 }
@@ -280,7 +277,7 @@ func hostRows(t *table, sb *api.Sandbox) {
 	if wt := sb.Worktree; wt != nil {
 		t.row("Worktree of:", clean(wt.Repository)+", branch "+clean(wt.Branch))
 	}
-	if text := copiedText(sb); text != "" {
+	if text := copiedText(sb, ""); text != "" {
 		t.row("Copied:", text)
 	}
 	if l := strs(sb.SharedWith); len(l) > 0 {
