@@ -1172,6 +1172,11 @@ func smokeAgent(t *testing.T, d *Daemon, f *FakeNet, off *offlineProxy, tmpl off
 			t.Errorf("the output of the call has fake secret %d", i+1)
 		}
 	}
+	// The template turns off the refresh of the model list, which Codex
+	// sends to a host that gets no API key.
+	if out := r.Stdout + r.Stderr; tmpl.Agent == "codex" && (strings.Contains(out, "failed to refresh available models") || strings.Contains(out, policy.RuleCredentialHost)) {
+		t.Errorf("codex with an API key asked for its model list:\n%s", sec.redact(r.String()))
+	}
 	reqs := f.Requests()[before:]
 	var reached []string
 	hit := false

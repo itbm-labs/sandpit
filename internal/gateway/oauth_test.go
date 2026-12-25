@@ -628,8 +628,8 @@ func TestOAuthMisuseBeforeEndpoint(t *testing.T) {
 }
 
 // TestCredentialHostOfProvider: Codex with an API key asks chatgpt.com for
-// its models at each start. The gateway blocks the request with a usual deny
-// record and with no alert.
+// its models, when the refresh of its model list is on. The gateway blocks
+// the request with a usual deny record and with no alert.
 func TestCredentialHostOfProvider(t *testing.T) {
 	oh := newOAuthHarness(t, true)
 	if err := oh.store.Set(secrets.ScopeGlobal, "openai", []byte("sk-real-openai-0123456789")); err != nil {
@@ -642,6 +642,11 @@ func TestCredentialHostOfProvider(t *testing.T) {
 		map[string]string{"Authorization": "Bearer " + placeholder(oh.sb, "openai")})
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(out, policy.RuleCredentialHost) || strings.Contains(out, "misuse") {
 		t.Fatalf("%d %s", resp.StatusCode, out)
+	}
+	// The page tells what Sandpit does. It does not tell that the host
+	// refuses the credential, because Sandpit did not ask the host.
+	if !strings.Contains(out, "Sandpit does not send the credential of the sandbox to this host.") || strings.Contains(out, "sandpit policy allow") {
+		t.Errorf("page:\n%s", out)
 	}
 	r := oh.waitRecord("deny", func(r audit.Record) bool { return r.Host == "chatgpt.com" && r.Method == "GET" })
 	if r.Kind != audit.KindNetwork || r.RuleID != policy.RuleCredentialHost || r.Decision != "deny" || r.Status != http.StatusForbidden ||

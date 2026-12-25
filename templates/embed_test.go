@@ -97,6 +97,21 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+// The template of Codex turns off the refresh of the model list with an API
+// key. Codex sends these requests to chatgpt.com, which gets no API key
+// from Sandpit, and prints an error for each of them.
+func TestCodexModelRefresh(t *testing.T) {
+	tp, _ := Lookup("codex")
+	fl, err := tp.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := regexp.MustCompile(`(?s)printf '%s\\n' \\\n\s+'\[features\]' \\\n\s+'api_key_model_discovery = false' > /etc/codex/config\.toml\n`)
+	if d := fl[tp.Dockerfile()]; !want.Match(d) {
+		t.Errorf("the Dockerfile does not write the option api_key_model_discovery into /etc/codex/config.toml:\n%s", d)
+	}
+}
+
 var refPattern = regexp.MustCompile(`^sandpit\.invalid/[a-z-]+:[0-9a-f]{12}$`)
 
 // The derived name is stable, has the documented form, and differs for

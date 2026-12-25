@@ -41,6 +41,12 @@ See [OAuth logins](../../docs/credentials.md#oauth-logins).
 - The sandbox allows `api.openai.com:443`, `auth.openai.com:443` and
   `chatgpt.com:443` in all policy presets. Codex sends its requests to
   `chatgpt.com` with a ChatGPT login.
+- The system configuration file `/etc/codex/config.toml` turns off the
+  refresh of the model list with an API key. Codex asks `chatgpt.com` for
+  this list, and Sandpit sends the API key only to `api.openai.com`. Codex
+  uses the model list of its version. To use a newer model, give its name:
+  `sandpit run codex -- --model NAME`. The setting has no effect on a
+  ChatGPT login. A value in `~/.codex/config.toml` replaces it.
 
 ## Build
 

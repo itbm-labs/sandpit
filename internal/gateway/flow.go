@@ -292,7 +292,8 @@ func (f *flow) oauthSandbox() *oauth.Sandbox {
 // record. r is the record of the request, with its method, path, status,
 // bytes and duration. A placeholder that went to another host of its own
 // provider gives a usual deny record, with no alert: Codex with an API key
-// asks chatgpt.com for its models at each start, for example.
+// asks chatgpt.com for its models, for example, when the refresh of its
+// model list is on.
 func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	r.Decision = string(policy.Deny)
 	r.RuleID = misuseRule(m)

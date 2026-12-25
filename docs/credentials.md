@@ -1270,9 +1270,10 @@ of DNS queries show the name that the sandbox asked for.
 ### Another host of the same provider
 
 Some agents ask two hosts of their provider with the same credential. For
-example, Codex with an OpenAI API key also asks `chatgpt.com`, which accepts
-only a ChatGPT login. This is a usual request of the agent and not an
-attack, so the gateway does not send an alert for it:
+example, Codex with an OpenAI API key can also ask `chatgpt.com` for its
+list of models. Sandpit sends the API key only to `api.openai.com`, and
+`chatgpt.com` gets only a ChatGPT login. This is a usual request of the
+agent and not an attack, so the gateway does not send an alert for it:
 
 - The gateway blocks the request. The host does not get the credential.
 - The policy log gets a usual `deny` record (kind `network`) with the rule
@@ -1290,6 +1291,14 @@ This applies only when each of these conditions is true:
 All other cases are misuse. A real value is always misuse outside its
 hosts. A placeholder in the body of a request to such a host is also
 misuse.
+
+The official `codex` template turns off the refresh of the model list with
+an API key, so Codex uses the model list of its version. See the
+[README of the template](../templates/codex/README.md). With an earlier
+image of the template or with a template of your own, Codex can print
+`failed to refresh available models`. The error does not stop the work of
+Codex. To remove it, set `api_key_model_discovery = false` in the table
+`[features]` of `~/.codex/config.toml` in the sandbox.
 
 ## Rate limits
 

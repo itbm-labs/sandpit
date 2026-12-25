@@ -36,6 +36,18 @@ RUN set -eux; \
     grep -qF "${CODEX_VERSION}" "${tmp}/version"; \
     rm -rf "${tmp}"
 
+# System configuration of Codex: no refresh of the model list with an API
+# key. With an API key, Codex asks chatgpt.com for its models several times
+# in each session. Sandpit sends the API key only to api.openai.com, so the
+# gateway blocks these requests and Codex prints an error for each of them.
+# With this setting, Codex uses the model list of its version. The setting
+# has no effect on a ChatGPT login. The user can change the value in
+# ~/.codex/config.toml.
+RUN install -d -m 0755 /etc/codex \
+ && printf '%s\n' \
+      '[features]' \
+      'api_key_model_discovery = false' > /etc/codex/config.toml
+
 # The sandbox is the isolation boundary, so Codex runs with no approval
 # prompts and with its own sandbox off. The rules allow the API host of an
 # API key, and the hosts of a ChatGPT login (OAuth): the authorize and
