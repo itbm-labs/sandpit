@@ -7,6 +7,13 @@
   gap: 4px;
 }
 
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .tab-panel[hidden] {
   display: none;
 }
@@ -19,15 +26,103 @@
 /* Terminal */
 
 .terminal-tab {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
 }
 
+.terminal-bar,
+.terminal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.terminal-bar .grow,
+.terminal-foot .grow {
+  flex: 1;
+}
+
+.terminal-foot {
+  gap: 6px 16px;
+  font-size: 13px;
+}
+
+.term-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.term-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  height: 27px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.term-tab:hover {
+  background: var(--hover);
+}
+
+.term-tab[aria-selected="true"] {
+  background: var(--badge);
+  font-weight: 600;
+}
+
+.term-tab .muted {
+  font-weight: 400;
+  color: inherit;
+}
+
+.term-close {
+  display: inline-flex;
+  margin-right: -5px;
+  padding: 3px;
+  border-radius: 4px;
+}
+
+.term-close:hover {
+  background: var(--panel);
+}
+
+.term-close .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.terminal-panel,
+.terminal-view,
+.terminal-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.terminal-panel[hidden] {
+  display: none;
+}
+
+.terminal-frame {
+  position: relative;
+}
+
 .terminal-box {
-  height: clamp(320px, calc(100vh - 290px), 2000px);
-  min-height: 320px;
+  flex: 1;
+  min-height: 240px;
   background: #11151c;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -35,9 +130,34 @@
   overflow: hidden;
 }
 
-.terminal-status,
-.terminal-title {
-  font-size: 13px;
+.terminal-box:focus-within {
+  border-color: var(--accent);
+}
+
+.find-bar {
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.find-bar .input {
+  width: 180px;
+  padding: 3px 7px;
+}
+
+.find-count {
+  min-width: 74px;
+  font-size: 12px;
+  text-align: center;
 }
 
 .terminal-title {

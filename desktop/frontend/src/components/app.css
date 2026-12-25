@@ -1258,6 +1258,19 @@ table.table {
   background: var(--hover);
 }
 
+/* The keys are not text, so that a letter key finds the item by its name. */
+.menu-item:has(.menu-keys) {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.menu-keys::after {
+  content: attr(data-keys);
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .menu-item:disabled {
   opacity: 0.5;
   cursor: default;

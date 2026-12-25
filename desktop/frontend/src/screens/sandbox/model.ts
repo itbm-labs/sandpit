@@ -16,12 +16,6 @@ export const LogLimit = 200;
 /** MaxRows is the most rows that the Network tab keeps. */
 export const MaxRows = 500;
 
-/** TerminalKinds are the kinds of terminal session. */
-export const TerminalKinds: ReadonlyArray<{ kind: "agent" | "shell"; label: string }> = [
-  { kind: "agent", label: "Agent session" },
-  { kind: "shell", label: "Shell" },
-];
-
 /** tabLabels are the labels of the tabs. */
 export const tabLabels: Record<SandboxTab, string> = {
   terminal: "Terminal",

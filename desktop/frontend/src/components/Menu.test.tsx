@@ -1,9 +1,10 @@
 // <Menu>: the keys of a menu button, and the focus after an action.
+// <ContextMenu>: the same list for a right click.
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Menu, type MenuItem } from "./Menu.tsx";
+import { ContextMenu, Menu, type MenuItem } from "./Menu.tsx";
 import { Modal } from "./Modal.tsx";
 
 const trigger = () => screen.getByRole("button", { name: "More" });
@@ -116,5 +117,65 @@ describe("<Menu>", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(trigger());
+  });
+});
+
+describe("<ContextMenu>", () => {
+  function Page({ onCopy }: { onCopy: () => void }) {
+    const [at, setAt] = useState<Element | null>(null);
+    return (
+      <main>
+        <button type="button" onContextMenu={(e) => setAt(e.currentTarget)}>
+          Area
+        </button>
+        {at ? (
+          <ContextMenu
+            label="Actions"
+            items={[{ label: "Copy", onSelect: onCopy, keys: "Meta+C" }, ...items()]}
+            x={9000}
+            y={-5}
+            from={at}
+            onClose={() => setAt(null)}
+            onFocusBack={() => (at as HTMLElement).focus()}
+          />
+        ) : null}
+      </main>
+    );
+  }
+  const area = () => screen.getByRole("button", { name: "Area" });
+
+  it("shows the list inside the window and in the main part", () => {
+    render(<Page onCopy={() => undefined} />);
+    fireEvent.contextMenu(area());
+    const menu = screen.getByRole("menu", { name: "Actions" });
+    expect(screen.getByRole("main").contains(menu)).toBe(true);
+    expect(menu.style.left).toBe(`${window.innerWidth - 8}px`);
+    expect(menu.style.top).toBe("8px");
+    expect(focused()).toBe("Copy");
+  });
+
+  // The keys are not a part of the name of the item.
+  it("shows the keys of an item", () => {
+    render(<Page onCopy={() => undefined} />);
+    fireEvent.contextMenu(area());
+    const copy = screen.getByRole("menuitem", { name: "Copy" });
+    expect(copy.getAttribute("aria-keyshortcuts")).toBe("Meta+C");
+    expect(copy.querySelector("[data-keys]")?.getAttribute("data-keys")).toBe("\u2318C");
+  });
+
+  it("gives the focus back, and closes with Escape and with a click outside", () => {
+    const onCopy = vi.fn();
+    render(<Page onCopy={onCopy} />);
+    fireEvent.contextMenu(area());
+    press("Escape");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(area());
+    fireEvent.contextMenu(area());
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.contextMenu(area());
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
+    expect(onCopy).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(area());
   });
 });

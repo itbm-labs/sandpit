@@ -3,6 +3,7 @@
 // It follows the button when the page scrolls. Escape and a click outside
 // close it. The list is an element of the dialog or of the main part that has
 // the button, because a screen reader reads nothing outside an open dialog.
+// <ContextMenu> is the same list at the place of a right click.
 //
 // The keys are those of a menu in a native app: the arrow keys, Home and End
 // move, a letter goes to the next item that starts with it, and Tab closes
@@ -19,6 +20,8 @@ export interface MenuItem {
   danger?: boolean;
   /** title is a note on the item, for example why it is disabled. */
   title?: string;
+  /** keys are the keys that do the same, for example "Ctrl+C" or "Meta+C". */
+  keys?: string;
 }
 
 export interface MenuProps {
@@ -34,8 +37,12 @@ export interface MenuProps {
 
 interface Position {
   top: number;
-  right: number;
+  left?: number;
+  right?: number;
 }
+
+/** End is the end of the list that gets the focus when the menu opens. */
+type End = "first" | "last";
 
 // Gap is the space between the button and the list, and Edge the space
 // between the list and the edge of the window.
@@ -67,63 +74,62 @@ function wanted(key: string, at: number, labels: string[]): number {
   return -1;
 }
 
-export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
-  // open is the end of the list that gets the focus when the menu opens.
-  const [open, setOpen] = useState<"first" | "last" | null>(null);
-  const [host, setHost] = useState<Element | null>(null);
+interface MenuListProps {
+  id?: string;
+  label: string;
+  items: readonly MenuItem[];
+  end: End;
+  /** host gets the list as its last element. */
+  host: Element;
+  /** place returns the place of the list for its size. */
+  place: (width: number, height: number) => Position | null;
+  /** inside tells if a click on an element does not close the list. */
+  inside?: (el: Node) => boolean;
+  onClose: () => void;
+  /** onFocusBack gives the focus back to the element that had it before the menu. */
+  onFocusBack: () => void;
+}
+
+function MenuList({ id, label, items, end, host, place, inside, onClose, onFocusBack }: MenuListProps) {
   const [pos, setPos] = useState<Position | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const show = (end: "first" | "last") => {
-    setHost(button.current?.closest('[role="dialog"], main') ?? null);
-    setOpen(end);
-  };
+  const now = useRef({ place, inside, onClose, onFocusBack });
+  useLayoutEffect(() => {
+    now.current = { place, inside, onClose, onFocusBack };
+  });
   const enabled = () => Array.from(list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
 
   useLayoutEffect(() => {
-    if (!open) {
-      return;
-    }
-    const place = () => {
-      if (!button.current) {
-        return;
+    const move = () => {
+      const p = now.current.place(list.current?.offsetWidth ?? 0, list.current?.offsetHeight ?? 0);
+      if (p) {
+        setPos(p);
       }
-      const r = button.current.getBoundingClientRect();
-      const height = list.current?.offsetHeight ?? 0;
-      // With no room below the button, the list goes above it.
-      const below = r.bottom + Gap;
-      const above = r.top - Gap - height;
-      const top = below + height > window.innerHeight - Edge && above >= Edge ? above : below;
-      setPos({ top, right: Math.max(Edge, window.innerWidth - r.right) });
     };
-    place();
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
+    move();
+    window.addEventListener("resize", move);
+    window.addEventListener("scroll", move, true);
     return () => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", move);
+      window.removeEventListener("scroll", move, true);
     };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
     const all = enabled();
-    all[open === "last" ? all.length - 1 : 0]?.focus();
-    const close = () => setOpen(null);
+    all[end === "last" ? all.length - 1 : 0]?.focus();
     const onDown = (e: MouseEvent) => {
-      if (!list.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) {
-        close();
+      const el = e.target as Node;
+      if (!list.current?.contains(el) && !now.current.inside?.(el)) {
+        now.current.onClose();
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        close();
-        button.current?.focus();
+        now.current.onClose();
+        now.current.onFocusBack();
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -132,13 +138,13 @@ export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [open]);
+  }, [end]);
 
   const onListKey = (e: ReactKeyboardEvent) => {
     if (e.key === "Tab") {
-      // The browser then moves the focus from the button.
-      setOpen(null);
-      button.current?.focus();
+      // The browser then moves the focus from the element before the menu.
+      onClose();
+      onFocusBack();
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) {
@@ -158,6 +164,54 @@ export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
       all[next].focus();
     }
   };
+
+  return createPortal(
+    <div
+      ref={list}
+      id={id}
+      role="menu"
+      aria-label={label}
+      className="menu"
+      // Before its first place, the list is transparent and not hidden: a
+      // hidden item cannot get the focus.
+      style={pos ?? { top: 0, right: 0, opacity: 0 }}
+      onKeyDown={onListKey}
+    >
+      {items.map((it) => (
+        <button
+          key={it.label}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          className={it.danger ? "menu-item danger" : "menu-item"}
+          disabled={it.disabled}
+          title={it.title}
+          aria-keyshortcuts={it.keys}
+          onClick={() => {
+            onClose();
+            onFocusBack();
+            it.onSelect();
+          }}
+        >
+          {it.label}
+          {it.keys ? <span className="menu-keys" data-keys={it.keys.replace("Meta+", "⌘")} /> : null}
+        </button>
+      ))}
+    </div>,
+    host,
+  );
+}
+
+/** hostOf returns the dialog or the main part that has an element. */
+function hostOf(el: Element | null): Element {
+  return el?.closest('[role="dialog"], main') ?? document.body;
+}
+
+export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
+  const [open, setOpen] = useState<{ end: End; host: Element } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const show = (end: End) => setOpen({ end, host: hostOf(button.current) });
 
   return (
     <>
@@ -180,41 +234,59 @@ export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
       >
         {label}
       </button>
-      {open
-        ? createPortal(
-            <div
-              ref={list}
-              id={id}
-              role="menu"
-              aria-label={ariaLabel ?? label}
-              className="menu"
-              // Before its first place, the list is transparent and not hidden: a
-              // hidden item cannot get the focus.
-              style={pos ? { top: pos.top, right: pos.right } : { top: 0, right: 0, opacity: 0 }}
-              onKeyDown={onListKey}
-            >
-              {items.map((it) => (
-                <button
-                  key={it.label}
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  className={it.danger ? "menu-item danger" : "menu-item"}
-                  disabled={it.disabled}
-                  title={it.title}
-                  onClick={() => {
-                    setOpen(null);
-                    button.current?.focus();
-                    it.onSelect();
-                  }}
-                >
-                  {it.label}
-                </button>
-              ))}
-            </div>,
-            host ?? document.body,
-          )
-        : null}
+      {open ? (
+        <MenuList
+          key={open.end}
+          id={id}
+          label={ariaLabel ?? label}
+          items={items}
+          end={open.end}
+          host={open.host}
+          inside={(el) => !!button.current?.contains(el)}
+          place={(_, height) => {
+            const r = button.current?.getBoundingClientRect();
+            if (!r) {
+              return null;
+            }
+            // With no room below the button, the list goes above it.
+            const below = r.bottom + Gap;
+            const above = r.top - Gap - height;
+            const top = below + height > window.innerHeight - Edge && above >= Edge ? above : below;
+            return { top, right: Math.max(Edge, window.innerWidth - r.right) };
+          }}
+          onClose={() => setOpen(null)}
+          onFocusBack={() => button.current?.focus()}
+        />
+      ) : null}
     </>
+  );
+}
+
+export interface ContextMenuProps {
+  label: string;
+  items: readonly MenuItem[];
+  /** x and y are the place of the right click in the window. */
+  x: number;
+  y: number;
+  /** from is the element that got the right click. */
+  from: Element;
+  onClose: () => void;
+  onFocusBack: () => void;
+}
+
+export function ContextMenu({ label, items, x, y, from, onClose, onFocusBack }: ContextMenuProps) {
+  return (
+    <MenuList
+      label={label}
+      items={items}
+      end="first"
+      host={hostOf(from)}
+      place={(width, height) => ({
+        left: Math.max(Edge, Math.min(x, window.innerWidth - Edge - width)),
+        top: Math.max(Edge, Math.min(y, window.innerHeight - Edge - height)),
+      })}
+      onClose={onClose}
+      onFocusBack={onFocusBack}
+    />
   );
 }

@@ -14,6 +14,7 @@ export function copyText(text: string): boolean {
   (before?.closest('[role="dialog"]') ?? document.body).append(area);
   let copied = false;
   try {
+    area.focus({ preventScroll: true });
     area.select();
     copied = document.execCommand("copy");
   } catch {

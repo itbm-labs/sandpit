@@ -220,6 +220,79 @@ export function httpsLink(text: string): string | null {
   return text;
 }
 
+/**
+ * cleanPaste removes the control characters of a text for the terminal, but
+ * keeps the tabs and the line ends. A program that knows a paste from the
+ * keys of the user ends the paste at an escape sequence: with no check, a
+ * text from a web page could end it early, and the rest would count as
+ * keys.
+ */
+export function cleanPaste(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+}
+
+/** The size of the text of the terminals in pixels. */
+export const FontSizes = { min: 9, max: 28, normal: 13 } as const;
+
+/** FontKey is the key of the size in the local storage. */
+export const FontKey = "sandpit.terminalFont";
+
+/** storedFontSize returns the size of the last choice of the user. */
+export function storedFontSize(): number {
+  let n = NaN;
+  try {
+    n = Number(localStorage.getItem(FontKey) ?? NaN);
+  } catch {
+    // The page works with no storage.
+  }
+  return Number.isInteger(n) && n >= FontSizes.min && n <= FontSizes.max ? n : FontSizes.normal;
+}
+
+/** keepFontSize keeps the size for the next terminal and the next start, and returns it in its limits. */
+export function keepFontSize(n: number): number {
+  const size = Math.min(FontSizes.max, Math.max(FontSizes.min, n));
+  try {
+    localStorage.setItem(FontKey, String(size));
+  } catch {
+    // The size then holds until the terminal closes.
+  }
+  return size;
+}
+
+/** TerminalAction is what a key press in a terminal does in the app, and not in the sandbox. */
+export type TerminalAction = "copy" | "find" | "larger" | "smaller" | "normal" | "leave";
+
+/**
+ * terminalAction returns the action of a key press, or null for a key of
+ * the sandbox. A command in the terminal needs Ctrl with a letter, so the
+ * app takes Ctrl+Shift, or Cmd on macOS. The size has the usual keys of a
+ * terminal: Ctrl with +, - and 0.
+ */
+export function terminalAction(e: KeyboardEvent, mac: boolean): TerminalAction | null {
+  const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (!mod || e.altKey) {
+    return null;
+  }
+  switch (e.key) {
+    case "+":
+    case "=":
+      return "larger";
+    case "-":
+      return "smaller";
+    case "0":
+      return e.shiftKey ? null : "normal";
+  }
+  const key = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : (/^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase() ?? "");
+  if (key === "m" && e.shiftKey) {
+    return "leave";
+  }
+  if (mac ? e.shiftKey : !e.shiftKey) {
+    return null;
+  }
+  return key === "c" ? "copy" : key === "f" ? "find" : null;
+}
+
 /** cleanTitle cleans the title that a command sets for the terminal. */
 export function cleanTitle(title: unknown): string {
   return cleanText(title, 120);

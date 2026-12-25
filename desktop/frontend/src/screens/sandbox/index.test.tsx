@@ -8,44 +8,13 @@ import { type api, JobService } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock, sendEvents, servicesPkg } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import { MockError, registerMethod } from "../../mock/runtime.ts";
+import { FakeFitAddon, FakeSearchAddon, FakeTerminal } from "../../mock/xterm.ts";
 import type { Params } from "../../lib/router.ts";
 import SandboxScreen from "./index.tsx";
 
-const xterm = vi.hoisted(() => {
-  class FakeTerminal {
-    static count = 0;
-    cols = 80;
-    rows = 24;
-    constructor() {
-      FakeTerminal.count++;
-    }
-    loadAddon() {}
-    open() {}
-    write() {}
-    reset() {}
-    focus() {}
-    dispose() {}
-    onData() {
-      return { dispose: () => undefined };
-    }
-    onBinary() {
-      return { dispose: () => undefined };
-    }
-    onResize() {
-      return { dispose: () => undefined };
-    }
-    onTitleChange() {
-      return { dispose: () => undefined };
-    }
-  }
-  class FakeFitAddon {
-    fit() {}
-  }
-  return { FakeTerminal, FakeFitAddon };
-});
-
-vi.mock("@xterm/xterm", () => ({ Terminal: xterm.FakeTerminal }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: xterm.FakeFitAddon }));
+vi.mock("@xterm/xterm", () => ({ Terminal: FakeTerminal }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: FakeFitAddon }));
+vi.mock("@xterm/addon-search", () => ({ SearchAddon: FakeSearchAddon }));
 
 function renderScreen(params: Params) {
   const path = `/sandboxes/${params.id ?? ""}${params.tab ? `/${params.tab}` : ""}`;
@@ -140,7 +109,7 @@ describe("Sandbox screen", () => {
   });
 
   it("opens the terminal by default and keeps it when another tab shows", async () => {
-    xterm.FakeTerminal.count = 0;
+    FakeTerminal.all = [];
     const view = renderScreen({ id: "sb-7f3a9c" });
     await loaded();
     expect(screen.getByTestId("terminal-tab")).toBeTruthy();
@@ -148,7 +117,7 @@ describe("Sandbox screen", () => {
     view.rerender(<SandboxScreen params={{ id: "sb-7f3a9c", tab: "network" }} path="/sandboxes/sb-7f3a9c/network" />);
     await waitFor(() => expect(screen.getByTestId("network-tab")).toBeTruthy());
     expect(screen.getByTestId("terminal-tab").closest("[hidden]")).not.toBeNull();
-    expect(xterm.FakeTerminal.count).toBe(1);
+    expect(FakeTerminal.all.length).toBe(1);
     expect(mockCalls("TerminalService.Open").length).toBe(1);
     expect(mockCalls("TerminalService.Close")).toEqual([]);
   });

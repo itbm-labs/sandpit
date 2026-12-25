@@ -1,36 +1,19 @@
-// The Terminal tab: an xterm.js terminal on the attach stream of a
-// command session (see lib/terminal.ts). The session is the agent session
-// of the sandbox or a login shell.
-//
-// The output comes from the guest. xterm.js shows it as text in its own
-// elements, never as HTML. The terminal has no clipboard addon (so a
-// command cannot read or set the clipboard with OSC 52) and no web links
-// addon (so plain text never becomes a link). A command can still make an
-// OSC 8 link: the link handler opens only an https link, and only through
-// AppService.OpenURL, which asks the user in a native dialog first.
+// The Terminal tab: the agent session of the sandbox, and shells beside it.
+// Each one has its own terminal (TerminalView.tsx). A shell keeps running
+// when the user opens another screen: the tab lists the shells of this app
+// run (TerminalService.Shells) and connects to them again.
 
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
-import { useEffect, useRef, useState } from "react";
-import { ErrorNote } from "../../components/ErrorNote.tsx";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { Icon } from "../../components/Icon.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
-import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
-import { type api, AppService, TerminalService } from "../../lib/services.ts";
-import {
-  AttachSession,
-  binaryToBytes,
-  cleanTitle,
-  httpsLink,
-  Scrollback,
-  type SessionState,
-  type Signal,
-  type StateDetail,
-  StreamName,
-} from "../../lib/terminal.ts";
-import { isRunning, TerminalKinds } from "./model.ts";
+import { type api, TerminalService } from "../../lib/services.ts";
+import { keyText, onMac } from "../../lib/shortcuts.ts";
+import { FontSizes, keepFontSize, type Signal, storedFontSize } from "../../lib/terminal.ts";
+import { isRunning } from "./model.ts";
+import { type Kind, type Status, type TerminalActions, TerminalView } from "./TerminalView.tsx";
 
 export interface TerminalTabProps {
   sandbox: api.Sandbox;
@@ -40,12 +23,8 @@ export interface TerminalTabProps {
   onStart: () => void;
 }
 
-type Kind = "agent" | "shell";
-
-interface Status {
-  state: SessionState;
-  detail: StateDetail;
-}
+/** MaxShells is the most shells of a sandbox. The app has a limit for all terminals (bridge.MaxStreams). */
+export const MaxShells = 8;
 
 const signalItems: ReadonlyArray<{ sig: Signal; label: string }> = [
   { sig: "SIGINT", label: "Interrupt (SIGINT)" },
@@ -53,14 +32,22 @@ const signalItems: ReadonlyArray<{ sig: Signal; label: string }> = [
   { sig: "SIGHUP", label: "Hang up (SIGHUP)" },
 ];
 
-// The terminal has its own dark colours in both themes, as most terminals
-// do.
-const theme = {
-  background: "#11151c",
-  foreground: "#e5e8ee",
-  cursor: "#e5e8ee",
-  selectionBackground: "#3a4a66",
-};
+/** Session is a terminal of the tab. */
+interface Session {
+  id: number;
+  kind: Kind;
+  /** execID is "" until the app opened the session. */
+  execID: string;
+  /** number is the number of a shell, or 0. */
+  number: number;
+}
+
+const agent: Session = { id: 0, kind: "agent", execID: "", number: 0 };
+const idle: Status = { state: "idle", detail: {} };
+
+function labelOf(s: Session): string {
+  return s.kind === "agent" ? "Agent session" : s.number > 0 ? `Shell ${s.number}` : "New shell";
+}
 
 function statusText(st: Status, kind: Kind): string {
   switch (st.state) {
@@ -81,204 +68,200 @@ function statusText(st: Status, kind: Kind): string {
 }
 
 export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
-  const box = useRef<HTMLDivElement>(null);
-  const termRef = useRef<Terminal | null>(null);
-  const sessRef = useRef<AttachSession | null>(null);
-  const linkRef = useRef<(text: string) => void>(() => undefined);
-  const [kind, setKind] = useState<Kind>("agent");
-  const [wanted, setWanted] = useState(true);
-  const [generation, setGeneration] = useState(0);
-  const [status, setStatus] = useState<Status>({ state: "idle", detail: {} });
-  const [error, setError] = useState<AppError | null>(null);
-  const [linkError, setLinkError] = useState<AppError | null>(null);
-  const [title, setTitle] = useState("");
+  const [sessions, setSessions] = useState<Session[]>([agent]);
+  const [activeID, setActiveID] = useState(agent.id);
+  const [statuses, setStatuses] = useState<Record<number, Status>>({});
+  const [titles, setTitles] = useState<Record<number, string>>({});
+  const [fontSize, setFontSize] = useState(storedFontSize);
+  const [ending, setEnding] = useState<Session | null>(null);
+  const views = useRef(new Map<number, TerminalActions>());
+  const tabs = useRef<HTMLDivElement>(null);
+  const nextID = useRef(1);
   const running = isRunning(sandbox);
   // waits tells that the sandbox runs soon with no action of the user.
   const waits = String(sandbox.state) === "creating" || String(sandbox.state) === "starting";
   const sandboxID = sandbox.id;
 
+  // The shells of the time before this tab. A stop of the sandbox ends all
+  // of them.
   useEffect(() => {
-    linkRef.current = (text: string) => {
-      const url = httpsLink(text);
-      if (!url) {
-        setLinkError({ code: Codes.invalid, message: "The app opens only https links from a terminal.", hint: "" });
-        return;
-      }
-      setLinkError(null);
-      void attempt(AppService.OpenURL(url)).then((r) => {
-        if (r.error) {
-          setLinkError(r.error);
-        }
-      });
-    };
-  });
-
-  // The terminal: one for the life of the tab.
-  useEffect(() => {
-    const el = box.current;
-    if (!el) {
-      return;
-    }
-    const term = new Terminal({
-      scrollback: Scrollback,
-      cursorBlink: true,
-      fontFamily: '"DejaVu Sans Mono", "Cascadia Mono", Menlo, ui-monospace, monospace',
-      fontSize: 13,
-      theme,
-      linkHandler: { activate: (_ev, text) => linkRef.current(text), allowNonHttpProtocols: false },
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(el);
-    termRef.current = term;
-    const subs = [
-      term.onData((d) => sessRef.current?.write(d)),
-      term.onBinary((d) => sessRef.current?.write(binaryToBytes(d))),
-      term.onResize(({ cols, rows }) => sessRef.current?.resize(cols, rows)),
-      term.onTitleChange((t) => setTitle(cleanTitle(t))),
-    ];
-    let frame = 0;
-    const fitNow = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        try {
-          fit.fit();
-        } catch {
-          // A hidden terminal has no size.
-        }
-      });
-    };
-    fitNow();
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitNow);
-    ro?.observe(el);
-    return () => {
-      ro?.disconnect();
-      cancelAnimationFrame(frame);
-      for (const s of subs) {
-        s.dispose();
-      }
-      termRef.current = null;
-      term.dispose();
-    };
-  }, []);
-
-  // The session: a new one for each sandbox, kind and connect.
-  useEffect(() => {
-    const term = termRef.current;
-    if (!running || !wanted || !term) {
+    if (!running) {
+      setSessions([agent]);
+      setActiveID(agent.id);
       return;
     }
     let live = true;
-    let execID = "";
-    setError(null);
-    setTitle("");
-    setStatus({ state: "connecting", detail: {} });
-    term.reset();
-    TerminalService.Open(sandboxID, kind, term.cols, term.rows).then(
-      (info) => {
-        const id = typeof info?.exec_id === "string" ? info.exec_id : "";
-        if (!live) {
-          if (id) {
-            void attempt(TerminalService.Close(id));
-          }
-          return;
-        }
-        if (!id || info?.stream !== StreamName) {
-          setStatus({ state: "failed", detail: { message: "The app did not open a terminal session." } });
-          return;
-        }
-        execID = id;
-        const s = new AttachSession({
-          execID: id,
-          cols: term.cols,
-          rows: term.rows,
-          onOutput: (d) => {
-            if (termRef.current === term) {
-              term.write(d);
-            }
-          },
-          onState: (st, detail) => {
-            if (live) {
-              setStatus({ state: st, detail });
-            }
-          },
-        });
-        sessRef.current = s;
-        s.start();
-        term.focus();
-      },
-      (err: unknown) => {
-        if (live) {
-          setError(toAppError(err));
-          setStatus({ state: "failed", detail: {} });
-        }
-      },
-    );
+    void attempt(TerminalService.Shells(sandboxID)).then((r) => {
+      if (!live) {
+        return;
+      }
+      setSessions((old) => {
+        const known = new Set(old.map((s) => s.execID));
+        const more = (r.value ?? [])
+          .filter((x) => x.exec_id && !known.has(x.exec_id))
+          .map((x): Session => ({ id: nextID.current++, kind: "shell", execID: x.exec_id, number: x.number ?? 0 }));
+        return more.length > 0 ? [...old, ...more] : old;
+      });
+    });
     return () => {
       live = false;
-      const s = sessRef.current;
-      sessRef.current = null;
-      s?.close();
-      if (execID) {
-        void attempt(TerminalService.Close(execID));
-      }
     };
-  }, [sandboxID, running, wanted, kind, generation]);
+  }, [sandboxID, running]);
 
+  const active = sessions.find((s) => s.id === activeID) ?? agent;
+  const status = statuses[active.id] ?? idle;
+  const title = titles[active.id] ?? "";
+  const shells = sessions.filter((s) => s.kind === "shell").length;
+
+  // The terminal gets the focus after it is on the screen.
+  const focusNext = useRef(false);
+  useEffect(() => {
+    if (focusNext.current) {
+      focusNext.current = false;
+      views.current.get(activeID)?.focus();
+    }
+  }, [activeID]);
+  const show = (id: number) => {
+    if (id === activeID) {
+      views.current.get(id)?.focus();
+      return;
+    }
+    focusNext.current = true;
+    setActiveID(id);
+  };
+
+  const newShell = () => {
+    const s: Session = { id: nextID.current++, kind: "shell", execID: "", number: 0 };
+    setSessions((old) => [...old, s]);
+    show(s.id);
+  };
+  const remove = (s: Session) => {
+    setEnding(null);
+    const at = sessions.findIndex((x) => x.id === s.id);
+    setSessions((old) => old.filter((x) => x.id !== s.id));
+    if (activeID === s.id) {
+      show((sessions[at + 1] ?? sessions[at - 1] ?? agent).id);
+    }
+    if (s.execID) {
+      void attempt(TerminalService.End(s.execID));
+    }
+  };
+  const end = (s: Session) => {
+    if (s.kind !== "shell") {
+      return;
+    }
+    const st = statuses[s.id]?.state;
+    if (st === "open" || st === "closed" || st === "connecting") {
+      setEnding(s);
+    } else {
+      remove(s);
+    }
+  };
+  const onTabKey = (e: KeyboardEvent, s: Session) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {
+      return;
+    }
+    const at = sessions.indexOf(s);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: sessions.length - 1 }[e.key];
+    if (to !== undefined) {
+      e.preventDefault();
+      const next = sessions[(to + sessions.length) % sessions.length];
+      setActiveID(next.id);
+      tabs.current?.querySelector<HTMLElement>(`[data-session="${next.id}"]`)?.focus();
+    } else if (e.key === "Delete") {
+      e.preventDefault();
+      end(s);
+    }
+  };
+
+  const zoom = (a: "larger" | "smaller" | "normal") =>
+    setFontSize((n) => keepFontSize(a === "normal" ? FontSizes.normal : n + (a === "larger" ? 1 : -1)));
+  const view = () => views.current.get(active.id);
   const connected = status.state === "open";
-  const ended = status.state === "exited" || status.state === "closed" || status.state === "failed";
-  const connect = () => {
-    setWanted(true);
-    setGeneration((g) => g + 1);
-  };
-  const disconnect = () => {
-    setWanted(false);
-    setStatus({ state: "closed", detail: {} });
-  };
-  const failMessage = status.state === "failed" && status.detail.message ? status.detail.message : "";
+  const mac = onMac();
+  const key = (k: string) => (mac ? `⌘${k}` : `Ctrl+${k}`);
 
   return (
     <div className="terminal-tab" data-testid="terminal-tab">
-      <div className="tab-toolbar">
-        <label className="row">
-          <span className="label">Session</span>
-          <select
-            className="input"
-            value={kind}
-            onChange={(e) => setKind(e.target.value === "shell" ? "shell" : "agent")}
-            disabled={!running}
-            data-testid="terminal-kind"
-          >
-            {TerminalKinds.map((k) => (
-              <option key={k.kind} value={k.kind}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="terminal-bar">
+        <div className="term-tabs" role="tablist" aria-label="Terminals of the sandbox" ref={tabs} data-testid="terminal-sessions">
+          {sessions.map((s) => {
+            const ended = ["exited", "failed"].includes(statuses[s.id]?.state ?? "");
+            return (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                id={`terminal-session-${s.id}`}
+                className="term-tab"
+                aria-selected={s.id === active.id}
+                aria-controls={`terminal-panel-${s.id}`}
+                aria-keyshortcuts={s.kind === "shell" ? "Delete" : undefined}
+                tabIndex={s.id === active.id ? 0 : -1}
+                data-session={s.id}
+                data-testid={s.kind === "agent" ? "session-agent" : "session-shell"}
+                onClick={() => show(s.id)}
+                onKeyDown={(e) => onTabKey(e, s)}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    end(s);
+                  }
+                }}
+              >
+                {labelOf(s)}
+                {ended && running ? <span className="muted"> (ended)</span> : null}
+                {s.kind === "shell" ? (
+                  <span
+                    className="term-close"
+                    title="End the shell (Delete)"
+                    data-testid="session-close"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      end(s);
+                    }}
+                  >
+                    <Icon name="close" />
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="btn small"
+          onClick={newShell}
+          disabled={!running || shells >= MaxShells}
+          title={shells >= MaxShells ? `A sandbox can have ${MaxShells} shells in the app. End one first.` : undefined}
+          data-testid="terminal-new-shell"
+        >
+          New shell
+        </button>
+        <span className="grow" />
+        <button type="button" className="btn small icon-btn" onClick={() => view()?.find()} disabled={!running} aria-label="Find in the terminal" title={`Find (${mac ? "⌘F" : "Ctrl+Shift+F"})`}>
+          <Icon name="search" />
+        </button>
+        <button type="button" className="btn small" onClick={() => zoom("smaller")} disabled={fontSize <= FontSizes.min} aria-label="Smaller text" title={`Smaller text (${key("-")})`}>
+          A-
+        </button>
+        <button type="button" className="btn small" onClick={() => zoom("larger")} disabled={fontSize >= FontSizes.max} aria-label="Larger text" title={`Larger text (${key("+")})`}>
+          A+
+        </button>
         <Menu
           label="Send signal"
           ariaLabel="Send a signal to the command"
           disabled={!connected}
-          items={signalItems.map((s) => ({ label: s.label, onSelect: () => sessRef.current?.signal(s.sig) }))}
+          items={signalItems.map((s) => ({ label: s.label, onSelect: () => view()?.signal(s.sig) }))}
         />
         {connected || status.state === "connecting" ? (
-          <button type="button" className="btn small" onClick={disconnect} disabled={!running}>
+          <button type="button" className="btn small" onClick={() => view()?.disconnect()} disabled={!running}>
             Disconnect
           </button>
         ) : (
-          <button type="button" className="btn small" onClick={connect} disabled={!running}>
-            {ended ? "Connect again" : "Connect"}
+          <button type="button" className="btn small" onClick={() => view()?.connect()} disabled={!running}>
+            {status.state === "exited" && active.kind === "shell" ? "Start again" : "Connect again"}
           </button>
         )}
-        <span className="muted terminal-status" role="status" data-testid="terminal-status" data-state={running ? status.state : "stopped"}>
-          {running ? statusText(status, kind) : waits ? "The terminal opens when the sandbox runs." : "The sandbox does not run."}
-        </span>
-        {title ? (
-          <span className="muted terminal-title" data-testid="terminal-title">
-            Title: <Untrusted value={title} max={120} />
-          </span>
-        ) : null}
       </div>
       {waits ? (
         <div className="note info" role="status" data-testid="terminal-waits">
@@ -294,10 +277,50 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           </button>
         </div>
       ) : null}
-      {error ? <ErrorNote error={error} title="Cannot open a terminal" /> : null}
-      {failMessage ? <ErrorNote error={{ code: Codes.unavailable, message: failMessage, hint: "" }} title="The terminal stopped" /> : null}
-      {linkError ? <ErrorNote error={linkError} title="Cannot open the link" onDismiss={() => setLinkError(null)} /> : null}
-      <div className="terminal-box" ref={box} data-own-keys data-testid="terminal" aria-label="Terminal" />
+      {sessions.map((s) => (
+        <div key={s.id} role="tabpanel" id={`terminal-panel-${s.id}`} aria-labelledby={`terminal-session-${s.id}`} className="terminal-panel" hidden={s.id !== active.id}>
+          <TerminalView
+            ref={(a: TerminalActions | null) => {
+              if (a) {
+                views.current.set(s.id, a);
+              } else {
+                views.current.delete(s.id);
+              }
+            }}
+            sandboxID={sandboxID}
+            kind={s.kind}
+            execID={s.execID}
+            running={running}
+            shown={s.id === active.id}
+            fontSize={fontSize}
+            label={`Terminal, ${labelOf(s)}`}
+            onOpened={(execID, number) => setSessions((old) => old.map((x) => (x.id === s.id ? { ...x, execID, number } : x)))}
+            onStatus={(st) => setStatuses((old) => ({ ...old, [s.id]: st }))}
+            onTitle={(t) => setTitles((old) => ({ ...old, [s.id]: t }))}
+            onFont={zoom}
+            onLeave={() => tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()}
+          />
+        </div>
+      ))}
+      <div className="terminal-foot">
+        <span className="muted" role="status" data-testid="terminal-status" data-state={running ? status.state : "stopped"}>
+          {running ? statusText(status, active.kind) : waits ? "The terminal opens when the sandbox runs." : "The sandbox does not run."}
+        </span>
+        {title ? (
+          <span className="muted terminal-title" data-testid="terminal-title">
+            Title: <Untrusted value={title} max={120} />
+          </span>
+        ) : null}
+        <span className="grow" />
+        <span className="muted">
+          <kbd>{keyText(mac ? ["⌘", "Shift", "M"] : ["Ctrl", "Shift", "M"], mac)}</kbd> leaves the terminal
+        </span>
+      </div>
+      {ending ? (
+        <ConfirmDialog title={`End ${labelOf(ending)}?`} confirmLabel="End the shell" danger onConfirm={() => remove(ending)} onCancel={() => setEnding(null)}>
+          <p>Each program that runs in the shell ends too.</p>
+        </ConfirmDialog>
+      ) : null}
     </div>
   );
 }

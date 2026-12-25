@@ -209,7 +209,7 @@ function SandboxDetail({ params }: ScreenProps) {
       title={title}
       testId="screen-sandbox"
       crumbs={sandboxCrumbs}
-      fill={tab === "diff" && isReview(sb) && !job}
+      fill={!job && (tab === "terminal" || (tab === "diff" && isReview(sb)))}
       subtitle={sb ? <Subtitle sandbox={sb} busy={busy} /> : gone ? "" : "Loading the sandbox…"}
       actions={
         <>
