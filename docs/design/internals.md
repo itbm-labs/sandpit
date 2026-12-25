@@ -633,6 +633,18 @@ the job, because the hooks and `apt-get` use the lock of `dpkg`.
   reconnect after a daemon restart), the manager reads the limited features
   of the guest with a health call. A start waits up to 2 s for the answer.
   Each answer replaces the guest features of the last one.
+- At the same time, the manager sends one `exec.status` call. The guest
+  agent, also an older one, answers it only after its boot steps, so the
+  answer tells that the guest is ready (`runtime.ready`).
+- A start, a create and a recreate end when the guest is ready. They wait
+  after they release the operation lock, so a stop does not wait for a guest
+  that hangs. After 1 s, the progress text of the operation gives the boot
+  step from the health answer, for example "waiting for the guest: install
+  the Sandpit CA". After the start limit (60 s), the operation ends with no
+  error, because the sandbox runs.
+- An exec, an attach, a copy and an SSH connection wait for the same moment,
+  for at most the start limit. The daemon sends no command to a guest that
+  is not ready, so a client that goes away leaves no command behind.
 
 ## The guest agent
 
@@ -653,9 +665,14 @@ the job, because the hooks and `apt-get` use the lock of `dpkg`.
    error in a step goes to the log, and the other steps still run.
 6. Start the agent session when `AgentAutostart` is set.
 
-The agent answers `hello`, `health` and `shutdown` at once. Other calls
-wait until the boot steps end, for at most 5 minutes. The daemon sends
-`exec.start` for the exec ID `agent` before it attaches to it.
+The agent answers `hello`, `health` and `shutdown` at once. While a boot step
+runs, `Response.Boot` of a hello or health answer has its name. Other calls
+wait until the boot steps end, for at most 5 minutes. In this time, the agent
+reads the stream of each call that waits. When the daemon closes the stream,
+or when the connection ends, the agent drops the call, so that the command of
+a client that has gone does not run later. The daemon closes the stream of a
+call when the client goes away or the time limit of the call passes. The
+daemon sends `exec.start` for the exec ID `agent` before it attaches to it.
 
 ### Protocol
 

@@ -727,34 +727,17 @@ func (rt *runtime) DialGuestPort(ctx context.Context, port uint16) (portfwd.Gues
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		st  net.Conn
-		err error
+	st, _, err := openStream(ctx, c, guestproto.Request{Op: guestproto.OpPortForward, GuestPort: port})
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		// Client.Stream has no context. The deadline of the call and
-		// the end of the session limit it.
-		st, _, err := c.Stream(guestproto.Request{Op: guestproto.OpPortForward, GuestPort: port})
-		ch <- result{st, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			if oldGuestText(r.err.Error()) {
-				return nil, rt.markNoForward()
-			}
-			return nil, fmt.Errorf("guest port %d: %s", port, cleanText(r.err.Error(), portErrText))
+	if err != nil {
+		if oldGuestText(err.Error()) {
+			return nil, rt.markNoForward()
 		}
-		return guestproto.NewForwardConn(r.st), nil
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("guest port %d: %s", port, cleanText(err.Error(), portErrText))
 	}
+	return guestproto.NewForwardConn(st), nil
 }
 
 // errNoSSHServer tells that the guest agent has no SSH server: its hello
@@ -786,35 +769,18 @@ func (rt *runtime) DialGuestSSH(ctx context.Context, s guestproto.SSHServe) (net
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		st  net.Conn
-		err error
+	st, _, err := openStream(ctx, c, guestproto.Request{Op: guestproto.OpSSHServe, SSH: &s})
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		// Client.Stream has no context. The deadline of the call and
-		// the end of the session limit it.
-		st, _, err := c.Stream(guestproto.Request{Op: guestproto.OpSSHServe, SSH: &s})
-		ch <- result{st, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			if oldGuestText(r.err.Error()) {
-				return nil, errNoSSHServer
-			}
-			if rt.ctx.Err() != nil {
-				return nil, backend.ErrNotRunning
-			}
-			return nil, fmt.Errorf("the SSH server of the guest agent refused the connection: %s", cleanText(r.err.Error(), portErrText))
+	if err != nil {
+		if oldGuestText(err.Error()) {
+			return nil, errNoSSHServer
 		}
-		return r.st, nil
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, ctx.Err()
+		if rt.ctx.Err() != nil {
+			return nil, backend.ErrNotRunning
+		}
+		return nil, fmt.Errorf("the SSH server of the guest agent refused the connection: %s", cleanText(err.Error(), portErrText))
 	}
+	return st, nil
 }

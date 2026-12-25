@@ -68,6 +68,9 @@ type fakeDriver struct {
 	// control answers the control requests of the fake helper, as
 	// serveControl does. Nil answers each request with OK.
 	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
+	// boot, when it is not nil, is the boot of the guest of each new
+	// sandbox (ready_test.go).
+	boot *fakeBoot
 }
 
 type fakeBox struct {
@@ -104,6 +107,7 @@ func (d *fakeDriver) box(id string) *fakeBox {
 	b := d.boxes[id]
 	if b == nil {
 		b = &fakeBox{guest: newFakeGuest()}
+		b.guest.boot = d.boot
 		d.boxes[id] = b
 	}
 	return b
@@ -404,6 +408,10 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// boot, when it is not nil, are the boot steps of the guest: each
+	// request other than hello, health and shutdown waits for its end
+	// (ready_test.go).
+	boot *fakeBoot
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -527,7 +535,11 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	g.mu.Lock()
 	g.reqs = append(g.reqs, req)
+	boot := g.boot
 	g.mu.Unlock()
+	if !boot.wait(req, st) {
+		return
+	}
 	ok := guestproto.Response{OK: true}
 	fail := func(f string, a ...any) {
 		_ = guestproto.WriteJSON(st, guestproto.Response{Error: fmt.Sprintf(f, a...)})
@@ -537,8 +549,9 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		g.mu.Lock()
 		limited := slices.Clone(g.limited)
 		features := slices.Clone(g.features)
+		step := g.boot.stepName()
 		g.mu.Unlock()
-		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features})
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features, Boot: step})
 	case guestproto.OpPortForward:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeaturePortForward)

@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -255,7 +254,7 @@ func (m *manager) pushAgentFiles(ctx context.Context, e *entry) error {
 	}
 	if err != nil || !resp.OK {
 		// The guest agent answered with an error.
-		return newError(CodeUnavailable, "See the helper log: "+filepath.Join(m.paths.SandboxRuntimeDir(sb.ID), "vmm.log"),
+		return newError(CodeUnavailable, "See the helper log: "+m.guestLog(sb.ID),
 			"the guest agent of sandbox %s did not write the agent files: %s", sb.Name, cleanText(resp.Error, maxErrText))
 	}
 	m.log.Info("sent the agent files to the sandbox", "sandbox", sb.Name, "files", len(files))

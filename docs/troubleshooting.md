@@ -225,7 +225,34 @@ The error is often "operation not permitted" when the sandbox starts.
    [The libkrun backend does not work](#the-libkrun-backend-does-not-work).
 
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
-or a large first pull can need more time. Start the sandbox again.
+or a large first pull can need more time. Start the sandbox again. If the
+sandbox runs, but a command fails with "is not ready", see
+[The guest is not ready](#the-guest-is-not-ready).
+
+## The guest is not ready
+
+After the kernel of the sandbox runs, `sandpit-init` does the boot steps: for
+example, it adds the Sandpit CA and makes the agent user. `sandpit run`,
+`sandpit create` and `sandpit start` wait for the end of these steps. When the
+wait takes more than one second, a progress line tells which step runs:
+
+```text
+create: waiting for the guest: install the Sandpit CA
+```
+
+The error "sandbox NAME is not ready after 1m0s" tells that the steps took
+more than 60 seconds. The command did not run, and it does not run later.
+
+1. Examine the load of the host. On a host with a heavy load, wait, and run
+   the command again.
+2. If the sandbox does not get ready, read its log. The hint of the error
+   gives the path.
+3. Start the sandbox again:
+
+   ```console
+   $ sandpit stop NAME
+   $ sandpit start NAME
+   ```
 
 ## The libkrun backend does not work
 

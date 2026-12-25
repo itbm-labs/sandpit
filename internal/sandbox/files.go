@@ -52,7 +52,7 @@ func (m *manager) copyFrom(ctx context.Context, key, p string, followLinks bool)
 	if xerr != nil {
 		return nil, xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -95,7 +95,7 @@ func (m *manager) copyTo(ctx context.Context, key, p string, tr io.Reader) error
 	if xerr != nil {
 		return xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return xerr
 	}

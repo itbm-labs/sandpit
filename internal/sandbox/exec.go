@@ -109,7 +109,9 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 	if xerr != nil {
 		return nil, xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	// The wait for the guest comes before the exec has an ID, so that a
+	// client that goes away leaves nothing behind.
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -257,6 +259,9 @@ func (m *manager) getExec(ctx context.Context, id string) (*Exec, error) {
 func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 	e, rt, gid, x, xerr := m.findExec(execID)
 	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := rt.waitReady(ctx, nil); xerr != nil {
 		return nil, xerr
 	}
 	sb, _ := m.snapshot(e)

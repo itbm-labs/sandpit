@@ -38,7 +38,7 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 	if sb.State == StateRemoving {
 		return nil, newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
 	}
-	return m.runOp(OpStart, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	return m.runOp(OpStart, sb.ID, sb.Name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		if err := lockEntry(ctx, e); err != nil {
 			return nil, nil, err
 		}
@@ -51,7 +51,7 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 		// The answer shows the ports that failed to open.
 		sb.PortStatus = m.portStatus(e)
 		return sb, nil, err
-	})
+	}))
 }
 
 // doStart starts a sandbox. The caller holds the operation lock.
@@ -353,7 +353,7 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	if ctx.Err() != nil {
 		return asError(ctx.Err(), CodeUnavailable)
 	}
-	hint := "See the helper log: " + filepath.Join(m.paths.SandboxRuntimeDir(sb.ID), "vmm.log")
+	hint := "See the helper log: " + m.guestLog(sb.ID)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
 	}
