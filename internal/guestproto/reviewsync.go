@@ -16,10 +16,13 @@ import (
 // version of such a file, and the guest agent writes it in the workspace,
 // but only while the sandbox still has the version that apply knew.
 //
-// The stream of OpReviewSync: an OK Response frame, then for each file one
-// ReviewSync frame and ReviewSync.Size raw bytes from the daemon, and one
-// ReviewSynced frame from the guest. The daemon closes the stream after the
-// last file.
+// The stream of OpReviewSync: an OK Response frame, then batches of files.
+// For each file of a batch, the daemon sends one ReviewSync frame and
+// ReviewSync.Size raw bytes. After the last file of the batch, the guest sends
+// one ReviewSynced frame for each file, in the same order. The daemon closes
+// the stream after the last batch. The files come in batches because the guest
+// can need a long time to look for the programs that write them, and one look
+// serves a batch.
 
 const (
 	// OpReviewSync writes the host version of applied files in the
@@ -29,6 +32,10 @@ const (
 	FeatureReviewSync = "review-sync"
 	// MaxReviewSyncBytes is the largest size of a file of OpReviewSync.
 	MaxReviewSyncBytes int64 = 8 << 20
+	// MaxReviewSyncBatch and MaxReviewSyncBatchBytes limit the files of one
+	// batch and their content.
+	MaxReviewSyncBatch            = 64
+	MaxReviewSyncBatchBytes int64 = 2 * MaxReviewSyncBytes
 )
 
 // ReviewSync is one file of an OpReviewSync stream.
@@ -49,6 +56,15 @@ type ReviewSync struct {
 	Mode uint32 `json:"mode,omitempty"`
 	// Time is the modification time of the host file in Unix nanoseconds.
 	Time int64 `json:"time,omitempty"`
+	// More tells that the batch has another file after this one.
+	More bool `json:"more,omitempty"`
+}
+
+// ReviewSyncFile is one item of an OpReviewSync stream with the content of its
+// file.
+type ReviewSyncFile struct {
+	Item ReviewSync
+	Data []byte
 }
 
 // Results of ReviewSynced.
@@ -126,6 +142,43 @@ func ReadReviewSync(r io.Reader) (ReviewSync, []byte, error) {
 		return ReviewSync{}, nil, err
 	}
 	return s, data, nil
+}
+
+// WriteReviewSyncBatch writes the files as one batch.
+func WriteReviewSyncBatch(w io.Writer, files []ReviewSyncFile) error {
+	for i, f := range files {
+		f.Item.More = i < len(files)-1
+		if err := WriteReviewSync(w, f.Item, f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReadReviewSyncBatch reads one batch. It returns io.EOF when the stream ends
+// before the batch.
+func ReadReviewSyncBatch(r io.Reader) ([]ReviewSyncFile, error) {
+	var files []ReviewSyncFile
+	size := int64(0)
+	for {
+		s, data, err := ReadReviewSync(r)
+		if err != nil {
+			if len(files) > 0 && errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+		files = append(files, ReviewSyncFile{Item: s, Data: data})
+		size += s.Size
+		switch {
+		case len(files) > MaxReviewSyncBatch:
+			return nil, fmt.Errorf("a batch has more than %d files", MaxReviewSyncBatch)
+		case size > MaxReviewSyncBatchBytes:
+			return nil, fmt.Errorf("a batch has more than %d bytes", MaxReviewSyncBatchBytes)
+		case !s.More:
+			return files, nil
+		}
+	}
 }
 
 // ReadReviewSynced reads the answer of the guest to one item. A result that

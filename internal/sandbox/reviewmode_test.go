@@ -52,9 +52,10 @@ type fakeUpper struct {
 	scans  int
 	gets   [][]string
 	prunes [][]guestproto.ReviewPrune
-	// synced are the items of OpReviewSync. syncResult is the answer to each
-	// one, or empty.
+	// synced are the items of OpReviewSync, and batches the sizes of their
+	// batches. syncResult is the answer to each one, or empty.
 	synced     []guestproto.ReviewSync
+	batches    []int
 	syncResult string
 }
 
@@ -248,38 +249,46 @@ func (u *fakeUpper) serve(req guestproto.Request, st net.Conn) {
 // sync takes host versions as the guest agent does.
 func (u *fakeUpper) sync(st net.Conn) {
 	for {
-		it, data, err := guestproto.ReadReviewSync(st)
+		files, err := guestproto.ReadReviewSyncBatch(st)
 		if err != nil {
 			return
 		}
-		res := guestproto.SyncDone
-		u.mu.Lock()
-		u.synced = append(u.synced, it)
-		e, ok := u.entries[it.Path]
-		have := ""
-		if ok && e.Type == guestproto.ReviewFile {
-			have = e.SHA256
-		}
-		mode := e.Mode
-		switch {
-		case u.syncResult != "":
-			res = u.syncResult
-		case have != it.Have:
-			res = guestproto.SyncChanged
-		case it.Remove:
-			delete(u.entries, it.Path)
-		}
-		u.mu.Unlock()
-		if res == guestproto.SyncDone && !it.Remove {
-			if it.Mode != 0 {
-				mode = it.Mode
+		u.set(func(u *fakeUpper) { u.batches = append(u.batches, len(files)) })
+		for _, f := range files {
+			if guestproto.WriteJSON(st, guestproto.ReviewSynced{Result: u.syncFile(f.Item, f.Data)}) != nil {
+				return
 			}
-			u.put(guestproto.ReviewEntry{Path: it.Path, Type: guestproto.ReviewFile, Mode: mode, Size: it.Size, SHA256: it.SHA256}, data)
-		}
-		if guestproto.WriteJSON(st, guestproto.ReviewSynced{Result: res}) != nil {
-			return
 		}
 	}
+}
+
+// syncFile takes one host version, and gives the result.
+func (u *fakeUpper) syncFile(it guestproto.ReviewSync, data []byte) string {
+	res := guestproto.SyncDone
+	u.mu.Lock()
+	u.synced = append(u.synced, it)
+	e, ok := u.entries[it.Path]
+	have := ""
+	if ok && e.Type == guestproto.ReviewFile {
+		have = e.SHA256
+	}
+	mode := e.Mode
+	switch {
+	case u.syncResult != "":
+		res = u.syncResult
+	case have != it.Have:
+		res = guestproto.SyncChanged
+	case it.Remove:
+		delete(u.entries, it.Path)
+	}
+	u.mu.Unlock()
+	if res == guestproto.SyncDone && !it.Remove {
+		if it.Mode != 0 {
+			mode = it.Mode
+		}
+		u.put(guestproto.ReviewEntry{Path: it.Path, Type: guestproto.ReviewFile, Mode: mode, Size: it.Size, SHA256: it.SHA256}, data)
+	}
+	return res
 }
 
 // text gives the content of the file p in the upper layer.

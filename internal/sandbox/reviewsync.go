@@ -169,17 +169,31 @@ func (rt *runtime) sendHost(ctx context.Context, list []review.HostVersion, resu
 	defer st.Close()
 	stop := context.AfterFunc(ctx, func() { st.Close() })
 	defer stop()
-	for _, v := range list {
-		answer, err := syncOne(st, v)
+	for len(list) > 0 {
+		n := syncBatch(list)
+		err := sendBatch(st, list[:n], result)
 		if err != nil {
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			}
 			return fmt.Errorf("send the host version of an applied file: %w", err)
 		}
-		result(v, answer)
+		list = list[n:]
 	}
 	return nil
+}
+
+// syncBatch gives the number of the versions at the start of list that go in
+// one batch.
+func syncBatch(list []review.HostVersion) int {
+	size := int64(0)
+	for i, v := range list {
+		size += v.Item.Size
+		if i == guestproto.MaxReviewSyncBatch || i > 0 && size > guestproto.MaxReviewSyncBatchBytes {
+			return i
+		}
+	}
+	return len(list)
 }
 
 // hostChanged makes the reviewLoop of a running sandbox look at the host now.
@@ -192,14 +206,24 @@ func (m *manager) hostChanged(e *entry) {
 	}
 }
 
-// syncOne sends one host version and reads the answer.
-func syncOne(st net.Conn, v review.HostVersion) (string, error) {
-	if err := guestproto.WriteReviewSync(st, v.Item, v.Data); err != nil {
-		return "", err
+// sendBatch sends one batch of host versions and reads the answers.
+func sendBatch(st net.Conn, list []review.HostVersion, result func(review.HostVersion, string)) error {
+	files := make([]guestproto.ReviewSyncFile, len(list))
+	for i, v := range list {
+		files[i] = guestproto.ReviewSyncFile{Item: v.Item, Data: v.Data}
 	}
-	answer, err := guestproto.ReadReviewSynced(st)
-	if errors.Is(err, io.EOF) {
-		err = io.ErrUnexpectedEOF
+	if err := guestproto.WriteReviewSyncBatch(st, files); err != nil {
+		return err
 	}
-	return answer.Result, err
+	for _, v := range list {
+		answer, err := guestproto.ReadReviewSynced(st)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return err
+		}
+		result(v, answer.Result)
+	}
+	return nil
 }

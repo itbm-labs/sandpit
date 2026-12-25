@@ -72,25 +72,27 @@ func (a *agent) reviewSync(st net.Conn) {
 		return
 	}
 	for {
-		item, data, err := guestproto.ReadReviewSync(st)
+		files, err := guestproto.ReadReviewSyncBatch(st)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				a.log.printf("review.sync: %v", err)
 			}
 			return
 		}
-		res := guestproto.ReviewSynced{Result: guestproto.SyncDone}
-		switch err := s.sync(item, data); {
-		case errors.Is(err, errSyncBusy):
-			res.Result = guestproto.SyncBusy
-		case errors.Is(err, errSyncChanged):
-			res.Result = guestproto.SyncChanged
-		case err != nil:
-			res.Result = guestproto.SyncFailed
-			a.log.printf("review.sync: cannot write the host version of a file: %s", replayErrText(err))
-		}
-		if err := guestproto.WriteJSON(st, res); err != nil {
-			return
+		for _, err := range s.sync(files) {
+			res := guestproto.ReviewSynced{Result: guestproto.SyncDone}
+			switch {
+			case errors.Is(err, errSyncBusy):
+				res.Result = guestproto.SyncBusy
+			case errors.Is(err, errSyncChanged):
+				res.Result = guestproto.SyncChanged
+			case err != nil:
+				res.Result = guestproto.SyncFailed
+				a.log.printf("review.sync: cannot write the host version of a file: %s", replayErrText(err))
+			}
+			if err := guestproto.WriteJSON(st, res); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -116,18 +118,83 @@ func (a *agent) openReviewSync() (*reviewSyncer, error) {
 type reviewSyncer struct {
 	root     *os.Root
 	procRoot string
-	// noLease makes openForWrite use procRoot also when the kernel has
-	// leases. Only the tests set it.
+	// noLease makes findWriters use procRoot also when the kernel has leases.
+	// Only the tests set it.
 	noLease bool
-	// between runs after a change and before the second check. Only the
-	// tests set it.
+	// between runs after the changes and before the second look for writers.
+	// Only the tests set it.
 	between func()
 }
 
-// sync makes the entry of it the host version, which has the content data.
-func (s *reviewSyncer) sync(it guestproto.ReviewSync, data []byte) error {
+// syncFile is one file of a batch.
+type syncFile struct {
+	it   guestproto.ReviewSync
+	data []byte
+	// f is the file of the sandbox, open for reading, and fi its information
+	// before the change. f is nil when the agent has no file to change.
+	f  *os.File
+	fi fs.FileInfo
+	// create tells that the sandbox has no entry, and that the host has a
+	// file.
+	create bool
+	// busy tells that a process has f open for writing.
+	busy bool
+	// old is the second name of f after the change, or empty. now is the
+	// information of the new file, or nil after a removal.
+	old string
+	now fs.FileInfo
+	err error
+}
+
+// sync makes the entries of the files the host versions, and gives one error
+// or nil for each file.
+//
+// The search for writers can be slow. So sync looks one time for all files,
+// changes all, and then looks one time again.
+func (s *reviewSyncer) sync(files []guestproto.ReviewSyncFile) []error {
+	all := make([]*syncFile, len(files))
+	for i, sf := range files {
+		c := &syncFile{it: sf.Item, data: sf.Data}
+		all[i] = c
+		c.err = s.open(c)
+		if c.f != nil {
+			defer c.f.Close()
+		}
+	}
+	s.findWriters(all)
+	for _, c := range all {
+		switch {
+		case c.err != nil:
+		case c.busy:
+			c.err = errSyncBusy
+		case c.create:
+			c.err = s.create(c.it, c.data)
+		case c.f != nil && c.it.Remove:
+			c.err = s.remove(c)
+		case c.f != nil:
+			c.err = s.replace(c)
+		}
+	}
+	if s.between != nil {
+		s.between()
+	}
+	s.findWriters(all)
+	errs := make([]error, len(all))
+	for i, c := range all {
+		if c.old != "" {
+			c.err = s.finish(c)
+		}
+		errs[i] = c.err
+	}
+	return errs
+}
+
+// open looks at the entry of c. It opens the file that the agent has to
+// change, or sets c.create.
+func (s *reviewSyncer) open(c *syncFile) error {
+	it := c.it
 	if !it.Remove {
-		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != it.SHA256 {
+		if sum := sha256.Sum256(c.data); hex.EncodeToString(sum[:]) != it.SHA256 {
 			return errors.New("the content does not have its SHA-256")
 		}
 	}
@@ -140,13 +207,11 @@ func (s *reviewSyncer) sync(it guestproto.ReviewSync, data []byte) error {
 	fi, err := s.root.Lstat(it.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		switch {
-		case it.Remove:
-			return nil
-		case it.Have != "":
+		if !it.Remove && it.Have != "" {
 			return errSyncChanged
 		}
-		return s.create(it, data)
+		c.create = !it.Remove
+		return nil
 	case err != nil:
 		return err
 	case !fi.Mode().IsRegular():
@@ -156,19 +221,18 @@ func (s *reviewSyncer) sync(it guestproto.ReviewSync, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if fi, err = s.check(it, f, fi); err != nil || fi == nil {
+	if c.fi, err = check(it, f, fi); err != nil || c.fi == nil {
+		f.Close()
 		return err
 	}
-	if it.Remove {
-		return s.remove(it, f, fi)
-	}
-	return s.replace(it, data, f, fi)
+	c.f = f
+	return nil
 }
 
-// check tells if the agent can change the file f of it. It gives the
-// information of the file, or nil when the file is the host version already.
-func (s *reviewSyncer) check(it guestproto.ReviewSync, f *os.File, want fs.FileInfo) (fs.FileInfo, error) {
+// check tells if the agent can change the file f of it, when no process writes
+// the file. It gives the information of the file, or nil when the file is the
+// host version already.
+func check(it guestproto.ReviewSync, f *os.File, want fs.FileInfo) (fs.FileInfo, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -189,83 +253,93 @@ func (s *reviewSyncer) check(it guestproto.ReviewSync, f *os.File, want fs.FileI
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
 		return nil, errSyncChanged
 	}
-	if s.openForWrite(f, fi) {
-		return nil, errSyncBusy
-	}
 	return fi, nil
 }
 
-// touched tells if a process wrote the file f, or can still write it. fi is
-// the information of the file before the change.
-func (s *reviewSyncer) touched(f *os.File, fi fs.FileInfo) error {
-	if s.between != nil {
-		s.between()
+// replace writes the new version over the file of c, and keeps the file under
+// the name c.old.
+func (s *reviewSyncer) replace(c *syncFile) error {
+	mode := c.fi.Mode().Perm()
+	if c.it.Mode != 0 {
+		mode = fs.FileMode(c.it.Mode)
 	}
-	if s.openForWrite(f, fi) {
-		return errSyncBusy
-	}
-	now, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if now.Size() != fi.Size() || !now.ModTime().Equal(fi.ModTime()) {
-		return errSyncChanged
-	}
-	return nil
-}
-
-// replace writes the new version over the file f.
-func (s *reviewSyncer) replace(it guestproto.ReviewSync, data []byte, f *os.File, fi fs.FileInfo) error {
-	mode := fi.Mode().Perm()
-	if it.Mode != 0 {
-		mode = fs.FileMode(it.Mode)
-	}
-	tmp, err := s.write(it, data, mode, fi)
+	tmp, err := s.write(c.it, c.data, mode, c.fi)
 	if err != nil {
 		return err
 	}
 	defer s.root.Remove(tmp)
-	// A second name keeps the old file until the last check.
-	old := syncName(it.Path)
-	if err := s.root.Link(it.Path, old); err != nil {
+	if c.now, err = s.root.Lstat(tmp); err != nil {
 		return err
 	}
-	defer s.root.Remove(old)
-	for _, p := range []string{old, it.Path} {
-		if now, err := s.root.Lstat(p); err != nil || !os.SameFile(now, fi) {
+	old := syncName(c.it.Path)
+	if err := s.root.Link(c.it.Path, old); err != nil {
+		return err
+	}
+	for _, p := range []string{old, c.it.Path} {
+		if now, err := s.root.Lstat(p); err != nil || !os.SameFile(now, c.fi) {
+			_ = s.root.Remove(old)
 			return errSyncChanged
 		}
 	}
-	if err := s.root.Rename(tmp, it.Path); err != nil {
+	if err := s.root.Rename(tmp, c.it.Path); err != nil {
+		_ = s.root.Remove(old)
 		return err
 	}
-	if err := s.touched(f, fi); err != nil {
-		if rerr := s.root.Rename(old, it.Path); rerr != nil {
-			return rerr
-		}
-		return err
-	}
+	c.old = old
 	return nil
 }
 
-// remove removes the file f.
-func (s *reviewSyncer) remove(it guestproto.ReviewSync, f *os.File, fi fs.FileInfo) error {
-	old := syncName(it.Path)
-	if err := s.root.Rename(it.Path, old); err != nil {
+// remove takes the file of c away, and keeps it under the name c.old.
+func (s *reviewSyncer) remove(c *syncFile) error {
+	old := syncName(c.it.Path)
+	if err := s.root.Rename(c.it.Path, old); err != nil {
 		return err
 	}
-	defer s.root.Remove(old)
-	err := errSyncChanged
-	if now, lerr := s.root.Lstat(old); lerr == nil && os.SameFile(now, fi) {
-		err = s.touched(f, fi)
+	if now, err := s.root.Lstat(old); err != nil || !os.SameFile(now, c.fi) {
+		return errors.Join(errSyncChanged, s.putBack(old, c.it.Path))
 	}
-	if err != nil {
-		// Link does not write over a file that a process made in this time.
-		if lerr := s.root.Link(old, it.Path); lerr != nil && !errors.Is(lerr, fs.ErrExist) {
-			return lerr
+	c.old = old
+	return nil
+}
+
+// finish ends the change of c. When a process wrote the old file, or can still
+// write it, the process gets its file back.
+func (s *reviewSyncer) finish(c *syncFile) error {
+	err := errSyncBusy
+	if !c.busy {
+		now, serr := c.f.Stat()
+		switch {
+		case serr != nil:
+			err = serr
+		case now.Size() == c.fi.Size() && now.ModTime().Equal(c.fi.ModTime()):
+			return s.root.Remove(c.old)
+		default:
+			err = errSyncChanged
 		}
 	}
+	var rerr error
+	if c.it.Remove {
+		rerr = s.putBack(c.old, c.it.Path)
+	} else if now, lerr := s.root.Lstat(c.it.Path); lerr == nil && os.SameFile(now, c.now) {
+		rerr = s.root.Rename(c.old, c.it.Path)
+	} else {
+		// Another process replaced or removed the new file. That is the last
+		// version, as it would be without the agent.
+		rerr = s.root.Remove(c.old)
+	}
+	if rerr != nil {
+		return rerr
+	}
 	return err
+}
+
+// putBack gives the file old the name p again. It does not write over a file
+// that a process made in the meantime.
+func (s *reviewSyncer) putBack(old, p string) error {
+	if err := s.root.Link(old, p); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return s.root.Remove(old)
 }
 
 // create writes a file where the sandbox has no entry.
@@ -326,21 +400,51 @@ func syncName(p string) string {
 	return path.Join(path.Dir(p), syncPrefix+rand.Text())
 }
 
-// openForWrite tells if a process has the file f open for writing. fi is the
-// information of f, which is open for reading. It does not find a process that
-// maps the file in its memory and then closes it.
-func (s *reviewSyncer) openForWrite(f *os.File, fi fs.FileInfo) bool {
-	if !s.noLease {
-		if busy, ok := leaseBusy(f); ok {
-			return busy
+// findWriters sets busy for each file that a process has open for writing. It
+// does not find a process that maps the file in its memory and then closes it.
+func (s *reviewSyncer) findWriters(files []*syncFile) {
+	var rest []*syncFile
+	for _, c := range files {
+		if c.f == nil || c.err != nil {
+			continue
+		}
+		var ok bool
+		if !s.noLease {
+			c.busy, ok = leaseBusy(c.f)
+		}
+		if !ok {
+			rest = append(rest, c)
 		}
 	}
-	// gVisor has no leases. The files of all processes tell it too, but a
-	// sandbox can have many of them.
+	if len(rest) > 0 {
+		s.findInProc(rest)
+	}
+}
+
+// fileID names a file of the system.
+type fileID struct{ dev, ino uint64 }
+
+// findInProc is findWriters for a system with no leases (gVisor). It reads the
+// open files of all processes, and a sandbox can have many of them.
+func (s *reviewSyncer) findInProc(files []*syncFile) {
+	byID := make(map[fileID][]*syncFile, len(files))
+	for _, c := range files {
+		st, ok := c.fi.Sys().(*syscall.Stat_t)
+		// A file that nobody can find counts as busy.
+		c.busy = !ok
+		if ok {
+			id := fileID{uint64(st.Dev), uint64(st.Ino)}
+			byID[id] = append(byID[id], c)
+		}
+	}
 	procs, err := os.ReadDir(s.procRoot)
 	if err != nil {
-		return true
+		for _, c := range files {
+			c.busy = true
+		}
+		return
 	}
+	var st unix.Stat_t
 	for _, p := range procs {
 		if _, err := strconv.Atoi(p.Name()); err != nil {
 			continue
@@ -349,8 +453,11 @@ func (s *reviewSyncer) openForWrite(f *os.File, fi fs.FileInfo) bool {
 		// A process that ended has no files.
 		fds, _ := os.ReadDir(filepath.Join(dir, "fd"))
 		for _, fd := range fds {
-			cur, err := os.Stat(filepath.Join(dir, "fd", fd.Name()))
-			if err != nil || !os.SameFile(cur, fi) {
+			if unix.Stat(filepath.Join(dir, "fd", fd.Name()), &st) != nil {
+				continue
+			}
+			open := byID[fileID{uint64(st.Dev), uint64(st.Ino)}]
+			if len(open) == 0 {
 				continue
 			}
 			info, err := readLimited(filepath.Join(dir, "fdinfo", fd.Name()), 4096)
@@ -358,11 +465,12 @@ func (s *reviewSyncer) openForWrite(f *os.File, fi fs.FileInfo) bool {
 				continue
 			}
 			if flags, ok := fdFlags(string(info)); !ok || flags&syscall.O_ACCMODE != syscall.O_RDONLY {
-				return true
+				for _, c := range open {
+					c.busy = true
+				}
 			}
 		}
 	}
-	return false
 }
 
 // leaseBusy asks the kernel for a read lease of the file f, which is open for

@@ -1,8 +1,10 @@
 package sandbox
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -157,6 +159,66 @@ func TestReviewScanTook(t *testing.T) {
 	}
 	if all := time.Since(from); all < hold || res.took <= 0 || res.took >= hold {
 		t.Errorf("a scan of %v tells that it took %v", all, res.took)
+	}
+}
+
+// Many host versions go in batches, and each one gets its answer.
+func TestReviewHostVersionsBatches(t *testing.T) {
+	te := newTestEnv(t, withLiveReader)
+	sb, ws, u := reviewBox(te, "proj")
+	const files = 2*guestproto.MaxReviewSyncBatch + 3
+	name := func(i int) string { return fmt.Sprintf("n%03d", i) }
+	for i := range files {
+		u.file(name(i), "agent\n")
+	}
+	te.waitBase(sb.ID, name(files-1))
+	if res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{}); err != nil || res.Applied != files {
+		t.Fatalf("apply %+v, %v", res, err)
+	}
+	// The host changes the files in one step: the scans do not run.
+	te.mi.mu.Lock()
+	e := te.mi.byID[sb.ID]
+	te.mi.mu.Unlock()
+	if err := lockReview(bg, e); err != nil {
+		t.Fatal(err)
+	}
+	for i := range files {
+		writeText(t, filepath.Join(ws, name(i)), fmt.Sprintf("host %d\n", i))
+	}
+	unlockReview(e)
+	te.scanNow(sb.ID)
+	for i := range files {
+		waitUpper(t, u, name(i), fmt.Sprintf("host %d\n", i))
+	}
+	u.set(func(u *fakeUpper) {
+		if want := []int{guestproto.MaxReviewSyncBatch, guestproto.MaxReviewSyncBatch, 3}; !slices.Equal(u.batches, want) {
+			t.Errorf("the batches have %v files, want %v", u.batches, want)
+		}
+	})
+}
+
+func TestSyncBatch(t *testing.T) {
+	list := func(sizes ...int64) (out []review.HostVersion) {
+		for _, n := range sizes {
+			out = append(out, review.HostVersion{Item: guestproto.ReviewSync{Size: n}})
+		}
+		return out
+	}
+	const most = guestproto.MaxReviewSyncBytes
+	for _, c := range []struct {
+		list []review.HostVersion
+		want int
+	}{
+		{list(1), 1},
+		{list(most, most), 2},
+		{list(most, most, 1), 2},
+		{list(most, 1, most), 2},
+		{list(make([]int64, guestproto.MaxReviewSyncBatch)...), guestproto.MaxReviewSyncBatch},
+		{list(make([]int64, guestproto.MaxReviewSyncBatch+1)...), guestproto.MaxReviewSyncBatch},
+	} {
+		if got := syncBatch(c.list); got != c.want {
+			t.Errorf("%d versions: a batch of %d, want %d", len(c.list), got, c.want)
+		}
 	}
 }
 

@@ -236,7 +236,7 @@ func TestReviewSyncBusy(t *testing.T) {
 			if closed {
 				want = errSyncChanged
 			}
-			if err := s.sync(it, data); err != want {
+			if err := s.sync([]guestproto.ReviewSyncFile{{Item: it, Data: data}})[0]; err != want {
 				t.Errorf("%v, want %v", err, want)
 			}
 			if got := readTestFile(t, p); got != before+"late\n" {
@@ -246,6 +246,96 @@ func TestReviewSyncBusy(t *testing.T) {
 				t.Errorf("the program does not have the file of the workspace: %v", err)
 			}
 			late.Close()
+			checkNoTemp(t, work)
+		})
+	}
+}
+
+// The guest agent changes the files of a batch together, and each file has its
+// own answer.
+func TestReviewSyncBatch(t *testing.T) {
+	for name, noLease := range map[string]bool{"lease": false, "no lease": true} {
+		t.Run(name, func(t *testing.T) {
+			work := t.TempDir()
+			for _, p := range []string{"a", "busy", "late", "gone", "lost", "other", "saved"} {
+				writeTestFile(t, filepath.Join(work, p), "one\n", 0o644)
+			}
+			root, err := os.OpenRoot(work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			open := func(p string) *os.File {
+				f, err := os.OpenFile(filepath.Join(work, p), os.O_RDWR|os.O_APPEND, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { f.Close() })
+				return f
+			}
+			reader := func(p string) *os.File {
+				f, err := os.Open(filepath.Join(work, p))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { f.Close() })
+				return f
+			}
+			open("busy")
+			late, lost, saved := reader("late"), reader("lost"), reader("saved")
+			s := &reviewSyncer{root: root, procRoot: selfProc(t), noLease: noLease}
+			s.between = func() {
+				for _, f := range []*os.File{late, lost, saved} {
+					w, err := os.OpenFile(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), os.O_RDWR|os.O_APPEND, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { w.Close() })
+					if _, err := w.WriteString("late\n"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// An editor saves the file with a new file and a rename.
+				writeTestFile(t, filepath.Join(work, "tmp"), "saved\n", 0o644)
+				if err := os.Rename(filepath.Join(work, "tmp"), filepath.Join(work, "saved")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var files []guestproto.ReviewSyncFile
+			var want []error
+			add := func(p, have, body string, remove bool, err error) {
+				it := guestproto.ReviewSync{Path: p, Remove: remove}
+				if have != "" {
+					it.Have = sha256Hex(have)
+				}
+				if !remove {
+					it.SHA256, it.Size = sha256Hex(body), int64(len(body))
+				}
+				files, want = append(files, guestproto.ReviewSyncFile{Item: it, Data: []byte(body)}), append(want, err)
+			}
+			add("a", "one\n", "two\n", false, nil)
+			add("a", "one\n", "three\n", false, errSyncChanged)
+			add("busy", "one\n", "two\n", false, errSyncBusy)
+			add("gone", "one\n", "", true, nil)
+			add("late", "one\n", "two\n", false, errSyncBusy)
+			add("lost", "one\n", "", true, errSyncBusy)
+			add("new", "", "new\n", false, nil)
+			add("other", "x\n", "two\n", false, errSyncChanged)
+			add("saved", "one\n", "two\n", false, errSyncBusy)
+			for i, err := range s.sync(files) {
+				if err != want[i] {
+					t.Errorf("%s: %v, want %v", files[i].Item.Path, err, want[i])
+				}
+			}
+			for p, want := range map[string]string{"a": "two\n", "busy": "one\n", "late": "one\nlate\n", "lost": "one\nlate\n",
+				"new": "new\n", "other": "one\n", "saved": "saved\n"} {
+				if got := readTestFile(t, filepath.Join(work, p)); got != want {
+					t.Errorf("%s has %q, want %q", p, got, want)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(work, "gone")); !os.IsNotExist(err) {
+				t.Errorf("gone: %v", err)
+			}
 			checkNoTemp(t, work)
 		})
 	}
@@ -283,8 +373,9 @@ func TestReviewSyncWriters(t *testing.T) {
 		t.Helper()
 		for _, noLease := range []bool{false, true} {
 			s := &reviewSyncer{procRoot: proc, noLease: noLease}
-			if got := s.openForWrite(f, fi); got != want {
-				t.Errorf("no lease %v: open for writing %v, want %v", noLease, got, want)
+			c := &syncFile{f: f, fi: fi}
+			if s.findWriters([]*syncFile{c}); c.busy != want {
+				t.Errorf("no lease %v: open for writing %v, want %v", noLease, c.busy, want)
 			}
 		}
 	}

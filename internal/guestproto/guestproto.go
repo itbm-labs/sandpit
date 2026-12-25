@@ -40,9 +40,9 @@
 //     ReviewBatch frames, and OpReviewGet writes a tar stream of the
 //     entries of Request.Paths.
 //   - OpReviewSync: after an OK Response frame, the daemon writes the host
-//     versions of applied files as ReviewSync frames with their content,
-//     and the guest answers each one with a ReviewSynced frame (see
-//     reviewsync.go).
+//     versions of applied files as batches of ReviewSync frames with their
+//     content, and the guest answers each one with a ReviewSynced frame
+//     (see reviewsync.go).
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.

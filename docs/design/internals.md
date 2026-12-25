@@ -646,7 +646,7 @@ Review mode, OAuth logins and template save add seven more optional calls:
 | `review.list` | `review` | The entries of the upper layer of the review overlay, as `ReviewBatch` frames. With `no_hash` (feature `review-scan`), the entries have no SHA-256. |
 | `review.boot` | `review-scan` | The entries that the upper layer had at the start of the sandbox, after the prune, in the same frames. |
 | `review.get` | `review` | A tar stream of the named entries of the upper layer. |
-| `review.sync` | `review-sync` | The host versions of applied files (`ReviewSync`), with one answer for each file (`ReviewSynced`). |
+| `review.sync` | `review-sync` | The host versions of applied files (`ReviewSync`), in batches, with one answer for each file (`ReviewSynced`). |
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
@@ -1322,6 +1322,8 @@ writes the host version in the merged view, as a program of the sandbox does.
 - After each scan, `reviewRun.syncHost` looks for applied files whose host
   version is not the version of the sandbox (`State.HostVersions`). It sends
   at most 256 files and 32 MiB in one round, and no file of more than 8 MiB.
+- The files go in batches of at most 64 files and 16 MiB, so that the guest
+  agent looks for the writers of the files only two times for each batch.
 - Each item has the SHA-256 of the file that the sandbox must still have. The
   guest agent changes nothing when the sandbox has another file, when the
   file has two hard links, or when a process has the file open for writing.
@@ -1330,9 +1332,9 @@ writes the host version in the merged view, as a program of the sandbox does.
 - A round has at most 20 seconds, because it holds the review lock. After a
   slow round, the next one waits at least four times the duration.
 - The guest agent writes a temporary file in the same folder and renames it
-  over the file. It keeps the old file under a second name, and then looks for
-  writers again. When a process opened the old file in the meantime, the
-  process gets its file back.
+  over the file. It keeps the old file under a second name. After the changes
+  of the batch, it looks for writers again. When a process opened the old file
+  in the meantime, the process gets its file back.
 - For each file that the sandbox took, `State.TakeHost` sets the applied
   record and the base record to the host version. The next start then removes
   the entry from the upper layer, as before.
