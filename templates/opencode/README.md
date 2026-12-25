@@ -40,7 +40,8 @@ $ sandpit run opencode
 - OpenCode Zen (`OPENCODE_API_KEY`) has no built-in service. To use it, make
   a [custom secret](../../docs/credentials.md#custom-secrets) for
   `opencode.ai`.
-- To get a new version of OpenCode, upgrade Sandpit.
+- To get a new version of OpenCode, use `sandpit agent update opencode`. See
+  [Agent versions](../../docs/templates.md#agent-versions).
 
 ## Build
 

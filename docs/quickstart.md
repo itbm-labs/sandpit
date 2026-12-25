@@ -123,6 +123,8 @@ The command does these steps:
    `ghcr.io/itbm-labs/sandpit/base:1`, and adds Claude Code from the npm
    registry. This happens once for each Sandpit version. See
    [Agent templates on first use](templates.md#agent-templates-on-first-use).
+   To use the newest version of an agent, see
+   [Agent versions](templates.md#agent-versions).
 2. It makes the sandbox `claude-my-app` for this folder and this agent.
 3. It mounts `~/src/my-app` in the sandbox at the same path.
 4. It starts Claude Code in that folder and attaches your terminal.

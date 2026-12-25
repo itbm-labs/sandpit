@@ -37,7 +37,8 @@ $ sandpit run kiro
   auto-updater and the telemetry. Your own settings in
   `~/.kiro/settings/cli.json` can override it.
 - Kiro sign-in in the browser does not work in the sandbox. Use an API key.
-- To get a new version of Kiro CLI, upgrade Sandpit.
+- To get a new version of Kiro CLI, use `sandpit agent update kiro`. See
+  [Agent versions](../../docs/templates.md#agent-versions).
 
 ## Build
 

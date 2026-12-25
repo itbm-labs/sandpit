@@ -94,6 +94,8 @@ network:
   upstream_proxy: http://proxy.example.com:3128
 agents:
   claude: registry.example.com/team/claude-code:1
+  codex:
+    version: latest
 ssh_agent:
   socket: ""
 file_events:
@@ -156,7 +158,8 @@ drivers:
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
-| `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
+| `agents.<name>.template` | empty | A template reference. It changes the default template of the agent. The short form `<name>: <template>` is the same. A change has an effect at once for new sandboxes. See [Use a custom template as the default of an agent](templates.md#use-a-custom-template-as-the-default-of-an-agent). |
+| `agents.<name>.version` | `pinned` | The version of the agent in new sandboxes: `pinned` (the version that the Sandpit project tested), `latest` or a version number. It applies to the official template of the agent, so an agent has a `template` or a `version`, not both. `sandpit agent update` changes this key. A change has an effect at once for new sandboxes. A Sandpit version that is older than this key does not read a settings file with it. See [Agent versions](templates.md#agent-versions). |
 | `ssh_agent.socket` | empty | The socket of the SSH agent on the host that the daemon forwards to sandboxes. Empty means the first socket of a fixed list that passes the checks of the daemon. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. The daemon reads the value for each new guest connection, so a change has an effect at once, also for running sandboxes. See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host). |
 | `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. In review mode on Linux hosts, with gVisor or a microVM backend, the setting makes the sandbox look for changed files again (see [Limits of review mode](workspaces.md#limits-of-review-mode) and [Host changes in a microVM](workspaces.md#host-changes-in-a-microvm)). A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
 | `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. The daemon also watches at most a quarter of the host limit `fs.inotify.max_user_watches` for each sandbox. Above the lower number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. This key does not apply on macOS. See [Large workspaces](workspaces.md#large-workspaces). |
@@ -555,7 +558,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
@@ -630,6 +633,7 @@ read the XDG variables there.
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |
 | `<data>/daemon-id` | The ID of the daemon. It stays the same when the daemon restarts. |
+| `<data>/agent-versions.json` | The versions of the agents that are not the pinned versions, with the checksums of their files, and the result of the last check for new versions. When you delete the file, the daemon gets the checksums from the vendors again. |
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
 | `<data>/host-mounts/` | The host mounts of kits. |

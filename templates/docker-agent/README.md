@@ -59,7 +59,8 @@ $ sandpit run docker-agent
   docker-agent run --yolo my-agent.yaml`. Your file gets the MCP gateway
   only when it has an entry that reads the two variables and has
   `allow_private_ips: true`.
-- To get a new version of Docker Agent, upgrade Sandpit.
+- To get a new version of Docker Agent, use `sandpit agent update
+  docker-agent`. See [Agent versions](../../docs/templates.md#agent-versions).
 
 ## Build
 

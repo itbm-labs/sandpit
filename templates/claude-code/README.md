@@ -46,7 +46,8 @@ See [OAuth logins](../../docs/credentials.md#oauth-logins).
   `platform.claude.com:443` and `console.anthropic.com:443`, so that a
   login in the sandbox works.
 - The auto-updater and non-essential network traffic are off. To get a new
-  version of Claude Code, upgrade Sandpit.
+  version of Claude Code, use `sandpit agent update claude`. See
+  [Agent versions](../../docs/templates.md#agent-versions).
 
 ## Build
 

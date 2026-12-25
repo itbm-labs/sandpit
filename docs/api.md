@@ -292,6 +292,7 @@ with an operation object:
 | `sandbox.recreate` | `POST /v1/sandboxes/{id}/recreate` | The sandbox ID. |
 | `sandbox.import` | `POST /v1/sandboxes/import` | The name of the new sandbox. |
 | `mcp.login` | `POST /v1/mcp/servers/{scope}/{name}/login` | The server, as `<scope>/<name>`. |
+| `agent.update` | `POST /v1/agents/{name}/update` | The agent. |
 
 The `state` of an operation is `pending`, `running`, `succeeded` or
 `failed`. Poll `GET /v1/operations/{id}`, or read the `operation` events of
@@ -299,16 +300,17 @@ the event stream. The daemon keeps a finished operation for 1 hour.
 
 - A failed operation has `error`, with the fields of an error answer.
 - When it ends, an operation has `sandbox` with the sandbox, and a
-  `template.pull`, a `template.save` or a `template.import` has `template`
-  with the template.
+  `template.pull`, a `template.save`, a `template.import` or an
+  `agent.update` has `template` with the template.
 - A `secret.login` or an `mcp.login` has `login`, which tells you what to
   do. Only the answers of the API have `login`, and only for a caller with
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
   has not ended: `secret.login`, `mcp.login`, `template.save`,
-  `template.import`, `kit.pull` and `sandbox.import`. A cancel of a login
-  needs the `admin` scope. The answer is `202` with the operation. The
+  `template.import`, `kit.pull`, `sandbox.import` and `agent.update`. A
+  cancel of a login or of an agent update needs the `admin` scope. The
+  answer is `202` with the operation. The
   operation then ends in the state `failed`, with the code `conflict` and
   the message "the operation was cancelled". An operation of another kind,
   or an operation that has ended, gives `409 conflict`.
@@ -1022,6 +1024,8 @@ An approval has a `kind`:
 
 | Task | Request |
 | --- | --- |
+| List the agents and their versions | `GET /v1/agents` |
+| Give new sandboxes another version of an agent | `POST /v1/agents/{name}/update` with `{"version": "latest"}` |
 | List the templates | `GET /v1/templates` |
 | Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm-labs/sandpit/base:1"}`. For the name of an official agent template (`sandpit.invalid/...`), the daemon makes the template (see [Templates](templates.md#agent-templates-on-first-use)). |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
@@ -1039,7 +1043,31 @@ An approval has a `kind`:
 | Get the state of the remote socket and the TLS listener | `GET /v1/system/remote` |
 | Stop the daemon | `POST /v1/system/shutdown` |
 
-`GET /v1/templates` gives `size_bytes`, the disk space of the unpacked
+`GET /v1/agents` gives each agent with these fields:
+
+- `version`: the version of the agent in a new sandbox. It is not set when
+  the daemon does not know it, for example with the setting `latest` before
+  the first check.
+- `version_setting`: the setting `agents.<name>.version`.
+- `pinned_version`: the version that the Sandpit project tested.
+- `latest_version` and `checked_at`: the newest version at the last check.
+- `template` and `template_ready`: the template of a new sandbox, and if the
+  host has it.
+- `custom_template`: true when the settings have a template for the agent.
+
+With `check=true`, the daemon first asks the vendors for the newest
+versions, which can take up to one minute. An agent whose vendor does not
+answer has `check_error`.
+
+`POST /v1/agents/{name}/update` needs the `admin` scope, because it changes
+the settings of the daemon. `version` is `pinned`, `latest` or a version
+number. With the body `{}`, the agent gets the newest version. The daemon
+makes the template first, and then changes the setting. See
+[Agent versions](templates.md#agent-versions). A daemon with these two
+requests has `agent-versions` in the `features` of `GET /v1/system/info`.
+
+`GET /v1/templates` gives `agent_version`, the version of the agent, when
+the template tells it. It also gives `size_bytes`, the disk space of the unpacked
 files of the gVisor backend, and `base_disk_bytes`, the disk space of the
 base disk of the microVM backends. A template with no base disk has no
 `base_disk_bytes`. A template with only a base disk has `size_bytes` 0.
@@ -1185,9 +1213,10 @@ default of the host. The answer also has these fields:
   `mcp.gateway`). A `PUT` can change it.
 - `templates_base_image`: the base image of the templates (the setting
   `templates.base_image`, or the default). It is read-only.
-- `agents`: the template of each agent that the settings change (the
-  setting `agents`), as agent name and template reference. It is
-  read-only.
+- `agents`: the template of each agent whose template the settings change
+  (the setting `agents.<name>.template`), as agent name and template
+  reference. It is read-only. For the versions of the agents, use
+  `GET /v1/agents`.
 
 `PUT /v1/system/settings` changes the defaults:
 

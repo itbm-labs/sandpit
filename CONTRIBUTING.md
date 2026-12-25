@@ -940,7 +940,13 @@ The daemon makes the official agent templates from files of the vendors,
 with no Docker and no Dockerfile (see
 [Official agent templates](docs/design/internals.md#official-agent-templates)).
 `templates/<name>/Dockerfile` has the version and the checksums of these
-files. To upgrade an agent:
+files. This is the pinned version, which the project tests. Users can
+select another version with `sandpit agent update` (see
+[Agent versions](docs/templates.md#agent-versions)). To see if a new version
+needs a change of Sandpit, run `sandpit agent update <agent>` with a
+development build.
+
+To upgrade the pinned version of an agent:
 
 1. Run the OAuth drift check and the MCP configuration check below with the
    new version, when they cover the agent.

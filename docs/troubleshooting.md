@@ -460,7 +460,7 @@ policy has no effect on these downloads.
 | `cannot download PACKAGE from HOST` | Make sure that the host can connect to HOST on port 443. Behind a company proxy, set `HTTPS_PROXY` and `NO_PROXY` for the daemon, not only for the shell. See [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment). |
 | `x509: certificate signed by unknown authority` | A proxy or a firewall in your network makes its own certificates. Add its CA certificate to the trusted certificates of the host, and start the daemon again. |
 | `HOST sent the HTTP status 403` or `407` | A proxy or a firewall refuses the download. Allow [the hosts of the template](templates.md#hosts-of-the-agent-packages). |
-| `HOST sent the HTTP status 404` | The vendor removed this version. Upgrade Sandpit. |
+| `HOST sent the HTTP status 404` | The vendor removed this version. Upgrade Sandpit, or [select another version](templates.md#agent-versions). |
 | `the download of PACKAGE from HOST does not have the pinned checksum` | A proxy or a filter in the network changed the file. The daemon did not use it. Try again in another network. |
 | `not enough free disk space` | Free some disk space. `sandpit df` shows what Sandpit uses. |
 | An error about the base image | See [The template pull fails](#the-template-pull-fails). |
@@ -471,6 +471,22 @@ download the layers of the base template again that it has.
 `the official template NAME is not on this host` means that the name comes
 from another Sandpit version or another base template, for example in a
 script. Use the name of the agent and no `--template`.
+
+These errors are about [a version of an agent](templates.md#agent-versions)
+that is not the pinned version:
+
+| Error | Solution |
+| --- | --- |
+| `cannot get the newest version of AGENT` | Make sure that the host can connect to the host in the error on port 443. To use the version that the Sandpit project tested, run `sandpit agent update AGENT --version pinned`. |
+| `api.github.com sent the HTTP status 403` or `429` | GitHub limits the number of requests from one IP address. Try again in one hour. |
+| `the vendor has no version X of AGENT` | Check the version number. For the newest version, run `sandpit agent update AGENT`. |
+| `the vendor changed the files of AGENT X` | The vendor gives other checksums than before for this version. Do not use the version. Run `sandpit agent update AGENT --version pinned`. |
+| `this version of Sandpit cannot make a template with AGENT X` | This version of the agent has other packages. Upgrade Sandpit, or use the pinned version. |
+| `the metadata of AGENT X is not valid` | A proxy or a filter in the network can change the answer of the vendor. Try again later, or in another network. |
+
+When a new version of an agent does not work in a sandbox, go back to the
+pinned version with `sandpit agent update AGENT --version pinned`. Then
+remove the sandbox and make it again.
 
 `the daemon has version X, which cannot make the official templates of this
 CLI` means that an old daemon still runs after an update of Sandpit. Start

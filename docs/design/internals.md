@@ -277,6 +277,9 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/volumes/  <data>/host-mounts/
                         kit volumes and host-mount folders; they stay when the sandbox goes
 <data>/plugins/         sockets of the driver plug-ins, <name>.log and <name>.log.1
+<data>/agent-versions.json
+                        versions and checksums of the agents that are not
+                        pinned, and the last checks for new versions, mode 0600
 <data>/kit-builds.json  index of the kit build cache of the CLI, mode 0600
 <data>/sandboxes/<id>/
   sandbox.json          sandbox state (manager), with ports, ssh_agent,
@@ -1195,6 +1198,45 @@ the Dockerfile: each path, type, mode, owner, link and content, and the
 image config. The job "Smoke test" of `templates.yml` runs it for each
 template. `make agent-pins` updates and checks the pins (see
 [Upgrade an agent](../../CONTRIBUTING.md#upgrade-an-agent)).
+
+### Other versions of an agent
+
+The setting `agents.<name>.version` is `pinned`, `latest` or a number
+(`config.Agent`). `Template.Release` gives the version, the versions of the
+dependencies and the checksums of a template, and `Template.With` gives a
+copy with other ones. The copy has another `Layer`, so it has another name.
+
+Package `internal/templates/agentversions` finds a release:
+
+- `Source` reads the metadata of the vendor: the npm manifests with
+  `dist.integrity`, the manifest and the checksum files of Kiro, or the
+  release data of GitHub. `agentlayer.Maker.Document` downloads them with a
+  size limit and the host rules of the files. `Source` checks that the
+  release has the packages that the recipe of the template needs, and no
+  other platform package. If not, the error has the reason `Unsupported`,
+  because this Sandpit version cannot make the version.
+- `Versions` keeps the releases and the times of the checks in
+  `<data>/agent-versions.json`. A recorded release never changes: another
+  checksum for the same version is the error `Changed`. The record keeps
+  the last 50 releases of each agent.
+- The metadata is not trusted. The versions must match the pattern of the
+  Dockerfile, the checksums must be SHA-256 or SHA-512, and the URLs come
+  from the recipe and never from the metadata. `make agent-pins` uses the
+  same code for the pinned versions.
+
+A create resolves the version in its operation (`resolveVersion`):
+
+- `pinned` and a recorded number need no request.
+- `latest` uses the answer of the last check for 24 hours. When the vendor
+  does not answer, `fallbackVersion` selects the highest version whose
+  template is in the store, else the highest version of the record. The
+  sandbox then has a warning.
+- A number that is not in the record needs the vendor, and an error stops
+  the create.
+
+`agent.update` makes the template first, and then writes the setting with
+`Live.SetAgentVersion`. The state of a sandbox has the reference and the
+digest of its template, so a new setting never changes it.
 
 ### The template in the store
 

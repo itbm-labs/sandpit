@@ -26,7 +26,8 @@ base disk" or "unpacking N layers".
 
 The daemon pulls a template the first time that a sandbox needs it. A
 sandbox keeps the template digest that it started with. To get a new
-version for an existing sandbox, remove the sandbox and make a new one.
+version for an existing sandbox, remove the sandbox and make a new one. See
+[Existing sandboxes](#existing-sandboxes).
 
 ## Official templates
 
@@ -63,9 +64,10 @@ The agent templates:
 
 - CI builds each agent template for `linux/amd64` and `linux/arm64` to
   check its Dockerfile. CI does not push or sign the agent templates.
-- Each Dockerfile pins the version of the agent. A new version of the
-  agent comes with a new version of Sandpit. The README of each template
-  gives its build arguments.
+- Each Dockerfile pins the version of the agent. This is the version that
+  the Sandpit project tested. You can select another version: see
+  [Agent versions](#agent-versions).
+- The README of each template gives its build arguments.
 - The `kiro` template downloads the Kiro CLI release archive from
   `prod.download.cli.kiro.dev` and checks its SHA-256. The Sandpit project
   does not redistribute Kiro CLI.
@@ -140,8 +142,9 @@ $ cosign verify ghcr.io/itbm-labs/sandpit/base:1 \
 
 The first `sandpit run AGENT` or `sandpit create AGENT` makes the official
 template of the agent, when the host does not have it. This happens once
-for each Sandpit version. The command shows the progress, and then makes
-the sandbox:
+for each Sandpit version, and once for each
+[version of the agent](#agent-versions) that you select. The command shows
+the progress, and then makes the sandbox:
 
 ```console
 $ sandpit create claude
@@ -171,8 +174,9 @@ sandbox and no program from the packages:
    downloads only its own files.
 2. At the same time, the daemon downloads the packages of the agent from
    the vendor. The version and the checksum of each package are in the
-   Dockerfile of the template, and the Sandpit binaries contain them. The
-   daemon refuses a package with another checksum.
+   Dockerfile of the template, and the Sandpit binaries contain them. For
+   [another version](#agent-versions), the checksums come from the vendor.
+   The daemon refuses a package with another checksum.
 3. The daemon writes the files of the packages, the links and the
    configuration of the agent as one image layer, and adds the layer to
    the base template. The same input always gives the same layer.
@@ -198,7 +202,7 @@ them:
 | All | The registry of the base template. For `ghcr.io/itbm-labs/sandpit/base:1`: `ghcr.io`, `pkg-containers.githubusercontent.com` |
 | `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
 | `kiro` | `prod.download.cli.kiro.dev` |
-| `docker-agent` | `github.com`, `release-assets.githubusercontent.com` |
+| `docker-agent` | `github.com`, `release-assets.githubusercontent.com`. For a version that is not the pinned version, also `api.github.com`. |
 
 Behind an HTTP proxy, the daemon needs the variables `HTTPS_PROXY` and
 `NO_PROXY`. See
@@ -213,14 +217,15 @@ the official templates that your daemon made.
 - The tag is a hash of the inputs: the files of the template folder (not
   the README), `templates/docker-bake.hcl`, the contents of the agent
   layer, and the reference of the base template.
-- A Sandpit version that changes an input gives a new name. The next use of
-  the agent then makes the new template. An existing sandbox keeps its
-  template.
+- A Sandpit version that changes an input gives a new name, and so does
+  another version of the agent. The next use of the agent then makes the
+  new template. An existing sandbox keeps its template.
 - The registry host `sandpit.invalid` never resolves, so no registry can
   give an image with an official name. Only your computer makes it. The
   daemon never pulls an official name.
 - The daemon can make only the templates of its own version and of the base
-  template in its settings. For another official name that the host does not
+  template in its settings, with the pinned version of the agent or a
+  version that it recorded. For another official name that the host does not
   have, `POST /v1/sandboxes` fails at once with `not_found`, and the hint
   names the command that gets the template.
 - Remove an old official template with `sandpit template rm` when no
@@ -237,7 +242,8 @@ $ sandpit template build --official claude-code
 ```
 
 The daemon looks for a new base template, and downloads only the layers
-that changed. It does not download the agent again. The new image gets the
+that changed. It does not download the agent again, and does not look for a
+new version of the agent. The new image gets the
 name of the official template, and the old image loses it. New sandboxes
 use the new image. To give the new image to an existing sandbox, remove the
 sandbox and make it again.
@@ -265,9 +271,11 @@ templates:
 
 ### Customise an agent template
 
-To change a build argument of an official template, for example the
-version of the agent, build a custom template from the official files and
-give it a name:
+To use another version of an agent, you do not need a custom template: see
+[Agent versions](#agent-versions).
+
+To change a build argument of an official template, build a custom template
+from the official files and give it a name:
 
 ```console
 $ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
@@ -312,6 +320,144 @@ it. Start it from the base template, `FROM ghcr.io/itbm-labs/sandpit/base:1`, no
 from an official agent template name: the name changes with each Sandpit
 version, and the builder sandbox does not have the image.
 
+## Agent versions
+
+An agent does not update itself in a sandbox. The version of the agent is
+in its template. Sandpit has three ways to select the version for new
+sandboxes:
+
+| Setting | Version of the agent |
+| --- | --- |
+| `pinned` | The version in the Dockerfile of the official template. The Sandpit project tested this version. This is the default. A new version of Sandpit can have a new pinned version. |
+| `latest` | The newest version that the vendor offers. |
+| A number, for example `2.1.340` | This version, until you change it. |
+
+The Sandpit project tests only the pinned versions. With another version, a
+login, a policy preset or an MCP server can stop to work. When a version has
+a problem, go back to the pinned version.
+
+### Look for new versions
+
+`sandpit agent ls` shows the agents and their versions. It makes no request
+to the network. `sandpit agent update --check` first asks the vendors for
+the newest versions. It changes nothing:
+
+```console
+$ sandpit agent update --check
+Looking for the newest versions of the agents...
+AGENT          VERSION    SETTING   NEWEST    CHECKED    TEMPLATE
+claude         2.1.332    pinned    2.1.340   just now   ready
+gemini         0.71.1     pinned    0.74.1    just now   not on the host
+...
+Newer versions: claude 2.1.340, gemini 0.74.1. To use the newest version in new sandboxes, run: sandpit agent update claude
+```
+
+### Update an agent
+
+```console
+$ sandpit agent update claude
+...
+New sandboxes get claude 2.1.340 (before: 2.1.332).
+```
+
+1. The daemon asks the vendor for the newest version and its checksums.
+2. The daemon downloads the packages of the agent, and checks them. It
+   makes the template with the base template that the host has. Only the
+   layer of the agent is new, so this download is small.
+3. The daemon writes the version to the setting `agents.claude.version`.
+   When the update fails, the setting does not change.
+
+| Task | Command |
+| --- | --- |
+| Update each agent that has a template on the host | `sandpit agent update` |
+| Use one version | `sandpit agent update claude --version 2.1.340` |
+| Follow the newest version | `sandpit agent update claude --version latest` |
+| Use the version that the Sandpit project tested | `sandpit agent update claude --version pinned` |
+
+You can also write the setting in `~/.config/sandpit/settings.yaml`:
+
+```yaml
+agents:
+  claude:
+    version: latest
+  codex:
+    version: 0.173.0
+```
+
+Then tell the daemon to read the settings again:
+
+```console
+$ systemctl --user reload sandpitd
+```
+
+The next new sandbox of the agent makes the template, when the host does
+not have it.
+
+- With `latest`, the daemon looks for a new version when you make a
+  sandbox, but at most one time each day. When the vendor does not answer
+  in 20 seconds, the sandbox gets an older version that the daemon knows,
+  and a warning.
+- With a number, the create fails when the daemon cannot get the version.
+- After an upgrade of Sandpit, a version number in the settings can be
+  older than the new pinned version. `sandpit agent ls` shows the version
+  of new sandboxes.
+- An agent with a template of its own in the settings has the version of
+  that template, so Sandpit cannot update it. See
+  [Use a custom template as the default of an agent](#use-a-custom-template-as-the-default-of-an-agent).
+- The desktop app, the API and the SDKs use the same setting. The API has
+  the operation `POST /v1/agents/{name}/update`.
+
+### Existing sandboxes
+
+A sandbox keeps its template, so it also keeps the version of its agent.
+`sandpit agent update` names the sandboxes with another version. To use the
+new version, make the sandbox again:
+
+1. Save your work. In direct mode, your files are on the host, and they
+   stay. In clone mode, fetch your commits. In review mode, apply your
+   changes.
+2. Remove the sandbox. This deletes its disk, with the tools that you
+   installed and the history of the agent:
+
+   ```console
+   $ sandpit rm claude-my-app
+   ```
+
+3. Make the sandbox again in the same folder:
+
+   ```console
+   $ sandpit run claude
+   ```
+
+`sandpit recreate` makes only the sandboxes of [kits](kits.md) again.
+
+The templates of old versions stay on the host. `sandpit agent update`
+names the ones that no sandbox uses. Remove them with `sandpit template rm`.
+
+### Checksums of other versions
+
+The checksums of a pinned version are in the Sandpit binaries. For each
+other version, the daemon gets the version and the checksums from the vendor
+through HTTPS:
+
+| Agents | Source |
+| --- | --- |
+| `claude`, `codex`, `gemini`, `copilot`, `opencode` | The metadata of the npm registry (`registry.npmjs.org`): the field `dist.integrity`, a SHA-512 checksum |
+| `kiro` | The version list and the checksum files of `prod.download.cli.kiro.dev` |
+| `docker-agent` | The release data of GitHub (`api.github.com`) |
+
+The daemon records the version and its checksums in
+`~/.local/share/sandpit/agent-versions.json`. A later build of the same
+version uses the recorded checksums. When the vendor then sends another
+file for the same version, the daemon refuses it. The record is only as
+good as the first answer: a vendor that offers a bad version also offers its
+checksum. The pinned versions do not have this risk, because the Sandpit
+project reviewed their checksums.
+
+A new version of an agent can have packages that your Sandpit version does
+not know. The update then stops and changes nothing. Upgrade Sandpit, or use
+the pinned version.
+
 ## Manage templates
 
 | Task | Command |
@@ -319,6 +465,7 @@ version, and the builder sandbox does not have the image.
 | List the templates on the host | `sandpit template ls` |
 | Pull a template | `sandpit template pull ghcr.io/itbm-labs/sandpit/base:1` |
 | Make an official agent template | `sandpit template build --official claude-code` |
+| Select another version of an agent | `sandpit agent update claude` (see [Agent versions](#agent-versions)) |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
@@ -464,6 +611,17 @@ Set the template of an agent in `~/.config/sandpit/settings.yaml`:
 agents:
   claude: registry.example.com/team/claude-pg:1
 ```
+
+The long form is the same:
+
+```yaml
+agents:
+  claude:
+    template: registry.example.com/team/claude-pg:1
+```
+
+An agent has a template or a [version](#agent-versions) in the settings, not
+both.
 
 Then tell the daemon to read the settings again:
 
@@ -740,6 +898,7 @@ template of an agent. A label with a value that is not valid has no effect.
 | Label | Value | Effect |
 | --- | --- | --- |
 | `io.sandpit.agent.name` | A string, for example `claude` | The agent of the template. `sandpit template ls` shows it. |
+| `io.sandpit.agent.version` | A string, for example `2.1.332` | The version of the agent. `sandpit template ls` and `sandpit agent ls` show it. The official templates have it. |
 | `io.sandpit.agent.command` | A JSON array of strings | The start command of the agent. It replaces the command of the adapter. |
 | `io.sandpit.agent.services` | A JSON array of service names | The [credential services](credentials.md#built-in-services) whose placeholders the agent gets. It replaces the services of the adapter. |
 | `io.sandpit.agent.rules` | A JSON array of [host patterns](network-policy.md#host-patterns) | Hosts that the sandbox allows by default. It replaces the rules of the adapter. |

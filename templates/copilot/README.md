@@ -40,7 +40,8 @@ $ sandpit run copilot
 - The sandbox allows the hosts of the `copilot` service on port 443 in all
   policy presets.
 - The auto-updater and the client telemetry are off. To get a new version
-  of Copilot CLI, upgrade Sandpit.
+  of Copilot CLI, use `sandpit agent update copilot`. See
+  [Agent versions](../../docs/templates.md#agent-versions).
 - The image keeps the `LICENSE.md` files of the Copilot CLI npm packages, in
   `/usr/local/lib/node_modules/@github/copilot`. The licence allows
   redistribution only with a copy of this file.
