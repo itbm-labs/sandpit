@@ -213,6 +213,9 @@ are not committed and of Git stash entries. The numbers come from the last
 check: a diff, an apply, the end of an agent session or a stop. "not checked"
 is for a stopped clone that the daemon could not check.
 
+The column ALERTS is there when a sandbox changed something that can run code
+on the host. It is the number of open alerts: see them with sandpit guard ls.
+
 Options:
 
 | Option | Description |
@@ -690,6 +693,130 @@ $ sandpit exec -it claude-my-app -- bash
 $ sandpit exec claude-my-app -- git status
 $ echo data | sandpit exec -i claude-my-app -- wc -c
 ```
+
+### sandpit guard
+
+See and undo changes that can run code on the host.
+
+```text
+sandpit guard
+```
+
+Some files of a workspace run programs on the host: the Git hooks, some values
+in the Git config, and files such as .vscode/tasks.json, .envrc and the
+install scripts of package.json. An agent can write them. Sandpit tells you
+at the end of a session, and keeps an alert until you close it.
+
+  - Git hooks: Sandpit removes a hook that is new, and restores one that
+    changed. It cannot know if you or the agent wrote the hook, so it always
+    keeps a copy. For example, "pre-commit install" on the host while a
+    sandbox runs needs "sandpit guard restore ID" after it.
+  - Git config: Sandpit does the same for a value that runs a program, for
+    example core.fsmonitor and core.hooksPath. With the setting
+    guard.revert_git_config set to false, it only tells you.
+  - Other files: Sandpit does not change them. It compares them with the
+    start of the session, and tells you what changed.
+
+The copies stay when you remove the sandbox.
+
+### sandpit guard accept
+
+Close alerts, and keep the files as they are now.
+
+```text
+sandpit guard accept ID|SANDBOX...
+```
+
+Accept closes alerts. It changes no file: a hook that Sandpit removed stays
+away, and a file that changed stays as it is. To put a hook back, use
+"sandpit guard restore ID". With the name of a sandbox, accept closes all open
+alerts of the sandbox.
+
+Examples:
+
+```console
+$ sandpit guard accept g-1a2b3c4d
+$ sandpit guard accept claude-my-app
+```
+
+### sandpit guard ls
+
+List the alerts of the guards.
+
+```text
+sandpit guard ls [SANDBOX] [flags]
+```
+
+Aliases: `list`.
+
+List shows the open alerts, the newest first. Use -a to show also the alerts
+that you accepted or restored. Sandpit deletes these after 30 days. SANDBOX
+can be the name of a sandbox that you removed.
+
+The column ACTION tells what Sandpit did:
+
+  - removed: it removed a new hook or value.
+  - restored: it wrote the earlier hook or value again.
+  - moved: it moved the file away, and could not make a copy.
+  - found: it did not change the file.
+  - failed: it could not check the file. Do not run Git there.
+  - replaced: you restored an alert, and this is the file that was there.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Show also the alerts that you accepted or restored. |
+
+### sandpit guard restore
+
+Put the copies of alerts back.
+
+```text
+sandpit guard restore ID...
+```
+
+Restore puts a file back from the copy of an alert:
+
+  - a Git hook or a value in the Git config that Sandpit removed. The guards
+    then trust it, and protect it against changes.
+  - a file such as .vscode/tasks.json, as it was at the start of the session.
+    A file that was not there goes.
+
+When another file is in the place, Sandpit keeps it as the copy of a closed
+alert. See it with "sandpit guard ls -a".
+
+Look at the change first: a hook from the agent runs on the host.
+
+Examples:
+
+```console
+$ sandpit guard show g-1a2b3c4d
+$ sandpit guard restore g-1a2b3c4d
+```
+
+### sandpit guard rm
+
+Delete alerts and their copies.
+
+```text
+sandpit guard rm ID...
+```
+
+Aliases: `remove`.
+
+### sandpit guard show
+
+Show alerts with their changes.
+
+```text
+sandpit guard show ID...
+```
+
+Show prints an alert and its change. For a file that is still there, the
+change is the difference from the start of the session. For a hook or a value
+that Sandpit removed, it is the removed text. The text comes from the
+sandbox, so show writes control characters as escape sequences.
 
 ## Network
 

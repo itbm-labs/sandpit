@@ -815,6 +815,7 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 		case api.Clone:
 			a.cloneHint(ctx, c, sb)
 		}
+		a.guardNotes(ctx, c, sb.Name)
 	}
 	return err
 }
@@ -1036,7 +1037,10 @@ For review mode, it is the number of changes that you did not apply. For
 clone mode, it is the number of commits that you did not merge, of files that
 are not committed and of Git stash entries. The numbers come from the last
 check: a diff, an apply, the end of an agent session or a stop. "not checked"
-is for a stopped clone that the daemon could not check.`,
+is for a stopped clone that the daemon could not check.
+
+The column ALERTS is there when a sandbox changed something that can run code
+on the host. It is the number of open alerts: see them with sandpit guard ls.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1151,6 +1155,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 		cloneRows(t, sb)
 	}
 	hostRows(t, sb)
+	guardRows(t, sb)
 	t.row("Backend:", sb.Backend)
 	tpl := sb.Template.Ref
 	if d := str(sb.Template.Digest); d != "" {
@@ -1324,6 +1329,7 @@ func (a *app) stopCmd() *cobra.Command {
 				if !a.jsonOut() {
 					fmt.Fprintln(a.out, clean(name))
 				}
+				a.guardNotes(cmd.Context(), c, name)
 				return nil
 			})
 			if a.jsonOut() {

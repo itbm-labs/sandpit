@@ -240,13 +240,17 @@ func changesCell(sb *api.Sandbox) string {
 func (a *app) printSandboxTable(list []api.Sandbox, hidden int) error {
 	head := []string{"NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED"}
 	changes := make([]string, len(list))
-	some := false
+	some, alerts := false, false
 	for i := range list {
 		changes[i] = changesCell(&list[i])
 		some = some || changes[i] != ""
+		alerts = alerts || alertsCell(&list[i]) != ""
 	}
 	if some {
 		head = append(head, "CHANGES")
+	}
+	if alerts {
+		head = append(head, "ALERTS")
 	}
 	t := newTable(a.out, head...)
 	for i, sb := range list {
@@ -257,6 +261,9 @@ func (a *app) printSandboxTable(list []api.Sandbox, hidden int) error {
 		row := []string{sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt)}
 		if some {
 			row = append(row, changes[i])
+		}
+		if alerts {
+			row = append(row, alertsCell(&list[i]))
 		}
 		t.row(row...)
 	}
