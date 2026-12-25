@@ -245,11 +245,15 @@ func (a *agent) beginAgentState(spec *execSpec) *sessionWatch {
 	spec.env = append(slices.DeleteFunc(spec.env, func(kv string) bool {
 		return strings.HasPrefix(kv, guestproto.AgentStateEnv+"=")
 	}), guestproto.AgentStateEnv+"="+guestproto.AgentStateCommand)
+	tr := agentstate.NewTracker(time.Now())
+	if agentstate.RunsOnePrompt(spec.argv) {
+		tr.OnePrompt()
+	}
 	return &sessionWatch{
 		w:    w,
 		kick: make(chan struct{}, 1),
 		done: make(chan struct{}),
-		tr:   agentstate.NewTracker(time.Now()),
+		tr:   tr,
 	}
 }
 

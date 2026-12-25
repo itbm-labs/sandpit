@@ -29,10 +29,16 @@ const (
 	// interruptMax is the longest time between Esc or Ctrl-C and the end
 	// of the task.
 	interruptMax = 30 * time.Second
-	// queueTime: the user gave the agent another task while it worked. When
-	// the agent does nothing for this time after the end of a task, it has
-	// no more tasks.
+	// queueTime: the user gave the agent another task while it worked, or a
+	// hook of the user can send the agent back to work. When the agent does
+	// nothing for this time after the end of a task, it has no more work.
 	queueTime = 2500 * time.Millisecond
+	// confirmTime: when the agent does nothing for this time after it asked
+	// for a permission, no hook of the user answers, and it waits.
+	confirmTime = 2 * time.Second
+	// lateTime: a late report of a wait that comes in this time after the
+	// answer of the user is for the same wait.
+	lateTime = 30 * time.Second
 	// activeTime: when the agent writes the whole time for this time, it
 	// works, also when it told that it finished.
 	activeTime = 5 * time.Second
@@ -49,7 +55,7 @@ const (
 	// time is a redraw.
 	redrawTime = 2 * time.Second
 	// noteDelay is the time that the hooks have to tell why the agent
-	// wrote a notification.
+	// wrote a notification or a new state.
 	noteDelay = 2 * time.Second
 	// longCommand is the shortest time of a shell command that is a task.
 	longCommand = 10 * time.Second
@@ -70,6 +76,10 @@ type Tracker struct {
 	// the state comes from the commands that it runs (Process), not from
 	// its output.
 	shell bool
+	// once is set for a program that runs one prompt and ends (OnePrompt).
+	// last is then the end of the task that the program told, or nil.
+	once bool
+	last *Status
 
 	st    Status
 	seq   uint64
@@ -87,6 +97,8 @@ type Tracker struct {
 	waitKey string
 	// unsure is set while the type of the wait is not sure.
 	unsure bool
+	// single is set when the first answer ends the wait.
+	single bool
 	// queued is set when the agent got another task while it worked.
 	queued bool
 
@@ -100,6 +112,10 @@ type Tracker struct {
 	fallbackEnd time.Time
 	// answered is set while the state comes from an answer of the user.
 	answered bool
+	// hidden is the wait that ended with a guess, for example because the
+	// user pressed a key. It comes back when the agent tells that it still
+	// waits.
+	hidden *Status
 	// silenced is the state before the output stopped. It comes back when
 	// the output goes on.
 	silenced *Status
@@ -128,13 +144,29 @@ func NewTracker(now time.Time) *Tracker {
 	return t
 }
 
+// OnePrompt tells that the program runs one prompt and then ends (see
+// RunsOnePrompt). The program can work for a long time with no output, and
+// after the end of a turn it can wait for a command in the background and
+// start again. Thus only its end (Exit) ends the state Working. Call it
+// before the first input.
+func (t *Tracker) OnePrompt() { t.once = true }
+
 // Status returns the state now.
 func (t *Tracker) Status() Status { return t.st }
 
 // set makes a new state. The same state again keeps its start and its
 // number, but a better source and a new message replace the old ones.
 func (t *Tracker) set(s State, src Source, guess bool, msg string, now time.Time) {
-	t.fallback, t.silenced, t.note, t.answered = nil, nil, nil, false
+	t.fallback, t.silenced, t.note, t.answered, t.hidden = nil, nil, nil, false, nil
+	if t.once && src != SourceProcess {
+		switch s {
+		case Finished, Failed:
+			t.last = &Status{State: s, Message: msg}
+			s, guess, msg = Working, false, ""
+		case Idle:
+			s = Working
+		}
+	}
 	if t.st.State == s {
 		if guess && !t.st.Guess {
 			return
@@ -153,7 +185,34 @@ func (t *Tracker) set(s State, src Source, guess bool, msg string, now time.Time
 // activity for the time after, the state back comes back.
 func (t *Tracker) guessUntil(s State, back Status, after time.Duration, now time.Time) {
 	t.set(s, SourceOutput, true, "", now)
+	t.fallTo(back, after, now)
+}
+
+// fallTo makes back the state when the agent shows no activity for the
+// time after.
+func (t *Tracker) fallTo(back Status, after time.Duration, now time.Time) {
 	t.fallback, t.fallbackFrom, t.fallbackAfter, t.fallbackEnd = &back, now, after, time.Time{}
+}
+
+// hide makes the state Working, because the agent probably does not wait
+// any more. When it shows no activity for the time after, the state back
+// comes back.
+func (t *Tracker) hide(back Status, after time.Duration, now time.Time) {
+	wait := t.st
+	t.guessUntil(Working, back, after, now)
+	t.hidden = &wait
+}
+
+// waits brings the hidden wait back, and ends the doubt about a wait: the
+// agent told that it waits.
+func (t *Tracker) waits() {
+	if t.hidden != nil {
+		t.st = *t.hidden
+		t.fallback, t.silenced, t.note, t.answered, t.hidden = nil, nil, nil, false, nil
+	}
+	if t.st.Pending() {
+		t.st.Guess = false
+	}
 }
 
 // Report handles a report of a hook. The report must be checked.
@@ -168,11 +227,14 @@ func (t *Tracker) Report(r Report, now time.Time) {
 		t.lastAt = r.At
 	}
 	t.hooks = r.Event != EventEnd
+	if t.once && r.Pending && r.Event == EventPermission {
+		return // no user can answer
+	}
 	st := t.st.State
 	// A guess can hide a wait.
-	hidden := t.fallback != nil && t.fallback.State.Waiting()
-	if hidden {
-		st = t.fallback.State
+	hidden := t.hidden != nil
+	if hidden && (st == Working || r.Event == EventAnswer || r.Key != "" && r.Key == t.waitKey) {
+		st = t.hidden.State
 	}
 	queued := t.queued
 	switch r.Event {
@@ -199,11 +261,13 @@ func (t *Tracker) Report(r Report, now time.Time) {
 		if r.Event == EventQuestion {
 			s = WaitingInput
 		}
-		if r.Late && hidden {
-			// The answer of the user did not end the wait.
-			t.st, t.fallback, t.answered = *t.fallback, nil, false
+		if hidden && t.st.State == Idle && now.Sub(t.st.Since) > lateTime {
+			hidden, t.hidden = false, nil
 		}
-		if r.Late && t.st.State.Waiting() {
+		if r.Late && (hidden || t.st.State.Waiting()) {
+			// The answer of the user did not end the wait, or no hook of
+			// the user answered.
+			t.waits()
 			if t.unsure && r.Event == EventPermission {
 				// The same wait: the user needs no second notification.
 				t.st.State, t.unsure = WaitingPermission, false
@@ -217,22 +281,19 @@ func (t *Tracker) Report(r Report, now time.Time) {
 			return
 		}
 		t.waitKey, t.unsure = r.Key, r.Unsure
-		t.set(s, SourceHook, false, r.Message, now)
+		t.single = r.Single || r.Event == EventPermission
+		t.set(s, SourceHook, r.Pending && r.Event == EventPermission, r.Message, now)
 	case EventStop:
-		if queued && t.st.State == Working {
-			// The agent can start the next task at once, with no report.
-			back := Status{State: Finished, Source: SourceHook, Message: r.Message}
+		if queued && t.st.State == Working || r.Pending && t.st.State != Finished && t.st.State != Failed {
+			// The agent can start the next task at once, with no report,
+			// or a hook of the user did not let it stop.
 			t.set(Working, SourceHook, false, "", now)
-			t.fallback, t.fallbackFrom, t.fallbackAfter, t.fallbackEnd = &back, now, queueTime, time.Time{}
+			t.fallTo(Status{State: Finished, Source: SourceHook, Message: r.Message}, queueTime, now)
 			return
 		}
-		t.st.Message = ""
-		t.again(Finished, now)
-		t.set(Finished, SourceHook, false, r.Message, now)
+		t.end(Finished, r.Message, now)
 	case EventFail:
-		t.st.Message = ""
-		t.again(Failed, now)
-		t.set(Failed, SourceHook, false, r.Message, now)
+		t.end(Failed, r.Message, now)
 	case EventInterrupt:
 		t.set(Idle, SourceHook, false, "", now)
 	case EventIdle:
@@ -248,6 +309,15 @@ func (t *Tracker) Report(r Report, now time.Time) {
 	}
 }
 
+// end handles the report of the end of a task.
+func (t *Tracker) end(s State, msg string, now time.Time) {
+	t.st.Message = ""
+	if t.st.Source != SourceTerminal { // else a slow hook tells the same end
+		t.again(s, now)
+	}
+	t.set(s, SourceHook, false, msg, now)
+}
+
 // stop ends the wait for more work of an agent that told the end of its
 // task.
 func (t *Tracker) stop(now time.Time) {
@@ -258,13 +328,17 @@ func (t *Tracker) stop(now time.Time) {
 
 // goBack makes the fallback the state.
 func (t *Tracker) goBack(now time.Time) {
-	back := *t.fallback
-	t.fallback, t.answered = nil, false
+	back, wait := *t.fallback, t.hidden
+	t.fallback, t.answered, t.hidden = nil, false, nil
 	if back.Seq == 0 {
 		t.set(back.State, back.Source, back.Guess, back.Message, now)
+		if t.st.Guess {
+			t.hidden = wait
+		}
 		return
 	}
 	t.st = back
+	t.waits() // the agent was quiet for a longer time than confirmTime
 }
 
 // again makes a new occurrence of the state s when the agent finished a
@@ -287,10 +361,14 @@ func (t *Tracker) Notify(n Note, now time.Time) {
 		t.program(n, now)
 		return
 	}
-	if n.Bell && now.Sub(t.lastTyped) < bellEchoTime {
+	if n.Bell && (t.once || now.Sub(t.lastTyped) < bellEchoTime) {
 		return
 	}
 	if t.told() {
+		if s, sure := classify(n.Text()); sure && s == WaitingPermission && t.pending() {
+			t.waits()
+			return
+		}
 		if t.st.State == Working && t.note == nil {
 			t.note, t.noteDue = &n, now.Add(noteDelay)
 		}
@@ -339,7 +417,7 @@ func (t *Tracker) Output(now time.Time) {
 		case t.fallback != nil && t.fallbackEnd.IsZero():
 			// The program did not only show the key of the user, so it
 			// works. Now only the end of the output ends the guess.
-			t.fallback, t.answered = nil, false
+			t.fallback, t.answered, t.hidden = nil, false, nil
 			return
 		}
 	}
@@ -349,16 +427,18 @@ func (t *Tracker) Output(now time.Time) {
 	switch {
 	case t.answered:
 		// The user answered and the agent works: this is not a guess.
-		src := t.fallback.Source
+		src := t.hidden.Source
 		t.set(Working, src, false, "", now)
 	case t.silenced != nil:
 		t.st, t.silenced = *t.silenced, nil
 	case t.st.State == Working:
 	case t.st.State.Waiting() && t.told():
 		// A dialog can have an animation. But when the user pressed a
-		// key, it was probably an answer that Input does not know.
-		if t.lastTyped.After(t.st.Since) {
-			t.guessUntil(Working, t.st, answerTime, now)
+		// key, it was probably an answer that Input does not know. And
+		// when it is not sure that the agent waits, a hook of the user
+		// probably allowed the tool call.
+		if t.lastTyped.After(t.st.Since) || t.st.Pending() && now.Sub(t.st.Since) >= activeTime {
+			t.hide(t.st, answerTime, now)
 		}
 	case t.st.State == Starting && t.told():
 	case now.Sub(t.st.Since) < activeTime:
@@ -392,17 +472,28 @@ func (t *Tracker) Input(in Input, now time.Time) {
 	case st.Waiting() && in.Interrupt:
 		t.set(Idle, SourceOutput, true, "", now)
 	case st.Waiting() && (in.Submit || in.Choice):
-		t.guessUntil(Working, t.st, answerTime, now)
+		back := t.st
+		if st == WaitingPermission || t.single {
+			// After the answer No, an agent can stop and tell nothing.
+			back = idleGuess
+		}
+		t.hide(back, answerTime, now)
 		t.answered = true
 	case st == Working && t.answered:
 		t.fallbackFrom = now
+		if in.Interrupt {
+			t.fallback = &idleGuess
+		}
 	case st == Working && in.Interrupt:
-		t.fallback = &Status{State: Idle, Source: SourceOutput, Guess: true}
+		t.fallback = &idleGuess
 		t.fallbackFrom, t.fallbackAfter, t.fallbackEnd = now, interruptTime, now.Add(interruptMax)
 	case !st.Waiting() && st != Working && in.Submit && !t.told():
 		t.guessUntil(Working, t.st, answerTime, now)
 	}
 }
+
+// idleGuess is the state of an agent that probably stopped its task.
+var idleGuess = Status{State: Idle, Source: SourceOutput, Guess: true}
 
 // Process tells what the program is now. shell tells that it is a shell
 // that waits for commands, and busy tells that a command runs. A shell can
@@ -429,6 +520,7 @@ func (t *Tracker) Process(shell, busy bool, now time.Time) {
 		return
 	}
 	// The agent program in the shell can end with no report.
+	t.stop(now)
 	t.hooks, t.tells = false, false
 	switch {
 	case was && (t.st.State == Finished || t.st.State == Failed):
@@ -448,10 +540,15 @@ func (t *Tracker) Exit(code int, now time.Time) {
 	t.stop(now)
 	t.ended = true
 	quit := !t.lastInterrupt.IsZero() && now.Sub(t.lastInterrupt) < quitTime
-	if code == 0 || t.shell || quit {
+	failed := t.last != nil && t.last.State == Failed
+	if (code == 0 || t.shell || quit) && !failed {
 		// The exit code of a shell is the code of its last command.
 		if t.st.State != Finished && t.st.State != Failed {
-			t.set(Finished, SourceProcess, false, "", now)
+			msg := ""
+			if t.last != nil {
+				msg = t.last.Message
+			}
+			t.set(Finished, SourceProcess, false, msg, now)
 		}
 		t.st.Guess = false
 		t.fallback, t.silenced, t.note = nil, nil, nil
@@ -459,7 +556,11 @@ func (t *Tracker) Exit(code int, now time.Time) {
 	}
 	t.st.Message = ""
 	t.again(Failed, now)
-	t.set(Failed, SourceProcess, false, fmt.Sprintf("The agent program ended with exit code %d", code), now)
+	msg := fmt.Sprintf("The agent program ended with exit code %d", code)
+	if failed && t.last.Message != "" {
+		msg = t.last.Message
+	}
+	t.set(Failed, SourceProcess, false, msg, now)
 }
 
 // deadline returns the time of the next change that Tick makes, or zero.
@@ -472,6 +573,9 @@ func (t *Tracker) deadline() time.Time {
 	}
 	if t.fallback != nil {
 		return later(t.fallbackFrom, t.lastActive).Add(t.fallbackAfter)
+	}
+	if t.st.Pending() {
+		return later(t.st.Since, t.lastActive).Add(confirmTime)
 	}
 	if t.shell && !t.told() {
 		return time.Time{}
@@ -486,6 +590,9 @@ func (t *Tracker) deadline() time.Time {
 		}
 		return end
 	case Working:
+		if t.once {
+			return time.Time{}
+		}
 		if t.told() {
 			return later(t.st.Since, t.lastOut).Add(hookSilenceTime)
 		}
@@ -515,7 +622,7 @@ func (t *Tracker) Tick(now time.Time) {
 	case t.fallback != nil:
 		was, back := t.st, *t.fallback
 		if !t.fallbackEnd.IsZero() && now.After(t.fallbackEnd) {
-			t.fallback, t.answered = nil, false
+			t.fallback, t.answered, t.hidden = nil, false, nil
 			return
 		}
 		t.goBack(now)
@@ -523,6 +630,10 @@ func (t *Tracker) Tick(now time.Time) {
 			// A slow program can start its output later.
 			t.silenced = &was
 		}
+		// The state that came back can be over already.
+		t.Tick(now)
+	case t.st.Pending():
+		t.waits()
 	case t.st.State == Starting:
 		t.set(Idle, SourceOutput, true, "", now)
 	case t.st.State == Working:

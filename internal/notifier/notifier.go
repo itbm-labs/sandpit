@@ -7,6 +7,8 @@
 //
 //   - It waits a short time first. An agent that goes on by itself in this
 //     time makes no notification.
+//   - A permission request gives no notification while a hook of the user can
+//     still allow the tool call (agentstate.Status.Pending).
 //   - One occurrence of a state (agentstate.Status.Seq) gives at most one
 //     notification.
 //   - When the user is at the terminal of the agent, the end of a task
@@ -249,7 +251,7 @@ func (n *Notifier) look(ctx context.Context, name string, b *box, now time.Time)
 		b.last = st
 		return
 	}
-	if !isNew(b.last, st) || !n.o.Settings().Wants(string(st.State)) {
+	if st.Pending() || !isNew(b.last, st) || !n.o.Settings().Wants(string(st.State)) {
 		return
 	}
 	b.next, b.due = st, now.Add(n.o.delay)

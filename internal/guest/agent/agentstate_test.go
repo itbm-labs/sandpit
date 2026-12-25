@@ -22,6 +22,13 @@ import (
 // the shell script.
 func startStateGuest(t *testing.T, script string) (*testGuest, sysRoot) {
 	t.Helper()
+	return startStateAgent(t, func(sysRoot) []string { return []string{"/bin/sh", "-c", script} })
+}
+
+// startStateAgent is startStateGuest for the agent command that argv
+// returns.
+func startStateAgent(t *testing.T, argv func(sysRoot) []string) (*testGuest, sysRoot) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "sp")
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +40,7 @@ func startStateGuest(t *testing.T, script string) (*testGuest, sysRoot) {
 	s := sysRoot(dir)
 	writeTestFile(t, s.path("/etc/passwd"), "root:x:0:0:root:/root:/bin/sh\n", 0o644)
 	writeTestFile(t, s.path("/etc/group"), "root:x:0:\n", 0o644)
-	cfg := guestproto.Config{AgentState: true, AgentAutostart: true, AgentCommand: []string{"/bin/sh", "-c", script}}
+	cfg := guestproto.Config{AgentState: true, AgentAutostart: true, AgentCommand: argv(s)}
 	g := startGuest(t, cfg, func(o *options) { o.root = s })
 	g.waitAgentSession()
 	return g, s
@@ -134,6 +141,52 @@ func TestAgentStateHooks(t *testing.T) {
 	g.start(guestproto.Request{ExecID: guestproto.AgentExecID})
 	if n := waitState(t, st, agentstate.Starting); n.Seq <= f.Seq {
 		t.Fatalf("the new run has the number %d after %d", n.Seq, f.Seq)
+	}
+}
+
+// TestAgentStatePending: a hook of the user can still allow a tool call, or
+// not let the agent stop.
+func TestAgentStatePending(t *testing.T) {
+	g, s := startStateGuest(t, "read x")
+	st := stateStream(t, g)
+	tellState(s, `{}`, "hook", "UserPromptSubmit")
+	tellState(s, `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, "hook", "PermissionRequest")
+	first := waitState(t, st, agentstate.WaitingPermission)
+	if !first.Guess {
+		t.Fatalf("the wait is sure at once: %+v", first)
+	}
+	if f := waitState(t, st, agentstate.WaitingPermission); f.Guess || f.Seq != first.Seq {
+		t.Fatalf("the wait is %+v, want the same wait that is sure", f)
+	}
+	tellState(s, `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, "hook", "PostToolUse")
+	start := time.Now()
+	tellState(s, `{"last_assistant_message":"Done."}`, "hook", "Stop")
+	if f := waitState(t, st, agentstate.Finished); f.Message != "Done." || time.Since(start) < 2*time.Second {
+		t.Fatalf("finished after %v: %+v", time.Since(start), f)
+	}
+}
+
+// TestAgentStateOnePrompt: "claude -p" finishes when its program ends, and
+// not when it tells the end of a turn.
+func TestAgentStateOnePrompt(t *testing.T) {
+	g, s := startStateAgent(t, func(s sysRoot) []string {
+		writeTestFile(t, s.path("/usr/bin/claude"), "#!/bin/sh\nread x\n", 0o755)
+		return []string{s.path("/usr/bin/claude"), "-p", "task"}
+	})
+	st := stateStream(t, g)
+	tellState(s, `{"source":"startup"}`, "hook", "SessionStart")
+	tellState(s, `{"last_assistant_message":"Done."}`, "hook", "Stop")
+	time.Sleep(3 * time.Second)
+	if now, _, _ := g.agent.state.Load().status(); now.State != agentstate.Working {
+		t.Fatalf("the state is %+v while the program runs", now)
+	}
+	a := g.attach(guestproto.AgentExecID)
+	a.send(guestproto.FrameStdin, []byte("\n"))
+	if code := a.wait(); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if f := waitState(t, st, agentstate.Finished); f.Message != "Done." || f.Source != agentstate.SourceProcess {
+		t.Fatalf("finished: %+v", f)
 	}
 }
 

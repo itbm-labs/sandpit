@@ -76,9 +76,10 @@ func programText(s string) (string, bool) {
 }
 
 // program handles the state that the program told in its terminal output.
-// The hooks know more, so they come first.
+// The hooks know more, so they come first (see programWithHooks).
 func (t *Tracker) program(n Note, now time.Time) {
 	if t.hooks {
+		t.programWithHooks(n, now)
 		return
 	}
 	t.tells = true
@@ -93,6 +94,39 @@ func (t *Tracker) program(n Note, now time.Time) {
 		msg = "" // for example the step of the task that runs now
 	}
 	t.set(n.State, SourceTerminal, false, msg, now)
+}
+
+// programWithHooks handles the state that a program with hooks told in its
+// terminal output. It has no hook for some states: Codex tells an error, or
+// the end of a turn with no answer, only in the output. The hooks get a
+// short time to tell more.
+func (t *Tracker) programWithHooks(n Note, now time.Time) {
+	switch {
+	case n.State == WaitingPermission && t.pending():
+		t.waits()
+	case t.st.State != Working:
+	case n.State == Failed:
+		t.set(Failed, SourceTerminal, false, n.Text(), now)
+	case n.State == Working:
+		if t.fallback != nil && t.fallback.Source == SourceTerminal {
+			t.fallback = nil
+		}
+	case t.fallback != nil && t.fallback.Source == SourceHook && !t.answered:
+		// A hook told the end already.
+	default:
+		msg := n.Text()
+		if n.State == Idle {
+			msg = ""
+		}
+		t.fallTo(Status{State: n.State, Source: SourceTerminal, Message: msg}, noteDelay, now)
+		t.answered, t.hidden = false, nil
+	}
+}
+
+// pending tells if the agent asked for a permission and it is not sure that
+// it waits for the user, also when a guess hides this wait.
+func (t *Tracker) pending() bool {
+	return t.st.Pending() || t.hidden != nil && t.hidden.Pending()
 }
 
 // told tells if the program itself tells its states.

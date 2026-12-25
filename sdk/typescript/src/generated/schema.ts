@@ -2329,7 +2329,11 @@ export interface components {
              * @enum {string}
              */
             source: "hook" | "terminal" | "process" | "output";
-            /** @description True when the state can be wrong, for example because the agent only stopped its output. */
+            /**
+             * @description True when the state can be wrong, for example because the agent
+             *     only stopped its output. For `waiting-permission`, a hook of the
+             *     user can still allow the tool call.
+             */
             guess: boolean;
             /** @description A short text of the agent in one line, for example its question or the first line of its answer. Sandpit removed the control characters. */
             message?: string;

@@ -67,6 +67,14 @@ type Report struct {
 	// Unsure tells that the agent program waits, but did not tell the type
 	// of the wait. A late EventPermission can correct it.
 	Unsure bool `json:"unsure,omitempty"`
+	// Pending tells that other hooks can still change the event. A hook of
+	// the user can allow the tool call of EventPermission, so that the
+	// agent does not wait. It can also send the agent back to work after
+	// EventStop. No hook tells this.
+	Pending bool `json:"pending,omitempty"`
+	// Single tells that the first answer ends the wait of EventQuestion.
+	// Other dialogs can have more than one question.
+	Single bool `json:"single,omitempty"`
 	// At is the monotonic time of the guest when the hook started, in
 	// nanoseconds. The guest agent ignores a report that is older than
 	// the last one. 0 means that the time is not known.
@@ -108,21 +116,26 @@ func (r *Report) Check() error {
 // hookPayload has the fields that Sandpit reads from the JSON of a hook.
 // The agent programs use the same names for most fields.
 type hookPayload struct {
-	Source               string          `json:"source"`
-	ToolName             string          `json:"tool_name"`
-	ToolInput            json.RawMessage `json:"tool_input"`
-	NotificationType     string          `json:"notification_type"`
-	Message              string          `json:"message"`
-	LastAssistantMessage string          `json:"last_assistant_message"`
-	PromptResponse       string          `json:"prompt_response"`
-	StopResponse         string          `json:"stop_response"`
-	AssistantResponse    string          `json:"assistant_response"`
-	NotificationMessage  string          `json:"notification_message"`
-	Error                json.RawMessage `json:"error"`
-	Recoverable          *bool           `json:"recoverable"`
-	BackgroundTasks      []struct {
-		Type string `json:"type"`
-	} `json:"background_tasks"`
+	Source               string           `json:"source"`
+	ToolName             string           `json:"tool_name"`
+	ToolInput            json.RawMessage  `json:"tool_input"`
+	NotificationType     string           `json:"notification_type"`
+	Message              string           `json:"message"`
+	LastAssistantMessage string           `json:"last_assistant_message"`
+	PromptResponse       string           `json:"prompt_response"`
+	StopResponse         string           `json:"stop_response"`
+	AssistantResponse    string           `json:"assistant_response"`
+	NotificationMessage  string           `json:"notification_message"`
+	Error                json.RawMessage  `json:"error"`
+	Recoverable          *bool            `json:"recoverable"`
+	BackgroundTasks      []backgroundTask `json:"background_tasks"`
+}
+
+// backgroundTask is a part of the work of Claude Code that still runs when
+// its turn ends.
+type backgroundTask struct {
+	Type   string `json:"type"`
+	Status string `json:"status"`
 }
 
 // questionTools are the tools that ask the user a question. A permission
@@ -133,6 +146,10 @@ var questionTools = []string{"AskUserQuestion", "ExitPlanMode", "ask_user", "exi
 // that are a part of the work of the agent. A shell or a monitor is not:
 // a development server can run for the full session.
 var backgroundTasks = []string{"subagent", "workflow", "teammate", "cloud session", "MCP task"}
+
+// backgroundMessage starts the message of an agent that finished while one
+// of its commands runs.
+const backgroundMessage = "A command still runs in the background."
 
 // ParseHook makes a Report from a hook call of an agent program. event is
 // the name of the hook, for example "Stop", and payload is the JSON that
@@ -164,14 +181,19 @@ func ParseHook(event string, payload []byte) (r Report, ok bool) {
 		if !slices.Contains(questionTools, p.ToolName) {
 			return Report{}, false
 		}
-		r.Event, r.Key, r.Message = EventQuestion, toolKey(p), questionMessage(p)
+		r.Event, r.Key, r.Message, r.Single = EventQuestion, toolKey(p), questionMessage(p), isPlan(p.ToolName)
 	case "PermissionRequest", "permission_request":
 		if slices.Contains(questionTools, p.ToolName) {
-			r.Event, r.Message = EventQuestion, questionMessage(p)
+			r.Event, r.Message, r.Single = EventQuestion, questionMessage(p), isPlan(p.ToolName)
 		} else {
-			r.Event, r.Message = EventPermission, permissionMessage(p.ToolName)
+			// Docker Agent has another name for the event. It does not
+			// tell later that it still waits, so the report is sure.
+			r.Event, r.Message, r.Pending = EventPermission, permissionMessage(p.ToolName), event == "PermissionRequest"
 		}
 		r.Key = toolKey(p)
+	case "permission.asked":
+		// The plug-in for OpenCode, which asks only when it must.
+		r.Event, r.Message = EventPermission, permissionMessage(p.ToolName)
 	case "Elicitation":
 		r.Event, r.Message = EventQuestion, p.Message
 	case "ElicitationResult":
@@ -186,11 +208,14 @@ func ParseHook(event string, payload []byte) (r Report, ok bool) {
 				return Report{Event: EventBackground}, true
 			}
 		}
-		r.Event = EventStop
+		r.Event, r.Pending = EventStop, true
 		for _, s := range []string{p.LastAssistantMessage, p.PromptResponse, p.StopResponse, p.AssistantResponse} {
 			if r.Message = answerMessage(s); r.Message != "" {
 				break
 			}
+		}
+		if slices.ContainsFunc(p.BackgroundTasks, func(t backgroundTask) bool { return t.Status == "running" }) {
+			r.Message = strings.TrimSpace(backgroundMessage + " " + r.Message)
 		}
 	case "StopFailure", "ErrorOccurred", "on_error":
 		if p.Recoverable != nil && *p.Recoverable {
@@ -245,8 +270,11 @@ func permissionMessage(tool string) string {
 	return "Permission to use " + tool
 }
 
+// isPlan tells if tool shows a plan and asks the user to accept it.
+func isPlan(tool string) bool { return tool == "ExitPlanMode" || tool == "exit_plan_mode" }
+
 func questionMessage(p hookPayload) string {
-	if p.ToolName == "ExitPlanMode" || p.ToolName == "exit_plan_mode" {
+	if isPlan(p.ToolName) {
 		return "The plan is ready for your review"
 	}
 	var in struct {

@@ -438,3 +438,242 @@ func TestTrackerShell(t *testing.T) {
 	s.tr.Process(false, false, s.now)
 	s.wait(5*time.Second).key("\r").works(time.Second).want(Working, SourceOutput, true)
 }
+
+// TestTrackerNoAnswer: with the answer No, Claude Code stops the task and
+// tells nothing. The permission request must not come back.
+func TestTrackerNoAnswer(t *testing.T) {
+	permission := Report{Event: EventPermission, Message: "Permission to use Bash", Key: "a1", Pending: true}
+	s := newSim(t, false).event(EventStart).event(EventPrompt).report(permission).wait(10 * time.Second)
+	first := s.want(WaitingPermission, SourceHook, false).tr.Status()
+	s.key("3").works(time.Second).wait(7*time.Second).want(Idle, SourceOutput, true)
+	s.wait(time.Hour).want(Idle, SourceOutput, true)
+	s.event(EventPrompt).want(Working, SourceHook, false)
+
+	// The key was not an answer: some seconds later the agent tells that
+	// it still waits. This is the same wait.
+	s = newSim(t, false).event(EventStart).event(EventPrompt).report(permission).wait(3 * time.Second)
+	first = s.tr.Status()
+	s.key("x").wait(6*time.Second).want(Idle, SourceOutput, true)
+	s.report(Report{Event: EventPermission, Message: "Claude needs your permission", Late: true})
+	if got := s.tr.Status(); got != first {
+		t.Errorf("the state is %+v, want the old wait %+v", got, first)
+	}
+	// Much later, such a report is for another dialog.
+	s.key("n").wait(5 * time.Minute).report(Report{Event: EventPermission, Message: "Another one", Late: true})
+	s.want(WaitingPermission, SourceHook, false).message("Another one")
+	if got := s.tr.Status(); got.Seq == first.Seq {
+		t.Errorf("the new wait has the number of the old one")
+	}
+
+	// The answer was Yes, and the tool ran with no output.
+	s = newSim(t, false).event(EventStart).event(EventPrompt).report(permission).wait(3 * time.Second).key("1").wait(time.Minute)
+	s.report(Report{Event: EventTool, Key: "b2"}).want(Idle, SourceOutput, true)
+	s.report(Report{Event: EventTool, Key: "a1"}).want(Working, SourceHook, false)
+
+	// No for a plan. The dialog has one question.
+	s = newSim(t, false).event(EventStart).event(EventPrompt).report(Report{Event: EventQuestion, Message: "The plan", Single: true})
+	s.wait(time.Minute).key("\r").wait(6*time.Second).want(Idle, SourceOutput, true)
+
+	// Esc after an answer to a question.
+	s = newSim(t, false).event(EventStart).event(EventPrompt).event(EventQuestion).key("1").key("\x1b")
+	s.wait(6*time.Second).want(Idle, SourceOutput, true)
+
+	// An agent with no hooks.
+	s = newSim(t, false).works(time.Second).wait(5 * time.Second).key("\r").works(3 * time.Second)
+	s.note("Approval requested").key("n").wait(6*time.Second).want(Idle, SourceOutput, true)
+}
+
+// TestTrackerPendingPermission: a hook of the user can allow the tool
+// call, and the agent then does not wait for the user.
+func TestTrackerPendingPermission(t *testing.T) {
+	ask := Report{Event: EventPermission, Message: "Permission to use Bash", Key: "a1", Pending: true}
+	s := newSim(t, false).event(EventStart).event(EventPrompt).works(time.Minute).report(ask)
+	s.want(WaitingPermission, SourceHook, true)
+	first := s.tr.Status()
+	s.works(6*time.Second).want(Working, SourceOutput, true)
+	s.works(10*time.Minute).want(Working, SourceOutput, true)
+	s.report(Report{Event: EventTool, Key: "a1"}).want(Working, SourceHook, false)
+
+	// The tool call was short.
+	s.report(ask).works(time.Second).report(Report{Event: EventTool, Key: "a1"}).want(Working, SourceHook, false)
+
+	// The agent shows its dialog: the output stops.
+	s.report(ask).want(WaitingPermission, SourceHook, true)
+	first = s.tr.Status()
+	s.works(time.Second).want(WaitingPermission, SourceHook, true).wait(3*time.Second).want(WaitingPermission, SourceHook, false)
+	if got := s.tr.Status(); got.Seq != first.Seq || !got.Since.Equal(first.Since) {
+		t.Errorf("the wait is a new one: %+v, want %+v", got, first)
+	}
+	// A dialog with an animation is still a wait.
+	s.works(time.Minute).want(WaitingPermission, SourceHook, false)
+
+	// The dialog has an animation, and the agent tells later that it
+	// waits.
+	for _, confirm := range []func(s *sim){
+		func(s *sim) { s.report(Report{Event: EventPermission, Message: "Claude needs you", Late: true}) },
+		func(s *sim) { s.tr.Notify(Note{State: WaitingPermission}, s.now) },
+		func(s *sim) { s.note("Approval requested: ls") },
+	} {
+		for _, after := range []time.Duration{time.Second, 7 * time.Second} {
+			s = newSim(t, false).event(EventStart).event(EventPrompt).works(time.Minute).report(ask)
+			first = s.tr.Status()
+			s.works(after)
+			confirm(s)
+			s.want(WaitingPermission, SourceHook, false).message("Permission to use Bash")
+			if got := s.tr.Status(); got.Seq != first.Seq || !got.Since.Equal(first.Since) {
+				t.Errorf("after %v, the wait is a new one: %+v, want %+v", after, got, first)
+			}
+			s.works(time.Minute).want(WaitingPermission, SourceHook, false)
+		}
+	}
+}
+
+// TestTrackerPendingStop: a Stop hook of the user can send the agent back
+// to work, and no hook tells it.
+func TestTrackerPendingStop(t *testing.T) {
+	stop := Report{Event: EventStop, Message: "Done.", Pending: true}
+	s := newSim(t, false).event(EventStart).event(EventPrompt).works(time.Minute)
+	working := s.tr.Status()
+	s.report(stop).want(Working, SourceHook, false).works(time.Minute)
+	if got := s.tr.Status(); got != working {
+		t.Errorf("the state is %+v, want %+v", got, working)
+	}
+	s.report(Report{Event: EventStop, Message: "Now it is done.", Pending: true}).wait(3 * time.Second)
+	s.want(Finished, SourceHook, false).message("Now it is done.")
+	if got := s.tr.Status(); got.Seq != working.Seq+1 {
+		t.Errorf("the end has the number %d after %d", got.Seq, working.Seq)
+	}
+	// The user gives the next task at once.
+	s.event(EventPrompt).report(stop).wait(time.Second).event(EventPrompt).works(time.Second).want(Working, SourceHook, false)
+	s.wait(time.Minute).want(Working, SourceHook, false)
+	// A stop after a state that was a guess.
+	s.wait(3*time.Minute).want(Idle, SourceOutput, true).report(stop).wait(3*time.Second).want(Finished, SourceHook, false)
+	// The program ends directly after the turn.
+	s.event(EventPrompt).report(stop)
+	s.tr.Exit(0, s.now)
+	s.want(Finished, SourceHook, false).message("Done.")
+	// The same in a shell, with no report of the end.
+	s = newSim(t, true)
+	s.tr.Process(true, true, s.now)
+	s.event(EventStart).event(EventPrompt).report(stop)
+	s.tr.Process(true, false, s.now)
+	s.want(Finished, SourceHook, false).message("Done.")
+}
+
+// TestTrackerProgramWithHooks: Codex tells an error, and some other ends of
+// a turn, only in its terminal output.
+func TestTrackerProgramWithHooks(t *testing.T) {
+	start := func() *sim { return newSim(t, false).event(EventStart).event(EventPrompt).works(time.Second) }
+	tell := func(s *sim, state State, body string) *sim {
+		s.tr.Notify(Note{State: state, Body: body}, s.now)
+		return s
+	}
+	s := tell(start(), Failed, "Usage limit").want(Failed, SourceTerminal, false).message("Usage limit")
+	s.wait(time.Hour).want(Failed, SourceTerminal, false)
+	tell(s, Finished, "").wait(time.Minute).want(Failed, SourceTerminal, false)
+
+	for _, state := range []State{Finished, Idle, WaitingInput, WaitingPermission} {
+		s := tell(start(), state, "").want(Working, SourceHook, false).wait(3*time.Second).want(state, SourceTerminal, false)
+		seq := s.tr.Status().Seq
+		// The hook is late.
+		if state == Finished {
+			s.report(Report{Event: EventStop, Message: "Done.", Pending: true}).want(Finished, SourceHook, false).message("Done.")
+			if got := s.tr.Status().Seq; got != seq {
+				t.Errorf("the late hook made a new end with the number %d, want %d", got, seq)
+			}
+		}
+		// The agent goes on.
+		s = tell(start(), state, "").wait(time.Second)
+		tell(s, Working, "").wait(time.Minute).want(Working, SourceHook, false)
+		// A hook knows more, before and after it.
+		s = tell(start(), state, "").report(Report{Event: EventStop, Message: "Done.", Pending: true})
+		tell(s, state, "").wait(time.Minute).want(Finished, SourceHook, false).message("Done.")
+	}
+	// The user answered No, and Codex tells that the turn ended.
+	s = start().report(Report{Event: EventPermission}).key("n")
+	tell(s, Idle, "").wait(3*time.Second).want(Idle, SourceTerminal, false)
+}
+
+// TestTrackerOnePrompt: a program that runs one prompt and ends, for
+// example "claude -p". Only its end tells that the work is complete.
+func TestTrackerOnePrompt(t *testing.T) {
+	start := func() *sim {
+		s := newSim(t, false)
+		s.tr.OnePrompt()
+		return s
+	}
+	s := start().want(Starting, SourceProcess, false).event(EventStart).want(Working, SourceHook, false).event(EventPrompt)
+	// A tool call with no output.
+	s.wait(time.Hour).want(Working, SourceHook, false)
+	// Nobody can answer, so the agent does not wait.
+	s.report(Report{Event: EventPermission, Pending: true}).wait(time.Minute).want(Working, SourceHook, false)
+	// A shell of the agent still runs in the background.
+	s.report(Report{Event: EventStop, Message: "One.", Pending: true}).wait(time.Hour).want(Working, SourceHook, false)
+	s.report(Report{Event: EventStop, Message: "Two."}).wait(time.Hour).event(EventEnd).want(Working, SourceHook, false)
+	s.tr.Exit(0, s.now)
+	s.want(Finished, SourceProcess, false).message("Two.")
+
+	s = start().event(EventPrompt).report(Report{Event: EventStop, Message: "One."})
+	s.tr.Exit(2, s.now)
+	s.want(Failed, SourceProcess, false).message("The agent program ended with exit code 2")
+
+	for _, code := range []int{0, 1} {
+		s = start().event(EventPrompt).report(Report{Event: EventFail, Message: "Rate limit"}).want(Working, SourceHook, false)
+		s.tr.Exit(code, s.now)
+		s.want(Failed, SourceProcess, false).message("Rate limit")
+	}
+
+	// No hooks.
+	s = start().works(time.Second).wait(time.Hour).want(Working, SourceOutput, true)
+	s.note("Task complete").tr.Notify(Note{State: Finished, Body: "Done"}, s.now)
+	s.key("\x03").bell().wait(time.Hour).want(Working, SourceTerminal, false)
+	s.tr.Exit(0, s.now)
+	s.want(Finished, SourceProcess, false).message("Done")
+}
+
+// FuzzTracker gives a Tracker a sequence of inputs. No sequence makes a
+// state that is not valid, or a time that causes no change.
+func FuzzTracker(f *testing.F) {
+	f.Add(false, []byte("abcdefghijklmnopqrstuvwxyz"))
+	f.Add(true, []byte{1, 5, 40, 4, 33, 60, 21, 9})
+	events := []Event{
+		EventStart, EventPrompt, EventTool, EventAnswer, EventPermission, EventQuestion, EventStop,
+		EventBackground, EventFail, EventInterrupt, EventIdle, EventEnd,
+	}
+	f.Fuzz(func(t *testing.T, once bool, ops []byte) {
+		s := newSim(t, false)
+		if once {
+			s.tr.OnePrompt()
+		}
+		for _, op := range ops[:min(len(ops), 200)] {
+			n := int(op >> 4)
+			switch op & 0xf {
+			case 0, 1, 2, 3:
+				s.report(Report{Event: events[n%len(events)], Pending: op&1 != 0, Late: op&2 != 0, Key: []string{"", "a"}[n%2]})
+			case 4, 5:
+				s.key([]string{"\r", "1", "\x1b", "\x1b[Z"}[n%4])
+			case 6, 7:
+				told := []State{Working, WaitingInput, WaitingPermission, Finished, Failed, Idle}
+				s.tr.Notify(Note{State: told[n%len(told)]}, s.now)
+			case 8:
+				s.note([]string{"approval", "done", "hello", "error"}[n%4])
+			case 9:
+				s.bell()
+			case 10, 11:
+				s.works(time.Duration(n) * time.Second)
+			case 12, 13:
+				s.wait(time.Duration(n*n) * time.Second)
+			case 14:
+				s.tr.Process(n&1 != 0, n&2 != 0, s.now)
+			case 15:
+				if n == 15 {
+					s.tr.Exit(int(op>>7), s.now)
+				}
+			}
+			st := s.tr.Status()
+			if !st.State.Valid() || !st.Source.Valid() || st.Seq == 0 || st.Since.After(s.now) {
+				t.Fatalf("the state is %+v", st)
+			}
+		}
+	})
+}

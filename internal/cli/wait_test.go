@@ -97,6 +97,30 @@ func TestWaitNow(t *testing.T) {
 	}
 }
 
+// TestWaitPendingPermission: a permission request that a hook of the user can
+// still allow does not end the wait.
+func TestWaitPendingPermission(t *testing.T) {
+	shortWait(t, time.Hour)
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+	pending := api.AgentStatus{State: api.AgentStateWaitingPermission, Source: api.AgentStatusSourceHook, Guess: true}
+	h.srv.SetAgentState("box", pending)
+	done := h.startWait("box", "--for", "input,finished")
+	h.srv.SetAgentState("box", agentIs(api.AgentStateWorking))
+	h.srv.SetAgentState("box", pending)
+	select {
+	case code := <-done:
+		t.Fatalf("exit %d; stdout %q", code, h.out())
+	case <-time.After(100 * time.Millisecond):
+	}
+	pending.Guess = false
+	h.srv.SetAgentState("box", pending)
+	waitEnd(t, done, 0, h)
+	if h.out() != "waiting-permission\n" || h.errs() != "" {
+		t.Errorf("stdout %q stderr %q", h.out(), h.errs())
+	}
+}
+
 func TestWaitFailedAgent(t *testing.T) {
 	shortWait(t, time.Hour)
 	h := newHarness(t)

@@ -479,7 +479,7 @@ not answer in time, the fields are not there.
 | `state` | `starting`, `working`, `waiting-input`, `waiting-permission`, `finished`, `failed` or `idle`. See [The states](agent-status.md#the-states). |
 | `since` | The start of the state. |
 | `source` | How Sandpit knows the state: `hook`, `terminal`, `process` or `output`. See [How Sandpit finds the state](agent-status.md#how-sandpit-finds-the-state). |
-| `guess` | True when the state can be wrong. |
+| `guess` | True when the state can be wrong. A `waiting-permission` that is a guess tells that a hook of the user can still allow the tool call. |
 | `message` | A short text of the agent in one line, at most 200 characters. The field is not there when there is no text. |
 
 - The field is not there for a sandbox that does not run, before the agent

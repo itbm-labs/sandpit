@@ -40,7 +40,9 @@ class AgentStatus:
                 program. `terminal`: a notification in the terminal output.
                 `process`: the end of the program or a command of a shell.
                 `output`: the terminal output goes on, or it stopped.
-            guess (bool): True when the state can be wrong, for example because the agent only stopped its output.
+            guess (bool): True when the state can be wrong, for example because the agent
+                only stopped its output. For `waiting-permission`, a hook of the
+                user can still allow the tool call.
             message (str | Unset): A short text of the agent in one line, for example its question or the first line of its
                 answer. Sandpit removed the control characters.
     """

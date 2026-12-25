@@ -81,7 +81,7 @@ const tui = async (api) => {
   on("session.idle", (p) => isIdle(p.sessionID))
 
   // A subagent can ask too.
-  on("permission.asked", (p) => tell("PermissionRequest", { tool_name: p.permission ?? "" }))
+  on("permission.asked", (p) => tell("permission.asked", { tool_name: p.permission ?? "" }))
   on("question.asked", (p) => tell("Elicitation", { message: p.questions?.[0]?.question ?? "" }))
   for (const type of ["permission.replied", "question.replied", "question.rejected"]) {
     on(type, () => tell("ElicitationResult"))

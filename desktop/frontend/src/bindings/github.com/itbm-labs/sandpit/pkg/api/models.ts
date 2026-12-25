@@ -51,7 +51,9 @@ export enum AgentState {
  */
 export interface AgentStatus {
     /**
-     * Guess True when the state can be wrong, for example because the agent only stopped its output.
+     * Guess True when the state can be wrong, for example because the agent
+     * only stopped its output. For `waiting-permission`, a hook of the
+     * user can still allow the tool call.
      */
     "guess": boolean;
 

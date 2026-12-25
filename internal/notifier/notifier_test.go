@@ -212,6 +212,34 @@ func TestWaitGetsItsType(t *testing.T) {
 	})
 }
 
+// TestPendingPermission: while a hook of the user can still allow the tool
+// call, the agent does not need the user.
+func TestPendingPermission(t *testing.T) {
+	run(t, func(w *world) {
+		pending := func(seq uint64, guess bool, since time.Time) {
+			w.mu.Lock()
+			w.status["box"] = agentstate.Status{State: agentstate.WaitingPermission, Source: agentstate.SourceHook, Guess: guess, Since: since, Seq: seq}
+			w.mu.Unlock()
+			w.bus.Publish(events.Event{Type: events.TypeAgentState, Sandbox: "box", Data: events.AgentStateEvent{Sandbox: "box", Agent: "claude", State: "waiting-permission", Guess: guess}})
+			synctest.Wait()
+		}
+		w.state("box", 1, agentstate.Working, "")
+		pending(2, true, time.Now())
+		w.wait(5 * time.Second)
+		w.state("box", 3, agentstate.Working, "")
+		w.wait(5 * time.Second)
+		w.want(nil)
+
+		since := time.Now()
+		pending(4, true, since)
+		w.wait(2 * time.Second)
+		w.want(nil)
+		pending(4, false, since)
+		w.wait(2 * time.Second)
+		w.want([]string{"box waits for your permission: Agent: claude"}, "agent.box")
+	})
+}
+
 // An agent that goes on by itself disturbs nobody.
 func TestShortWait(t *testing.T) {
 	run(t, func(w *world) {

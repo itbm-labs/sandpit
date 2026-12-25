@@ -84,6 +84,33 @@ func TestParseHook(t *testing.T) {
 	}
 }
 
+// TestParseHookFlags: what the hooks of Sandpit do not know for sure.
+func TestParseHookFlags(t *testing.T) {
+	for _, tt := range []struct {
+		event, payload  string
+		pending, single bool
+		message         string
+	}{
+		{"PermissionRequest", `{"tool_name":"Bash"}`, true, false, "Permission to use Bash"},
+		{"permission_request", `{"tool_name":"shell"}`, false, false, "Permission to use shell"},
+		{"permission.asked", `{"tool_name":"bash"}`, false, false, "Permission to use bash"},
+		{"Notification", `{"notification_type":"permission_prompt","message":"Claude needs you"}`, false, false, "Claude needs you"},
+		{"PreToolUse", `{"tool_name":"ExitPlanMode"}`, false, true, "The plan is ready for your review"},
+		{"PermissionRequest", `{"tool_name":"ExitPlanMode"}`, false, true, "The plan is ready for your review"},
+		{"PreToolUse", `{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"A?"},{"question":"B?"}]}}`, false, false, "A?"},
+		{"Stop", `{"last_assistant_message":"Up."}`, true, false, "Up."},
+		{"Stop", `{"last_assistant_message":"Up.","background_tasks":[{"type":"shell","status":"completed"}]}`, true, false, "Up."},
+		{"Stop", `{"last_assistant_message":"Up.","background_tasks":[{"type":"shell","status":"running"}]}`, true, false, "A command still runs in the background. Up."},
+		{"Stop", `{"background_tasks":[{"type":"shell","status":"running"}]}`, true, false, "A command still runs in the background."},
+		{"StopFailure", `{"error":"server_error"}`, false, false, "server error"},
+	} {
+		r, ok := ParseHook(tt.event, []byte(tt.payload))
+		if !ok || r.Pending != tt.pending || r.Single != tt.single || r.Message != tt.message {
+			t.Errorf("%s %s: the report is %+v, %v; want pending %v, single %v and the message %q", tt.event, tt.payload, r, ok, tt.pending, tt.single, tt.message)
+		}
+	}
+}
+
 // TestParseHookKey: the permission request and the end of the tool call
 // have the same key.
 func TestParseHookKey(t *testing.T) {
@@ -130,6 +157,7 @@ func TestReportCheck(t *testing.T) {
 func FuzzParseHook(f *testing.F) {
 	f.Add("Stop", []byte(`{"last_assistant_message":"a","background_tasks":[{"type":"subagent"}]}`))
 	f.Add("PermissionRequest", []byte(`{"tool_name":"Bash","tool_input":{"command":"ls"}}`))
+	f.Add("Stop", []byte(`{"last_assistant_message":"a","background_tasks":[{"type":"shell","status":"running"}]}`))
 	f.Add("PreToolUse", []byte(`{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"a"}]}}`))
 	f.Add("StopFailure", []byte(`{"error":{"message":"x"}}`))
 	f.Fuzz(func(t *testing.T, event string, payload []byte) {

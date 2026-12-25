@@ -29,8 +29,9 @@ the first line of its answer.
 
 The state is about the agent session only: the session that `sandpit run`
 starts and `sandpit attach` shows. An agent that you start with `sandpit
-exec` does not change it. Sandpit also follows the agent while no terminal
-is attached to it.
+exec` does not change it, with one exception for
+[Codex](#a-second-codex-changes-the-state). Sandpit also follows the agent
+while no terminal is attached to it.
 
 ### See the state
 
@@ -87,6 +88,10 @@ codes:
 
 If the agent has the state already, the command ends immediately. An agent
 that is idle for 3 seconds also counts as finished.
+
+When the agent runs only one prompt and then ends, for example `claude -p`
+or `codex exec`, the command waits for the end of its program. See
+[An agent that runs one prompt](#an-agent-that-runs-one-prompt).
 
 ## Notifications
 
@@ -228,6 +233,10 @@ the best source first:
    30 seconds is probably idle. An agent with hooks gets 3 minutes. This is
    always a guess.
 
+An agent with hooks can also tell its state in the terminal output. Sandpit
+uses that state when no hook tells more in 2 seconds. For example, Codex
+tells an error only there.
+
 These are the agents with hooks, and the file in the sandbox that Sandpit
 writes:
 
@@ -252,6 +261,49 @@ OpenCode then has no plug-in of Sandpit, and the state is a guess.
 
 To remove the hooks, set `agent_hooks: false` in `settings.yaml` and
 restart the sandbox. Sandpit then uses the other sources.
+
+### Your own hooks
+
+Your hooks and the hooks of Sandpit run at the same time, and Sandpit does
+not know what your hooks answer:
+
+- **Permission hooks.** Your hook can allow a tool call, so that the agent
+  does not wait for you. Thus the state is `waits for permission?` first.
+  The question mark goes away when the agent tells that it waits, or when
+  its output stops for 2 seconds. When the output goes on, the state
+  becomes `working?`. You get no notification before the state is sure.
+- **Stop hooks.** Your hook can send the agent back to work. Thus Sandpit
+  shows `finished` only when the output stops for 2.5 seconds after the
+  agent told its end. When your hook needs more time and the agent shows
+  nothing in this time, the state is `finished` too early. It goes back to
+  `working?` when the output goes on.
+
+### After your answer
+
+When you press a key that can be an answer, the state becomes `working?`.
+Many agents tell nothing when you do not allow a tool call: they stop and
+wait for the next prompt. When the output stops for 5 seconds after your
+answer to a permission request, the state is `idle?`. After an answer to a
+question, the state goes back to `waits for input`, because the agent can
+have one more question.
+
+### An agent that runs one prompt
+
+Some agents can run one prompt and then end. Examples are `claude -p`,
+`codex exec`, `gemini -p` and `opencode run`. Such an agent can work for a
+long time with no output. After its answer, it can wait for a command that
+still runs in the background. Thus its state stays `working` until its
+program ends.
+
+Sandpit finds this in the command of the agent session. It does not find it
+for an agent that you start in a shell or in a script.
+
+### Commands in the background
+
+Claude Code can finish its answer while one of its commands runs in the
+background, for example a development server. The state is then `finished`,
+and its message starts with "A command still runs in the background." When
+a subagent still runs, the state stays `working`.
 
 ### Tell the state from your own agent
 
@@ -311,6 +363,14 @@ The agent has no hooks, or it tells nothing. Look for the reason:
 The helper log of the sandbox tells which files Sandpit wrote, for example
 "wrote the hooks of claude". See
 [Find the logs](troubleshooting.md#find-the-logs).
+
+### A second Codex changes the state
+
+The Codex programs of a sandbox can use one background server. The server
+runs the hooks for all of them. When you start a second Codex with
+`sandpit exec`, Sandpit cannot see which one made a report. Then the state
+of the sandbox can be the state of the second Codex. Use one more sandbox
+for the second Codex.
 
 ### I get no notification
 

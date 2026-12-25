@@ -323,6 +323,11 @@ func (w *agentWait) check() (done bool, err error) {
 	ended := st.Source == api.AgentStatusSourceProcess
 	switch st.State {
 	case api.AgentStateWaitingInput, api.AgentStateWaitingPermission:
+		if st.State == api.AgentStateWaitingPermission && st.Guess {
+			// A hook of the user can still allow the tool call. The state
+			// changes, or it becomes sure, after some seconds.
+			return false, nil
+		}
 		if w.input {
 			return true, nil
 		}

@@ -146,6 +146,11 @@ type Status struct {
 	Seq uint64
 }
 
+// Pending tells that the agent asked for a permission, but that it is not
+// sure that it waits for the user: a hook of the user can allow the tool
+// call. The status becomes sure, or it changes, after a few seconds.
+func (s Status) Pending() bool { return s.State == WaitingPermission && s.Guess }
+
 // MaxMessage is the largest number of characters of Status.Message.
 const MaxMessage = 200
 

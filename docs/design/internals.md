@@ -2763,6 +2763,18 @@ The user guide is [Agent status and notifications](../agent-status.md).
   the message is clean and short. It reads at most 20 frames in a second.
   The state is only in memory. After a start of the daemon, the first
   frame gives it again.
+- The hooks of the user run at the same time as the hooks of Sandpit, and
+  they can change the event. Thus `ParseHook` marks a permission request
+  and the end of a task as `Pending`. The Tracker then waits for the output
+  to stop, for a later report, or for the state in the terminal output. A
+  pending `waiting-permission` is a guess, and it makes no notification
+  (`Status.Pending`).
+- An agent program that runs one prompt (`RunsOnePrompt` reads its command
+  line) stays `working` until it ends. The Tracker keeps the end that the
+  hooks tell, and uses it as the message of the last state.
+- After an answer to a permission request, the Tracker hides the wait. When
+  a later report tells that the agent still waits, the hidden wait comes
+  back with its number.
 - Each occurrence of a state has a number (`Seq`). A wrong guess that ends
   gives back the old number, so that no one gets a second notification.
 
