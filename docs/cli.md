@@ -611,8 +611,15 @@ sandpit approvals [flags]
 ```
 
 Approvals lists the requests that wait for an answer. Answer them with
-"sandpit approve ID" or "sandpit deny ID". With --follow, approvals shows
-new requests as they come.
+"sandpit approve ID" or "sandpit deny ID". When no request waits, approvals
+also tells if the daemon asks about connections at all ("sandpit policy
+approvals").
+
+With --follow, approvals shows new requests as they come. In a terminal, it
+shows one request at a time, and one key answers it: o allows it once, s
+allows it for the sandbox, A allows it always, d denies it, and q stops the
+command. With --no-input, or when the output is not a terminal, it reads no
+keys and writes one line for each request.
 
 The KIND column tells the type of each request:
 
@@ -648,8 +655,13 @@ Options:
 Allow a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
-sandpit approve ID [--scope once|sandbox|always] [--reject TYPE]... [flags]
+sandpit approve ID...|--all [--scope once|sandbox|always] [--reject TYPE]... [flags]
 ```
+
+Approve answers one or more requests of "sandpit approvals". With --all, it
+answers each request that waits now. It shows the requests and asks you
+first, because the sandboxes select what they ask for. Use --yes to answer
+with no question.
 
 For a connection (kind network), the scope "once" allows this connection
 only. "sandbox" also adds an allow rule for the sandbox, and "always" adds a
@@ -672,26 +684,39 @@ this. The scope "sandbox" is not valid for kits.
 Use --reject to turn off an optional capability of the kits, for example
 --reject volume@1. "sandpit approvals" shows the optional capabilities.
 Give --reject one time for each capability. --reject is valid for kits
-only.
+only, with one ID.
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--all` | Answer each request that waits now. |
 | `--reject STRING` | Optional capability type of kits to turn off, for example volume@1 (repeatable). |
 | `--scope STRING` | Once, sandbox or always. The default is `once`. |
+| `-y, --yes` | With --all: allow the requests with no question. |
+
+Examples:
+
+```console
+$ sandpit approve a87a1433c4c0
+$ sandpit approve a87a1433c4c0 51be0c2f7d10 --scope sandbox
+$ sandpit approve --all
+```
 
 ### sandpit deny
 
 Deny a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
-sandpit deny ID
+sandpit deny ID...|--all [flags]
 ```
 
-Deny blocks this connection only, and adds no rule. A later connection to
-the same host asks again. To block a host for longer, add a deny rule with
-sandpit policy deny.
+Deny answers one or more requests of "sandpit approvals". With --all, it
+denies each request that waits now.
+
+For a connection, deny blocks this connection only, and adds no rule. A
+later connection to the same host asks again. To block a host for longer,
+add a deny rule with sandpit policy deny.
 
 For an SSH signature, deny refuses this signature only. The next signature
 with the key asks again.
@@ -700,6 +725,19 @@ For a URL, deny refuses to open this URL only. The next URL asks again.
 
 For kits, deny stops this create only. The next create with the same kits
 asks again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--all` | Answer each request that waits now. |
+
+Examples:
+
+```console
+$ sandpit deny a87a1433c4c0
+$ sandpit deny --all
+```
 
 ### sandpit policy
 
@@ -717,18 +755,27 @@ Host patterns: example.com, example.com:443, *.example.com (one level),
 **.example.com (any depth), 10.1.2.3:22, 192.168.50.0/24:5432,
 host.sandpit.internal:8080.
 
+A group is a named list of the hosts of a common tool, for example
+playwright. "sandpit policy groups" lists the groups.
+
 ### sandpit policy allow
 
-Allow hosts with a policy rule.
+Allow hosts or a group of hosts with a policy rule.
 
 ```text
-sandpit policy allow network|http HOST... [flags]
+sandpit policy allow network|http HOST... | allow group NAME... [flags]
 ```
 
 Adds a rule. A network rule matches hosts and ports. An http rule matches
 HTTP methods and paths of the hosts; an http allow rule narrows a network
 allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
 with spaces or commas.
+
+You can give a URL in place of a host. The rule then has the host and the
+port of the URL. The path of the URL is the path of an http rule.
+
+A group rule allows the hosts of common tools, for example playwright or
+rust. "sandpit policy groups" lists the groups and their hosts.
 
 Options:
 
@@ -744,6 +791,42 @@ Examples:
 $ sandpit policy allow network api.stripe.com --sandbox claude-my-app
 $ sandpit policy allow network 10.1.2.3:22,192.168.50.0/24:5432
 $ sandpit policy allow http api.github.com --method GET --path '/repos/**'
+$ sandpit policy allow group playwright --sandbox claude-my-app
+```
+
+### sandpit policy approvals
+
+Turn the approvals of connections on or off.
+
+```text
+sandpit policy approvals [on|off] [--timeout TIME] [flags]
+```
+
+Approvals tells if the daemon asks you about a connection that no rule
+matches. With "on" or "off", it turns this on or off, at once and for all
+sandboxes.
+
+When approvals are on, such a connection waits for your answer. When the
+time of --timeout ends, the daemon denies the connection. Answer the
+requests with "sandpit approvals --follow", in "sandpit tui" or in the
+desktop app.
+
+The command changes the settings approvals.enabled and approvals.timeout.
+It also works for the daemon of another host (--host). It does not change
+the approvals of SSH signatures, URLs and kits: these are always on.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--timeout STRING` | How long a connection waits for your answer, from 1s to 24h, for example 2m (default: no change). |
+
+Examples:
+
+```console
+$ sandpit policy approvals
+$ sandpit policy approvals on --timeout 2m
+$ sandpit policy approvals off
 ```
 
 ### sandpit policy check
@@ -817,6 +900,9 @@ HTTP methods and paths of the hosts; an http allow rule narrows a network
 allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
 with spaces or commas.
 
+You can give a URL in place of a host. The rule then has the host and the
+port of the URL. The path of the URL is the path of an http rule.
+
 Options:
 
 | Option | Description |
@@ -831,6 +917,28 @@ Examples:
 $ sandpit policy deny network api.stripe.com --sandbox claude-my-app
 $ sandpit policy deny network 10.1.2.3:22,192.168.50.0/24:5432
 $ sandpit policy deny http api.github.com --method GET --path '/repos/**'
+```
+
+### sandpit policy groups
+
+List the groups of hosts of common tools.
+
+```text
+sandpit policy groups [NAME...]
+```
+
+Groups lists the groups of hosts that a group rule can allow, with their
+hosts. With one or more names, it lists only these groups, with the web page
+that names the hosts. A host with no port has the port 443.
+
+To allow a group, use "sandpit policy allow group NAME".
+
+Examples:
+
+```console
+$ sandpit policy groups
+$ sandpit policy groups playwright
+$ sandpit policy allow group playwright --sandbox claude-my-app
 ```
 
 ### sandpit policy init
@@ -857,7 +965,16 @@ sandpit policy log [flags]
 
 Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
---follow writes one object on each line.
+--follow writes one object on each line. TIME has the date when the record is
+of another day.
+
+With --summary, log counts the records with the same sandbox, decision,
+destination and rule, and gives the commands that allow the denied
+destinations. It reads the newest 10000 records, unless --limit gives another
+number.
+
+With --limit 0, log shows no records of the history. Use it with --follow to
+see only new records. An allowed connection gets its record after its end.
 
 A record of a request to the MCP gateway has the MCP server and the tool in
 TOOL, as SCOPE/NAME:TOOL. DETAILS has the MCP method, for example
@@ -873,17 +990,23 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--decision STRING` | Show only allow or deny records. |
+| `--dest STRING` | Show only the records of this host pattern, IP address or range, for example '*.example.com' or example.com:443. |
 | `-f, --follow` | Wait for new records. |
 | `--format STRING` | Output format: table, json or ocsf. The default is `table`. |
-| `--limit N` | The most records of the history to show. The default is `100`. |
+| `--limit N` | The most records of the history to show (0: none). The default is `100`. |
+| `--rule STRING` | Show only the records of this rule ID, for example preset:default-deny. |
 | `--sandbox STRING` | Show only the records of this sandbox. |
-| `--since STRING` | Show records after this time (2026-11-28T10:00:00Z) or duration (10m). |
+| `--since STRING` | Show records after this time (2026-11-28T10:00:00Z) or duration (10m, 2d). |
+| `--summary` | Count the records for each destination and rule. |
+| `--wide` | Also show the IP address, the bytes and the duration. |
 
 Examples:
 
 ```console
 $ sandpit policy log --sandbox claude-my-app --decision deny
-$ sandpit policy log --follow --format json
+$ sandpit policy log --summary --decision deny --since 1d
+$ sandpit policy log --dest '*.example.com' --wide
+$ sandpit policy log --follow --limit 0
 $ sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl
 ```
 
@@ -3323,6 +3446,39 @@ Options:
 | `-f, --follow` | Wait for new lines. |
 | `-n, --tail N` | Show only the last N lines (0 shows all). |
 
+### sandpit daemon reload
+
+Make the daemon read its settings and policy again.
+
+```text
+sandpit daemon reload
+```
+
+Reload makes the daemon read these files again, and shows the result of
+each part:
+
+  - settings.yaml, with the event sinks
+  - policy.yaml
+  - the organisation policy
+  - the definitions of the MCP servers
+
+A part with an error keeps its old state, and the other parts reload. An
+event sink with an error is disabled, and the other sinks run. When a part
+has an error, the exit code is 1.
+
+Some settings apply only when the daemon starts. When one of them has a new
+value, reload tells its name and how to restart the daemon.
+
+Reload also works for the daemon of another host (--host). On Linux and
+macOS, the signal SIGHUP does the same, and then only the daemon log has
+the result.
+
+Examples:
+
+```console
+$ sandpit daemon reload
+```
+
 ### sandpit daemon start
 
 Start the daemon.
@@ -3586,6 +3742,167 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit settings
+
+Show and change the settings of the daemon.
+
+```text
+sandpit settings
+```
+
+Settings shows and changes the settings file of the local daemon,
+settings.yaml. A key has the name of its group and its own name, for
+example approvals.timeout. "sandpit settings ls" shows all keys.
+
+A change keeps the comments and the other keys of the file. Sandpit checks
+the new value first, and it does not write a file that the daemon cannot
+read. Then the daemon reads the file again: you do not have to reload or
+restart it. Some keys apply only when the daemon starts, and the command
+tells you about them.
+
+Examples:
+
+```console
+$ sandpit settings ls
+$ sandpit settings set resources.memory 8GiB
+$ sandpit settings unset resources.memory
+$ sandpit settings edit
+```
+
+### sandpit settings edit
+
+Change the settings file in your editor.
+
+```text
+sandpit settings edit
+```
+
+Edit opens a copy of the settings file in the editor of $VISUAL or $EDITOR.
+With none of them, it uses nano or vi, or Notepad on Windows. When you close
+the editor, Sandpit checks the copy, writes it to the settings file and
+makes the daemon read it.
+
+When the copy has an error, Sandpit shows the error and asks if you want to
+edit the copy again. The settings file does not change until the copy is
+good. An editor that runs in its own window must wait until you close the
+file, for example "code --wait".
+
+Examples:
+
+```console
+$ sandpit settings edit
+$ VISUAL="code --wait" sandpit settings edit
+```
+
+### sandpit settings get
+
+Print the value of a setting.
+
+```text
+sandpit settings get KEY
+```
+
+Get prints the value of one key: the value in the settings file, or the
+default. A list has one item on each line. A map and a list of entries, for
+example event_sinks, are YAML. The output has the full value, also a
+password in the URL of the upstream proxy.
+
+Examples:
+
+```console
+$ sandpit settings get approvals.timeout
+$ sandpit settings get agents.claude
+```
+
+### sandpit settings ls
+
+List the settings with their values.
+
+```text
+sandpit settings ls [KEY...] [flags]
+```
+
+Ls lists the keys of the settings file with their values. SOURCE is file for
+a key that the file sets, else default. Give a KEY or the name of a group,
+for example resources, to see only these keys.
+
+The table hides the password of the upstream proxy, and it shows only the
+names of the event sinks and of the driver plug-ins. The output of --format
+json has the full values.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--changed` | Show only the keys that the settings file sets. |
+| `--wide` | Also show when a change applies, and a description. |
+
+Examples:
+
+```console
+$ sandpit settings ls
+$ sandpit settings ls approvals mcp.helper --wide
+$ sandpit settings ls --changed
+```
+
+### sandpit settings path
+
+Print the path of the settings file.
+
+```text
+sandpit settings path
+```
+
+Path prints the path of the settings file of the local daemon. The file does
+not exist until something changes a setting.
+
+### sandpit settings set
+
+Change a setting.
+
+```text
+sandpit settings set KEY VALUE...
+```
+
+Set writes the value of one key to the settings file, and makes the daemon
+read the file again.
+
+Give the items of a list as more than one VALUE. Put -- before a VALUE that
+starts with "-". A list of entries, for example event_sinks, is one VALUE in
+YAML or JSON. For a long value, use "sandpit settings edit".
+
+An entry of a map has its name after the key: agents.claude, or
+credentials.rate_limits.anthropic.
+
+Examples:
+
+```console
+$ sandpit settings set approvals.enabled true
+$ sandpit settings set resources.memory 8GiB
+$ sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
+$ sandpit settings set agents.claude registry.example.com/team/claude-code:1
+$ sandpit settings set event_sinks '[{"name": "local", "type": "jsonl", "path": "/home/me/events.jsonl"}]'
+```
+
+### sandpit settings unset
+
+Remove a setting from the file, so that its default applies.
+
+```text
+sandpit settings unset KEY...
+```
+
+Unset removes one or more keys from the settings file, and makes the daemon
+read the file again. Then the defaults of the keys apply. KEY can also be a
+group, for example approvals: then unset removes each key of the group.
+
+Examples:
+
+```console
+$ sandpit settings unset resources.memory
+$ sandpit settings unset approvals agents.claude
+```
 
 ### sandpit system
 

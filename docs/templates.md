@@ -440,18 +440,14 @@ To make a template from the changes on the disk of a sandbox, use
 
 ### Use a custom template as the default of an agent
 
-Set the template of an agent in `~/.config/sandpit/settings.yaml`:
-
-```yaml
-agents:
-  claude: registry.example.com/team/claude-pg:1
-```
-
-Then tell the daemon to read the settings again:
+Set the template of an agent in the settings:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit settings set agents.claude registry.example.com/team/claude-pg:1
 ```
+
+The new sandboxes of the agent then use this template. To use the template
+of Sandpit again, run `sandpit settings unset agents.claude`.
 
 ## Save a sandbox as a template
 

@@ -129,8 +129,12 @@ finds, or each `runsc` that has no `gvisor-bin` folder.
 
 1. Install `runsc`. See [Install gVisor runsc](install.md#install-gvisor-runsc).
 2. Make sure that the `gvisor-bin` folder is next to `runsc`.
-3. If `runsc` is in another place, set `runsc.path` in
-   `~/.config/sandpit/settings.yaml`.
+3. If `runsc` is in another place, set its path:
+
+   ```console
+   $ sandpit settings set runsc.path /opt/runsc/runsc
+   ```
+
 4. Restart the daemon.
 
 ## The user has no subordinate IDs
@@ -490,10 +494,10 @@ A program in the sandbox can show `403`, `Blocked by Sandpit policy`,
 `access denied` or `Could not resolve host`. See
 [A blocked connection in the sandbox](network-policy.md#a-blocked-connection-in-the-sandbox).
 
-1. Find the decision in the policy log:
+1. Find the blocked hosts and the commands that allow them:
 
    ```console
-   $ sandpit policy log --sandbox NAME
+   $ sandpit policy log --summary --decision deny --sandbox NAME
    ```
 
 2. Check the decision for the URL:
@@ -507,6 +511,9 @@ A program in the sandbox can show `403`, `Blocked by Sandpit policy`,
    ```console
    $ sandpit policy allow network api.example.com --sandbox NAME
    ```
+
+   If the hosts are for a common tool, allow its group in place of each
+   host. `sandpit policy groups` lists the groups.
 
 Other reasons:
 
@@ -553,8 +560,8 @@ Some programs use their own trust store or pin their certificates:
   sandbox) to the trust store of the container image.
 
 If the upstream server uses a company CA, for example behind a TLS proxy,
-set `network.upstream_ca_file` in `settings.yaml`. Then restart the daemon
-and restart the sandbox. The gateway and the guests trust the certificates
+set `network.upstream_ca_file` with `sandpit settings set`. Then restart the
+daemon and restart the sandbox. The gateway and the guests trust the certificates
 of this file.
 
 ## The agent says that its API key is not valid
@@ -1193,7 +1200,7 @@ See [Problems](event-sinks.md#problems) in the page about event sinks.
 | --- | --- |
 | `STATE` is `failing`, and `ERROR` tells that the daemon cannot connect | Make sure that the host can reach the endpoint. An `otlp` or `http` sink uses `HTTPS_PROXY` and `NO_PROXY` of the daemon, not `network.upstream_proxy`. |
 | `ERROR` tells HTTP status 401 or 403 | Set the credential of the sink again with `sandpit system sinks credential NAME`. |
-| `STATE` is `disabled` | Read `ERROR`. Correct the entry in the settings, then reload the settings. |
+| `STATE` is `disabled` | Read `ERROR`. Correct the entry with `sandpit settings edit`. |
 | `DROPPED` grows | Make the `queue` larger, or select fewer `types`. |
 
 After 5 minutes of failure, the daemon sends the alert `event-sink`.
@@ -1252,8 +1259,8 @@ answer is a text page. It names the host, the rule
 - Wait for the seconds of the `Retry-After` header.
 - To see the blocked requests, run
   `sandpit policy log --decision deny`.
-- To allow more requests, change the limit in `settings.yaml`, then
-  reload the daemon.
+- To allow more requests, change the limit, for example with
+  `sandpit settings set credentials.rate_limits.anthropic 60/m`.
 
 An MCP server gets the error -32003 in place of HTTP 429. See
 [Rate limits](credentials.md#rate-limits).

@@ -169,11 +169,12 @@ Other rules:
 
 ### Network rules
 
-The `network` key has three lists:
+The `network` key has four lists:
 
 ```yaml
 network:
   allow: ["api.stripe.com:443", "*.npmjs.org"]
+  groups: [playwright]
   deny: ["telemetry.example.com"]
   http:
     - hosts: [api.github.com]
@@ -184,7 +185,13 @@ network:
 ```
 
 - `allow` and `deny` are host patterns, as for `sandpit policy allow
-  network`. Each pattern becomes one network rule.
+  network`. Each pattern becomes one network rule. `allow` cannot have
+  `localhost`, because this name is the sandbox itself. For a service on
+  the host, use `host.sandpit.internal:PORT`.
+- `groups` are the names of [groups of hosts](network-policy.md#groups-of-hosts)
+  that the sandbox can connect to. `sandpit policy groups` lists them. Each
+  name becomes one group rule. A daemon with an earlier version has no
+  groups, and `env up` then stops with an error.
 - Each `http` item becomes one HTTP rule. `decision` is `allow` (the
   default) or `deny`. `methods` are HTTP methods in upper case, or `ANY`.
   Each path starts with `/`. A path has no spaces, `?`, `#`, empty

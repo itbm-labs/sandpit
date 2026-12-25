@@ -1071,17 +1071,10 @@ To forward the agent of your shell, for example an agent that
    $ echo "$SSH_AUTH_SOCK"
    ```
 
-2. Put the path in `~/.config/sandpit/settings.yaml`:
-
-   ```yaml
-   ssh_agent:
-     socket: /tmp/ssh-XXXXXXabcdef/agent.1234
-   ```
-
-3. Tell the daemon to read the settings again:
+2. Put the path in the settings:
 
    ```console
-   $ systemctl --user reload sandpitd
+   $ sandpit settings set ssh_agent.socket /tmp/ssh-XXXXXXabcdef/agent.1234
    ```
 
 The daemon reads `ssh_agent.socket` for each new guest connection, so the
@@ -1152,7 +1145,9 @@ key, not a file. See [Select the keys](#select-the-keys).
 
 ## Misuse blocks
 
-The gateway checks each request:
+The gateway checks each request that it can read: plain HTTP requests, and
+requests to a host that it decrypts. It decrypts a host with a credential
+binding or with an HTTP rule.
 
 - A placeholder or a real value in the URL, a header or the body of a
   request to another host is misuse. For a custom secret, a placeholder or
@@ -1174,6 +1169,11 @@ record, the alert and the daemon log show `[redacted]` in its place. This is
 true for the records of all connections and HTTP requests of the sandbox,
 also for requests that the gateway allows or that a rule denies. The records
 of DNS queries show the name that the sandbox asked for.
+
+The gateway cannot read the requests to an allowed host with TLS from end to
+end. A program in the sandbox can send a placeholder to such a host, and the
+gateway does not see it. The placeholder has no value outside the sandbox,
+and the real value is never in the sandbox.
 
 ## Rate limits
 
@@ -1214,9 +1214,10 @@ How a limit works:
 - A request that the gateway blocks for misuse in its URL or in its
   headers does not count. The gateway finds a misuse in the body only
   after the count, so such a request counts.
-- The gateway reads the limits at each request. After you change the
-  settings file, reload the daemon. The new limit then applies at the next
-  request. The requests that a sandbox used stay used.
+- The gateway reads the limits at each request. A new limit applies at the
+  next request. To change a limit, use for example
+  `sandpit settings set credentials.rate_limits.anthropic 60/m`. The
+  requests that a sandbox used stay used.
 - The limits are in the memory of the daemon. A restart of the daemon
   gives each binding its full limit again. The removal of a sandbox
   removes its limits.

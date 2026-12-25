@@ -743,10 +743,12 @@ through the API. See [Show the screen of a sandbox](display.md).
 | Change the preset or the approval settings | `PUT /v1/policy` |
 | List the rules | `GET /v1/policy/rules?sandbox=NAME&include_preset=true` |
 | Add a rule | `POST /v1/policy/rules` |
+| List the groups of hosts for common tools | `GET /v1/policy/groups` |
 | Remove one rule | `DELETE /v1/policy/rules?id=RULE_ID` |
 | Remove all user rules of a scope | `DELETE /v1/policy/rules?sandbox=NAME` |
 | Check a destination | `POST /v1/policy/check` |
 | Read the policy log | `GET /v1/policy/log?sandbox=NAME&decision=deny&limit=100` |
+| Read the policy log for one host or one rule | `GET /v1/policy/log?host=*.example.com`, `GET /v1/policy/log?rule=RULE_ID` |
 | List the open connections | `GET /v1/policy/connections?sandbox=NAME` |
 | Read the policy log as OCSF records | `GET /v1/policy/log/ocsf?sandbox=NAME&decision=deny&limit=1000` |
 | Get the organisation policy | `GET /v1/policy/org` |
@@ -758,6 +760,19 @@ Add a rule:
 $ curl --unix-socket "$SOCK" -X POST \
     -H 'Content-Type: application/json' \
     -d '{"decision": "allow", "kind": "network", "hosts": ["api.stripe.com"], "sandbox": "claude-my-app"}' \
+    http://sandpitd/v1/policy/rules
+```
+
+The answer is the rule. `existed` is true when the policy had the same rule
+already. `warnings` has the reasons why the rule has no effect, for example
+a deny rule for the same host.
+
+Allow a [group of hosts](network-policy.md#groups-of-hosts):
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"decision": "allow", "kind": "group", "hosts": [], "groups": ["playwright"], "sandbox": "claude-my-app"}' \
     http://sandpitd/v1/policy/rules
 ```
 
@@ -805,8 +820,8 @@ reached the gateway:
 
 `GET /v1/policy/log/ocsf` gives the same records as JSON lines
 (`application/x-ndjson`), one OCSF 1.10.0 record on each line, oldest
-first. It takes `sandbox`, `decision`, `since`, `until` and `limit` (the
-default is 1000, and the largest is 100000). See
+first. It takes `sandbox`, `decision`, `since`, `until`, `host`, `rule` and
+`limit` (the default is 1000, and the largest is 100000). See
 [OCSF export](network-policy.md#ocsf-export).
 
 The check uses the policy rules only. It does not know the published ports.
@@ -1664,6 +1679,7 @@ endpoints:
 | Save a sandbox as a template | `SaveTemplate(ctx, api.TemplateSave{...})` |
 | Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
+| Read the settings and the policy again | `ReloadDaemon(ctx)` |
 | Stop the daemon | `ShutdownDaemon(ctx)` |
 | Import a template from a tar stream | `ImportTemplate(ctx, r, client.ImportTemplateOptions{Format: ..., Tag: ...})` |
 | List, pull, inspect and remove kits | `ListKits(ctx)`, `PullKit(ctx, ref)`, `InspectKit(ctx, api.KitInspectRequest{...})`, `RemoveKit(ctx, id)` |
@@ -1681,6 +1697,7 @@ endpoints:
 | Move a sandbox to another daemon | `client.Move(ctx, src, dst, name, client.MoveOptions{...})` |
 | Get or load again the organisation policy | `OrgPolicy(ctx)`, `ReloadOrgPolicy(ctx)` |
 | List the open connections | `PolicyConnections(ctx, sandbox)` |
+| List the groups of hosts | `PolicyGroups(ctx)` |
 | Read the policy log or the events as OCSF | `PolicyLogOCSF(ctx, params)`, `OCSFEvents(ctx, filter)` |
 | List the event sinks, or set the credential of a sink | `EventSinks(ctx)`, `PutEventSinkCredential(ctx, name, api.EventSinkCredential{...})` |
 | Use a credential helper | `SetSecretHelper(ctx, scope, name, api.SecretHelperRef{...})`, `SecretHelpers(ctx)`, `SecretHelperKeys(ctx, name)` |

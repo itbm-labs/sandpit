@@ -12,26 +12,69 @@ are in `%LOCALAPPDATA%\sandpit\config\settings.yaml`.
 
 - If the file does not exist, the daemon uses the defaults.
 - A key that the file does not set keeps its default value.
-- If the file has an error, the daemon log shows the error. On a reload,
-  the daemon keeps the old settings. A `network.upstream_proxy` that is not
-  an `http://` or `https://` URL is an error.
+- If the file has an error, the daemon keeps the old settings.
+  `sandpit daemon reload` and the daemon log show the error. A
+  `network.upstream_proxy` that is not an `http://` or `https://` URL is an
+  error.
 
-After you change the file, tell the daemon to read it again:
+### Change a setting
+
+1. Show the settings with their values:
+
+   ```console
+   $ sandpit settings ls
+   ```
+
+2. Change a setting:
+
+   ```console
+   $ sandpit settings set resources.memory 8GiB
+   ```
+
+3. To use the default value again, remove the setting from the file:
+
+   ```console
+   $ sandpit settings unset resources.memory
+   ```
+
+The command checks the value before it writes the file. It keeps the
+comments and the other keys. Then it makes the daemon read the file again. If
+the setting applies only after a restart of the daemon, the command tells
+you.
+
+| Command | Effect |
+| --- | --- |
+| `sandpit settings ls` | Lists the keys, their values and the source of each value. `--changed` lists only the keys in the file. `--wide` also shows when a change applies. |
+| `sandpit settings get KEY` | Prints one value, for example for a script. |
+| `sandpit settings set KEY VALUE...` | Changes one key. Give the items of a list as more than one `VALUE`. |
+| `sandpit settings unset KEY` | Removes a key or a group of keys from the file. |
+| `sandpit settings edit` | Opens the file in your editor (`$VISUAL` or `$EDITOR`). The command checks the file before it saves it. |
+| `sandpit settings path` | Prints the path of the file. |
+
+These commands change the settings of the local daemon only. To change the
+settings of a daemon on another host, run them on that host. To turn
+approvals on or off, you can also use
+[`sandpit policy approvals`](network-policy.md#approvals), which also works
+with `--host`.
+
+### Edit the file
+
+You can also change the file with any program. Then tell the daemon to read
+it again:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit daemon reload
 ```
 
-With no systemd user service, for example on macOS or Windows, restart the
-daemon. Windows has no signal for a reload.
+The command shows the errors, and the keys that apply only after a restart.
+It works on Linux, macOS and Windows, and also with `--host`. On Linux and
+macOS, `systemctl --user reload sandpitd` and the signal `SIGHUP` do the
+same, but then only the daemon log shows the result.
 
-```console
-$ sandpit daemon stop
-$ sandpit daemon start
-```
-
-The desktop app and the API can change some settings with no reload. See
+The desktop app and the API can also change some settings. See
 [Change the settings from the desktop app or the API](#change-the-settings-from-the-desktop-app-or-the-api).
+
+### When a change applies
 
 The resource limits apply to new sandboxes. A sandbox keeps the limits that
 it was made with. A rootless daemon on the gVisor backend applies the CPU,
@@ -41,7 +84,10 @@ See
 The approval settings have an effect at once.
 
 A reload also reads `policy.yaml`, the organisation policy, the event
-sinks and `mcp.yaml` again.
+sinks and `mcp.yaml` again. Each part reloads on its own. When one part has
+an error, the daemon keeps the old state of that part and reloads the other
+parts. An event sink with an error is disabled, and the other settings
+apply.
 
 A reload does not change these keys:
 
@@ -51,12 +97,13 @@ A reload does not change these keys:
 - `drivers.plugins`
 
 If you change one of these keys, restart the daemon. Until the restart,
-the daemon uses the old values. Its log then shows the error "settings
-reloaded, but the changes of KEY apply only after a restart of the
-daemon". To restart the daemon:
+the daemon uses the old values. `sandpit settings set` and
+`sandpit daemon reload` then show the names of these keys. To restart the
+daemon:
 
 ```console
-$ systemctl --user restart sandpitd
+$ sandpit daemon stop
+$ sandpit daemon start
 ```
 
 The sandboxes continue to run when the daemon restarts.
@@ -178,7 +225,7 @@ drivers:
 | `mcp.max_result` | `4MiB` | The largest result of one MCP request that the gateway sends to a sandbox, from `1KiB` to `32MiB`. A change has an effect at once. |
 | `mcp.helper.resources.cpus`, `mcp.helper.resources.memory`, `mcp.helper.resources.disk` | 1 CPU, `512MiB`, the `resources.disk` value | The limits of a helper sandbox that runs a local MCP server. `0` means the value of the same key in `resources`. A change applies to new helper sandboxes. |
 | `mcp.helper.idle_timeout` | `10m` | Stop a helper sandbox that gets no MCP request for this time: `0`, or from 1 minute to 24 hours. `0` means that a helper sandbox stops only with its sandbox. A change has an effect at once. |
-| `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. See [Event sinks](event-sinks.md). |
+| `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. A sink with an error is disabled, and the daemon log shows the error. See [Event sinks](event-sinks.md). |
 | `event_sinks[].name` | none | The name of the sink: 1 to 32 lower case letters, digits and `-`. Each sink has a different name. |
 | `event_sinks[].type` | none | `jsonl` (a file with one JSON record on each line), `syslog` (RFC 5424), `otlp` (OpenTelemetry logs) or `http` (JSON lines in HTTP POST requests). |
 | `event_sinks[].format` | `sandpit` | The format of the records: `sandpit` or `ocsf`. |
@@ -439,7 +486,8 @@ The desktop app changes the default backend and the default resources in
   The answer is an error with the hint "Fix the error in the settings
   file, then try again."
 
-The other keys of `settings.yaml` change only in the file.
+The desktop app and the API cannot change the other keys. Use
+`sandpit settings` or the file.
 
 ### Lifecycle hooks
 
@@ -539,7 +587,7 @@ variables, for example `HTTPS_PROXY`, add a drop-in file:
    Environment=NO_PROXY=localhost,127.0.0.1
    ```
 
-3. Restart the daemon:
+3. Restart the service, so that the daemon gets the new environment:
 
    ```console
    $ systemctl --user restart sandpitd

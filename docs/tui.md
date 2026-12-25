@@ -169,6 +169,10 @@ The Approvals tab shows the requests that wait for an answer.
 | `s` | Allow the request for its sandbox. |
 | `A` | Allow the request always. The dashboard shows the warning and asks first. |
 | `d` | Deny the request. |
+| `t` | Turn approvals on or off. The dashboard asks first. |
+
+When approvals are off, the tab says so. No request comes then, and the
+policy blocks each connection that no rule allows.
 
 These rules apply:
 
@@ -189,6 +193,7 @@ show at the end.
 
 | Key | What it does |
 | --- | --- |
+| `Enter` | Show or hide the details of the selected record: all its fields, the full reason, and the command that allows the group of the host. |
 | `a` | Allow the host and port of the selected record for its sandbox. |
 | `A` | Allow the host and port for all the sandboxes. |
 | `d` | Deny the host and port for its sandbox. |

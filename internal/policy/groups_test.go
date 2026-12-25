@@ -5,7 +5,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -333,5 +335,54 @@ func TestGroupRulesAndOrg(t *testing.T) {
 	}
 	if d := e.Decide(t.Context(), conn("s", "crates.io", 443)); d.Action != Deny {
 		t.Error("the group rule wins over the organisation policy")
+	}
+}
+
+// TestNetworkPolicyDoc compares the tables of docs/network-policy.md with
+// the preset and the groups.
+func TestNetworkPolicyDoc(t *testing.T) {
+	b, err := os.ReadFile("../../docs/network-policy.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	last := 0
+	for _, m := range regexp.MustCompile("(?m)^\\| `([0-9]+)` \\|").FindAllStringSubmatch(doc, -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != last+1 {
+			t.Errorf("version %d comes after version %d in the version table", n, last)
+		}
+		last = n
+	}
+	if want := presetVersion(); strconv.Itoa(last) != want {
+		t.Errorf("the version table ends with version %d, and the preset has version %s", last, want)
+	}
+
+	_, section, ok := strings.Cut(doc, "\n## Groups of hosts\n")
+	section, _, end := strings.Cut(section, "\n## ")
+	if !ok || !end {
+		t.Fatal("the page has no section about groups")
+	}
+	var names []string
+	for _, line := range strings.Split(section, "\n") {
+		cells := strings.Split(line, "|")
+		if len(cells) < 3 || !strings.HasPrefix(line, "| `") {
+			continue
+		}
+		for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(cells[1], -1) {
+			names = append(names, m[1])
+		}
+	}
+	var want []string
+	for _, g := range Groups() {
+		want = append(want, g.Name)
+	}
+	slices.Sort(names)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Errorf("the table of groups has %v, want %v", names, want)
 	}
 }
