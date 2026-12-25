@@ -1382,14 +1382,20 @@ func TestApplyKeepsHostSetgid(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(h.dir, "ro"), 0o700) })
 	u := newUpper().dir("d", 0o775).file("d/new", "n\n", 0o644).dir("ro", 0o555)
-	d := compare(t, h, u, CompareOptions{})
-	res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{}, applyOpts(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := &State{}
+	res, _ := runApply(t, h, u, ApplyRequest{}, st)
 	checkItems(t, res, map[string]string{"d": "chmod applied", "d/new": "write applied", "ro": "chmod applied"})
 	if h.mode("d") != 0o2775 || h.mode("ro") != 0o2555 {
 		t.Errorf("modes %04o %04o", h.mode("d"), h.mode("ro"))
+	}
+	// The kept bit is no new change, and no conflict for the next mode.
+	if d := compare(t, h, u, CompareOptions{State: st}); len(d.Changes) != 0 {
+		t.Errorf("changes after the apply: %+v", d.Changes)
+	}
+	res, _ = runApply(t, h, newUpper().dir("d", 0o750), ApplyRequest{}, st)
+	checkItems(t, res, map[string]string{"d": "chmod applied"})
+	if h.mode("d") != 0o2750 {
+		t.Errorf("mode %04o after the second apply", h.mode("d"))
 	}
 }
 

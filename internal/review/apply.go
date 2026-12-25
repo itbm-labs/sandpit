@@ -2069,8 +2069,13 @@ func (a *applier) recordBase(it *item) {
 	b := Base{Digest: DigestAbsent, After: nanos(a.now)}
 	if n := c.New; n != nil {
 		b.Type, b.Mode, b.Size = n.Type, UnixMode(n.Mode.Perm()), n.Size
-		if !hostModes && c.Old != nil {
+		switch {
+		case c.Old == nil:
+		case !hostModes:
 			b.Mode = UnixMode(c.Old.Mode)
+		case n.Type == TypeDir && c.Old.Type == TypeDir:
+			// dirMode keeps the setgid bit of the host folder.
+			b.Mode = UnixMode(n.Mode.Perm() | c.Old.Mode&fs.ModeSetgid)
 		}
 		switch n.Type {
 		case TypeFile:
