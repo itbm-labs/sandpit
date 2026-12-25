@@ -1356,6 +1356,11 @@ export enum NetworkRecordDecision {
  */
 export interface Operation {
     /**
+     * Branch The result of a `sandbox.branch`.
+     */
+    "branch"?: SandboxBranch | null;
+
+    /**
      * Checkpoint The checkpoint that the operation made: the new checkpoint of a
      * `checkpoint.create`, and the replaced state of a
      * `checkpoint.restore`.
@@ -1401,6 +1406,7 @@ export enum OperationKind {
     OperationKindCheckpointRestore = "checkpoint.restore",
     OperationKindKitPull = "kit.pull",
     OperationKindMcpLogin = "mcp.login",
+    OperationKindSandboxBranch = "sandbox.branch",
     OperationKindSandboxCreate = "sandbox.create",
     OperationKindSandboxFork = "sandbox.fork",
     OperationKindSandboxImport = "sandbox.import",
@@ -2665,6 +2671,31 @@ export interface Sandbox {
 }
 
 /**
+ * SandboxBranch defines model for SandboxBranch.
+ */
+export interface SandboxBranch {
+    /**
+     * Branch The name of the branch. Empty when there is no work.
+     */
+    "branch": string;
+
+    /**
+     * Created True when the branch is new.
+     */
+    "created": boolean;
+
+    /**
+     * Moved True when the branch moved forward.
+     */
+    "moved": boolean;
+
+    /**
+     * Work The work of a sandbox as commits.
+     */
+    "work": SandboxWork;
+}
+
+/**
  * SandboxCaches The package caches of a sandbox. Not set for none.
  */
 export interface SandboxCaches {
@@ -3019,6 +3050,46 @@ export interface SandboxUsage {
     "checkpoint_bytes"?: number | null;
     "id": string;
     "name": string;
+}
+
+/**
+ * SandboxWork The work of a sandbox as commits.
+ */
+export interface SandboxWork {
+    /**
+     * Base The commit that the work starts from.
+     */
+    "base": string;
+
+    /**
+     * Commit The newest commit of the work. It is the same as `base` when there is no work.
+     */
+    "commit": string;
+
+    /**
+     * CommitCount The number of commits after `base`.
+     */
+    "commit_count": number;
+
+    /**
+     * Commits The newest commits, at most 100.
+     */
+    "commits": WorkCommit[] | null;
+
+    /**
+     * Repository The folder of the host repository.
+     */
+    "repository": string;
+
+    /**
+     * Uncommitted The number of files that were not in a commit.
+     */
+    "uncommitted": number;
+
+    /**
+     * Warnings Messages for the user, for example about files that a CI service runs. The paths in them are untrusted.
+     */
+    "warnings": string[] | null;
 }
 
 /**
@@ -3504,6 +3575,23 @@ export enum VolumeStorage {
     VolumeStorageBlock = "block",
     VolumeStorageTmpfs = "tmpfs",
 };
+
+/**
+ * WorkCommit A commit from a sandbox. The texts are untrusted.
+ */
+export interface WorkCommit {
+    /**
+     * Author The name of the author.
+     */
+    "author": string;
+    "id": string;
+
+    /**
+     * Subject The first line of the message.
+     */
+    "subject": string;
+    "time": string;
+}
 
 /**
  * WorkspaceMode `direct`, `mountless`, `clone` and `review` are available.

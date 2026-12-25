@@ -120,6 +120,7 @@ export type {
     SSHKey,
     SSHSignRequest,
     Sandbox,
+    SandboxBranch,
     SandboxCaches,
     SandboxCreate,
     SandboxDisplay,
@@ -127,6 +128,7 @@ export type {
     SandboxHelper,
     SandboxKitSummary,
     SandboxUsage,
+    SandboxWork,
     Secret,
     SecretHelper,
     SecretHelperKey,
@@ -141,5 +143,6 @@ export type {
     TemplateRef,
     TemplateSave,
     Token,
-    Volume
+    Volume,
+    WorkCommit
 } from "./models.js";
