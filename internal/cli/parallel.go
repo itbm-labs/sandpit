@@ -6,12 +6,13 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/itbm-labs/sandpit/internal/parallel"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // maxParallel is the number of sandboxes that one command starts, stops or
 // removes at the same time.
-const maxParallel = 8
+const maxParallel = parallel.Limit
 
 // eachParallel is each for work that takes time: it runs fn for up to
 // maxParallel names at the same time. It uses a name that comes more than
@@ -27,29 +28,17 @@ func eachParallel[T any](a *app, names []string, fn func(name string) (T, error)
 		v   T
 		err error
 	}
-	results := make([]chan result, len(names))
-	for i := range results {
-		results[i] = make(chan result, 1)
-	}
 	var mu sync.Mutex
 	out, errOut := a.out, a.errOut
 	a.out, a.errOut = &syncWriter{&mu, out}, &syncWriter{&mu, errOut}
 	defer func() { a.out, a.errOut = out, errOut }()
-	slots := make(chan struct{}, maxParallel)
-	go func() {
-		for i, name := range names {
-			slots <- struct{}{}
-			go func() {
-				defer func() { <-slots }()
-				v, err := fn(name)
-				results[i] <- result{v, err}
-			}()
-		}
-	}()
-	next := 0
+	results := make(chan result, len(names))
+	go parallel.Results(names, maxParallel, func(name string) result {
+		v, err := fn(name)
+		return result{v, err}
+	}, func(_ string, r result) { results <- r })
 	return a.each(names, func(name string) error {
-		r := <-results[next]
-		next++
+		r := <-results
 		if r.err != nil {
 			return r.err
 		}
