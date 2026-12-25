@@ -128,7 +128,7 @@ Options:
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
-| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments (repeatable). Mixin kits add to the agent. A workload kit comes first and replaces the agent. A kit folder ./DIR or a Git URL builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -346,7 +346,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first. |
+| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR or a Git URL builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -494,7 +494,7 @@ Options:
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
-| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments (repeatable). Mixin kits add to the agent. A workload kit comes first and replaces the agent. A kit folder ./DIR or a Git URL builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -2053,7 +2053,7 @@ the permissions that you accept for a set of kits. Without a grant, a
 create asks for a kit approval.
 
 A kit folder on this computer (a reference that starts with ".", "/" or
-"~/") builds first: see sandpit kit build.
+"~/") or a Git URL builds first: see sandpit kit build.
 
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.
@@ -2063,13 +2063,20 @@ kits. The commands show them as escaped text.
 Build a kit from a kit folder.
 
 ```text
-sandpit kit build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR [flags]
+sandpit kit build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR|URL [flags]
 ```
 
 Build builds a kit image from the kit folder DIR, so that the host needs no
 Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
 folder, build uses NAME.yaml, where NAME is the name of the folder. If that
 file does not exist, build uses the only descriptor in the folder.
+
+For a kit in a Git repository, give a URL: https://HOST/PATH#REF or
+https://HOST/PATH#ref=REF&path=FOLDER (also with ssh://, or git@HOST:PATH).
+REF is a branch, a tag or a full commit. Build gets the commit with the git
+program and your logins, and runs nothing of the repository on this
+computer. Only a full commit always gives the same kit. The reference of
+the kit is then sandpit.invalid/kit/NAME:COMMIT-HASH.
 
 Build makes a builder sandbox from the base template, copies DIR into it
 and runs docker buildx build with the kit frontend of the Kit
@@ -2098,8 +2105,8 @@ org.opencontainers.image.ref.name names the kit with the reference of -t, or
 with the default reference. Tools that read the layout find the kit by this
 name, for example kit-tck validate --layout OUT NAME.
 
-You can also give a kit folder to --kit of run, create and recreate, and
-to kit inspect and kit grant. The command then builds the folder first.
+You can also give a kit folder or a Git URL to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the kit first.
 
 Options:
 
@@ -2118,6 +2125,7 @@ Examples:
 $ sandpit kit build ./hello
 $ sandpit kit build -t my-kit:1 --arg greeting=there ./hello
 $ sandpit kit build --layout ./out ./team
+$ sandpit kit build "https://github.com/acme/kits#ref=v1&path=lint"
 $ sandpit run shell --kit ./hello,greeting=there
 ```
 
@@ -2126,13 +2134,14 @@ $ sandpit run shell --kit ./hello,greeting=there
 Store a grant for the permissions of kits.
 
 ```text
-sandpit kit grant REF[,NAME=VALUE...]... [--reject-capability TYPE]... [--yes] [flags]
+sandpit kit grant REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]... [--yes] [flags]
 ```
 
 Grant composes kits as a create does, shows their permissions, and asks
 before it stores a grant for them. Then a create with these kits needs no
 kit approval. Give the workload kit first, then the mixin kits, as at the
-create. A grant replaces the grant of the same kits.
+create. With mixin kits only, --agent names the agent of the create. A
+grant replaces the grant of the same kits.
 
 With --yes, grant does not ask. With --no-input, or when stdin is not a
 terminal, grant needs --yes when the kits have new permissions. A grant
@@ -2142,6 +2151,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent STRING` | Built-in agent that mixin kits add to, for example claude (default shell). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `-y, --yes` | Store the grant and do not ask. |
 
@@ -2149,6 +2159,7 @@ Examples:
 
 ```console
 $ sandpit kit grant ghcr.io/acme/agent-kit:1
+$ sandpit kit grant --agent claude ghcr.io/acme/tools-kit:2
 $ sandpit kit grant ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2 --reject-capability clipboard@1
 ```
 
@@ -2211,12 +2222,13 @@ Rm removes host folders of kits and their data. A running sandbox cannot lose a 
 Show the capabilities and the permissions of kits.
 
 ```text
-sandpit kit inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]... [flags]
+sandpit kit inspect REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]... [flags]
 ```
 
 Inspect composes kits as a create does, and shows the result. It makes
 no sandbox and no grant. Give the workload kit first, then the mixin kits.
-Give the arguments of a kit after its reference, for example
+With mixin kits only, --agent names the agent that they add to. Give the
+arguments of a kit after its reference, for example
 ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
 layouts on the daemon host. A kit folder on this computer (./DIR) builds
 first and goes into the kit store, as with sandpit kit build.
@@ -2229,12 +2241,14 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent STRING` | Built-in agent that mixin kits add to, for example claude (default shell). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 
 Examples:
 
 ```console
 $ sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+$ sandpit kit inspect --agent claude ghcr.io/acme/tools-kit:2
 $ sandpit kit inspect ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
 ```
 
@@ -2265,6 +2279,43 @@ Examples:
 ```console
 $ sandpit kit pull ghcr.io/acme/agent-kit:1
 $ sandpit kit pull oci-layout:./build/kit:1
+```
+
+### sandpit kit push
+
+Push a kit to a registry.
+
+```text
+sandpit kit push [--key FILE] [--arg NAME=VALUE...] DIR|URL|oci-layout:PATH[:TAG] REF [flags]
+```
+
+Push publishes a kit as REF, for example ghcr.io/acme/lint-kit:1. Give a kit
+folder or a Git URL, which push builds first (see sandpit kit build), or an
+OCI layout on this computer.
+
+Push uses the registry logins of the Docker configuration on this
+computer, also when the daemon is on another host.
+
+--key signs the kit with a private key: an OpenSSH key file or a PEM file
+with no passphrase. The signature has the format of cosign, so "cosign
+verify --key" accepts it. The key stays on this computer. Give the public
+key to the users, for the key signatures in their settings.yaml or in the
+organisation policy.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim). |
+| `--key STRING` | Sign the kit with the private key in FILE (OpenSSH or PEM). |
+
+Examples:
+
+```console
+$ sandpit kit push ./lint ghcr.io/acme/lint-kit:1
+$ sandpit kit push --key ~/.ssh/kit_signing ./lint ghcr.io/acme/lint-kit:1
+$ sandpit kit push oci-layout:./out ghcr.io/acme/lint-kit:1
 ```
 
 ### sandpit kit revoke
@@ -2353,6 +2404,135 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--sandbox STRING` | The sandbox of the volumes. |
+
+### sandpit skill
+
+Add skills for the agents.
+
+```text
+sandpit skill
+```
+
+Aliases: `skills`.
+
+Skill manages the skills that Sandpit gives to the agents in the sandboxes. A
+skill is a folder with the file SKILL.md: instructions for the agent, and the
+files that they use. Sandpit keeps a copy of each skill, and each sandbox gets
+the copy at its next start, read-only, in the skills folder of its agent.
+
+An agent follows the text of a skill and can run its scripts. Add only the
+skills of authors that you trust.
+
+### sandpit skill add
+
+Add a skill from a folder or a Git repository.
+
+```text
+sandpit skill add SOURCE [--path DIR] [--ref REF] [--project] [--agent AGENT]... [flags]
+```
+
+Add copies a skill to Sandpit and shows its source and its license. SOURCE is a
+folder on this computer, or the URL of a Git repository (https:// or ssh://).
+For a Git repository, Sandpit keeps the full commit. The skill stays at this
+commit until you run sandpit skill update.
+
+When the source has more than one skill, name one with --path, or add them all
+with --all. Each sandbox gets the skill at its next start. With --project, only
+the sandboxes of the project folder get it. With --agent, only the sandboxes of
+that agent get it.
+
+A kit can also bring a skill: give the kit to the sandbox with --kit.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Agent that gets the skill (repeatable; default: all agents). |
+| `--all` | Add each skill of the source. |
+| `--dry-run` | Show the skill, its source and its license, and add nothing. |
+| `--name STRING` | Name of the skill (default: the name in SKILL.md). |
+| `--path STRING` | Folder of the skill in the source. |
+| `--project` | Only for the sandboxes of a project folder: the current folder, or --workspace. |
+| `--ref STRING` | Branch, tag or full commit of a Git source (default: the default branch). |
+| `--replace` | Replace a skill with the same name in the same scope. |
+| `--workspace STRING` | Project folder of the skill (implies --project; on a remote host, a folder of the server). |
+
+Examples:
+
+```console
+$ sandpit skill add ./skills/release-notes
+$ sandpit skill add https://github.com/acme/skills --path skills/pdf --ref v1.2
+$ sandpit skill add https://github.com/acme/skills --all --project
+```
+
+### sandpit skill ls
+
+List the skills.
+
+```text
+sandpit skill ls
+```
+
+Aliases: `list`.
+
+Ls lists the skills that Sandpit keeps, with the source, the commit and the
+license of each one. The scope user gives a skill to each sandbox. A path in the
+column SCOPE is the project folder of the skill.
+
+### sandpit skill rm
+
+Remove skills.
+
+```text
+sandpit skill rm NAME... [flags]
+```
+
+Aliases: `remove`.
+
+Rm removes the copies of the skills that Sandpit keeps. A sandbox that runs keeps
+the skill until its next start. The source of the skill does not change. For a
+skill of a project, give --project in its folder, or --workspace.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--project` | Only for the sandboxes of a project folder: the current folder, or --workspace. |
+| `--workspace STRING` | Project folder of the skill (implies --project; on a remote host, a folder of the server). |
+
+Examples:
+
+```console
+$ sandpit skill rm pdf
+```
+
+### sandpit skill update
+
+Get the present version of skills from their sources.
+
+```text
+sandpit skill update [NAME...] [flags]
+```
+
+Update reads the sources of the skills again. For a Git source with a branch or
+a tag, it gets the present commit, and shows the old and the new one. A skill
+with a full commit as its ref does not change. With no NAME, update does all
+skills. A folder source must be on this computer.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show what changes, and change nothing. |
+| `--project` | Only for the sandboxes of a project folder: the current folder, or --workspace. |
+| `--workspace STRING` | Project folder of the skill (implies --project; on a remote host, a folder of the server). |
+
+Examples:
+
+```console
+$ sandpit skill update
+$ sandpit skill update pdf --dry-run
+```
 
 ### sandpit template
 

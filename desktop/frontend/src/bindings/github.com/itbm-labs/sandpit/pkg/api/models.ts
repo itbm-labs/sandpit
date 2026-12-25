@@ -730,6 +730,12 @@ export interface Kit {
      * Refs All references of the kit image on the host.
      */
     "refs"?: string[] | null;
+
+    /**
+     * SignedBy The fingerprints of the allowed keys that signed the image. Not
+     * set when no signature rule names the image.
+     */
+    "signed_by"?: string[] | null;
     "size_bytes": number;
     "source_url"?: string | null;
     "version"?: string | null;
@@ -828,6 +834,12 @@ export interface KitGrantRequest {
     "accept"?: string[] | null;
 
     /**
+     * Agent The built-in agent that takes the place of the workload kit when
+     * no kit is one, for example `claude`. The default is `shell`.
+     */
+    "agent"?: string | null;
+
+    /**
      * Kits The workload kit first, then the mixin kits.
      */
     "kits": KitRefArgs[] | null;
@@ -842,6 +854,12 @@ export interface KitGrantRequest {
  * KitInspectRequest defines model for KitInspectRequest.
  */
 export interface KitInspectRequest {
+    /**
+     * Agent The built-in agent that takes the place of the workload kit when
+     * no kit is one, for example `claude`. The default is `shell`.
+     */
+    "agent"?: string | null;
+
     /**
      * Kits The workload kit first, then the mixin kits.
      */
@@ -1302,6 +1320,11 @@ export interface OrgConstraints {
      * Plugins `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
      */
     "plugins"?: OrgSwitch | null;
+
+    /**
+     * SignedImages Patterns of the kit and template references that need a signature of a key of the organisation policy.
+     */
+    "signed_images"?: string[] | null;
 
     /**
      * Sinks The names of the event sinks of the organisation policy. The user cannot remove them.
@@ -2605,7 +2628,9 @@ export interface SandboxCreate {
 
     /**
      * Kits The kits of the sandbox: the workload kit first, then the mixin
-     * kits. Each reference is a registry reference or
+     * kits. With mixin kits only, the built-in agent of the request
+     * takes the place of the workload kit, and the kits add to its
+     * template. Each reference is a registry reference or
      * `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
      * first with `sandpit kit build`.
      */
@@ -2826,6 +2851,17 @@ export enum SandboxHelperKind {
  * SandboxKitSummary The kits of a sandbox. Set only for a sandbox with kits.
  */
 export interface SandboxKitSummary {
+    /**
+     * AgentBase True when the kits are mixin kits on the template of the built-in
+     * agent of the sandbox. False when a workload kit gives the image.
+     */
+    "agent_base"?: boolean | null;
+
+    /**
+     * AgentTemplate The template of the agent under the mixin kits, of the last create or recreate.
+     */
+    "agent_template"?: string | null;
+
     /**
      * Phase `install`: the install hooks of the kits run. `runtime`: the install is complete.
      */
@@ -3274,6 +3310,12 @@ export interface Template {
      * of each `id` one time.
      */
     "shares"?: TemplateShare[] | null;
+
+    /**
+     * SignedBy The fingerprints of the allowed keys that signed the image. Not
+     * set when no signature rule names the image.
+     */
+    "signed_by"?: string[] | null;
 
     /**
      * SizeBytes The size of the unpacked root file system, also of the parts that

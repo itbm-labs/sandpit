@@ -99,7 +99,9 @@ class SandboxCreate:
             of printable text.
         start (bool | Unset):  Default: True.
         kits (list[KitRefArgs] | Unset): The kits of the sandbox: the workload kit first, then the mixin
-            kits. Each reference is a registry reference or
+            kits. With mixin kits only, the built-in agent of the request
+            takes the place of the workload kit, and the kits add to its
+            template. Each reference is a registry reference or
             `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
             first with `sandpit kit build`.
         reject_capabilities (list[str] | Unset): Optional capability types of the kits to turn off, for example `ssh-

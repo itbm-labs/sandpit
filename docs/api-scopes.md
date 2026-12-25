@@ -94,6 +94,9 @@ port on a loopback address only.
 | `putSecretHelper` | PUT | `/v1/secrets/{scope}/{name}/helper` | `admin` |
 | `startSecretLogin` | POST | `/v1/secrets/{scope}/{name}/login` | `admin` |
 | `listServices` | GET | `/v1/services` | `read` |
+| `listSkills` | GET | `/v1/skills` | `read` |
+| `addSkill` | POST | `/v1/skills` | `admin` |
+| `deleteSkill` | DELETE | `/v1/skills/{skill}` | `admin` |
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |
 | `getSystemInfo` | GET | `/v1/system/info` | `read` |

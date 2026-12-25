@@ -23,6 +23,7 @@ export const API_VERSION = "1.0.0";
 
 /** The operations of the API, by operationId. */
 export const operations = {
+  addSkill: { method: "POST", path: "/v1/skills", scope: "admin", idempotencyKey: false },
   answerApproval: { method: "POST", path: "/v1/approvals/{id}", scope: "admin", idempotencyKey: false },
   applySandboxChanges: { method: "POST", path: "/v1/sandboxes/{id}/apply", scope: "run", idempotencyKey: true },
   approveMcpServer: { method: "POST", path: "/v1/mcp/servers/{scope}/{name}/approve", scope: "admin", idempotencyKey: true },
@@ -44,6 +45,7 @@ export const operations = {
   deletePolicyRules: { method: "DELETE", path: "/v1/policy/rules", scope: "admin", idempotencyKey: false },
   deleteSandbox: { method: "DELETE", path: "/v1/sandboxes/{id}", scope: "run", idempotencyKey: false },
   deleteSecret: { method: "DELETE", path: "/v1/secrets/{scope}/{name}", scope: "admin", idempotencyKey: false },
+  deleteSkill: { method: "DELETE", path: "/v1/skills/{skill}", scope: "admin", idempotencyKey: false },
   deleteTemplate: { method: "DELETE", path: "/v1/templates/{id}", scope: "run", idempotencyKey: false },
   deleteToken: { method: "DELETE", path: "/v1/tokens/{id}", scope: "admin", idempotencyKey: false },
   exportSandbox: { method: "GET", path: "/v1/sandboxes/{id}/export", scope: "admin", idempotencyKey: false },
@@ -88,6 +90,7 @@ export const operations = {
   listSecretHelpers: { method: "GET", path: "/v1/secret-helpers", scope: "read", idempotencyKey: false },
   listSecrets: { method: "GET", path: "/v1/secrets", scope: "read", idempotencyKey: false },
   listServices: { method: "GET", path: "/v1/services", scope: "read", idempotencyKey: false },
+  listSkills: { method: "GET", path: "/v1/skills", scope: "read", idempotencyKey: false },
   listTemplates: { method: "GET", path: "/v1/templates", scope: "read", idempotencyKey: false },
   listTokens: { method: "GET", path: "/v1/tokens", scope: "admin", idempotencyKey: false },
   listVolumes: { method: "GET", path: "/v1/volumes", scope: "read", idempotencyKey: false },

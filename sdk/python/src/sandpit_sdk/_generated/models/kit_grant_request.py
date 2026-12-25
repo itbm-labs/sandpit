@@ -20,6 +20,8 @@ class KitGrantRequest:
     """
     Attributes:
         kits (list[KitRefArgs]): The workload kit first, then the mixin kits.
+        agent (str | Unset): The built-in agent that takes the place of the workload kit when
+            no kit is one, for example `claude`. The default is `shell`.
         reject_capabilities (list[str] | Unset): Optional capability types to turn off.
         accept (list[str] | Unset): The capability types that the user saw and accepted. When this
             list is set and the composed surface needs a type that is not
@@ -27,6 +29,7 @@ class KitGrantRequest:
     """
 
     kits: list[KitRefArgs]
+    agent: str | Unset = UNSET
     reject_capabilities: list[str] | Unset = UNSET
     accept: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -36,6 +39,8 @@ class KitGrantRequest:
         for kits_item_data in self.kits:
             kits_item = kits_item_data.to_dict()
             kits.append(kits_item)
+
+        agent = self.agent
 
         reject_capabilities: list[str] | Unset = UNSET
         if not isinstance(self.reject_capabilities, Unset):
@@ -52,6 +57,8 @@ class KitGrantRequest:
                 "kits": kits,
             }
         )
+        if agent is not UNSET:
+            field_dict["agent"] = agent
         if reject_capabilities is not UNSET:
             field_dict["reject_capabilities"] = reject_capabilities
         if accept is not UNSET:
@@ -71,12 +78,15 @@ class KitGrantRequest:
 
             kits.append(kits_item)
 
+        agent = d.pop("agent", UNSET)
+
         reject_capabilities = cast(list[str], d.pop("reject_capabilities", UNSET))
 
         accept = cast(list[str], d.pop("accept", UNSET))
 
         kit_grant_request = cls(
             kits=kits,
+            agent=agent,
             reject_capabilities=reject_capabilities,
             accept=accept,
         )

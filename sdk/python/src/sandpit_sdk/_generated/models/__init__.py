@@ -194,6 +194,9 @@ from .secret_value import SecretValue
 from .service import Service
 from .shutdown_result import ShutdownResult
 from .shutdown_result_status import ShutdownResultStatus
+from .skill import Skill
+from .skill_list import SkillList
+from .skill_scope import SkillScope
 from .ssh_agent_config import SSHAgentConfig
 from .ssh_agent_info import SSHAgentInfo
 from .ssh_endpoint import SSHEndpoint
@@ -420,6 +423,9 @@ __all__ = (
     "Service",
     "ShutdownResult",
     "ShutdownResultStatus",
+    "Skill",
+    "SkillList",
+    "SkillScope",
     "SSHAgentConfig",
     "SSHAgentInfo",
     "SSHEndpoint",

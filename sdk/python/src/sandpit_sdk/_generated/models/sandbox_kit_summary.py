@@ -18,15 +18,24 @@ class SandboxKitSummary:
 
     Attributes:
         refs (list[str]): The kit references, the workload kit first.
+        agent_base (bool | Unset): True when the kits are mixin kits on the template of the built-in
+            agent of the sandbox. False when a workload kit gives the image.
+        agent_template (str | Unset): The template of the agent under the mixin kits, of the last create or recreate.
         phase (KitPhase | Unset): `install`: the install hooks of the kits run. `runtime`: the install is complete.
     """
 
     refs: list[str]
+    agent_base: bool | Unset = UNSET
+    agent_template: str | Unset = UNSET
     phase: KitPhase | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         refs = self.refs
+
+        agent_base = self.agent_base
+
+        agent_template = self.agent_template
 
         phase: str | Unset = UNSET
         if not isinstance(self.phase, Unset):
@@ -39,6 +48,10 @@ class SandboxKitSummary:
                 "refs": refs,
             }
         )
+        if agent_base is not UNSET:
+            field_dict["agent_base"] = agent_base
+        if agent_template is not UNSET:
+            field_dict["agent_template"] = agent_template
         if phase is not UNSET:
             field_dict["phase"] = phase
 
@@ -49,6 +62,10 @@ class SandboxKitSummary:
         d = dict(src_dict)
         refs = cast(list[str], d.pop("refs"))
 
+        agent_base = d.pop("agent_base", UNSET)
+
+        agent_template = d.pop("agent_template", UNSET)
+
         _phase = d.pop("phase", UNSET)
         phase: KitPhase | Unset
         if isinstance(_phase, Unset):
@@ -58,6 +75,8 @@ class SandboxKitSummary:
 
         sandbox_kit_summary = cls(
             refs=refs,
+            agent_base=agent_base,
+            agent_template=agent_template,
             phase=phase,
         )
 

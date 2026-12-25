@@ -29,6 +29,8 @@ class Kit:
             size_bytes (int):
             pulled_at (datetime.datetime):
             refs (list[str] | Unset): All references of the kit image on the host.
+            signed_by (list[str] | Unset): The fingerprints of the allowed keys that signed the image. Not
+                set when no signature rule names the image.
             display_name (str | Unset):
             version (str | Unset):
             description (str | Unset):
@@ -46,6 +48,7 @@ class Kit:
     size_bytes: int
     pulled_at: datetime.datetime
     refs: list[str] | Unset = UNSET
+    signed_by: list[str] | Unset = UNSET
     display_name: str | Unset = UNSET
     version: str | Unset = UNSET
     description: str | Unset = UNSET
@@ -73,6 +76,10 @@ class Kit:
         refs: list[str] | Unset = UNSET
         if not isinstance(self.refs, Unset):
             refs = self.refs
+
+        signed_by: list[str] | Unset = UNSET
+        if not isinstance(self.signed_by, Unset):
+            signed_by = self.signed_by
 
         display_name = self.display_name
 
@@ -105,6 +112,8 @@ class Kit:
         )
         if refs is not UNSET:
             field_dict["refs"] = refs
+        if signed_by is not UNSET:
+            field_dict["signed_by"] = signed_by
         if display_name is not UNSET:
             field_dict["display_name"] = display_name
         if version is not UNSET:
@@ -141,6 +150,8 @@ class Kit:
 
         refs = cast(list[str], d.pop("refs", UNSET))
 
+        signed_by = cast(list[str], d.pop("signed_by", UNSET))
+
         display_name = d.pop("display_name", UNSET)
 
         version = d.pop("version", UNSET)
@@ -164,6 +175,7 @@ class Kit:
             size_bytes=size_bytes,
             pulled_at=pulled_at,
             refs=refs,
+            signed_by=signed_by,
             display_name=display_name,
             version=version,
             description=description,
