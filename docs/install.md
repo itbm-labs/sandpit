@@ -54,6 +54,13 @@ The script has these options. Give them after `sh -s --`, for example
 
 - With no terminal, for example in a CI job, the script asks nothing and
   does not start setup.
+- The script downloads with `curl`, or with GNU Wget. It follows a redirect
+  of the server only to an `https` address. The `wget` of BusyBox cannot
+  check this, so install `curl` on such a system.
+- After an update, the script tells you when the daemon still runs the old
+  version, and shows the commands that start the new one.
+- The script uses only the daemon of this computer, also when `SANDPIT_HOST`
+  or `sandpit host use` selects another one.
 - When you run the script as root on a system with no package, it installs
   into `/usr/local`.
 - To check the signature, the script needs `ssh-keygen` of OpenSSH 8.1 or
@@ -1308,6 +1315,13 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    ```console
    $ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh -s -- --uninstall
    ```
+
+   The script asks before it stops sandboxes that run. Then it stops the
+   daemon, and removes its service, the programs and the files that
+   `sandpit setup` made for the Tab key. If the daemon does not stop, the
+   script removes nothing. If the daemon of another install runs, the script
+   does not stop that daemon. At the end, the script shows the command for
+   the next step with your folders.
 
    Or remove the packages yourself. The desktop app package needs the `sandpit`
    package, so remove the app first:

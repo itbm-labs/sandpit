@@ -315,6 +315,17 @@ program_version() {
 	"$1" --version 2>/dev/null | sed -n 's/^sandpit version \([0-9A-Za-z.+-]*\).*/\1/p' | head -n 1
 }
 
+# local_sandpit runs the installed program for the daemon of this computer.
+# "sandpit host use" and SANDPIT_HOST can select another computer, and the
+# script must not touch the daemon and the sandboxes there.
+local_sandpit() {
+	"$program" --host local "$@" </dev/null
+}
+
+# is_sudo tells if a user runs the script with sudo. The daemon and the data
+# are then of that user, and not of root.
+is_sudo() { [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; }
+
 # ---- The download ----
 
 find_tools() {
@@ -358,24 +369,7 @@ fetch() {
 			}
 		fi
 	else
-		# wget2 leaves lock files in the folder of the temporary files, and
-		# makes a folder for its data.
-		url=$1 file=$2 show=${3:-} status=200
-		if [ -n "$show" ] && [ -n "$terminal" ]; then
-			TMPDIR=$tmp XDG_DATA_HOME=$tmp wget -O "$file" "$url" || status=
-		else
-			TMPDIR=$tmp XDG_DATA_HOME=$tmp wget -O "$file" "$url" >"$log" 2>&1 || status=
-		fi
-		if [ -z "$status" ]; then
-			# GNU wget says "ERROR 404: Not Found.", wget2 "HTTP ERROR
-			# response 404 Not Found" and BusyBox "HTTP/1.1 404".
-			if grep -Eq '(ERROR|response|HTTP/[0-9.]+) 404' "$log"; then
-				status=404
-			else
-				tail -n 3 "$log" >&2
-				return 1
-			fi
-		fi
+		fetch_wget "$1" "$2" "${3:-}" || return 1
 	fi
 	case $status in
 	200) return 0 ;;
@@ -386,6 +380,85 @@ fetch() {
 	esac
 	echo "The server answered with the HTTP status $status." >&2
 	return 1
+}
+
+# fetch_wget is fetch with wget. It sets file and status. wget has no option
+# as --proto-redir of curl: it also follows a redirect from https to http.
+# So the script follows each redirect itself.
+fetch_wget() {
+	url=$1 file=$2 show='' hops=0
+	if [ -n "$3" ] && [ -n "$terminal" ] && wget --help 2>&1 | grep -q -e '--show-progress'; then
+		show=yes
+	fi
+	while :; do
+		# wget2 leaves lock files in the folder of the temporary files, and
+		# makes a folder for its data.
+		ended=0
+		if [ -n "$show" ]; then
+			TMPDIR=$tmp XDG_DATA_HOME=$tmp wget --show-progress -o "$log" --tries=3 --timeout=60 \
+				--max-redirect=0 -S -O "$file" "$url" || ended=$?
+		else
+			TMPDIR=$tmp XDG_DATA_HOME=$tmp wget --tries=3 --timeout=60 \
+				--max-redirect=0 -S -O "$file" "$url" >"$log" 2>&1 || ended=$?
+		fi
+		# wget2 has the exit code 0 for a redirect that it does not follow.
+		status=$(sed -n -E 's/^ *HTTP(\/[0-9.]+| response) (30[12378])( .*)?$/\2/p' "$log" | tail -n 1)
+		if [ -n "$status" ]; then
+			rm -f "$file"
+			hops=$((hops + 1))
+			if [ "$hops" -gt 10 ]; then
+				echo 'The server sends too many redirects.' >&2
+				return 1
+			fi
+			url=$(redirect "$url") || return 1
+			continue
+		fi
+		# wget2 has the exit code 0 also for some errors, for example 403. It
+		# then writes no file.
+		if [ "$ended" -eq 0 ] && [ -e "$file" ]; then
+			status=200
+			return 0
+		fi
+		# GNU wget says "ERROR 404: Not Found.", wget2 "HTTP ERROR response
+		# 404 Not Found" and BusyBox "HTTP/1.1 404".
+		if grep -Eq '(ERROR|response|HTTP/[0-9.]+) 404' "$log"; then
+			status=404
+			return 0
+		fi
+		if grep -Eiq '(unrecogni[sz]ed|unknown|invalid) option' "$log"; then
+			# For example the wget of BusyBox.
+			die 'the wget of this computer cannot check the redirects of the server.' \
+				'Install curl with your package manager, then run the script again.'
+		fi
+		tail -n 3 "$log" >&2
+		return 1
+	done
+}
+
+# redirect prints the address to which the server sent the request for $1.
+# It permits only the addresses that SANDPIT_INSTALL_URL can have.
+redirect() {
+	to=$(sed -n -E 's/^ *[Ll]ocation: *([^[:space:]]+).*$/\1/p' "$log" | tail -n 1)
+	host=${1#*://}
+	case $to in
+	//*) to=${1%%:*}:$to ;;
+	/*) to=${1%%:*}://${host%%/*}$to ;;
+	esac
+	host=${to#*://}
+	host=${host%%[/?#]*}
+	good=
+	case $to in
+	https://?*) good=yes ;;
+	http://127.0.0.1:* | http://localhost:*) [ "$protocols" = '=https' ] || good=yes ;;
+	esac
+	case $host in
+	*@*) good= ;;
+	esac
+	if [ -z "$good" ]; then
+		echo "The server sends the download to another address, which is not an https address: ${to:-(none)}" >&2
+		return 1
+	fi
+	printf '%s' "$to"
 }
 
 sha256() {
@@ -712,7 +785,7 @@ offer_setup() {
 		[ -n "$no_setup" ] || say 'Would offer to run: sandpit setup'
 		return
 	fi
-	if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+	if is_sudo; then
 		say 'Next, prepare this computer. Run this command as your own user, with no sudo:'
 		say "  $command setup"
 		return
@@ -736,6 +809,21 @@ offer_setup() {
 	fi
 	if [ "$way" = tarball ] && ! in_path "$bin" && [ -n "$new_terminal" ]; then
 		say "To use the command sandpit, open a new terminal."
+	fi
+}
+
+# check_daemon tells when the daemon runs another version than the installed
+# one. An update does not start the daemon again, but setup does.
+check_daemon() {
+	if [ -n "$dry_run" ] || is_sudo; then
+		return
+	fi
+	old=$(local_sandpit daemon status 2>/dev/null | sed -n 's/^The daemon runs: version \([^,]*\),.*/\1/p')
+	now=$(program_version "$program")
+	if [ -n "$old" ] && [ "$old" != "$now" ]; then
+		say "The daemon still runs version $old. To start version $now, run these commands. The sandboxes keep running."
+		say "  $command daemon stop"
+		say "  $command daemon start"
 	fi
 }
 
@@ -775,6 +863,7 @@ do_install() {
 		check_other
 	fi
 	offer_setup
+	check_daemon
 }
 
 # ---- The removal ----
@@ -796,46 +885,154 @@ has_service() {
 # a program that is not there at each login.
 remove_service() {
 	has_service || return 0
-	message=$("$program" daemon uninstall 2>&1 </dev/null) && return 0
+	message=$(local_sandpit daemon uninstall 2>&1) && return 0
 	case $message in
 	*'no per-user service manager'*) ;;
 	*) warn "cannot remove the service of the daemon. $message" ;;
 	esac
 }
 
+# find_other_daemon sets other to the program of the daemon that runs, when
+# it is from another install. Else, and when the script cannot find the
+# program, other is empty.
+find_other_daemon() {
+	other=
+	pid=$(printf '%s\n' "$1" | sed -n 's/^The daemon runs: .* PID \([0-9][0-9]*\),.*/\1/p')
+	[ -n "$pid" ] || return 0
+	if [ "$os" = linux ]; then
+		found=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
+	else
+		found=$(ps -o comm= -p "$pid" 2>/dev/null || true)
+	fi
+	case $found in
+	/*) ;;
+	*) return 0 ;;
+	esac
+	if [ "$way" = tarball ]; then
+		# After an update, the old daemon runs from the folder .old.
+		real=$(cd "$lib" && pwd -P)
+		case $found in
+		"$lib"/* | "$lib".old/* | "$real"/* | "$real".old/*) return 0 ;;
+		esac
+	else
+		case $found in
+		/usr/bin/sandpitd*) return 0 ;;
+		esac
+	fi
+	other=$found
+}
+
 # stop_daemon stops the daemon and removes its service, before the programs
 # go. It stops the script while sandboxes run, because nothing could stop
 # them after the removal.
 stop_daemon() {
-	if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+	if is_sudo; then
 		warn 'run with sudo, the script does not stop the daemon of your user. First run: sandpit daemon uninstall, then: sandpit daemon stop'
 		return
 	fi
 	if [ -n "$dry_run" ]; then
-		! has_service || say "Would run: $(quote "$program" daemon uninstall)"
-		say "Would run: $(quote "$program" daemon stop)"
+		say "Would run: $(quote "$program" --host local daemon stop)"
+		! has_service || say "Would run: $(quote "$program" --host local daemon uninstall)"
 		return
 	fi
-	if ! "$program" daemon status >/dev/null 2>&1 </dev/null; then
+	if ! info=$(local_sandpit daemon status 2>/dev/null); then
 		remove_service
 		return
 	fi
-	running=$("$program" ls -q 2>/dev/null </dev/null | tr '\n' ' ' || true)
+	find_other_daemon "$info"
+	if [ -n "$other" ]; then
+		say "The daemon that runs is from another install ($other). The script does not stop it."
+		[ "$way" != tarball ] || remove_service
+		return
+	fi
+	running=$(local_sandpit ls -q) || die 'cannot see which sandboxes run. Nothing is removed.'
+	running=$(printf '%s' "$running" | tr '\n' ' ')
 	if [ -n "$running" ]; then
-		if [ -z "$terminal" ] || ! ask "These sandboxes run: ${running% }. Stop them?" y; then
+		if [ -z "$terminal" ] || ! ask "These sandboxes run: $running. Stop them?" y; then
 			die 'there are sandboxes that run. Nothing is removed.' "Stop them first: sandpit stop $running"
 		fi
 		# The names of sandboxes have no spaces.
 		# shellcheck disable=SC2086
-		"$program" stop $running </dev/null || die 'cannot stop the sandboxes. Nothing is removed.'
+		local_sandpit stop $running || die 'cannot stop the sandboxes. Nothing is removed.'
 	fi
+	local_sandpit daemon stop || die 'cannot stop the daemon. Nothing is removed.' \
+		'Stop it first, then run the script again. To see what is wrong: sandpit doctor'
 	remove_service
-	"$program" daemon stop </dev/null || true
+}
+
+# find_data sets config, data and state to the folders of the user, as
+# package internal/paths does.
+find_data() {
+	config=${SANDPIT_CONFIG_DIR:-$(xdg "${XDG_CONFIG_HOME:-}" .config)}
+	data=${SANDPIT_DATA_DIR:-$(xdg "${XDG_DATA_HOME:-}" .local/share)}
+	state=${SANDPIT_STATE_DIR:-$(xdg "${XDG_STATE_HOME:-}" .local/state)}
+}
+
+xdg() {
+	case $1 in
+	/*) printf '%s/sandpit' "$1" ;;
+	*) printf '%s/%s/sandpit' "$HOME" "$2" ;;
+	esac
+}
+
+# any tells if one of the files exists.
+any() {
+	for file in "$@"; do
+		[ ! -e "$file" ] || return 0
+	done
+	return 1
+}
+
+# confirm_uninstall tells what stays. Only the programs can remove the
+# sandboxes and the templates in the right way, so this comes first.
+confirm_uninstall() {
+	say 'This removes the programs of Sandpit. Your sandboxes, templates, settings and secrets stay.'
+	any "$data"/sandboxes/* "$data"/templates/rootfs/* "$data"/templates/disks/* || return 0
+	say 'To remove your sandboxes and templates too, first run "sandpit rm -f NAME" and "sandpit template rm REF" for each one. After the removal, these commands are not there.'
+	if [ -n "$terminal" ] && [ -z "$dry_run" ] && ! ask 'Remove the programs now?' y; then
+		say 'Nothing is removed.'
+		exit
+	fi
+}
+
+# remove_completion removes the files that "sandpit setup" wrote for the Tab
+# key, when no other sandpit uses them. The lines in .zshrc do nothing when
+# there is no sandpit.
+remove_completion() {
+	! have sandpit || return 0
+	for file in "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/sandpit" \
+		"${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/sandpit.fish"; do
+		if [ -f "$file" ] && grep -Eq '__(start_sandpit|sandpit_perform_completion)' "$file"; then
+			rm -f "$file" || warn "cannot remove $file."
+		fi
+	done
+}
+
+# show_data shows how to remove the folders of the user.
+show_data() {
+	say 'The programs of Sandpit are removed. Your sandboxes, templates, settings and secrets stay.'
+	set --
+	for file in "$config" "$data" "$state"; do
+		[ ! -d "$file" ] || set -- "$@" "$file"
+	done
+	if [ -n "$other" ]; then
+		say 'The other install of Sandpit uses them.'
+	elif [ "$#" -gt 0 ]; then
+		say 'To remove them too, run this command. It needs root, because some files of a sandbox belong to other user IDs:'
+		if [ "$(id -u)" -eq 0 ]; then
+			say "  $(quote rm -rf "$@")"
+		else
+			say "  $(quote sudo rm -rf "$@")"
+		fi
+	fi
+	say "For more, see $DOCS_URL#remove-sandpit"
 }
 
 do_uninstall() {
 	find_system
 	choose_way
+	find_data
+	other=
 	# A package that is not there: look for a tarball.
 	case $way in
 	deb) dpkg -s sandpit >/dev/null 2>&1 || way=tarball ;;
@@ -848,6 +1045,7 @@ do_uninstall() {
 		if [ -z "$dry_run" ] && { [ ! -w "$prefix/lib" ] || [ ! -w "$lib" ]; }; then
 			die "your user cannot remove $lib. Nothing is removed." 'Run the script as the user who installed it, for example as root.'
 		fi
+		confirm_uninstall
 		stop_daemon
 		if [ -n "$dry_run" ]; then
 			say "Would remove: $lib, $lib.old and the links in $bin"
@@ -862,6 +1060,7 @@ do_uninstall() {
 	else
 		find_root || die 'this computer has no sudo command. Run the script as root.'
 		program=/usr/bin/sandpit
+		confirm_uninstall
 		stop_daemon
 		case $way in
 		deb) set -- apt-get remove -y sandpit ;;
@@ -873,8 +1072,8 @@ do_uninstall() {
 		fi
 		as_root "$@" || die 'the package manager cannot remove the package. Its messages are above.'
 	fi
-	say 'The programs of Sandpit are removed. Your sandboxes, templates, settings and secrets stay.'
-	say "To remove them too, see $DOCS_URL#remove-sandpit"
+	remove_completion
+	show_data
 }
 
 main() {
@@ -884,6 +1083,8 @@ main() {
 	LC_ALL=C
 	export LC_ALL
 	umask 022
+	# The script works only with the daemon of this computer.
+	unset SANDPIT_HOST
 	version='' wanted='' prefix='' wanted_prefix='' no_setup='' dry_run='' uninstall='' skip_signature=''
 	tmp='' staging='' swap='' new_terminal='' root='' way=''
 	while [ "$#" -gt 0 ]; do

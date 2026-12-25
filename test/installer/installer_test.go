@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -66,13 +67,32 @@ if [ "$1" = --version ]; then
 	echo "sandpit version @VERSION@ (0123456789ab)"
 	exit
 fi
-echo "sandpit $*" >>"$FAKE_LOG"
+# "sandpit host use" selected another computer.
+host=${SANDPIT_HOST:-selected}
+if [ "$1" = --host ]; then
+	host=$2
+	shift 2
+fi
+if [ "$host" = local ]; then
+	echo "sandpit $*" >>"$FAKE_LOG"
+else
+	echo "sandpit on another host: $*" >>"$FAKE_LOG"
+fi
 case "$1" in
 ls) [ ! -f "$FAKE_LOG.running" ] || cat "$FAKE_LOG.running" ;;
 stop) rm -f "$FAKE_LOG.running" ;;
 daemon)
 	case "$2" in
-	status) [ ! -f "$FAKE_LOG.stopped" ] || exit 1 ;;
+	status)
+		[ ! -f "$FAKE_LOG.stopped" ] || exit 1
+		[ ! -f "$FAKE_LOG.status" ] || cat "$FAKE_LOG.status"
+		;;
+	stop)
+		if [ -f "$FAKE_LOG.hangs" ]; then
+			echo 'Error: the daemon (PID 7) did not stop within 15 seconds' >&2
+			exit 1
+		fi
+		;;
 	uninstall)
 		if [ -f "$FAKE_LOG.refused" ]; then
 			cat "$FAKE_LOG.refused" >&2
@@ -454,6 +474,19 @@ func each(t *testing.T, fn func(t *testing.T, sh []string)) {
 	}
 }
 
+// downloaders returns the download tools that the script can use with the
+// shell sh. A BusyBox shell can take its own wget in place of the one in PATH,
+// and the script does not use that wget.
+func downloaders(t *testing.T, sh []string) []string {
+	t.Helper()
+	h := newHost(t, newServer(t), sh, "wget")
+	if out, _ := h.runText("wget --help 2>&1\nexit\n"); !strings.Contains(out, "--max-redirect") {
+		h.mustRun(1, []string{"Install curl with your package manager"}, "--prefix", h.home+"/p")
+		return []string{"curl"}
+	}
+	return []string{"curl", "wget"}
+}
+
 // noFile is the message when checksums.txt has no file for this computer.
 func noFile(version string) string {
 	if runtime.GOOS == "darwin" {
@@ -472,7 +505,7 @@ func onlyLinux(t *testing.T) {
 
 func TestTarball(t *testing.T) {
 	each(t, func(t *testing.T, sh []string) {
-		for _, dl := range []string{"curl", "wget"} {
+		for _, dl := range downloaders(t, sh) {
 			t.Run(dl, func(t *testing.T) {
 				s := newServer(t)
 				s.release(t, "0.1.0")
@@ -548,7 +581,7 @@ func TestDefaultPrefix(t *testing.T) {
 // TestNoRelease checks the message when the project has no release.
 func TestNoRelease(t *testing.T) {
 	each(t, func(t *testing.T, sh []string) {
-		for _, dl := range []string{"curl", "wget"} {
+		for _, dl := range downloaders(t, sh) {
 			t.Run(dl, func(t *testing.T) {
 				h := newHost(t, newServer(t), sh, dl)
 				h.mustRun(1, []string{"there is no release of Sandpit yet", "install.md#install-from-source"}, "--prefix", h.home+"/p")
@@ -569,6 +602,7 @@ func TestWgetMessages(t *testing.T) {
 		{"GNU wget", "2026-01-02 03:04:05 ERROR 404: Not Found.", "there is no release of Sandpit yet"},
 		{"wget2", "HTTP ERROR response 404 Not Found [http://127.0.0.1:404/x]", "there is no release of Sandpit yet"},
 		{"BusyBox", "wget: server returned error: HTTP/1.1 404 Not Found", "there is no release of Sandpit yet"},
+		{"BusyBox with no option for redirects", "wget: unrecognized option '--max-redirect=0'", "Install curl with your package manager"},
 		{"other status", "HTTP ERROR response 500 Internal Server Error [http://127.0.0.1:404/x]", "cannot download "},
 		{"no connection", "wget: can't connect to remote host (127.0.0.1): Connection refused", "cannot download "},
 	} {
@@ -588,12 +622,107 @@ exit 8`)
 	}
 }
 
+// TestRedirects checks that a redirect cannot move a download from https to
+// http, where a person in the network can change checksums.txt.
+func TestRedirects(t *testing.T) {
+	each(t, func(t *testing.T, sh []string) {
+		for _, dl := range downloaders(t, sh) {
+			t.Run(dl, func(t *testing.T) {
+				s := newServer(t)
+				s.release(t, "0.1.0")
+				to := ""
+				secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if to != "" {
+						http.Redirect(w, r, to+r.URL.Path, http.StatusFound)
+						return
+					}
+					s.ServeHTTP(w, r)
+				}))
+				defer secure.Close()
+				h := newHost(t, s, sh, dl)
+				ca := filepath.Join(h.home, "..", "ca.pem")
+				if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: secure.Certificate().Raw}), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				for name, text := range map[string]string{".wgetrc": "ca_certificate = ", ".wget2rc": "ca-certificate = "} {
+					if err := os.WriteFile(filepath.Join(h.home, name), []byte(text+ca+"\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				h.env = append(h.env, "SANDPIT_INSTALL_URL="+secure.URL+"/releases", "CURL_CA_BUNDLE="+ca)
+				prefix := filepath.Join(h.home, "p")
+				// Redirects from https to https, with and with no host.
+				h.mustRun(0, []string{"Sandpit 0.1.0 is installed in"}, "--prefix", prefix)
+
+				if err := os.RemoveAll(prefix); err != nil {
+					t.Fatal(err)
+				}
+				n := len(s.requests())
+				to = s.URL
+				out := h.mustRun(1, []string{"cannot download"}, "--prefix", prefix)
+				if got := s.requests()[n:]; len(got) != 0 {
+					t.Errorf("requests with http: %q", got)
+				}
+				if dl == "wget" && !strings.Contains(out, "not an https address: "+s.URL+"/releases/latest/download/checksums.txt") {
+					t.Errorf("no reason:\n%s", out)
+				}
+				if _, err := os.Stat(prefix); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("files: %v", err)
+				}
+				// The server sends the script in a circle.
+				to = secure.URL
+				h.mustRun(1, []string{"cannot download"}, "--prefix", prefix)
+			})
+		}
+	})
+}
+
+// TestRedirectAddress checks the addresses that a redirect can have.
+func TestRedirectAddress(t *testing.T) {
+	each(t, func(t *testing.T, sh []string) {
+		h := newHost(t, newServer(t), sh)
+		// The last lines of the script call main.
+		functions, _, ok := strings.Cut(h.script, "\nmain() {")
+		if !ok {
+			t.Fatal("the script has no main")
+		}
+		for _, c := range []struct{ protocols, from, to, want string }{
+			{"=https", "https://github.com/a/b", "https://objects.example.com/x?sig=a%2Fb&c=d", "https://objects.example.com/x?sig=a%2Fb&c=d"},
+			{"=https", "https://github.com/a/b", "/c/d", "https://github.com/c/d"},
+			{"=https", "https://github.com:8443/a", "//other.example.com/d", "https://other.example.com/d"},
+			{"=https", "https://github.com/a", "http://github.com/a", ""},
+			{"=https", "https://github.com/a", "http://127.0.0.1:80/a", ""},
+			{"=https", "https://github.com/a", "ftp://github.com/a", ""},
+			{"=https", "https://github.com/a", "file:///etc/passwd", ""},
+			{"=https", "https://github.com/a", "https://github.com@evil.example.com/a", ""},
+			{"=https", "https://github.com/a", "https://", ""},
+			{"=https", "https://github.com/a", "b", ""},
+			{"=https", "https://github.com/a", "--post-file=/etc/passwd", ""},
+			{"=http,https", "http://127.0.0.1:80/a", "/b", "http://127.0.0.1:80/b"},
+			{"=http,https", "http://127.0.0.1:80/a", "http://localhost:81/b", "http://localhost:81/b"},
+			{"=http,https", "http://127.0.0.1:80/a", "http://evil.example.com/b", ""},
+			{"=http,https", "http://127.0.0.1:80/a", "http://127.0.0.1:80@evil.example.com/b", ""},
+		} {
+			text := functions + "\nLC_ALL=C log=$HOME/log protocols='" + c.protocols + "'\n" +
+				"printf '  HTTP/1.1 302 Found\\r\\n  Location: %s\\r\\n0 redirections exceeded.\\n' " + quote(c.to) + " >\"$log\"\n" +
+				"redirect " + quote(c.from) + " 2>/dev/null || echo refused\nexit\n"
+			want := c.want
+			if want == "" {
+				want = "refused\n"
+			}
+			if out, _ := h.runText(text); out != want {
+				t.Errorf("%s, from %s to %s: %q, want %q", c.protocols, c.from, c.to, out, want)
+			}
+		}
+	})
+}
+
 // quote puts a text in single quotes for a shell.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // TestServerErrors checks that an error of the server is not "no release".
 func TestServerErrors(t *testing.T) {
-	for _, dl := range []string{"curl", "wget"} {
+	for _, dl := range downloaders(t, []string{"sh"}) {
 		t.Run(dl, func(t *testing.T) {
 			s := newServer(t)
 			s.release(t, "0.1.0")
@@ -763,7 +892,7 @@ func TestDryRun(t *testing.T) {
 	h.mustRun(0, nil, "--prefix", prefix)
 	h.service(prefix + "/lib/sandpit")
 	before := tree(t, h.home)
-	h.mustRun(0, []string{"Would run: " + prefix + "/lib/sandpit/sandpit daemon uninstall", "Would remove: " + prefix + "/lib/sandpit"},
+	h.mustRun(0, []string{"Would run: " + prefix + "/lib/sandpit/sandpit --host local daemon uninstall", "Would remove: " + prefix + "/lib/sandpit"},
 		"--dry-run", "--uninstall", "--prefix", prefix)
 	if after := tree(t, h.home); !slices.Equal(before, after) {
 		t.Errorf("files: %q", after)
@@ -990,6 +1119,7 @@ func TestUninstall(t *testing.T) {
 		if calls := h.calls(); calls[len(calls)-1] != "sandpit daemon stop" {
 			t.Errorf("calls: %q", calls)
 		}
+		h.onlyLocal()
 	})
 }
 
@@ -1021,13 +1151,13 @@ func TestUninstallService(t *testing.T) {
 		want    []string
 		warning string
 	}{
-		{name: "running", lib: "p", want: []string{uninstall, stop}},
+		{name: "running", lib: "p", want: []string{stop, uninstall}},
 		{name: "stopped", lib: "p", stopped: true, want: []string{uninstall}},
 		{name: "no service", want: []string{stop}},
 		{name: "no service and stopped", stopped: true},
 		{name: "service of another install", lib: "other", want: []string{stop}},
-		{name: "no service manager", lib: "p", refused: "Error: this computer has no per-user service manager: x", want: []string{uninstall, stop}},
-		{name: "refused", lib: "p", refused: "Error: systemctl does not answer", want: []string{uninstall, stop},
+		{name: "no service manager", lib: "p", refused: "Error: this computer has no per-user service manager: x", want: []string{stop, uninstall}},
+		{name: "refused", lib: "p", refused: "Error: systemctl does not answer", want: []string{stop, uninstall},
 			warning: "cannot remove the service of the daemon. Error: systemctl does not answer"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1064,6 +1194,186 @@ func TestUninstallService(t *testing.T) {
 			}
 		})
 	}
+}
+
+// onlyLocal checks that the script did not use the daemon of another host.
+func (h *host) onlyLocal() {
+	h.t.Helper()
+	for _, call := range h.calls() {
+		if strings.HasPrefix(call, "sandpit on another host") {
+			h.t.Errorf("a call for another host: %q", call)
+		}
+	}
+}
+
+// state writes a file for the fake sandpit, for example "status" with the
+// answer of "daemon status".
+func (h *host) state(name, text string) {
+	h.t.Helper()
+	if err := os.WriteFile(h.log()+"."+name, []byte(text), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// TestUninstallLocal checks that the removal stops the daemon and the
+// sandboxes of this computer, and not the ones of SANDPIT_HOST or of
+// "sandpit host use", and that it does not go on when the daemon stays.
+func TestUninstallLocal(t *testing.T) {
+	each(t, func(t *testing.T, sh []string) {
+		s := newServer(t)
+		s.release(t, "0.1.0")
+		h := newHost(t, s, sh, "curl")
+		h.env = append(h.env, "SANDPIT_HOST=tcp://prod.example.com:7443")
+		prefix := filepath.Join(h.home, "p")
+		h.mustRun(0, nil, "--prefix", prefix)
+		h.service(prefix + "/lib/sandpit")
+		h.state("running", "one\n")
+		h.mustRun(1, []string{"there are sandboxes that run. Nothing is removed.", "sandpit stop one\n"}, "--uninstall", "--prefix", prefix)
+		if err := os.Remove(h.log() + ".running"); err != nil {
+			t.Fatal(err)
+		}
+
+		// The daemon does not stop.
+		h.state("hangs", "")
+		h.mustRun(1, []string{"did not stop within 15 seconds", "cannot stop the daemon. Nothing is removed."}, "--uninstall", "--prefix", prefix)
+		h.version(prefix + "/bin/sandpit")
+		if slices.Contains(h.calls(), "sandpit daemon uninstall") {
+			t.Errorf("the service is not there: %q", h.calls())
+		}
+		if err := os.Remove(h.log() + ".hangs"); err != nil {
+			t.Fatal(err)
+		}
+		h.mustRun(0, []string{"The programs of Sandpit are removed."}, "--uninstall", "--prefix", prefix)
+		calls := h.calls()
+		if got := calls[len(calls)-2:]; !slices.Equal(got, []string{"sandpit daemon stop", "sandpit daemon uninstall"}) {
+			t.Errorf("calls: %q", calls)
+		}
+		h.onlyLocal()
+	})
+}
+
+// TestUninstallOtherDaemon checks that the removal does not stop the daemon
+// of another install.
+func TestUninstallOtherDaemon(t *testing.T) {
+	onlyLinux(t)
+	s := newServer(t)
+	s.release(t, "0.1.0")
+	h := newHost(t, s, []string{"sh"}, "curl")
+	prefix := filepath.Join(h.home, "p")
+	h.mustRun(0, nil, "--prefix", prefix)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.state("status", fmt.Sprintf("The daemon runs: version 0.1.0, PID %d, socket /run/user/1000/sandpit/sandpitd.sock.\n", os.Getpid()))
+	h.state("running", "one\n")
+	data := filepath.Join(h.home, ".config", "sandpit")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := h.mustRun(0, []string{"The daemon that runs is from another install (" + exe + "). The script does not stop it.",
+		"The programs of Sandpit are removed.", "The other install of Sandpit uses them."}, "--uninstall", "--prefix", prefix)
+	if strings.Contains(out, "rm -rf") || slices.Contains(h.calls(), "sandpit daemon stop") {
+		t.Errorf("calls: %q\n%s", h.calls(), out)
+	}
+
+	// The daemon of the version before the last update is of this install.
+	lib := filepath.Join(prefix, "lib", "sandpit")
+	h.mustRun(0, nil, "--prefix", prefix)
+	old := lib + ".old"
+	if err := os.Mkdir(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sleep, err := os.ReadFile(mustPath(t, "sleep"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "sleep"), sleep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	daemon := exec.Command(filepath.Join(old, "sleep"), "60")
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = daemon.Process.Kill(); _ = daemon.Wait() }()
+	h.state("status", fmt.Sprintf("The daemon runs: version 0.0.9, PID %d, socket /x.\n", daemon.Process.Pid))
+	h.mustRun(1, []string{"there are sandboxes that run. Nothing is removed."}, "--uninstall", "--prefix", prefix)
+}
+
+// TestUninstallData checks what the script says about the data of the user,
+// and that the files for the Tab key go.
+func TestUninstallData(t *testing.T) {
+	each(t, func(t *testing.T, sh []string) {
+		s := newServer(t)
+		s.release(t, "0.1.0")
+		h := newHost(t, s, sh, "curl")
+		h.fake("id", "echo 1000")
+		prefix := filepath.Join(h.home, "p")
+		h.mustRun(0, nil, "--prefix", prefix, "--no-setup")
+		data := filepath.Join(h.home, "my data", "sandpit")
+		h.env = append(h.env, "XDG_DATA_HOME="+filepath.Dir(data))
+		bash := filepath.Join(filepath.Dir(data), "bash-completion", "completions", "sandpit")
+		fish := filepath.Join(h.home, ".config", "fish", "completions", "sandpit.fish")
+		for p, text := range map[string]string{
+			filepath.Join(data, "sandboxes", "0123456789ab", "state.json"): "{}",
+			filepath.Join(h.home, ".config", "sandpit", "settings.yaml"):   "",
+			bash: "__start_sandpit()\n",
+			fish: "# my own file\n",
+		} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A BusyBox shell can have its own id.
+		remove := "sudo rm -rf "
+		if out, _ := h.runText("id -u\nexit\n"); out == "0\n" {
+			remove = "rm -rf "
+		}
+		const before = `first run "sandpit rm -f NAME" and "sandpit template rm REF"`
+		out, code := h.terminal([][2]string{{"Remove the programs now?", "n\n"}}, "--uninstall", "--prefix", prefix)
+		h.check(out, code, 0, []string{before, "Nothing is removed."})
+		h.version(prefix + "/bin/sandpit")
+
+		out, code = h.terminal([][2]string{{"Remove the programs now?", "\n"}}, "--uninstall", "--prefix", prefix)
+		h.check(out, code, 0, []string{before, "The programs of Sandpit are removed.",
+			"\n  " + remove + h.home + "/.config/sandpit '" + data + "'\n"})
+		if _, err := os.Stat(bash); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the file for the Tab key of bash stays: %v", err)
+		}
+		if _, err := os.Stat(fish); err != nil {
+			t.Errorf("a file of the user: %v", err)
+		}
+		if _, err := os.Stat(data); err != nil {
+			t.Errorf("the data: %v", err)
+		}
+	})
+}
+
+// TestOldDaemon checks that the script tells when the daemon still runs the
+// old version after an update.
+func TestOldDaemon(t *testing.T) {
+	each(t, func(t *testing.T, sh []string) {
+		s := newServer(t)
+		s.release(t, "0.1.0")
+		h := newHost(t, s, sh, "curl")
+		prefix := filepath.Join(h.home, "p")
+		const still = "The daemon still runs version"
+		if out := h.mustRun(0, nil, "--prefix", prefix); strings.Contains(out, still) {
+			t.Errorf("no daemon: %s", out)
+		}
+		h.state("status", "The daemon runs: version 0.1.0, PID 0, socket /x.\nSandboxes: 0 (0 running).\n")
+		s.release(t, "0.2.0")
+		h.mustRun(0, []string{still + " 0.1.0. To start version 0.2.0, run these commands. The sandboxes keep running.\n  " +
+			prefix + "/bin/sandpit daemon stop\n  " + prefix + "/bin/sandpit daemon start\n"}, "--prefix", prefix)
+		h.state("status", "The daemon runs: version 0.2.0, PID 0, socket /x.\n")
+		if out := h.mustRun(0, nil, "--prefix", prefix); strings.Contains(out, still) {
+			t.Errorf("the new daemon: %s", out)
+		}
+		h.onlyLocal()
+	})
 }
 
 // terminal runs the script in a terminal, as "curl | sh" does. answers have
