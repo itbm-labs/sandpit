@@ -108,8 +108,10 @@ await sleep(100);`,
 		},
 		{
 			route: "/sandboxes/" + idClaude + "/overview", screen: "screen-sandbox",
-			ready: `$$('[data-testid="denied-row"]').length >= 1 && $('[data-testid="overview-port"]')`,
-			wait:  func() { useDemo(f) }, shot: "overview",
+			// The cost is the cost of this sandbox, as on the Usage screen.
+			ready: `$$('[data-testid="denied-row"]').length >= 1 && $('[data-testid="overview-port"]') &&
+  norm(($('[data-testid="overview-tokens"]') || {}).textContent).includes("$3.83 in total")`,
+			wait: func() { useDemo(f) }, shot: "overview",
 		},
 		{
 			route: "/sandboxes/" + idClaude + "/network", screen: "screen-sandbox",

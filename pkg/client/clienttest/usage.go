@@ -35,6 +35,18 @@ func (s *Server) SetUsageGroup(by api.UsageGroup, items ...api.UsageItem) {
 	s.usageItems[by] = items
 }
 
+// SetSandboxDays sets the items of the report for the days of one sandbox. id
+// is the ID of the sandbox. Without it, the report of a sandbox has the same
+// items as the report of all sandboxes.
+func (s *Server) SetSandboxDays(id string, items ...api.UsageItem) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sandboxDays == nil {
+		s.sandboxDays = map[string][]api.UsageItem{}
+	}
+	s.sandboxDays[id] = items
+}
+
 // SetBudgetStatus sets the budget of a sandbox and its use. id is the ID of
 // the sandbox.
 func (s *Server) SetBudgetStatus(id string, st api.BudgetStatus) {
@@ -58,6 +70,11 @@ func (s *Server) GetUsage(w http.ResponseWriter, _ *http.Request, params api.Get
 	}
 	if items, ok := s.usageItems[r.By]; ok {
 		r.Items = items
+	}
+	if params.Sandbox != nil && r.By == api.UsageGroupDay {
+		if items, ok := s.sandboxDays[*params.Sandbox]; ok {
+			r.Items = items
+		}
 	}
 	if r.Items == nil {
 		r.Items = []api.UsageItem{}
