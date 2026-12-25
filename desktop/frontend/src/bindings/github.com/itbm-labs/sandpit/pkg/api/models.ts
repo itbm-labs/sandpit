@@ -279,7 +279,7 @@ export interface CustomSecretSpec {
  */
 export interface DaemonSettings {
     /**
-     * Agents The template of each agent that the settings change (`agents`): agent name to template reference.
+     * Agents The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference.
      */
     "agents"?: { [_ in string]?: string } | null;
 
@@ -1069,7 +1069,8 @@ export interface Operation {
     /**
      * Target Sandbox ID, template reference or kit reference. For
      * `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-     * the MCP server as `<scope>/<name>`.
+     * the MCP server as `<scope>/<name>`. For `agent.update`, the
+     * name of the agent.
      */
     "target"?: string | null;
     "template"?: Template | null;
@@ -1087,6 +1088,7 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
+    OperationKindAgentUpdate = "agent.update",
     OperationKindKitPull = "kit.pull",
     OperationKindMcpLogin = "mcp.login",
     OperationKindSandboxCreate = "sandbox.create",
@@ -2821,7 +2823,8 @@ export interface SystemInfo {
      * uses them. A daemon that does not have a function leaves its
      * name out, and an old daemon does not send the field.
      * `official-templates`: the daemon makes the official agent
-     * templates.
+     * templates. `agent-versions`: the daemon has the operations
+     * `listAgents` and `updateAgent`.
      */
     "features"?: string[] | null;
 
@@ -2897,6 +2900,11 @@ export interface SystemOrgPolicyInfo {
  */
 export interface Template {
     "agent"?: string | null;
+
+    /**
+     * AgentVersion The version of the agent. Not set when the template does not tell it.
+     */
+    "agent_version"?: string | null;
 
     /**
      * BaseDiskBytes The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
