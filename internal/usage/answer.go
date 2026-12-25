@@ -104,11 +104,21 @@ type reader struct {
 	sse    sseState
 	// final tells that the last event of a stream came.
 	final bool
+	// enough tells that the numbers are the last ones when no other event
+	// comes.
+	enough bool
+	// typed tells that the events of the stream have a type. Such a stream
+	// always ends with an event that final knows.
+	typed bool
 	// numbers tells that the answer had at least one number.
 	numbers bool
 	// onFinal, when set, gets the numbers of each answer at its last event:
 	// a WebSocket carries more than one answer.
 	onFinal func(Answer)
+	// open tells that an answer started on a WebSocket and did not end.
+	// model is its model.
+	open  bool
+	model string
 }
 
 type bodyKind uint8
@@ -155,6 +165,25 @@ type sseState struct {
 	place uint8 // see the constants below
 	cr    bool  // the last byte was a carriage return
 	data  bool  // the event has data
+	mark  int   // the length of doneMark at the start of the data, or -1
+}
+
+// doneMark is the data of the last event of a chat completion.
+const doneMark = "[DONE]"
+
+// matchMark looks for doneMark in the data of the event.
+func (s *sseState) matchMark(b []byte) {
+	for _, c := range b {
+		switch {
+		case s.mark < 0:
+			return
+		case s.mark < len(doneMark) && c == doneMark[s.mark]:
+			s.mark++
+		case isSpace(c) && (s.mark == 0 || s.mark == len(doneMark)):
+		default:
+			s.mark = -1
+		}
+	}
 }
 
 const (
@@ -205,6 +234,7 @@ func (r *reader) events(b []byte) {
 			line = b[:i]
 		}
 		if s.place == sseData {
+			s.matchMark(line)
 			r.scan.write(line)
 		}
 		if i < 0 {
@@ -224,24 +254,44 @@ func (r *reader) endEvent() {
 	if !r.sse.data {
 		return
 	}
-	r.sse.data = false
+	done := r.sse.mark == len(doneMark)
+	r.sse.data, r.sse.mark = false, 0
 	r.numbers = r.numbers || r.scan.usage
-	switch r.scan.typ {
+	typ := r.scan.typ
+	r.typed = r.typed || typ != ""
+	switch typ {
 	case "message_stop", "response.completed", "response.incomplete", "response.failed":
 		r.final = true
 	case "":
-		// A chunk of a chat completion has its numbers only at the end. A
-		// Gemini answer has numbers in each event, so only the end of the
-		// stream is the end.
-		if r.format == FormatOpenAI && r.scan.usage {
-			r.final = true
+		// Most servers send the numbers of a chat completion in one chunk at
+		// the end, which has no choices. Other servers send running totals in
+		// each chunk, so only doneMark is the end. A Gemini answer also has
+		// numbers in each event, and only the end of the stream is the end.
+		if r.format == FormatOpenAI {
+			r.final = done
+			r.enough = r.scan.usage && r.scan.noChoices
 		}
 	}
 	r.scan.reset()
-	if r.final && r.onFinal != nil {
+	switch {
+	case r.onFinal == nil:
+	case r.final:
+		r.open = false
 		r.onFinal(r.answer(false))
 		r.scan.clear()
 		r.final, r.numbers = false, false
+	case typ == "response.created":
+		r.stop() // the server sends one answer after the other
+		r.open, r.model = true, cleanModel(r.scan.model)
+	}
+}
+
+// stop tells that no more events come on a WebSocket. An answer that did
+// not end counts with no numbers: the server sends them only at the end.
+func (r *reader) stop() {
+	if r.open {
+		r.open = false
+		r.onFinal(Answer{Model: r.model})
 	}
 }
 
@@ -253,7 +303,10 @@ func (r *reader) ended() bool {
 // answer returns the numbers. end tells that the whole body came.
 func (r *reader) answer(end bool) Answer {
 	numbers := r.numbers || r.scan.usage
-	a := Answer{Model: cleanModel(r.scan.model), Complete: numbers && (end || r.final)}
+	if r.kind == bodyEvents && r.typed {
+		end = false // the server ended the stream too early, for example after an error
+	}
+	a := Answer{Model: cleanModel(r.scan.model), Complete: numbers && (end || r.final || r.enough)}
 	if numbers {
 		a.Tokens = normalise(r.format, r.scan.nums)
 	}

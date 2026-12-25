@@ -62,7 +62,8 @@ func (b *watchedBody) finish(end bool) {
 }
 
 // NewSocket returns the WebSocket connection to the server of e. It gives
-// done the numbers of each answer. allow runs before each write of the
+// done the numbers of each answer. An answer that did not end when the
+// connection ends is not complete. allow runs before each write of the
 // guest; its error ends the connection, so that the guest cannot send one
 // more request on it.
 func NewSocket(c io.ReadWriteCloser, e Endpoint, done func(Answer), allow func() error) io.ReadWriteCloser {
@@ -71,14 +72,20 @@ func NewSocket(c io.ReadWriteCloser, e Endpoint, done func(Answer), allow func()
 
 type watchedSocket struct {
 	io.ReadWriteCloser
-	f     *frames // only the goroutine that reads uses it
+	mu    sync.Mutex
+	f     *frames
 	allow func() error
 }
 
 func (s *watchedSocket) Read(p []byte) (int, error) {
 	n, err := s.ReadWriteCloser.Read(p)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if n > 0 {
 		s.f.write(p[:min(n, len(p))])
+	}
+	if err != nil {
+		s.f.r.stop()
 	}
 	return n, err
 }
@@ -88,4 +95,11 @@ func (s *watchedSocket) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return s.ReadWriteCloser.Write(p)
+}
+
+func (s *watchedSocket) Close() error {
+	s.mu.Lock()
+	s.f.r.stop()
+	s.mu.Unlock()
+	return s.ReadWriteCloser.Close()
 }

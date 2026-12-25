@@ -70,8 +70,8 @@ Sometimes the numbers are missing. The text below the table tells you when:
   [Credentials](credentials.md).
 - **The provider gives no numbers that Sandpit can read.** These are Amazon
   Bedrock and Kiro.
-- **An answer did not end.** When the agent stops an answer, the last
-  numbers are missing. An agent can also ask an API for no numbers. The real
+- **An answer did not end.** When the agent or an error stops an answer, the
+  last numbers are missing. An agent can also ask an API for no numbers. The real
   use is then higher.
 
 ## Prices
@@ -113,8 +113,8 @@ matches wins. With no `cache_read` or `cache_write`, the price of `input`
 applies. `cache_write_1h` is the price for a cache time of one hour.
 
 A new price also applies to old numbers, because Sandpit keeps only the
-tokens. Sandpit does not know the prices for a long context, for batches or
-for your contract.
+tokens. Sandpit does not know the prices for a long context, for batches,
+for a fast mode or for your contract.
 
 ## Budgets
 

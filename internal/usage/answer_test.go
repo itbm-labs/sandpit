@@ -43,6 +43,10 @@ var answers = []struct {
 	{"responses json", FormatOpenAI, "\n {\"model\": \"test-mini\", \"output\": [], \"usage\": {\"input_tokens\": 10, \"output_tokens\": 2}}\n", Answer{"test-mini", Tokens{Input: 10, Output: 2}, true}},
 	{"chat stream", FormatOpenAI, chatStream, Answer{"maker/test-chat", Tokens{Input: 50, Output: 10, CacheRead: 40}, true}},
 	{"chat stream with no usage", FormatOpenAI, "data: {\"model\":\"test-chat\",\"choices\":[]}\n\ndata: [DONE]\n\n", Answer{Model: "test-chat"}},
+	{"chat stream with running totals", FormatOpenAI, runningStream(3) + "data: [DONE]\n\n", Answer{"test-chat", Tokens{Input: 100, Output: 30}, true}},
+	{"chat stream with running totals and no mark at the end", FormatOpenAI, runningStream(2), Answer{"test-chat", Tokens{Input: 100, Output: 20}, true}},
+	{"anthropic stream with an error", FormatAnthropic, anthropicStream[:strings.Index(anthropicStream, "event: message_delta")] + "event: error\r\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\r\n\r\n",
+		Answer{"test-large-1", Tokens{Input: 25, Output: 1, CacheRead: 4000, CacheWrite: 300, CacheWrite1h: 200}, false}},
 	{"gemini stream", FormatGemini, geminiStream, Answer{"test-pro", Tokens{Input: 75, Output: 60, CacheRead: 30, Reasoning: 40}, true}},
 	{"gemini array", FormatGemini, `[{"usageMetadata":{"promptTokenCount":3},"modelVersion":"test-pro"},` + "\n" + `{"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}]`,
 		Answer{"test-pro", Tokens{Input: 3, Output: 4}, true}},
@@ -53,6 +57,16 @@ var answers = []struct {
 	{"bad numbers", FormatAnthropic, `{"model":"test-a","usage":{"input_tokens":-1,"output_tokens":1e99,"cache_read_input_tokens":99999999999999999999,"cache_creation_input_tokens":"5"}}`, Answer{Model: "test-a"}},
 	{"not json", FormatOpenAI, "<html>usage</html>", Answer{}},
 	{"empty", FormatOpenAI, "", Answer{}},
+}
+
+// runningStream is a chat stream of a server that sends the running totals
+// in each chunk.
+func runningStream(chunks int) string {
+	var b strings.Builder
+	for i := 1; i <= chunks; i++ {
+		fmt.Fprintf(&b, "data: {\"model\":\"test-chat\",\"choices\":[ {\"index\":0,\"delta\":{\"content\":\"[DONE]\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":%d}}\n\n", i*10)
+	}
+	return b.String()
 }
 
 func TestReader(t *testing.T) {
@@ -95,6 +109,41 @@ func TestBodyEndsEarly(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = b.Close()
+		_ = b.Close()
+		if len(got) != 1 || got[0] != tt.want {
+			t.Errorf("%s: got %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestBodyRunningTotals reads a chat stream of a server that sends the
+// running totals in each chunk. The last numbers count, and the answer is
+// complete only at its end.
+func TestBodyRunningTotals(t *testing.T) {
+	last := `data: {"model":"test-chat","choices":[ ],"usage":{"prompt_tokens":100,"completion_tokens":500}}` + "\n\n"
+	for _, tt := range []struct {
+		name, body, rest string
+		want             Answer
+	}{
+		{"mark at the end", runningStream(50), "data: [DONE]\n\n", Answer{"test-chat", Tokens{Input: 100, Output: 500}, true}},
+		{"stopped", runningStream(3), "", Answer{"test-chat", Tokens{Input: 100, Output: 30}, false}},
+		{"stopped after a chunk with only numbers", runningStream(3) + last, "", Answer{"test-chat", Tokens{Input: 100, Output: 500}, true}},
+		{"stopped after more text", last + runningStream(3), "", Answer{"test-chat", Tokens{Input: 100, Output: 30}, false}},
+	} {
+		var got []Answer
+		b := NewBody(io.NopCloser(io.MultiReader(strings.NewReader(tt.body), strings.NewReader(tt.rest))), Endpoint{Format: FormatOpenAI}, true, func(a Answer) { got = append(got, a) })
+		if _, err := io.ReadFull(b, make([]byte, len(tt.body))); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Errorf("%s: the answer %+v came before the end", tt.name, got)
+		}
+		if _, err := io.ReadFull(b, make([]byte, len(tt.rest))); err != nil {
+			t.Fatal(err)
+		}
+		if tt.rest != "" && len(got) != 1 {
+			t.Errorf("%s: the answer did not come with the mark at the end", tt.name)
+		}
 		_ = b.Close()
 		if len(got) != 1 || got[0] != tt.want {
 			t.Errorf("%s: got %+v, want %+v", tt.name, got, tt.want)
@@ -165,6 +214,74 @@ func TestSocket(t *testing.T) {
 		want := fmt.Sprint([]string{fmt.Sprint(Answer{"test-mini", Tokens{Input: 10, Output: 2}, true}), fmt.Sprint(Answer{"test-mini", Tokens{Input: 20, Output: 2}, true})})
 		if fmt.Sprint(got) != want {
 			t.Errorf("pieces of %d bytes: got %v, want %v", size, got, want)
+		}
+	}
+}
+
+// fakeSocket is a WebSocket connection that sends data and then fails with
+// err. With no err, it waits until Close.
+type fakeSocket struct {
+	io.Reader
+	err    error
+	closed chan struct{}
+}
+
+func (s *fakeSocket) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if err == nil {
+		return n, nil
+	}
+	if s.err == nil {
+		<-s.closed
+		return 0, io.ErrClosedPipe
+	}
+	return n, s.err
+}
+
+func (s *fakeSocket) Write(p []byte) (int, error) { return len(p), nil }
+func (s *fakeSocket) Close() error                { close(s.closed); return nil }
+
+// TestSocketEndsEarly tells that an answer that did not end counts one time
+// as an answer that is not complete.
+func TestSocketEndsEarly(t *testing.T) {
+	created := wsFrame(0x81, false, `{"type":"response.created","response":{"model":"test-mini","usage":null}}`)
+	delta := wsFrame(0x81, false, `{"type":"response.output_text.delta","delta":"a"}`)
+	done := wsFrame(0x81, false, fmt.Sprintf(socketDone, 10))
+	stopped := Answer{Model: "test-mini"}
+	complete := Answer{"test-mini", Tokens{Input: 10, Output: 2}, true}
+	for _, tt := range []struct {
+		name, stream string
+		err          error
+		want         []Answer
+	}{
+		{"closed in the first answer", created + delta, nil, []Answer{stopped}},
+		{"closed in the second answer", created + delta + done + created, nil, []Answer{complete, stopped}},
+		{"closed after an answer", created + done, nil, []Answer{complete}},
+		{"closed with no answer", wsFrame(0x81, false, `{"type":"codex.rate_limits"}`), nil, nil},
+		{"the server is gone", created + delta, io.ErrUnexpectedEOF, []Answer{stopped}},
+		{"a new answer in the same connection", created + delta + created + done, nil, []Answer{stopped, complete}},
+	} {
+		var got []Answer
+		s := NewSocket(&fakeSocket{Reader: strings.NewReader(tt.stream), err: tt.err, closed: make(chan struct{})}, Endpoint{Format: FormatOpenAI},
+			func(a Answer) { got = append(got, a) }, func() error { return nil })
+		if _, err := io.ReadFull(s, make([]byte, len(tt.stream))); err != nil {
+			t.Fatal(err)
+		}
+		read := make(chan struct{})
+		go func() {
+			defer close(read)
+			_, _ = s.Read(make([]byte, 10))
+		}()
+		if tt.err != nil {
+			<-read
+			if len(got) != len(tt.want) {
+				t.Errorf("%s: %d answers before Close, want %d", tt.name, len(got), len(tt.want))
+			}
+		}
+		_ = s.Close()
+		<-read
+		if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+			t.Errorf("%s: got %+v, want %+v", tt.name, got, tt.want)
 		}
 	}
 }

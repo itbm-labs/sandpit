@@ -35,6 +35,8 @@ const (
 	nodeInputDetails
 	nodeOutputDetails
 	nodeCacheCreation
+	// nodeChoices is the list "choices" of a chat completion.
+	nodeChoices
 )
 
 // text is a string that the scanner keeps.
@@ -64,6 +66,8 @@ func child(n node, key string) (node, field, text) {
 				return nodeMessage, 0, 0
 			case "type":
 				return 0, 0, textType
+			case "choices":
+				return nodeChoices, 0, 0
 			}
 		}
 	case nodeUsage:
@@ -131,6 +135,8 @@ const (
 	scanNumber
 	scanSkip
 	scanSkipString
+	// scanChoices is the start of the list nodeChoices.
+	scanChoices
 	// scanIdle ignores all bytes until the next reset: the value ended, or
 	// it is not JSON.
 	scanIdle
@@ -167,6 +173,8 @@ type scanner struct {
 	usage bool // the value had a number of tokens
 	model string
 	typ   string
+	// noChoices tells that the list nodeChoices of the value is empty.
+	noChoices bool
 }
 
 // reset prepares the scanner for the next value. The numbers and the model
@@ -174,7 +182,7 @@ type scanner struct {
 func (s *scanner) reset() {
 	s.state, s.n, s.skip = scanValue, 0, 0
 	s.next, s.field, s.text = nodeRoot, 0, 0
-	s.esc, s.typ, s.usage = false, "", false
+	s.esc, s.typ, s.usage, s.noChoices = false, "", false, false
 }
 
 // clear also forgets the numbers and the model.
@@ -208,6 +216,12 @@ func (s *scanner) write(b []byte) {
 			s.endNumber()
 			s.state = scanAfter
 			continue // the byte belongs to the next state
+		case scanChoices:
+			if c := b[0]; !isSpace(c) && c != ']' {
+				s.noChoices = false
+				s.state, s.skip = scanSkip, 1
+				continue // the byte belongs to the next state
+			}
 		}
 		c := b[0]
 		b = b[1:]
@@ -234,6 +248,9 @@ func (s *scanner) write(b []byte) {
 			}
 		case scanAfter:
 			s.after(c)
+		case scanChoices:
+			s.noChoices = true
+			s.state = scanAfter
 		}
 	}
 }
@@ -304,6 +321,10 @@ func (s *scanner) startValue(c byte) {
 	case '{', '[':
 		if s.next == nodeSkip || s.n == maxFrames {
 			s.state, s.skip = scanSkip, 1
+			return
+		}
+		if c == '[' && s.next == nodeChoices {
+			s.state = scanChoices
 			return
 		}
 		if c == '[' && s.next != nodeRoot {
