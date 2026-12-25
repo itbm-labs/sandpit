@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -177,6 +178,18 @@ func TestKitSbx(t *testing.T) {
 	// The guest agent does not make its own agent user in the image.
 	if out := d.Sh(t, name, "cut -d: -f1 /etc/passwd"); out != "root\nsbxagent\nnobody\n" {
 		t.Errorf("the users of the image: %q", out)
+	}
+
+	// On vz, the files of the shares belong to the image user, so it can
+	// write to a direct workspace. The backends of Linux show the owner of
+	// the host, which is another user here.
+	if Backend() == backendVZ {
+		if out := d.Sh(t, name, `cd "$WORKSPACE_DIR" && echo kit > from-kit.txt && stat -c "%u %a" . from-kit.txt`); out != "1234 755\n1234 644\n" {
+			t.Errorf("a write to the workspace: %q", out)
+		}
+		if data, err := os.ReadFile(filepath.Join(ws, "from-kit.txt")); err != nil || string(data) != "kit\n" {
+			t.Errorf("the file on the host: %q, %v", data, err)
+		}
 	}
 
 	// long-running@1: the workload keeps running after an attach ends.

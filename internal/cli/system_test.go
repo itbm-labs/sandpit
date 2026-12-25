@@ -803,6 +803,41 @@ func TestDaemonStartBinaryThatExits(t *testing.T) {
 	}
 }
 
+// startFakeDaemon starts a process with the name sandpitd that ends at
+// SIGTERM. p finds its name. The channel gets the result of its end. The
+// fake daemon is this test binary, started through a link named sandpitd
+// (see TestMain). A copy of the sleep binary does not work everywhere: a
+// multi-call coreutils binary selects the tool by its name.
+func startFakeDaemon(t *testing.T, p *probes) (int, <-chan error) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	fake := filepath.Join(t.TempDir(), "sandpitd")
+	if err := os.Symlink(self, fake); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(fake)
+	cmd.Env = append(os.Environ(), fakeDaemonEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	p.readFile = os.ReadFile
+	if _, err := os.Stat("/proc/self/comm"); err != nil {
+		p.readFile = func(name string) ([]byte, error) {
+			if strings.HasPrefix(name, "/proc/") {
+				return []byte("sandpitd\n"), nil
+			}
+			return os.ReadFile(name)
+		}
+	}
+	return cmd.Process.Pid, waited
+}
+
 func TestDaemonStopPIDFile(t *testing.T) {
 	h := newHarness(t)
 	noSocket(t, h)
@@ -845,36 +880,9 @@ func TestDaemonStopPIDFile(t *testing.T) {
 		t.Errorf("unknown process: exit %d, %q", code, h.errs())
 	}
 
-	// A process with the name sandpitd stops at SIGTERM. The fake daemon is
-	// this test binary, started through a link named sandpitd (see
-	// TestMain). A copy of the sleep binary does not work everywhere: a
-	// multi-call coreutils binary selects the tool by its name.
-	self, err := os.Executable()
-	if err != nil {
-		t.Skip(err)
-	}
-	fake := filepath.Join(t.TempDir(), "sandpitd")
-	if err := os.Symlink(self, fake); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(fake)
-	cmd.Env = append(os.Environ(), fakeDaemonEnv+"=1")
-	if err := cmd.Start(); err != nil {
-		t.Skip(err)
-	}
-	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	write(strconv.Itoa(cmd.Process.Pid))
-	p.readFile = os.ReadFile
-	if _, err := os.Stat("/proc/self/comm"); err != nil {
-		p.readFile = func(name string) ([]byte, error) {
-			if strings.HasPrefix(name, "/proc/") {
-				return []byte("sandpitd\n"), nil
-			}
-			return os.ReadFile(name)
-		}
-	}
+	// A process with the name sandpitd stops at SIGTERM.
+	pid, waited := startFakeDaemon(t, p)
+	write(strconv.Itoa(pid))
 	h.mustRun(0, "daemon", "stop")
 	select {
 	case err := <-waited:

@@ -282,6 +282,47 @@ func TestUninstallLiveSandbox(t *testing.T) {
 	}
 }
 
+// The helper of a sandbox can run in the runtime folder of an earlier version.
+func TestUninstallLiveSandboxEarlier(t *testing.T) {
+	h := newHarness(t)
+	installed(t, h)
+	h.paths.Earlier = []string{filepath.Join(filepath.Dir(h.paths.RuntimeDir), "old")}
+	dir := h.paths.EarlierSandboxRuntimeDirs("aaaaaaaaaaaa")[0]
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", filepath.Join(dir, vmmconf.SocketFile))
+	if err != nil {
+		t.Skip("no unix socket with this path: ", err)
+	}
+	defer l.Close()
+	if code := h.run("uninstall", "-f"); code != exitSandpit || !strings.Contains(h.errs(), "that run (aaaaaaaaaaaa)") {
+		t.Errorf("exit %d, %q", code, h.errs())
+	}
+	if !exists(h.paths.SettingsFile()) || !exists(h.paths.SandboxDataDir("aaaaaaaaaaaa")) {
+		t.Error("it removed files")
+	}
+}
+
+// The runtime folder of macOS is in a folder that Sandpit made too.
+func TestUninstallMacRuntimeFolder(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		h := newHarness(t)
+		installed(t, h)
+		up := filepath.Join(t.TempDir(), ".sandpit")
+		h.paths.RuntimeDir = filepath.Join(up, "run")
+		h.env["SANDPIT_HOST"] = socketHost(h.paths.Socket())
+		putFile(t, filepath.Join(h.paths.SandboxRuntimeDir("aaaaaaaaaaaa"), "helper.log"), "x")
+		if other {
+			putFile(t, filepath.Join(up, "notes.txt"), "mine\n")
+		}
+		h.mustRun(0, "uninstall", "-f")
+		if exists(h.paths.RuntimeDir) || exists(up) != other {
+			t.Errorf("other file %v: the runtime folder is there: %v, its parent: %v", other, exists(h.paths.RuntimeDir), exists(up))
+		}
+	}
+}
+
 // Another daemon, for example of another runtime folder, uses the folders.
 func TestUninstallLocked(t *testing.T) {
 	old := folderLockWait

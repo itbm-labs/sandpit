@@ -223,6 +223,10 @@ func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) (
 	}
 	for name, d := range drvs {
 		if err := d.Remove(ctx, sb.ID); err != nil {
+			if xerr := lockedError(sb.Name, err); xerr != nil {
+				m.setState(e, StateError, xerr.Message)
+				return nil, xerr
+			}
 			if len(drvs) == 1 {
 				return fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 			}

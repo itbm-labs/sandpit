@@ -34,7 +34,8 @@ the same output folder:
 | `libkrun.so.1` | `build-libkrun.sh` | The virtual machine monitor library for `sandpit-vmm` on Linux. |
 | `libkrun.h` | `build-libkrun.sh` | The C header of the same libkrun version. |
 | `libkrunfw.so.5` | `build-kernel.sh` | The guest kernel for libkrun on Linux. |
-| `Image` | `build-kernel.sh` | arm64 only. The uncompressed kernel for Virtualization.framework on macOS and for OpenVMM on Windows. |
+| `Image` | `build-kernel.sh` | arm64 only. The uncompressed kernel for Virtualization.framework on Macs with Apple silicon and for OpenVMM on Windows. |
+| `bzImage` | `build-kernel.sh` | amd64 only. The same kernel as `vmlinux` in the bzImage format, for Virtualization.framework on Intel Macs. |
 | `vmlinux` | `build-kernel.sh` | amd64 only. The uncompressed kernel for OpenVMM on Windows. |
 | `kernel.config` | `build-kernel.sh` | The final kernel configuration. |
 | `check-config.txt` | `build-kernel.sh` | The report of the Moby `contrib/check-config.sh`. |
@@ -46,7 +47,7 @@ the same output folder:
 1. Install the build tools. On Debian and Ubuntu:
 
    ```console
-   $ sudo apt-get install bc bison build-essential clang curl flex libclang-dev libelf-dev libssl-dev musl-tools python3 python3-pyelftools xz-utils
+   $ sudo apt-get install bc bison build-essential clang curl flex libclang-dev libelf-dev libssl-dev musl-tools patch python3 python3-pyelftools xz-utils
    ```
 
 2. Install Rust with `cargo`. CI uses the `RUST_VERSION` of `VERSIONS`.
@@ -97,8 +98,8 @@ fallback, set `GUEST_GIT_FALLBACK=0`.
 ## The kernel configuration
 
 The kernel source is the `libkrun/linux` tag that libkrunfw names:
-Linux 6.12.115 with the libkrunfw patches. `build-kernel.sh` does these
-steps:
+Linux 6.12.115 with the libkrunfw patches. `build-kernel.sh` applies the
+patches in `packaging/guest/patches`. Then it does these steps:
 
 1. Before it downloads the sources, it checks that `sandpit.config` has
    the pinned lines for all architectures. See below.
@@ -131,6 +132,15 @@ Review mode and `sandpit template save` read the upper layer of an
 overlay. They need entries that hold all of their data. Do not remove a
 pinned line. To add one, change the `PINNED` list in `build-kernel.sh` and
 `sandpit.config` together.
+
+## The kernel patches
+
+| Patch | Why Sandpit needs it |
+| --- | --- |
+| `0001-virtiofs-add-uid-and-gid-mount-options.patch` | The virtio-fs server of macOS reports the user of the process that asks as the owner of a file. With the options, all files of a share belong to the agent user. |
+
+A patch must apply with no fuzz. When you change the kernel version, make
+the patches again. The source archive of a release has the patches.
 
 ## Change a version
 

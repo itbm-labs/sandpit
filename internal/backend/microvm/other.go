@@ -34,6 +34,8 @@ func startProcess(string, []string, *os.File, bool) (*exec.Cmd, error) { return 
 
 func isHelper(int, string) bool { return false }
 
+func helperRunDir(int, string, string) string { return "" }
+
 func dialSocket(context.Context, string) (net.Conn, error) { return nil, errNeedsLinux }
 
 func killHelper(int) {}

@@ -38,6 +38,7 @@ var (
 	guestStopExtra  = 2 * time.Second
 	helperStopExtra = 2 * time.Second
 	killTimeout     = 10 * time.Second
+	unlockTimeout   = 10 * time.Second
 	logTailBytes    = 4 << 10
 	// maxLogLine is the longest line of the helper log in an error, in
 	// bytes.
@@ -408,6 +409,9 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if st, _ := d.status(spec.ID); st.State == backend.StateRunning {
 		return fmt.Errorf("sandbox %s already runs", spec.ID)
 	}
+	if err := d.waitUnlocked(ctx, data); err != nil {
+		return err
+	}
 	if fi, err := os.Stat(spec.Image.RootfsDir); err != nil || !fi.IsDir() || !filepath.IsAbs(spec.Image.RootfsDir) {
 		return fmt.Errorf("the template root file system %q is not a folder", spec.Image.RootfsDir)
 	}
@@ -648,16 +652,16 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 	}
 	unlock := d.lock(id)
 	defer unlock()
-	st, err := d.status(id)
-	if err != nil {
-		return err
-	}
-	if st.State != backend.StateRunning {
+	h, _ := d.find(id)
+	if h.PID == 0 {
 		d.cleanupStopped(id, run)
 		return nil
 	}
 	timeout = max(timeout, 0)
-	pid := st.HelperPID
+	pid := h.PID
+	if h.RuntimeDir != "" {
+		run = h.RuntimeDir
+	}
 
 	// 1. Ask the guest agent to stop. With a timeout of 0, the agent still
 	// gets a short time to kill the processes and to write the file system
@@ -765,23 +769,48 @@ func (d *driver) waitExit(ctx context.Context, id string, pid int, timeout time.
 }
 
 // alive tells if the helper pid of sandbox id still runs.
-func (d *driver) alive(id string, pid int) bool {
+func (d *driver) alive(id string, pid int) bool { return d.runOf(id, pid) != "" }
+
+// runOf returns the runtime folder of the running helper pid of sandbox
+// id, or "" when pid is not a helper of it (see helperproc.Search).
+func (d *driver) runOf(id string, pid int) string {
+	_, run, err := d.dirs(id)
+	if err != nil {
+		return ""
+	}
 	d.mu.Lock()
 	c := d.children[id]
 	d.mu.Unlock()
 	if c != nil && c.pid == pid {
 		select {
 		case <-c.done:
-			return false
+			return ""
 		default:
-			return true
+			return run
 		}
 	}
-	_, run, err := d.dirs(id)
+	return helperproc.RuntimeDirOf(pid, helperCommand, id)
+}
+
+// find finds the running helper of sandbox id. An earlier daemon with
+// another runtime folder can have started it.
+func (d *driver) find(id string) (helperproc.Helper, error) {
+	data, run, err := d.dirs(id)
 	if err != nil {
-		return false
+		return helperproc.Helper{}, err
 	}
-	return helperproc.IsHelper(pid, helperCommand, filepath.Join(run, vmmconf.ConfigFile))
+	return helperproc.Search{
+		RuntimeDir: run,
+		DataDir:    data,
+		Earlier:    d.opts.Paths.EarlierSandboxRuntimeDirs(id),
+		RunOf:      func(pid int) string { return d.runOf(id, pid) },
+	}.Find()
+}
+
+// waitUnlocked waits a short time until no process has the lock of the
+// data folder data. A helper that ended a moment ago can still have it.
+func (d *driver) waitUnlocked(ctx context.Context, data string) error {
+	return vmmconf.WaitUnlocked(ctx, data, unlockTimeout)
 }
 
 // cleanupRuntime removes the files that a stopped or killed helper leaves.
@@ -825,9 +854,12 @@ func (d *driver) Remove(ctx context.Context, id string) error {
 	if st, _ := d.status(id); st.State == backend.StateRunning {
 		return fmt.Errorf("sandbox %s still runs; stop it first", id)
 	}
+	if err := d.waitUnlocked(ctx, data); err != nil {
+		return err
+	}
 	cleanupCgroups(id)
 	var existing []string
-	for _, p := range []string{data, run} {
+	for _, p := range append([]string{data, run}, d.opts.Paths.EarlierSandboxRuntimeDirs(id)...) {
 		if _, err := os.Lstat(p); err == nil {
 			existing = append(existing, p)
 		}
@@ -853,20 +885,21 @@ func (d *driver) status(id string) (backend.Status, error) {
 	if err != nil {
 		return backend.Status{}, err
 	}
-	pidPath := filepath.Join(run, vmmconf.PIDFile)
-	pid, mtime, err := helperproc.ReadPIDFile(pidPath)
-	if err != nil {
+	h, err := d.find(id)
+	switch {
+	case err != nil:
 		return backend.Status{State: backend.StateStopped, StopReason: readStopReason(run)}, nil
-	}
-	if !d.alive(id, pid) {
+	case h.PID == 0:
 		return backend.Status{State: backend.StateStopped, Message: "the helper is not running", StopReason: readStopReason(run)}, nil
 	}
-	st := backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime}
-	if gpid, _, err := helperproc.ReadPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
-		st.GuestPID = gpid
+	st := backend.Status{State: backend.StateRunning, HelperPID: h.PID, StartedAt: h.Since, Unreachable: h.Lost}
+	if h.RuntimeDir != "" {
+		if gpid, _, err := helperproc.ReadPIDFile(filepath.Join(h.RuntimeDir, vmmconf.GuestPIDs)); err == nil {
+			st.GuestPID = gpid
+		}
 	}
 	d.mu.Lock()
-	if c := d.children[id]; c != nil && c.pid == pid && c.limitsApplied != nil {
+	if c := d.children[id]; c != nil && c.pid == h.PID && c.limitsApplied != nil {
 		v := *c.limitsApplied
 		st.LimitsApplied = &v
 	}
@@ -895,29 +928,37 @@ func readStopReason(run string) string {
 }
 
 func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
-	_, run, err := d.dirs(id)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := helperproc.DialUnixNoFollow(ctx, filepath.Join(run, vmmconf.SocketFile))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
-	}
-	return conn, nil
+	return d.dial(id, func(run string) (net.Conn, error) {
+		return helperproc.DialUnixNoFollow(ctx, filepath.Join(run, vmmconf.SocketFile))
+	})
 }
 
 func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
+	return d.dial(id, func(run string) (net.Conn, error) {
+		// The guest controls this folder (it is /run/sandpit in the
+		// guest), so the dial must not follow a link that the guest made.
+		return d.dialAgent(ctx, filepath.Join(run, vmmconf.GuestDir, vmmconf.AgentSocket))
+	})
+}
+
+// dial connects to a socket of the helper of sandbox id with connect. run
+// is the runtime folder of the sandbox. When that fails, it is the runtime
+// folder that a helper of an earlier daemon uses.
+func (d *driver) dial(id string, connect func(run string) (net.Conn, error)) (net.Conn, error) {
 	_, run, err := d.dirs(id)
 	if err != nil {
 		return nil, err
 	}
-	// The guest controls this folder (it is /run/sandpit in the guest), so
-	// the dial must not follow a link that the guest made.
-	conn, err := d.dialAgent(ctx, filepath.Join(run, vmmconf.GuestDir, vmmconf.AgentSocket))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
+	conn, err := connect(run)
+	if err == nil {
+		return conn, nil
 	}
-	return conn, nil
+	if h, _ := d.find(id); h.RuntimeDir != "" && h.RuntimeDir != run {
+		if conn, err = connect(h.RuntimeDir); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
 }
 
 func (d *driver) DiskUsage(ctx context.Context, id string) (int64, error) {

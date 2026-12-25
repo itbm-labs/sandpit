@@ -83,7 +83,8 @@ https://www.kernel.org/
 
 The Linux packages and tarballs contain libkrunfw.so.5 in /usr/lib/sandpit.
 This library holds the guest kernel of the microVM backends. A macOS
-tarball and Sandpit.app contain the same kernel as the file Image. The
+tarball and Sandpit.app contain the same kernel as the file Image (Apple
+silicon) or bzImage (Intel). The
 Windows installers contain the same kernel in lib\guest\<arch>: the file
 vmlinux on x64 and the file Image on Arm64.
 
@@ -92,14 +93,15 @@ vmlinux on x64 and the file Image on Arm64.
     Linus Torvalds and others. The kernel source is the libkrun/linux tag
     that libkrunfw names, which is Linux with the libkrunfw patches.
   - The kernel patches of libkrunfw: GPL-2.0-only.
+  - The kernel patches of Sandpit (packaging/guest/patches): GPL-2.0-only.
   - The library code of libkrunfw: GNU Lesser General Public License
     version 2.1 only (LGPL-2.1-only). Copyright The libkrunfw Authors.
 
 The library does not run code from the kernel. It only stores the kernel.
 Thus programs that load libkrunfw, such as sandpit-vmm, are not under the
 GPL or the LGPL. The source code of the kernel and of libkrunfw, the
-Sandpit kernel configuration fragment (packaging/guest/sandpit.config) and
-the final kernel configuration of each architecture are in
+Sandpit kernel configuration fragment (packaging/guest/sandpit.config),
+the Sandpit kernel patches and the final kernel configuration of each architecture are in
 sandpit-guest-src_<version>.tar.
 
 -------------------------------------------------------------------------------

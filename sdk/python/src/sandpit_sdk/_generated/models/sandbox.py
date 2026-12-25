@@ -119,7 +119,10 @@ class Sandbox:
             The daemon stops the sandbox when the disk uses more than this
             number of bytes. Delete files in the sandbox, or copy your work
             out of it.
-        memory_usage_bytes (int | Unset): The memory that the sandbox uses on the host while it runs. Not set when the
+        memory_usage_bytes (int | Unset): The memory that the sandbox uses while it runs, in bytes. On
+            gVisor and libkrun, this is the memory on the host. On vz and
+            openvmm, the guest reports the memory that its programs use, and
+            the microVM can use more memory on the host. Not set when the
             daemon cannot measure it.
         memory_kill (MemoryKill | Unset): The processes in a running sandbox that the kernel of the host
             stopped because of the memory, since the sandbox started. The sandbox
@@ -139,8 +142,9 @@ class Sandbox:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
             and ends with a letter or a digit. A value has at most 512 bytes
             of printable text.
-        cpu_usage_ns (int | Unset): The CPU time that the sandbox used on the host since it started,
-            in nanoseconds. Not set when the daemon cannot measure it.
+        cpu_usage_ns (int | Unset): The CPU time that the sandbox used since it started, in
+            nanoseconds. On vz and openvmm, the guest reports the time that
+            its CPUs did work. Not set when the daemon cannot measure it.
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.

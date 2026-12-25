@@ -6,7 +6,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -104,10 +103,6 @@ func TestProgramLists(t *testing.T) {
 	}
 	t.Run("macOS tarball", func(t *testing.T) {
 		const file = "packaging/macos/common.sh"
-		if _, err := os.Stat("macos/common.sh"); errors.Is(err, fs.ErrNotExist) {
-			testMacOSBuilds(t, all)
-			return
-		}
 		text := read(t, file)
 		var got []string
 		for _, v := range []string{"STATIC_PROGRAMS", "CGO_PROGRAMS", "GUEST_AGENT", "GIT_REMOTE_LINK"} {
@@ -119,45 +114,6 @@ func TestProgramLists(t *testing.T) {
 		}
 		check(t, file, got, append(slices.Clone(all), gitRemote))
 	})
-}
-
-// testMacOSBuilds checks the macOS programs that release.yml builds without
-// packaging/macos/common.sh. The macOS files are not in a release yet (see
-// SANDPIT_RELEASE_DARWIN in release.yml), and they do not have the
-// credential helpers. The test skips for this known gap only.
-func testMacOSBuilds(t *testing.T, all []string) {
-	isHelper := func(p string) bool { return strings.HasPrefix(p, "sandpit-credential-") }
-	jobs := map[string][]string{}
-	gap := true
-	for name, j := range workflowJobs(t, ".github/workflows/release.yml") {
-		var got []string
-		darwin := false
-		for _, s := range j.Steps {
-			for l := range strings.Lines(s.Run) {
-				if strings.Contains(l, "go build ") {
-					got = append(got, buildPrograms(l, all)...)
-					darwin = darwin || strings.Contains(l, "GOOS=darwin")
-				}
-			}
-		}
-		if darwin {
-			jobs[name] = got
-			gap = gap && !slices.ContainsFunc(got, isHelper)
-		}
-	}
-	if len(jobs) == 0 {
-		t.Fatal("release.yml has no job that builds the macOS programs")
-	}
-	want := slices.Clone(all)
-	if gap {
-		want = slices.DeleteFunc(want, isHelper)
-	}
-	for name, got := range jobs {
-		check(t, "release.yml (job "+name+")", got, want)
-	}
-	if gap && !t.Failed() {
-		t.Skip("known gap: the macOS builds of release.yml have no credential helpers; add them before a release has macOS files")
-	}
 }
 
 // testGoreleaser checks the builds, the tarball and the Linux packages of

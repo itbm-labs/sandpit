@@ -43,8 +43,8 @@ func (k *checker) problem(format string, args ...any) {
 func (k *checker) detail(key, value string) { k.c.Details[key] = value }
 
 // Check tells if the vz backend works on this host, and why not. It checks
-// the Mac (Apple silicon, macOS 13 or later), the binaries, the guest
-// kernel and the guest tools. Then it runs "sandpit-vmm vz --probe": the
+// the version of macOS (13 or later), the binaries, the guest kernel and
+// the guest tools. Then it runs "sandpit-vmm vz --probe": the
 // probe checks the entitlement of sandpit-vmm, validates a test VM with
 // the guest kernel and applies the Seatbelt profile of the helper to
 // itself. The probe does not start the VM. Each problem in the reason
@@ -63,9 +63,6 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 			k.problem("the vz backend needs macOS %d or later; update macOS", minMacOS)
 		}
 	}
-	if runtime.GOARCH != "arm64" {
-		k.problem("the vz backend needs a Mac with Apple silicon; on an Intel Mac, use a Linux VM with the libkrun or gvisor backend")
-	}
 	if os.Geteuid() == 0 {
 		k.detail("mode", "root")
 	} else {
@@ -80,23 +77,23 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 	}
 	if p, err := findBinary("sandpit-init", d.opts.InitPath, d.libDir()); err != nil {
 		k.problem("%v; install the complete Sandpit release", err)
-	} else if err := checkGuestBinary(p); err != nil {
-		k.problem("sandpit-init at %s: %v; install sandpit-init for linux/arm64 of the Sandpit release", p, err)
+	} else if err := checkGuestBinaryArch(p, runtime.GOARCH); err != nil {
+		k.problem("sandpit-init at %s: %v; install sandpit-init for linux/%s of the Sandpit release", p, err, runtime.GOARCH)
 	} else {
 		k.detail("sandpit_init", p)
 	}
 	if p, err := d.findMke2fs(); err != nil {
 		k.problem("%v", err)
-	} else if err := checkGuestBinary(p); err != nil {
+	} else if err := checkGuestBinaryArch(p, runtime.GOARCH); err != nil {
 		k.problem("the mke2fs of the guest tools at %s: %v; install the complete Sandpit release", p, err)
 	} else {
 		k.detail("mke2fs", p)
 	}
 	kernel, kerr := d.findKernel()
 	if kerr == nil {
-		kerr = checkKernelImage(kernel)
+		kerr = checkVZKernel(kernel, runtime.GOARCH)
 		if kerr != nil {
-			kerr = fmt.Errorf("the guest kernel at %s: %w; install the Image of the Sandpit release, or set microvm.kernel_path", kernel, kerr)
+			kerr = fmt.Errorf("the guest kernel at %s: %w; install the %s of the Sandpit release, or set microvm.kernel_path", kernel, kerr, kernelName)
 		}
 	}
 	if kerr != nil {

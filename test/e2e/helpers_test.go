@@ -392,6 +392,47 @@ func staticProgram(t testing.TB, name string) string {
 	return bin
 }
 
+// The programs that hostProgram built in this run.
+var hostPrograms struct {
+	mu    sync.Mutex
+	built map[string]string
+}
+
+// hostProgram returns a build of the program in testdata/NAME that runs on
+// the host. On Linux, the static build of staticProgram runs on the host
+// too. On another system, hostProgram builds the program with the go
+// command, one time for each run. It skips the test when there is no go
+// command.
+func hostProgram(t testing.TB, name string) string {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		return staticProgram(t, name)
+	}
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skipf("the test builds the program testdata/%s for the host and needs the go command", name)
+	}
+	hostPrograms.mu.Lock()
+	defer hostPrograms.mu.Unlock()
+	if bin, ok := hostPrograms.built[name]; ok {
+		return bin
+	}
+	dir := filepath.Join(suite.tmp, "programs-host")
+	mkdir(t, dir)
+	bin := filepath.Join(dir, name)
+	build := exec.Command(goTool, "build", "-trimpath", "-o", bin, ".")
+	build.Dir = filepath.Join(packageDir(), "testdata", name)
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the test program testdata/%s for the host: %v\n%s", name, err, out)
+	}
+	if hostPrograms.built == nil {
+		hostPrograms.built = map[string]string{}
+	}
+	hostPrograms.built[name] = bin
+	return bin
+}
+
 // packageDir returns the folder of the source files of this package. The
 // go command runs the tests in that folder. A test binary that runs in
 // another folder finds it from the path of this file.
@@ -406,16 +447,12 @@ func packageDir() string {
 // one is pinned by digest, so that a run does not depend on a tag.
 const (
 	// defaultDockerTemplate has the Docker Engine, BuildKit and Compose.
-	// The digest is the one of the linux/amd64 image manifest, not of the
-	// image index: a template pull compares the digest of a reference
-	// with the digest of the image manifest. On another platform, set
-	// SANDPIT_E2E_DOCKER_TEMPLATE.
-	defaultDockerTemplate = "docker:29.10.1-dind@sha256:d367ae4192b30dd0559d1d21cfe7a9465c5b03344960eb51cdfcb5479e765d79"
+	// The digest is the one of the image index, with an image for each
+	// platform.
+	defaultDockerTemplate = "docker:29.10.1-dind@sha256:637dfe00c0d4978768f4037864ecf8cb35f7a7ca6125f588fda21846f324141f"
 	// defaultGitTemplate is Alpine Linux with Git, OpenSSH and BusyBox.
-	// As for defaultDockerTemplate, the digest is the one of the
-	// linux/amd64 image manifest. On another platform, set
-	// SANDPIT_E2E_GIT_TEMPLATE.
-	defaultGitTemplate = "alpine/git:v2.54.1@sha256:d2f64ba8dff777a6b8fcc313c3efa06e7a06dfe8a161c7032f93af1de3dc3124"
+	// As for defaultDockerTemplate, the digest is the one of the index.
+	defaultGitTemplate = "alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7"
 )
 
 // DockerTemplate returns the template of the Docker Engine tests:
@@ -551,6 +588,14 @@ func NewWorkspace(t testing.TB) string {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// On macOS, a new file gets the group of its folder, and the temporary
+	// folder belongs to the group wheel. A usual project folder has the
+	// group of the user.
+	if runtime.GOOS == "darwin" {
+		if err := os.Chown(dir, -1, suite.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(func() {
 		if err := removeTree(dir); err != nil {
 			t.Logf("cannot remove the workspace %s: %v", dir, err)
@@ -561,6 +606,18 @@ func NewWorkspace(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// realTempDir returns a new temporary folder of the test, as a path with no
+// symbolic link: /tmp is a link on macOS, and the daemon refuses some paths
+// with a link.
+func realTempDir(t testing.TB) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // Create runs "sandpit create AGENT ARGS..." with --template (unless ARGS
@@ -604,9 +661,16 @@ func (d *Daemon) CreateShell(t testing.TB, ws string, extra ...string) api.Sandb
 // CleanupSandbox removes the sandbox (an ID or a name) at the end of the
 // test, and checks that no process of the sandbox is left. Create calls it.
 // When the daemon does not run then, the cleanup of the daemon removes the
-// sandbox.
+// sandbox. When the test fails, the end of the VM log goes to the test log:
+// it has the console of the guest, which tells more than the daemon log
+// when a guest stops to answer.
 func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 	t.Cleanup(func() {
+		if t.Failed() {
+			if tail := d.vmLogTail(id); tail != "" {
+				t.Logf("end of the VM log of sandbox %s:\n%s", id, tail)
+			}
+		}
 		if !d.Running() {
 			return
 		}
@@ -623,6 +687,20 @@ func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 			t.Errorf("processes of sandbox %s were left after sandpit rm -f (now killed):\n%s", sb.Name, formatProcs(left))
 		}
 	})
+}
+
+// vmLogTail returns the end of the VM log of the sandbox with the ID id, or
+// an empty string when there is no log. Only the microVM backends have one.
+func (d *Daemon) vmLogTail(id string) string {
+	data, err := os.ReadFile(filepath.Join(d.Paths.SandboxRuntimeDir(id), "vmm.log"))
+	if err != nil {
+		return ""
+	}
+	const limit = 8 << 10
+	if len(data) > limit {
+		data = append([]byte("...\n"), data[len(data)-limit:]...)
+	}
+	return strings.ToValidUTF8(strings.TrimSpace(string(data)), "?")
 }
 
 func (d *Daemon) get(name string) (*api.Sandbox, error) {
@@ -948,6 +1026,21 @@ func TestHarness(t *testing.T) {
 		}
 		if got, want := programFile("sandpitd"), "sandpitd"+exeSuffix; got != want {
 			t.Errorf("programFile(sandpitd) = %q, want %q", got, want)
+		}
+	})
+	t.Run("processes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows has no sleep program")
+		}
+		cmd := exec.Command("sleep", "61.5")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+		if !slices.ContainsFunc(allProcesses(), func(p proc) bool {
+			return p.pid == cmd.Process.Pid && strings.HasSuffix(p.cmdline, "sleep 61.5")
+		}) {
+			t.Errorf("allProcesses does not have the process %d", cmd.Process.Pid)
 		}
 	})
 	t.Run("host URL", func(t *testing.T) {

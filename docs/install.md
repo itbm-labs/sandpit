@@ -57,65 +57,184 @@ hosts, build Sandpit from source. See [Install from source](#install-from-source
 The vz backend runs each sandbox in a microVM with Virtualization.framework.
 It is in the code, but the releases have no macOS files yet. The project
 publishes macOS files only after the end-to-end tests of the vz backend
-(`.github/workflows/e2e-vz.yml`) pass once on a Mac with Apple silicon.
-Until then, build the vz backend from source, for development and tests
-only.
+(`.github/workflows/e2e-vz.yml`) pass. Until then, build the vz backend
+from source, for development and tests only.
 
-The CI job `macos` builds the macOS programs and runs their unit tests. It
-cannot boot a microVM, because the macOS runners of GitHub have no nested
-virtualisation. Only `e2e-vz.yml` boots the vz backend, on a self-hosted
-Mac.
+The status is different for the two types of Mac:
+
+| Mac | Status |
+| --- | --- |
+| Intel | CI runs the end-to-end tests on the Intel macOS runners of GitHub, which can boot a microVM. |
+| Apple silicon | Preview. The Apple silicon runners of GitHub have no nested virtualisation, so they cannot boot a microVM. CI builds the programs and runs their unit tests there. The end-to-end tests have not passed on a Mac with Apple silicon yet. |
 
 ### Requirements on macOS
 
 | Item | Requirement |
 | --- | --- |
-| Mac | A Mac with Apple silicon. Intel Macs are not supported: use a Linux virtual machine with the libkrun or gVisor backend. |
-| macOS | macOS 13 or later. In a macOS virtual machine, the vz backend works only when the host gives nested virtualisation. |
+| Mac | A Mac with Apple silicon or an Intel processor. |
+| macOS | macOS 13 or later. macOS 26 is the last version for Intel Macs. In a macOS virtual machine, the vz backend works only when the host gives nested virtualisation. |
+
+A build from source also needs these items:
+
+| Item | Requirement |
+| --- | --- |
 | Build tools | Go (the version in `go.mod`) and the Xcode Command Line Tools, for the cgo builds of `sandpitd` and `sandpit-vmm`. |
-| Guest files | The arm64 guest kernel `Image` and the arm64 `mke2fs`. The scripts in [packaging/guest](../packaging/guest/README.md) build them on a Linux arm64 host. The CI workflow `guest.yml` also gives them in the artefact `sandpit-guest-linux-arm64`. |
+| Guest files | The guest kernel and `mke2fs` for the architecture of the Mac. The kernel is `Image` on Apple silicon and `bzImage` on an Intel Mac. The scripts in [packaging/guest](../packaging/guest/README.md) build the files on a Linux host. The CI workflow `guest.yml` also gives them in the artefacts `sandpit-guest-linux-arm64` and `sandpit-guest-linux-amd64`. |
 
 On macOS, the daemon has one backend, `vz`. The backend settings `auto`
 and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
 
+### Install with Homebrew
+
+There is no Homebrew formula yet, because the releases have no macOS files.
+A release with macOS files also has the formula `sandpit.rb`. It installs
+the tarball of the release for your Mac. The project has no Homebrew tap,
+and Homebrew installs a formula only from a tap. So make a local tap for
+the file:
+
+1. Download `sandpit.rb` from the
+   [releases page](https://github.com/itbm-labs/sandpit/releases).
+2. Make a tap on your Mac, and copy the formula into it:
+
+   ```console
+   $ brew tap-new --no-git local/sandpit
+   $ cp sandpit.rb "$(brew --repository local/sandpit)/Formula/"
+   ```
+
+3. Install Sandpit:
+
+   ```console
+   $ brew install local/sandpit/sandpit
+   ```
+
+4. Start the daemon:
+
+   ```console
+   $ sandpit daemon start
+   ```
+
+5. Check the host:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+To update Sandpit, copy the formula of the new release into the tap. Then
+upgrade the formula and start the new daemon. The sandboxes keep running:
+
+```console
+$ brew upgrade local/sandpit/sandpit
+$ sandpit daemon restart
+```
+
+Obey these rules:
+
+- After a login, the first command that needs the daemon starts it. To start
+  it at login, use the desktop app. See
+  [Start the daemon at login](desktop.md#start-the-daemon-at-login).
+- Do not use `brew services` for the daemon. The formula has no service.
+- Homebrew stops working on Intel Macs in September 2027 or later. See the
+  [support tiers of Homebrew](https://docs.brew.sh/Support-Tiers). Then
+  use the tarball, which does not need Homebrew.
+
+To remove Sandpit, first do steps 1 and 2 of
+[Remove Sandpit](#remove-sandpit). Then remove the formula:
+
+```console
+$ brew uninstall local/sandpit/sandpit
+```
+
+To keep your data, use `sandpit daemon stop` in place of step 2.
+
+The formula also has the Linux tarballs. On Linux, use the `.deb` or `.rpm`
+package if you can, because the formula does not install `runsc` and the
+AppArmor profile.
+
+### Install from the macOS tarball
+
+A release with macOS files has the tarball
+`sandpit_<version>_darwin_arm64.tar.gz` for Apple silicon and
+`sandpit_<version>_darwin_amd64.tar.gz` for Intel Macs. It has the same
+programs as the Linux tarball, and the guest files in `lib/sandpit`.
+
+1. Download the tarball of your Mac and verify it. See
+   [Verify a release](#verify-a-release).
+2. Extract it into a folder that stays, for example `~/.local`:
+
+   ```console
+   $ mkdir -p ~/.local
+   $ tar -xzf sandpit_<version>_darwin_arm64.tar.gz -C ~/.local
+   ```
+
+3. Add the new folder to your `PATH`. For zsh, add this line to `~/.zshrc`:
+
+   ```sh
+   export PATH="$HOME/.local/sandpit_<version>_darwin_arm64:$PATH"
+   ```
+
+4. Open a new terminal, and start the daemon:
+
+   ```console
+   $ sandpit daemon start
+   ```
+
+Keep all files of the folder together. The daemon finds its helpers next to
+its own program, and the guest files in `lib/sandpit`.
+
 ### Build the vz backend from source
+
+Do these steps on the Mac. The commands build for the architecture of the
+Mac.
 
 1. Build the programs into one folder, for example `out`:
 
    ```console
-   $ mkdir -p out/lib/sandpit/guest/arm64
-   $ CGO_ENABLED=0 go build -trimpath -o out/ ./cmd/sandpit
+   $ ARCH="$(go env GOARCH)"
+   $ mkdir -p "out/lib/sandpit/guest/$ARCH"
+   $ CGO_ENABLED=0 go build -trimpath -o out/ ./cmd/sandpit ./cmd/sandpit-credential-*
    $ CGO_ENABLED=1 go build -trimpath -o out/ ./cmd/sandpitd ./cmd/sandpit-vmm
-   $ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o out/ ./cmd/sandpit-init
+   $ CGO_ENABLED=0 GOOS=linux go build -trimpath -o out/ ./cmd/sandpit-init
    $ ln -sf sandpit out/git-remote-sandpit
    ```
 
-   `sandpit-init` runs in the Linux guest, so it is a Linux arm64 program.
-   `sandpitd` needs cgo for the host file events (FSEvents). A `sandpitd`
-   built with `CGO_ENABLED=0` gives no file events on macOS.
+   `sandpit-init` runs in the Linux guest, so it is a Linux program of the
+   same architecture as the Mac. `sandpitd` needs cgo for the host file
+   events (FSEvents). A `sandpitd` built with `CGO_ENABLED=0` gives no file
+   events on macOS.
 
-2. Copy the guest kernel and `mke2fs` into the folder. `GUEST` is the
-   folder with the guest files:
+2. Copy the guest kernel into the folder. `GUEST` is the folder with the
+   guest files. On Apple silicon, the kernel is `Image`:
 
    ```console
    $ install -m 0644 GUEST/Image out/lib/sandpit/Image
-   $ install -m 0755 GUEST/mke2fs out/lib/sandpit/guest/arm64/mke2fs
    ```
 
-3. Sign `sandpit-vmm` with the virtualisation entitlement. An ad hoc
+   On an Intel Mac, the kernel is `bzImage`:
+
+   ```console
+   $ install -m 0644 GUEST/bzImage out/lib/sandpit/bzImage
+   ```
+
+3. Copy `mke2fs` into the folder:
+
+   ```console
+   $ install -m 0755 GUEST/mke2fs "out/lib/sandpit/guest/$ARCH/mke2fs"
+   ```
+
+4. Sign `sandpit-vmm` with the virtualisation entitlement. An ad hoc
    signature is enough:
 
    ```console
    $ codesign --force --sign - --entitlements packaging/macos/vz.entitlements out/sandpit-vmm
    ```
 
-4. Start the daemon:
+5. Start the daemon:
 
    ```console
    $ out/sandpit daemon start
    ```
 
-5. Check the host:
+6. Check the host:
 
    ```console
    $ out/sandpit doctor
@@ -124,10 +243,15 @@ and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
    The line `backend vz` must show `available`. Else it shows each problem
    and what to do.
 
-The daemon finds `Image` in the folder of `sandpitd`, then in
+The daemon finds the kernel in the folder of `sandpitd`, then in
 `lib/sandpit` in that folder, then in `../lib/sandpit`. It uses
-`guest/arm64/mke2fs` of the same folder. The setting `microvm.kernel_path`
-selects another kernel. The kernel must be an uncompressed arm64 kernel.
+`guest/<arch>/mke2fs` of the same folder. The setting `microvm.kernel_path`
+selects another kernel. On Apple silicon, the kernel must be an
+uncompressed arm64 kernel. On an Intel Mac, it must be an x86-64 kernel in
+the bzImage format.
+
+To make the folder and the tarball as the release does, use
+`packaging/macos/build-tarball.sh`. The top of the script tells how.
 
 On macOS, `sandpit doctor` does not do the checks of the Linux backends:
 `runsc`, `newuidmap`, `newgidmap`, `/etc/subuid`, `/etc/subgid`, the user
@@ -138,7 +262,7 @@ place. Look at the lines `daemon` and `backend vz`, and at the line
 To check the helper without the daemon, run its probe. The probe checks
 the entitlement, validates a test VM and applies the Seatbelt profile. It
 writes one JSON object. Empty `vz`, `config` and `seatbelt` fields tell
-that the checks passed:
+that the checks passed. On an Intel Mac, use `bzImage` in place of `Image`:
 
 ```console
 $ dir="$(mktemp -d /tmp/vzprobe.XXXXXX)"
@@ -149,7 +273,8 @@ $ out/sandpit-vmm vz --probe --dir "$dir" --kernel out/lib/sandpit/Image
 
 - The helper of a sandbox keeps running when the daemon stops. A builder
   VM, which makes the base disk of a template, stops with the daemon.
-- `sandpit inspect` shows no memory use for a vz sandbox.
+- The memory use that `sandpit inspect` shows comes from the guest.
+  The microVM can use more memory on the host than this value.
 - The setting `file_events.max_watches` does not apply on macOS.
 - macOS can ask for permission when a workspace is in Documents, Desktop,
   Downloads or iCloud Drive, because a process of Virtualization.framework
@@ -918,7 +1043,7 @@ project publishes them when the app is ready.
 | Debian and Ubuntu | `sandpit-desktop_<version>_<arch>.deb` | The `sandpit` package of the same version, glibc 2.34 or later, `libgtk-4-1` and `libwebkitgtk-6.0-4`. Ubuntu 24.04 and later have them. Ubuntu 22.04 does not have WebKitGTK 6.0. |
 | Fedora | The `sandpit-desktop` `.rpm` package | The `sandpit` package of the same version, GTK 4 and WebKitGTK 6.0. Fedora 40 and later have them. RHEL 9 does not have WebKitGTK 6.0. |
 | Other Linux distributions | `sandpit-desktop_<version>_linux_<arch>.tar.gz`, for your user only | The CLI and the daemon of the same release, GTK 4 and WebKitGTK 6.0. |
-| macOS | `Sandpit_<version>_darwin_arm64.dmg` with `Sandpit.app` | macOS 13 or later on Apple silicon. The app bundle holds the CLI and the daemon. |
+| macOS | `Sandpit_<version>_darwin_arm64.dmg` for Apple silicon and `Sandpit_<version>_darwin_amd64.dmg` for Intel Macs, with `Sandpit.app` | macOS 13 or later. The app bundle holds the CLI and the daemon. |
 | Windows | The feature "Sandpit app" of the MSI installer | The Microsoft Edge WebView2 Runtime. See [Install with the installer](#install-with-the-installer). |
 
 The `.deb` and `.rpm` packages install these files:
@@ -960,6 +1085,12 @@ the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/
 
    ```console
    $ sha256sum --ignore-missing -c checksums.txt
+   ```
+
+   On macOS, use this command:
+
+   ```console
+   $ shasum -a 256 --ignore-missing -c checksums.txt
    ```
 
 Each file in `checksums.txt` also has a build provenance attestation. It
@@ -1011,6 +1142,16 @@ For a tarball install, install the new files with `install`, as in
 [Install from the tarball](#install-from-the-tarball). Do not use `cp`.
 
 On Windows, see [Update Sandpit on Windows](#update-sandpit-on-windows).
+For Homebrew, see [Install with Homebrew](#install-with-homebrew).
+
+An update can change the default runtime folder. On macOS, the folder moved
+from `$TMPDIR/sandpit-<uid>` to `~/.sandpit/run`, because macOS removes old
+files from the temporary folder. After such an update:
+
+- The new CLI cannot use the daemon of the earlier version. Each command
+  gives an error until you restart the daemon with `sandpit daemon restart`.
+- The sandboxes keep running. The new daemon finds them in the earlier
+  folder. A sandbox uses the new folder after its next start.
 
 A new Sandpit version can change the official agent templates. The first
 `sandpit run` or `sandpit create` of each agent after the update then builds
@@ -1043,7 +1184,8 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
 
 To remove only the package and keep your data, stop the daemon with
-`systemctl --user disable --now sandpitd`, and do step 3.
+`systemctl --user disable --now sandpitd`, and do step 3. On macOS, use
+`sandpit daemon stop`.
 
 ### What the command removes
 

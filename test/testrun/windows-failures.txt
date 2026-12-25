@@ -58,7 +58,7 @@ internal/server TestAuthorizeCreate TestInspectKit TestMCPHooks TestPullKit Test
 internal/server TestReviewModeSandbox TestSandboxKitHooks TestSandboxLifecycle # Unix paths, which are not absolute on Windows.
 internal/server TestSystemInfoSSHAgent TestTokensHooks TestUpdateSandbox # Unix paths, which are not absolute on Windows.
 
-internal/service TestLaunchdLifecycle TestLaunchdStatusDisabled TestNewSystemdKind # The services of Linux and macOS (systemd and launchd).
+internal/service TestLaunchdLifecycle TestLaunchdNoGUI TestLaunchdStatusDisabled TestNewSystemdKind # The services of Linux and macOS (systemd and launchd).
 internal/service TestSystemdInstallWritesUnit # The services of Linux and macOS (systemd and launchd).
 
 internal/templates TestEnsureDisk TestEnsureDiskFailure # Windows does not replace an open file, and the fake builder makes no sparse file.

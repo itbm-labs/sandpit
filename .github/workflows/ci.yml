@@ -5,9 +5,10 @@
 #
 # The macos job builds the macOS programs, runs the unit tests of the vz
 # backend, signs sandpit-vmm ad hoc with the virtualisation entitlement,
-# and runs the probe of the helper. The GitHub macOS runners are virtual
-# machines with no nested virtualisation, so the job cannot boot a VM.
-# e2e-vz.yml boots the vz backend on a self-hosted runner.
+# and runs the probe of the helper. It runs on an Apple silicon runner of
+# GitHub. These runners are virtual machines with no nested virtualisation,
+# so the job cannot boot a VM. The Intel runners of GitHub can: e2e-vz.yml
+# boots the vz backend there.
 #
 # The windows job builds the Windows programs on x64 and Arm64, and runs
 # the unit tests of all packages. The GitHub Windows runners have no
@@ -29,15 +30,17 @@
 #
 # The free plan of GitHub runs 20 jobs at the same time, 5 of them on macOS.
 # This limit is for all runs of the account. Think of it before you add a job
-# or a shard. A pull request that changes internal/ or pkg/ starts 29 jobs,
-# 4 of them on macOS, so 9 jobs wait until a short job ends:
+# or a shard. A pull request that changes internal/ or pkg/ starts 30 jobs,
+# 5 of them on macOS, so 10 jobs wait until a short job ends:
 #
-#   ci.yml       22 jobs. 5 more start after the guest job (e2e-libkrun and
-#                its KVM smoke test).
-#   desktop.yml  7 jobs, one of them on macOS.
+#   ci.yml       22 jobs, 3 of them on macOS. 5 more start after the guest
+#                job (e2e-libkrun and its KVM smoke test).
+#   desktop.yml  8 jobs, 2 of them on macOS.
 #
 # A change in the paths of guest.yml, for example internal/vmm, starts 2 more
-# jobs, and one after them.
+# jobs, and one after them. The same change also starts e2e-vz.yml, which uses
+# up to 5 macOS jobs at the same time for one to three hours. The other macOS
+# jobs then wait longer.
 #
 # When an end-to-end test fails, the job keeps the logs of its daemon and of
 # its helpers in the artefact e2e-<name>-logs-<shard> for 7 days.
@@ -368,9 +371,9 @@ jobs:
             { echo "::error::sandpit-vmm does not have the virtualisation entitlement"; exit 1; }
 
       # The probe checks the entitlement, validates a test VM and applies
-      # the Seatbelt profile of the helper to itself. The runner has no
-      # nested virtualisation, so a refused test VM (config) is only a
-      # notice. The entitlement (vz) and the profile (seatbelt) must work.
+      # the Seatbelt profile of the helper to itself. This Apple silicon
+      # runner has no nested virtualisation, so a refused test VM (config)
+      # is only a notice. The entitlement (vz) and the profile (seatbelt) must work.
       # The kernel is a placeholder file with the magic number of an arm64
       # Linux kernel image: the probe does not boot it.
       - name: Probe the vz helper
@@ -899,8 +902,8 @@ jobs:
 
   # make sdk-check on macOS: the unit tests of the SDKs use the macOS
   # code, for example the check of the peer credentials of a Unix socket
-  # in the Python SDK. The GitHub macOS runners cannot run a sandbox, so
-  # the job has no end-to-end tests.
+  # in the Python SDK. The Apple silicon runners of GitHub cannot run a
+  # sandbox, so the job has no end-to-end tests.
   sdk-macos:
     name: SDKs on macOS
     if: >-

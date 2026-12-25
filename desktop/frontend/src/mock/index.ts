@@ -46,7 +46,12 @@ export function resetMock(scenario: Scenario = "demo", opts: { opDelay?: number;
     clearTimeout(t);
   }
   timers.clear();
+  // The numbers of the IDs go on after a reset. A late call of an earlier
+  // test, such as the Close of its display, then cannot hit the new object
+  // of the next test.
+  const { nextID: last } = state;
   state = stateFor(scenario, Date.now());
+  state.nextID = Math.max(state.nextID, last);
   if (opts.opDelay !== undefined) {
     state.opDelay = opts.opDelay;
   }

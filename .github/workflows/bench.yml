@@ -126,7 +126,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: guest-out/amd64
-          key: guest-${{ env.GUEST_CACHE_VERSION }}-ubuntu-26.04-amd64-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', '.github/workflows/guest.yml') }}
+          key: guest-${{ env.GUEST_CACHE_VERSION }}-ubuntu-26.04-amd64-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', 'packaging/guest/patches/*', '.github/workflows/guest.yml') }}
           fail-on-cache-miss: true
 
       # The daemon finds the files of a package install in /usr/lib/sandpit.

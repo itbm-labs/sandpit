@@ -22,9 +22,10 @@ func vzTestDriver(t *testing.T, probe string) *driver {
 	}
 	t.Cleanup(func() { os.RemoveAll(base) })
 	lib := filepath.Join(base, "lib")
-	writeFile(t, filepath.Join(lib, kernelName), kernelImage(), 0o644)
-	writeFile(t, filepath.Join(lib, "guest", "arm64", "mke2fs"), elfHeader(elfExec, machineAArch64), 0o755)
-	init := writeFile(t, filepath.Join(base, "sandpit-init"), elfHeader(elfExec, machineAArch64), 0o755)
+	kernel, program := vzGuestFiles(runtime.GOARCH)
+	writeFile(t, filepath.Join(lib, kernelName), kernel, 0o644)
+	writeFile(t, filepath.Join(lib, "guest", runtime.GOARCH, "mke2fs"), program, 0o755)
+	init := writeFile(t, filepath.Join(base, "sandpit-init"), program, 0o755)
 	vmm := writeFile(t, filepath.Join(base, "sandpit-vmm"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"vz --probe\" ] || exit 3\necho '"+probe+"'\n"), 0o755)
 	p := paths.Paths{
 		ConfigDir:  filepath.Join(base, "config"),
@@ -40,9 +41,6 @@ func vzTestDriver(t *testing.T, probe string) *driver {
 }
 
 func TestCheckVZ(t *testing.T) {
-	if runtime.GOARCH != "arm64" {
-		t.Skip("the vz backend needs Apple silicon")
-	}
 	old := macOSVersion
 	macOSVersion = func() (string, error) { return "15.1", nil }
 	t.Cleanup(func() { macOSVersion = old })
@@ -67,14 +65,14 @@ func TestCheckVZ(t *testing.T) {
 	// gives a different problem.
 	macOSVersion = func() (string, error) { return "12.6", nil }
 	d = vzTestDriver(t, `{}`)
-	writeFile(t, filepath.Join(d.libDir(), kernelName), append([]byte{0x1f, 0x8b, 8, 0}, make([]byte, 100)...), 0o644)
+	writeFile(t, filepath.Join(d.libDir(), kernelName), append([]byte{0x1f, 0x8b, 8, 0}, make([]byte, 1024)...), 0o644)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.opts.InitPath = exe
 	c = d.Check(context.Background())
-	for _, want := range []string{"macOS 13 or later", "not an uncompressed arm64 Linux kernel image", "sandpit-init at"} {
+	for _, want := range []string{"macOS 13 or later", "the guest kernel at", "Linux kernel", "sandpit-init at"} {
 		if c.Available || !strings.Contains(c.Reason, want) {
 			t.Errorf("check %+v: no %q", c, want)
 		}

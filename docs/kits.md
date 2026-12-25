@@ -402,7 +402,10 @@ workload, the hooks and the execs:
   a direct, review or clone sandbox stays at its host path. A sandbox
   with no workspace uses the `WORKDIR` of the image, or
   `/home/agent/workspace` when the image has no absolute `WORKDIR`.
-  Sandpit does not map the UID of the image user to the host user.
+- Sandpit does not map the UID of the image user to the host user. On
+  Linux, the image user can write to the workspace only when the mode of
+  the files permits it. On macOS, all files of the workspace belong to the
+  image user in the sandbox, and to you on the host.
 
 The hooks and the files of `lifecycle@1` apply in the guest, never on the
 host:
