@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/itbm-labs/sandpit/main/docs/schemas/agent.schema.json",
+  "title": "Sandpit agent file",
+  "description": "One file that adds an agent to Sandpit, or changes a built-in agent. See docs/agents.md.",
+  "type": "object",
+  "required": ["version", "name"],
+  "additionalProperties": false,
+  "allOf": [
+    {"not": {"required": ["image", "build"]}},
+    {"not": {"required": ["image", "kits"]}},
+    {"not": {"required": ["build", "kits"]}}
+  ],
+  "properties": {
+    "version": {
+      "description": "The version of the file format.",
+      "const": 1
+    },
+    "name": {
+      "description": "The name of the agent, for example in sandpit run NAME. The name of a built-in agent changes that agent.",
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "description": {
+      "description": "One line that tells what the agent is.",
+      "type": "string",
+      "maxLength": 200
+    },
+    "extends": {
+      "description": "A built-in agent. It gives each value that this file does not set.",
+      "type": "string",
+      "examples": ["claude", "codex", "shell"]
+    },
+    "image": {
+      "description": "The template of the sandbox: an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "build": {
+      "description": "How the daemon makes the template of the sandbox at the first use.",
+      "type": "object",
+      "required": ["install"],
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "description": "The base image. The default is the base image of the daemon settings.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "install": {
+          "description": "Shell lines that install the agent, in this order. A line runs with sh -c, as root.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "anyOf": [
+              {"$ref": "#/$defs/scalar"},
+              {
+                "type": "object",
+                "required": ["run"],
+                "additionalProperties": false,
+                "properties": {
+                  "run": {"description": "The shell line.", "$ref": "#/$defs/scalar"},
+                  "user": {"description": "The user that runs the line.", "enum": ["root", "agent"], "default": "root"}
+                }
+              }
+            ]
+          }
+        },
+        "hosts": {
+          "description": "Hosts that the build can reach, in addition to the network policy.",
+          "$ref": "#/$defs/hosts"
+        }
+      }
+    },
+    "kits": {
+      "description": "Kits that give the image and the commands. The workload kit comes first.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "anyOf": [
+          {"type": "string", "minLength": 1},
+          {
+            "type": "object",
+            "required": ["ref"],
+            "additionalProperties": false,
+            "properties": {
+              "ref": {"description": "The kit reference.", "type": "string", "minLength": 1},
+              "args": {
+                "description": "The arguments of the kit. Do not put a secret here.",
+                "type": "object",
+                "additionalProperties": {"$ref": "#/$defs/scalar"}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "command": {
+      "description": "The start command. {permission_flags} is the place of the permission flags. The default place is the end.",
+      "$ref": "#/$defs/argv",
+      "minItems": 1
+    },
+    "permission_flags": {
+      "description": "The flags that let the agent work with no question to the user.",
+      "$ref": "#/$defs/argv"
+    },
+    "prompt": {
+      "description": "The command that runs the agent for one task, with no terminal. The item {prompt} is the task.",
+      "$ref": "#/$defs/argv",
+      "contains": {"const": "{prompt}"},
+      "maxContains": 1
+    },
+    "resume": {
+      "description": "The arguments after the start command that open the last conversation.",
+      "$ref": "#/$defs/argv"
+    },
+    "env": {
+      "description": "Environment variables of the sandbox. Do not put a secret here.",
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,255}$"},
+      "additionalProperties": {"$ref": "#/$defs/scalar"}
+    },
+    "services": {
+      "description": "The credential services of the agent. {builtin} stands for the services of the built-in agent.",
+      "type": "array",
+      "maxItems": 128,
+      "items": {"type": "string"}
+    },
+    "hosts": {
+      "description": "Hosts that the network policy allows for the agent. {builtin} stands for the hosts of the built-in agent.",
+      "$ref": "#/$defs/hosts"
+    },
+    "files": {
+      "description": "Text files in the home folder of the agent.",
+      "type": "array",
+      "maxItems": 128,
+      "items": {"$ref": "#/$defs/file"}
+    },
+    "workspace_trust": {
+      "description": "The file that tells the agent that you trust the workspace, so that it does not ask.",
+      "$ref": "#/$defs/file"
+    },
+    "state": {
+      "description": "Paths with the sessions and the logins of the agent. A saved template leaves them out.",
+      "type": "array",
+      "maxItems": 128,
+      "items": {"$ref": "#/$defs/homePath"}
+    },
+    "mcp": {
+      "description": "The file in which the agent reads its MCP servers. Sandpit adds the MCP gateway to it.",
+      "type": "object",
+      "required": ["path", "key"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"description": "The path of the file. A name that ends with .toml is a TOML file, and each other file is a JSON file.", "$ref": "#/$defs/homePath"},
+        "key": {"description": "The key of the servers in the file, for example mcpServers. A dot separates the names of nested keys.", "type": "string", "minLength": 1},
+        "url_key": {"description": "The key of a server that holds its URL.", "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "default": "url"},
+        "type": {"description": "The value of the key type of a server, for example http. The default is no such key.", "type": "string", "maxLength": 64}
+      }
+    }
+  },
+  "$defs": {
+    "scalar": {"type": ["string", "number", "boolean"]},
+    "argv": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {"$ref": "#/$defs/scalar"}
+    },
+    "hosts": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {"type": "string", "minLength": 1},
+      "examples": [["api.example.com:443", "*.example.com"]]
+    },
+    "homePath": {"type": "string", "pattern": "^~/", "maxLength": 512},
+    "file": {
+      "type": "object",
+      "required": ["path"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"description": "The path of the file. It starts with ~/, the home folder of the agent.", "$ref": "#/$defs/homePath"},
+        "text": {"description": "The content of the file. {workspace} and {home} stand for the paths in the sandbox.", "type": "string"},
+        "mode": {"description": "The permission bits as an octal number, for example \"0644\". The default is \"0600\".", "type": ["string", "integer"], "default": "0600"},
+        "overwrite": {"description": "Write the file at each start of the sandbox. The default keeps a file that exists.", "type": "boolean", "default": false}
+      }
+    }
+  }
+}

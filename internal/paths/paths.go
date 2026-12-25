@@ -8,7 +8,7 @@
 //     environment files, the settings of the desktop app, the API tokens,
 //     the remote hosts of the CLI, the MCP server definitions, the kit
 //     grants, the credential helper references and helpers, the SSH files
-//     of the editor integration).
+//     of the editor integration, the agent files of the user).
 //   - Data: $XDG_DATA_HOME/sandpit (templates, template base disks, sandbox
 //     disks, the cache of the registry mirror, the certificates of the TLS
 //     listener, the import staging folder, the daemon ID, the kit build
@@ -184,6 +184,9 @@ func (p Paths) AuditLog() string { return filepath.Join(p.StateDir, "audit.jsonl
 
 // DaemonLog is the log file of the daemon.
 func (p Paths) DaemonLog() string { return filepath.Join(p.StateDir, "sandpitd.log") }
+
+// AgentsDir holds the agent files of the user, NAME.yaml (package agentdef).
+func (p Paths) AgentsDir() string { return filepath.Join(p.ConfigDir, "agents") }
 
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }

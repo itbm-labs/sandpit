@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=../../docs/schemas/agent.schema.json
+#
+# Aider, an agent that Sandpit has no built-in adapter for.
+#
+#   sandpit agent add examples/agents/aider.yaml
+#   sandpit secret set anthropic
+#   sandpit run aider
+#
+# Aider selects a model from the keys that it finds. To select another
+# model, use: sandpit run aider -- --model MODEL
+version: 1
+name: aider
+description: Aider, a pair programmer that edits files and commits to Git
+
+# The daemon makes this template one time, before the first sandbox. The base
+# is the base image of Sandpit. Aider needs Python 3.12 or earlier, so uv
+# also gets a Python for it.
+build:
+  install:
+    - >-
+      UV_TOOL_DIR=/opt/uv-tools
+      UV_TOOL_BIN_DIR=/usr/local/bin
+      UV_PYTHON_INSTALL_DIR=/opt/uv-python
+      uv tool install --no-cache --python 3.12 aider-chat==0.86.2
+    # A line that fails stops the build, so this line checks the result.
+    - run: aider --version
+      user: agent
+  hosts:
+    # uv downloads Python from the releases of a GitHub repository.
+    - github.com
+    - release-assets.githubusercontent.com
+
+command: [aider]
+# Aider asks before each change. In a sandbox that is not necessary.
+permission_flags: [--yes-always]
+# sandpit agent show aider prints this command for one task.
+prompt: [aider, "{permission_flags}", --message, "{prompt}"]
+resume: [--restore-chat-history]
+
+env:
+  # Do not get the price list of the models at each start.
+  LITELLM_LOCAL_MODEL_COST_MAP: "True"
+
+# The keys stay on the host. The sandbox gets placeholders for them.
+services: [anthropic, openai]
+hosts:
+  - api.anthropic.com
+  - api.openai.com
+
+files:
+  - path: ~/.aider.conf.yml
+    text: |
+      # Sandpit wrote this file. It does not change the file again.
+      analytics: false
+      check-update: false
+      show-release-notes: false
+
+# A template that you save from a sandbox does not get these files.
+state: [~/.aider]
