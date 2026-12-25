@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,10 +216,11 @@ func createWorktree(ctx context.Context, repo, branch string) (string, error) {
 	return target, nil
 }
 
-// plainConfigKeys are the keys of the repository configuration that
-// checkoutPlain keeps. They change how Git writes the files of the work
-// tree or the permissions of the object files, and none runs a command. Each function returns the value to keep,
-// or "" for a value that it does not accept.
+// plainConfigKeys are the keys of the repository configuration that a
+// private Git directory keeps (plainConfig). They change how Git reads and
+// writes the files of the work tree, or the permissions of the object files,
+// and none runs a command. Each function returns the value to keep, or "" for
+// a value that it does not accept.
 var plainConfigKeys = map[string]func(e cfgEntry) string{
 	"core.autocrlf": func(e cfgEntry) string {
 		if strings.EqualFold(e.value, "input") {
@@ -226,9 +228,14 @@ var plainConfigKeys = map[string]func(e cfgEntry) string{
 		}
 		return gitBool(e)
 	},
+	"core.checkstat":          func(e cfgEntry) string { return oneOf(e, "default", "minimal") },
 	"core.eol":                func(e cfgEntry) string { return oneOf(e, "lf", "crlf", "native") },
+	"core.filemode":           gitBool,
+	"core.ignorecase":         gitBool,
+	"core.precomposeunicode":  gitBool,
 	"core.sharedrepository":   sharedRepository,
 	"core.symlinks":           gitBool,
+	"core.trustctime":         gitBool,
 	"extensions.objectformat": func(e cfgEntry) string { return oneOf(e, "sha1", "sha256") },
 }
 
@@ -309,8 +316,9 @@ func checkoutPlain(ctx context.Context, top, target, branch string) error {
 }
 
 // plainConfig returns the configuration of the private Git directory of
-// checkoutPlain and of ObjectStore: the keys of plainConfigKeys that the config file of the
-// repository sets to a value that the map accepts. The file is untrusted.
+// checkoutPlain, ObjectStore and HostTree: the keys of plainConfigKeys that
+// the config file of the repository sets to a value that the map accepts. The
+// file is untrusted.
 func plainConfig(file string) []byte {
 	var data []byte
 	if f, err := openNoBlock(file); err == nil {
@@ -332,8 +340,8 @@ func plainConfig(file string) []byte {
 		version = "1"
 	}
 	fmt.Fprintf(&b, "[core]\n\trepositoryformatversion = %s\n\tbare = false\n", version)
-	for _, k := range []string{"core.autocrlf", "core.eol", "core.sharedrepository", "core.symlinks"} {
-		if v := set[k]; v != "" {
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		if v := set[k]; v != "" && strings.HasPrefix(k, "core.") {
 			fmt.Fprintf(&b, "\t%s = %s\n", strings.TrimPrefix(k, "core."), v)
 		}
 	}

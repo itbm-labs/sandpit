@@ -187,7 +187,7 @@ Sandbox claude-my-app has 1 file that is not committed. Remove it and lose them?
 - `sandpit rm` removes the branches `sandpit-<name>/*` that you merged. A
   branch with commits that no other branch or tag has stays, and
   `sandpit rm` shows its name. Delete such a branch with
-  `git branch -r -d sandpit-<name>/<branch>`.
+  `git branch -r -D sandpit-<name>/<branch>`.
 - When you make a sandbox with the same name again, Sandpit renames the
   branches that stayed, for example to `sandpit-<name>_1/main`.
 
