@@ -1294,13 +1294,17 @@ records of each sandbox:
 There are two limits:
 
 - **Equal records.** The log gets the first 10 records of each minute with
-  the same destination and rule. One summary record at the end of the
-  minute stands for the others.
+  the same destination, rule, method and path. When the method or the path is
+  different, it gets at most 20 denied records with the same destination and
+  rule. Summary records at the end of the minute stand for the others.
 - **All records of a sandbox.** The log gets 500 records at once, and then
   one record each second. A record of more than 512 bytes counts as more
   than one record. For the records over this limit, the log gets one summary
   record each minute for each rule. When they are for more than one
   host, the summary record has the host `*`.
+
+Sandpit keeps 100 of the 500 records for new destinations. So a program that
+tries the same hosts again and again does not hide a new blocked host.
 
 A summary record has the fields `count` and `since`, and its reason tells
 the number of records:
