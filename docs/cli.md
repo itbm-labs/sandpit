@@ -990,7 +990,8 @@ number.
 When a sandbox makes the same denied connection again and again, the log has
 the first 10 records of each minute, and then one summary record with the
 number of the others. A sandbox that makes very many records gets a summary
-record with the host * for more than one host. COUNT has these numbers.
+record with the host * for more than one host. COUNT has these numbers. To see
+only the records with the host *, use --dest '*'.
 
 With --limit 0, log shows no records of the history. Use it with --follow to
 see only new records. An allowed connection gets its record after its end.

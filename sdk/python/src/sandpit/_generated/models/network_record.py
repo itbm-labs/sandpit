@@ -19,7 +19,8 @@ class NetworkRecord:
     """A decision about a connection, a request or a DNS query. For a sandbox
     that makes the same denied connection again and again, the log has the
     first records of each minute, and then one summary record with
-    `count`.
+    `count`. A summary record has `ip`, `method`, `path` and `status`
+    only when they are the same in all the records that it stands for.
 
         Attributes:
             time (datetime.datetime):

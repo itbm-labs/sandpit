@@ -267,11 +267,19 @@ func shellPattern(s string) string {
 	return s
 }
 
+// manyHosts is the host of a summary record of the policy log for more than
+// one host (audit.ManyHosts).
+const manyHosts = "*"
+
 // DestMatcher returns a function that tells if the destination of a record
 // matches the host pattern s: the host name or the address, and the port when
-// the pattern has one. The policy log uses it for its filter.
+// the pattern has one. "*" is not a host pattern: it matches the summary
+// records for more than one host. The policy log uses it for its filter.
 func DestMatcher(s string) (func(host, ip string, port uint16) bool, error) {
 	s = strings.TrimSpace(s)
+	if s == manyHosts {
+		return func(host, _ string, _ uint16) bool { return host == manyHosts }, nil
+	}
 	p, err := ParsePattern(s)
 	if err != nil {
 		// These names need a port in a rule, but not in a filter.

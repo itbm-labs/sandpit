@@ -251,7 +251,8 @@ func TestDestMatcher(t *testing.T) {
 		{"host.sandpit.internal", []dest{{"host.sandpit.internal", "", 8080}}, []dest{{"example.com", "", 8080}}},
 		{"host.sandpit.internal:8080", []dest{{"host.sandpit.internal", "", 8080}}, []dest{{"host.sandpit.internal", "", 80}}},
 		{"localhost", []dest{{"localhost", "", 80}}, []dest{{"example.com", "", 80}}},
-		{"**", []dest{{"example.com", "", 80}, {"", "203.0.113.9", 22}}, nil},
+		{"**", []dest{{"example.com", "", 80}, {"", "203.0.113.9", 22}, {"*", "", 0}}, nil},
+		{"*", []dest{{"*", "", 0}}, []dest{{"example.com", "", 80}, {"localhost", "", 80}, {"", "203.0.113.9", 22}}},
 	} {
 		m, err := DestMatcher(c.filter)
 		if err != nil {

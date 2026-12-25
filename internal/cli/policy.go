@@ -371,7 +371,8 @@ number.
 When a sandbox makes the same denied connection again and again, the log has
 the first 10 records of each minute, and then one summary record with the
 number of the others. A sandbox that makes very many records gets a summary
-record with the host * for more than one host. COUNT has these numbers.
+record with the host * for more than one host. COUNT has these numbers. To see
+only the records with the host *, use --dest '*'.
 
 With --limit 0, log shows no records of the history. Use it with --follow to
 see only new records. An allowed connection gets its record after its end.
@@ -496,7 +497,11 @@ docs/network-policy.md for the mapping.`,
 				records = nil
 			}
 			if summary {
-				return a.printLogSummary(records)
+				if err := a.printLogSummary(records); err != nil {
+					return err
+				}
+				a.noteManyHosts(ctx, c, *params, filter)
+				return nil
 			}
 			p := a.recordPrinter(follow, wide)
 			seen := map[string]bool{}
@@ -510,8 +515,14 @@ docs/network-policy.md for the mapping.`,
 					seen[recordKey(r)] = true
 				}
 			}
-			if err := p.done(); err != nil || !follow {
+			if err := p.done(); err != nil {
 				return err
+			}
+			if !noHistory {
+				a.noteManyHosts(ctx, c, *params, filter)
+			}
+			if !follow {
+				return nil
 			}
 			for {
 				ev, err := stream.Next()
@@ -590,6 +601,9 @@ func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPol
 	rc.Close()
 	if h.records == 0 && err == nil {
 		a.warnNoSandbox(ctx, c, str(p.Sandbox))
+	}
+	if !h.skip && err == nil {
+		a.noteManyHosts(ctx, c, *p, h.filter)
 	}
 	if err != nil || !follow {
 		return err

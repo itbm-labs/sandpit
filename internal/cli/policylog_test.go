@@ -72,9 +72,12 @@ func TestPolicyLogOptions(t *testing.T) {
 	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 1 || list[0].Host != "b.example.com" {
 		t.Errorf("--dest: %q", h.out())
 	}
+	// The last request looks for the records with no host.
 	reqs := h.srv.RequestsTo("GET", "/v1/policy/log")
-	if q, _ := url.ParseQuery(reqs[len(reqs)-1].Query); q.Get("host") != "b.example.com:80" {
-		t.Errorf("query %v", q)
+	for i, want := range []string{"b.example.com:80", "*"} {
+		if q, _ := url.ParseQuery(reqs[len(reqs)-2+i].Query); q.Get("host") != want {
+			t.Errorf("query %v, want the host %s", q, want)
+		}
 	}
 
 	// --limit 0 shows no history.
@@ -247,6 +250,26 @@ func TestPolicyLogSummaryRecords(t *testing.T) {
 	if !strings.Contains(h.errs(), "sandpit policy allow network tracker.example:443 --sandbox box\n") || strings.Contains(h.errs(), "allow network *") ||
 		!strings.Contains(h.errs(), "The host * stands for more than one host.") {
 		t.Errorf("commands %q", h.errs())
+	}
+
+	// A host can be in a record with no name. The note tells how to see it.
+	const note = "The log also has only the number of 4000 records, and not the hosts, because a sandbox made too many. Some can be for tracker.example. To see them, run: sandpit policy log --dest '*'"
+	for _, args := range [][]string{{}, {"--summary"}, {"--format", "json"}, {"--format", "ocsf"}, {"--rule", "preset:default-deny", "--limit", "1"}} {
+		h.mustRun(0, append([]string{"policy", "log", "--dest", "tracker.example"}, args...)...)
+		if !strings.Contains(h.errs(), note) {
+			t.Errorf("%v: stderr %q", args, h.errs())
+		}
+	}
+	for _, args := range [][]string{{}, {"--dest", "**"}, {"--dest", "tracker.example", "--rule", "r-1"}, {"--dest", "tracker.example", "--decision", "allow"}, {"--dest", "tracker.example", "--limit", "0"}, {"--dest", "tracker.example", "-q"}} {
+		h.mustRun(0, append([]string{"policy", "log"}, args...)...)
+		if strings.Contains(h.errs(), "The log also has") {
+			t.Errorf("%v: stderr %q", args, h.errs())
+		}
+	}
+	h.mustRun(0, "policy", "log", "--dest", "*", "--format", "json")
+	var many []api.NetworkRecord
+	if err := json.Unmarshal([]byte(h.out()), &many); err != nil || len(many) != 1 || many[0].Host != "*" || h.errs() != "" {
+		t.Errorf("--dest '*': %q, %q", h.out(), h.errs())
 	}
 
 	// The list tells the count, also for allowed connections.

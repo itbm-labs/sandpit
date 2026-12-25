@@ -1216,7 +1216,7 @@ The command has these options:
 | --- | --- |
 | `--sandbox NAME` | Only the records of this sandbox. The command shows a warning when no sandbox has the name. |
 | `--decision allow` or `deny` | Only the records with this decision. |
-| `--dest PATTERN` | Only the records of a [host pattern](#host-patterns), an IP address or a range, for example `'*.example.com'`. |
+| `--dest PATTERN` | Only the records of a [host pattern](#host-patterns), an IP address or a range, for example `'*.example.com'`. The value `'*'` gives the [summary records](#many-records) for more than one host. |
 | `--rule ID` | Only the records of a rule, for example `preset:default-deny`. |
 | `--since TIME` | Only the records after a time (`2026-11-28T10:00:00Z`) or in the last period (`10m`, `2d`). |
 | `--limit N` | The newest N records. The default is 100. With `--limit 0 --follow`, the command shows only new records. |
@@ -1316,11 +1316,15 @@ the number of records:
 590 more records like this in the last 1m0s. No rule matched, and …
 ```
 
+A summary record has a method, a path, a status and an IP address only when
+they are the same in all the records that it stands for.
+
 `sandpit policy log` shows the open summaries at once, and does not wait for
 the end of the minute. The filter `--dest` does not find a host in a summary
-record with the host `*`.
+record with the host `*`. When the log has such records, the command tells
+you their number. To see them, use `--dest '*'`.
 
-The records of allowed connections have no such limits. Sandpit always
+The records of connections to a server have no such limits. Sandpit always
 writes each of them.
 
 ### Open connections

@@ -162,6 +162,37 @@ func noSandbox(ctx context.Context, c *client.Client, name string) bool {
 	return client.IsNotFound(err)
 }
 
+// noteManyHosts tells that the log has records with only a number, and not
+// the host, for the same query. A record that the user looks for with --dest
+// can be one of them.
+func (a *app) noteManyHosts(ctx context.Context, c *client.Client, p api.GetPolicyLogParams, f *logFilter) {
+	if a.quiet || f.dest == nil || f.dest(audit.ManyHosts, "", 0) {
+		return // With "**" and "*", the output has them.
+	}
+	dest := str(p.Host)
+	p.Host, p.Limit = ptr(audit.ManyHosts), ptr(maxLogRecords)
+	records, err := c.PolicyLog(ctx, &p)
+	if err != nil {
+		return // A daemon that is older than these records refuses the host.
+	}
+	n := 0
+	for _, r := range records {
+		// A daemon that is older than the filter gives all records.
+		if r.Host == audit.ManyHosts && (f.rule == "" || r.RuleId == f.rule) {
+			n += recordCount(r)
+		}
+	}
+	if n == 0 {
+		return
+	}
+	stands := fmt.Sprintf("%d records", n)
+	if n == 1 {
+		stands = "1 record"
+	}
+	a.infof("\nThe log also has only the number of %s, and not the hosts, because a sandbox made too many. Some can be for %s. To see them, run: %s",
+		stands, clean(dest), a.sandpitCmd("policy log --dest '"+audit.ManyHosts+"'"))
+}
+
 // logGroup is a line of policy log --summary: the records with the same
 // sandbox, decision, destination and rule. A summary record of the daemon
 // counts for all records that it stands for.

@@ -2547,7 +2547,8 @@ export interface components {
          * @description A decision about a connection, a request or a DNS query. For a sandbox
          *     that makes the same denied connection again and again, the log has the
          *     first records of each minute, and then one summary record with
-         *     `count`.
+         *     `count`. A summary record has `ip`, `method`, `path` and `status`
+         *     only when they are the same in all the records that it stands for.
          */
         NetworkRecord: {
             /** Format: date-time */
@@ -5094,7 +5095,8 @@ export interface operations {
                 /**
                  * @description Show only the records of this host. The value is a host pattern
                  *     as in a rule, for example `*.example.com` or `example.com:443`,
-                 *     or an IP address or range.
+                 *     or an IP address or range. The value `*` gives the summary
+                 *     records for more than one host.
                  */
                 host?: string;
                 /** @description Show only the records of the rule with this ID, for example `preset:default-deny`. */
@@ -6706,7 +6708,8 @@ export interface operations {
                 /**
                  * @description Show only the records of this host. The value is a host pattern
                  *     as in a rule, for example `*.example.com` or `example.com:443`,
-                 *     or an IP address or range.
+                 *     or an IP address or range. The value `*` gives the summary
+                 *     records for more than one host.
                  */
                 host?: string;
                 /** @description Show only the records of the rule with this ID, for example `preset:default-deny`. */
