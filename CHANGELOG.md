@@ -153,7 +153,7 @@ Clients and administration:
 - In the desktop app: the screens **Tasks**, **Usage** and **History**, and the
   tabs **Checkpoints** and **Logs** of a sandbox. The app also undoes an apply,
   opens pull requests, and gives a new sandbox package caches. Its tables
-  show long names in full, also in a narrow window. See
+  show the long names of sandboxes and secrets in full. See
   [The desktop app](docs/desktop.md).
 - `sandpit system profile`, which records a profile of the daemon for a bug
   report.
