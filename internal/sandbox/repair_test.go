@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -251,8 +252,11 @@ func fileExists(p string) bool {
 // touchHook writes a hook that makes the file marker.
 func touchHook(t *testing.T, marker string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "hook.sh")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n: > "+marker+"\n"), 0o755); err != nil {
+	p, text := filepath.Join(t.TempDir(), "hook"), "#!/bin/sh\n: > "+marker+"\n"
+	if goruntime.GOOS == "windows" {
+		p, text = p+".cmd", "@type nul > \""+marker+"\"\r\n"
+	}
+	if err := os.WriteFile(p, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return p
