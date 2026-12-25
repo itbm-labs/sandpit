@@ -4,6 +4,7 @@ name: vz diagnosis
 on:
   push:
     branches: [claude/macos-vz-ci]
+    paths: ['.github/vzdiag/**', '.github/workflows/vz-diag.yml']
 permissions:
   contents: read
   actions: read
@@ -20,13 +21,13 @@ jobs:
       matrix:
         include:
           - {name: base, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: cmdline, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: devices, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: idle, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: cpu4, runner: macos-15-intel, cpus: 4, mem: 2GiB}
+          - {name: hold, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: kill, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: slow, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: macos26, runner: macos-26-intel, cpus: 1, mem: 1GiB}
     env:
       TMPDIR: /tmp
-      D: /tmp/diag
+      D: /Users/runner/vzdiag
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +41,7 @@ jobs:
           sw_vers; sysctl machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support kern.hv_vmm_present || true; df -h
       - uses: ./.github/vzdiag
         with:
-          dir: /tmp/diag
+          dir: /Users/runner/vzdiag
           name: diag-${{ matrix.name }}
       - name: Monitor
         run: nohup env RUNNER_TRACKING_ID= .github/vzdiag/monitor.sh "$D/monitor.log" >/dev/null 2>&1 &
@@ -66,4 +67,4 @@ jobs:
         run: .github/vzdiag/loop.sh "$D" ${{ matrix.cpus }} ${{ matrix.mem }} ${{ matrix.name }}
       - name: Last upload
         if: always()
-        run: sleep 40; tail -5 "$RUNNER_TEMP/vzdiag-up/up.log"
+        run: sleep 40; tail -5 "$HOME/vzdiag-up/up.log"
