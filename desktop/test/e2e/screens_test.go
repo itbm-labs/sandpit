@@ -57,6 +57,9 @@ func TestDesktopScreens(t *testing.T) {
 	f := newFake(t)
 	addDemoMCP(f)
 	addDemoCheckpoints(f)
+	addDemoTasks(f)
+	addDemoHistory(f)
+	addDemoUsage(f)
 	a := StartApp(t, AppOptions{Host: f.Host()})
 	// The folders of the New sandbox dialog are in the home folder of the
 	// app, so that the screenshots show no path of the test computer.
@@ -130,6 +133,10 @@ await waitFor(() => !$('[data-testid="checkpoint-restore"]'), 5000, "the end of 
 			shot: "checkpoints",
 		},
 		{route: "/sandboxes/" + idClaude + "/settings", screen: "screen-sandbox", ready: `$("form, dl, table")`, shot: "sandbox-settings"},
+		{route: "/tasks", screen: "screen-tasks", ready: `$$('[data-testid="task-row"]').length === 2`},
+		{route: "/tasks/7c1e90d2b4a6", screen: "screen-task", ready: `$$('[data-testid="attempt-row"]').length === 3`, shot: "task"},
+		{route: "/history", screen: "screen-history", ready: `$$('[data-testid="history-row"]').length === 4`, shot: "history"},
+		{route: "/usage", screen: "screen-usage", ready: `$$('[data-testid="usage-row"]').length === 3 && $('[data-testid="budget-row"]')`, shot: "usage"},
 		{route: "/policy", screen: "screen-policy", ready: `$$('[data-testid="global-rule"]').length >= 2`, shot: "policy"},
 		{route: "/secrets", screen: "screen-secrets", ready: `$$("tbody tr").length >= 2`, shot: "secrets"},
 		{route: "/mcp", screen: "screen-mcp", ready: `$$('[data-testid="mcp-row"]').length === 3`, shot: "mcp-servers"},

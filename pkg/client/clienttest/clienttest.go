@@ -342,6 +342,7 @@ type Server struct {
 	history []fakeConversation
 	// usageReport, usageQuery and budgets belong to usage.go.
 	usageReport api.UsageReport
+	usageItems  map[api.UsageGroup][]api.UsageItem
 	usageQuery  api.GetUsageParams
 	budgets     map[string]api.BudgetStatus
 	idSeq       int

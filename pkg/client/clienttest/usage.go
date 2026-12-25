@@ -24,6 +24,17 @@ func (s *Server) SetUsage(r api.UsageReport) {
 	s.usageReport = r
 }
 
+// SetUsageGroup sets the items of the report for one group, for example for
+// each day. The other groups keep the items of SetUsage.
+func (s *Server) SetUsageGroup(by api.UsageGroup, items ...api.UsageItem) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.usageItems == nil {
+		s.usageItems = map[api.UsageGroup][]api.UsageItem{}
+	}
+	s.usageItems[by] = items
+}
+
 // SetBudgetStatus sets the budget of a sandbox and its use. id is the ID of
 // the sandbox.
 func (s *Server) SetBudgetStatus(id string, st api.BudgetStatus) {
@@ -44,6 +55,9 @@ func (s *Server) GetUsage(w http.ResponseWriter, _ *http.Request, params api.Get
 	r.By, r.Since = api.UsageGroupSandbox, params.Since
 	if params.By != nil {
 		r.By = *params.By
+	}
+	if items, ok := s.usageItems[r.By]; ok {
+		r.Items = items
 	}
 	if r.Items == nil {
 		r.Items = []api.UsageItem{}
