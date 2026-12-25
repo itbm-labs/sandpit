@@ -136,6 +136,7 @@ Some helpers send or return a tar stream or a stream of lines:
 | `export_sandbox` | Returns the move bundle of a stopped sandbox. |
 | `import_sandbox` | Sends a move bundle, and returns the operation. |
 | `import_template` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
+| `add_skill` | Sends the tar stream of a skill, and returns the skill. |
 | `policy_log_ocsf` | Returns the network log as OCSF records, one JSON object on each line. |
 | `sandbox_patch` | Returns the patch of a sandbox in review mode. |
 

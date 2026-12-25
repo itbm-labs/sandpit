@@ -81,6 +81,7 @@ from ._generated.models import (
     SecretHelperRef,
     SecretLoginRequest,
     Service,
+    Skill,
     SSHEndpoint,
     SystemInfo,
     Template,
@@ -1374,6 +1375,42 @@ class Client(_Common):
         """List the driver plugins."""
         return self._execute(_ops.driver_plugins())
 
+    # Skills.
+
+    def list_skills(self) -> list[Skill]:
+        """List the skills on the host. Their texts are untrusted."""
+        return self._execute(_ops.list_skills())
+
+    def add_skill(
+        self,
+        body: Body,
+        *,
+        source: str,
+        name: str | None = None,
+        commit: str | None = None,
+        ref: str | None = None,
+        path: str | None = None,
+        scope: str | None = None,
+        workspace: str | None = None,
+        agents: Iterable[str] | None = None,
+        replace: bool = False,
+    ) -> Skill:
+        """Add a skill, or replace one.
+
+        body is a tar stream with the files of the skill, with SKILL.md in
+        its top folder. source is the folder or the Git URL that the skill
+        comes from. The scope "user" gives the skill to each sandbox, and
+        "project" to the sandboxes of workspace. The call sends no
+        Idempotency-Key and does not send the stream again.
+        """
+        kw = _ops.add_skill(source, name, commit, ref, path, scope, workspace, agents, replace)
+        kw["content"] = _sync_body(body)
+        return self._execute(Call(kw, 200, Skill.from_dict))
+
+    def remove_skill(self, name: str, *, scope: str | None = None, workspace: str | None = None) -> None:
+        """Remove a skill."""
+        self._execute(_ops.remove_skill(name, scope, workspace))
+
     # Kits.
 
     def list_kits(self) -> list[Kit]:
@@ -2126,6 +2163,33 @@ class AsyncClient(_Common):
     async def driver_plugins(self) -> list[DriverPlugin]:
         """List the driver plugins."""
         return await self._execute(_ops.driver_plugins())
+
+    async def list_skills(self) -> list[Skill]:
+        """List the skills on the host. Their texts are untrusted."""
+        return await self._execute(_ops.list_skills())
+
+    async def add_skill(
+        self,
+        body: AsyncBody,
+        *,
+        source: str,
+        name: str | None = None,
+        commit: str | None = None,
+        ref: str | None = None,
+        path: str | None = None,
+        scope: str | None = None,
+        workspace: str | None = None,
+        agents: Iterable[str] | None = None,
+        replace: bool = False,
+    ) -> Skill:
+        """Add a skill, or replace one. See Client.add_skill."""
+        kw = _ops.add_skill(source, name, commit, ref, path, scope, workspace, agents, replace)
+        kw["content"] = _async_body(body)
+        return await self._execute(Call(kw, 200, Skill.from_dict))
+
+    async def remove_skill(self, name: str, *, scope: str | None = None, workspace: str | None = None) -> None:
+        """Remove a skill."""
+        await self._execute(_ops.remove_skill(name, scope, workspace))
 
     async def list_kits(self) -> list[Kit]:
         """List the kits in the kit store."""
