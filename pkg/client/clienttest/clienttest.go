@@ -75,6 +75,9 @@ type Server struct {
 	OpPolls int
 	opSeen  map[string]int
 	opDone  map[string]func(*api.Operation)
+	// CloneCheck, if set, changes the sandbox of a clone check. When it
+	// returns a text, the check fails with it.
+	CloneCheck func(sb *api.Sandbox) (failure string)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
@@ -782,6 +785,29 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 		op.Sandbox = &c
 	})
 	writeJSON(w, http.StatusAccepted, op)
+}
+
+// CheckSandboxClone implements api.ServerInterface. It calls CloneCheck, when
+// it is set, to change the sandbox.
+func (s *Server) CheckSandboxClone(w http.ResponseWriter, _ *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	switch {
+	case sb == nil:
+		notFound(w, "sandbox", id)
+		return
+	case sb.Clone == nil:
+		writeError(w, http.StatusBadRequest, "invalid_argument", "sandbox "+sb.Name+" is not in clone mode", "")
+		return
+	}
+	if s.CloneCheck != nil {
+		if msg := s.CloneCheck(sb); msg != "" {
+			writeError(w, http.StatusInternalServerError, "internal", msg, "")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, sb)
 }
 
 // GetOperation implements api.ServerInterface. An operation finishes after

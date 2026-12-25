@@ -79,6 +79,24 @@ func (c *Client) StopSandbox(ctx context.Context, id string, timeout *int) (*api
 	})
 }
 
+// CheckClone counts the commits and the changes that only the clone of a
+// sandbox in clone mode has, and returns the sandbox. With the setting
+// clone.auto_fetch, the daemon first gets the commits into the host
+// repository. The check of a large clone can take some minutes, so give a
+// context with a deadline when the caller must not wait. A sandbox in
+// another mode gives an *Error with the code invalid_argument, and an older
+// daemon gives one with the HTTP status 404.
+func (c *Client) CheckClone(ctx context.Context, id string) (*api.Sandbox, error) {
+	resp, err := c.api.CheckSandboxCloneWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
 // RemoveSandbox starts the operation that removes a sandbox and its disk.
 // With force, the daemon also removes a sandbox that runs.
 func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api.Operation, error) {

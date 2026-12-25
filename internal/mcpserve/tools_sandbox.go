@@ -103,6 +103,7 @@ type sandboxDetail struct {
 	Resources resourceInfo  `json:"resources"`
 	Ports     []portInfo    `json:"ports,omitempty"`
 	Review    *reviewState  `json:"review,omitempty" jsonschema:"The state of a sandbox in review mode."`
+	Clone     *cloneState   `json:"clone,omitempty" jsonschema:"The clone of a sandbox in clone mode, at the last check."`
 	Warnings  []string      `json:"warnings,omitempty"`
 	Services  []string      `json:"services,omitempty" jsonschema:"The credential services with a placeholder in the sandbox."`
 	Limited   []string      `json:"limited,omitempty" jsonschema:"The features that work only partly in the sandbox."`
@@ -133,6 +134,16 @@ type reviewState struct {
 	Pending   int    `json:"pending" jsonschema:"The number of changes that are not applied to the host, at the last check."`
 	CheckedAt string `json:"checked_at,omitempty"`
 	AppliedAt string `json:"applied_at,omitempty"`
+}
+
+type cloneState struct {
+	Remote           string `json:"remote" jsonschema:"The name of the Git remote of the sandbox in the host repository."`
+	Branch           string `json:"branch,omitempty"`
+	UnfetchedCommits int    `json:"unfetched_commits" jsonschema:"The number of commits that are only in the sandbox."`
+	UnmergedCommits  int    `json:"unmerged_commits" jsonschema:"The number of commits that the host repository has only in the branches of the remote."`
+	UncommittedFiles int    `json:"uncommitted_files" jsonschema:"The number of files with changes that are not committed."`
+	Unchecked        bool   `json:"unchecked,omitempty" jsonschema:"True when the numbers can be too small."`
+	CheckedAt        string `json:"checked_at,omitempty"`
 }
 
 type helperDetail struct {
@@ -199,6 +210,17 @@ func detail(sb *api.Sandbox) sandboxDetail {
 	}
 	if r := sb.Review; r != nil {
 		out.Review = &reviewState{Pending: r.Pending, CheckedAt: timeText(r.CheckedAt), AppliedAt: timeText(r.AppliedAt)}
+	}
+	if c := sb.Clone; c != nil {
+		out.Clone = &cloneState{
+			Remote:           cleanText(c.Remote, maxName),
+			Branch:           cleanText(deref(c.Branch), 256),
+			UnfetchedCommits: deref(c.UnfetchedCommits),
+			UnmergedCommits:  deref(c.UnmergedCommits),
+			UncommittedFiles: deref(c.UncommittedFiles),
+			Unchecked:        deref(c.Unchecked),
+			CheckedAt:        timeText(c.CheckedAt),
+		}
 	}
 	if h := sb.Helper; h != nil {
 		out.Helper = &helperDetail{Parent: cleanText(h.Parent, maxName), Server: cleanText(h.Server, 128)}

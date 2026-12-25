@@ -428,7 +428,7 @@ A sandbox object has these fields, and others:
 | `backend` | The backend of the sandbox, for example `libkrun` or `gvisor`. It does not change after the create. |
 | `limited` | The features that work only partly: for example `docker`, `docker-network`, `file-events`, `resource-limits`, `helper-jail` and `file-ownership`. |
 | `ports` | The [published ports](#published-ports), with their live state. The field is not there when the sandbox has no published ports. |
-| `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). |
+| `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). After the first check of the clone, also the time (`checked_at`), the number of commits that only the sandbox has (`unfetched_commits`), the number of commits that you did not merge (`unmerged_commits`), `uncommitted_files`, `stashes`, `branch`, `head` and `branches`. `unchecked` is true when the clone can have more work than these numbers tell. `note` tells why a check or an automatic fetch did not work. To check a running sandbox, use `POST /v1/sandboxes/{id}/clone/check`. |
 | `ssh_agent` | `{"enabled": false}` with no forwarding. Else `enabled`, `keys` and `confirm`. |
 | `services` | The credential services with a placeholder in the sandbox. |
 | `mode` | `direct`, `mountless`, `clone` or `review`. |

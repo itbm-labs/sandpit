@@ -30,6 +30,7 @@ type sandboxManager interface {
 	Stop(ctx context.Context, key string, timeout time.Duration) (*sandbox.Operation, error)
 	Remove(ctx context.Context, key string, force bool) (*sandbox.Operation, error)
 	Get(ctx context.Context, key string) (*sandbox.Sandbox, error)
+	CheckClone(ctx context.Context, key string) (*sandbox.Sandbox, error)
 	Lookup(key string) (*sandbox.Sandbox, error)
 	List(ctx context.Context, f sandbox.ListFilter) []*sandbox.Sandbox
 	Operation(id string) (*sandbox.Operation, error)

@@ -66,8 +66,8 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if !sb.Display.IsZero() {
 		out.Display = &api.DisplaySize{Width: sb.Display.Width, Height: sb.Display.Height}
 	}
-	if c := sb.Clone; c != nil {
-		out.Clone = &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready}
+	if sb.Clone != nil {
+		out.Clone = apiCloneInfo(sb.Clone)
 	}
 	if sb.Mode == sandbox.ModeReview {
 		out.Review = apiReviewInfo(sb.Review)
@@ -78,6 +78,33 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	}
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
+	return out
+}
+
+// apiCloneInfo converts the clone of a sandbox in clone mode. The numbers
+// are set only after a check, so that a client can tell "no commits" from
+// "not known". The names of the branches and the note come from the guest.
+func apiCloneInfo(c *sandbox.CloneState) *api.CloneInfo {
+	out := &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready, Note: ptrIf(c.Note)}
+	if !c.Ready {
+		return out
+	}
+	unknown := c.Unknown()
+	out.Unchecked = &unknown
+	if c.CheckedAt.IsZero() {
+		return out
+	}
+	out.CheckedAt = timePtr(c.CheckedAt)
+	unfetched, unmerged, files, stashes := c.UnfetchedCommits, c.UnmergedCommits, c.UncommittedFiles, c.Stashes
+	out.UnfetchedCommits, out.UnmergedCommits, out.UncommittedFiles, out.Stashes = &unfetched, &unmerged, &files, &stashes
+	out.Branch, out.Head = ptrIf(c.Branch), ptrIf(c.Head)
+	if len(c.Branches) > 0 {
+		list := make([]api.CloneBranch, 0, len(c.Branches))
+		for _, b := range c.Branches {
+			list = append(list, api.CloneBranch{Name: b.Name, Commit: b.Commit})
+		}
+		out.Branches = &list
+	}
 	return out
 }
 

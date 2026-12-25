@@ -314,6 +314,21 @@ func (s *server) StopSandbox(w http.ResponseWriter, r *http.Request, id api.Sand
 	s.writeOperation(w, op)
 }
 
+// CheckSandboxClone implements api.ServerInterface. A client that goes away
+// stops the check.
+func (s *server) CheckSandboxClone(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	sb, err := m.CheckClone(r.Context(), id)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiSandbox(sb))
+}
+
 func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string) {
 	m, ok := s.manager(w, r)
 	if !ok {

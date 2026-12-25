@@ -61,6 +61,7 @@ port on a loopback address only.
 | `deleteSandbox` | DELETE | `/v1/sandboxes/{id}` | `run` |
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
+| `checkSandboxClone` | POST | `/v1/sandboxes/{id}/clone/check` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
 | `postSandboxPatch` | POST | `/v1/sandboxes/{id}/diff/patch` | `run` |

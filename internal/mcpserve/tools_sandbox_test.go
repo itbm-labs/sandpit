@@ -59,6 +59,7 @@ func TestSandboxGet(t *testing.T) {
 		Mounts:    []api.Mount{{Source: "/home/u/proj", Destination: "/home/u/proj", ReadOnly: ptr(true)}},
 		Resources: api.Resources{Cpus: ptr(2), MemoryBytes: ptr(int64(4 << 30))},
 		Review:    &api.ReviewInfo{Pending: 3},
+		Clone:     &api.CloneInfo{Remote: "sandpit-sb", Branch: ptr("a\x1bb"), UnfetchedCommits: ptr(2), UncommittedFiles: ptr(1), Unchecked: ptr(true)},
 		Warnings:  &[]string{"one\u202ewarning"},
 		Helper:    &api.SandboxHelper{Parent: "parent", Server: "github"},
 	})
@@ -75,6 +76,9 @@ func TestSandboxGet(t *testing.T) {
 	}
 	if len(out.Warnings) != 1 || strings.ContainsRune(out.Warnings[0], '\u202e') {
 		t.Errorf("warnings = %q", out.Warnings)
+	}
+	if c := out.Clone; c == nil || c.Remote != "sandpit-sb" || strings.Contains(c.Branch, "\x1b") || c.UnfetchedCommits != 2 || c.UncommittedFiles != 1 || !c.Unchecked {
+		t.Errorf("clone = %+v", c)
 	}
 	if out.Helper == nil || out.Helper.Parent != "parent" {
 		t.Errorf("helper = %+v", out.Helper)

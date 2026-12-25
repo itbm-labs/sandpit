@@ -369,6 +369,14 @@ func (m *fakeManager) Remove(_ context.Context, key string, force bool) (*sandbo
 	return m.lifecycle("Remove", sandbox.OpRemove, key)
 }
 
+// CheckClone gives the sandbox, as the manager does after a check.
+func (m *fakeManager) CheckClone(ctx context.Context, key string) (*sandbox.Sandbox, error) {
+	if err := m.check("CheckClone"); err != nil {
+		return nil, err
+	}
+	return m.Get(ctx, key)
+}
+
 func (m *fakeManager) Get(_ context.Context, key string) (*sandbox.Sandbox, error) {
 	if err := m.check("Get"); err != nil {
 		return nil, err
