@@ -1,0 +1,299 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/itbm-labs/sandpit/internal/scrub"
+	"github.com/itbm-labs/sandpit/pkg/api"
+)
+
+// This file makes the reports of doctor that leave this computer: the text
+// for a bug report and, with doctorbundle.go, the diagnostics bundle. All
+// text of a report goes through a scrub.Scrubber.
+
+// identity are the names of the user and of this computer.
+type identity struct {
+	user, fullName, host, home string
+	// environ is the environment of the CLI.
+	environ []string
+}
+
+func hostIdentity() identity {
+	id := identity{environ: os.Environ()}
+	if u, err := user.Current(); err == nil {
+		// On Windows, the login name has the domain in front.
+		id.user = u.Username[strings.LastIndexByte(u.Username, '\\')+1:]
+		id.fullName, id.home = u.Name, u.HomeDir
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		id.home = h
+	}
+	id.host, _ = localHostname()
+	return id
+}
+
+// report is what a report of doctor needs.
+type report struct {
+	checks []check
+	info   *api.SystemInfo
+	// sandboxes are the sandboxes of the daemon. The scrubber gives the
+	// sandbox at index i the name sandbox-<i+1>.
+	sandboxes []api.Sandbox
+	scrub     *scrub.Scrubber
+}
+
+// newReport runs the checks and prepares the scrubber.
+func (a *app) newReport(ctx context.Context) *report {
+	r := &report{checks: a.doctorChecks(ctx)}
+	r.info = a.sysInfo
+	if r.info != nil {
+		if cl, err := a.client(); err == nil {
+			lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			r.sandboxes, _ = cl.ListSandboxes(lctx, nil)
+			cancel()
+		}
+	}
+	slices.SortFunc(r.sandboxes, func(x, y api.Sandbox) int { return x.CreatedAt.Compare(y.CreatedAt) })
+	r.scrub = a.scrubber(r)
+	return r
+}
+
+// scrubber returns a scrubber that knows the private values of this user, of
+// the folders of Sandpit and of the sandboxes.
+func (a *app) scrubber(r *report) *scrub.Scrubber {
+	idf := a.probes.identity
+	if idf == nil {
+		idf = hostIdentity
+	}
+	id := idf()
+	o := scrub.Options{User: id.user, UserName: id.fullName, Host: id.host, Home: id.home,
+		Folders: map[string]string{}, Private: map[string]string{}, Names: map[string]string{}}
+	if short, _, ok := strings.Cut(id.host, "."); ok {
+		o.Names[short] = "[host]"
+	}
+	for _, kv := range id.environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && scrub.SecretName(k) {
+			o.Secrets = append(o.Secrets, v)
+		}
+	}
+	// A path can be a link, for example /tmp on macOS.
+	add := func(m map[string]string, path, text string) {
+		if path == "" {
+			return
+		}
+		m[path] = text
+		if real := a.realPath(path); m[real] == "" {
+			m[real] = text
+		}
+	}
+	if p, err := a.d.Paths(); err == nil {
+		for text, dir := range map[string]string{"<config>": p.ConfigDir, "<data>": p.DataDir, "<state>": p.StateDir, "<runtime>": p.RuntimeDir} {
+			add(o.Folders, dir, text)
+		}
+	}
+	if r.info != nil {
+		for _, k := range []string{"config", "data", "state", "runtime"} {
+			add(o.Folders, r.info.Paths[k], "<"+k+">")
+		}
+	}
+	for i := range r.sandboxes {
+		sb := &r.sandboxes[i]
+		alias := sandboxAlias(i)
+		o.Names[sb.Name] = alias
+		dirs := map[string]string{str(sb.Workspace): "<workspace of " + alias + ">"}
+		if sb.Clone != nil {
+			dirs[sb.Clone.Source] = "<workspace of " + alias + ">"
+		}
+		for _, m := range sb.Mounts {
+			if dirs[m.Source] == "" {
+				dirs[m.Source] = "<mount of " + alias + ">"
+			}
+		}
+		delete(dirs, "")
+		for dir, text := range dirs {
+			if o.Private[dir] == "" {
+				add(o.Private, dir, text)
+			}
+			// The name of a project is private too.
+			if base := filepath.Base(dir); o.Names[base] == "" {
+				o.Names[base] = "[folder]"
+			}
+		}
+	}
+	// A folder of Sandpit is not private, also when a sandbox has it.
+	for dir := range o.Folders {
+		delete(o.Private, dir)
+	}
+	return scrub.New(o)
+}
+
+func sandboxAlias(i int) string { return "sandbox-" + strconv.Itoa(i+1) }
+
+// text returns text with no private data and with no control characters.
+func (r *report) text(text string) string { return clean(r.scrub.Text(text)) }
+
+// doctorText returns the checks as text. It leaves out the SSH keys.
+func (r *report) doctorText() string {
+	var b bytes.Buffer
+	writeChecks(&b, r.cleanChecks())
+	return b.String()
+}
+
+// cleanChecks returns the checks with no private data. The public keys of the
+// SSH agent are private data: they tell who the user is.
+func (r *report) cleanChecks() []check {
+	out := slices.Clone(r.checks)
+	for i := range out {
+		c := &out[i]
+		c.Keys = nil
+		c.Name, c.Message, c.Hint = r.text(c.Name), r.text(c.Message), r.text(c.Hint)
+	}
+	return out
+}
+
+// versionText returns the output of sandpit version for a report.
+func (r *report) versionText() string {
+	var b bytes.Buffer
+	v := versionInfo{Daemon: r.info}
+	v.fill()
+	v.write(&b, "not reachable")
+	return b.String()
+}
+
+// hostText returns the operating system and the kernel of this computer, for
+// example "Ubuntu 24.04.3 LTS, kernel 6.8.0-45-generic, x86-64".
+func (a *app) hostText() string {
+	name, kernel := a.probes.goos, ""
+	first := func(cmd string, args ...string) string {
+		out, err := a.probes.stdout(cmd, args...)
+		if err != nil {
+			return ""
+		}
+		return clean(truncate(firstLine(strings.TrimSpace(out)), 120))
+	}
+	switch a.probes.goos {
+	case "darwin":
+		name = strings.TrimSpace("macOS " + first("sw_vers", "-productVersion"))
+		kernel = first("uname", "-r")
+	case "windows":
+		name = "Windows"
+		if v := first("cmd", "/d", "/c", "ver"); v != "" {
+			name = v
+		}
+	default:
+		name = "Linux"
+		if data, err := a.probes.readFile("/etc/os-release"); err == nil {
+			sc := bufio.NewScanner(bytes.NewReader(data))
+			for sc.Scan() {
+				if v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "PRETTY_NAME="); ok {
+					name = clean(truncate(strings.Trim(v, `"'`), 120))
+				}
+			}
+		}
+		if v, ok := a.readSysctl("/proc/sys/kernel/osrelease"); ok {
+			kernel = clean(truncate(firstLine(v), 120))
+		}
+	}
+	if kernel != "" {
+		name += ", kernel " + kernel
+	}
+	arch := runtime.GOARCH
+	if arch == "amd64" {
+		arch = "x86-64"
+	}
+	return name + ", " + arch
+}
+
+// markdown returns the text for the bug form in .github/ISSUE_TEMPLATE. Its
+// headings are the names of the fields of the form.
+func (a *app) markdown(r *report) string {
+	var b strings.Builder
+	section := func(name, text string) { fmt.Fprintf(&b, "### %s\n\n%s\n\n", name, text) }
+	section("What happened?", "Tell us what you did, what you expected and what happened.")
+	section("Steps to reproduce", "1. ")
+	section(`Output of "sandpit version" and "sandpit doctor"`, fence(r.versionText()+"\n"+r.doctorText()))
+	section("Host operating system and kernel", r.text(a.hostText()))
+	section("Relevant log lines", fence(a.problemLines(r)))
+	section("Diagnostics bundle", "Optional: the archive of sandpit doctor --bundle sandpit.tar.gz")
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// fence puts text in a code block of Markdown.
+func fence(text string) string {
+	mark := "```"
+	for strings.Contains(text, mark) {
+		mark += "`"
+	}
+	return mark + "text\n" + strings.TrimRight(text, "\n") + "\n" + mark
+}
+
+// maxProblemLines is the number of lines of the daemon log in a bug report.
+const maxProblemLines = 20
+
+// problemLines returns the last warnings and errors of the daemon log.
+func (a *app) problemLines(r *report) string {
+	if a.remote() {
+		return "The daemon is on a remote host. Run sandpit doctor on the server for the log lines."
+	}
+	p, err := a.d.Paths()
+	if err != nil {
+		return ""
+	}
+	text, err := logTail(p.DaemonLog(), math.MaxInt)
+	if err != nil {
+		return "no daemon log"
+	}
+	var out []string
+	for line := range strings.Lines(text) {
+		if strings.Contains(line, `"level":"WARN"`) || strings.Contains(line, `"level":"ERROR"`) {
+			out = append(out, line)
+		}
+	}
+	out = out[max(len(out)-maxProblemLines, 0):]
+	for i := range out {
+		out[i] = truncate(strings.TrimSpace(r.text(out[i])), 1000)
+	}
+	if len(out) == 0 {
+		return "The daemon log has no warnings and no errors."
+	}
+	return strings.Join(out, "\n")
+}
+
+// logTail returns the last n lines of a log file, at most maxLogTail bytes.
+func logTail(file string, n int) (string, error) {
+	f, err := openShared(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a file", file)
+	}
+	var b strings.Builder
+	if err := writeTail(&b, f, n); err != nil {
+		return "", err
+	}
+	text := b.String()
+	if over := len(text) - maxLogTail; over > 0 {
+		// Only complete lines: a part of a line can hide a secret from the
+		// scrubber.
+		_, text, _ = strings.Cut(text[over-1:], "\n")
+	}
+	return text, nil
+}

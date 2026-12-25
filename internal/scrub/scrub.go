@@ -60,7 +60,7 @@ type Scrubber struct {
 	secrets *strings.Replacer
 	private []folder
 	folders []folder
-	home    string
+	home    []folder
 	names   []word
 }
 
@@ -70,10 +70,7 @@ type word struct{ old, text string }
 
 // New makes a Scrubber.
 func New(o Options) *Scrubber {
-	s := &Scrubber{private: sortFolders(o.Private), folders: sortFolders(o.Folders)}
-	if o.Home != "" && filepath.Clean(o.Home) != filepath.Dir(o.Home) {
-		s.home = filepath.Clean(o.Home)
-	}
+	s := &Scrubber{private: sortFolders(o.Private), folders: sortFolders(o.Folders), home: sortFolders(map[string]string{o.Home: "~"})}
 	var pairs []string
 	seen := map[string]bool{}
 	for _, v := range o.Secrets {
@@ -99,6 +96,9 @@ func New(o Options) *Scrubber {
 		s.names = append(s.names, word{old, text})
 	}
 	s.names = append(s.names, word{o.UserName, "[user]"}, word{o.User, "[user]"}, word{o.Host, "[host]"})
+	for i := range s.names {
+		s.names[i].old = asciiLower(s.names[i].old)
+	}
 	s.names = slices.DeleteFunc(s.names, func(w word) bool { return len(w.old) < minWord || commonWords[w.old] })
 	slices.SortStableFunc(s.names, func(a, b word) int { return len(b.old) - len(a.old) })
 	return s
@@ -109,13 +109,23 @@ func New(o Options) *Scrubber {
 var commonWords = map[string]bool{
 	"root": true, "localhost": true, "sandpit": true, "sandpitd": true, "sandbox": true, "daemon": true,
 	"shell": true, "claude": true, "codex": true, "gemini": true, "copilot": true, "opencode": true, "test": true,
+	"api": true, "app": true, "web": true, "dev": true, "demo": true, "main": true, "work": true, "home": true,
+	"agent": true, "server": true, "network": true, "policy": true, "proxy": true, "remote": true, "host": true,
+	"mirror": true, "secret": true, "secrets": true, "error": true, "info": true, "user": true, "workspace": true,
+	"src": true, "lib": true, "tmp": true, "bin": true, "usr": true, "run": true, "var": true, "data": true, "config": true,
+	"state": true, "code": true, "repo": true, "project": true, "projects": true, "gvisor": true, "libkrun": true,
 }
 
 func sortFolders(m map[string]string) []folder {
 	var out []folder
 	for p, t := range m {
-		if p = filepath.Clean(p); p != "." && p != filepath.Dir(p) {
-			out = append(out, folder{p, t})
+		if p = filepath.Clean(p); p == "." || p == filepath.Dir(p) {
+			continue
+		}
+		out = append(out, folder{p, t})
+		if j := strings.ReplaceAll(p, `\`, `\\`); j != p {
+			// A path of Windows in a JSON text.
+			out = append(out, folder{j, t})
 		}
 	}
 	slices.SortFunc(out, func(a, b folder) int {
@@ -143,21 +153,39 @@ func forms(v string) []string {
 // Text returns text with no private data.
 func (s *Scrubber) Text(text string) string {
 	text = s.secrets.Replace(text)
-	text = email.ReplaceAllString(Secrets(text), "[email]")
+	text = Secrets(text)
+	if strings.Contains(text, "@") {
+		text = email.ReplaceAllString(text, "[email]")
+	}
 	for _, f := range s.private {
 		text = replacePath(text, f.path, func(string) string { return f.text })
 	}
 	for _, f := range s.folders {
 		text = replacePath(text, f.path, func(rest string) string { return f.text + rest })
 	}
-	if s.home != "" {
-		text = replacePath(text, s.home, func(rest string) string { return "~" + homeRest(rest) })
+	for _, f := range s.home {
+		text = replacePath(text, f.path, func(rest string) string { return f.text + homeRest(rest) })
 	}
+	text = userFolders.ReplaceAllStringFunc(text, func(m string) string {
+		p := userFolders.FindStringSubmatch(m)
+		if p[2] == "/home" && guestHome.MatchString(p[3]) {
+			return m
+		}
+		return p[1] + p[2] + "/" + Hidden
+	})
 	for _, w := range s.names {
 		text = replaceWord(text, w.old, w.text)
 	}
 	return text
 }
+
+var (
+	// userFolders are the paths in the folders where people keep their data:
+	// the homes of other users, and other disks.
+	userFolders = regexp.MustCompile("(^|[^\\w.~>/-])(/home|/Users|/srv|/mnt|/media|/Volumes)/([^\\s\"'`,;:<>|()\\[\\]{}=]+)")
+	// guestHome is a path in the home folder of the user in each sandbox.
+	guestHome = regexp.MustCompile(`^agent(?:/|$)`)
+)
 
 // homeRest returns the part of a path below the home folder that is not
 // private: the path of a program or of a setting, which starts with a hidden
@@ -204,13 +232,14 @@ func isPathEnd(c byte) bool {
 	return c <= ' ' || strings.IndexByte("\"'`,;:<>|()[]{}=", c) >= 0 || c == 0x7f
 }
 
-// replaceWord replaces old in text where no letter, digit or "_" is next to
-// it.
+// replaceWord replaces old in text where no letter or digit is next to it. The
+// case of the ASCII letters does not matter. old is in lower case.
 func replaceWord(text, old, repl string) string {
 	var out strings.Builder
 	last := byte(0)
+	lower := asciiLower(text)
 	for {
-		i := strings.Index(text, old)
+		i := strings.Index(lower, old)
 		if i < 0 {
 			out.WriteString(text)
 			return out.String()
@@ -221,17 +250,29 @@ func replaceWord(text, old, repl string) string {
 		end := i + len(old)
 		out.WriteString(text[:i])
 		if isWord(last) || end < len(text) && isWord(text[end]) {
-			out.WriteString(old)
+			out.WriteString(text[i:end])
 		} else {
 			out.WriteString(repl)
 		}
 		last = old[len(old)-1]
-		text = text[end:]
+		text, lower = text[end:], lower[end:]
 	}
 }
 
+// asciiLower returns s with its ASCII letters in lower case. The result has
+// the same length as s.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
 func isWord(c byte) bool {
-	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
 var (
@@ -241,6 +282,9 @@ var (
 	urls = regexp.MustCompile("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'`<>\\\\]+")
 	// pemKey is a private key, also in a JSON text and with no end.
 	pemKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	// pemEnd is the end of a private key whose start is not in the text, for
+	// example at the start of the last part of a log.
+	pemEnd = regexp.MustCompile(`(?:[A-Za-z0-9+/=]+(?:\\r|\\n|\s)+)*-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	// known are the forms of the keys and tokens of common services.
 	known = regexp.MustCompile(`\b(?:` + strings.Join([]string{
 		`sk-[A-Za-z0-9_-]{8,}`,                         // Anthropic, OpenAI, OpenRouter
@@ -265,8 +309,14 @@ var (
 // Secrets returns text with no value that looks like a secret. It also hides
 // the private parts of each URL.
 func Secrets(text string) string {
-	text = pemKey.ReplaceAllString(text, Hidden)
-	text = urls.ReplaceAllStringFunc(text, URL)
+	// The search for a fixed text is much faster than an expression.
+	if strings.Contains(text, "PRIVATE KEY-----") {
+		text = pemKey.ReplaceAllString(text, Hidden)
+		text = pemEnd.ReplaceAllString(text, Hidden)
+	}
+	if strings.Contains(text, "://") {
+		text = urls.ReplaceAllStringFunc(text, URL)
+	}
 	text = known.ReplaceAllString(text, Hidden)
 	text = scheme.ReplaceAllString(text, "$1$2"+Hidden)
 	return field.ReplaceAllStringFunc(text, func(m string) string {
@@ -321,7 +371,11 @@ func URL(raw string) string {
 
 // secretWords are the parts of a key name that tell that its value is a
 // credential.
-var secretWords = regexp.MustCompile(`(?i)(?:^|[_.-])(?:token|tokens|password|passwd|passphrase|secret|secrets|authorization|apikey|(?:api|access|private|secret)[_-]?key)$`)
+var secretWords = regexp.MustCompile(`(?i)(?:tokens?|password|passwd|passphrase|secrets?|authorization|apikey|(?:^|[_.-])(?:api|access|private|secret)[_-]?key)$`)
+
+// SecretName tells if name is the name of a value that is a credential, for
+// example the environment variable GH_TOKEN.
+func SecretName(name string) bool { return secretWords.MatchString(name) }
 
 // Value returns a copy of v, a value from JSON or YAML, with no value that
 // looks like a secret. The value of a key with a name such as "token" is

@@ -48,6 +48,7 @@ func TestSecrets(t *testing.T) {
 		"-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n-----END OPENSSH PRIVATE KEY-----\nx": "[hidden]\nx",
 		"-----BEGIN PRIVATE KEY-----\nb3Bl":                                               "[hidden]",
 		"get https://u:p@example.com/x?y=z: EOF":                                          "get https://[hidden]@example.com/[hidden]: EOF",
+		"b3Bl\nbnNz\n-----END PRIVATE KEY-----\nx":                                        "[hidden]\nx",
 		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc":                                        "[hidden]",
 		"sandpit_abcdef012345_0123456789abcdef":                                           "[hidden]",
 		"the skill risk-free is fine":                                                     "the skill risk-free is fine",
@@ -83,18 +84,45 @@ func TestText(t *testing.T) {
 		"open /home/alice/.config/gh/hosts.yml":                    "open ~/.config/gh/hosts.yml",
 		"open /home/alice/work/x.go: no":                           "open ~/[hidden]: no",
 		"cwd /home/alice":                                          "cwd ~",
-		"/home/alice2/x and /home/alice":                           "/home/alice2/x and ~",
+		"/home/alice2/x and /home/alice":                           "/home/[hidden] and ~",
 		`"path":"/home/alice/work/secret client/app/src"`:          `"path":"<workspace 1>"`,
-		"/srv/acme/x /srv/acme2":                                   "<workspace 2> /srv/acme2",
+		"/srv/acme/x /srv/acme2":                                   "<workspace 2> /srv/[hidden]",
 		"sandbox claude-acme started, acme too":                    "sandbox sandbox-1 started, sandbox-2 too",
 		"agent claude":                                             "agent claude",
 		"Alice Example (alice) on alice-laptop":                    "[user] ([user]) on [host]",
-		"malice alice_x xalice":                                    "malice alice_x xalice",
+		"malice alicex xalice":                                     "malice alicex xalice",
+		"Alice_x and ALICE-LAPTOP":                                 "[user]_x and [host]",
+		"/home/bob/x.go: no":                                       "/home/[hidden]: no",
+		`"/Volumes/Work/client/x" and /srv/other/x`:                `"/Volumes/[hidden]" and /srv/[hidden]`,
+		"in the guest /home/agent/.claude":                         "in the guest /home/agent/.claude",
+		"the lib /usr/lib/home/x":                                  "the lib /usr/lib/home/x",
 		"from alice@example.com":                                   "from [email]",
 		"from bob@mail.example.com.":                               "from [email].",
 	} {
 		if got := s.Text(in); got != want {
 			t.Errorf("Text(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}
+
+// TestTextWindows checks the paths of Windows, also in a JSON text.
+func TestTextWindows(t *testing.T) {
+	s := New(Options{Private: map[string]string{`/x/C:\Users\Alice\work`: "<workspace 1>"}})
+	for in, want := range map[string]string{
+		`open /x/C:\Users\Alice\work\a.go: no`:    `open <workspace 1>: no`,
+		`{"p":"/x/C:\\Users\\Alice\\work\\a.go"}`: `{"p":"<workspace 1>"}`,
+	} {
+		if got := s.Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSecretName(t *testing.T) {
+	for name, want := range map[string]bool{"GH_TOKEN": true, "ANTHROPIC_API_KEY": true, "AWS_SECRET_ACCESS_KEY": true, "PGPASSWORD": true,
+		"DB_PASSWORD": true, "SSH_AUTH_SOCK": false, "PATH": false, "KEYBOARD": false} {
+		if got := SecretName(name); got != want {
+			t.Errorf("SecretName(%q) = %v", name, got)
 		}
 	}
 }
@@ -130,4 +158,15 @@ func FuzzText(f *testing.F) {
 		}
 		URL(in)
 	})
+}
+
+// BenchmarkText scrubs a daemon log.
+func BenchmarkText(b *testing.B) {
+	line := `{"time":"2026-12-25T03:35:16.697108739Z","level":"INFO","msg":"request","part":"api","path":"/v1/sandboxes","host":"api.example.com","file":"/home/alice/work/x.go"}` + "\n"
+	text := strings.Repeat(line, 1<<20/len(line))
+	s := testScrubber()
+	b.SetBytes(int64(len(text)))
+	for b.Loop() {
+		s.Text(text)
+	}
 }

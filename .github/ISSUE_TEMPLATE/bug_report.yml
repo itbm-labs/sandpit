@@ -6,6 +6,8 @@ body:
     attributes:
       value: |
         Thank you for the report. Do not put secrets, API keys or tokens in this form.
+        Run `sandpit doctor --format markdown`. It prints the text for the fields below, with no secrets and no private paths.
+        Look at the text before you copy it.
         For a security vulnerability, use private vulnerability reporting (see SECURITY.md).
   - type: textarea
     id: what-happened
@@ -41,5 +43,10 @@ body:
     id: logs
     attributes:
       label: Relevant log lines
-      description: For example from "sandpit daemon logs --tail 200" or "journalctl --user -u sandpitd". Remove private data first.
+      description: For example from "sandpit doctor --format markdown" or "sandpit daemon logs --tail 200". Remove private data first.
       render: text
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Diagnostics bundle
+      description: Optional. Run "sandpit doctor --bundle sandpit.tar.gz", look at its files, and drop the archive here. It has the logs and the states of the sandboxes, with no secrets and no names.

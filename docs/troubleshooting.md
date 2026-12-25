@@ -1378,15 +1378,70 @@ See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-
 
 ## Information for a bug report
 
-Collect this information:
+Report a problem with the
+[bug report form](https://github.com/itbm-labs/sandpit/issues/new?template=bug_report.yml).
 
-```console
-$ sandpit version
-$ sandpit doctor
-$ sandpit inspect NAME
-$ sandpit daemon logs --tail 200
-$ journalctl --user -u sandpitd --since "1 hour ago"
-```
+1. Print the text for the form:
 
-Remove private data, such as host names and paths, before you share it.
-Report security problems privately. See [SECURITY.md](../SECURITY.md).
+   ```console
+   $ sandpit doctor --format markdown
+   ```
+
+   Each heading has the name of a field of the form. The text has the
+   versions, the result of doctor, the operating system and the last warnings
+   and errors of the daemon log.
+
+2. If a sandbox does not start, or if the text does not explain the problem,
+   make a diagnostics bundle too:
+
+   ```console
+   $ sandpit doctor --bundle sandpit.tar.gz
+   ```
+
+3. Look at the text and at the files of the bundle:
+
+   ```console
+   $ tar -xzf sandpit.tar.gz
+   $ less sandpit-diagnostics/logs/sandpitd.log
+   ```
+
+4. Copy the text into the form, and add the bundle to it.
+
+Sandpit sends nothing itself. Report security problems privately. See
+[SECURITY.md](../SECURITY.md).
+
+### The files of the bundle
+
+| File | Content |
+| --- | --- |
+| `README.txt` | The list of the files. |
+| `doctor.txt`, `doctor.json` | The versions and the result of `sandpit doctor`. |
+| `system.json` | The operating system, the daemon, its backends, and the names of the environment variables that change Sandpit. |
+| `settings.json` | The settings that are not the default. |
+| `sandboxes.json` | The state, the backend, the resources, the error and the warnings of each sandbox. |
+| `logs/sandpitd.log` | The last 2000 lines of the daemon log. |
+| `logs/journal.txt` | The last lines of the systemd service. |
+| `logs/sandbox-N.log` | The last 300 lines of the helper of a sandbox, for at most 20 sandboxes. |
+
+The bundle has no policy log, no secrets and no files of a workspace. On
+a remote host, make the bundle on the server: the bundle of your computer
+then has no logs.
+
+### What Sandpit replaces
+
+The text and the bundle do not have these values:
+
+| Value | Replaced with |
+| --- | --- |
+| Keys and tokens in a known form, private keys, and the values of fields such as `token` or `password` | `[hidden]` |
+| The values of the variables of your shell with a name such as `GH_TOKEN` | `[hidden]` |
+| The user, the path and the query of a URL | `[hidden]` |
+| Your user name and your full name, the name of the computer, and e-mail addresses | `[user]`, `[host]`, `[email]` |
+| The name of a sandbox | `sandbox-1` |
+| The workspaces and the mounts | `<workspace of sandbox-1>`, `<mount of sandbox-1>` |
+| Other paths in your home folder, in the home folders of other users, and on other disks | `~/[hidden]` |
+| The folders of Sandpit | `<config>`, `<data>`, `<state>`, `<runtime>` |
+
+Sandpit cannot know each private text. For example, the names of the hosts
+that a sandbox connected to stay, and so do the names of sandboxes that you
+removed. Thus always look at the result before you share it.

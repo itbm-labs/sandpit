@@ -713,6 +713,29 @@ type versionInfo struct {
 	Daemon *api.SystemInfo `json:"daemon"`
 }
 
+// fill adds the version of this CLI.
+func (v *versionInfo) fill() {
+	v.Client.Version = version.String()
+	v.Client.API = version.APIVersion
+	v.Client.Go = runtime.Version()
+	v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+}
+
+// write writes the versions as text. noDaemon takes the place of the version
+// of a daemon that gave no answer.
+func (v *versionInfo) write(w io.Writer, noDaemon string) {
+	fmt.Fprintf(w, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
+	if v.Daemon == nil {
+		fmt.Fprintf(w, "Daemon: %s\n", noDaemon)
+		return
+	}
+	d := clean(v.Daemon.Version)
+	if cm := str(v.Daemon.Commit); cm != "" {
+		d += " (" + clean(cm) + ")"
+	}
+	fmt.Fprintf(w, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
+}
+
 func (a *app) versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
@@ -720,10 +743,7 @@ func (a *app) versionCmd() *cobra.Command {
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var v versionInfo
-			v.Client.Version = version.String()
-			v.Client.API = version.APIVersion
-			v.Client.Go = runtime.Version()
-			v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+			v.fill()
 			var derr error
 			if c, err := a.client(); err == nil {
 				ctx, cancel := context.WithTimeout(cmd.Context(), 3*time.Second)
@@ -735,16 +755,11 @@ func (a *app) versionCmd() *cobra.Command {
 			if a.jsonOut() {
 				return a.printJSON(v)
 			}
-			fmt.Fprintf(a.out, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
-			if v.Daemon != nil {
-				d := clean(v.Daemon.Version)
-				if cm := str(v.Daemon.Commit); cm != "" {
-					d += " (" + clean(cm) + ")"
-				}
-				fmt.Fprintf(a.out, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
-			} else {
-				fmt.Fprintf(a.out, "Daemon: not reachable (%s)\n", clean(apiMessage(derr)))
+			noDaemon := ""
+			if derr != nil {
+				noDaemon = "not reachable (" + clean(apiMessage(derr)) + ")"
 			}
+			v.write(a.out, noDaemon)
 			return nil
 		},
 	}

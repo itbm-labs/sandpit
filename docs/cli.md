@@ -3556,6 +3556,14 @@ With --json, doctor prints a list of checks. The field "id" of a check
 does not change in a later version, so use it in scripts.
 See docs/troubleshooting.md for the IDs.
 
+For a bug report, --format markdown prints the text for the bug form, and
+--bundle writes an archive with the result of doctor, the versions, the
+settings with no secrets, the last lines of the logs and the states of the
+sandboxes. Both replace secrets, the name of the user, the names of the
+sandboxes and private paths. Doctor sends nothing: look at the result, and
+share it yourself. With these flags, the exit code does not tell the result
+of the checks.
+
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
 the "backend libkrun" line shows the result. On Linux, the backend auto
@@ -3605,7 +3613,8 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--format STRING` | Output format: table or json. The default is `table`. |
+| `--bundle STRING` | Write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets. |
+| `--format STRING` | Output format: table, json, or markdown for a bug report. The default is `table`. |
 
 ### sandpit host
 

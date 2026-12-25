@@ -73,6 +73,9 @@ type probes struct {
 	// sameContent tells if two files have the same bytes. When it is nil,
 	// doctor uses sameFileContent.
 	sameContent func(a, b string) (bool, error)
+	// identity returns the names of the user and of this computer. When it
+	// is nil, doctor uses hostIdentity.
+	identity func() identity
 }
 
 func defaultProbes() *probes {
@@ -153,7 +156,7 @@ type check struct {
 }
 
 func (a *app) doctorCmd() *cobra.Command {
-	var format string
+	var format, bundle string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check the host for Sandpit",
@@ -178,6 +181,14 @@ backend a daemon selects.
 With --json, doctor prints a list of checks. The field "id" of a check
 does not change in a later version, so use it in scripts.
 See docs/troubleshooting.md for the IDs.
+
+For a bug report, --format markdown prints the text for the bug form, and
+--bundle writes an archive with the result of doctor, the versions, the
+settings with no secrets, the last lines of the logs and the states of the
+sandboxes. Both replace secrets, the name of the user, the names of the
+sandboxes and private paths. Doctor sends nothing: look at the result, and
+share it yourself. With these flags, the exit code does not tell the result
+of the checks.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -228,9 +239,19 @@ Run sandpit doctor on the server for the host checks.`,
 			switch format {
 			case "", "text":
 				format = "table"
-			case "table", "json":
+			case "table", "json", "markdown":
 			default:
-				return usagef(cmd, "unknown format %q: use table or json", format)
+				return usagef(cmd, "unknown format %q: use table, json or markdown", format)
+			}
+			if cmd.Flags().Changed("bundle") {
+				if format == "markdown" {
+					return usagef(cmd, "--bundle and --format markdown do not work together: run the command two times")
+				}
+				return a.writeBundle(cmd, bundle, format == "json")
+			}
+			if format == "markdown" {
+				_, err := fmt.Fprint(a.out, a.markdown(a.newReport(cmd.Context())))
+				return err
 			}
 			checks := a.doctorChecks(cmd.Context())
 			if format == "json" {
@@ -243,7 +264,8 @@ Run sandpit doctor on the server for the host checks.`,
 			return checksError(checks, format != "table")
 		},
 	}
-	cmd.Flags().StringVar(&format, "format", "table", "output format: table or json")
+	cmd.Flags().StringVar(&format, "format", "table", "output format: table, json, or markdown for a bug report")
+	cmd.Flags().StringVar(&bundle, "bundle", "", "write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets")
 	return cmd
 }
 

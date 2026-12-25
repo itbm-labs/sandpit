@@ -150,19 +150,6 @@ func TestDoctorReady(t *testing.T) {
 func TestDoctorNoDaemon(t *testing.T) {
 	h := newHarness(t)
 	noSocket(t, h)
-	paths, err := h.deps().Paths()
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := func(text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(paths.SettingsFile()), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(paths.SettingsFile(), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	start := "Not ready: the daemon does not run, so doctor cannot test a backend. Start it with: sandpit daemon start. Then run doctor again."
 	failed := "Not ready: the daemon gave no answer, and a check failed. Correct the checks that failed, or let Sandpit do it: sandpit setup"
 
@@ -178,7 +165,7 @@ func TestDoctorNoDaemon(t *testing.T) {
 	}
 
 	// The settings select gVisor.
-	settings("backend: gvisor\n")
+	h.writeSettingsFile("backend: gvisor\n")
 	h.probes = host.probes(t)
 	h.mustRun(1, "doctor")
 	if !strings.Contains(h.out(), "fail  runsc            gVisor") || h.lastLine() != failed {
@@ -187,7 +174,7 @@ func TestDoctorNoDaemon(t *testing.T) {
 
 	// The settings select libkrun, and this user cannot use KVM. gVisor is
 	// not needed.
-	settings("backend: microvm\n")
+	h.writeSettingsFile("backend: microvm\n")
 	h.probes = host.probes(t)
 	h.probes.openRW = func(string) error { return fs.ErrPermission }
 	c := h.doctorJSON(t, 1)
@@ -196,7 +183,7 @@ func TestDoctorNoDaemon(t *testing.T) {
 	}
 
 	// With no KVM, a daemon selects gVisor.
-	settings("backend: auto\n")
+	h.writeSettingsFile("backend: auto\n")
 	h.probes = host.probes(t)
 	delete(host.stats, "/dev/kvm")
 	if c := h.doctorJSON(t, 1); c["kvm"].Status != checkInfo || c["runsc"].Status != checkFail {
@@ -212,30 +199,19 @@ func TestDoctorSettings(t *testing.T) {
 	if c := h.doctorJSON(t, 0); c["settings"].ID != "" || c["organisation-policy"].ID != "" {
 		t.Errorf("lines for no settings file and no policy: %+v", c)
 	}
-	paths, err := h.deps().Paths()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(paths.ConfigDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(paths.SettingsFile(), []byte("backend: [\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h.writeSettingsFile("backend: [\n")
 	c := h.doctorJSON(t, 1)["settings"]
 	if c.Status != checkFail || !strings.Contains(c.Message, "the settings file has an error: ") || !strings.Contains(c.Hint, "sandpit settings edit") {
 		t.Errorf("bad file: %+v", c)
 	}
-	if err := os.WriteFile(paths.SettingsFile(), []byte("backend: auto\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h.writeSettingsFile("backend: auto\n")
 	h.srv.Lock()
 	h.srv.Info.SettingsRestartKeys = &[]string{"mirror.enabled"}
 	h.srv.Info.OrgPolicy = &api.SystemOrgPolicyInfo{State: api.OrgPolicyStateActive, Name: ptr("Acme\x1b[31m")}
 	h.srv.Unlock()
 	h.mustRun(0, "doctor")
 	for _, want := range []string{
-		"ok    settings             " + paths.SettingsFile(),
+		"ok    settings             " + h.paths.SettingsFile(),
 		"warn  settings             the daemon uses the old value of: mirror.enabled",
 		"Hint: These settings apply after a restart. Run: sandpit daemon stop, then sandpit daemon start.",
 		"ok    organisation policy  active: Acme",
