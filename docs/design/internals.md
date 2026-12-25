@@ -230,6 +230,7 @@ only CI, a self-hosted runner or a person on a real host tests them:
 | Builder VM | `sandpit-vmm krun`, `vz` or `openvmm` | the user (rootless) or root | one VM that makes the base disk of a template; it stops with the daemon |
 | Export VM | the same as a builder VM | the same as a builder VM | one VM that reads the upper layer of a stopped microVM sandbox for a template save (see [Template save](#template-save)) |
 | Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a sandbox (for an export, only a stopped one); one short process for each call |
+| Shadow keeper (gVisor, a sandbox with a shadow) | `sandpit-vmm shadow-keep` | as the helper, with only `CAP_SYS_ADMIN` and `CAP_DAC_READ_SEARCH` | a child of the helper that keeps the shadows over their paths (see [Shadows](#shadows)) |
 | Review refresher (gVisor, review mode) | `sandpit-vmm review-refresh` | as the helper, with only `CAP_SYS_ADMIN` | a child of the helper that refreshes the review overlay (see [File event replay](#file-event-replay)) |
 | Desktop app | `sandpit-desktop` | the user | Wails app; an API client of the daemon, like the CLI (see [Desktop app](#desktop-app)) |
 | Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
@@ -294,7 +295,9 @@ their job object, and Windows ends the job when the daemon ends.
   review/upper/  review/work/
                         upper and work folders of the review overlay (gVisor)
   docker/               /var/lib/docker of the guest (Docker on)
-  shadow/<n>/           shadow folders
+  shadow/<n>            shadow folders and shadow files
+  stage/<i>/            mount point of the stage of mount i (gVisor, only in
+                        the mount namespace of the helper)
   guest-files/          config.json, ca.pem, resolv.conf, hosts and
                         review-prune.json (driver writes)
 <runtime>/sb/<id>/
@@ -490,7 +493,9 @@ the runsc state in the same way.
   - The workspace and the extra mounts, at their destinations (`rbind`). In
     clone mode, the workspace is read-only at `/run/sandbox/source` (see
     [Clone mode](#clone-mode)).
-  - The shadow folders, after the workspace.
+    A mount that has a shadow in it comes from its stage, not from the host
+    folder (see [Shadows](#shadows)).
+  - The shadow folders and files, after the workspace.
   - `/var/lib/docker` from `docker/`, when Docker is on.
 - runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none --allow-suid`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write --in-sandbox-cgroup=v2` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
 - Resources: `linux.resources` has the memory limit, the CPU quota
@@ -1170,6 +1175,56 @@ and can change the owner of each file with a mapped ID (package `ownership`):
   seconds. The remove of a worktree takes all IDs, because the folder goes.
 - `sandpit fix-ownership` runs the same command with no daemon. Both use package
   `nsexec` to start `sandpit-vmm` in the namespace.
+
+## Shadows
+
+A shadow is a mount of `shadow/<n>` over a path in the workspace. It is a
+folder or a file (`backend.Shadow.File`). `resolveShadows` in
+`internal/sandbox/shadow.go` finds the type at the create, and the state file
+keeps it (`shadow_files`).
+
+The Linux kernel removes a mount when a program in another mount namespace
+deletes its mount point, or renames another file over it. Many editors save a
+file in this way. Then the sandbox would see the file of the host. So a
+keeper (`internal/cover`) looks at each path and mounts the shadow again when
+another file or folder is there. It never makes a path that the host deleted,
+and it follows no symbolic link. For each shadow, it holds a copy of the
+mount that is not in the mount tree (`open_tree`), and puts it on the new
+file with `move_mount`.
+
+On gVisor, the keeper is the process `sandpit-vmm shadow-keep`:
+
+1. The helper binds each mount that has a shadow in it at `stage/<i>` of the
+   data folder and shares this mount. The stage is not in the runtime
+   folder, because the jail of the helper keeps the access to that folder.
+2. The helper starts the keeper. The keeper mounts all shadows on the stages,
+   drops its capabilities but `CAP_SYS_ADMIN` and `CAP_DAC_READ_SEARCH`, and
+   loads a seccomp filter with no sockets and no processes. When a shadow
+   file cannot cover its path, the start of the sandbox fails.
+3. runsc binds the stage at the path of the workspace. The mounts in the
+   namespace of the gofer are slaves of the stage, so each new mount on the
+   stage comes to them. runsc also binds each shadow at its own path. This
+   second mount makes gVisor refuse to delete or replace the path (`EBUSY`).
+   Without it, a rename in the sandbox would replace the file of the host.
+4. The keeper waits for an inotify event of a folder on a path, or for a
+   change of its mount tree (`/proc/self/mountinfo`), and looks again.
+
+In review mode, the merged view needs no keeper on gVisor: an overlay keeps a
+file while a mount is on it, also when the host replaces the lower file.
+
+In a microVM, the keeper is in the guest agent
+(`internal/guest/agent/shadowkeep_linux.go`). virtio-fs gives no event for a
+change of the host. The kernel finds the new file only at the first look-up
+after the lifetime of the name (5 s in libkrun), and then removes the mount.
+So the keeper asks for each name one time each second. A look-up with
+`LOOKUP_EXCL` always goes to the host and starts the lifetime again, so the
+keeper is the first to see the new file. In review mode, the overlay keeps the
+old name, and each access gives `ESTALE`. The keeper then removes its mount,
+drops the names of the overlay with a remount, and mounts the shadow again.
+
+There is a short time between the change of the host and the new mount. See
+[Shadow files](../workspaces.md#shadow-files) for the limits that the user
+must know.
 
 ## Clone mode
 
@@ -1975,7 +2030,7 @@ folders. Stage 0:
 5. Mounts the `/run` tmpfs first. Then it binds `docker/` of the read-write
    disk on the Docker folder, mounts the shares in path-depth order
    (`/run/sandbox/source`, then the workspace), and binds the shadow folders
-   of the read-write disk. A mount point in a share must not be a link or
+   and files of the read-write disk. A mount point in a share must not be a link or
    be under one.
 6. Copies the boot files into a read-only tmpfs on `/.sandpit`.
 7. Configures `eth0` as `192.168.127.2/30` through rtnetlink, and listens on
@@ -2037,8 +2092,8 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
   guest gets `ENOSPC` and the sandbox continues to run. `DiskUsage` is
   `st_blocks × 512`. A bigger limit does not grow an existing `disk.img`.
 - `Start` writes the boot share and `vm.json`. Mount `i` of the spec is the
-  share with the tag `m<i>`, and shadow folder `i` is `shadow/<i>` on the
-  read-write disk. A mount source must be a folder. It sets no Docker
+  share with the tag `m<i>`, and shadow `i` is the folder or the file
+  `shadow/<i>` on the read-write disk. A mount source must be a folder. It sets no Docker
   flags. It refuses a helper whose `Hello.Backend` is not the name of the
   driver.
 - `Stop` sends `shutdown` to the guest agent and waits for the VM to power
@@ -2881,7 +2936,8 @@ Package `internal/backend/plugin` is the host side:
 - The optional capabilities of a plug-in (`base_disk`,
   `device_disk_limit`, `disk_build` and `tree_remove`, and the optional
   interfaces for changes, review and disk moves) turn on the matching
-  interfaces of the backend.
+  interfaces of the backend. A plug-in with no `shadow_file` never gets a
+  shadow file: the create fails.
 
 `gvisorplug` is a test plug-in that serves the built-in gVisor driver over
 the protocol. It is not in a release.

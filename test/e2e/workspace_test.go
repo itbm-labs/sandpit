@@ -239,3 +239,59 @@ func TestWorkspaceShadow(t *testing.T) {
 		t.Errorf("after a restart, the shadow file has %q", out)
 	}
 }
+
+// TestWorkspaceShadowFile checks that --shadow hides a file such as .env,
+// also after a host program replaces the file, as many editors do.
+func TestWorkspaceShadowFile(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	env, key := filepath.Join(ws, ".env"), filepath.Join(ws, "config", "key.pem")
+	writeFile(t, env, "SECRET=1\n")
+	writeFile(t, key, "SECRET=1\n")
+	writeFile(t, filepath.Join(ws, "node_modules", "host-only"), "host\n")
+	sb := d.CreateShell(t, ws, "--shadow", ".env", "--shadow", "config/key.pem", "--shadow", "node_modules", "--shadow", "later.env:file")
+
+	see := func(when, want string) {
+		t.Helper()
+		out := d.Sh(t, sb.Name, "cd "+ws+" && cat .env config/key.pem later.env && ls -A node_modules")
+		if out != want {
+			t.Errorf("%s: the sandbox sees %q, want %q", when, out, want)
+		}
+	}
+	see("at the start", "")
+	d.Sh(t, sb.Name, "echo OWN=1 > "+ws+"/.env")
+	see("after a write", "OWN=1\n")
+	// The sandbox cannot replace or delete the file of the host.
+	d.Sh(t, sb.Name, "cd "+ws+" && echo x > new && ! mv -f new .env && ! rm -f .env")
+	if got := readFile(t, env); got != "SECRET=1\n" {
+		t.Errorf("the file of the host is %q", got)
+	}
+
+	replace := func(p, content string) {
+		t.Helper()
+		writeFile(t, p+".tmp", content)
+		if err := os.Rename(p+".tmp", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace(env, "SECRET=2\n")
+	replace(key, "SECRET=2\n")
+	replace(filepath.Join(ws, "later.env"), "SECRET=2\n")
+	if err := os.RemoveAll(filepath.Join(ws, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(ws, "node_modules", "host-only"), "host\n")
+	// In a microVM, the guest kernel keeps a name for some seconds, so look
+	// for longer than that.
+	for range 8 {
+		time.Sleep(time.Second)
+		see("after a change on the host", "OWN=1\n")
+	}
+
+	d.MustRun(t, "stop", "-t", "1", sb.Name)
+	d.MustRun(t, "start", sb.Name)
+	see("after a restart", "OWN=1\n")
+	if got := readFile(t, env); got != "SECRET=2\n" {
+		t.Errorf("the file of the host is %q", got)
+	}
+}

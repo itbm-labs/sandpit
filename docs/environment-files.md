@@ -147,7 +147,7 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `backend` | `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a [driver plug-in](plugins.md). | The backend setting of the daemon. |
 | `resources` | `cpus` (0 to 1024), `memory` and `disk` (sizes such as `8GiB`). | The defaults of the daemon. |
 | `mounts` | Extra folders: a list of `{source, target, read_only}`. `source` is a host path. `target` is an absolute guest path. | None. |
-| `shadows` | Workspace paths that get a folder on the sandbox disk, for example `node_modules`. Not in clone mode. | None. |
+| `shadows` | Workspace paths that get a folder or a file on the sandbox disk, for example `node_modules` or `.env:file`. See [Shadow folders](workspaces.md#shadow-folders). Not in clone mode. | None. |
 | `env` | Environment variables of the agent, as a map. | None. |
 | `agent_args` | Arguments of the agent, as a list. | None. |
 | `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Published ports](ports.md). | None. |

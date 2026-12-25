@@ -3,8 +3,8 @@
 This page explains how a sandbox sees your host files: the workspace modes
 (clone mode and review mode included), extra mounts, the folders of a
 microVM, workspaces on Windows, file ownership, the protection of Git
-paths, linked worktrees, shadow folders, file copy, the workspace warnings
-and file watchers.
+paths, linked worktrees, shadow folders and files, file copy, the workspace
+warnings and file watchers.
 
 ## Workspace modes
 
@@ -35,7 +35,8 @@ $ sandpit run claude
   that you gave.
 - The agent starts in this folder.
 - The agent can read and change all files in the folder, `.env` files
-  included. Use Git to review and undo its changes.
+  included. Use Git to review and undo its changes. To hide a file from the
+  agent, use a [shadow file](#shadow-files).
 
 ### Mountless
 
@@ -1234,6 +1235,61 @@ $ sandpit run claude --shadow node_modules --shadow .venv
 - The path is relative to the workspace.
 - The sandbox sees an empty folder at first. The host keeps its own folder.
 - The data stays on the sandbox disk until `sandpit rm`.
+- When the host does not have the folder, Sandpit makes an empty one.
+- You can delete the folder on the host and make it again, for example with
+  `rm -rf node_modules` and `npm install`. The sandbox keeps its own folder.
+
+### Shadow files
+
+`--shadow` also takes a file. Use it to hide a file from the agent, for
+example an `.env` file with keys:
+
+```console
+$ sandpit run claude --shadow .env --shadow config/key.pem
+```
+
+- The sandbox sees an empty file at first. It can write to this file, for
+  example to give its own test values. The data stays on the sandbox disk
+  until `sandpit rm`.
+- Your file on the host does not change.
+- You can change the file on the host while the sandbox runs. The sandbox
+  does not see the change.
+- In the sandbox, a program can write to the file. It cannot delete the file,
+  and it cannot rename another file over it: the error is
+  `Device or resource busy`. Thus `sed -i` and `git checkout` fail on it.
+
+The type of the path comes from the host when you make the sandbox. When the
+host does not have the path, Sandpit makes a folder. To get a file, put
+`:file` at the end of the path:
+
+```console
+$ sandpit run claude --shadow .env:file
+```
+
+Use this form in an environment file (`sandpit.yaml`) that other persons
+use: not each person has an `.env` file. `sandpit inspect <name>` shows
+`(file)` after each shadow file.
+
+A shadow file does not hide these copies of the data:
+
+- **Other names of the file.** Examples are a backup file of an editor
+  (`.env~`), a hard link and `.env.local`. Give a shadow for each one.
+- **The history of the repository.** When Git tracks the file, the agent can
+  read it with `git show HEAD:.env`.
+- **A change that you make while the agent looks.** Many editors save a new
+  file and rename it over the old one. Sandpit then hides the new file again.
+  This takes some milliseconds, and an agent that reads the path all the time
+  can see the new file in this time. Before you put a new secret in the file,
+  stop the sandbox.
+- **An agent that works against you.** The agent can rename the folder of the
+  file, and it can use `sudo` to remove the mount. It can then read the file,
+  at the latest after the next start of the sandbox.
+
+Thus a shadow file stops an agent that reads too much, but it does not stop
+hostile code. To be sure that an agent cannot read a secret, do not put it in
+the workspace. Give it as a [custom secret](credentials.md#custom-secrets), or
+use [clone mode](#clone-mode): the clone has the files that Git tracks, and
+other files only when you ask for them.
 
 ## Copy files
 
@@ -1285,8 +1341,8 @@ When you make a sandbox, the daemon checks the workspace and shows warnings.
 | Hard link | A workspace file has more than one link. A hard link to a file outside the workspace lets the agent change that file. |
 | Network folder | The workspace is on network or cloud-synced storage. Each read and write then crosses the network, and the sandbox is slow. |
 
-The check looks at up to 50000 files. It skips `.git` and the shadow
-folders.
+The check looks at up to 50000 files. It skips `.git`, the shadow folders
+and the shadow files.
 
 In review mode, the check looks only for a network folder. The sandbox
 cannot write the host files, so a hard link in the workspace is no risk.

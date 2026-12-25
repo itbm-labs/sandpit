@@ -429,7 +429,7 @@ When only the changes move as a layer, these parts also stay behind:
 - The files in `/tmp`, `/var/tmp` and `/run`.
 - The Docker data. Docker in the sandbox starts with no images and no
   containers.
-- The shadow folders. They start empty.
+- The shadow folders and files. They start empty.
 
 The target keeps the changes as the template
 `sandpit.invalid/moved-NAME:ID`, where `ID` is the start of the new
