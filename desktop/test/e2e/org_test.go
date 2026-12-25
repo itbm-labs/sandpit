@@ -23,12 +23,19 @@ const orgSinkValue = "Bearer e2e-sink-value-5150"
 func addOrgDemo(f *clienttest.Server, now time.Time) {
 	f.SetOrgPolicy(activeOrgPolicy(now))
 	f.SetEventSinks([]api.EventSink{
-		{Name: "audit-file", Type: api.EventSinkTypeJsonl, Format: api.EventSinkFormatSandpit, State: api.EventSinkStateOk, Delivered: ptr(int64(1820))},
+		{
+			Name: "audit-file", Type: api.EventSinkTypeJsonl, Format: api.EventSinkFormatSandpit, State: api.EventSinkStateOk,
+			Delivered: ptr(int64(1820)), Failed: ptr(int64(0)), Dropped: ptr(int64(0)), Queued: ptr(0),
+		},
 		{
 			Name: "otel", Type: api.EventSinkTypeOtlp, Protocol: ptr(api.EventSinkProtocolHTTPProtobuf), Format: api.EventSinkFormatOcsf,
-			State: api.EventSinkStateFailing, Delivered: ptr(int64(12)), Failed: ptr(int64(3)), LastError: ptr("HTTP status 401: the collector refused the credential"),
+			State: api.EventSinkStateFailing, Delivered: ptr(int64(12)), Failed: ptr(int64(3)), Dropped: ptr(int64(0)), Queued: ptr(2),
+			LastError: ptr("HTTP status 401: the collector refused the credential"),
 		},
-		{Name: "acme-siem", Type: api.EventSinkTypeHTTP, Format: api.EventSinkFormatOcsf, State: api.EventSinkStateOk, Locked: true},
+		{
+			Name: "acme-siem", Type: api.EventSinkTypeHTTP, Format: api.EventSinkFormatOcsf, State: api.EventSinkStateOk, Locked: true,
+			Delivered: ptr(int64(640)), Failed: ptr(int64(0)), Dropped: ptr(int64(0)), Queued: ptr(0),
+		},
 	})
 	f.SetDriverPlugins([]api.DriverPlugin{
 		{
