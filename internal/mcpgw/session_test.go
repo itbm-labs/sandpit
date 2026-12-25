@@ -13,6 +13,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -423,24 +424,43 @@ func TestSessionLimit(t *testing.T) {
 // TestSessionExpiry checks that a session ends after the idle time, and
 // that its upstream closes.
 func TestSessionExpiry(t *testing.T) {
+	const idle = 300 * time.Millisecond
 	ups := &upstreamList{}
-	h := newSessionHarness(t, ups.connect, func(o *Options) { o.sessionIdle = 300 * time.Millisecond }, def("srv"))
-	cs := h.connectWith("/mcp", nil)
-	toolNames(t, cs)
-	if ups.count() != 1 {
-		t.Fatalf("upstreams = %d", ups.count())
-	}
-	// Requests keep the session open.
-	for range 4 {
-		time.Sleep(100 * time.Millisecond)
-		if err := cs.Ping(context.Background(), nil); err != nil {
-			t.Fatalf("ping: %v", err)
+	h := newSessionHarness(t, ups.connect, func(o *Options) { o.sessionIdle = idle }, def("srv"))
+	// use makes a session and sends requests for longer than the idle time.
+	// inTime is false when the host was too slow to send them in time. Then
+	// the session can end, which tells nothing.
+	use := func() (cs *mcp.ClientSession, inTime bool) {
+		last := time.Now() // before the last request
+		cs = h.connectWith("/mcp", nil)
+		_, err := cs.ListTools(context.Background(), nil)
+		for start := time.Now(); err == nil && time.Since(start) < idle+idle/3; {
+			if time.Since(last) >= idle {
+				return cs, false
+			}
+			last = time.Now()
+			time.Sleep(idle / 10)
+			err = cs.Ping(context.Background(), nil)
 		}
+		guests, open := h.guests(), ups.open()
+		if time.Since(last) >= idle {
+			return cs, false
+		}
+		// Requests keep the session open.
+		if err != nil || guests != 1 || open != 1 {
+			t.Fatalf("the session ended while the client used it: error %v, %d sessions, %d upstreams", err, guests, open)
+		}
+		return cs, true
 	}
-	if ups.get(0).isClosed() || h.guests() != 1 {
-		t.Fatal("the session ended while the client used it")
+	ended := func() bool { return h.guests() == 0 && ups.open() == 0 }
+	cs, inTime := use()
+	for start := time.Now(); !inTime; cs, inTime = use() {
+		if time.Since(start) > waittest.Limit {
+			t.Fatal("the host is too slow for this test")
+		}
+		waitUntil(t, "the end of the last session", ended)
 	}
-	waitUntil(t, "the end of the idle session", func() bool { return h.guests() == 0 && ups.get(0).isClosed() })
+	waitUntil(t, "the end of the idle session", ended)
 	resp, _ := h.rawPost(h.httpClient(h.sb.Token), "/mcp", "2025-11-25", pingBody, withSession(cs.ID()))
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("expired session: status %d, want 404", resp.StatusCode)

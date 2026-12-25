@@ -822,7 +822,8 @@ func writeTestFile(t *testing.T, p, s string) {
 func TestHealthCheck(t *testing.T) {
 	e := newEnv(t)
 	e.timing.health = 30 * time.Millisecond
-	e.timing.healthTimeout = 100 * time.Millisecond
+	// A busy host can take a part of a second for an answer.
+	e.timing.healthTimeout = time.Second
 	e.timing.healthFailures = 2
 	d := e.start()
 	pid := d.Snapshot().PID

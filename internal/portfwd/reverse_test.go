@@ -554,9 +554,9 @@ func TestReverserUDP(t *testing.T) {
 	if got, err := readDatagram(t, c2.st); err != nil || string(got) != "again" {
 		t.Fatalf("second flow: %q, %v", got, err)
 	}
-	if r.Active() != 1 {
-		t.Fatalf("Active() = %d, want 1", r.Active())
-	}
+	// The Reverser gives the result of the first flow a moment before it
+	// takes the flow off the count.
+	waitFor(t, "one open flow", func() bool { return r.Active() == 1 })
 }
 
 // smallConn is a UDP connection with the limits of macOS: a datagram that
