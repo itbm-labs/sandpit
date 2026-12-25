@@ -68,8 +68,8 @@ type createPlan struct {
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
 	// tplRef is then empty until the kits are composed.
 	kits *kitRequest
-	// move is the move import that makes the sandbox, or nil
-	// (move_import.go).
+	// move is the move import (move_import.go) or the fork (fork.go) that
+	// makes the sandbox, or nil.
 	move *moveCreate
 }
 
@@ -167,7 +167,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	tplRef := ""
 	if mv != nil {
-		// The import put the template in the store.
+		// The template is in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
 		ref := req.Template
@@ -253,9 +253,14 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	// The Docker Engine is on when the setting and the organisation
-	// policy allow it. A helper sandbox has none. A kit sandbox gets it
-	// only from dockerd@1 (kit_dockerd.go).
-	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && kitReq == nil && !mv.hasKits()
+	// policy allow it. A fork keeps the value of its source in place of the
+	// setting. A helper sandbox has none. A kit sandbox gets it only from
+	// dockerd@1 (kit_dockerd.go).
+	docker := s.DockerEnabled()
+	if mv != nil && mv.fork != nil {
+		docker = mv.fork.docker
+	}
+	docker = docker && oc.DockerAllowed() && req.helper == nil && kitReq == nil && !mv.hasKits()
 	limited := slices.Clone(chk.Limited)
 	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
@@ -289,7 +294,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, newError(CodeConflict, "Try again.", "the name %s is taken", req.Name)
 	}
 	if mv != nil {
-		// An import never uses a sandbox that exists.
+		// An import and a fork never use a sandbox that exists.
 		if xerr := m.checkMoveLocked(mv, req.Name, ag.Name, mode, ws); xerr != nil {
 			m.mu.Unlock()
 			return nil, xerr
@@ -404,7 +409,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	m.byName[name] = e
 	m.mu.Unlock()
 	if mv != nil {
-		// The import operation runs the create.
+		// The operation of the import or of the fork runs the create.
 		mv.e, mv.plan = e, plan
 		return nil, nil
 	}
@@ -492,8 +497,16 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
-	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
-		return fail(err)
+	} else {
+		ref := p.tplRef
+		if p.move != nil && p.move.fork != nil {
+			// The reference can name a newer template now, and the disk of
+			// a fork fits only the template of its source.
+			ref = p.move.digest
+		}
+		if tpl, release, err = m.resolveTemplate(ctx, e, ref, progress); err != nil {
+			return fail(err)
+		}
 	}
 	// The lease keeps the template until the sandbox records its digest:
 	// from then on, digestInUse reports it.
@@ -561,6 +574,16 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 			return fail(err)
 		}
 	}
+	if p.move != nil && p.move.fork != nil {
+		// The copy of the disk, before the digest: after a stop of the
+		// daemon in between, the sandbox has no digest, so it has the error
+		// state, and never an empty disk (finishCreate).
+		progress("placing the disk")
+		if err := p.move.fork.place(ctx); err != nil {
+			return fail(newError(CodeInternal, "", "cannot place the disk of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
+		}
+		m.step("fork-placed")
+	}
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest}
 	if p.mode == ModeMountless {
@@ -592,13 +615,24 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	}
 	m.setState(e, StateStopped, "")
 	m.runHooks(hookCreate, e)
-	if p.start {
+	return m.startAtCreate(ctx, e, p.start, opID)
+}
+
+// startAtCreate starts the sandbox of a create, when start is true, and
+// returns it. The caller holds the operation lock.
+func (m *manager) startAtCreate(ctx context.Context, e *entry, start bool, opID string) (*Sandbox, *templates.Template, error) {
+	warning := ""
+	if start {
+		warning = m.checkpointAtStart(ctx, e, opID)
 		if err := m.doStart(ctx, e, opID); err != nil {
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
 		}
 	}
-	sb, _ = m.snapshot(e)
+	sb, _ := m.snapshot(e)
+	if warning != "" {
+		sb.Warnings = append(sb.Warnings, warning)
+	}
 	return sb, nil, nil
 }
 
@@ -611,14 +645,7 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 	if xerr := m.checkGone(e); xerr != nil {
 		return nil, nil, xerr
 	}
-	if start {
-		if err := m.doStart(ctx, e, opID); err != nil {
-			sb, _ := m.snapshot(e)
-			return sb, nil, err
-		}
-	}
-	sb, _ := m.snapshot(e)
-	return sb, nil, nil
+	return m.startAtCreate(ctx, e, start, opID)
 }
 
 // checkGone returns a not-found error when the sandbox was removed.
@@ -1805,11 +1832,12 @@ func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr
 // allocNameLocked returns base, or base with a suffix when another sandbox
 // has the name.
 func (m *manager) allocNameLocked(base string) (string, *Error) {
-	if m.byName[base] == nil {
+	free := func(n string) bool { return m.byName[n] == nil && !m.reserved[n] }
+	if free(base) {
 		return base, nil
 	}
 	for range 32 {
-		if n := withSuffix(base); m.byName[n] == nil {
+		if n := withSuffix(base); free(n) {
 			return n, nil
 		}
 	}

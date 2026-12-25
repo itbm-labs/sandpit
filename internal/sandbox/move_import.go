@@ -60,8 +60,8 @@ const (
 // longer than importTimeout.
 var errMoveTimeout = errors.New("the sandbox import took too long")
 
-// moveCreate is what an import gives to createWith: the parts of the new
-// sandbox that a create request does not have.
+// moveCreate is what an import or a fork gives to createWith: the parts of
+// the new sandbox that a create request does not have.
 type moveCreate struct {
 	// id is the ID of the new sandbox. The import chooses it first,
 	// because the template of the sandbox names it.
@@ -83,6 +83,8 @@ type moveCreate struct {
 	// with kits, only dockerd@1 turns the Docker Engine on, and the agent
 	// labels of the image do not apply.
 	kits bool
+	// fork is what a fork adds, or nil (fork.go).
+	fork *forkCreate
 
 	// createWith sets e and plan. The import then holds the operation
 	// lock of e, and it runs runCreate.
@@ -1368,16 +1370,23 @@ func (m *manager) addMovedRules(name string, rules []policy.Rule) ([]string, err
 	return warnings, nil
 }
 
-// checkMoveLocked checks the new sandbox of an import in createWith: the
-// name and the ID must be free, and no sandbox of the agent may use the
-// workspace. The import never uses a sandbox that exists. The caller
-// holds m.mu.
+// checkMoveLocked checks the new sandbox of an import or a fork in
+// createWith: the name and the ID must be free, and no sandbox of the agent
+// may use the workspace of an import. An import and a fork never use a
+// sandbox that exists. The caller holds m.mu.
 func (m *manager) checkMoveLocked(mv *moveCreate, name, agent string, mode Mode, ws workspace.Info) *Error {
 	if e := m.byName[name]; e != nil {
+		if mv.fork != nil {
+			return errForkName(name)
+		}
 		return newError(CodeConflict, "Give another name with --name.", "the name %s is taken on this host", name)
 	}
 	if m.byID[mv.id] != nil {
 		return newError(CodeConflict, "Try again.", "the sandbox ID %s is taken", mv.id)
+	}
+	if mv.fork != nil {
+		// A fork can share the workspace with its source.
+		return nil
 	}
 	if mode == ModeDirect || mode == ModeReview {
 		if e := m.findReuseLocked(agent, mode, ws, nil); e != nil {
@@ -1449,7 +1458,16 @@ func (m *manager) removeMovedTemplate(sb *Sandbox) {
 		return
 	}
 	t, err := m.tpl.Get(sb.Template.Digest)
-	if err != nil || !movedTemplate(t, sb.ID) {
+	if err != nil {
+		return
+	}
+	id := sb.ID
+	if o := t.Config.Labels[LabelMovedSandbox]; sb.ForkedFrom != nil && o != "" {
+		// A fork of a moved sandbox uses the same template, and it can be
+		// the last user.
+		id = o
+	}
+	if !movedTemplate(t, id) {
 		return
 	}
 	switch err := m.tpl.Remove(t.Digest, m.digestInUse); {

@@ -46,10 +46,14 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
 		}
+		warning := m.checkpointAtStart(ctx, e, opID)
 		err := m.doStart(ctx, e, opID)
 		sb, _ := m.snapshot(e)
 		// The answer shows the ports that failed to open.
 		sb.PortStatus = m.portStatus(e)
+		if warning != "" {
+			sb.Warnings = append(sb.Warnings, warning)
+		}
 		return sb, nil, err
 	})
 }
@@ -72,6 +76,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	drv := m.drivers[sb.Backend]
 	if drv == nil {
 		return newError(CodeUnavailable, "Run: sandpit doctor", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
+	}
+	// A restore that did not finish: the disk can have files of two states.
+	if err := m.finishRestoreBefore(ctx, e); err != nil {
+		return err
 	}
 	progress := m.progress(opID, sb.Name)
 	// In clone mode, the first start has the state starting until the
@@ -795,6 +803,23 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
 			"sandbox %s is running", sb.Name)
 	}
+	// No checkpoint operation may use the checkpoints while they go. A
+	// comparison and a fork from a checkpoint stop.
+	m.mu.Lock()
+	e.cpClosing = true
+	if e.cpCancel != nil {
+		e.cpCancel(errPullRemoved)
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		e.cpClosing = false
+		m.mu.Unlock()
+	}()
+	if err := lockCheckpoints(ctx, e); err != nil {
+		return nil, asError(err, CodeUnavailable)
+	}
+	defer unlockCheckpoints(e)
 	// No change of the review state may write its file while the folders
 	// of the sandbox go (reviewmode.go). Only a short step of a diff can
 	// hold the lock, because the remove holds the operation lock.
@@ -886,6 +911,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if err := drv.Remove(ctx, sb.ID); err != nil {
 			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 		}
+	}
+	if err := m.removeSandboxCheckpoints(sb.ID, sb.Backend); err != nil {
+		return nil, fail("cannot remove the checkpoints of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
 	for _, d := range []string{m.paths.SandboxDataDir(sb.ID), m.paths.SandboxRuntimeDir(sb.ID)} {
 		if err := os.RemoveAll(d); err != nil {

@@ -288,6 +288,9 @@ func (m *manager) runSave(ctx context.Context, opID string, e *entry, ref string
 	if xerr := checkSave(sb, req, running); xerr != nil {
 		return sb, nil, xerr
 	}
+	if xerr := m.checkRestoring(sb); xerr != nil {
+		return sb, nil, xerr
+	}
 	progress := m.progress(opID, sb.Name)
 	stopped := false
 	if running {

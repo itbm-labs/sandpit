@@ -10,8 +10,7 @@
 // save) run in the background. They return an Operation at once.
 // RunHostOp runs a long operation that belongs to no sandbox, for example
 // an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
-// operation of the kind OpSecretLogin or OpTemplateSave that has not
-// ended.
+// operation that has not ended, when its kind allows it (cancelKinds).
 //
 // # Backends
 //
@@ -216,6 +215,27 @@
 // than the disk usage of the sandbox plus 1 GiB in the templates folder
 // gives CodeUnavailable. CancelOperation stops a save: the export stops,
 // and the store removes the part of the layer that it wrote.
+//
+// # Checkpoints and forks
+//
+// CreateCheckpoint copies the disk of a sandbox, and the workspace on the
+// host when the sandbox shows it. The sandbox can run on: only the last
+// step of the copy pauses its writes. RestoreCheckpoint puts a checkpoint
+// back, and first keeps the state of now in a checkpoint of its own.
+// DiffCheckpoint compares a checkpoint with another one or with the state
+// of now, and RemoveCheckpoint removes one. The manager makes checkpoints
+// itself before a run of the agent and before an apply, when the settings
+// ask for them (config.Checkpoints), and it keeps only the newest ones of
+// these. A checkpoint has no memory state, so a restore stops the
+// processes of the sandbox. A copy of the workspace is in a Git repository
+// of the daemon (package gitsnap), and never in the repository of the user.
+//
+// Fork makes a new sandbox from the disk and the settings of a sandbox, or
+// from one of its checkpoints. The fork works on the same workspace, or on
+// a new folder or a new Git worktree with a copy of the files. The driver
+// must implement backend.Snapshotter for a checkpoint and for a fork. The
+// files checkpoint.go, checkpoint_restore.go, checkpoint_diff.go and
+// fork.go describe the steps and what a stop of the daemon leaves.
 //
 // # Labels
 //
@@ -498,6 +518,10 @@ type Sandbox struct {
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
 	Kit *KitSummary `json:"kit,omitempty"`
+	// ForkedFrom is the sandbox that a fork made this sandbox from, or nil.
+	ForkedFrom *ForkSource `json:"forked_from,omitempty"`
+	// Checkpoints is filled by Get and List: the number of checkpoints.
+	Checkpoints int `json:"-"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -645,6 +669,12 @@ const (
 	OpRecreate = "sandbox.recreate"
 	// OpMCPLogin is an OAuth login on the host for an MCP server.
 	OpMCPLogin = "mcp.login"
+	// OpCheckpointCreate makes a checkpoint of a sandbox.
+	OpCheckpointCreate = "checkpoint.create"
+	// OpCheckpointRestore puts the state of a checkpoint back.
+	OpCheckpointRestore = "checkpoint.restore"
+	// OpFork makes a new sandbox from the state of a sandbox.
+	OpFork = "sandbox.fork"
 )
 
 // Operation is a long operation.
@@ -659,6 +689,10 @@ type Operation struct {
 	Template   *templates.Template `json:"template,omitempty"`
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
+	// Checkpoint is the checkpoint that the operation made, or nil: the
+	// checkpoint of an OpCheckpointCreate, and the state that an
+	// OpCheckpointRestore replaced.
+	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
 	// Login is the OAuth login on the host of an operation of the kind
 	// OpSecretLogin or OpMCPLogin, or nil. The function of RunHostOp sets it with
 	// SetOperationLogin. Its AuthorizeURL has the state value of the
@@ -708,6 +742,10 @@ type Usage struct {
 	ID    string
 	Name  string
 	Bytes int64
+	// CheckpointBytes are the bytes of the checkpoints. Bytes does not
+	// have them. On a file system with clones, blocks that a checkpoint
+	// shares with the sandbox can count two times.
+	CheckpointBytes int64
 }
 
 // Options configure a Manager.

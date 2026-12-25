@@ -404,6 +404,26 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// freeze, when it is not nil, serves each OpDiskFreeze call. Nil answers
+	// OK, waits for the byte of the daemon and answers OK again. The calls
+	// need guestproto.FeatureDiskFreeze in features. frozen tells that a
+	// call of the default waits.
+	freeze func(st net.Conn)
+	frozen atomic.Bool
+}
+
+// serveFreeze serves one OpDiskFreeze call.
+func (g *fakeGuest) serveFreeze(st net.Conn) {
+	g.frozen.Store(true)
+	defer g.frozen.Store(false)
+	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
+		return
+	}
+	if _, err := io.ReadFull(st, make([]byte, 1)); err != nil {
+		return
+	}
+	g.frozen.Store(false)
+	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -701,6 +721,18 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		reverse(req, st)
+	case guestproto.OpDiskFreeze:
+		g.mu.Lock()
+		supported, freeze := slices.Contains(g.features, guestproto.FeatureDiskFreeze), g.freeze
+		g.mu.Unlock()
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+		case freeze != nil:
+			freeze(st)
+		default:
+			g.serveFreeze(st)
+		}
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:
@@ -771,6 +803,9 @@ type testEnv struct {
 	// rr, when it is not nil, is the driver of the manager in place of
 	// drv: drv with backend.ReviewReader (withReviewReader).
 	rr *reviewDriver
+	// snap, when it is not nil, is the driver of the manager in place of
+	// drv: drv with backend.Snapshotter (withSnapshots).
+	snap *snapDriver
 
 	smu      sync.Mutex
 	settings config.Settings
@@ -895,6 +930,9 @@ func (te *testEnv) options() Options {
 	var drv backend.Driver = te.drv
 	if te.rr != nil {
 		drv = te.rr
+	}
+	if te.snap != nil {
+		drv = te.snap
 	}
 	return Options{
 		Paths:     te.paths,

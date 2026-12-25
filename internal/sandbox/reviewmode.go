@@ -333,11 +333,16 @@ func checkReviewState(st *review.State) error {
 // saveReview writes the review state file of the sandbox id. It does not
 // make the data folder: a sandbox that was removed gets no file.
 func (m *manager) saveReview(id string, st *review.State) error {
+	return writeReviewState(m.paths.SandboxDataDir(id), st)
+}
+
+// writeReviewState writes the review state file in the folder dir.
+func writeReviewState(dir string, st *review.State) error {
 	data, err := json.Marshal(reviewStateData{Version: reviewStateVersion, State: st})
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
+	return writeFileAtomic(filepath.Join(dir, reviewStateFile), data)
 }
 
 // reviewState returns the review state of e. Nobody changes it: copy it
@@ -761,6 +766,9 @@ func (m *manager) openReview(ctx context.Context, e *entry, locked, running bool
 				"sandbox %s is not running, and the %s backend cannot read the changes of a stopped sandbox", sb.Name, sb.Backend))
 		}
 		if locked || unlock != nil {
+			if xerr := m.checkRestoring(sb); xerr != nil {
+				return fail(xerr)
+			}
 			return m.newReviewRun(e, sb, mt, &readerReview{r: rr, id: sb.ID}, unlock)
 		}
 		if err := lockEntry(ctx, e); err != nil {
@@ -1102,6 +1110,13 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 		return nil, xerr
 	}
 	defer r.close()
+	// The state of the workspace before the apply, for an undo.
+	var cp *Checkpoint
+	if !req.DryRun && !req.Discard {
+		cp = m.checkpointBeforeApply(ctx, e)
+	}
+	applied := 0
+	defer func() { m.settleApplyCheckpoint(e, cp, applied) }()
 	if err := lockReview(ctx, e); err != nil {
 		return nil, asError(err, CodeUnavailable)
 	}
@@ -1128,6 +1143,9 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 	// write the state after each apply that did something.
 	if res != nil && res.Applied > 0 && !req.DryRun {
 		old = nil
+		if applied = res.Applied; cp != nil {
+			res.Checkpoint = cp.ID
+		}
 	}
 	m.updateReview(e, old, st)
 	if res != nil && !req.DryRun {
