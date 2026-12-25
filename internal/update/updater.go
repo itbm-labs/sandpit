@@ -124,6 +124,9 @@ func (u *Updater) download(ctx context.Context, v Version, names []string, dir s
 			continue
 		}
 		file := filepath.Join(dir, name)
+		if have, err := fileSum(file); err == nil && have == sum {
+			return file, nil
+		}
 		err := u.fetch(ctx, u.Source.file(v, name), file, sum)
 		if errors.Is(err, errNotFound) && strings.Contains(name, "~") {
 			// GitHub writes a "~" in the name of a release file as ".".
@@ -132,6 +135,20 @@ func (u *Updater) download(ctx context.Context, v Version, names []string, dir s
 		return file, err
 	}
 	return "", fmt.Errorf("the release %s has no file %s for this computer", v, names[0])
+}
+
+// fileSum returns the SHA-256 of a file.
+func fileSum(file string) (string, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // fetch downloads addr to file and checks its SHA-256.
@@ -184,22 +201,28 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 }
 
 // Package downloads the .deb or .rpm package of a release into the folder
-// dir, for the package manager. It first removes the other files of dir.
+// dir, for the package manager. It does not download a package again that dir
+// has already. It removes the other files of dir.
 func (u *Updater) Package(ctx context.Context, kind Kind, v Version, dir string) (string, error) {
 	names := packageNames(kind, v)
 	if names == nil {
 		return "", fmt.Errorf("a release has no %s package", kind)
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
 	file, err := u.download(ctx, v, names, dir)
 	if err != nil {
-		os.RemoveAll(dir)
 		return "", err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if e.Name() != filepath.Base(file) {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
 	}
 	return file, nil
 }

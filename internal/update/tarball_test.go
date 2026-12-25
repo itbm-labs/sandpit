@@ -483,7 +483,11 @@ func TestPackage(t *testing.T) {
 	s.Remove("0.3.0-rc.1", deb)
 	u := s.updater(t)
 	dir := filepath.Join(t.TempDir(), "updates")
-	for kind, want := range map[Kind]string{KindDeb: deb, KindRPM: rpm} {
+	for _, c := range []struct {
+		kind Kind
+		want string
+	}{{KindDeb, deb}, {KindRPM, rpm}} {
+		kind, want := c.kind, c.want
 		file, err := u.Package(t.Context(), kind, mustVersion(t, "0.3.0-rc.1"), dir)
 		if err != nil || file != filepath.Join(dir, want) {
 			t.Fatalf("%s: %q, %v", kind, file, err)
@@ -495,8 +499,39 @@ func TestPackage(t *testing.T) {
 	if _, err := u.Package(t.Context(), KindDeb, mustVersion(t, "0.9.0"), dir); err == nil {
 		t.Error("Package gives a release that does not exist")
 	}
-	if _, err := os.Stat(dir); err == nil {
-		t.Error("the folder stays after an error")
+
+	// The second time, the package is there already.
+	downloads := func() (n int) {
+		for _, p := range s.Paths() {
+			if strings.HasSuffix(p, ".rpm") {
+				n++
+			}
+		}
+		return n
+	}
+	n := downloads()
+	if _, err := u.Package(t.Context(), KindRPM, mustVersion(t, "0.3.0-rc.1"), dir); err != nil || downloads() != n {
+		t.Errorf("Package downloads the same file again (%v)", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, rpm), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Package(t.Context(), KindRPM, mustVersion(t, "0.3.0-rc.1"), dir); err != nil || downloads() != n+1 {
+		t.Errorf("Package does not replace a damaged file (%v)", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, rpm)); err != nil || string(data) != "rpm" {
+		t.Errorf("the package: %q, %v", data, err)
+	}
+	// An error leaves no part of a file.
+	s.Set("0.3.0-rc.1", rpm, []byte("changed"))
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Package(t.Context(), KindRPM, mustVersion(t, "0.3.0-rc.1"), dir); err == nil {
+		t.Error("Package gives a file with a wrong SHA-256")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("after an error, the folder has %v, %v", entries, err)
 	}
 	if _, err := u.Package(t.Context(), KindBrew, mustVersion(t, "0.3.0-rc.1"), dir); err == nil {
 		t.Error("Package gives a file for Homebrew")
