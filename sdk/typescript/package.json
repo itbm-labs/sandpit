@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "22.20.7",
+    "@types/node": "26.6.12",
     "eslint": "10.15.0",
     "fast-check": "4.11.0",
     "globals": "17.14.0",
