@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -388,6 +389,11 @@ func (v *detailView) infoView(w, h int) string {
 	}
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		add("Review", count(sb.Review.Pending, "change waits", "changes wait"))
+	}
+	if cl := sb.Clone; cl != nil {
+		if s := cloneinfo.Short(derefInt(cl.UnfetchedCommits)+derefInt(cl.UnmergedCommits), derefInt(cl.UncommittedFiles), derefInt(cl.Stashes)); s != "" {
+			add("Clone", s+" to take")
+		}
 	}
 	if sb.Kit != nil && len(sb.Kit.Refs) > 0 {
 		add("Kits", termtext.OneLine(strings.Join(sb.Kit.Refs, ", "), maxErrorText))

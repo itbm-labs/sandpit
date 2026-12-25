@@ -193,7 +193,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 				return ri, err
 			}
 			a.out.Progress(it.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-			if err := a.remove(ctx, sb.Name); err != nil {
+			if err := a.remove(ctx, sb.Name, &ri); err != nil {
 				return ri, err
 			}
 			// The daemon removes the MCP server definitions of the scope
@@ -264,7 +264,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		// Remove the sandbox also when ctx is cancelled.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if rerr := a.remove(rctx, sb.Name); rerr != nil {
+		if rerr := a.remove(rctx, sb.Name, &ri); rerr != nil {
 			a.warn(&ri, "cannot remove the new sandbox "+cleanText(sb.Name, 128)+": "+cleanText(rerr.Error(), 512))
 			ri.Action = action
 			return ri, err
@@ -427,7 +427,7 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 	a.out.Progress(key, "Removing the new sandbox "+cleanText(name, 128)+", because it is not complete")
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if err := a.remove(rctx, name); err != nil {
+	if err := a.remove(rctx, name, ri); err != nil {
 		a.warn(ri, "cannot remove the new sandbox "+cleanText(name, 128)+": "+cleanText(err.Error(), 512))
 	}
 }
@@ -711,13 +711,20 @@ func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
 	return a.c.GetSandbox(ctx, name)
 }
 
-// remove removes a sandbox and its disk, also when it runs.
-func (a *applier) remove(ctx context.Context, name string) error {
+// remove removes a sandbox and its disk, also when it runs. It adds the
+// warnings of the daemon to ri, for example about commits that the remove
+// deleted.
+func (a *applier) remove(ctx context.Context, name string, ri *ResultItem) error {
 	op, err := a.c.RemoveSandbox(ctx, name, true)
 	if err != nil {
 		return err
 	}
-	_, err = a.c.Wait(ctx, op.Id)
+	op, err = a.c.Wait(ctx, op.Id)
+	if err == nil && op.Sandbox != nil && op.Sandbox.Warnings != nil {
+		for _, w := range *op.Sandbox.Warnings {
+			a.warn(ri, cleanText(w, 1024))
+		}
+	}
 	return err
 }
 
@@ -826,7 +833,7 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 	}
 	if remove {
 		a.out.Progress(ri.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-		if err := a.remove(ctx, sb.Name); err != nil {
+		if err := a.remove(ctx, sb.Name, ri); err != nil {
 			return err
 		}
 		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil

@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -281,15 +282,43 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(sb.Review.Pending, "change", "changes")))
 	}
-	if sb.Mode == api.Clone {
-		lines = append(lines, "Commits that you did not fetch from the clone are lost.")
-	}
+	lines = append(lines, cloneRemoveLines(sb)...)
 	return prompt{
 		question: "Remove the sandbox " + name + "?",
 		lines:    lines,
 		yesLabel: "remove",
 		yes:      t.run(actRemove, sb.Name),
 	}
+}
+
+// cloneRemoveLines tells what the remove of a sandbox in clone mode deletes.
+// The numbers are from the last check of the daemon. An older daemon gives no
+// numbers.
+func cloneRemoveLines(sb api.Sandbox) []string {
+	cl := sb.Clone
+	if sb.Mode != api.Clone || cl == nil || !cl.Ready {
+		return nil
+	}
+	lost := cloneinfo.Lost(derefInt(cl.UnfetchedCommits), derefInt(cl.UncommittedFiles), derefInt(cl.Stashes))
+	unchecked := cl.Unchecked == nil || *cl.Unchecked
+	var lines []string
+	switch {
+	case lost != "" && unchecked:
+		lines = append(lines, "At the last check, the clone had "+lost+". They are lost.")
+	case lost != "":
+		lines = append(lines, "The clone has "+lost+". They are lost.")
+	}
+	if unchecked {
+		lines = append(lines, "Commits that are not on the host are lost.")
+	}
+	return lines
+}
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 // run returns the command of an action on a sandbox. The command waits for

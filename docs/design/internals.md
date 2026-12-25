@@ -1121,12 +1121,47 @@ stays read-only for the guest:
    failed clone gives the state `error`. A stop during the clone gives the
    state `stopped`, and the next start tries again.
 5. Remove removes the remote only when its URL is still `sandpit::<name>`
-   (`workspace.RemoveRemote`). A remote that the user changed stays.
+   (`workspace.RemoveRemote`). A remote that the user changed stays. The
+   branches `refs/remotes/sandpit-<name>/*` with commits that no other ref
+   has stay too. A create with the same name moves them to
+   `sandpit-<name>_<N>` (`workspace.KeepRemoteRefs`).
+
+The commits of the agent are only on the sandbox disk. The manager checks the
+clone at a stop, before a forced remove of a running sandbox, and at
+`POST /v1/sandboxes/{id}/clone/check`, which the CLI calls after an attach
+(`internal/sandbox/clonesync.go`):
+
+1. A shell script in the guest gives the branches, the HEAD, the number of
+   new commits, the number of stash entries and the entries of `git status`.
+   The manager parses this answer with limits (`probeParser`).
+2. When the host lacks a commit and `clone.auto_fetch` is on, a second script
+   writes a bundle into the Git folder of the clone. The script waits for a
+   line on stdin, because the guest drops the output of a command that nobody
+   reads. The bundle goes through a file and not through stdout, because an
+   exec stream has no back pressure.
+3. The manager reads the bundle header (`workspace.ReadBundle`), and gives
+   the pack, at most 1 GiB, to `git unpack-objects --strict` when it is
+   small, else to `git index-pack --strict --fix-thin`.
+4. The manager checks that the new commits are complete, and writes
+   `refs/remotes/sandpit-<name>/*` with `git update-ref`.
+5. The manager counts the commits that no ref of the host has
+   (`unfetched_commits`) and the commits that only the refs of the remote
+   have (`unmerged_commits`), and writes the numbers to `sandbox.json`.
+
+The agent can change the config of a host repository that another sandbox has
+in direct mode, so the manager does not trust the config. The commands on
+objects run with a private Git directory that has only the plain keys of the
+config (`workspace.ObjectStore`). A check that fails never stops the stop or
+the remove: `clone.unchecked` stays true, and the remove gives a warning. Get
+and List count the commits on the host again when the refs changed
+(`workspace.RefsFingerprint`), so a merge changes the numbers at once.
 
 `git-remote-sandpit` is the `sandpit` binary with another program name
-(`cli.IsGitRemoteHelper`). It offers only the `connect` capability, and it
-connects only to `git-upload-pack`. It refuses push and
-`git archive --remote`. For a fetch it checks with
+(`cli.IsGitRemoteHelper`). It connects only to `git-upload-pack`. It refuses
+push and `git archive --remote`. For a stopped sandbox whose commits are all
+on the host, it answers `fallback` to `connect`, and then gives the branches
+of the last check with the `list` command. The objects are in the repository
+already. For a fetch from a running sandbox, it checks with
 `GET /v1/sandboxes/NAME` that the sandbox is in clone mode, runs and has a
 ready clone. Then it runs `git upload-pack --strict --timeout=600
 <clone.path>/.git` through the exec API, as the agent user and with no TTY.

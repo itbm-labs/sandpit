@@ -98,29 +98,59 @@ The agent starts in the clone. Its files stay on the sandbox disk until
 
 #### Get the commits of the agent
 
-1. Make sure that the agent committed its work. Git fetches commits only,
-   not changes in the work tree of the clone.
-2. Fetch on the host, in the repository. The sandbox must run:
+Sandpit gets the commits of the agent into your repository for you. It does
+this when an agent session of `sandpit run` or `sandpit attach` ends, when
+the sandbox stops, and before `sandpit rm -f` removes a running sandbox. The
+commits come into the branches `sandpit-<name>/*`. Your branches and your
+files do not change.
 
-   ```console
-   $ git fetch sandpit-<name>
-   ```
+```console
+Sandbox claude-my-app has 2 commits that you did not merge. The branches sandpit-claude-my-app/* of /home/me/src/my-app have them. Merge them with: git -C /home/me/src/my-app merge sandpit-claude-my-app/main
+```
 
-3. Examine the commits, then merge them:
+1. Examine the commits:
 
    ```console
    $ git log main..sandpit-<name>/main
+   ```
+
+2. Merge them:
+
+   ```console
    $ git merge sandpit-<name>/main
    ```
 
-The fetch runs the Git remote helper `git-remote-sandpit`, which Git finds
+You can also get the commits at any time while the sandbox runs:
+
+```console
+$ git fetch sandpit-<name>
+```
+
+- Sandpit gets commits only. Changes that the agent did not commit stay in
+  the clone. `sandpit inspect <name>` shows the number of files with such
+  changes, and the number of Git stash entries.
+- When the HEAD of the clone is not on a branch, its commits come into the
+  branch `sandpit-<name>/detached-HEAD`.
+- Sandpit does not get the tags of the sandbox. To get them, run
+  `git fetch sandpit-<name> --tags` while the sandbox runs.
+- Sandpit does not get more than 1 GiB of new objects. `sandpit inspect`
+  then shows a note. Use `git fetch` for such a clone.
+- For a stopped sandbox, `git fetch sandpit-<name>` gives the branches that
+  Sandpit got at the stop. When Sandpit could not get them, the command
+  tells you to start the sandbox first.
+- To get the commits only with `git fetch`, set
+  [`clone.auto_fetch`](configuration.md#keys) to `false`. Sandpit then only
+  counts the commits.
+
+`git fetch` runs the Git remote helper `git-remote-sandpit`, which Git finds
 in `PATH`. The packages, the tarball and `make install` add it as a link to
 `sandpit`. `sandpit doctor` checks it. The fetch writes only
 `refs/remotes/sandpit-<name>/*`, and it gets no tags. A push to the remote
 is refused.
 
-The objects of a fetch come from the sandbox. By default, Git on the host
-does not check them. Tell Git to check each object that a fetch gets:
+The commits come from the sandbox, so do not trust them. Sandpit checks each
+object that it gets with the rules of `git fsck`. By default, `git fetch`
+does not do this. Tell Git to check each object that a fetch gets:
 
 ```console
 $ git config fetch.fsckObjects true
@@ -137,11 +167,29 @@ $ git config fetch.fsckObjects true
 
 #### Remove the sandbox
 
-`sandpit rm` removes the remote `sandpit-<name>` and its refs from the
-host repository, but only when its URL is still `sandpit::<name>`. If you
-changed the URL, the remote stays, and `sandpit rm` shows a warning.
-Commits that you did not fetch are lost with the sandbox disk. Fetch them
-before you remove the sandbox.
+`sandpit rm` deletes the clone with the sandbox disk. So `sandpit rm`,
+`sandpit prune`, the terminal UI and the desktop app ask first when the clone
+has work that is not on the host:
+
+```console
+$ sandpit rm claude-my-app
+Sandbox claude-my-app has 1 file that is not committed. Remove it and lose them? [y/N]
+```
+
+- The numbers come from the check at the last stop. When Sandpit could not
+  check the clone, for example because the host lost power, the question
+  tells you. Start and stop the sandbox to check the clone.
+- `sandpit rm -f` does not ask. For a running sandbox, it first gets the
+  commits. Then it shows a warning about the work that it deleted.
+- `sandpit rm` removes the remote `sandpit-<name>` from the host repository,
+  but only when its URL is still `sandpit::<name>`. If you changed the URL,
+  the remote stays, and `sandpit rm` shows a warning.
+- `sandpit rm` removes the branches `sandpit-<name>/*` that you merged. A
+  branch with commits that no other branch or tag has stays, and
+  `sandpit rm` shows its name. Delete such a branch with
+  `git branch -r -d sandpit-<name>/<branch>`.
+- When you make a sandbox with the same name again, Sandpit renames the
+  branches that stayed, for example to `sandpit-<name>_1/main`.
 
 ### Review mode
 

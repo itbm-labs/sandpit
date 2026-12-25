@@ -217,8 +217,9 @@ sandpit prune [flags]
 ```
 
 Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.
+question gives the number of changes of review mode that are not applied, and
+the work in clone mode that is not on the host. This work is lost with the
+disks.
 
 Options:
 
@@ -286,10 +287,14 @@ Aliases: `remove`.
 Rm removes sandboxes, their disks, their sandbox rules and their sandbox
 secrets. A running sandbox needs --force.
 
-For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
-the host repository, but only when its URL is still sandpit::NAME. Commits
-that you did not fetch are lost with the disk. Fetch them first:
-git fetch sandpit-NAME
+For a sandbox in clone mode, rm asks first when the clone has work that is
+not on the host: commits, files that are not committed or Git stash entries.
+The numbers come from the check at the last stop, which also gets the
+commits into the host repository (the setting clone.auto_fetch). With
+--force, rm does the same check on a running sandbox, does not ask, and
+warns about the work that it deleted. Rm removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Branches
+sandpit-NAME/* with commits that you did not merge stay.
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
@@ -299,7 +304,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
+| `-f, --force` | Stop a running sandbox first, and do not ask about work that is only in the sandbox. |
 
 ### sandpit run
 

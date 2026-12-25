@@ -792,9 +792,14 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	}
 	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
 	var ex *exitError
-	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
+	if err == nil || errors.As(err, &ex) {
 		// The attach ended: the agent exited, or the user detached.
-		a.reviewHint(ctx, c, sb.Name)
+		switch sb.Mode {
+		case api.Review:
+			a.reviewHint(ctx, c, sb.Name)
+		case api.Clone:
+			a.cloneHint(ctx, c, sb)
+		}
 	}
 	return err
 }
@@ -1125,6 +1130,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 		t.row("Clone:", clean(cl.Path)+", "+state)
 		t.row("Clone source:", clean(cl.Source))
 		t.row("Git remote:", clean(cl.Remote)+" (fetch with: git -C "+clean(cl.Source)+" fetch "+clean(cl.Remote)+")")
+		cloneRows(t, sb)
 	}
 	t.row("Backend:", sb.Backend)
 	tpl := sb.Template.Ref
@@ -1321,10 +1327,14 @@ func (a *app) rmCmd() *cobra.Command {
 		Long: `Rm removes sandboxes, their disks, their sandbox rules and their sandbox
 secrets. A running sandbox needs --force.
 
-For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
-the host repository, but only when its URL is still sandpit::NAME. Commits
-that you did not fetch are lost with the disk. Fetch them first:
-git fetch sandpit-NAME
+For a sandbox in clone mode, rm asks first when the clone has work that is
+not on the host: commits, files that are not committed or Git stash entries.
+The numbers come from the check at the last stop, which also gets the
+commits into the host repository (the setting clone.auto_fetch). With
+--force, rm does the same check on a running sandbox, does not ask, and
+warns about the work that it deleted. Rm removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Branches
+sandpit-NAME/* with commits that you did not merge stay.
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
@@ -1361,23 +1371,29 @@ from the last check of the changes: a diff, an apply or a stop.`,
 			return err
 		},
 	}
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes that are not applied")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about work that is only in the sandbox")
 	return cmd
 }
 
 // confirmPending asks before the remove of a sandbox in review mode that
-// has changes that are not applied. It asks only when a remove with no
-// --force can work, so not for a running sandbox: the daemon refuses its
-// remove.
+// has changes that are not applied, and of a sandbox in clone mode with work
+// that is not on the host. It asks only when a remove with no --force can
+// work, so not for a running sandbox: the daemon refuses its remove.
 func (a *app) confirmPending(ctx context.Context, c *client.Client, name string) error {
 	sb, err := c.GetSandbox(ctx, name)
 	if err != nil {
 		return err
 	}
-	if sb.Review == nil || sb.Review.Pending <= 0 || sb.State == api.SandboxStateRunning {
+	if sb.State == api.SandboxStateRunning {
 		return nil
 	}
-	q := fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", clean(sb.Name), plural(sb.Review.Pending, "change"))
+	q := cloneRemoveQuestion(sb)
+	if sb.Review != nil && sb.Review.Pending > 0 {
+		q = fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", clean(sb.Name), plural(sb.Review.Pending, "change"))
+	}
+	if q == "" {
+		return nil
+	}
 	return a.confirm(q, "sandpit rm -f "+name)
 }
 
@@ -1435,8 +1451,9 @@ func (a *app) pruneCmd() *cobra.Command {
 		Use:   "prune",
 		Short: "Remove all stopped sandboxes",
 		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.`,
+question gives the number of changes of review mode that are not applied, and
+the work in clone mode that is not on the host. This work is lost with the
+disks.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1449,11 +1466,15 @@ these changes are lost with the disks.`,
 			}
 			var names []string
 			pending := map[string]int{}
+			clones := []string{}
 			for _, sb := range list {
 				if sb.State == api.SandboxStateStopped {
 					names = append(names, sb.Name)
 					if sb.Review != nil && sb.Review.Pending > 0 {
 						pending[sb.Name] = sb.Review.Pending
+					}
+					if text := clonePruneText(&sb); text != "" {
+						clones = append(clones, text)
 					}
 				}
 			}
@@ -1481,6 +1502,10 @@ these changes are lost with the disks.`,
 					}
 					q = fmt.Sprintf("Remove %d stopped %s and their disks (%s), and lose %s of review mode that you did not apply (%s)?",
 						len(names), noun, clean(strings.Join(names, ", ")), plural(total, "change"), clean(strings.Join(counts, ", ")))
+				}
+				if len(clones) > 0 {
+					sort.Strings(clones)
+					q = "These sandboxes in clone mode have work that is lost with their disks (" + strings.Join(clones, "; ") + "). " + q
 				}
 				if err := a.confirm(q, "sandpit prune -f"); err != nil {
 					return err
