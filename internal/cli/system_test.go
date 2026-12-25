@@ -189,7 +189,8 @@ func TestDoctor(t *testing.T) {
 	}
 	for _, want := range []string{
 		"fail  subuid           /etc/subuid has no subordinate IDs for user",
-		"Hint: Run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 user",
+		// The first range that no other user has.
+		"Hint: Run: sudo usermod --add-subuids 165536-231071 --add-subgids 165536-231071 user",
 		"fail  user namespaces  user.max_user_namespaces is 0",
 		"fail  apparmor userns",
 	} {
