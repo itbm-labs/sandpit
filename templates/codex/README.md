@@ -48,6 +48,8 @@ See [OAuth logins](../../docs/credentials.md#oauth-logins).
   uses the model list of its version. To use a newer model, give its name:
   `sandpit run codex -- --model NAME`. The setting has no effect on a
   ChatGPT login. A value in `~/.codex/config.toml` replaces it.
+- The same file turns off the usage data of Codex (`[analytics]`, `enabled =
+  false`).
 
 ## Build
 

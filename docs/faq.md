@@ -11,10 +11,8 @@ the page with the details. For a message of a command, see
 No. Sandpit has no account, no sign-in and no telemetry. It can look for a new
 version at GitHub, but only when you turn on the setting `updates.check`. An
 agent is another matter: it talks to the service of its vendor, with your key
-or your login. Sandpit turns off the usage data of Claude Code, Gemini CLI,
-Copilot, Goose, Grok Build, Kiro and Docker Agent. Codex can send usage data to
-`chatgpt.com`, a host that its ChatGPT login needs. To turn this off for a run,
-use `sandpit run codex -- -c analytics.enabled=false`. For the other agents,
+or your login. Sandpit turns off the usage data of Claude Code, Codex, Gemini
+CLI, Copilot, Goose, Grok Build, Kiro and Docker Agent. For the other agents,
 the rules leave out the hosts that get usage data. See [Agents](agents.md).
 
 ### Which systems does it work on?

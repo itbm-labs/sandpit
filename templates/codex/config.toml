@@ -7,3 +7,9 @@
 # ~/.codex/config.toml.
 [features]
 api_key_model_discovery = false
+
+# No usage data. Codex sends it to chatgpt.com, a host that its ChatGPT login
+# needs, so the network policy cannot stop it. The user can change the value
+# in ~/.codex/config.toml.
+[analytics]
+enabled = false
