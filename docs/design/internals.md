@@ -702,8 +702,8 @@ The guest protocol version stays 1. Phase 2 adds four optional calls:
 | `fs.events` | `fs-events` | A stream of batches of host file events for the replay. |
 | `disk.build` | `disk-build` | Only a builder VM: the layers of a new base disk. |
 
-Review mode, OAuth logins, credentials and template save add six more
-optional calls:
+Review mode, OAuth logins, credentials, the agent and template save add
+seven more optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
@@ -712,6 +712,7 @@ optional calls:
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
 | `agent.env` | `agent-env` | Changes the credential variables of a running sandbox for the sessions that start later. |
+| `agent.conversation` | `agent-conversation-1` | Tells if the agent has an earlier conversation: the daemon gives forms of file names and texts, and the answer is only yes or no. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
 
 Kits, the SSH endpoint and the display add six more optional calls:
@@ -728,8 +729,8 @@ Kits, the SSH endpoint and the display add six more optional calls:
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
 `kit-git-identity`, `kit-ssh-agent`, `kit-open-url`, `kit-docker-auth`,
-`kit-clipboard`, `kit-context`, `kit-sessions`, `agent-files-2` and
-`agent-files-3`. The
+`kit-clipboard`, `kit-context`, `kit-sessions`, `agent-files-2`,
+`agent-files-3` and `agent-config-1`. The
 daemon checks the feature before it uses the field (see [Kits](#kits)).
 
 The hello and health answers list the features in `features`, and the
@@ -1242,6 +1243,32 @@ have at most 4 MiB, because Claude Code keeps its own data in
 The versions of the agents that Sandpit tests are in the comments of
 `internal/agents/setup.go`. A new version of an agent can have a new
 question. Then the user sees this question and answers it.
+
+## Configuration of the user for the agent
+
+With the setting `agent_config`, or with `agent_config` of a create, a
+sandbox gets the user's own instructions, skills and commands for its agent:
+
+1. `agents.UserConfig` is the fixed list of these files for each agent. The
+   table in [Agents](../agents.md#the-files-that-a-sandbox-gets) has the same
+   files.
+2. At each start, package `agentconfig` copies the files of the list from
+   the home folder of the user of the daemon to the folder `agent-config` of
+   the sandbox. It reads the files through `os.Root`, with limits, and it
+   gives a note for each item that stays out.
+3. The guest sees the folder read-only at `/run/sandpit-config`
+   (`guestproto.AgentConfigDir`).
+4. The guest agent applies `Config.AgentConfig` before the agent starts. It
+   puts the instructions between two marker lines in the instruction file of
+   the agent, and makes a link for each skill and each file. It does not
+   touch an item that the sandbox has already, or a file in the workspace or
+   in a mount.
+
+The guest agent gets the list of the folders also with the setting off, so
+that it removes the section and the links of an earlier start. A template
+save leaves them out. An error never stops the start: the sandbox gets a
+warning that starts with "Your configuration of the agent:". The CLI shows
+each of these warnings one time.
 
 ## New credentials in running sandboxes
 
@@ -2862,6 +2889,19 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
     the exit of the program), the CLI undoes only the modes that are on. It
     drops the output that comes after that. It writes nothing after SIGHUP,
     because the terminal is gone.
+- The start of a sandbox starts the agent session with the arguments that
+  the sandbox keeps (`agent_args` of the create). `sandpit run` starts a
+  stopped sandbox with `start_agent=false`, and then starts the agent session
+  with the arguments of the run. So the daemon keeps no argument of a run,
+  and the program gets the terminal size of the user from its first moment.
+- `resume` of an exec adds the arguments of the resume adapter
+  (`agents.Resume`). First, the daemon asks the guest agent for the files of
+  a conversation (`Resume.Files`), because some agents stop with an error
+  when they have none (`agent.conversation`). With no conversation, the
+  agent starts a new one.
+- A headless run (`prompt` or `headless`) is a normal exec with no TTY,
+  beside the agent session. The command of a `prompt` comes from
+  `agents.Agent.Prompt`, which `agent_run` of the MCP server uses too.
 - An exec with `detach: false` starts at its first attach.
 - The attach bridge of the daemon writes to the WebSocket with no time
   limit: a slow client slows the guest stream down (flow control), and the

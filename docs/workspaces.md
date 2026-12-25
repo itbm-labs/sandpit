@@ -480,7 +480,14 @@ changes that the stopped sandboxes lose.
    ```
 
 The first workspace folder is the primary one. The agent starts there.
-`SRC` is a host path and `DST` is an absolute path in the sandbox.
+`SRC` is a host path. `DST` is an absolute path in the sandbox, or a path
+that starts with `~/`, for the home folder of the sandbox user. For example,
+`--mount ~/src/notes:~/notes:ro` puts the folder at `~/notes` of the sandbox
+user.
+
+To give the agent your own instructions, skills and commands, you do not
+need a mount. See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
 
 ## Sensitive folders
 
@@ -521,8 +528,8 @@ folder with no question, add `--allow-sensitive-folders` to `sandpit run`,
 The home folder usually also holds the data folder of Sandpit, which a
 sandbox must never see. Then you cannot use the home folder at all.
 
-The daemon does the same check for each client. The desktop app asks in
-the dialog **New sandbox**. A request to the API gets `403 forbidden` with
+The daemon does the same check for each client. The desktop app asks in a
+dialog of its own. A request to the API gets `403 forbidden` with
 the reason `sensitive_folder`, and `allow_sensitive_folders` accepts the
 folder. The check is only for a new sandbox. A sandbox that you made with
 an earlier version keeps its folders.

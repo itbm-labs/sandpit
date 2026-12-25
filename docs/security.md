@@ -405,6 +405,30 @@ such a workspace:
 On your host, do not trust such a workspace. The hooks of the workspace then
 run with your rights.
 
+## Your configuration of an agent
+
+With `agent_config: share` or `--agent-config`, a sandbox gets your own
+instructions, skills and commands for its agent. See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+- It is off by default. Only you can turn it on: a `run` token, a workspace,
+  a kit or `sandpit.yaml` cannot.
+- The list of the files is fixed for each agent. It has no logins, no
+  history, no settings files, no hooks, no plug-ins and no MCP servers. A
+  file with a usual name of a login or a key stays out, also inside a skill.
+- The sandbox sees a copy, read-only. It cannot change your files, and it
+  cannot see the other files of these folders.
+- The daemon follows a link only when the link is an item of the list itself.
+  It does not follow a link to a folder with keys or logins. A deeper link
+  that leaves its folder stays out. A warning names each of these links.
+- The front matter of a skill, of a command or of a subagent can name hooks
+  and tools. The agent runs them in the sandbox, with the access of the
+  sandbox. This is the same as for the files of the workspace.
+- Each program in the sandbox can read the copy, and can send it to a host
+  that the network policy allows. Do not turn this on when your instructions
+  are secret.
+- `sandpit template save` leaves the copy out of the template.
+
 ## OAuth logins and the browser shim
 
 The real OAuth tokens stay on the host. See

@@ -350,8 +350,9 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
-and `start` (default `true`). If a sandbox for the same workspace, agent
+`agent_args`, `agent_config`, `allow_sensitive_folders`, `labels`, `kits`,
+`reject_capabilities`, `kit_options`, `mcp`, `start` (default `true`) and
+`start_agent` (default `true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
@@ -365,6 +366,23 @@ and mode exists, the operation returns it.
   backend that does not work on the host, or a backend of another
   operating system, gives `503 unavailable` with the reason. For example,
   `openvmm` on Linux gives "the openvmm backend needs Windows".
+- `mounts` lists the extra folders. A `destination` is an absolute path in
+  the sandbox, or a path that starts with `~/`, for the home folder of the
+  sandbox user. The sandbox object shows the absolute path.
+- `agent_args` are the arguments that the sandbox keeps for each start of
+  its agent. For the arguments of one run, see
+  [Run an agent](#run-an-agent).
+- `start_agent: false` starts the sandbox with no agent session. The next
+  start of the sandbox starts the agent again.
+- `agent_config` gives the sandbox a read-only copy of the user's own
+  instructions, skills and commands for the agent, or leaves them out. The
+  default is the setting `agent_config`. It needs the `admin` scope. A
+  sandbox with kits, and an agent with no such files (`shell`), give
+  `400 invalid_argument`. See
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+- `allow_sensitive_folders` accepts a home folder, or a folder with keys or
+  logins. It needs the `admin` scope. See
+  [Sensitive folders](workspaces.md#sensitive-folders).
 - `kits` lists at most 32 kits, the workload kit first. Each item has
   `ref` and `args`, the arguments of the kit. A sandbox with kits cannot
   have a `template`. `reject_capabilities` lists the optional capability
@@ -413,7 +431,7 @@ Other calls:
 | --- | --- |
 | List sandboxes | `GET /v1/sandboxes` (filters: `workspace`, `agent`, `label`; and `usage` and `helpers`) |
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
-| Start | `POST /v1/sandboxes/{id}/start` |
+| Start | `POST /v1/sandboxes/{id}/start` (`start_agent=false` starts it with no agent session) |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
 | Remove | `DELETE /v1/sandboxes/{id}?force=true` |
 | Make a kit sandbox again from its kits | `POST /v1/sandboxes/{id}/recreate`. See [Kits](#kits). |
@@ -650,6 +668,60 @@ $ curl --unix-socket "$SOCK" -X POST \
 - With `"detach": false` (the default), the command starts when the first
   client attaches.
 - `GET /v1/execs/{id}` shows if the command runs, and its exit code.
+
+### Run an agent
+
+With `"agent": true`, a request can change how the agent starts. The fields
+are for one run, and the sandbox does not keep them:
+
+| Field | Effect |
+| --- | --- |
+| `agent_args` | The arguments of the agent. They take the place of the `agent_args` of the sandbox. An empty list gives no arguments. At most 256. |
+| `resume` | The agent goes on with its last conversation. When it has none, it starts a new one. |
+| `prompt` | The agent does this one task and ends. At most 64 KiB. An agent with no command for a task, for example `shell`, gives `400 invalid_argument`. |
+| `headless` | The start command of the agent runs with no terminal. |
+
+There are two kinds of run:
+
+- **The agent session.** With no `prompt` and no `headless`, the request
+  returns the terminal session of the agent. When the agent runs already, a
+  request with `agent_args` or `resume` gives `409 conflict` with the reason
+  `agent_running`.
+- **A headless run.** With `prompt` or `headless`, the agent runs as a
+  command of its own, beside the agent session. It has no terminal, so stdout
+  and stderr are separate, and a client can send the input. The exit code is
+  the exit code of the agent.
+
+For example, give the agent one task that goes on with its last
+conversation:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"agent": true, "prompt": "fix the failing test", "resume": true, "detach": true}' \
+    http://sandpitd/v1/sandboxes/claude-my-app/exec
+```
+
+The answer has these fields, only with `agent`:
+
+- `started`: true when the request started the agent, and false when the
+  agent session ran already.
+- `resumed`: true when the agent goes on with its last conversation.
+- `conversation`: true when the agent started, and the sandbox has an
+  earlier conversation of the agent. A later `resume` can continue it.
+
+The daemon starts the agent with the start of the sandbox. To give the
+arguments of a run to an agent of a stopped sandbox, start the sandbox with
+`start_agent=false` first.
+
+An older daemon refuses the fields that it does not know. Look for these
+names in `features` of `GET /v1/system/info` before you use them:
+
+| Feature | Fields |
+| --- | --- |
+| `agent-run` | `agent_args`, `resume`, `prompt` and `headless` of an exec, and `start_agent` of a create and a start |
+| `sensitive-folders` | `allow_sensitive_folders` |
+| `agent-config` | `agent_config` of a create |
 
 ### Attach
 
@@ -1208,6 +1280,11 @@ default of the host. The answer also has these fields:
 
 - `mcp_gateway`: true when new sandboxes get the MCP gateway (the setting
   `mcp.gateway`). A `PUT` can change it.
+- `agent_config`: `share` when the sandboxes get the user's own
+  configuration of the agent, else `off` (the setting `agent_config`). The
+  field is not there when the settings file has no value. A `PUT` can change
+  it, and the change applies at the next start of a sandbox. See
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
 - `templates_base_image`: the base image of the templates (the setting
   `templates.base_image`, or the default). It is read-only.
 - `agents`: the template of each agent that the settings change (the

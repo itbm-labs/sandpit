@@ -640,6 +640,46 @@ The key in the sandbox is always a placeholder, for example
 `sk-ant-sandpit-...`. This is correct. The gateway writes the real key into
 each request to the host of the service.
 
+## The agent does not know my instructions or skills
+
+A sandbox does not see your home folder, so the agent does not find
+`~/.claude/CLAUDE.md` or your skills.
+
+1. Share them with a new sandbox:
+
+   ```console
+   $ sandpit run claude --name claude-skills --agent-config
+   ```
+
+2. Or share them with all sandboxes: set `agent_config: share` in
+   `settings.yaml`, then stop and start the sandbox.
+3. If an item is not there, read the warnings of the sandbox:
+
+   ```console
+   $ sandpit inspect claude-my-app
+   ```
+
+   A warning that starts with "Your configuration of the agent:" names the
+   items that Sandpit did not copy, and gives the reason.
+
+See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+## The agent forgot the conversation
+
+A new start of the agent makes a new conversation. The old one is still on
+the disk of the sandbox. To continue it:
+
+1. End the agent, if it runs.
+2. Run this command in the same folder:
+
+   ```console
+   $ sandpit run claude --continue
+   ```
+
+A sandbox that you removed has no conversations. See
+[Continue the last conversation](agents.md#continue-the-last-conversation).
+
 ## An OAuth login needs a new login
 
 The daemon refreshes the tokens of an OAuth login on the host. When the

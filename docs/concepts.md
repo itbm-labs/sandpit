@@ -156,6 +156,9 @@ for each agent. The adapter gives:
 - the credential services whose placeholders the agent gets,
 - the hosts that the sandbox allows by default,
 - extra environment variables,
+- the commands that give the agent one task and that continue its last
+  conversation,
+- the list of your own files that you can share with the agent,
 - the guest paths of the agent state, which a template save leaves out,
 - for an agent with an OAuth login, the agent files that get the
   placeholder tokens of the login.
@@ -182,6 +185,9 @@ agent, from the published base template. See
 The labels of a template can change the values of the adapter. See
 [Templates](templates.md#labels).
 
+[Agents](agents.md) shows how to start an agent, how to give it a task and
+how a sandbox gets your own instructions and skills.
+
 ### Agent session
 
 The agent runs in a terminal session in the sandbox, as the user `agent`,
@@ -197,6 +203,13 @@ in the workspace folder.
   cursor.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
   detach, press Ctrl-P, then Ctrl-Q.
+- `sandpit run AGENT` also starts the agent again when it has ended. The
+  arguments after `--` belong to that run only. With `--continue`, the agent
+  goes on with its last conversation. See
+  [Continue the last conversation](agents.md#continue-the-last-conversation).
+- `sandpit run AGENT --prompt TEXT` runs one task beside the agent session,
+  with no terminal. See
+  [Give an agent one task](agents.md#give-an-agent-one-task).
 - `sandpit exec -it NAME -- bash` opens another session in the same
   sandbox.
 
