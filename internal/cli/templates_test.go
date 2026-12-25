@@ -310,6 +310,27 @@ func TestTemplateBuildNoBase(t *testing.T) {
 	}
 }
 
+// A release pins the base templates, and a registry mirror can still have only
+// the full one.
+func TestNoBaseHintPinned(t *testing.T) {
+	const image = "ghcr.io/itbm-labs/sandpit/base:1"
+	var pins []string
+	for _, n := range officialtemplates.BaseNames() {
+		for _, arch := range []string{"amd64", "arm64"} {
+			pins = append(pins, n+"/"+arch+"=sha256:"+strings.Repeat("a", 64))
+		}
+	}
+	restore, err := officialtemplates.ReplaceBases(image, strings.Join(pins, ","))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restore)
+	hint := noBaseHint([]byte("failed to resolve source metadata for " + image + "-slim: " + image + "-slim: not found\n"))
+	if !strings.Contains(hint, "FROM "+image+".") || strings.Contains(hint, "release") {
+		t.Errorf("hint %q", hint)
+	}
+}
+
 func TestTemplateBuildFails(t *testing.T) {
 	h := newHarness(t)
 	b, _ := buildSetup(t, h)

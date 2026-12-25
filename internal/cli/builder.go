@@ -230,15 +230,22 @@ func (t *tailWriter) Write(p []byte) (int, error) {
 // release that brings the tag, or "". The output comes from the builder
 // sandbox, so only the references that the CLI knows go into the hint.
 func noBaseHint(out []byte) string {
+	full, _ := officialtemplates.LookupBase(officialtemplates.BaseFull)
 	for _, b := range officialtemplates.Bases() {
-		full, ok := b.Fallback()
-		if !ok {
+		if b.Ref == full.Ref {
 			continue
 		}
 		_, after, found := bytes.Cut(out, []byte("failed to resolve source metadata for "+b.Ref+": "))
-		if line, _, _ := bytes.Cut(after, []byte("\n")); found && bytes.HasSuffix(bytes.TrimSpace(line), []byte("not found")) {
-			return fmt.Sprintf("The registry does not have the base template %s. Use the full one in the Dockerfile: FROM %s. It has all that the other one has, but is larger. Or wait for the release of Sandpit that puts %[1]s into the registry.", b.Ref, full.Ref)
+		line, _, _ := bytes.Cut(after, []byte("\n"))
+		if !found || !bytes.HasSuffix(bytes.TrimSpace(line), []byte("not found")) {
+			continue
 		}
+		hint := fmt.Sprintf("The registry does not have the base template %s. Use the full one in the Dockerfile: FROM %s. It has all that the other one has, but is larger.", b.Ref, full.Ref)
+		if _, ok := b.Fallback(); ok {
+			// Not a release: a release pins the base templates of its registry.
+			hint += " Or wait for the release of Sandpit that puts " + b.Ref + " into the registry."
+		}
+		return hint
 	}
 	return ""
 }
