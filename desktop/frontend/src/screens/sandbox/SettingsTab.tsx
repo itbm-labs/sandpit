@@ -10,20 +10,23 @@
 // as escaped text too.
 
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Ago } from "../../components/Ago.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
+import { RefName } from "../../components/RefName.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
 import { type AppError, toAppError } from "../../lib/errors.ts";
-import { formatAgo, formatBytes, formatTime, plural } from "../../lib/format.ts";
+import { formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { href } from "../../lib/router.ts";
 import { type api, McpService, type McpStatus, NetworkService, SandboxService, type SandboxMcp, SecretService } from "../../lib/services.ts";
-import { Limits } from "../../lib/text.ts";
+import { cleanText, Limits } from "../../lib/text.ts";
 import { removeBlock, ruleHosts, ruleRequests, sourceLabel } from "../policy/model.ts";
 import { mcpStateBadge, mcpStatusID, transportText } from "../mcp/model.ts";
 import { GlobalScope } from "../secrets/model.ts";
 import { canSaveWorkspace, canStart, DefaultHostIP, hostIPProblem, isLoopback, isRunning, parsePort, sandboxRules, sandboxSecrets } from "./model.ts";
 import { KitSection } from "./KitSection.tsx";
+import { PortState } from "./PortState.tsx";
 import { SaveTemplateDialog } from "./SaveTemplateDialog.tsx";
 
 export interface SettingsTabProps {
@@ -87,7 +90,7 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
         <Untrusted value={sb.agent} max={Limits.short} />
       </Detail>
       <Detail label="Template">
-        <Untrusted value={sb.template?.ref} max={Limits.path} className="mono" />
+        <RefName value={sb.template?.ref} />
       </Detail>
       <Detail label="Backend">
         <Untrusted value={sb.backend} max={Limits.short} />
@@ -137,23 +140,6 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
         </Detail>
       ) : null}
     </dl>
-  );
-}
-
-/** portStates are the labels and badge styles of the states of a port. */
-const portStates: Record<string, { label: string; style: string }> = {
-  listening: { label: "Listening", style: "ok" },
-  stopped: { label: "Stopped", style: "" },
-  failed: { label: "Failed", style: "bad" },
-};
-
-function PortState({ state }: { state: unknown }) {
-  const s = typeof state === "string" ? state : "";
-  const known = Object.hasOwn(portStates, s) ? portStates[s] : null;
-  return (
-    <span className={`badge ${known ? known.style : ""}`} data-state={known ? s : "unknown"}>
-      {known ? known.label : <Untrusted value={s} max={20} empty="Unknown" />}
-    </span>
   );
 }
 
@@ -225,7 +211,7 @@ function Ports({ sandbox }: { sandbox: api.Sandbox }) {
               <th scope="col" className="num">
                 Connections
               </th>
-              <th scope="col" className="num">
+              <th scope="col" className="num actions-cell">
                 <span className="muted">Actions</span>
               </th>
             </tr>
@@ -249,7 +235,7 @@ function Ports({ sandbox }: { sandbox: api.Sandbox }) {
                   ) : null}
                 </td>
                 <td className="num">{p.connections ?? ""}</td>
-                <td>
+                <td className="actions-cell">
                   <div className="actions">
                     <button type="button" className="btn small" disabled={busy} onClick={() => void unpublish(p)} aria-label={`Remove port ${p.host_port}`}>
                       Remove
@@ -331,14 +317,14 @@ function Rules({ sandbox }: { sandbox: api.Sandbox }) {
       {rules.error ? <ErrorNote error={rules.error} title="Cannot list the rules" /> : null}
       {failure ? <ErrorNote error={failure} title="Cannot remove the rule" onDismiss={() => setFailure(null)} /> : null}
       <div className="table-wrap">
-        <table className="table" data-testid="sandbox-rules">
+        <table className="table" data-mid="4" data-testid="sandbox-rules">
           <thead>
             <tr>
               <th scope="col">Decision</th>
               <th scope="col">Hosts</th>
               <th scope="col">Requests</th>
               <th scope="col">Source</th>
-              <th scope="col" className="num">
+              <th scope="col" className="num actions-cell">
                 <span className="muted">Actions</span>
               </th>
             </tr>
@@ -352,17 +338,17 @@ function Rules({ sandbox }: { sandbox: api.Sandbox }) {
                     <span className={`badge ${r.decision === "allow" ? "ok" : "bad"}`}>{r.decision === "allow" ? "Allow" : "Deny"}</span>
                   </td>
                   <td>
-                    <span className="cell-clip wide mono">
+                    <span className="cell-wrap mono" title={cleanText(ruleHosts(r), Limits.message)}>
                       <Untrusted value={ruleHosts(r)} max={Limits.message} />
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip">
+                    <span className="cell-wrap" title={cleanText(ruleRequests(r), Limits.message)}>
                       <Untrusted value={ruleRequests(r)} max={Limits.message} empty="All" />
                     </span>
                   </td>
                   <td>{sourceLabel(r.source)}</td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <button
                         type="button"
@@ -550,7 +536,7 @@ function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
         </dl>
       ) : null}
       <div className="table-wrap">
-        <table className="table" data-testid="sandbox-mcp">
+        <table className="table" data-low="2 6" data-mid="3 5" data-testid="sandbox-mcp">
           <thead>
             <tr>
               <th scope="col">Server</th>
@@ -561,8 +547,7 @@ function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
                 Tools
               </th>
               <th scope="col">Last call</th>
-              <th scope="col">Error</th>
-              <th scope="col" className="num">
+              <th scope="col" className="num actions-cell">
                 <span className="muted">Actions</span>
               </th>
             </tr>
@@ -570,7 +555,7 @@ function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
           <tbody>
             {servers.map((s) => (
               <tr key={mcpStatusID(s)} data-testid="sandbox-mcp-row" data-name={s.name} data-state={s.state}>
-                <td className="nowrap">
+                <td>
                   <strong>
                     <Untrusted value={s.name} max={64} />
                   </strong>
@@ -589,17 +574,17 @@ function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
                 </td>
                 <td>
                   <McpStateCell state={s.state} />
+                  {s.error ? (
+                    <span className="cell-wrap sub" title={cleanText(s.error, Limits.message)} data-testid="sandbox-mcp-error">
+                      <Untrusted value={s.error} max={Limits.message} />
+                    </span>
+                  ) : null}
                 </td>
                 <td className="num">{s.state === "ready" ? s.tools : <span className="muted">-</span>}</td>
-                <td className="nowrap" title={formatTime(s.last_call_at)}>
-                  {formatAgo(s.last_call_at) || <span className="muted">-</span>}
-                </td>
                 <td>
-                  <span className="cell-clip wide" data-testid="sandbox-mcp-error">
-                    <Untrusted value={s.error} max={Limits.message} empty="-" />
-                  </span>
+                  <Ago value={s.last_call_at} />
                 </td>
-                <td>
+                <td className="actions-cell">
                   <div className="actions">
                     {needsTab(s) ? (
                       <a className="btn small" href={href("/mcp")}>
@@ -632,7 +617,7 @@ function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
             ))}
             {servers.length === 0 ? (
               <tr>
-                <td colSpan={8} className="empty">
+                <td colSpan={7} className="empty">
                   {state.loading && !data ? "Loading…" : "The sandbox has no MCP servers."}
                 </td>
               </tr>

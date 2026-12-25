@@ -20,6 +20,8 @@ import {
   recordFromEvent,
   recordRule,
   RefPattern,
+  exactRule,
+  ruleProblem,
   ruleTarget,
   sandboxRules,
   sandboxSecrets,
@@ -69,19 +71,19 @@ describe("tabs", () => {
   });
 
   it("shows the Changes tab only in review mode and while the daemon has the review API", () => {
-    expect(visibleTabs(sandbox(), true)).toEqual(["terminal", "network", "settings"]);
+    expect(visibleTabs(sandbox(), true)).toEqual(["terminal", "overview", "network", "settings"]);
     const review = sandbox({ mode: "review" as api.WorkspaceMode });
-    expect(visibleTabs(review, true)).toEqual(["terminal", "network", "diff", "settings"]);
-    expect(visibleTabs(review, false)).toEqual(["terminal", "network", "settings"]);
-    expect(visibleTabs(null, true)).toEqual(["terminal", "network", "settings"]);
+    expect(visibleTabs(review, true)).toEqual(["terminal", "overview", "network", "diff", "settings"]);
+    expect(visibleTabs(review, false)).toEqual(["terminal", "overview", "network", "settings"]);
+    expect(visibleTabs(null, true)).toEqual(["terminal", "overview", "network", "settings"]);
   });
 
   it("shows the Display tab only for a sandbox with a display", () => {
     expect(isTab("display")).toBe(true);
     const display = sandbox({ display: { width: 1280, height: 800 } });
     expect(hasDisplay(display)).toBe(true);
-    expect(visibleTabs(display, true)).toEqual(["terminal", "display", "network", "settings"]);
-    expect(visibleTabs({ ...display, mode: "review" as api.WorkspaceMode }, true)).toEqual(["terminal", "display", "network", "diff", "settings"]);
+    expect(visibleTabs(display, true)).toEqual(["terminal", "overview", "display", "network", "settings"]);
+    expect(visibleTabs({ ...display, mode: "review" as api.WorkspaceMode }, true)).toEqual(["terminal", "overview", "display", "network", "diff", "settings"]);
     expect(hasDisplay(sandbox())).toBe(false);
     expect(hasDisplay(null)).toBe(false);
     for (const d of [{ width: 0, height: 800 }, { width: 1280, height: -1 }, { width: 1280.5, height: 800 }, { width: Number.NaN, height: 800 }]) {
@@ -305,5 +307,47 @@ describe("settings", () => {
     expect(isLoopback("0.0.0.0")).toBe(false);
     expect(isLoopback("192.168.1.10")).toBe(false);
     expect(isLoopback("::")).toBe(false);
+  });
+});
+
+describe("ruleProblem", () => {
+  const rec = { host: "a.example.com", ip: undefined, port: 443, path_type: "transparent" as api.PathType, kind: undefined };
+
+  it("tells which records a network rule does not change", () => {
+    expect(ruleProblem(rec)).toBe("");
+    expect(ruleProblem({ ...rec, kind: "mcp-call" })).toContain("MCP call");
+    expect(ruleProblem({ ...rec, path_type: "dns" as api.PathType })).toContain("lookup of a name");
+    expect(ruleProblem({ ...rec, path_type: "host-port" as api.PathType })).toContain("host port of a kit");
+    expect(ruleProblem({ ...rec, kind: "credential-misuse" })).toContain("blocked a secret");
+    expect(ruleProblem({ ...rec, host: "" })).toContain("no host");
+  });
+});
+
+describe("exactRule", () => {
+  const sb = { id: "sb-1", name: "web" };
+  const rec = { host: "API.example.com", ip: undefined, port: 443 };
+  const rule = (decision: string, hosts: string[] | null, over: Record<string, unknown> = {}) =>
+    ({ id: "r", kind: "network", source: "user", decision, hosts, ...over }) as unknown as api.PolicyRule;
+
+  it("finds a rule for the exact host, with the port or for all ports", () => {
+    expect(exactRule([rule("allow", ["api.example.com:443"])], sb, rec)).toBe("allow");
+    expect(exactRule([rule("allow", ["x", "api.example.com"])], sb, rec)).toBe("allow");
+    expect(exactRule([rule("allow", ["api.example.com:80"])], sb, rec)).toBe("");
+    expect(exactRule([rule("allow", ["*.example.com"]), rule("deny", null)], sb, rec)).toBe("");
+    expect(exactRule([rule("allow", ["[2001:db8::1]:443"])], sb, { host: "", ip: "2001:db8::1", port: 443 })).toBe("allow");
+    expect(exactRule([rule("allow", [":443"])], sb, { host: "", ip: "", port: 443 })).toBe("");
+  });
+
+  it("gives a deny rule the last word", () => {
+    expect(exactRule([rule("allow", ["api.example.com"]), rule("deny", ["api.example.com:443"])], sb, rec)).toBe("deny");
+    expect(exactRule([rule("deny", ["api.example.com:443"]), rule("allow", ["api.example.com"])], sb, rec)).toBe("deny");
+  });
+
+  it("leaves out the rules of other sandboxes, and the rules for some requests", () => {
+    expect(exactRule([rule("allow", ["api.example.com"], { sandbox: "other" })], sb, rec)).toBe("");
+    expect(exactRule([rule("allow", ["api.example.com"], { sandbox: "web" })], sb, rec)).toBe("allow");
+    expect(exactRule([rule("allow", ["api.example.com"], { sandbox: "sb-1" })], sb, rec)).toBe("allow");
+    expect(exactRule([rule("allow", ["api.example.com"], { methods: ["GET"] })], sb, rec)).toBe("");
+    expect(exactRule([rule("allow", ["api.example.com"], { kind: "http" })], sb, rec)).toBe("");
   });
 });

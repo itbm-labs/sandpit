@@ -1,7 +1,8 @@
 // The Approvals view tells when approvals are off, because then no
 // question ever comes. <ApprovalsOff> says what the daemon does in place of
 // a question, and turns the approvals on. An organisation policy can turn
-// the approvals off for all users: then the button is not there.
+// the approvals off for all users: then the button is not there. The
+// screens of a sandbox use <ApprovalsOffer> beside the denied hosts.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -63,7 +64,8 @@ export function useApprovalSettings(): ApprovalState {
   return { current, locked, turnOn };
 }
 
-export function ApprovalsOff({ settings }: { settings: ApprovalState }) {
+/** useTurnOn runs settings.turnOn for a button, and tells the result. */
+function useTurnOn(settings: ApprovalState) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const turnOn = async () => {
@@ -76,6 +78,34 @@ export function ApprovalsOff({ settings }: { settings: ApprovalState }) {
       showToast({ kind: "ok", title: "Approvals are on.", message: "Sandpit asks you when a sandbox connects to a host that no rule allows." });
     }
   };
+  return { busy, error, turnOn };
+}
+
+/**
+ * <ApprovalsOffer> offers to turn the approvals on beside the hosts that
+ * Sandpit denied with no question. It shows nothing when the approvals are
+ * on, or when the user cannot turn them on.
+ */
+export function ApprovalsOffer({ settings }: { settings: ApprovalState }) {
+  const { busy, error, turnOn } = useTurnOn(settings);
+  if (!settings.current || settings.current.enabled || settings.locked) {
+    return null;
+  }
+  return (
+    <div className="note info" data-testid="approvals-offer">
+      <div>
+        <p>Approvals are off. Sandpit denied these connections and did not ask you. With approvals on, Sandpit asks you first.</p>
+        <ErrorNote error={error} title="Cannot turn on the approvals" />
+      </div>
+      <button type="button" className="btn small" onClick={() => void turnOn()} disabled={busy}>
+        {busy ? "Saving…" : "Turn on approvals"}
+      </button>
+    </div>
+  );
+}
+
+export function ApprovalsOff({ settings }: { settings: ApprovalState }) {
+  const { busy, error, turnOn } = useTurnOn(settings);
   return (
     <section className="note warn approvals-off" aria-labelledby="approvals-off-title" data-testid="approvals-off">
       <div>

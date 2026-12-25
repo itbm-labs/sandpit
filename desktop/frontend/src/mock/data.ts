@@ -453,8 +453,8 @@ export function demoState(now: number): MockState {
       { id: "rule-5", kind: "network" as api.RuleKind, decision: "allow" as api.RuleDecision, hosts: ["pypi.org"], sandbox: "sb-7f3a9c", source: "approval" as api.PolicyRuleSource },
     ],
     records: [
-      { time: iso(now, 1), sandbox: "sb-7f3a9c", host: "api.anthropic.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "intercepted" as api.PathType, rule_id: "rule-1", method: "POST", path: "/v1/messages", status: 200 },
-      { time: iso(now, 2), sandbox: "sb-7f3a9c", host: "github.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-2" },
+      { time: iso(now, 1), sandbox: "sb-7f3a9c", host: "api.anthropic.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "intercepted" as api.PathType, rule_id: "rule-1", method: "POST", path: "/v1/messages", status: 200, bytes_sent: 48_200, bytes_received: 212_000 },
+      { time: iso(now, 2), sandbox: "sb-7f3a9c", host: "github.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-2", bytes_sent: 9_100, bytes_received: 3_400_000 },
       { time: iso(now, 3), sandbox: "sb-2b81d0", host: "telemetry.example.com", port: 443, decision: "deny" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-4", reason: "a rule denies the host" },
       { time: iso(now, 4), sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, decision: "deny" as api.NetworkRecordDecision, path_type: "tcp" as api.PathType, rule_id: "builtin:default", reason: "no rule allows the address" },
       {

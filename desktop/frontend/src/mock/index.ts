@@ -799,7 +799,10 @@ service("NetworkService", {
   },
   Log: (p: api.GetPolicyLogParams) => {
     needDaemon();
-    return state.records.filter((r) => (!p.sandbox || r.sandbox === p.sandbox) && (!p.decision || r.decision === (p.decision as string))).slice(0, p.limit ?? 200);
+    const since = p.since ? Date.parse(p.since) : 0;
+    return state.records
+      .filter((r) => (!p.sandbox || r.sandbox === p.sandbox) && (!p.decision || r.decision === (p.decision as string)) && Date.parse(r.time) >= since)
+      .slice(0, p.limit ?? 200);
   },
   RuleForRecord: (r: { sandbox: string; host: string; ip: string; port: number; decision: string; scope: string; path_type?: string; kind?: string }) => {
     needDaemon();
@@ -820,7 +823,7 @@ service("NetworkService", {
     if (r.kind === "credential-misuse") {
       throw new MockError("invalid_argument", "the record is a blocked secret; a network rule does not change it");
     }
-    const host = r.host || `${r.ip}:${r.port}`;
+    const host = `${r.host || r.ip}:${r.port}`;
     const rule: api.PolicyRule = {
       id: nextID("rule"),
       kind: "network" as api.RuleKind,

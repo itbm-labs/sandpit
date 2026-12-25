@@ -90,6 +90,7 @@ function sandboxCommands({ sandbox: sb }: SandboxRow): Command[] {
   if (canDo("stop", sb, false)) {
     more("stop", "Stop", () => void startOrStop("stop", sb));
   }
+  more("overview", "Show the overview of", () => navigate(tabPath(sb, "overview")));
   more("network", "Show the network requests of", () => navigate(tabPath(sb, "network")));
   if (sb.mode === "review") {
     more("diff", "Show the changes of", () => navigate(tabPath(sb, "diff")));

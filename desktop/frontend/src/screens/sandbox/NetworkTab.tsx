@@ -1,12 +1,16 @@
 // The Network tab: the last network decisions of the sandbox, then each
-// new decision as it comes. Allow and Deny on a row add a network rule for
-// the exact host and port of the row, or for its address and port when the
-// row has no host name. A row button never makes a wildcard rule.
+// new decision as it comes. The button of a row adds a network rule for the
+// exact host and port of the row, or for its address and port when the row
+// has no host name. It never makes a wildcard rule. A row has only the button
+// that changes something: Allow for a host that Sandpit denies now, and Deny
+// for a host that it allows now. When a rule changed the host after the
+// connection, the row tells that too. A host with a deny rule has no button,
+// because a deny rule always wins.
 //
 // A row of an MCP call shows the server and the tool. A network rule does
-// not change an MCP call, so the row has no rule buttons. A connection of
+// not change an MCP call, so the row has no rule button. A connection of
 // the MCP gateway to a remote server shows its host with an MCP badge, and
-// it has the rule buttons: a rule for its host changes the connections of
+// it has the rule button: a rule for its host changes the connections of
 // the gateway.
 //
 // The hosts, paths, servers, tools and reasons come from the guest and the
@@ -21,7 +25,9 @@ import { EventTypes, useEvents } from "../../lib/events.ts";
 import { href } from "../../lib/router.ts";
 import { type api, NetworkService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
+import { ApprovalsOffer, useApprovalSettings } from "../approvals/ApprovalsOff.tsx";
 import {
+  exactRule,
   isMcpCall,
   isMcpRecord,
   isOfSandbox,
@@ -32,13 +38,18 @@ import {
   prependRecord,
   recordFromEvent,
   recordRule,
+  ruleProblem,
   type RuleScope,
   ruleTarget,
 } from "./model.ts";
+import { useRules } from "./useRules.ts";
 
 export interface NetworkTabProps {
   sandbox: api.Sandbox;
 }
+
+/** DenyWins tells why an allow rule has no effect. */
+export const DenyWins = "A deny rule always wins. Remove the rule on the Network policy screen or on the Settings tab first.";
 
 type Filter = "all" | "allow" | "deny" | "mcp";
 
@@ -82,6 +93,8 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
   const [made, setMade] = useState<{ decision: string; hosts: string[]; scope: RuleScope } | null>(null);
   const [failure, setFailure] = useState<AppError | null>(null);
   const live = useRef<api.NetworkRecord[]>([]);
+  const rules = useRules(sandbox);
+  const approvals = useApprovalSettings();
   const sandboxID = sandbox.id;
 
   const load = useCallback(async () => {
@@ -141,7 +154,14 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
       return;
     }
     setMade({ decision, hosts: res.value?.hosts ?? [], scope });
+    rules.reload();
   };
+  const refresh = () => {
+    void load();
+    rules.reload();
+  };
+  // With approvals on, Sandpit asks the user about these rows.
+  const unknown = shown.some((r) => r.decision === "deny" && ruleProblem(r) === "" && exactRule(rules.list, sandbox, r) === "");
 
   return (
     <div className="network-tab" data-testid="network-tab">
@@ -162,7 +182,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
             <option value="global">All sandboxes</option>
           </select>
         </label>
-        <button type="button" className="btn small" onClick={() => void load()}>
+        <button type="button" className="btn small" onClick={refresh}>
           Refresh
         </button>
         <span className="muted">
@@ -184,8 +204,9 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
           </button>
         </div>
       ) : null}
+      {unknown ? <ApprovalsOffer settings={approvals} /> : null}
       <div className="table-wrap">
-        <table className="table" data-testid="network-table">
+        <table className="table" data-low="5" data-mid="4" data-testid="network-table">
           <thead>
             <tr>
               <th scope="col">Time</th>
@@ -194,8 +215,8 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
               <th scope="col">Path</th>
               <th scope="col">Rule</th>
               <th scope="col">Details</th>
-              <th scope="col" className="num">
-                <span className="muted">Rule for this row</span>
+              <th scope="col" className="num actions-cell">
+                <span className="muted">Actions</span>
               </th>
             </tr>
           </thead>
@@ -206,10 +227,11 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
               const call = isMcpCall(r);
               const target = call ? "" : ruleTarget(r);
               const label = cleanText(target, 120);
-              const canRule = target !== "" && busy === "";
-              const noRule = call
-                ? "A network rule does not change an MCP call. Manage the server on the MCP servers screen."
-                : "The row has no host and no address";
+              const noRule = ruleProblem(r);
+              const rule = noRule ? "" : exactRule(rules.list, sandbox, r);
+              // allowed tells what Sandpit does with a new connection.
+              const allowed = (rule || r.decision) === "allow";
+              const text = details(r);
               return (
                 <tr key={key} data-testid="network-row" data-decision={r.decision} data-kind={mcp ? "mcp" : undefined}>
                   <td className="nowrap">{timeText(r.time)}</td>
@@ -226,7 +248,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                         ) : null}
                       </span>
                     ) : (
-                      <span className="cell-clip mono">
+                      <span className="cell-wrap host mono">
                         {mcp ? (
                           <>
                             <span className="badge info" title="A connection of the MCP gateway to a remote server">
@@ -241,6 +263,15 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                   </td>
                   <td className="nowrap">
                     <span className={`badge ${r.decision === "allow" ? "ok" : "bad"}`}>{r.decision === "allow" ? "Allowed" : "Denied"}</span>
+                    {rule && rule !== r.decision ? (
+                      <span
+                        className={`badge ${allowed ? "ok" : "bad"} now`}
+                        title={`A rule ${allowed ? "allows" : "denies"} this host now. The rule applies to new connections.`}
+                        data-testid="network-now"
+                      >
+                        {allowed ? "Allowed now" : "Denied now"}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="nowrap">
                     <span className="cell-clip narrow">
@@ -253,32 +284,32 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip">
-                      <Untrusted value={details(r)} max={Limits.message} />
+                    <span className="cell-wrap" title={cleanText(text, Limits.message)}>
+                      <Untrusted value={text} max={Limits.message} />
                     </span>
                   </td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
-                      <button
-                        type="button"
-                        className="btn small"
-                        disabled={!canRule}
-                        onClick={() => void makeRule(r, "allow", key)}
-                        aria-label={`Allow ${label}`}
-                        title={target ? `Add a rule that allows ${label}` : noRule}
-                      >
-                        Allow
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small danger"
-                        disabled={!canRule}
-                        onClick={() => void makeRule(r, "deny", key)}
-                        aria-label={`Deny ${label}`}
-                        title={target ? `Add a rule that denies ${label}` : noRule}
-                      >
-                        Deny
-                      </button>
+                      {noRule ? (
+                        <span className="muted" title={noRule}>
+                          No rule
+                        </span>
+                      ) : rule === "deny" ? (
+                        <span className="muted" title={DenyWins}>
+                          Denied by a rule
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className={allowed ? "btn small danger" : "btn small"}
+                          disabled={busy !== ""}
+                          onClick={() => void makeRule(r, allowed ? "deny" : "allow", key)}
+                          aria-label={`${allowed ? "Deny" : "Allow"} ${label}`}
+                          title={`Add a rule that ${allowed ? "denies" : "allows"} ${label}`}
+                        >
+                          {allowed ? "Deny" : "Allow"}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

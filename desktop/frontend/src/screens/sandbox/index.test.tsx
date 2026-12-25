@@ -37,7 +37,7 @@ describe("Sandbox screen", () => {
     await loaded();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("claude-sandpit");
     expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Running");
-    expect(tabNames()).toEqual(["Terminal", "Display", "Network", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Display", "Network", "Settings"]);
     const settings = screen.getByTestId("tab-settings");
     expect(settings.getAttribute("aria-current")).toBe("page");
     expect(settings.getAttribute("href")).toBe("#/sandboxes/sb-7f3a9c/settings");
@@ -77,7 +77,7 @@ describe("Sandbox screen", () => {
   it("shows the Changes tab with the number of changes for a sandbox in review mode", async () => {
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await loaded();
-    expect(tabNames()).toEqual(["Terminal", "Network", "Changes5", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Changes5", "Settings"]);
     await waitFor(() => expect(screen.getAllByTestId("change-row").length).toBe(8));
   });
 
@@ -87,6 +87,20 @@ describe("Sandbox screen", () => {
     expect(screen.getByTestId("tab-network").getAttribute("href")).toBe("#/sandboxes/sb-2b81d0/network");
     await waitFor(() => expect(mockCalls("NetworkService.Log").length).toBe(1));
     expect(mockCalls("NetworkService.Log")[0].args).toEqual([{ sandbox: "sb-2b81d0", limit: 200 }]);
+  });
+
+  it("shows the reason of a sandbox in the error state, and starts it again", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-7f3a9c")!;
+    sb.state = "error" as api.SandboxState;
+    sb.error = "the guest did not answer in 60 s";
+    renderScreen({ id: sb.id, tab: "overview" });
+    await loaded();
+    const note = await screen.findByTestId("sandbox-failed");
+    expect(note.getAttribute("role")).toBe("alert");
+    expect(note.textContent).toContain("the guest did not answer in 60 s");
+    expect(note.textContent).toContain("Start the sandbox again.");
+    fireEvent.click(screen.getByTestId("header-start"));
+    await waitFor(() => expect(screen.queryByTestId("sandbox-failed")).toBeNull());
   });
 
   it("tells that the sandbox is not there", async () => {
@@ -172,7 +186,7 @@ describe("Sandbox screen", () => {
     });
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await waitFor(() => expect(screen.getByTestId("diff-unsupported")).toBeTruthy());
-    expect(tabNames()).toEqual(["Terminal", "Network", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Settings"]);
   });
 
   it("shows the name of the xss scenario as text", async () => {

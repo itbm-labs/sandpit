@@ -1,5 +1,5 @@
 // The Sandbox detail screen: the header with the name and the state of one
-// sandbox, and the tabs Terminal, Display, Network, Changes and Settings.
+// sandbox, and the tabs Terminal, Overview, Display, Network, Changes and Settings.
 // The Display tab shows only for a sandbox with a display. The Changes tab
 // shows only for a sandbox in review mode. The screen loads the
 // sandbox every 5 seconds while it shows, and at once after an event about
@@ -24,13 +24,14 @@ import { sandboxJob, useJobs } from "../../lib/jobs.ts";
 import { usePoll } from "../../lib/poll.ts";
 import { href, navigate, pathFor } from "../../lib/router.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
-import { cleanText } from "../../lib/text.ts";
+import { cleanText, Limits } from "../../lib/text.ts";
 import type { SandboxTab, ScreenProps } from "../../routes.tsx";
 import { JobPanel } from "../job/JobPanel.tsx";
 import { DiffTab } from "./DiffTab.tsx";
 import { DisplayTab } from "./DisplayTab.tsx";
 import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
 import { NetworkTab } from "./NetworkTab.tsx";
+import { OverviewTab } from "./OverviewTab.tsx";
 import { SettingsTab } from "./SettingsTab.tsx";
 import { TerminalTab } from "./TerminalTab.tsx";
 import "./sandbox.css";
@@ -238,6 +239,20 @@ function SandboxDetail({ params }: ScreenProps) {
       ) : null}
       {loadError && connected ? <ErrorNote error={loadError} title="Cannot load the sandbox" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
+      {sb && !job && sb.state === ("error" as api.SandboxState) ? (
+        <div className="note error" role="alert" data-testid="sandbox-failed">
+          <div>
+            <p>
+              <strong>The sandbox does not work: </strong>
+              <Untrusted value={sb.error} max={Limits.message} empty="the daemon gave no reason." multiline />
+            </p>
+            <p className="hint">
+              Start the sandbox again. If the error comes back, look at the <a href={href("/settings/log")}>daemon log</a> or run the{" "}
+              <a href={href("/settings/doctor")}>doctor</a>.
+            </p>
+          </div>
+        </div>
+      ) : null}
       {sb && job ? <JobPanel job={job} onRetry={() => undefined} /> : null}
       {sb && !job ? (
         <>
@@ -267,6 +282,7 @@ function SandboxDetail({ params }: ScreenProps) {
               <TerminalTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} />
             </div>
           ) : null}
+          {tab === "overview" ? <OverviewTab key={sb.id} sandbox={sb} /> : null}
           {tab === "display" && hasDisplay(sb) ? <DisplayTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} /> : null}
           {tab === "display" && !hasDisplay(sb) ? (
             <div className="note info" data-testid="display-none">

@@ -70,7 +70,7 @@ export interface RouteDef {
 export const defaultPath = "/sandboxes";
 
 /** sandboxTabs are the tabs of the sandbox detail screen, in order. */
-export const sandboxTabs = ["terminal", "display", "network", "diff", "settings"] as const;
+export const sandboxTabs = ["terminal", "overview", "display", "network", "diff", "settings"] as const;
 
 export type SandboxTab = (typeof sandboxTabs)[number];
 

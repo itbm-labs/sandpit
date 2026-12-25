@@ -138,17 +138,16 @@ describe("Settings tab", () => {
     expect(mockState().templates.some((t) => t.ref === "docs-base:1")).toBe(true);
   });
 
-  it("offers to stop a running sandbox for the save, and not to save its direct workspace", () => {
+  it("stops a running sandbox for the save, and does not offer to save its direct workspace", async () => {
     renderTab("sb-7f3a9c");
     fireEvent.click(screen.getByTestId("save-template-button"));
     const dialog = screen.getByTestId("save-template");
-    const stop = within(dialog).getByLabelText("Stop the sandbox for the save, then start it again") as HTMLInputElement;
     // The daemon refuses to save a running sandbox that it cannot stop.
-    expect(stop.checked).toBe(true);
-    expect(within(dialog).queryByTestId("save-needs-stop")).toBeNull();
-    fireEvent.click(stop);
-    expect(within(dialog).getByTestId("save-needs-stop")).toBeTruthy();
+    expect(within(dialog).getByTestId("save-stops").textContent).toContain("Sandpit stops it for the save, then starts it again.");
     expect(within(dialog).queryByLabelText("Also save the workspace")).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Template reference"), { target: { value: "a:1" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop and save" }));
+    await waitFor(() => expect(mockCalls("TemplateService.Save").map((c) => c.args)).toEqual([[{ sandbox: "sb-7f3a9c", ref: "a:1", stop: true }]]));
   });
 
   it("shows the kits of a sandbox, with the phase and the kept data", async () => {

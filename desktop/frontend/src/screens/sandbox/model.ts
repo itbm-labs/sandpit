@@ -19,6 +19,7 @@ export const MaxRows = 500;
 /** tabLabels are the labels of the tabs. */
 export const tabLabels: Record<SandboxTab, string> = {
   terminal: "Terminal",
+  overview: "Overview",
   display: "Display",
   network: "Network",
   diff: "Changes",
@@ -185,6 +186,61 @@ export function ruleTarget(r: Pick<api.NetworkRecord, "host" | "ip" | "port">): 
     return "";
   }
   return host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+/**
+ * ruleProblem tells why a network rule does not change a record, or
+ * returns "" when a rule can. The Go side checks it again
+ * (internal/recordrule).
+ */
+export function ruleProblem(r: Pick<api.NetworkRecord, "host" | "ip" | "port" | "path_type" | "kind" | "mcp_server">): string {
+  if (isMcpCall(r)) {
+    return "A network rule does not change an MCP call. Manage the server on the MCP servers screen.";
+  }
+  if (r.path_type === ("dns" as api.PathType)) {
+    return "This is a lookup of a name. Make the rule from the row of the connection, or on the Network policy screen.";
+  }
+  if (r.path_type === ("host-port" as api.PathType)) {
+    return "This is a connection to a host port of a kit. A network rule does not change it.";
+  }
+  if (r.kind === "credential-misuse") {
+    return "Sandpit blocked a secret in this request. A network rule does not change it.";
+  }
+  return ruleTarget(r) === "" ? "The row has no host and no address." : "";
+}
+
+/**
+ * exactRule returns the decision of the rules for one host and port, or ""
+ * when no rule names it. It reads only the rules with the exact host, as
+ * the buttons of a row make them: a pattern or a rule for some requests can
+ * have more conditions. A deny rule wins, as in the daemon.
+ */
+export function exactRule(
+  rules: readonly api.PolicyRule[],
+  sb: Pick<api.Sandbox, "id" | "name">,
+  r: Pick<api.NetworkRecord, "host" | "ip" | "port">,
+): "allow" | "deny" | "" {
+  const target = ruleTarget(r).toLowerCase();
+  if (target === "") {
+    return "";
+  }
+  const host = target.slice(0, target.lastIndexOf(":"));
+  let found: "allow" | "deny" | "" = "";
+  for (const rule of rules) {
+    if (rule.kind !== ("network" as api.RuleKind) || (rule.sandbox && rule.sandbox !== sb.id && rule.sandbox !== sb.name)) {
+      continue;
+    }
+    if ((rule.methods ?? []).length > 0 || (rule.paths ?? []).length > 0) {
+      continue;
+    }
+    if ((rule.hosts ?? []).some((h) => h.toLowerCase() === target || h.toLowerCase() === host)) {
+      if (rule.decision === ("deny" as api.RuleDecision)) {
+        return "deny";
+      }
+      found = "allow";
+    }
+  }
+  return found;
 }
 
 /** RuleScope is the scope of a rule from a row: this sandbox or all sandboxes. */
