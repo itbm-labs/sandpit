@@ -64,7 +64,11 @@ Attach to the agent session of a sandbox.
 sandpit attach NAME
 ```
 
-Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.
+Attach connects the terminal to the agent session of a sandbox. It starts
+the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps
+running, also when the terminal closes.
+
+When the daemon restarts, attach connects again for up to 30 seconds.
 
 ### sandpit create
 
@@ -337,7 +341,8 @@ On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
-terminal closes. Run returns the exit code of the agent.
+terminal closes. When the daemon restarts, run connects to the agent again.
+Run returns the exit code of the agent.
 
 Options:
 

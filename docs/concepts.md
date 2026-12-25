@@ -218,6 +218,10 @@ in the workspace folder.
   see this output first.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
   detach, press Ctrl-P, then Ctrl-Q.
+- When the connection to the daemon closes, for example because the daemon
+  restarts, `sandpit run`, `sandpit attach` and `sandpit exec -t` connect to
+  the session again. They try for up to 30 seconds. To stop, press Ctrl-C.
+  What you type in this time goes to the session.
 - `sandpit exec -it NAME -- bash` opens another session in the same
   sandbox.
 - `sandpit run`, `sandpit attach` and `sandpit exec` start a sandbox that

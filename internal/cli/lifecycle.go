@@ -883,7 +883,8 @@ On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
-terminal closes. Run returns the exit code of the agent.`,
+terminal closes. When the daemon restarts, run connects to the agent again.
+Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
@@ -1018,9 +1019,13 @@ the sandbox. To change them, use sandpit recreate.`,
 
 func (a *app) attachCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:               "attach NAME",
-		Short:             "Attach to the agent session of a sandbox",
-		Long:              "Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.",
+		Use:   "attach NAME",
+		Short: "Attach to the agent session of a sandbox",
+		Long: `Attach connects the terminal to the agent session of a sandbox. It starts
+the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps
+running, also when the terminal closes.
+
+When the daemon restarts, attach connects again for up to 30 seconds.`,
 		Args:              exactArgs(1, "one sandbox NAME"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {

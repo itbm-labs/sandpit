@@ -1594,3 +1594,25 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+// TestAttachClosedAtOnce checks the attach to a daemon that closes the
+// connection at once, for example because it stops: Wait tells it, and not a
+// write error of Attach.
+func TestAttachClosedAtOnce(t *testing.T) {
+	c, srv := newTestClient(t)
+	srv.AddSandbox(api.Sandbox{Name: "box"})
+	srv.ExecFunc = func(*clienttest.ExecIO) int { return clienttest.DropAttach }
+	x, err := c.CreateExec(t.Context(), "box", api.ExecCreate{Agent: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		s, err := c.Attach(t.Context(), x.Id, AttachOptions{Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Wait(); !errors.Is(err, ErrNoExitCode) {
+			t.Fatalf("err = %v, want ErrNoExitCode", err)
+		}
+	}
+}
