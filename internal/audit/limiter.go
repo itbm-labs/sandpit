@@ -281,7 +281,8 @@ func (l *Limiter) flush(now time.Time, end bool) {
 	}
 }
 
-// inOrder returns the entries with records, the oldest first.
+// inOrder returns the entries with records, the oldest first. Entries of the
+// same time are in the order of their path type, rule and host.
 func inOrder[K comparable](m map[K]*held) []*held {
 	var out []*held
 	for _, h := range m {
@@ -289,7 +290,10 @@ func inOrder[K comparable](m map[K]*held) []*held {
 			out = append(out, h)
 		}
 	}
-	slices.SortFunc(out, func(a, b *held) int { return a.since.Compare(b.since) })
+	slices.SortFunc(out, func(a, b *held) int {
+		return cmp.Or(a.since.Compare(b.since), cmp.Compare(a.last.PathType, b.last.PathType),
+			cmp.Compare(a.last.RuleID, b.last.RuleID), cmp.Compare(a.last.Host, b.last.Host))
+	})
 	return out
 }
 

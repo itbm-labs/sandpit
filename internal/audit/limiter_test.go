@@ -137,7 +137,7 @@ func TestLimiterRate(t *testing.T) {
 		if len(sums) != 2 || len(recs) > 52 {
 			t.Fatalf("%d records with %d summaries", len(recs), len(sums))
 		}
-		for i, want := range []Record{{PathType: PathForward, Count: hosts - 50}, {PathType: PathDNS, Count: dns}} {
+		for i, want := range []Record{{PathType: PathDNS, Count: dns}, {PathType: PathForward, Count: hosts - 50}} {
 			s := sums[i]
 			if s.PathType != want.PathType || s.Count != want.Count || s.Host != ManyHosts || s.Port != 0 || s.Decision != "deny" ||
 				s.RuleID != "preset:default-deny" || !strings.Contains(s.Reason, "more than one destination. The last one was for ") {
