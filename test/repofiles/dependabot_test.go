@@ -48,6 +48,13 @@ func packageFolders(t *testing.T) map[string]string {
 		}
 	}, "go.mod", "package-lock.json", "requirements-dev.txt", "requirements.txt", "Cargo.lock", "Dockerfile")
 	out["github-actions /"] = ".github/workflows"
+	walk(t, func(file string) {
+		if usesAction.MatchString(read(t, file)) {
+			add("github-actions", file)
+		}
+	}, ".yml", ".yaml")
+	// Dependabot reads .github/workflows for the folder "/".
+	delete(out, "github-actions /.github/workflows")
 	return out
 }
 
@@ -104,18 +111,15 @@ func TestDependabotFolders(t *testing.T) {
 // usesAction is the action or the workflow of a "uses" line.
 var usesAction = regexp.MustCompile(`(?m)^\s*(?:-\s+)?uses:\s*(\S+)([^\n]*)$`)
 
-// TestActionsPinned checks that each workflow names the actions of other
-// repositories by a full commit SHA, with the version in a comment. A tag
-// can move to another commit.
+// TestActionsPinned checks that each workflow, also in examples, names the
+// actions of other repositories by a full commit SHA, with the version in a
+// comment. A tag can move to another commit.
 func TestActionsPinned(t *testing.T) {
 	pinned := regexp.MustCompile(`^[\w.-]+/[\w./-]+@[0-9a-f]{40}$`)
 	version := regexp.MustCompile(`^ # v\d+\.\d+\.\d+$`)
 	shas := map[string]string{}
 	n := 0
 	walk(t, func(file string) {
-		if !strings.HasPrefix(file, ".github/") {
-			return
-		}
 		for _, m := range usesAction.FindAllStringSubmatch(read(t, file), -1) {
 			if strings.HasPrefix(m[1], "./") {
 				continue

@@ -13,6 +13,9 @@ part in their order.
 3. [Concepts](concepts.md): the parts of Sandpit, and how they work
    together.
 
+The [examples](../examples/README.md) are small projects that you can copy:
+an environment file, a template, a program with an SDK and a CI job.
+
 When something does not work, read [Troubleshooting](troubleshooting.md).
 
 ## Guides

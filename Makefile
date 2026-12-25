@@ -146,6 +146,8 @@ GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION
 # run scripts when shellcheck is in PATH. This version of actionlint does
 # not know the ubuntu-26.04 runner labels, so ACTIONLINT_FLAGS ignores
 # that one error. Remove the flag when a new version knows these labels.
+# EXAMPLE_WORKFLOWS are workflows for other repositories.
+EXAMPLE_WORKFLOWS := examples/ci-agent/agent.yml
 ACTIONLINT_VERSION ?= v1.7.12
 ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
@@ -522,9 +524,10 @@ vulncheck:
 	$(GOVULNCHECK) ./...
 	cd $(DESKTOP_DIR) && CGO_ENABLED=1 $(GOVULNCHECK) ./...
 
-## actionlint: check the GitHub workflows with actionlint (ACTIONLINT_VERSION).
+## actionlint: check the GitHub workflows, also the one in examples, with actionlint (ACTIONLINT_VERSION).
 actionlint:
 	$(ACTIONLINT) $(ACTIONLINT_FLAGS)
+	$(ACTIONLINT) $(ACTIONLINT_FLAGS) $(EXAMPLE_WORKFLOWS)
 
 ## nfpm: run nfpm (NFPM_VERSION) with NFPM_ARGS (default: --version).
 # go run builds nfpm for this host, also when GOOS or GOARCH is set for

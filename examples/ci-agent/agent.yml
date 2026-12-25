@@ -1,0 +1,110 @@
+# Gives a task to Claude Code in a Sandpit sandbox, with no terminal. The
+# changes of the agent stay in the sandbox. The job keeps them as a patch,
+# and a person examines the patch.
+#
+# Copy this file to .github/workflows/agent.yml of your repository, and add
+# the secret ANTHROPIC_API_KEY. Start it on the Actions page.
+#
+# Sandpit has no release yet, so the job builds it from source. Set
+# SANDPIT_REF to a commit that you examined.
+
+name: Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "The task for the agent"
+        required: true
+        type: string
+
+# The job needs no write access: it pushes nothing.
+permissions:
+  contents: read
+
+env:
+  SANDPIT_REF: main
+
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Get the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          persist-credentials: false
+      - name: Get Sandpit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: itbm-labs/sandpit
+          ref: ${{ env.SANDPIT_REF }}
+          path: sandpit
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: sandpit/go.mod
+          cache-dependency-path: sandpit/go.sum
+
+      # The gVisor backend runs with no root. It needs newuidmap, a range of
+      # subordinate IDs, and unprivileged user namespaces.
+      - name: Prepare the host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build Sandpit and get gVisor
+        working-directory: sandpit
+        run: |
+          make build
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/gvisor/$(go env GOARCH)" >> "$GITHUB_PATH"
+
+      - name: Start the daemon
+        run: |
+          sandpit daemon start
+          sandpit doctor
+
+      # Docker of the runner builds the template of the agent. The CLI can
+      # also build it in a sandbox, but that needs more time and disk.
+      - name: Build the template of the agent
+        run: |
+          docker build -t claude-ci:1 sandpit/templates/claude-code
+          docker save -o "$RUNNER_TEMP/claude-ci.tar" claude-ci:1
+          sandpit template pull "docker-archive:$RUNNER_TEMP/claude-ci.tar"
+
+      # The key goes to the daemon. The sandbox gets only a placeholder.
+      - name: Give the API key to the daemon
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: printf '%s' "$ANTHROPIC_API_KEY" | sandpit secret set anthropic --value-stdin
+
+      # "-p" is the option of Claude Code for a task with no terminal. The
+      # task is text that a person typed, so it goes to the shell in a
+      # variable. The step fails when the agent fails.
+      - name: Run the agent
+        env:
+          TASK: ${{ inputs.task }}
+        run: |
+          sandpit run claude "$GITHUB_WORKSPACE/project" --no-input --name agent \
+            --mode review --template claude-ci:1 -- -p "$TASK" < /dev/null
+
+      # The patch comes from the sandbox. Examine it before you apply it.
+      - name: Get the changes
+        run: |
+          sandpit diff agent --stat
+          sandpit diff agent > "$RUNNER_TEMP/agent.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-patch
+          path: ${{ runner.temp }}/agent.patch
+
+      - name: Remove the sandbox
+        if: always()
+        run: sandpit rm -f agent

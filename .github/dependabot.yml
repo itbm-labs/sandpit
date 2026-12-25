@@ -70,8 +70,12 @@ updates:
     commit-message:
       prefix: "sdk/python"
 
+  # "/" is the folder .github/workflows. The CI example is a workflow that
+  # people copy.
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /examples/ci-agent
     schedule:
       interval: weekly
     groups:

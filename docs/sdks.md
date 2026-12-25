@@ -189,6 +189,10 @@ with sandpit_sdk.Client.from_env() as sp:
 The async client of the Python SDK has the same helpers. Use it with
 `async with sandpit_sdk.AsyncClient.from_env() as sp:`.
 
+For a larger program, see
+[examples/python-sdk](../examples/python-sdk/README.md). It runs a command on
+a folder in review mode, and lists the changes.
+
 ## Text and files from a sandbox
 
 Some data comes from the guest, for example the output of a command, the

@@ -71,6 +71,7 @@ package `build-essential` on Debian and Ubuntu. For a Mac, see
 | `internal/kits`, `internal/mcpgw` | Kits and the MCP gateway. |
 | `pkg/client`, `sdk/` | The SDKs for Go, TypeScript and Python. |
 | `desktop/` | The desktop app, a separate Go module. |
+| `docs/`, `examples/` | The documentation, and small projects that people can copy. |
 | `test/`, `packaging/`, `scripts/` | End-to-end tests, guest artefacts, packages and scripts. |
 
 [Sandpit internals](docs/design/internals.md) records the decisions that

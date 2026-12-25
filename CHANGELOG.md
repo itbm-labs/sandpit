@@ -47,10 +47,17 @@ Clients and administration:
 
 - The CLI, the terminal dashboard (`sandpit tui`) and `sandpit mcp serve`.
 - The REST API, with an OpenAPI file and SDKs for Go, TypeScript and
-  Python.
+  Python. The import name of the Python SDK is `sandpit_sdk`.
 - VS Code and Cursor in a sandbox over SSH.
 - Remote daemons over SSH and TLS, with API tokens that have a scope.
 - A signed organisation policy, event sinks, hooks and driver plug-ins.
+
+Releases and security:
+
+- Signed checksums, SBOMs and an attestation of the build for the files of a
+  release. See [Verify a release](docs/install.md#verify-a-release).
+- [Examples](examples/README.md): an environment file, a template, a program
+  with the Python SDK and a CI job.
 
 In the code, but not in the release files yet:
 
