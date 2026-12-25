@@ -328,6 +328,9 @@ ports:
   [free host port](ports.md#free-host-ports). `env up` shows the port that
   the daemon selected, and the next `env up` keeps it.
 - An entry has at most 32 ports. Each port of a range counts.
+- When you change or remove a port in the file, the next `env up` removes the
+  old port. It removes only a port that an earlier `env up` published. A port
+  that you published with `sandpit port publish` stays.
 - A port on an address that is not a loopback address is a
   [sensitive item](#sensitive-items).
 
@@ -685,6 +688,7 @@ These are the sensitive items:
 | `io.sandpit.env.vars` | The version of `env`: 4 hex digits of its digest. |
 | `io.sandpit.env.kit-args` | The version of the `args` of the `kits`: 4 hex digits of their digest, for an entry with kits. |
 | `io.sandpit.env.setup` | How many setup lines ran, for an entry with setup lines. |
+| `io.sandpit.env.ports` | The published ports that `env up` published: 8 hex digits of a digest for each port, or `none`. |
 
 `sandpit inspect --format json NAME` shows them. `env up` and `env down`
 find each sandbox by these labels first. A sandbox that has no labels is
@@ -700,9 +704,12 @@ For a sandbox that exists, `env up` does these steps:
    no value.
 2. It removes the `env` rules that the file does not have, and adds the
    missing ones.
-3. It removes a published port only when it overlaps a port of the file,
-   and publishes the missing ports. It also tries again to open a port of
-   the file with the state [`failed`](ports.md). It keeps the other ports.
+3. It removes a published port that overlaps a port of the file, and a port
+   that an earlier `env up` published and that the file does not have now. It
+   publishes the missing ports. It also tries again to open a port of the file
+   with the state [`failed`](ports.md). It keeps the other ports. A sandbox of
+   an earlier version has no record of the ports of `env up`. There, `env up`
+   keeps the old port and shows a warning with the command that removes it.
 4. It removes the MCP server definitions with the source `env` that the
    file does not have, and puts each server that is new or that changed.
    See [MCP servers](#mcp-servers).

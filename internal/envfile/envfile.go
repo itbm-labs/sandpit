@@ -189,6 +189,10 @@ const (
 	// LabelKitArgs holds the version of the args of the kits of the entry
 	// (kitArgsLabel). An entry with no kits does not have it.
 	LabelKitArgs = "io.sandpit.env.kit-args"
+	// LabelPorts names the published ports that Apply published (portID). It
+	// is noPorts for none. A daemon with no api.FeatureUpdateLabels does not
+	// have it.
+	LabelPorts = "io.sandpit.env.ports"
 )
 
 // File is a loaded environment file.
