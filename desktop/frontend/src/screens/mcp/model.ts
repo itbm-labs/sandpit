@@ -1,10 +1,10 @@
-// Rules of the MCP servers tab that do not need React. The Go side and the
+// Rules of the MCP servers screen that do not need React. The Go side and the
 // daemon check every value again; these checks give a quick answer in the
 // dialogs. The texts come from the daemon or from an environment file, so
 // the screens show them only through <Untrusted>.
 
 import type { McpRemoteRequest, McpServer, McpStatus } from "../../lib/services.ts";
-import { GlobalScope, splitList } from "./model.ts";
+import { GlobalScope, splitList } from "../secrets/model.ts";
 
 /** McpNamePattern is the form of an MCP server name, as in the API. */
 export const McpNamePattern = /^[a-z0-9][a-z0-9-]{0,31}$/;

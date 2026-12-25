@@ -21,8 +21,8 @@ import { type AppError, toAppError } from "../../lib/errors.ts";
 import { formatTime } from "../../lib/format.ts";
 import { AppService, McpService, type McpServer, SandboxService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { byteLength, MaxCode, scopeLabel } from "./model.ts";
-import { SecretField, type SecretFieldState, useSecretField } from "./SecretField.tsx";
+import { byteLength, MaxCode, scopeLabel } from "../secrets/model.ts";
+import { SecretField, type SecretFieldState, useSecretField } from "../secrets/SecretField.tsx";
 
 export interface McpLoginDialogProps {
   server: McpServer;

@@ -13,9 +13,9 @@
 //	/policy                     Network policy
 //	/approvals                  Approvals that wait (main window)
 //	/secrets                    Secrets
-//	/secrets/:tab               Secrets tab: mcp (the MCP servers)
+//	/mcp                        MCP servers (also /secrets/mcp, the route of older versions)
 //	/templates                  Templates
-//	/templates/:tab             Templates tab: kits
+//	/kits                       Kits (also /templates/kits, the route of older versions)
 //	/templates/jobs/:job        A job that makes a template (screen "job")
 //	/settings                   Settings
 //	/settings/:section          Settings part, for example updates
@@ -34,7 +34,9 @@ export const screenNames = [
   "policy",
   "approvals",
   "secrets",
+  "mcp",
   "templates",
+  "kits",
   "settings",
   "approval",
 ] as const;
@@ -80,9 +82,11 @@ export const routes: readonly RouteDef[] = [
   { pattern: "/policy", screen: "policy", title: "Network policy", nav: "Network policy" },
   { pattern: "/approvals", screen: "approvals", title: "Approvals", nav: "Approvals" },
   { pattern: "/secrets", screen: "secrets", title: "Secrets", nav: "Secrets" },
-  { pattern: "/secrets/:tab", screen: "secrets", title: "Secrets" },
+  { pattern: "/mcp", screen: "mcp", title: "MCP servers", nav: "MCP servers" },
+  { pattern: "/secrets/mcp", screen: "mcp", title: "MCP servers" },
   { pattern: "/templates", screen: "templates", title: "Templates", nav: "Templates" },
-  { pattern: "/templates/:tab", screen: "templates", title: "Templates" },
+  { pattern: "/kits", screen: "kits", title: "Kits", nav: "Kits" },
+  { pattern: "/templates/kits", screen: "kits", title: "Kits" },
   { pattern: "/templates/jobs/:job", screen: "job", title: "Job", under: "templates" },
   { pattern: "/settings", screen: "settings", title: "Settings", nav: "Settings" },
   { pattern: "/settings/:section", screen: "settings", title: "Settings" },

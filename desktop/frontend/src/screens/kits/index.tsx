@@ -1,9 +1,8 @@
-// The Kits tab of the Templates screen (/templates/kits): the kits in the
-// kit store, the kit pulls that run, the inspection of a composition of
+// The Kits screen (/kits): the kits in the kit store, the kit pulls that run, the inspection of a composition of
 // kits, the stored kit grants, the volumes and host-mount folders of kits,
 // and the kit builds with their output.
 //
-//   - Pull starts an operation on the daemon. The tab shows its progress
+//   - Pull starts an operation on the daemon. The screen shows its progress
 //     from the operation events and waits for its end with
 //     SandboxService.Wait.
 //   - Build runs "sandpit kit build" on the host. The output comes as
@@ -12,8 +11,8 @@
 //     cover yet. "Store a grant" stores a grant for the shown surface.
 //
 // Kit names, descriptions, types, paths and build output come from the
-// kits, from registries and from builder sandboxes: the tab shows them only
-// as text. The tab never loads the icon of a kit.
+// kits, from registries and from builder sandboxes: the screen shows them
+// only as text. The screen never loads the icon of a kit.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
@@ -24,18 +23,17 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventNames, EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAge, formatBytes, formatTime, plural } from "../../lib/format.ts";
+import { formatAgo, formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { acceptedTypes, formatKitLine, kitName, shortType, sortKits } from "../../lib/kits.ts";
 import { type api, type BuildInfo, KitService, type KitGrant, type KitInspection, SandboxService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import { BuildOutput, stateBadge } from "./BuildOutput.tsx";
+import { BuildOutput, stateBadge } from "../templates/BuildOutput.tsx";
+import { buildState, BuildStateText, buildTitle, type OpView, progressOf } from "../templates/model.ts";
+import { useBuilds } from "../templates/useBuilds.ts";
 import { KitBuildDialog, KitInspectDialog, KitPullDialog } from "./KitDialogs.tsx";
 import { KitInspectPanel } from "./KitInspect.tsx";
-import { buildState, BuildStateText, buildTitle, type OpView, progressOf } from "./model.ts";
-import { TemplateTabs } from "./Tabs.tsx";
-import { useBuilds } from "./useBuilds.ts";
 import "../../components/kits.css";
-import "./templates.css";
+import "../templates/templates.css";
 
 /** Dialog is the dialog that shows. */
 type Dialog =
@@ -57,7 +55,7 @@ interface Inspect {
   error: AppError | null;
 }
 
-/** Lists are the lists of the tab. null: not loaded. */
+/** Lists are the lists of the screen. null: not loaded. */
 interface Lists {
   kits: api.Kit[] | null;
   grants: KitGrant[] | null;
@@ -72,7 +70,7 @@ function InUse({ inUse }: { inUse: boolean | null | undefined }) {
   return inUse ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>;
 }
 
-export function KitsTab() {
+export default function KitsScreen() {
   const daemon = useDaemon();
   const offline = daemon.known && !daemon.connected;
   const [lists, setLists] = useState<Lists>({ kits: null, grants: null, volumes: null, mounts: null });
@@ -229,7 +227,7 @@ export function KitsTab() {
 
   return (
     <Page
-      title="Templates"
+      title="Kits"
       testId="screen-kits"
       subtitle={subtitle}
       actions={
@@ -249,7 +247,6 @@ export function KitsTab() {
         </>
       }
     >
-      <TemplateTabs current="kits" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the kits" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -343,7 +340,7 @@ export function KitsTab() {
                     </td>
                     <td className="num nowrap">{formatBytes(k.size_bytes)}</td>
                     <td className="nowrap" title={formatTime(k.pulled_at)}>
-                      {formatAge(k.pulled_at) || <span className="muted">-</span>}
+                      {formatAgo(k.pulled_at) || <span className="muted">-</span>}
                     </td>
                     <td>
                       <InUse inUse={k.in_use} />
@@ -431,7 +428,7 @@ export function KitsTab() {
                     </span>
                   </td>
                   <td className="nowrap" title={formatTime(g.approved_at)}>
-                    {formatAge(g.approved_at) || <span className="muted">-</span>}
+                    {formatAgo(g.approved_at) || <span className="muted">-</span>}
                   </td>
                   <td>
                     <span className="mono">
@@ -650,7 +647,7 @@ export function KitsTab() {
                       <span className="cell-clip mono">{name}</span>
                     </td>
                     <td className="nowrap" title={formatTime(b.started_at)}>
-                      {formatAge(b.started_at) || <span className="muted">-</span>}
+                      {formatAgo(b.started_at) || <span className="muted">-</span>}
                     </td>
                     <td>
                       <span className={`badge ${stateBadge[st]}`}>{BuildStateText[st]}</span>

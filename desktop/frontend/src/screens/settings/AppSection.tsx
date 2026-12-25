@@ -1,7 +1,9 @@
 // The App part of the Settings screen: the preferences of the desktop app.
 // The editor is one of a fixed list of editors, or the program file of one
 // of them. With editor_remote, VS Code and Cursor open the sandbox over
-// SSH. The Go side checks the preferences again before it saves them.
+// SSH. The Go side checks the preferences again before it saves them. The
+// colours change as soon as the user selects them: that choice has no Save
+// button, and it does not save the other changes of the form.
 
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -10,6 +12,7 @@ import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { type AppInfo, AppService, type EditorInfo, type prefs, PrefsService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
+import { currentTheme, setTheme, type Theme, Themes, toTheme } from "../../lib/theme.ts";
 import { editorProblem, UpdateChannels } from "./model.ts";
 import { registerSection } from "./sections.ts";
 
@@ -38,6 +41,7 @@ export function AppSection() {
   const [version, setVersion] = useState<AppInfo | null>(null);
   const [pickProblem, setPickProblem] = useState("");
   const [error, setError] = useState<AppError | null>(null);
+  const [themeError, setThemeError] = useState<AppError | null>(null);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState("");
   const live = useRef(true);
@@ -120,6 +124,32 @@ export function AppSection() {
     setNote("Saved the preferences.");
   };
 
+  const saveTheme = async (theme: Theme) => {
+    if (!saved || saving) {
+      return;
+    }
+    const before = currentTheme();
+    setTheme(theme);
+    setSaving(true);
+    setThemeError(null);
+    const r = await attempt(PrefsService.Set({ ...saved, theme }));
+    if (r.error || !r.value) {
+      setTheme(before);
+    }
+    if (!live.current) {
+      return;
+    }
+    setSaving(false);
+    if (r.error || !r.value) {
+      setThemeError(r.error ?? { code: "internal", message: "The app did not save the preferences.", hint: "" });
+      return;
+    }
+    const prefs = r.value.prefs;
+    setSaved(prefs);
+    setForm((f) => (f ? { ...f, theme: prefs.theme } : prefs));
+    setFileProblem(r.value.problem ?? "");
+  };
+
   const isPath = form ? form.editor !== "" && !names.includes(form.editor) : false;
   const choice = !form ? "" : isPath ? pathChoice : form.editor;
   const changed = form && saved ? !same(form, saved) : false;
@@ -146,6 +176,28 @@ export function AppSection() {
             <Untrusted value={fileProblem} max={Limits.message} />
           </p>
         </div>
+      ) : null}
+      {saved ? (
+        <>
+          <fieldset className="settings-choice settings-theme">
+            <legend>Colours</legend>
+            {Themes.map((t) => (
+              <label key={t.value}>
+                <input
+                  type="radio"
+                  name={`${ids}-theme`}
+                  value={t.value}
+                  checked={toTheme(saved.theme) === t.value}
+                  disabled={saving}
+                  onChange={() => void saveTheme(t.value)}
+                  data-testid={`app-theme-${t.value}`}
+                />{" "}
+                {t.label}
+              </label>
+            ))}
+          </fieldset>
+          <ErrorNote error={themeError} title="Cannot save the colours" />
+        </>
       ) : null}
       {form ? (
         <form className="settings-form" onSubmit={(e) => void save(e)}>

@@ -13,7 +13,7 @@ import { emit } from "../../mock/runtime.ts";
 import TemplatesScreen from "./index.tsx";
 
 function renderScreen() {
-  return render(<TemplatesScreen params={{}} path="/templates" />);
+  return render(<TemplatesScreen />);
 }
 
 async function loaded(): Promise<void> {

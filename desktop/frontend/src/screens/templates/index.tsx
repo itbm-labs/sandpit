@@ -1,7 +1,5 @@
 // The Templates screen: the pulled templates, the saved templates, the
-// pulls and saves that run, and the template builds with their output. The
-// tab "Kits" (/templates/kits, KitsTab.tsx) shows the kits, the kit grants
-// and the storage of kits.
+// pulls and saves that run, and the template builds with their output.
 //
 //   - "Add a template" starts a job of the app (lib/jobs.ts) that pulls a
 //     template, or builds an official agent template. The jobs show with
@@ -26,15 +24,13 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, isCode, toAppError } from "../../lib/errors.ts";
 import { EventNames, EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAge, formatBytes, formatTime, plural } from "../../lib/format.ts";
+import { formatAgo, formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { onJobEnd, useJobs } from "../../lib/jobs.ts";
 import { type api, type BuildInfo, type BuildRequest, SandboxService, TemplateService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import type { ScreenProps } from "../../routes.tsx";
 import { AddDialog } from "./AddDialog.tsx";
 import { BuildDialog } from "./BuildDialog.tsx";
 import { BuildOutput, stateBadge } from "./BuildOutput.tsx";
-import { KitsTab } from "./KitsTab.tsx";
 import {
   baseOf,
   type BuildEventData,
@@ -53,7 +49,6 @@ import {
 } from "./model.ts";
 import { JobList, templateJobs } from "./JobList.tsx";
 import { SaveDialog } from "./SaveDialog.tsx";
-import { TemplateTabs } from "./Tabs.tsx";
 import "./templates.css";
 
 /** Dialog is the dialog that shows. */
@@ -66,12 +61,8 @@ interface LogTarget {
   buffer: BuildEventData[];
 }
 
-/** TemplatesScreen shows the tab of the route: the templates, or the kits. */
-export default function TemplatesScreen({ params }: ScreenProps) {
-  return params.tab === "kits" ? <KitsTab /> : <TemplatesTab />;
-}
 
-function TemplatesTab() {
+export default function TemplatesScreen() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -335,7 +326,6 @@ function TemplatesTab() {
         </>
       }
     >
-      <TemplateTabs current="templates" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the templates" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -475,7 +465,7 @@ function TemplatesTab() {
                   </td>
                   <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
                   <td className="nowrap" title={formatTime(t.pulled_at)}>
-                    {formatAge(t.pulled_at) || <span className="muted">-</span>}
+                    {formatAgo(t.pulled_at) || <span className="muted">-</span>}
                   </td>
                   <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
                   <td>
@@ -522,7 +512,7 @@ function TemplatesTab() {
                       <span className="cell-clip mono">{name}</span>
                     </td>
                     <td className="nowrap" title={formatTime(b.started_at)}>
-                      {formatAge(b.started_at) || <span className="muted">-</span>}
+                      {formatAgo(b.started_at) || <span className="muted">-</span>}
                     </td>
                     <td>
                       <span className={`badge ${stateBadge[st]}`}>{BuildStateText[st]}</span>
@@ -661,7 +651,7 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
       </td>
       <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
       <td className="nowrap" title={formatTime(t.pulled_at)}>
-        {formatAge(t.pulled_at) || <span className="muted">-</span>}
+        {formatAgo(t.pulled_at) || <span className="muted">-</span>}
       </td>
       <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
       <td>

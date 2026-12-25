@@ -1,5 +1,4 @@
-// The MCP servers tab of the Secrets screen against the mock services:
-// each action calls the right binding, a login answer is gone from the
+// The MCP servers screen against the mock services: each action calls the right binding, a login answer is gone from the
 // state of the page after the submit, and the texts of a definition show
 // only as text.
 
@@ -7,11 +6,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it } from "vitest";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
-import SecretsScreen from "./index.tsx";
-import { pageHas, reactStateHas } from "./testutil.ts";
+import { pageHas, reactStateHas } from "../secrets/testutil.ts";
+import McpScreen from "./index.tsx";
 
-function renderTab() {
-  return render(<SecretsScreen params={{ tab: "mcp" }} path="/secrets/mcp" />);
+function renderScreen() {
+  return render(<McpScreen />);
 }
 
 async function loaded(n = 5): Promise<HTMLElement[]> {
@@ -27,9 +26,9 @@ function row(name: string, scope = "global"): HTMLElement {
   return el;
 }
 
-describe("MCP servers tab", () => {
+describe("MCP servers screen", () => {
   it("lists the definitions, the global scope first, with their state", async () => {
-    renderTab();
+    renderScreen();
     const rows = await loaded();
     expect(rows.map((r) => `${r.dataset.scope}/${r.dataset.name}`)).toEqual([
       "global/github",
@@ -39,7 +38,7 @@ describe("MCP servers tab", () => {
       "codex-webapp/github",
     ]);
     expect(screen.getByText("5 MCP servers, 1 waits for approval")).toBeTruthy();
-    expect(screen.getByTestId("tab-mcp").getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("MCP servers");
     expect(mockCalls("McpService.List").map((c) => c.args)).toEqual([[""]]);
     expect(within(row("github")).getByTestId("mcp-state").textContent).toBe("On");
     expect(row("github").textContent).toContain("Secret github (bearer token)");
@@ -55,7 +54,7 @@ describe("MCP servers tab", () => {
   });
 
   it("adds a remote server with an OAuth login", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByTestId("mcp-add"));
     const dialog = screen.getByTestId("mcp-add-dialog");
@@ -91,7 +90,7 @@ describe("MCP servers tab", () => {
   });
 
   it("adds a remote server with a secret in a header, and shows the error of the daemon", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByTestId("mcp-add"));
     const dialog = screen.getByTestId("mcp-add-dialog");
@@ -109,7 +108,7 @@ describe("MCP servers tab", () => {
   });
 
   it("shows the definition of an environment file and approves it", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(within(row("files", "claude-sandpit")).getByRole("button", { name: "Check and approve files" }));
     const dialog = screen.getByTestId("mcp-definition");
@@ -127,7 +126,7 @@ describe("MCP servers tab", () => {
   });
 
   it("turns a server off and on", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(within(row("sentry")).getByRole("button", { name: "Turn off sentry" }));
     await waitFor(() => expect(within(row("sentry")).getByTestId("mcp-state").textContent).toBe("Off"));
@@ -141,7 +140,7 @@ describe("MCP servers tab", () => {
   });
 
   it("signs in with the browser through AppService.OpenURL", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(within(row("linear")).getByRole("button", { name: "Sign in to linear" }));
     const dialog = screen.getByTestId("mcp-login-dialog");
@@ -161,7 +160,7 @@ describe("MCP servers tab", () => {
   });
 
   it("signs in with the address from the browser and keeps no answer in the state", async () => {
-    const { container } = renderTab();
+    const { container } = renderScreen();
     await loaded();
     fireEvent.click(within(row("linear")).getByRole("button", { name: "Sign in to linear" }));
     const dialog = screen.getByTestId("mcp-login-dialog");
@@ -185,7 +184,7 @@ describe("MCP servers tab", () => {
   });
 
   it("cancels a running sign-in when the dialog closes", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(within(row("linear")).getByRole("button", { name: "Sign in to linear" }));
     const dialog = screen.getByTestId("mcp-login-dialog");
@@ -200,7 +199,7 @@ describe("MCP servers tab", () => {
 
   it("signs out and removes a server after the user agrees", async () => {
     mockState().mcpServers[1].auth_state = "oauth";
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(within(row("linear")).getByRole("button", { name: "Sign out of linear" }));
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -215,7 +214,7 @@ describe("MCP servers tab", () => {
 
   it("offers a sign-in and a sign-out when the tokens do not work any more", async () => {
     mockState().mcpServers[1].auth_state = "login_expired";
-    renderTab();
+    renderScreen();
     await loaded();
     expect(within(row("linear")).getByTestId("mcp-state").textContent).toBe("OnSign in again");
     expect(within(row("linear")).getByRole("button", { name: "Sign in to linear" })).toBeTruthy();
@@ -226,20 +225,20 @@ describe("MCP servers tab", () => {
 
   it("tells that the gateway is off", async () => {
     mockState().info.mcp = { gateway: false, servers: 5 };
-    renderTab();
+    renderScreen();
     await loaded();
     expect((await screen.findByTestId("mcp-gateway-off")).textContent).toContain("The MCP gateway is off.");
   });
 
   it("shows an empty list", async () => {
     resetMock("empty", { opDelay: 0 });
-    renderTab();
+    renderScreen();
     expect((await screen.findByTestId("mcp-empty")).textContent).toContain("You have no MCP servers.");
   });
 
   it("shows hostile texts as text", async () => {
     resetMock("xss", { opDelay: 0 });
-    const { container } = renderTab();
+    const { container } = renderScreen();
     await loaded();
     expect(container.querySelector("img, iframe, script, svg, object, embed, a[href^='javascript']")).toBeNull();
     expect(container.textContent).toContain(probes.link.slice(0, 20));
@@ -250,12 +249,5 @@ describe("MCP servers tab", () => {
     expect(dialog.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
     expect(dialog.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b]/);
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
-  });
-
-  it("keeps the Secrets tab on /secrets", async () => {
-    render(<SecretsScreen params={{}} path="/secrets" />);
-    await waitFor(() => expect(screen.getAllByTestId("service-row").length).toBe(3));
-    expect(screen.getByTestId("tab-secrets").getAttribute("aria-current")).toBe("page");
-    expect(screen.queryByTestId("mcp-table")).toBeNull();
   });
 });

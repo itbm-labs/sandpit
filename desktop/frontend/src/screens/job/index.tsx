@@ -77,6 +77,7 @@ export default function JobScreen({ params, path }: ScreenProps) {
     <Page
       title={titleOf(job)}
       testId="screen-job"
+      crumbs={[{ label: list === "/templates" ? "Templates" : "Sandboxes", path: list }]}
       subtitle={
         job?.kind === "sandbox" ? (
           <>
@@ -95,11 +96,6 @@ export default function JobScreen({ params, path }: ScreenProps) {
             <Untrusted value={job.template} max={Limits.path} />
           </span>
         ) : undefined
-      }
-      actions={
-        <a className="btn" href={href(list)}>
-          {list === "/templates" ? "All templates" : "All sandboxes"}
-        </a>
       }
     >
       {job ? (

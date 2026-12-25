@@ -1,4 +1,4 @@
-// The rules of the MCP servers tab that do not need React.
+// The rules of the MCP servers screen that do not need React.
 
 import { describe, expect, it } from "vitest";
 import type { McpServer } from "../../lib/services.ts";
@@ -16,7 +16,7 @@ import {
   mcpTarget,
   signedIn,
   sortMcp,
-} from "./mcp.ts";
+} from "./model.ts";
 
 function form(over: Partial<McpForm>): McpForm {
   return { ...emptyMcpForm(), name: "linear", url: "https://mcp.linear.app/mcp", ...over };

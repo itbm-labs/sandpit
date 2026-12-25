@@ -12,7 +12,7 @@ import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
-import { formatAge, formatTime } from "../../lib/format.ts";
+import { formatAgo, formatTime } from "../../lib/format.ts";
 import { type api, SystemService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { RemoteCommands, sortTokens, tokenExpiry, tokenScopeBadge, TokenScopeText } from "./model.ts";
@@ -34,7 +34,7 @@ function OnOff({ on, testId }: { on: boolean; testId: string }) {
 function TokenRow({ token, busy, onRevoke }: { token: api.Token; busy: boolean; onRevoke: (t: api.Token) => void }) {
   const expiry = tokenExpiry(token, Date.now(), formatTime);
   const scope = String(token.scope ?? "");
-  const used = formatAge(token.last_used_at);
+  const used = formatAgo(token.last_used_at);
   const roots = (token.roots ?? []).join(", ");
   return (
     <tr data-testid="remote-token" data-id={cleanText(token.id, 128)}>
@@ -69,7 +69,7 @@ function TokenRow({ token, busy, onRevoke }: { token: api.Token; busy: boolean; 
         ) : null}
         <Untrusted value={expiry.text} max={64} />
       </td>
-      <td>{used ? `${used} ago` : <span className="muted">Never</span>}</td>
+      <td>{used || <span className="muted">Never</span>}</td>
       <td>
         <span className="cell-clip mono">
           <Untrusted value={roots} max={Limits.message} empty="-" />

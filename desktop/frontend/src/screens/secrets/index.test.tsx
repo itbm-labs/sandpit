@@ -11,7 +11,7 @@ import SecretsScreen from "./index.tsx";
 import { pageHas, reactStateHas } from "./testutil.ts";
 
 function renderScreen() {
-  return render(<SecretsScreen params={{}} path="/secrets" />);
+  return render(<SecretsScreen />);
 }
 
 async function loaded(): Promise<void> {

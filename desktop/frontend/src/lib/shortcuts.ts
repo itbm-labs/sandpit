@@ -12,7 +12,7 @@ export type Shortcut =
   | { do: "screen"; screen: number };
 
 /** Screens is the number of screens that have a shortcut. */
-export const Screens = 6;
+export const Screens = 8;
 
 /** onMac tells if the app runs on macOS, where Cmd takes the place of Ctrl. */
 export function onMac(): boolean {

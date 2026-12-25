@@ -1,5 +1,4 @@
-// The Kits tab of the Templates screen against the mock services: each
-// action calls the right binding with the right arguments, an argument
+// The Kits screen against the mock services: each action calls the right binding with the right arguments, an argument
 // value never shows, and kit data shows only as text.
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -8,15 +7,15 @@ import { startEvents } from "../../lib/events.ts";
 import { KitTypePrefix } from "../../lib/kits.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
-import TemplatesScreen from "./index.tsx";
+import KitsScreen from "./index.tsx";
 import { KitInspectPanel } from "./KitInspect.tsx";
 
 const node = "ghcr.io/acme/kits/node-tools:1.4";
 const docker = "ghcr.io/acme/kits/docker:2";
 const gh = "ghcr.io/acme/kits/gh-cli:1";
 
-function renderTab() {
-  return render(<TemplatesScreen params={{ tab: "kits" }} path="/templates/kits" />);
+function renderScreen() {
+  return render(<KitsScreen />);
 }
 
 async function loaded(n = 3): Promise<void> {
@@ -43,14 +42,13 @@ function confirm(label: string): void {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: label }));
 }
 
-describe("Kits tab", () => {
+describe("Kits screen", () => {
   it("lists the kits, grants, volumes and host folders", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     expect(screen.getByTestId("screen-kits")).toBeTruthy();
     expect(screen.getByText("3 kits, 1 grant, 2 volumes")).toBeTruthy();
-    expect(screen.getByTestId("tab-kits").getAttribute("aria-current")).toBe("page");
-    expect(screen.getByTestId("tab-templates").getAttribute("href")).toBe("#/templates");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Kits");
     expect(within(kitRow(node)).getByText("Node tools")).toBeTruthy();
     expect(within(kitRow(node)).getByText("volume@1, network-policy@2, lifecycle@1")).toBeTruthy();
     // A kit that a sandbox uses cannot be removed.
@@ -75,7 +73,7 @@ describe("Kits tab", () => {
 
   it("shows the empty lists", async () => {
     resetMock("empty", { opDelay: 0 });
-    renderTab();
+    renderScreen();
     await waitFor(() => expect(screen.getByTestId("kits-empty").textContent).toContain("There are no kits"));
     expect(screen.getByTestId("grants-empty")).toBeTruthy();
     expect(screen.getByTestId("volumes-empty")).toBeTruthy();
@@ -83,7 +81,7 @@ describe("Kits tab", () => {
   });
 
   it("inspects a kit, turns off an optional capability and stores a grant", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(within(kitRow(gh)).getByRole("button", { name: `Inspect ${gh}` }));
     await waitFor(() => expect(within(panel()).getAllByTestId("kit-widening")).toHaveLength(2));
@@ -118,7 +116,7 @@ describe("Kits tab", () => {
   });
 
   it("inspects a composition with arguments and never shows a value", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Inspect kits" }));
     const dialog = screen.getByTestId("kit-inspect-dialog");
@@ -147,7 +145,7 @@ describe("Kits tab", () => {
   });
 
   it("shows the error of an inspection", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Inspect kits" }));
     const dialog = screen.getByTestId("kit-inspect-dialog");
@@ -159,7 +157,7 @@ describe("Kits tab", () => {
   });
 
   it("removes a kit after a confirmation", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(within(kitRow(gh)).getByRole("button", { name: `Remove ${gh}` }));
     expect(mockCalls("KitService.Remove")).toHaveLength(0);
@@ -170,7 +168,7 @@ describe("Kits tab", () => {
   });
 
   it("revokes a grant", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Revoke the grant grant-1" }));
     confirm("Revoke");
@@ -180,7 +178,7 @@ describe("Kits tab", () => {
   });
 
   it("removes a volume and a host folder", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Remove the volume fedcba9876543210" }));
     confirm("Remove");
@@ -194,7 +192,7 @@ describe("Kits tab", () => {
   });
 
   it("shows the error of a remove that the daemon refuses", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     // The volume is in use now, but the list does not know it yet.
     mockState().volumes[1].in_use = true;
@@ -207,7 +205,7 @@ describe("Kits tab", () => {
   it("pulls a kit and shows its progress", async () => {
     resetMock("demo", { opDelay: 400 });
     startEvents();
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Pull a kit" }));
     const dialog = screen.getByTestId("kit-pull-dialog");
@@ -227,7 +225,7 @@ describe("Kits tab", () => {
 
   it("builds a kit and shows the output, with no argument value", async () => {
     startEvents();
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Build a kit" }));
     const dialog = screen.getByTestId("kit-build-dialog");
@@ -261,7 +259,7 @@ describe("Kits tab", () => {
 
   it("cancels a kit build", async () => {
     startEvents();
-    renderTab();
+    renderScreen();
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Build a kit" }));
     const dialog = screen.getByTestId("kit-build-dialog");
@@ -276,7 +274,7 @@ describe("Kits tab", () => {
 
   it("shows the probes as text", async () => {
     resetMock("xss", { opDelay: 0 });
-    renderTab();
+    renderScreen();
     await loaded();
     const text = screen.getByTestId("screen-kits").textContent ?? "";
     expect(text).toContain(probes.img.slice(0, 20));
@@ -288,7 +286,7 @@ describe("Kits tab", () => {
   });
 
   it("shows the error when the daemon does not answer", async () => {
-    renderTab();
+    renderScreen();
     await loaded();
     mockState().daemonUp = false;
     fireEvent.click(within(kitRow(gh)).getByRole("button", { name: `Inspect ${gh}` }));

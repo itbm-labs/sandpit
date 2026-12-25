@@ -1,8 +1,8 @@
-// The dialogs of the MCP servers tab:
+// The dialogs of the MCP servers screen:
 //
 //   - <AddMcpDialog> adds a remote server: a name, a scope, the https
 //     address, and the authentication. The value of a secret does not go
-//     here: the definition names a secret of the Secrets tab.
+//     here: the definition names a secret of the Secrets screen.
 //   - <McpDefinitionDialog> shows a definition as the daemon has it now,
 //     and approves it. A definition from an environment file comes from a
 //     project, so each field shows only as escaped text.
@@ -16,8 +16,8 @@ import type { AppError } from "../../lib/errors.ts";
 import { formatTime } from "../../lib/format.ts";
 import { McpService, type McpServer } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { emptyMcpForm, mcpAuthText, mcpBadges, type McpForm, mcpFormProblem, mcpRequest, transportText } from "./mcp.ts";
-import { scopeLabel } from "./model.ts";
+import { scopeLabel } from "../secrets/model.ts";
+import { emptyMcpForm, mcpAuthText, mcpBadges, type McpForm, mcpFormProblem, mcpRequest, transportText } from "./model.ts";
 
 /** MaxItems is the most entries of each list of a definition. */
 const MaxItems = 128;

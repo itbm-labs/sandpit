@@ -113,8 +113,6 @@ export function commands({ rows, connected, onHelp }: CommandContext): Command[]
     ...rows.flatMap(sandboxCommands),
     { id: "new", label: "New sandbox", words: "create agent", run: () => newSandbox(connected) },
     ...navRoutes().map((r) => ({ id: `go:${r.screen}`, label: r.nav ?? r.title, note: "Screen", words: "go to open", run: () => navigate(r.pattern) })),
-    { id: "go:mcp", label: "MCP servers", note: "Screen", words: "go to open secrets", more: true, run: () => navigate("/secrets/mcp") },
-    { id: "go:kits", label: "Kits", note: "Screen", words: "go to open templates", more: true, run: () => navigate("/templates/kits") },
     ...SettingsParts.map((p) => ({
       id: `settings:${p.id}`,
       label: `Settings: ${p.title}`,

@@ -11,7 +11,7 @@ import SecretsScreen from "./index.tsx";
 import { HelperValueBlock } from "./model.ts";
 
 function renderScreen() {
-  return render(<SecretsScreen params={{}} path="/secrets" />);
+  return render(<SecretsScreen />);
 }
 
 async function loaded(): Promise<void> {

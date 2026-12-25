@@ -35,6 +35,9 @@ import { SettingsTab } from "./SettingsTab.tsx";
 import { TerminalTab } from "./TerminalTab.tsx";
 import "./sandbox.css";
 
+/** sandboxCrumbs is the way back from a sandbox to the list. */
+const sandboxCrumbs = [{ label: "Sandboxes", path: "/sandboxes" }] as const;
+
 interface Failure {
   title: string;
   error: AppError;
@@ -190,6 +193,8 @@ function SandboxDetail({ params }: ScreenProps) {
   const actionBusy = busy !== "" || !connected;
   const title = sb ? cleanText(sb.name, 64) || "Sandbox" : "Sandbox";
   const tabs = visibleTabs(sb, diffSupported);
+  // An old daemon gives only the number of all changes, with the folders.
+  const changes = sb?.review?.files ?? sb?.review?.pending ?? 0;
   const job = sandboxJob(useJobs(), sb?.id ?? "");
   // The end of the job comes before the next load of the sandbox.
   const making = job !== null;
@@ -203,12 +208,10 @@ function SandboxDetail({ params }: ScreenProps) {
     <Page
       title={title}
       testId="screen-sandbox"
+      crumbs={sandboxCrumbs}
       subtitle={sb ? <Subtitle sandbox={sb} busy={busy} /> : gone ? "" : "Loading the sandbox…"}
       actions={
         <>
-          <a className="btn" href={href("/sandboxes")}>
-            All sandboxes
-          </a>
           {sb && isRunning(sb) ? (
             <button type="button" className="btn" onClick={stop} disabled={actionBusy} data-testid="header-stop">
               Stop
@@ -247,7 +250,7 @@ function SandboxDetail({ params }: ScreenProps) {
                 data-testid={`tab-${t}`}
               >
                 {tabLabels[t]}
-                {t === "diff" && sb.review?.pending ? <span className="nav-badge">{sb.review.pending}</span> : null}
+                {t === "diff" && changes > 0 ? <span className="count-badge">{changes}</span> : null}
               </a>
             ))}
           </nav>

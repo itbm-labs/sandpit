@@ -1,5 +1,4 @@
-/* Styles of the Network policy screen. The screen does not use the styles
-   of the sandbox screen, because each screen loads only its own styles. */
+/* Styles of the Network policy screen. */
 
 .policy-section {
   display: flex;
@@ -19,17 +18,6 @@
 
 .policy-section > p {
   margin: 0;
-}
-
-.policy-section .tab-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.policy-section .cell-clip.wide {
-  max-width: clamp(160px, 32vw, 520px);
 }
 
 .policy-section .field-error {
@@ -116,13 +104,6 @@
 
 /* The URL test */
 
-.policy-section .inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
-}
-
 .policy-section .inline-form .grow {
   flex: 1;
   min-width: 260px;
@@ -140,24 +121,6 @@
 
 .check-result p {
   margin: 0;
-}
-
-.check-result .details {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 18px;
-  margin: 0;
-}
-
-.check-result .details dt {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.check-result .details dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 /* The organisation policy: the banner, the lock icon of the locked rules

@@ -17,7 +17,7 @@ import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
-import { formatAge, formatTime } from "../../lib/format.ts";
+import { formatAgo, formatTime } from "../../lib/format.ts";
 import { type api, type SinkHeader, SystemService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import {
@@ -216,7 +216,7 @@ function SinkRow({
   const st = stateText(SinkStateText, sink.state);
   const help = SinkStateText[String(sink.state ?? "")]?.help;
   const detail = [sink.protocol, sink.format].filter((x) => typeof x === "string" && x !== "").join(" · ");
-  const ok = formatAge(sink.last_success);
+  const ok = formatAgo(sink.last_success);
   const name = cleanText(sink.name, 64);
   return (
     <tr data-testid="sink-row" data-name={name} data-state={cleanText(sink.state, 32)}>
@@ -259,7 +259,7 @@ function SinkRow({
         <div className="muted nowrap">{`${counterText(sink.failed)} failed · ${counterText(sink.dropped)} dropped · ${counterText(sink.queued)} queued`}</div>
       </td>
       <td className="nowrap" title={formatTime(sink.last_success) || undefined}>
-        {ok ? `${ok} ago` : <span className="muted">Never</span>}
+        {ok || <span className="muted">Never</span>}
       </td>
       <td>
         {sinkTakesCredential(sink) ? (

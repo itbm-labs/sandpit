@@ -1,4 +1,4 @@
-// The dialogs of the Kits tab: pull a kit, build a kit with the CLI, and
+// The dialogs of the Kits screen: pull a kit, build a kit with the CLI, and
 // inspect a composition of kits. A kit argument or a build argument can
 // be private: an error never shows its value, and a dialog forgets the
 // values when it closes.
@@ -12,7 +12,7 @@ import type { AppError } from "../../lib/errors.ts";
 import { kitRefProblem, MaxKitRef, parseKitBuildArgs, parseKitLines } from "../../lib/kits.ts";
 import { type api, AppService, type BuildRequest, KitService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { MaxRef, refProblem } from "./model.ts";
+import { MaxRef, refProblem } from "../templates/model.ts";
 
 export interface KitPullDialogProps {
   onClose: () => void;

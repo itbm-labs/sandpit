@@ -18,9 +18,11 @@ describe("routes", () => {
     expect(resolve("/policy")?.route.screen).toBe("policy");
     expect(resolve("/approvals")?.route.screen).toBe("approvals");
     expect(resolve("/secrets")?.route.screen).toBe("secrets");
-    expect(resolve("/secrets/mcp")).toMatchObject({ route: { screen: "secrets" }, params: { tab: "mcp" } });
+    expect(resolve("/secrets/mcp")).toMatchObject({ route: { screen: "mcp" } });
+    expect(resolve("/mcp")?.route.screen).toBe("mcp");
     expect(resolve("/templates")?.route.screen).toBe("templates");
-    expect(resolve("/templates/kits")).toMatchObject({ route: { screen: "templates" }, params: { tab: "kits" } });
+    expect(resolve("/templates/kits")).toMatchObject({ route: { screen: "kits" } });
+    expect(resolve("/kits")?.route.screen).toBe("kits");
     expect(resolve("/settings")?.route.screen).toBe("settings");
     expect(resolve("/settings/updates")).toMatchObject({ route: { screen: "settings" }, params: { section: "updates" } });
     expect(resolve("/approval")).toMatchObject({ route: { screen: "approval", bare: true } });
@@ -28,7 +30,7 @@ describe("routes", () => {
   });
 
   it("puts the main screens in the sidebar", () => {
-    expect(navRoutes().map((r) => r.nav)).toEqual(["Sandboxes", "Network policy", "Approvals", "Secrets", "Templates", "Settings"]);
+    expect(navRoutes().map((r) => r.nav)).toEqual(["Sandboxes", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]);
   });
 
   it("only uses route paths that the Go side accepts", () => {

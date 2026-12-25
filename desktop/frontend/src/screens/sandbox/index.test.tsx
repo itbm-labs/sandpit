@@ -108,7 +108,7 @@ describe("Sandbox screen", () => {
   it("shows the Changes tab with the number of changes for a sandbox in review mode", async () => {
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await loaded();
-    expect(tabNames()).toEqual(["Terminal", "Network", "Changes7", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Network", "Changes5", "Settings"]);
     await waitFor(() => expect(screen.getAllByTestId("change-row").length).toBe(3));
   });
 

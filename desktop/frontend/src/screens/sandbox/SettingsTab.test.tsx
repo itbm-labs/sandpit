@@ -165,7 +165,7 @@ describe("Settings tab", () => {
       "Kept volume: /home/agent/.npm (volume 0123456789abcdef, 380 MiB)",
     );
     expect(within(section).getByTestId("sandbox-kit-surface").textContent).toContain("privileged: true");
-    expect(within(section).getByRole("link", { name: "Kits" }).getAttribute("href")).toBe("#/templates/kits");
+    expect(within(section).getByRole("link", { name: "Kits" }).getAttribute("href")).toBe("#/kits");
   });
 
   it("shows no kits for a sandbox with no kits", () => {
@@ -241,8 +241,8 @@ describe("MCP servers of the Settings tab", () => {
     expect(mcpRow("files").textContent).toContain("claude-sandpit-mcp-files");
     expect(within(mcpRow("sentry")).getByTestId("sandbox-mcp-error").textContent).toBe("the server answered with the status 502 Bad Gateway");
     const signIn = within(mcpRow("linear")).getByRole("link", { name: "Sign in" });
-    expect(signIn.getAttribute("href")).toBe("#/secrets/mcp");
-    expect(within(mcpRow("files")).getByRole("link", { name: "Check and approve" }).getAttribute("href")).toBe("#/secrets/mcp");
+    expect(signIn.getAttribute("href")).toBe("#/mcp");
+    expect(within(mcpRow("files")).getByRole("link", { name: "Check and approve" }).getAttribute("href")).toBe("#/mcp");
     expect(screen.queryByTestId("mcp-no-gateway")).toBeNull();
   });
 

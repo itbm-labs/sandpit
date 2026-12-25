@@ -1,8 +1,8 @@
 /* Styles of the app: plain CSS with variables, light and dark, system
-   fonts only. */
+   fonts only. The attribute data-theme of the root element is the theme. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --font: system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, "Noto Sans", sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, monospace;
   --bg: #f6f7f9;
@@ -15,6 +15,8 @@
   --accent-text: #ffffff;
   --link: #2560c8;
   --hover: #e6eaf1;
+  --badge: #dbe0e9;
+  --badge-text: #475063;
   --danger: #c4372f;
   --danger-text: #ffffff;
   --danger-bg: #fdecea;
@@ -27,27 +29,37 @@
   --radius: 6px;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151920;
+  --panel: #1d222b;
+  --sidebar: #191d25;
+  --text: #e5e8ee;
+  --muted: #9aa3b2;
+  --border: #2f3542;
+  --accent: #5a8ff0;
+  --accent-text: #0b1220;
+  --link: #7aa5f5;
+  --hover: #262c37;
+  --badge: #343c4a;
+  --badge-text: #bcc4d2;
+  --danger: #f0756c;
+  --danger-text: #2a0907;
+  --danger-bg: #3a1f1d;
+  --warn: #f0c060;
+  --warn-bg: #352a12;
+  --ok: #6fd18e;
+  --ok-bg: #16301f;
+  --info-bg: #1b2a44;
+  --shadow: 0 8px 28px rgb(0 0 0 / 50%);
+}
+
+/* Until the script of the page sets the theme (lib/theme.ts), the empty
+   window has the colour of the desktop. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
+    color-scheme: dark;
     --bg: #151920;
-    --panel: #1d222b;
-    --sidebar: #191d25;
-    --text: #e5e8ee;
-    --muted: #9aa3b2;
-    --border: #2f3542;
-    --accent: #5a8ff0;
-    --accent-text: #0b1220;
-    --link: #7aa5f5;
-    --hover: #262c37;
-    --danger: #f0756c;
-    --danger-text: #2a0907;
-    --danger-bg: #3a1f1d;
-    --warn: #f0c060;
-    --warn-bg: #352a12;
-    --ok: #6fd18e;
-    --ok-bg: #16301f;
-    --info-bg: #1b2a44;
-    --shadow: 0 8px 28px rgb(0 0 0 / 50%);
   }
 }
 
@@ -125,11 +137,39 @@ kbd {
   white-space: nowrap;
 }
 
+/* Icons: one colour, the colour of the text. The pictures are masks and not
+   <svg> elements, so that a page never has an element that could hold
+   more than a shape. icons.css has them. */
+
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+@media (forced-colors: active) {
+  .icon {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  a .icon {
+    background: LinkText;
+  }
+
+  button .icon {
+    background: ButtonText;
+  }
+}
+
 /* Shell */
 
 .shell {
   display: grid;
-  grid-template-columns: 210px 1fr;
+  grid-template-columns: 210px minmax(0, 1fr);
   height: 100%;
 }
 
@@ -140,6 +180,8 @@ kbd {
   border-right: 1px solid var(--border);
   padding: 14px 10px;
   gap: 4px;
+  min-height: 0;
+  overflow: hidden auto;
 }
 
 .brand {
@@ -151,19 +193,25 @@ kbd {
 .nav-find {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
   margin-bottom: 8px;
-  padding: 5px 8px 5px 10px;
+  padding: 5px 8px 5px 9px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--panel);
   color: var(--muted);
   font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
 .nav-find:hover {
   color: var(--text);
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
 }
 
 .link-button {
@@ -181,9 +229,10 @@ kbd {
 }
 
 .nav-link {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
   padding: 7px 10px;
   border-radius: var(--radius);
   color: var(--text);
@@ -199,6 +248,7 @@ kbd {
   color: var(--accent-text);
 }
 
+/* A number that asks the user to do something. */
 .nav-badge {
   min-width: 20px;
   padding: 0 6px;
@@ -209,6 +259,19 @@ kbd {
   text-align: center;
 }
 
+/* A number that only tells how many there are. */
+.count-badge {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--badge);
+  color: var(--badge-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .sidebar-foot {
   margin-top: auto;
   padding: 10px;
@@ -217,6 +280,16 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.nav-help {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-help .icon {
+  display: none;
 }
 
 .dot {
@@ -234,6 +307,68 @@ kbd {
 
 .dot.bad {
   background: var(--danger);
+}
+
+/* In a narrow window the sidebar has only the icons. The names stay for a
+   screen reader and in the tooltips. */
+@media (max-width: 999px) {
+  .shell {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+
+  .sidebar {
+    padding: 12px 8px;
+  }
+
+  .brand,
+  .nav-label,
+  .nav-find kbd,
+  .foot-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .nav-link,
+  .nav-find {
+    justify-content: center;
+    height: 36px;
+    padding: 0;
+  }
+
+  .nav-link .nav-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 10.5px;
+    line-height: 15px;
+  }
+
+  .sidebar-foot {
+    align-items: center;
+    padding: 10px 0 4px;
+    gap: 10px;
+  }
+
+  .sidebar-foot .dot {
+    margin: 0;
+  }
+
+  .nav-help {
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+  }
+
+  .nav-help .icon {
+    display: inline-block;
+  }
 }
 
 .main {
@@ -263,6 +398,18 @@ main:focus {
   min-width: 0;
 }
 
+/* The page has the height of the window, and a part of it scrolls. In a
+   very low window the page scrolls. */
+.page.fill {
+  flex: 1 0 auto;
+  height: 100%;
+  min-height: 520px;
+}
+
+.page-title {
+  min-width: 0;
+}
+
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -275,6 +422,37 @@ main:focus {
   margin: 0;
   font-size: 22px;
   font-weight: 650;
+}
+
+.title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.title-line h1 {
+  overflow-wrap: anywhere;
+}
+
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 0 2px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.crumbs li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.crumbs li + li::before {
+  content: "/";
+  margin: 0 7px;
 }
 
 .page-sub {
@@ -382,6 +560,41 @@ select.input {
 
 .field-warn {
   color: var(--warn);
+}
+
+/* The select has the same height and the same colours as the buttons
+   beside it, and its own arrow. */
+select.input {
+  appearance: none;
+  padding-right: 28px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 50%,
+    calc(100% - 10px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select.input:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+select.input option,
+select.input optgroup {
+  background-color: var(--panel);
+  color: var(--text);
+}
+
+@media (forced-colors: active) {
+  select.input {
+    appearance: auto;
+    padding-right: 8px;
+    background-image: none;
+  }
 }
 
 .input::placeholder {
@@ -565,6 +778,10 @@ table.table {
   max-width: 130px;
 }
 
+.cell-clip.wide {
+  max-width: clamp(160px, 32vw, 520px);
+}
+
 .cell-clip.name {
   max-width: clamp(110px, 14vw, 220px);
 }
@@ -594,8 +811,8 @@ table.table {
   border-radius: 10px;
   font-size: 12px;
   font-weight: 600;
-  background: var(--hover);
-  color: var(--muted);
+  background: var(--badge);
+  color: var(--badge-text);
   white-space: nowrap;
   max-width: 150px;
   overflow: hidden;
@@ -623,6 +840,98 @@ table.table {
   color: var(--link);
 }
 
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Tabs: the views of one thing. */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 550;
+}
+
+.tab:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.tab[aria-current="page"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+/* The bar over the content of a tab or of a part of a screen. */
+.tab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.tab-toolbar .label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+/* Names and values, for example the details of a sandbox. */
+
+.details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+  margin: 0;
+}
+
+.details.boxed {
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.details dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.details dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plain-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
 
 /* Dialogs */
 

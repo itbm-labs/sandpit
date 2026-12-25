@@ -8,12 +8,14 @@ import { App } from "./App.tsx";
 import { startDaemonWatch } from "./lib/daemon.ts";
 import { startEvents } from "./lib/events.ts";
 import { startJobs } from "./lib/jobs.ts";
+import { startTheme } from "./lib/theme.ts";
 
 async function main(): Promise<void> {
   if (import.meta.env.MODE === "mock") {
     const mock = await import("./mock/index.ts");
     mock.installMock();
   }
+  startTheme();
   startEvents();
   startDaemonWatch();
   startJobs();

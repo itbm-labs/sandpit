@@ -208,7 +208,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
               const label = cleanText(target, 120);
               const canRule = target !== "" && busy === "";
               const noRule = call
-                ? "A network rule does not change an MCP call. Manage the server on the MCP servers tab of the Secrets screen."
+                ? "A network rule does not change an MCP call. Manage the server on the MCP servers screen."
                 : "The row has no host and no address";
               return (
                 <tr key={key} data-testid="network-row" data-decision={r.decision} data-kind={mcp ? "mcp" : undefined}>

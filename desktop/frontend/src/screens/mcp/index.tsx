@@ -1,7 +1,6 @@
-// The MCP servers tab of the Secrets screen (/secrets/mcp): the MCP server
-// definitions of the daemon, for all sandboxes and for single sandboxes.
-// Add a remote server, Check and approve, Sign in, Sign out, Turn on, Turn
-// off and Remove.
+// The MCP servers screen (/mcp): the MCP server definitions of the daemon,
+// for all sandboxes and for single sandboxes. Add a remote server, Check and
+// approve, Sign in, Sign out, Turn on, Turn off and Remove.
 //
 // The gateway of each sandbox connects to the servers for the agents. The
 // keys and the OAuth tokens of a server stay on the host. The app never
@@ -22,10 +21,10 @@ import { McpService, type McpServer, SandboxService, SystemService } from "../..
 import { Limits } from "../../lib/text.ts";
 import { AddMcpDialog, McpDefinitionDialog } from "./McpDialogs.tsx";
 import { McpLoginDialog } from "./McpLoginDialog.tsx";
-import { canSignIn, hasLogin, mcpAuthText, mcpBadges, mcpID, mcpTarget, signedIn, sortMcp, transportText } from "./mcp.ts";
-import { scopeLabel, scopeOptions } from "./model.ts";
-import { SecretsTabs } from "./Tabs.tsx";
-import "./secrets.css";
+import { scopeLabel, scopeOptions } from "../secrets/model.ts";
+import "../secrets/secrets.css";
+import { canSignIn, hasLogin, mcpAuthText, mcpBadges, mcpID, mcpTarget, signedIn, sortMcp, transportText } from "./model.ts";
+import "./mcp.css";
 
 /** Dialog is the dialog that shows. */
 type Dialog =
@@ -47,7 +46,7 @@ function summaryText(d: Data): string {
   return waiting > 0 ? `${s}, ${waiting} ${waiting === 1 ? "waits" : "wait"} for approval` : s;
 }
 
-export function McpServersTab() {
+export default function McpScreen() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -87,7 +86,7 @@ export function McpServersTab() {
       }
       return;
     }
-    // The gateway state and the sandbox names only add to the tab: a
+    // The gateway state and the sandbox names only add to the screen: a
     // failure leaves them out.
     const [info, rows] = await Promise.all([attempt(SystemService.Info()), attempt(SandboxService.List())]);
     if (!live.current) {
@@ -158,7 +157,7 @@ export function McpServersTab() {
 
   return (
     <Page
-      title="Secrets"
+      title="MCP servers"
       testId="screen-mcp"
       subtitle={data ? summaryText(data) : "Loading the MCP servers…"}
       actions={
@@ -172,7 +171,6 @@ export function McpServersTab() {
         </>
       }
     >
-      <SecretsTabs current="mcp" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the MCP servers" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -195,7 +193,7 @@ export function McpServersTab() {
       ) : null}
 
       <section className="secrets-section" aria-labelledby="mcp-servers">
-        <h2 id="mcp-servers">MCP servers</h2>
+        <h2 id="mcp-servers">Server definitions</h2>
         <p className="muted">
           The gateway of each sandbox connects to these servers for the agents. The keys and the logins stay on this computer. A
           server from an environment file waits for your approval.
@@ -287,7 +285,7 @@ export function McpServersTab() {
             <Untrusted value={scopeLabel(dialog.server.scope)} max={Limits.short} />
             ).
           </p>
-          <p className="muted">The agents in the sandboxes cannot use the server any more. The secrets stay on the Secrets tab.</p>
+          <p className="muted">The agents in the sandboxes cannot use the server any more. The secrets stay on the Secrets screen.</p>
         </ConfirmDialog>
       ) : null}
     </Page>

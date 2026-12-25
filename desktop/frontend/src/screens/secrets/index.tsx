@@ -6,9 +6,6 @@
 // each value in the keychain of the host, and a sandbox gets only a
 // placeholder. No value ever comes back from the daemon, and the app keeps
 // no value in its state: the password fields are cleared at once.
-//
-// The tab "MCP servers" (/secrets/mcp, McpServers.tsx) shows the MCP
-// server definitions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
@@ -19,10 +16,9 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAge, formatTime } from "../../lib/format.ts";
+import { formatAgo, formatTime } from "../../lib/format.ts";
 import { type api, SandboxService, SecretService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import type { ScreenProps } from "../../routes.tsx";
 import { CustomSecretDialog } from "./CustomSecretDialog.tsx";
 import { HelperDialog, type HelperTarget } from "./HelperDialog.tsx";
 import { LoginDialog } from "./LoginDialog.tsx";
@@ -38,9 +34,7 @@ import {
   serviceState,
   summary,
 } from "./model.ts";
-import { McpServersTab } from "./McpServers.tsx";
 import { SetSecretDialog } from "./SetSecretDialog.tsx";
-import { SecretsTabs } from "./Tabs.tsx";
 import "./secrets.css";
 
 interface Data {
@@ -56,12 +50,7 @@ type Dialog =
   | { kind: "helper"; target?: HelperTarget }
   | { kind: "remove"; secret: api.Secret };
 
-/** SecretsScreen shows the tab of the route: the secrets, or the MCP servers. */
-export default function SecretsScreen({ params }: ScreenProps) {
-  return params.tab === "mcp" ? <McpServersTab /> : <SecretsTab />;
-}
-
-function SecretsTab() {
+export default function SecretsScreen() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -158,7 +147,6 @@ function SecretsTab() {
         </>
       }
     >
-      <SecretsTabs current="secrets" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the secrets" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -261,7 +249,7 @@ function SecretsTab() {
                     ) : null}
                   </td>
                   <td className="nowrap" title={formatTime(sec.updated_at)}>
-                    {formatAge(sec.updated_at) || <span className="muted">-</span>}
+                    {formatAgo(sec.updated_at) || <span className="muted">-</span>}
                   </td>
                   <td>
                     <div className="actions">
@@ -347,7 +335,7 @@ function SecretsTab() {
                       <SecretBadge secret={sec} />
                     </td>
                     <td className="nowrap" title={formatTime(sec.updated_at)}>
-                      {formatAge(sec.updated_at) || <span className="muted">-</span>}
+                      {formatAgo(sec.updated_at) || <span className="muted">-</span>}
                     </td>
                     <td>
                       <div className="actions">

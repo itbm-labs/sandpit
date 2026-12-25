@@ -7,50 +7,10 @@
   gap: 4px;
 }
 
-/* Tabs */
-
-.tabs {
-  display: flex;
-  gap: 2px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-
-.tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  color: var(--muted);
-  text-decoration: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  font-weight: 550;
-}
-
-.tab:hover {
-  color: var(--text);
-  text-decoration: none;
-}
-
-.tab[aria-current="page"] {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-
 .tab-panel[hidden] {
   display: none;
 }
 
-.tab-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.tab-toolbar .label,
 .settings-section .label {
   font-weight: 600;
   font-size: 13px;
@@ -100,20 +60,10 @@
   gap: 10px;
 }
 
-.cell-clip.wide {
-  max-width: clamp(160px, 32vw, 520px);
-}
-
 .sub {
   font-size: 12px;
   color: var(--muted);
   margin-top: 2px;
-}
-
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .add-count {
@@ -122,15 +72,6 @@
 
 .del-count {
   color: var(--danger);
-}
-
-.plain-list {
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .patch-view {
@@ -198,35 +139,6 @@ pre.patch {
 
 .settings-section > p {
   margin: 0;
-}
-
-.details {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 18px;
-  margin: 0;
-  padding: 12px 14px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.details dt {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.details dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
 }
 
 .input.narrow {
