@@ -102,7 +102,12 @@ func TestCloneCheckDuringStop(t *testing.T) {
 		return true
 	})
 	te.mustOp(te.m.Stop(bg, "cl", time.Second))
-	r := <-done
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the check during the stop did not end")
+	}
 	if r.err != nil || r.sb.State != StateStopped || r.sb.Clone.Unknown() || r.sb.Clone.UnmergedCommits != 1 {
 		t.Fatalf("the check during the stop: %+v, %v", r.sb, r.err)
 	}

@@ -24,9 +24,8 @@ import (
 )
 
 // gitDriver is the fake driver with a guest that runs the commands of clone
-// mode with the sh and the git of the host. The clone of the workspace
-// /tmp/x/repo is in the folder dirs[ID], and the guest path of the source is
-// the workspace.
+// mode with the sh and the git of the host. The clone of the workspace repo is
+// in the folder base/ID, and its guest path is the guest path of the workspace.
 type gitDriver struct {
 	*fakeDriver
 	t    *testing.T
@@ -103,16 +102,17 @@ type gitGuest struct {
 	id string
 }
 
-// host returns the host path of a guest path or of an argument.
+// host returns the host path of a guest path or of an argument. It has
+// slashes, also on Windows: a shell reads a backslash as a quote.
 func (g *gitGuest) host(s string) string {
 	opt := ""
 	if i := strings.IndexByte(s, '='); i > 0 && strings.HasPrefix(s, "--") {
 		opt, s = s[:i+1], s[i+1:]
 	}
-	if rest, ok := strings.CutPrefix(s, g.d.repo); ok && (rest == "" || rest[0] == '/') {
-		return opt + g.d.clone(g.id) + rest
+	if rest, ok := strings.CutPrefix(s, guestPath(g.d.repo)); ok && (rest == "" || rest[0] == '/') {
+		return opt + filepath.ToSlash(g.d.clone(g.id)) + rest
 	}
-	return opt + strings.ReplaceAll(s, cloneSourceDir, g.d.repo)
+	return opt + strings.ReplaceAll(s, cloneSourceDir, filepath.ToSlash(g.d.repo))
 }
 
 func (g *gitGuest) Serve(req guestproto.Request, st net.Conn) {
@@ -270,7 +270,7 @@ func TestCloneFetchAtStop(t *testing.T) {
 	te.mustOp(te.m.Stop(ctx, "cl", 10*time.Second))
 
 	sb := te.get("cl")
-	want := &CloneState{Source: d.repo, Remote: "sandpit-cl", Path: d.repo, Ready: true, CheckedAt: sb.Clone.CheckedAt,
+	want := &CloneState{Source: d.repo, Remote: "sandpit-cl", Path: guestPath(d.repo), Ready: true, CheckedAt: sb.Clone.CheckedAt,
 		UnmergedCommits: 2, UncommittedFiles: 2, Branch: "fix/x", Head: two,
 		Branches: []CloneBranch{{Name: "fix/x", Commit: two}, {Name: "main", Commit: one}}}
 	if sb.State != StateStopped || sb.Clone.CheckedAt.IsZero() || !reflect.DeepEqual(sb.Clone, want) {

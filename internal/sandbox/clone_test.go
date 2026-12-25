@@ -316,16 +316,17 @@ func TestCloneStartDir(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(repo, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	guest := guestPath(repo)
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeClone, Name: "cl", Workdir: "sub", Start: true})
-	if sb.Workdir != repo || sb.WorkFolder() != repo+"/sub" {
+	if sb.Workdir != guest || sb.WorkFolder() != guest+"/sub" {
 		t.Fatalf("the workdir %q, the start folder %q", sb.Workdir, sb.WorkFolder())
 	}
-	if g := te.drv.spec(sb.ID).Guest; g.Workdir != repo || g.StartDir != repo+"/sub" || g.MakeStartDir {
+	if g := te.drv.spec(sb.ID).Guest; g.Workdir != guest || g.StartDir != guest+"/sub" || g.MakeStartDir {
 		t.Fatalf("the guest gets the workdir %q and the start folder %q (make %v)", g.Workdir, g.StartDir, g.MakeStartDir)
 	}
 	te.mustOp(te.m.Stop(context.Background(), "cl", 0))
 	te.reopen()
-	if got := te.get("cl"); got.WorkFolder() != repo+"/sub" {
+	if got := te.get("cl"); got.WorkFolder() != guest+"/sub" {
 		t.Fatalf("the start folder after a restart %q", got.WorkFolder())
 	}
 	_, err := te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeClone, Name: "c2", Workdir: "nope"})
