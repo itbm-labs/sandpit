@@ -1,7 +1,10 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -639,5 +642,56 @@ func TestRunningOrphan(t *testing.T) {
 	te.mustOp(te.m.Remove(bg, sb.ID, true))
 	if st, _ := te.drv.Status(bg, sb.ID); st.State == backend.StateRunning {
 		t.Error("the helper runs after the remove")
+	}
+}
+
+// hungDriver connects to guests that answer nothing.
+type hungDriver struct{ *fakeDriver }
+
+func (d hungDriver) DialGuest(context.Context, string) (net.Conn, error) {
+	c, _ := net.Pipe()
+	return c, nil
+}
+
+// The daemon starts at once when it finds running sandboxes whose guest
+// does not answer, or whose kits it cannot restore.
+func TestLoadDoesNotWait(t *testing.T) {
+	te := newTestEnv(t, withKitGrants)
+	const n = 8
+	for i := range n {
+		te.create(CreateRequest{Name: fmt.Sprintf("box%d", i), Agent: "shell", Start: true})
+	}
+	ref := writeProbeKitLayout(t, false)
+	grantKit(te, ref)
+	kit := te.create(CreateRequest{Agent: "shell", Name: "kitty", Kits: []kits.RefArgs{{Ref: ref}}, Start: true})
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	probe.failOn(t, "recovered", errors.New("probe recovered failed"))
+	te.drv.mu.Lock()
+	te.drv.stopDelay = 2 * time.Second
+	te.drv.mu.Unlock()
+	o := te.options()
+	withKitGrants(te, &o)
+	o.Drivers = map[string]backend.Driver{"gvisor": hungDriver{te.drv}}
+	start := time.Now()
+	te.open(o)
+	if d := time.Since(start); d > guestLimitedWait {
+		t.Errorf("the manager opened after %s with %d guests that do not answer", d.Round(time.Millisecond), n)
+	}
+	// The sandbox with no kits does not say running before its stop. Get
+	// asks the guest for the agent session, so this uses List.
+	for _, sb := range te.m.List(bg, ListFilter{}) {
+		want := StateRunning
+		if sb.ID == kit.ID {
+			want = StateStopping
+		}
+		if sb.State != want {
+			t.Errorf("sandbox %s is %s, want %s", sb.Name, sb.State, want)
+		}
+	}
+	eventually(t, "the sandbox with no kits stops", func() bool { return te.get(kit.ID).State == StateError })
+	if st, _ := te.drv.Status(bg, kit.ID); st.State == backend.StateRunning || !strings.Contains(te.get(kit.ID).Error, "probe recovered failed") {
+		t.Errorf("helper %s, error %q", st.State, te.get(kit.ID).Error)
 	}
 }

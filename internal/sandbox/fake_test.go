@@ -58,6 +58,8 @@ type fakeDriver struct {
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
 	// running.
 	stopErrs int
+	// stopDelay makes Stop slow.
+	stopDelay time.Duration
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
@@ -154,6 +156,10 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 }
 
 func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) error {
+	d.mu.Lock()
+	delay := d.stopDelay
+	d.mu.Unlock()
+	time.Sleep(delay)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.stops = append(d.stops, id)

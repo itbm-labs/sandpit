@@ -161,15 +161,30 @@ func (gr *guardRun) discard() {
 	}()
 }
 
-// startRuntime starts the sessions of a running sandbox. guard can be nil;
-// then the runtime makes a new guard from the baseline of the sandbox
-// (reconnectGuard). A runtime whose sessions stopped is replaced. It also
-// reads the limited features of the guest agent (readGuestLimited) and
-// opens the listeners of the published ports (openPorts). It waits up to
-// guestLimitedWait for both, so that the answer of a start has them. The
-// replay of host file events (fsLoop) starts at the same time, and the
-// start does not wait for it.
+// startRuntime starts the sessions of a running sandbox (openRuntime), and
+// waits up to guestLimitedWait for the limited features of the guest agent
+// and for the listeners of the published ports, so that the answer of a
+// start has them.
 func (m *manager) startRuntime(e *entry, guard *guardRun) {
+	wait := time.NewTimer(guestLimitedWait)
+	defer wait.Stop()
+	for _, done := range m.openRuntime(e, guard) {
+		select {
+		case <-done:
+		case <-wait.C:
+			return
+		}
+	}
+}
+
+// openRuntime starts the sessions of a running sandbox and does not wait
+// for the guest. guard can be nil; then the runtime makes a new guard from
+// the baseline of the sandbox (reconnectGuard). A runtime whose sessions
+// stopped is replaced. It also reads the limited features of the guest
+// agent (readGuestLimited) and opens the listeners of the published ports
+// (openPorts): the channels that it returns close when these two are done.
+// The replay of host file events (fsLoop) starts at the same time.
+func (m *manager) openRuntime(e *entry, guard *guardRun) []<-chan struct{} {
 	m.dropDeadRuntime(e)
 	m.mu.Lock()
 	closed := m.closed
@@ -189,7 +204,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		if guard != nil {
 			guard.discard()
 		}
-		return
+		return nil
 	}
 	sb := cloneSandbox(e.sb)
 	drv := m.drivers[sb.Backend]
@@ -198,7 +213,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		if guard != nil {
 			guard.discard()
 		}
-		return
+		return nil
 	}
 	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1)}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
@@ -268,15 +283,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		defer close(portsDone)
 		rt.openPorts()
 	})
-	wait := time.NewTimer(guestLimitedWait)
-	defer wait.Stop()
-	for _, done := range []chan struct{}{limitedDone, portsDone} {
-		select {
-		case <-done:
-		case <-wait.C:
-			return
-		}
-	}
+	return []<-chan struct{}{limitedDone, portsDone}
 }
 
 // readGuestLimited reads the limited features that the guest agent reports

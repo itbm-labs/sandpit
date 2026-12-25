@@ -564,22 +564,40 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
 		if err := m.kitRecovered(ctx, e); err != nil {
-			// The host part of the kits is missing: the sandbox must not
-			// run without it.
-			xerr := asError(err, CodeInternal)
-			m.log.Warn("cannot restore the kits of a running sandbox; the manager stops it", "sandbox", sb.Name, "err", xerr.Message)
-			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			if serr := drv.Stop(cctx, sb.ID, 0); serr != nil {
-				m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", serr)
-			}
-			cancel()
-			m.kitStopped(e)
-			m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{} })
+			m.stopNoKits(e, drv, sb, asError(err, CodeInternal))
 			return
 		}
-		m.startRuntime(e, nil)
+		// The API of the daemon answers after the last recover, so this
+		// does not wait for a guest that does not answer.
+		m.openRuntime(e, nil)
 		// The kit phases or the clone that the last daemon did not finish.
 		m.resumeStart(e)
+	}
+}
+
+// stopNoKits stops a loaded sandbox that runs, but whose kits the manager
+// cannot restore because of cause: the host part of the kits is missing, so
+// the sandbox must not run. The stop can take some seconds, so it runs in
+// the background.
+func (m *manager) stopNoKits(e *entry, drv backend.Driver, sb *Sandbox, cause *Error) {
+	m.log.Warn("cannot restore the kits of a running sandbox; the manager stops it", "sandbox", sb.Name, "err", cause.Message)
+	// Nobody has the lock before the sandbox has a runtime, so this does
+	// not wait.
+	e.lock <- struct{}{}
+	m.setState(e, StateStopping, "")
+	if !m.goBackground(func() {
+		defer unlockEntry(e)
+		cctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
+		defer cancel()
+		if err := drv.Stop(cctx, sb.ID, 0); err != nil {
+			m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", err)
+		}
+		m.kitStopped(e)
+		if m.ctx.Err() == nil {
+			m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, cause.Message, time.Time{} })
+		}
+	}) {
+		unlockEntry(e)
 	}
 }
 

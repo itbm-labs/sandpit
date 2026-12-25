@@ -486,6 +486,15 @@ then ends the create itself, in the background.
 `Sandbox.StartAgain` marks a sandbox that a save (`--stop`) or a recreate
 stopped. The next daemon starts it again, one time.
 
+### The load of the sandboxes
+
+The API of the daemon answers after the manager loaded each sandbox. So the
+load must not wait for a guest, a pull or a stop: one guest that hangs would
+stop each command of the user. The manager opens the sessions of a running
+sandbox with no wait (`openRuntime`). The end of a create, the end of a
+start (`resumeStart`) and a stop run in the background, under the operation
+lock of the sandbox.
+
 ### State files that cannot be read
 
 The manager lists a sandbox whose state file it cannot read
