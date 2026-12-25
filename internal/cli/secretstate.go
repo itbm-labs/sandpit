@@ -73,6 +73,16 @@ func (a *app) secretWarnings(s *api.Secret) {
 	}
 }
 
+// plainStoreWarning warns one time in each command when the daemon keeps the
+// value in a file that is not encrypted.
+func (a *app) plainStoreWarning(s *api.Secret) {
+	if str(s.Store) != secrets.BackendFile || a.plainStoreTold {
+		return
+	}
+	a.plainStoreTold = true
+	a.warnf("the secret file of the daemon is not encrypted. Protect the home folder of the user, and do not put it in backups that other people can read. To see how to use a keychain or an encrypted file, run: %s", a.sandpitCmd("doctor"))
+}
+
 // secretDone prints a secret that the CLI set, and the warnings of the
 // daemon for its value. With verify, it asks the service if it accepts the
 // value.
@@ -104,6 +114,7 @@ func (a *app) secretDone(ctx context.Context, c *client.Client, s *api.Secret, v
 			return err
 		}
 		a.secretWarnings(s)
+		a.plainStoreWarning(s)
 		a.newSecretNote(ctx, c, s)
 	}
 	if res == nil {

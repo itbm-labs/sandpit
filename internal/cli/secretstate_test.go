@@ -322,6 +322,8 @@ func TestSetCustomPolicy(t *testing.T) {
 	h.srv.AddSandbox(api.Sandbox{Id: "0123456789ac", Name: "web", Agent: "shell"})
 	h.srv.Lock()
 	h.srv.Rules = []api.PolicyRule{{Id: "r1", Decision: api.RuleDecisionAllow, Kind: api.Network, Hosts: []string{"api.example.com"}, Sandbox: ptr("alp")}}
+	// The secret file is encrypted, so there is no warning about it.
+	h.srv.Info.SecretStore = "file+systemd-creds"
 	h.srv.Unlock()
 	h.stdin = strings.NewReader(value)
 	h.mustRun(0, "secret", "set-custom", "tok", "--host", "api.example.com")
