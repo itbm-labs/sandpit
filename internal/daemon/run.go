@@ -191,6 +191,9 @@ type daemon struct {
 	manager  *sandbox.Manager
 	handler  http.Handler
 	mgrClose context.CancelFunc
+	// gw is the gateway. After the manager, close writes the records that the
+	// gateway only counted.
+	gw *gateway.Gateway
 	// fsrc is the host file watcher for the replay of file events in all
 	// sandboxes, or nil. close closes it after the manager.
 	fsrc fsevents.Source
@@ -485,6 +488,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("start the gateway: %w", err)
 	}
+	d.gw = gw
 
 	// One file watcher for all sandboxes: on Linux it is one inotify
 	// instance, and the host limit of instances for each user is low.
@@ -738,7 +742,6 @@ func (d *daemon) close() {
 		if err := d.mcp.Close(); err != nil {
 			d.log.Warn("close the MCP gateway", "error", err)
 		}
-		d.mcp = nil
 	}
 	if d.manager != nil {
 		if err := d.manager.Close(); err != nil {
@@ -772,6 +775,23 @@ func (d *daemon) close() {
 		d.fsrc = nil
 	}
 	d.org.close()
+	// After the manager: its Close ends the connections of the sandboxes. The
+	// gateways and the audit log then write the records that they only counted,
+	// before the sinks close, so that the sinks get them too.
+	if d.mcp != nil {
+		d.mcp.FlushRecords()
+		d.mcp = nil
+	}
+	if d.gw != nil {
+		d.gw.FlushRecords()
+		d.gw = nil
+	}
+	if d.audit != nil {
+		if err := d.audit.Close(); err != nil {
+			d.log.Warn("close the audit log", "error", err)
+		}
+		d.audit = nil
+	}
 	// After the other parts: the sinks send the last events.
 	if d.sinks != nil {
 		d.sinks.close()
@@ -783,12 +803,6 @@ func (d *daemon) close() {
 			d.log.Warn("save the token file", "error", err)
 		}
 		d.tokens = nil
-	}
-	if d.audit != nil {
-		if err := d.audit.Close(); err != nil {
-			d.log.Warn("close the audit log", "error", err)
-		}
-		d.audit = nil
 	}
 }
 

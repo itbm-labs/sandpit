@@ -2562,6 +2562,10 @@ sink has the format `sandpit` or `ocsf`.
   header value.
 - A reload applies the sinks again. A sink that did not change keeps
   running. A sink that changed starts again with an empty queue.
+- When the daemon stops, the gateway, the MCP gateway and the audit log
+  first write the summary records that are open (`audit.Limiter` and
+  `credentials.MisuseLimiter`). Then the sinks stop, so that they have the
+  same counts as the policy log.
 
 Package `ocsf` maps the policy log and the events to records of OCSF
 1.10.0. `GET /v1/policy/log/ocsf`, `GET /v1/events?format=ocsf` and the

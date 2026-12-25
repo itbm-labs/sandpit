@@ -338,6 +338,11 @@ func (g *Gateway) Connections(sandbox string) []audit.Record { return g.impl.con
 // Forget drops the DNS map of a sandbox.
 func (g *Gateway) Forget(sandboxID string) { g.impl.forget(sandboxID) }
 
+// FlushRecords writes the records, and sends the alerts, that the gateway only
+// counted until now because of the limits of a sandbox. Call it when the
+// daemon stops, before it closes the audit log and the event bus.
+func (g *Gateway) FlushRecords() { g.impl.flushRecords() }
+
 // BlockedPage is the HTTP status and body for a blocked forward-proxy or
 // plain HTTP request. The body starts with "Blocked by Sandpit policy". The
 // gateway itself also gives the port, the method, the path and the sandbox of

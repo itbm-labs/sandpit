@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -190,6 +191,32 @@ func TestMisuseFlood(t *testing.T) {
 	}
 	if n := strings.Count(logBuf.String(), "credential misuse blocked"); n != full+1 {
 		t.Fatalf("%d log lines, want %d", n, full+1)
+	}
+}
+
+// TestFlushRecords checks that the end of the daemon writes the counts of all
+// sandboxes: of the blocked credentials and of the other records.
+func TestFlushRecords(t *testing.T) {
+	setAuditLimits(t, 1, 1, 100)
+	auditLimits.Window = time.Hour
+	h := newHarness(t, "default: allow-all\nrules:\n  - deny: network\n    hosts: [denied.example]\n")
+	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
+	c := h.proxyClient()
+	const total = 30
+	for range total {
+		for _, u := range []string{"http://plain.example/x", "http://denied.example/x"} {
+			if resp, _ := get(t, c, "GET", u, nil, map[string]string{"X-Api-Key": placeholder(h.sb, "github")}); resp.StatusCode != 403 {
+				t.Fatalf("%s: status %d", u, resp.StatusCode)
+			}
+		}
+	}
+	h.gw.FlushRecords()
+	for _, host := range []string{"plain.example", "denied.example"} {
+		is := func(r audit.Record) bool { return r.Host == host }
+		waitCounted(t, h, total, is)
+		if recs := h.records(is); recs[len(recs)-1].Count == 0 {
+			t.Errorf("no summary for %s", host)
+		}
 	}
 }
 

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -207,10 +209,25 @@ func (g *gw) forget(id string) {
 	delete(g.sandbox, id)
 	g.mu.Unlock()
 	if st != nil {
-		st.misuse.Flush()
-		if st.limiter != nil {
-			st.limiter.Flush()
-		}
+		st.flushRecords()
+	}
+}
+
+// flushRecords writes the summaries of the records that the limits of the
+// sandbox held back.
+func (st *sbState) flushRecords() {
+	st.misuse.Flush()
+	if st.limiter != nil {
+		st.limiter.Flush()
+	}
+}
+
+func (g *gw) flushRecords() {
+	g.mu.Lock()
+	states := slices.Collect(maps.Values(g.sandbox))
+	g.mu.Unlock()
+	for _, st := range states {
+		st.flushRecords()
 	}
 }
 
