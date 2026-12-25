@@ -263,9 +263,16 @@ func (t *Task) clone() *Task {
 	return &c
 }
 
+// agentSource knows the agents: the built-in ones, and those of the agent
+// files of the user.
+type agentSource interface {
+	Agent(name string) (sandbox.AgentInfo, error)
+	Agents(ctx context.Context, check bool) ([]sandbox.AgentInfo, error)
+}
+
 // Sandboxes is the part of sandbox.Manager that the service uses.
 type Sandboxes interface {
-	Agent(name string) (sandbox.AgentInfo, error)
+	agentSource
 	Create(ctx context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error)
 	Start(ctx context.Context, key string) (*sandbox.Operation, error)
 	Stop(ctx context.Context, key string, timeout time.Duration) (*sandbox.Operation, error)
@@ -536,7 +543,7 @@ func CheckPrompt(p string) error {
 
 // check checks a spec and sets its defaults. agent returns an agent
 // (Sandboxes.Agent).
-func (sp *Spec) check(agent func(name string) (sandbox.AgentInfo, error)) error {
+func (sp *Spec) check(ctx context.Context, src agentSource) error {
 	if err := CheckPrompt(sp.Prompt); err != nil {
 		return err
 	}
@@ -568,15 +575,15 @@ func (sp *Spec) check(agent func(name string) (sandbox.AgentInfo, error)) error 
 		return invalid("Use 2 to 40 lower case letters, digits and hyphens, for example fix-login.", "%q is not a valid name for a task", shorten(sp.Name, 80))
 	}
 	for _, name := range sp.Agents {
-		a, err := agent(name)
+		a, err := src.Agent(name)
 		if err != nil {
-			return invalid(agentHint(), "unknown agent %q", shorten(name, 80))
+			return invalid(agentHint(ctx, src), "unknown agent %q", shorten(name, 80))
 		}
 		if a.Err != nil && a.Agent.Name == "" {
 			return a.Err // the agent file is not valid
 		}
 		if !canPrompt(a.Agent) {
-			return invalid(agentHint(), "a task cannot use the agent %s, because it has no prompt mode", name)
+			return invalid(agentHint(ctx, src), "a task cannot use the agent %s, because it has no prompt mode", name)
 		}
 	}
 	return nil
@@ -589,10 +596,14 @@ func canPrompt(a agents.Agent) bool {
 }
 
 // agentHint names the agents that a task can use.
-func agentHint() string {
+func agentHint(ctx context.Context, src agentSource) string {
+	list, err := src.Agents(ctx, false)
+	if err != nil {
+		return "See the agents with: sandpit agent ls"
+	}
 	var names []string
-	for _, a := range agents.Builtin() {
-		if canPrompt(a) && a.Available() {
+	for _, a := range list {
+		if a.Err == nil && canPrompt(a.Agent) {
 			names = append(names, a.Name)
 		}
 	}
@@ -623,7 +634,7 @@ func slug(prompt string) string {
 
 // Create checks a task, saves it and queues its attempts.
 func (s *Service) Create(ctx context.Context, sp Spec) (*Task, error) {
-	if err := sp.check(s.o.Sandboxes.Agent); err != nil {
+	if err := sp.check(ctx, s.o.Sandboxes); err != nil {
 		return nil, err
 	}
 	info, err := workspace.Inspect(sp.Sandbox.Workspace)

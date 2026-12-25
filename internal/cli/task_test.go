@@ -151,6 +151,13 @@ func TestTaskResults(t *testing.T) {
 	if code := h.run("task", "logs", "--check", "fix", "1"); code != 0 || !strings.Contains(h.stderr.String(), "The check of attempt 1 has no output.") {
 		t.Errorf("logs with no output: exit %d: %q", code, h.stderr)
 	}
+	plain := testTask()
+	plain.Name, plain.Id, plain.Check = "plain", "0123456789ac", nil
+	h.srv.SetTasks(testTask(), plain)
+	if code := h.run("task", "logs", "--check", "plain", "1"); code != 0 || !strings.Contains(h.stderr.String(), "Task plain has no check. Give a task one with: sandpit task run --check COMMAND") {
+		t.Errorf("logs of a task with no check: exit %d: %q", code, h.stderr)
+	}
+	h.srv.SetTasks(testTask())
 	if code := h.run("task", "logs", "fix", "x"); code == 0 {
 		t.Error("a bad number passed")
 	}

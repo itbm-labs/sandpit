@@ -134,6 +134,15 @@ func (f *fakeBoxes) Agent(name string) (sandbox.AgentInfo, error) {
 	return sandbox.AgentInfo{Name: name, Agent: a}, nil
 }
 
+func (f *fakeBoxes) Agents(context.Context, bool) ([]sandbox.AgentInfo, error) {
+	var out []sandbox.AgentInfo
+	for _, a := range agents.Builtin() {
+		out = append(out, sandbox.AgentInfo{Name: a.Name, Builtin: true, Agent: a})
+	}
+	own, _ := agents.Lookup("claude")
+	return append(out, sandbox.AgentInfo{Name: "of-the-user", Agent: own}, sandbox.AgentInfo{Name: "broken", Err: &sandbox.Error{Code: sandbox.CodeInvalid}}), nil
+}
+
 func (f *fakeBoxes) Operation(id string) (*sandbox.Operation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -421,14 +430,14 @@ func TestTaskFolder(t *testing.T) {
 }
 
 func TestTaskAgentHint(t *testing.T) {
-	hint := agentHint()
-	if !strings.Contains(hint, "claude, ") || strings.Contains(hint, "shell") {
+	hint := agentHint(bg, newBoxes())
+	if !strings.Contains(hint, "claude, ") || !strings.Contains(hint, "of-the-user") || strings.Contains(hint, "shell") || strings.Contains(hint, "broken") {
 		t.Errorf("hint %q", hint)
 	}
 	for _, name := range []string{"nobody", "shell"} {
 		sp := Spec{Prompt: "x", Agents: []string{name}, Sandbox: SandboxSpec{Workspace: "/w"}}
 		var e *sandbox.Error
-		if err := sp.check(newBoxes().Agent); !errors.As(err, &e) || e.Hint != hint {
+		if err := sp.check(bg, newBoxes()); !errors.As(err, &e) || e.Hint != hint {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
