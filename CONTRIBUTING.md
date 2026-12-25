@@ -596,6 +596,7 @@ These are the fuzz targets of the features in the table:
 | `internal/templates/layoutstage` | `FuzzStageLayout` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |
+| `internal/update` | `FuzzParseChecksums`, `FuzzParseVersion`, `FuzzUnpack`, `FuzzVerifySignature` |
 | `pkg/client` | `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle` |
 | `pkg/driverplugin` | `FuzzReplyFromProto`, `FuzzSpecFromProto` |
 | `test/kittck/adapter` | `FuzzAdapterArgs` |
