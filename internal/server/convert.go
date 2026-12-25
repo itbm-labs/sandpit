@@ -457,6 +457,7 @@ func apiRule(r policy.Rule) api.PolicyRule {
 		Decision: api.RuleDecision(r.Action),
 		Kind:     api.RuleKind(r.Kind),
 		Hosts:    nonNil(append([]string(nil), r.Hosts...)),
+		Groups:   slicePtr(r.Groups),
 		Methods:  slicePtr(r.Methods),
 		Paths:    slicePtr(r.Paths),
 		Sandbox:  ptrIf(r.Sandbox),

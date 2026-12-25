@@ -67,6 +67,10 @@ type Options struct {
 	// /v1/system/shutdown calls it after it writes the answer. It must
 	// not block. With nil, the endpoint answers 503 unavailable.
 	Shutdown func()
+	// Reload reads the settings and the policy again, as SIGHUP does. POST
+	// /v1/system/reload calls it. With nil, the endpoint answers 503
+	// unavailable.
+	Reload func() ReloadReport
 	// OAuth runs the OAuth logins on the host (POST
 	// /v1/secrets/{scope}/{name}/login), and revokes an OAuth record that
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login

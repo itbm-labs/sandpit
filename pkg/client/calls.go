@@ -292,6 +292,20 @@ func (c *Client) PolicyConnections(ctx context.Context, sandbox string) ([]api.N
 	return *resp.JSON200, nil
 }
 
+// PolicyGroups lists the groups of hosts of common tools, in the order of
+// their names. A daemon that does not have this call gives an *Error with the
+// code not_found.
+func (c *Client) PolicyGroups(ctx context.Context) ([]api.PolicyGroup, error) {
+	resp, err := c.api.ListPolicyGroupsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
 // ListSecrets lists secret names and scopes. No call returns a value.
 func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
 	resp, err := c.api.ListSecretsWithResponse(ctx)
@@ -508,6 +522,20 @@ func (c *Client) UpdateDaemonSettings(ctx context.Context, u api.DaemonSettingsU
 		return nil, responseError(resp.HTTPResponse, resp.Body)
 	}
 	return resp.JSON200, nil
+}
+
+// ReloadDaemon tells the daemon to read its settings, the policy and the
+// other files again, as SIGHUP does. An error of one part is in the result,
+// and not an error of the call. A daemon that does not have this call gives
+// an *Error with the code not_found: send it the signal SIGHUP.
+func (c *Client) ReloadDaemon(ctx context.Context) (*api.ReloadResult, error) {
+	return withRetry(ctx, func(key string) (*api.ReloadResult, error) {
+		resp, err := c.api.ReloadDaemonWithResponse(ctx, &api.ReloadDaemonParams{IdempotencyKey: &key})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+	})
 }
 
 // ShutdownDaemon tells the daemon to stop, as SIGTERM does. The sandboxes

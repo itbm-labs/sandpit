@@ -73,6 +73,8 @@ type Query struct {
 	// Until selects the records at this time or before it. Zero selects
 	// all.
 	Until time.Time
+	// Match selects the records for which it is true. Nil selects all.
+	Match func(Record) bool
 	// Limit is the maximum number of records, the newest ones. 0 means 100.
 	Limit int
 }

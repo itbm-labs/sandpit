@@ -361,7 +361,7 @@ func (m *matcher) match(r Record) bool {
 	if !m.q.Until.IsZero() && r.Time.After(m.q.Until) {
 		return false
 	}
-	return true
+	return m.q.Match == nil || m.q.Match(r)
 }
 
 // ring keeps the newest n records.

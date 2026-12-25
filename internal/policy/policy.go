@@ -434,8 +434,16 @@ func (e *Engine) Rules(sandbox string, includePreset bool) []Rule {
 // organisation rule and a locked rule with ErrInvalid. It refuses a user or
 // approval allow rule that the organisation policy makes useless with
 // ErrLocked: an organisation deny rule covers one of its hosts, or, in the
-// closed mode, no organisation allow rule can match one of its hosts.
-func (e *Engine) AddRule(r Rule) (Rule, error) { return e.impl.addRule(r) }
+// closed mode, no organisation allow rule can match one of its hosts. It
+// refuses an allow rule for localhost with ErrInvalid.
+func (e *Engine) AddRule(r Rule) (Rule, error) {
+	r, _, err := e.impl.addRule(r)
+	return r, err
+}
+
+// PutRule is AddRule, and also tells if the policy had the same rule
+// already. The policy then does not change.
+func (e *Engine) PutRule(r Rule) (_ Rule, existed bool, _ error) { return e.impl.addRule(r) }
 
 // RemoveRule removes a user, approval or env rule by ID. It refuses a template
 // rule and a preset rule with ErrInvalid: the sandbox manager sets the

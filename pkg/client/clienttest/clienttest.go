@@ -97,6 +97,13 @@ type Server struct {
 	Policy api.Policy
 	// Rules are the policy rules.
 	Rules []api.PolicyRule
+	// RuleWarnings are the warnings in the answers of POST /v1/policy/rules.
+	RuleWarnings []string
+	// NoGroups makes the fake a daemon that has no groups of hosts (see
+	// policygroups.go).
+	NoGroups bool
+	// ReloadResult, if set, is the answer of POST /v1/system/reload.
+	ReloadResult *api.ReloadResult
 	// CheckResult, if set, is the answer of POST /v1/policy/check.
 	CheckResult *api.PolicyCheckResult
 	// LogRecords are the network decision records.
@@ -924,7 +931,7 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
 		return
 	}
-	if len(c.Hosts) == 0 || !c.Decision.Valid() || !c.Kind.Valid() || (c.Source != nil && !c.Source.Valid()) {
+	if !c.Decision.Valid() || !c.Kind.Valid() || (c.Source != nil && !c.Source.Valid()) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad rule", "")
 		return
 	}
@@ -939,11 +946,17 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	hosts, e := s.checkRuleKind(c)
+	if e != nil {
+		writeAPIError(w, e)
+		return
+	}
 	rule := api.PolicyRule{
 		Id:       s.nextID("r-"),
 		Decision: c.Decision,
 		Kind:     c.Kind,
-		Hosts:    c.Hosts,
+		Hosts:    hosts,
+		Groups:   c.Groups,
 		Methods:  c.Methods,
 		Paths:    c.Paths,
 		Sandbox:  c.Sandbox,
@@ -953,7 +966,19 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		writeAPIError(w, e)
 		return
 	}
+	var warnings *[]string
+	if len(s.RuleWarnings) > 0 {
+		warnings = &s.RuleWarnings
+	}
+	if same := s.sameRule(rule); same != nil {
+		// As in the daemon, there is no second rule.
+		rule = *same
+		rule.Existed, rule.Warnings = ptr(true), warnings
+		writeJSON(w, http.StatusCreated, rule)
+		return
+	}
 	s.Rules = append(s.Rules, rule)
+	rule.Warnings = warnings
 	writeJSON(w, http.StatusCreated, rule)
 }
 
@@ -1034,10 +1059,18 @@ func (s *Server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 
 // GetPolicyLog implements api.ServerInterface.
 func (s *Server) GetPolicyLog(w http.ResponseWriter, _ *http.Request, params api.GetPolicyLogParams) {
+	match, err := logMatch(params.Host, params.Rule)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []api.NetworkRecord{}
 	for _, rec := range s.LogRecords {
+		if !match(rec) {
+			continue
+		}
 		if params.Sandbox != nil && rec.Sandbox != *params.Sandbox {
 			continue
 		}

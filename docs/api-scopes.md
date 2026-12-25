@@ -48,6 +48,7 @@ port on a loopback address only.
 | `updatePolicy` | PUT | `/v1/policy` | `admin` |
 | `checkPolicy` | POST | `/v1/policy/check` | `read` |
 | `listPolicyConnections` | GET | `/v1/policy/connections` | `read` |
+| `listPolicyGroups` | GET | `/v1/policy/groups` | `read` |
 | `getPolicyLog` | GET | `/v1/policy/log` | `read` |
 | `getPolicyLogOCSF` | GET | `/v1/policy/log/ocsf` | `read` |
 | `getOrgPolicy` | GET | `/v1/policy/org` | `read` |
@@ -95,6 +96,7 @@ port on a loopback address only.
 | `getSystemInfo` | GET | `/v1/system/info` | `read` |
 | `clearMirror` | DELETE | `/v1/system/mirror` | `admin` |
 | `listDriverPlugins` | GET | `/v1/system/plugins` | `read` |
+| `reloadDaemon` | POST | `/v1/system/reload` | `admin` |
 | `getRemoteAccess` | GET | `/v1/system/remote` | `read` |
 | `createTLSClient` | POST | `/v1/system/remote/tls-clients` | `admin` |
 | `getDaemonSettings` | GET | `/v1/system/settings` | `read` |

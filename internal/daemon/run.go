@@ -226,6 +226,10 @@ type daemon struct {
 	// (POST /v1/system/shutdown). requestStop closes it.
 	apiStop  chan struct{}
 	stopOnce sync.Once
+	// reloadMu lets only one reload run at a time (reload.go). It guards
+	// closing: after close, no reload runs.
+	reloadMu sync.Mutex
+	closing  bool
 }
 
 // requestStop asks the daemon to stop, as SIGTERM does. The shutdown
@@ -578,6 +582,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// POST /v1/system/shutdown stops the daemon as SIGTERM does.
 		// Windows has no SIGTERM.
 		Shutdown: d.requestStop,
+		// POST /v1/system/reload does the same as SIGHUP.
+		Reload: func() server.ReloadReport { return d.reload("api") },
 		// The OAuth logins on the host (secret login) and the revoke of
 		// an OAuth record at secret rm.
 		OAuth: om,
@@ -699,6 +705,11 @@ func (d *daemon) approvalTimeout() time.Duration {
 
 // close closes the parts in the reverse order. Sandboxes keep running.
 func (d *daemon) close() {
+	// A reload that runs ends first, and no other reload starts: it uses
+	// the parts that close removes.
+	d.reloadMu.Lock()
+	d.closing = true
+	d.reloadMu.Unlock()
 	// Before the manager: the MCP gateway closes its upstreams, and so
 	// stops the processes in the helper sandboxes.
 	if d.mcp != nil {
@@ -1135,7 +1146,7 @@ loop:
 			break loop
 		case sig := <-sigs:
 			if sig == syscall.SIGHUP {
-				d.reload()
+				d.reload("SIGHUP") // The log has the result.
 				continue
 			}
 			d.log.Info("stop signal", "signal", sig.String())
@@ -1188,52 +1199,4 @@ func changedRestartKeys(a, b config.Settings) []string {
 		}
 	}
 	return out
-}
-
-// reload reads the settings, the policy file, the organisation policy and
-// the MCP server definitions again. A change of a restart key does not
-// apply until the daemon starts again; the log says so at the error level.
-func (d *daemon) reload() {
-	d.log.Info("reload requested")
-	if err := d.live.Reload(); err != nil {
-		d.log.Error("reload the settings: the old settings stay", "error", err)
-	} else {
-		s := d.live.Get()
-		if keys := changedRestartKeys(d.started, s); len(keys) > 0 {
-			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
-				" apply only after a restart of the daemon (systemctl --user restart sandpitd); until then the old values stay in use",
-				"restart_keys", keys)
-		} else {
-			d.log.Info("settings reloaded")
-		}
-		if s.Network.UpstreamProxy == "" {
-			// With no proxy in the settings, the gateway uses the proxy of
-			// the environment. The start checked it only when the
-			// settings had no proxy.
-			if err := checkEnvProxy(httpproxy.FromEnvironment().ProxyFunc()); err != nil {
-				d.log.Error("the settings have no network.upstream_proxy, and the gateway cannot use the proxy of the daemon environment; each connection through it fails until you set network.upstream_proxy", "error", err)
-			}
-		}
-	}
-	if err := d.policy.Reload(); err != nil {
-		d.log.Error("reload the policy: the old policy stays", "error", err)
-	} else {
-		d.log.Info("policy reloaded", "preset", string(d.policy.Preset()))
-	}
-	if d.org != nil {
-		_, st := d.org.Reload()
-		d.log.Info("organisation policy reloaded", "state", string(st.State))
-	}
-	// After the settings and the organisation policy: the sinks of both.
-	if d.sinks != nil {
-		d.sinks.apply()
-		d.log.Info("event sinks reloaded", "sinks", len(d.sinks.SinkStatus()))
-	}
-	if d.mcp != nil {
-		if err := d.mcp.Reload(); err != nil {
-			d.log.Error("reload the MCP server definitions: the old definitions stay", "error", err)
-		} else {
-			d.log.Info("MCP server definitions reloaded", "servers", d.mcp.Count())
-		}
-	}
 }

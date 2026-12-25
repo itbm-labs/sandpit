@@ -41,6 +41,11 @@ func parsePattern(s string) (Pattern, error) {
 			return Pattern{}, fmt.Errorf("host pattern %q has a space or a control character", s)
 		}
 	}
+	if _, rest, ok := strings.Cut(s, "://"); ok {
+		// A URL can have a password, so the error does not repeat it.
+		host, _, _ := strings.Cut(rest, "/")
+		return Pattern{}, fmt.Errorf("the host pattern is a URL; give only the host%s", hostExample(host))
+	}
 	p, err := parsePatternLower(strings.ToLower(s))
 	if err != nil {
 		return Pattern{}, fmt.Errorf("host pattern %q: %w", s, err)
@@ -459,4 +464,17 @@ func (p Pattern) specificity() int {
 		score += 500
 	}
 	return score
+}
+
+// hostExample returns ", for example HOST" when host is a valid host
+// pattern, and else "". The host of a URL can have a user name and a
+// password, which no error shows.
+func hostExample(host string) string {
+	if strings.ContainsAny(host, "@?#") {
+		return ""
+	}
+	if _, err := parsePatternLower(strings.ToLower(host)); err != nil {
+		return ""
+	}
+	return ", for example " + host
 }

@@ -89,6 +89,12 @@ func (s *server) GetPolicyLogOCSF(w http.ResponseWriter, r *http.Request, params
 		s.writeError(w, r, invalid("until must not be before since"))
 		return
 	}
+	match, err := logFilter(params.Host, params.Rule)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	q.Match = match
 	if params.Limit != nil {
 		switch {
 		case *params.Limit < 0:
