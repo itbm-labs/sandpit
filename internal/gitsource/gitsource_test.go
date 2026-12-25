@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -122,6 +123,27 @@ func TestFetch(t *testing.T) {
 	// Fetch itself has no transport for the files of this computer.
 	if _, _, err := Fetch(ctx, Source{URL: url}, filepath.Join(t.TempDir(), "r")); err == nil {
 		t.Error("Fetch uses the transport file")
+	}
+}
+
+// TestSSHCommand checks that ssh asks nothing, and that git keeps the SSH
+// command of the user.
+func TestSSHCommand(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", conf)
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	const batch = "GIT_SSH_COMMAND=ssh -oBatchMode=yes"
+	for _, tc := range []struct {
+		conf string
+		want bool
+	}{{"", true}, {"[core]\n\tsshCommand = ssh -i key\n", false}} {
+		if err := os.WriteFile(conf, []byte(tc.conf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(environ(context.Background(), t.TempDir()), batch); got != tc.want {
+			t.Errorf("with the configuration %q: %v, want %v", tc.conf, got, tc.want)
+		}
 	}
 }
 

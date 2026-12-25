@@ -41,6 +41,8 @@ const (
 	fetchTimeout = 10 * time.Minute
 	gitTimeout   = 2 * time.Minute
 	maxStderr    = 16 << 10
+	// maxStdout limits the output of git ls-remote, which the server gives.
+	maxStdout = 4 << 20
 )
 
 // Source is a Git source.
@@ -262,6 +264,8 @@ func refText(ref string) string {
 type repo struct {
 	dir  string
 	args []string
+	// env is the environment of git (environ).
+	env []string
 }
 
 // envDrop are the variables that change where git reads its repository, its
@@ -276,21 +280,12 @@ func (g *repo) run(ctx context.Context, limit time.Duration, args ...string) (st
 	cmd := exec.CommandContext(ctx, "git", append(append([]string{}, g.args...), args...)...)
 	cmd.Dir = g.dir
 	cmd.WaitDelay = 5 * time.Second
-outer:
-	for _, kv := range os.Environ() {
-		for _, d := range envDrop {
-			if strings.HasPrefix(kv, d) {
-				continue outer
-			}
-		}
-		cmd.Env = append(cmd.Env, kv)
+	if g.env == nil {
+		g.env = environ(ctx, g.dir)
 	}
-	cmd.Env = append(cmd.Env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1")
-	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
-		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
-	}
+	cmd.Env = g.env
 	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &limited{b: &stderr}
+	cmd.Stdout, cmd.Stderr = &limited{b: &out, max: maxStdout}, &limited{b: &stderr, max: maxStderr}
 	err := cmd.Run()
 	switch {
 	case err == nil:
@@ -304,11 +299,40 @@ outer:
 	return "", err
 }
 
-// limited keeps the first part of the error output of git.
-type limited struct{ b *bytes.Buffer }
+// environ returns the environment of git in the folder dir. ssh asks nothing,
+// except when the user has an SSH command for git.
+func environ(ctx context.Context, dir string) []string {
+	var env []string
+outer:
+	for _, kv := range os.Environ() {
+		for _, d := range envDrop {
+			if strings.HasPrefix(kv, d) {
+				continue outer
+			}
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1")
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return env
+	}
+	// GIT_SSH_COMMAND would win over this key of the Git configuration.
+	cmd := exec.CommandContext(ctx, "git", "config", "--get", "core.sshCommand")
+	cmd.Dir, cmd.Env = dir, env
+	if out, err := cmd.Output(); err == nil && len(bytes.TrimSpace(out)) > 0 {
+		return env
+	}
+	return append(env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+}
+
+// limited keeps the first part of the output of git.
+type limited struct {
+	b   *bytes.Buffer
+	max int
+}
 
 func (l *limited) Write(p []byte) (int, error) {
-	l.b.Write(p[:min(len(p), max(0, maxStderr-l.b.Len()))])
+	l.b.Write(p[:min(len(p), max(0, l.max-l.b.Len()))])
 	return len(p), nil
 }
 
