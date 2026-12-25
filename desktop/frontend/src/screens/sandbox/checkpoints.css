@@ -50,6 +50,17 @@
   overflow-wrap: anywhere;
 }
 
+/* The names of the checkpoints can be long. The label stays beside the field. */
+.cp-compare #cp-to {
+  max-width: 260px;
+}
+
+@media (max-width: 999px) {
+  .cp-compare #cp-to {
+    max-width: 180px;
+  }
+}
+
 .cp-compare .review {
   flex: none;
   height: calc(100vh - 290px);

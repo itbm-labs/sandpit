@@ -78,3 +78,11 @@ export function formatTime(iso: string | null | undefined, seconds = false): str
 export function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 }
+
+/**
+ * nameClass returns the class of a name in a table. Two long names often
+ * differ only at their end, so a long name goes on more lines and stays whole.
+ */
+export function nameClass(name: string): string {
+  return name.length > 16 ? "cell-clip name long" : "cell-clip name";
+}

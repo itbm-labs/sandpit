@@ -466,7 +466,7 @@ export default function TemplatesScreen() {
                   <td>
                     <Ago value={t.pulled_at} />
                   </td>
-                  <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
+                  <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted nowrap">Not used</span>}</td>
                   <td className="actions-cell">
                     <div className="actions">
                       <RemoveButton t={t} offline={offline} onRemove={() => setDialog({ kind: "remove", template: t })} />
@@ -660,8 +660,10 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
       <td>
         <RefName value={t.ref} />
       </td>
-      <td>
-        <Untrusted value={t.agent} max={64} empty="-" />
+      <td className="nowrap">
+        <span className="cell-clip narrow">
+          <Untrusted value={t.agent} max={64} empty="-" />
+        </span>
       </td>
       <td className="mono nowrap" title={cleanText(t.digest, 200)}>
         <Untrusted value={shortDigest(t.digest)} max={12} empty="-" />
@@ -670,7 +672,7 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
       <td>
         <Ago value={t.pulled_at} />
       </td>
-      <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
+      <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted nowrap">Not used</span>}</td>
       <td className="actions-cell">
         <div className="actions">
           <RemoveButton t={t} offline={offline} onRemove={onRemove} />

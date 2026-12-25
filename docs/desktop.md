@@ -185,7 +185,7 @@ The bar on the left side of the window opens the screens. The bottom of the
 bar shows the state and the version of the daemon. In a window narrower
 than 1000 pixels, the bar shows only the icons of the screens. The tables
 then leave out the columns with the least value, and keep the buttons of
-each row in view.
+each row in view. A long name goes on more lines.
 
 The app has a light and a dark theme, and follows the theme of your
 desktop. To select a theme, open **Settings** > **App**.

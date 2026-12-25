@@ -15,7 +15,7 @@ import { Menu } from "../../components/Menu.tsx";
 import { ProgressBar } from "../../components/ProgressBar.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
-import { formatBytes, formatPercent } from "../../lib/format.ts";
+import { formatBytes, formatPercent, nameClass } from "../../lib/format.ts";
 import { isDone, type JobItem, jobName, jobPercent, phaseTitle, phaseWord, progressText, sandboxJob } from "../../lib/jobs.ts";
 import { href, pathFor } from "../../lib/router.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
@@ -238,7 +238,7 @@ function JobRow({ job, columns, onJob, offline }: JobRowProps) {
   return (
     <tr data-testid="job-row" data-id={job.id} data-state={job.state}>
       <td>
-        <a href={href(jobPath(job))} className="cell-clip name">
+        <a href={href(jobPath(job))} className={nameClass(label)}>
           <Untrusted value={label} max={64} />
         </a>
       </td>
@@ -331,7 +331,7 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
             aria-label={`Select ${name}`}
           />
           <div>
-            <a href={href(pathFor("/sandboxes/:id", { id: sb.id }))} className="cell-clip name" data-testid="sandbox-name">
+            <a href={href(pathFor("/sandboxes/:id", { id: sb.id }))} className={nameClass(sb.name)} data-testid="sandbox-name">
               <Untrusted value={sb.name} max={64} />
             </a>{" "}
             {mode ? <span className="badge">{mode}</span> : null}

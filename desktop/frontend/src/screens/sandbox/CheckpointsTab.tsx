@@ -313,8 +313,8 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
                   Workspace
                 </th>
                 <th scope="col">Created</th>
-                <th scope="col" className="actions-cell">
-                  <span className="sr-only">Actions</span>
+                <th scope="col" className="num actions-cell">
+                  <span className="muted">Actions</span>
                 </th>
               </tr>
             </thead>

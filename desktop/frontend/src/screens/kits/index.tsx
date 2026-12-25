@@ -69,7 +69,7 @@ interface Lists {
 const MaxRows = 500;
 
 function InUse({ inUse }: { inUse: boolean | null | undefined }) {
-  return inUse ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>;
+  return inUse ? <span className="badge ok">In use</span> : <span className="muted nowrap">Not used</span>;
 }
 
 /** MaxParts is the most kits of an identity that a row shows. A composition has at most 32 kits. */
@@ -336,7 +336,7 @@ export default function KitsScreen() {
                       ) : null}
                       <RefName value={k.ref} label="the reference of the kit" />
                       {k.description ? (
-                        <span className="cell-clip muted kit-description">
+                        <span className="cell-wrap muted kit-description">
                           <Untrusted value={k.description} max={300} />
                         </span>
                       ) : null}
@@ -345,7 +345,7 @@ export default function KitsScreen() {
                       <Untrusted value={k.kind} max={32} />
                     </td>
                     <td>
-                      <span className="cell-clip mono">
+                      <span className="cell-wrap mono">
                         <Untrusted value={(k.capabilities ?? []).map(shortType).join(", ")} max={Limits.message} empty="None" />
                       </span>
                     </td>

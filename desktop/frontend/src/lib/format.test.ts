@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAgo, formatBytes, formatPercent, formatTime, plural } from "./format.ts";
+import { formatAgo, formatBytes, formatPercent, formatTime, nameClass, plural } from "./format.ts";
 
 describe("format", () => {
   it("formats bytes", () => {
@@ -43,5 +43,10 @@ describe("format", () => {
     expect(plural(1, "sandbox", "sandboxes")).toBe("1 sandbox");
     expect(plural(0, "sandbox", "sandboxes")).toBe("0 sandboxes");
     expect(plural(1994, "request", "requests")).toBe("1,994 requests");
+  });
+
+  it("keeps a long name whole in a table", () => {
+    expect(nameClass("claude-sandpit")).toBe("cell-clip name");
+    expect(nameClass("claude-authentication-service-two")).toBe("cell-clip name long");
   });
 });

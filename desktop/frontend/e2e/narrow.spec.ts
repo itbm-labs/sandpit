@@ -64,6 +64,38 @@ test("the columns with the least value go away in a narrow window", async ({ pag
   await expect(heads).toHaveText(["Name", "Agent", "Workspace", "Backend", "State", "CPU", "Memory", "Actions"]);
 });
 
+test("long names stay whole, and do not break the buttons of a row", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto("/#/settings/app");
+  await expect(page.getByTestId("settings-tab-app")).toBeVisible();
+  const name = "claude-authentication-service-of-the-session-store-for-tenants-2";
+  await page.evaluate((n) => {
+    const s = window.__sandpitMock!.state();
+    s.sandboxes[0].name = n;
+    s.secrets[2].name = n;
+    s.templates[0].ref = `registry.example.com:5000/platform/${n}:1`;
+    window.location.hash = "#/sandboxes";
+  }, name);
+  // The buttons of a row are in one line.
+  const oneLine = async (testId: string) => {
+    const tops = await page.getByTestId(testId).first().locator(".actions button").evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)));
+    expect(tops.length).toBeGreaterThan(0);
+    expect(new Set(tops).size).toBe(1);
+  };
+  const link = page.getByRole("link", { name });
+  await expect(link).toBeVisible();
+  expect(await link.evaluate((a) => a.scrollWidth <= a.clientWidth)).toBe(true);
+  await oneLine("sandbox-row");
+  await page.goto("/#/secrets");
+  await expect(page.getByTestId("custom-row")).toContainText(name);
+  await oneLine("custom-row");
+  await page.goto("/#/templates");
+  await expect(page.getByTestId("template-row").first()).toBeVisible();
+  // "claude" is one word.
+  const agent = page.getByTestId("template-row").filter({ hasText: name }).getByText("claude", { exact: true });
+  expect((await agent.boundingBox())!.height).toBeLessThan(26);
+});
+
 test("the command palette keeps the name of a sandbox in one line beside a long folder", async ({ page }) => {
   await page.goto("/#/settings/app");
   await expect(page.getByTestId("settings-tab-app")).toBeVisible();

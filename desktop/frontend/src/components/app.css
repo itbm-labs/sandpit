@@ -933,7 +933,12 @@ table.table {
   .table[data-mid~="6"] tr > :nth-child(6) {
     display: none;
   }
+}
 
+/* The buttons of a row go below each other only when the table is too
+   narrow for them. In a wider table, a long name must not break the row of
+   the buttons. */
+@container (max-width: 699px) {
   .table .actions {
     flex-wrap: wrap;
   }
@@ -967,6 +972,17 @@ table.table {
 
 .cell-clip.name {
   max-width: clamp(110px, 18cqi, 320px);
+}
+
+.cell-clip.name.long {
+  min-width: 130px;
+  white-space: normal;
+}
+
+/* A line breaks after a hyphen, and in a word only when the word is wider
+   than the column. */
+.cell-clip.name.long .untrusted {
+  overflow-wrap: break-word;
 }
 
 /* A text that a user must read, for example a rule: at most three lines. */
