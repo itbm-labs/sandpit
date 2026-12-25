@@ -141,7 +141,9 @@ Signed-off-by: Your Name <you@example.com>
 ```
 
 To add a sign-off to the last commit, run `git commit --amend -s`. To add
-it to all commits of a branch, run `git rebase --signoff main`.
+it to all commits of a branch, run `git rebase --signoff main`. To check
+the commits of your branch, run `sh scripts/dco-check.sh main`. CI runs
+the same check for each pull request.
 
 ## Pull requests
 
