@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm-labs/sandpit/internal/connpass"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/version"
 )
@@ -57,7 +58,8 @@ type options struct {
 	// vminit_linux.go). Stage 0 then made the root file system.
 	vm bool
 	// listener is the listener of the agent. Nil means a Unix socket at
-	// listenPath. In a microVM, it is the vsock listener.
+	// listenPath. In a microVM, it is the vsock listener. On the gVisor
+	// backend, it gets the connections from the helper (package connpass).
 	listener net.Listener
 	// build is the disk of a builder VM. With it, sandpit-init reads no
 	// config, runs no boot steps and serves only the disk build.
@@ -88,6 +90,7 @@ func main(args []string) int {
 	fset.SetOutput(os.Stderr)
 	configPath := fset.String("config", o.configPath, "the path of the guest configuration `file`")
 	listenPath := fset.String("listen", o.listenPath, "the `path` of the agent socket")
+	connsFD := fset.Int(guestproto.ConnsFDFlag, -1, "the `file descriptor` that gives the connections of the daemon, in place of the agent socket")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
@@ -96,6 +99,16 @@ func main(args []string) int {
 		return 2
 	}
 	o.configPath, o.listenPath = *configPath, *listenPath
+	if *connsFD >= 0 {
+		// The listener comes first, because it stops the programs of the
+		// guest from inheriting the file descriptor.
+		ln, err := connpass.NewListener(*connsFD)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sandpit-init: get the connections of the daemon: %v\n", err)
+			return 1
+		}
+		o.listener = ln
+	}
 	return run(o)
 }
 

@@ -19,8 +19,9 @@
 //     ask for it. Make /var/run/docker.sock, so that dockerd starts at its
 //     first use. This step runs before the agent listens, so that the
 //     first hello answer has its result in Response.Limited.
-//  3. Listen on guestproto.ListenPath, or on the vsock listener of a
-//     microVM.
+//  3. Listen for the connections of the daemon: they come from the helper
+//     on the gVisor backend (guestproto.ConnsFDFlag), and from a vsock
+//     listener in a microVM.
 //  4. Run the boot steps: install the Sandpit CA certificate, make or
 //     change the agent user so that it has the host UID, make the working
 //     folder, write the Git identity, make the SSH agent socket

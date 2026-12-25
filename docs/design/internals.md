@@ -296,8 +296,8 @@ their job object, and Windows ends the job when the daemon ends.
   helper.pid            helper process ID
   guest.pid             runsc sandbox process ID
   helper.sock           helper socket (helperproto)
-  guest/                /run/sandpit in the guest; guest/agent.sock is the guest agent.
-                        The helper empties it at start and gives it to guest root, mode 0700.
+  guest/                guest/agent.sock is the guest agent. The helper empties the folder
+                        at start, and listens there. The guest does not see it, mode 0700.
   runsc/                runsc --root
   bundle/config.json    OCI spec (helper writes)
   rootfs/               overlay mount point, in the mount namespace of the helper
@@ -395,12 +395,13 @@ the runsc state in the same way.
       `internal/vmm/vmmconf` (the `vmm.json` format) and
       `internal/vmm/diskusage`, so the daemon does not link the network
       stack.
-4. Rootless, the guest agent socket belongs to guest root (a subordinate
-   ID). `Driver.DialGuest` runs `sandpit-vmm connect` in a new user namespace
-   with the outer maps. That process connects to the socket and sends the
-   connected socket back over a socket pair. With root, the driver dials the
-   socket directly. Each dial costs one short process, so the manager keeps
-   one guest session open.
+4. `Driver.DialGuest` connects to `guest/agent.sock`, the socket of the
+   helper. The helper sends each connection to the guest agent as a file
+   descriptor (package `connpass`). In a sandbox of an older helper, the
+   guest agent made this socket, so with no root it belongs to a
+   subordinate ID. Then the driver runs `sandpit-vmm connect` in a new user
+   namespace with the outer maps. That process connects to the socket and
+   sends the connected socket back over a socket pair.
    In the same way, `Driver.DiskUsage` runs `sandpit-vmm du` and removals
    run `sandpit-vmm rm`: the guest can make folders that the host user
    cannot read or remove (a folder of guest root with mode 0700, or a
@@ -417,9 +418,11 @@ the runsc state in the same way.
    3. Writes `bundle/config.json` (see "OCI spec") with the network namespace
       path `/proc/<helper pid>/ns/net`. runsc makes a new network namespace if
       the spec has none, so the path is necessary.
-   4. Starts `runsc run`, listens on `helper.sock`, jails itself
-      (`applyJail`), and runs the network stack on the TAP device. The jail,
-      on all threads:
+   4. Listens on `helper.sock` and on `guest/agent.sock`, starts `runsc run`,
+      jails itself (`applyJail`), and runs the network stack on the TAP
+      device. runsc gives one end of a socket pair to the guest agent
+      (`--pass-fd=3:3`). The helper sends the connections of
+      `guest/agent.sock` over the other end. The jail, on all threads:
       - Landlock: read and write, and make folders and regular files, in the
         runtime folder of the sandbox only. No devices, FIFOs, sockets or
         links, and no execution. With no Landlock (Linux before 5.13), a
@@ -449,7 +452,7 @@ the runsc state in the same way.
 
 ## OCI spec
 
-- Process: `/.sandpit/bin/sandpit-init` as UID 0, cwd `/`, the image
+- Process: `/.sandpit/bin/sandpit-init -conns-fd=3` as UID 0, cwd `/`, the image
   environment plus `PATH` if the image has none. No terminal.
 - Hostname: the sandbox name.
 - Root: `rootfs/`, read-write. runsc flag `--overlay2=none`, so that writes go
@@ -460,12 +463,9 @@ the runsc state in the same way.
   - `/sys/fs/cgroup`, read-only, or read-write when Docker is on.
   - `/.sandpit` from `guest-files/`, read-only.
   - `/.sandpit/bin/sandpit-init` from the host `sandpit-init` binary, read-only.
-  - `/run/sandpit` from `<runtime>/sb/<id>/guest/`, read-write. runsc flag
-    `--host-uds=create` lets the guest agent make its socket there.
   - `/run/sandpit-ssh`: a tmpfs of 64 KiB (`nosuid`, `nodev`, `noexec`, mode
-    700), also with no SSH agent forwarding. With `--host-uds=create`, a
-    socket on the root file system or in `/run/sandpit` would be a socket
-    file on the host. A mount of the user cannot cover this path.
+    700), also with no SSH agent forwarding. A mount of the user cannot
+    cover this path.
   - `/run/sandpit-browser`: a tmpfs of 64 KiB (`nosuid`, `nodev`,
     `noexec`, mode 755) for the socket and the link of the BROWSER shim,
     for the same reason (see [OAuth logins](#oauth-logins)). It stays
@@ -483,7 +483,14 @@ the runsc state in the same way.
     [Clone mode](#clone-mode)).
   - The shadow folders, after the workspace.
   - `/var/lib/docker` from `docker/`, when Docker is on.
-- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none --allow-suid`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write --in-sandbox-cgroup=v2` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
+- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=none --overlay2=none --allow-suid`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write --in-sandbox-cgroup=v2` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
+- `--host-uds=none` keeps the Unix sockets of the guest in the memory of
+  gVisor. With `--host-uds=create`, each Unix socket of the guest is a
+  socket file on the host. runsc then binds it with its full host path, and
+  a path of 108 bytes or more gives `EINVAL` (gVisor issue 1003). A path in
+  a container below `/var/lib/docker` is about 90 bytes longer on the host,
+  so PostgreSQL and MariaDB did not start. The sockets were also visible to
+  host programs in the workspace.
 - Resources: `linux.resources` has the memory limit, the CPU quota
   (`cpus * 100000` over a period of 100000) and a PID limit of 4096
   (`vmmconf.PidsLimit`). With root, runsc applies them in the cgroup
@@ -613,8 +620,9 @@ replace a value that the Config already has.
    [Docker Engine on gVisor](#docker-engine-on-gvisor)). This step runs
    before the agent listens, so that the first hello answer has its limited
    features.
-4. Listen on `/run/sandpit/agent.sock` (gVisor) or on vsock port 1024
-   (microVM).
+4. Listen for the connections of the daemon: on the file descriptor of
+   `-conns-fd` (gVisor, see [Startup of a gVisor
+   sandbox](#startup-of-a-gvisor-sandbox)) or on vsock port 1024 (microVM).
 5. Run the boot steps: the Sandpit CA, the agent user, the working folder,
    the Git identity, the SSH agent socket, the BROWSER shim and the agent
    files (for example the OAuth credential file of the agent). An error in
@@ -744,8 +752,7 @@ Before it listens, `sandpit-init`:
    `/var/lib/sandpit/docker-bin`. That folder comes first in the `PATH` of
    `dockerd`. The DNS server of `dockerd` for user-defined networks
    (Compose service names) needs these programs on gVisor. The folder is on
-   the sandbox disk. It is never in `/run/sandpit`, because that folder is
-   a host folder that the guest can write.
+   the sandbox disk.
 4. Makes `/var/run/docker.sock`. `dockerd` starts at the first connection.
 
 When the template has no `iptables-legacy`, or a step fails, the guest

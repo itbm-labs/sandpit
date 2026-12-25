@@ -34,8 +34,7 @@ const dockerScript = `LISTEN_PID=$$ LISTEN_FDS=1 exec dockerd -H fd:// "$@"`
 const (
 	// dockerBinDir holds links with the names of the iptables programs to
 	// the legacy iptables programs. It comes first in the PATH of dockerd.
-	// It is on the sandbox disk. It is not in /run/sandpit, because that
-	// folder is a host folder that the guest can write.
+	// It is on the sandbox disk.
 	dockerBinDir = "/var/lib/sandpit/docker-bin"
 	// ipForwardPath is the switch for IP forwarding.
 	ipForwardPath = "/proc/sys/net/ipv4/ip_forward"

@@ -15,9 +15,6 @@ import (
 // an earlier helper put in the runtime folder: it replaces them with new
 // folders, and the targets keep their files.
 func TestPrepareDirsLinks(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("prepareDirs gives the guest folder to guest root")
-	}
 	base := t.TempDir()
 	run := filepath.Join(base, "run")
 	victim := filepath.Join(base, "victim")

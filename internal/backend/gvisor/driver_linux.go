@@ -883,8 +883,9 @@ func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The guest controls this folder (it is /run/sandpit in the guest), so
-	// the dial must not follow a link that the guest made.
+	// In a sandbox of an older helper, the guest controls this folder (it
+	// is /run/sandpit in the guest), so the dial must not follow a link
+	// that the guest made.
 	conn, err := d.dialAgent(ctx, filepath.Join(run, vmmconf.GuestDir, vmmconf.AgentSocket))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)

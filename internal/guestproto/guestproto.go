@@ -1,11 +1,11 @@
 // Package guestproto is the protocol between the daemon and sandpit-init,
 // the guest agent.
 //
-// The gVisor backend uses a Unix socket: sandpit-init listens on
-// /run/sandpit/agent.sock in the guest, and the host sees this socket in the
-// runtime folder of the sandbox. The microVM backends use vsock port
-// VsockPort with the same protocol. In a microVM, sandpit-init first reads
-// a BootConfig from BootConfigPath.
+// On the gVisor backend, the helper listens on a Unix socket in the runtime
+// folder of the sandbox, and gives each connection to sandpit-init over the
+// file descriptor of ConnsFDFlag (package connpass). The microVM backends
+// use vsock port VsockPort with the same protocol. In a microVM, sandpit-init
+// first reads a BootConfig from BootConfigPath.
 //
 // The daemon runs a yamux client on the connection, and opens one stream for
 // each call. The guest never opens a stream: the daemon ends the session
@@ -93,8 +93,15 @@ const Version = 1
 // MaxFrame is the largest frame.
 const MaxFrame = 1 << 20
 
-// ListenPath is the guest path of the agent socket.
+// ListenPath is the guest path of the agent socket when sandpit-init starts
+// with no ConnsFDFlag and not in a microVM. No backend starts it like this
+// now. Guest agents before ConnsFDFlag used it on the gVisor backend.
 const ListenPath = "/run/sandpit/agent.sock"
+
+// ConnsFDFlag is the flag of sandpit-init with the number of the file
+// descriptor that gives the connections of the daemon (package connpass).
+// The gVisor backend uses it.
+const ConnsFDFlag = "conns-fd"
 
 // GuestDir is the read-only folder in the guest with the config and the CA
 // certificate.
