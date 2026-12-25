@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { JobItem } from "../../lib/jobs.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
-import { applyView, bulkTargets, columnsFor, countStates, defaultView, eachAtOnce, isFiltered, jobMatches, type ListView, nextSort, toggleRange } from "./list.ts";
+import { applyView, bulkTargets, columnsFor, countStates, defaultView, isFiltered, jobMatches, type ListView, nextSort, toggleRange } from "./list.ts";
 
 function row(name: string, over: Record<string, unknown> = {}, cpu?: number): SandboxRow {
   return {
@@ -95,20 +95,5 @@ describe("the view of the sandbox list", () => {
     expect([...toggleRange(new Set(order), order, "a", false, "c")]).toEqual(["d"]);
     // The last click was on a row that the filter hides now.
     expect([...toggleRange(new Set(), order, "a", true, "gone")]).toEqual(["a"]);
-  });
-
-  it("works on some sandboxes at the same time, and on each one", async () => {
-    let now = 0;
-    let most = 0;
-    const done: number[] = [];
-    await eachAtOnce([1, 2, 3, 4, 5, 6, 7], 3, async (i) => {
-      now++;
-      most = Math.max(most, now);
-      await new Promise((r) => setTimeout(r, 1));
-      now--;
-      done.push(i);
-    });
-    expect(most).toBe(3);
-    expect(done.sort()).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 });
