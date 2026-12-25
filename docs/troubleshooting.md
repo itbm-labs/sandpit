@@ -1442,6 +1442,18 @@ $ sandpit update NAME --idle-timeout off
 See [Idle timeout](concepts.md#idle-timeout) for how the daemon measures the
 use.
 
+## An agent stops its work while my Mac sleeps
+
+A Mac that sleeps also pauses its sandboxes. The agent goes on when the Mac
+wakes up, but its connections can be closed by then. To keep the Mac awake
+until the agent finishes, run this command in a second terminal:
+
+```console
+$ caffeinate -i sandpit wait NAME
+```
+
+A MacBook also sleeps when you close the lid.
+
 ## A sandbox uses more CPU or memory than its limits
 
 On the gVisor backend, the CPU, memory and process limits of a sandbox need
