@@ -508,6 +508,7 @@ A sandbox object has these fields, and others:
 | `last_used_at` | The last use of the sandbox. The daemon measures it about each 30 seconds. |
 | `network_received_bytes`, `network_sent_bytes` | The network data of the sandbox since the daemon connected to this run. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
+| `memory_kill` | Only on gVisor, for a running sandbox: the processes that the kernel of the host stopped because of the memory, since the sandbox started. `count` is their number, `at` is the time of the last one, and `reason` is `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). The sandbox continues to run. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when there is no such process. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
@@ -1602,7 +1603,7 @@ These are the alert kinds:
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
 | `disk-usage` | The disk of a sandbox uses 80 or 90 percent of its limit, or a sandbox above its limit starts. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
 | `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. `details` has the same fields as for `disk-usage`. |
-| `memory-limit` | The kernel of the host stopped a sandbox because of the memory. The `reason` in `details` is `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). |
+| `memory-limit` | The kernel of the host stopped a sandbox, or processes in it, because of the memory. `details` has `sandbox`, `limit` and `reason`: `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). With `processes` in `details`, the kernel stopped this number of processes since the start of the sandbox, and the sandbox continues to run. |
 | `oauth-needs-login` | The tokens of an OAuth login do not work any more. Sign in again. |
 | `org-policy` | The organisation policy is not valid or has expired, or it expires in less than 7 days. |
 | `event-sink` | An event sink failed for 5 minutes. |

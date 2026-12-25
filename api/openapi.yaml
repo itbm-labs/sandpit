@@ -2864,6 +2864,7 @@ components:
           type: integer
           format: int64
           description: The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
+        memory_kill: {$ref: "#/components/schemas/MemoryKill"}
         agent_session: {$ref: "#/components/schemas/AgentSession"}
         services:
           type: array
@@ -3736,6 +3737,27 @@ components:
         applied: {type: integer, minimum: 0}
         refused: {type: integer, minimum: 0}
         conflicts: {type: integer, minimum: 0}
+    MemoryKill:
+      type: object
+      readOnly: true
+      description: |
+        The processes in a running sandbox that the kernel of the host
+        stopped because of the memory, since the sandbox started. The sandbox
+        continues to run. Only the gVisor backend can tell it. Not set when
+        there is no such process. When the kernel stops the sandbox itself,
+        see `stop_reason`.
+      required: [reason, count, at]
+      properties:
+        reason:
+          type: string
+          description: |
+            Why the kernel stopped the processes. A later version can have
+            more reasons.
+
+            - `memory-limit`: the sandbox needed more than its memory limit.
+            - `host-memory`: the host had no free memory.
+        count: {type: integer, format: int64, minimum: 1, description: The number of processes.}
+        at: {type: string, format: date-time, description: The time of the last one.}
     ReviewInfo:
       type: object
       readOnly: true

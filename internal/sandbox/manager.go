@@ -951,15 +951,10 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if sb.State == StateRunning {
 		// The two calls go to different processes, so they run at the
 		// same time.
-		type usage struct{ mem, cpu int64 }
-		u := make(chan usage, 1)
-		go func() {
-			mem, cpu := m.helperUsage(ctx, e)
-			u <- usage{mem, cpu}
-		}()
+		u := make(chan hostUse, 1)
+		go func() { u <- m.helperUsage(ctx, e) }()
 		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
-		got := <-u
-		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
+		sb.setHostUse(<-u)
 	}
 	sb.PortStatus = m.portStatus(e)
 	return sb, nil
@@ -976,37 +971,50 @@ const maxCPUUsage = 1 << 62
 // memoryUsage returns the bytes of memory that a running sandbox uses on
 // the host, from the helper (OpStats), or 0 when the helper cannot tell.
 func (m *manager) memoryUsage(ctx context.Context, e *entry) int64 {
-	mem, _ := m.helperUsage(ctx, e)
-	return mem
+	return m.helperUsage(ctx, e).mem
+}
+
+// hostUse is what a sandbox uses on the host, as its helper tells it.
+type hostUse struct {
+	// mem is the memory in bytes and cpu the CPU time in nanoseconds. A
+	// value is 0 when the helper cannot tell.
+	mem, cpu int64
+	// kill is nil when the kernel killed no process, or when the helper
+	// cannot tell.
+	kill *MemoryKill
+}
+
+// setHostUse sets the fields of sb that come from the helper.
+func (sb *Sandbox) setHostUse(u hostUse) {
+	sb.MemoryUsage, sb.CPUUsage, sb.MemoryKill = u.mem, u.cpu, u.kill
 }
 
 // helperUsage asks the helper of a running sandbox for its counters
-// (OpStats), and returns the bytes of memory that the sandbox uses on the
-// host and the CPU time in nanoseconds that it used. A value is 0 when the
-// helper cannot tell. The answer comes from the helper, so helperUsage
-// accepts only a known source and a value that can be real.
-func (m *manager) helperUsage(ctx context.Context, e *entry) (mem, cpu int64) {
+// (OpStats). The answer comes from the helper, so helperUsage accepts only a
+// known source and a value that can be real.
+func (m *manager) helperUsage(ctx context.Context, e *entry) (u hostUse) {
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
-		return 0, 0
+		return u
 	}
 	resp, ok := rt.helperStats(ctx)
 	if !ok {
-		return 0, 0
+		return u
 	}
 	switch resp.MemorySource {
 	case helperproto.MemorySourceCgroup, helperproto.MemorySourcePSS, helperproto.MemorySourceRSS:
 		if resp.MemoryBytes > 0 && resp.MemoryBytes <= maxMemoryUsage {
-			mem = resp.MemoryBytes
+			u.mem = resp.MemoryBytes
 		}
 	}
 	switch resp.CPUSource {
 	case helperproto.CPUSourceCgroup, helperproto.CPUSourceProc, helperproto.CPUSourceRusage:
 		if resp.CPUNanos > 0 && resp.CPUNanos <= maxCPUUsage {
-			cpu = resp.CPUNanos
+			u.cpu = resp.CPUNanos
 		}
 	}
-	return mem, cpu
+	u.kill = memoryKill(resp, time.Now())
+	return u
 }
 
 // maxUsageCalls is the largest number of helpers that List with Usage asks
@@ -1027,7 +1035,7 @@ func (m *manager) listUsage(ctx context.Context, es []*entry, out []*Sandbox) {
 		sem <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			sb.MemoryUsage, sb.CPUUsage = m.helperUsage(ctx, e)
+			sb.setHostUse(m.helperUsage(ctx, e))
 		})
 	}
 	wg.Wait()

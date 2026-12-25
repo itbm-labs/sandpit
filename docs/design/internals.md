@@ -575,7 +575,8 @@ the runsc state in the same way.
   Before its jail, the helper opens `memory.events` (cgroup v2), or
   `memory.oom_control` and `memory.failcnt` (cgroup v1). It waits for the
   end of the sandbox process with its pidfd, and reads the counters at once
-  (`watchOOM`). When `oom_kill` is larger than at the start, it writes
+  (`watchOOM`). When `oom_kill` is larger than at the start, and the last
+  increase is less than 5 seconds old, it writes
   `stopped.json` in the runtime folder: the reason `memory-limit` when the
   cgroup reached its own limit, else `host-memory`. It writes nothing when
   the helper killed the sandbox itself. The daemon does not trust this file:
@@ -584,6 +585,17 @@ the runsc state in the same way.
   at a stop. The manager sets `Sandbox.StopReason` and the error text, also
   for a sandbox that stopped while the daemon was off, and sends one
   `memory-limit` alert.
+- Processes at the memory limit: with systrap, runsc runs the programs of the
+  sandbox in subprocesses that map their memory, so the kernel often kills
+  one of these. The program in the sandbox then ends with SIGKILL, and the
+  sandbox continues to run. `OpStats` gives the number of the kills since the start
+  (`memory_kills`), the reason and the time of the last one. The helper gets
+  a poll event when `memory.events` changes. With cgroup v1, it reads the
+  counters each second, so the time can be one second late. The manager
+  gives the values in `Sandbox.MemoryKill` (`memory_kill` in the API) and
+  sends a `memory-limit` alert from its use loop, at most one in 10 minutes
+  for each run. The CLI shows a warning when a command ends with the exit
+  code 137 and the last kill is not older than the command.
 - Memory: `OpStats` of the gVisor helper reports `MemoryBytes`. Before its
   jail, the helper opens the memory counter of the cgroup of the sandbox:
   `memory.current` on cgroup v2, `memory.usage_in_bytes` on cgroup v1. It

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/cli"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
@@ -194,6 +195,54 @@ func TestCLIExecTellsWhyTheSandboxStops(t *testing.T) {
 			}
 			if got := strings.Contains(stderr, "the command ended because sandbox box stopped: "+why); got != tc.want {
 				t.Errorf("stderr %q, want the cause: %v", stderr, tc.want)
+			}
+		})
+	}
+}
+
+// The kernel of the host can kill a command while the sandbox continues to
+// run. The exit code 137 does not tell the user why.
+func TestCLIExecTellsMemoryKill(t *testing.T) {
+	const id = "0123456789ab"
+	const what = "the kernel of the host stopped a process in sandbox box while the command ran, because "
+	const limit, host = sandbox.StopReasonMemoryLimit, sandbox.StopReasonHostMemory
+	for _, tc := range []struct {
+		name, reason string
+		// before is the time from the kill to the attach.
+		before time.Duration
+		code   int
+		want   string
+	}{
+		{"memory limit", limit, 0, 137, what + "the sandbox needed more than its memory limit of 128 MiB. To give it more memory, run: sandpit update box --memory SIZE."},
+		{"memory of the host", host, 0, 137, what + "the host had no free memory."},
+		{"before the command", limit, time.Minute, 137, ""},
+		{"another signal", limit, 0, 143, ""},
+		{"no killed process", "", 0, 137, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			mgr := h.withFakeManager()
+			mgr.add(&sandbox.Sandbox{ID: id, Name: "box", State: sandbox.StateRunning, Mode: sandbox.ModeMountless, Backend: "gvisor",
+				Resources: backend.Resources{MemoryBytes: 128 << 20}})
+			mgr.attach = func(string) (net.Conn, error) {
+				if tc.reason != "" {
+					mgr.mu.Lock()
+					mgr.sandboxes[id].MemoryKill = &sandbox.MemoryKill{Reason: tc.reason, Count: 1, At: time.Now().Add(-tc.before)}
+					mgr.mu.Unlock()
+				}
+				a, b := net.Pipe()
+				go func() {
+					_ = guestproto.WriteTyped(b, guestproto.FrameExit, fmt.Appendf(nil, `{"exit_code":%d}`, tc.code))
+					b.Close()
+				}()
+				return a, nil
+			}
+			code, _, stderr := runCLI(serveUnix(t, h), "exec", "box", "--", "make")
+			if code != tc.code {
+				t.Errorf("exit code %d, want %d", code, tc.code)
+			}
+			if tc.want == "" && strings.Contains(stderr, "the kernel") || !strings.Contains(stderr, tc.want) {
+				t.Errorf("stderr %q, want %q", stderr, tc.want)
 			}
 		})
 	}

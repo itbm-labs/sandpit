@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -19,6 +20,10 @@ import (
 // after the end of the sandbox, and an open file of a removed cgroup gives
 // ENODEV, so the helper opens the files at the start and reads them at the
 // end of the sandbox process (watchOOM).
+//
+// The kernel does not always kill the sandbox process: it can kill one
+// process of a program in the sandbox, and the sandbox continues to run. The
+// daemon gets the number of these processes with OpStats (kills).
 type oomStat struct {
 	// events is memory.events of cgroup v2, or memory.oom_control of
 	// cgroup v1.
@@ -27,8 +32,27 @@ type oomStat struct {
 	failcnt *os.File
 	v2      bool
 	where   string
-	buf     []byte
+
+	// mu protects the fields below, and buf in read.
+	mu  sync.Mutex
+	buf []byte
+	// start and last are the counters at the start of the watch and at the
+	// last read.
+	start, last oomCounts
+	// killedAt is the time of the last read that saw a new killed process,
+	// or the zero time.
+	killedAt time.Time
 }
+
+const (
+	// oomPoll is the time between two reads of the counters of cgroup v1,
+	// which cannot tell about a change. It is the largest error of killedAt.
+	oomPoll = time.Second
+	// oomStopWindow is the longest time between the last killed process and
+	// the end of the sandbox when the kill is the reason of the end. The
+	// kernel can kill a process of the sandbox long before.
+	oomStopWindow = 5 * time.Second
+)
 
 // oomCounts are the counters of an oomStat.
 type oomCounts struct {
@@ -54,11 +78,46 @@ func openOOMStat(p memPaths, id string, pid int) *oomStat {
 	if !v2 {
 		o.failcnt, _, _ = openOwnCgroupFile(p, id, pid, "memory", "", "memory.failcnt")
 	}
-	if _, ok := o.read(); !ok {
+	// The sandbox is new, but its cgroup can be older.
+	start, ok := o.read()
+	if !ok {
 		o.close()
 		return nil
 	}
+	o.start, o.last = start, start
 	return o
+}
+
+// update reads the counters again. It returns false when it cannot read
+// them, for example because the cgroup is gone.
+func (o *oomStat) update() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	c, ok := o.read()
+	if !ok {
+		return false
+	}
+	if c.kills > o.last.kills {
+		o.killedAt = time.Now()
+	}
+	o.last = c
+	return true
+}
+
+// kills returns the number of the processes that the kernel killed since the
+// start of the sandbox, the time of the last one and the reason. The number
+// is 0 when the helper cannot tell.
+func (o *oomStat) kills() (n int64, reason string, at time.Time) {
+	if o == nil {
+		return 0, "", time.Time{}
+	}
+	o.update()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if reason = stopReason(o.start, o.last); reason == "" {
+		return 0, "", time.Time{}
+	}
+	return o.last.kills - o.start.kills, reason, o.killedAt
 }
 
 // read returns the counters, and false when it cannot read them.
@@ -131,53 +190,51 @@ func stopReason(start, end oomCounts) string {
 
 // watchOOM waits for the end of the process of pidfd and returns the reason
 // of an end because of the memory, or "". It reads the counters as soon as
-// the process ends, and with cgroup v2 also when they change.
-func (o *oomStat) watchOOM(pidfd int, start oomCounts) string {
-	last := start
+// the process ends, and while the process runs when they change (cgroup v2)
+// or each oomPoll (cgroup v1).
+func (o *oomStat) watchOOM(pidfd int) string {
 	fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
+	timeout := int(oomPoll / time.Millisecond)
 	if o.v2 {
 		// The kernel tells about a change of memory.events with POLLPRI,
 		// at most each 10 ms.
 		fds = append(fds, unix.PollFd{Fd: int32(o.events.Fd()), Events: unix.POLLPRI})
+		timeout = -1
 	}
 	for {
-		if _, err := unix.Poll(fds, -1); err != nil {
+		if _, err := unix.Poll(fds, timeout); err != nil {
 			if errors.Is(err, unix.EINTR) {
 				continue
 			}
 			return ""
 		}
-		c, ok := o.read()
-		if ok {
-			last = c
-		} else {
+		if !o.update() {
 			// The cgroup is gone: its file would always be ready.
-			fds = fds[:1]
+			fds, timeout = fds[:1], -1
 		}
 		if fds[0].Revents != 0 {
-			return stopReason(start, last)
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if time.Since(o.killedAt) > oomStopWindow {
+				return ""
+			}
+			return stopReason(o.start, o.last)
 		}
 	}
 }
 
 // startOOMWatch opens the counters and starts to watch them. Call it before
-// the jail. The result of the watch comes from h.oomReason.
+// the jail. The result of the watch comes from h.oomDone.
 func (h *helper) startOOMWatch() {
 	o := openOOMStat(hostMemPaths, h.cfg.SandboxID, int(h.guestPID.Load()))
 	if o == nil {
 		h.log.Info("the helper cannot tell if the memory limit stops the sandbox")
 		return
 	}
-	// The sandbox is new, but its cgroup can be older.
-	start, ok := o.read()
-	if !ok {
-		o.close()
-		return
-	}
-	h.oomDone = make(chan string, 1)
+	h.oom, h.oomDone = o, make(chan string, 1)
 	go func() {
 		defer o.close()
-		h.oomDone <- o.watchOOM(h.sandboxFD, start)
+		h.oomDone <- o.watchOOM(h.sandboxFD)
 	}()
 }
 

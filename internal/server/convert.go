@@ -58,6 +58,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		mu := sb.MemoryUsage
 		out.MemoryUsageBytes = &mu
 	}
+	if k := sb.MemoryKill; k != nil {
+		out.MemoryKill = &api.MemoryKill{Reason: k.Reason, Count: k.Count, At: k.At.UTC()}
+	}
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
 	}

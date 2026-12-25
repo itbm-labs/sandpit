@@ -1277,6 +1277,16 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	if sb.MemoryUsageBytes != nil {
 		t.row("Memory:", humanSize(*sb.MemoryUsageBytes)+" in use")
 	}
+	if k := sb.MemoryKill; k != nil {
+		what, why := "1 process", "the memory limit"
+		if k.Count != 1 {
+			what = fmt.Sprintf("%d processes", k.Count)
+		}
+		if k.Reason == "host-memory" {
+			why = "the memory of the host"
+		}
+		t.row("Memory stops:", fmt.Sprintf("the kernel of the host stopped %s because of %s, the last one %s", what, why, ago(k.At)))
+	}
 	if in, out := sb.NetworkReceivedBytes, sb.NetworkSentBytes; in != nil && out != nil {
 		t.row("Network:", humanSize(*in)+" received, "+humanSize(*out)+" sent")
 	}

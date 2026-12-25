@@ -90,8 +90,9 @@ const (
 	// that a sandbox starts above its limit.
 	AlertDiskUsage = "disk-usage"
 	// AlertMemoryLimit tells that the kernel of the host stopped a sandbox
-	// because of the memory: the sandbox needed more than its limit, or
-	// the host had no free memory.
+	// or processes in it because of the memory: the sandbox needed more than
+	// its limit, or the host had no free memory. With processes in the
+	// details, the sandbox continues to run.
 	AlertMemoryLimit = "memory-limit"
 	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
 	// user must log in again.

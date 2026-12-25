@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -144,7 +145,7 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 		*o.ended = true
 	}
 	if code > 128 {
-		a.warnStopReason(c, x, o)
+		a.warnStopReason(c, x, o, code)
 	}
 	return exitFor(code)
 }
@@ -178,28 +179,61 @@ func (a *app) waitSession(s *client.Session, o attachOpts, sigs, winch <-chan os
 }
 
 // warnStopReason tells the user when a signal ended a command because the
-// sandbox stops, and no user asked for that stop. The exit code alone does
-// not show it.
-func (a *app) warnStopReason(c *client.Client, x *api.Exec, o attachOpts) {
+// sandbox stops, and no user asked for that stop, or because the kernel of
+// the host killed a process in the sandbox. The exit code alone does not show
+// it.
+func (a *app) warnStopReason(c *client.Client, x *api.Exec, o attachOpts, code int) {
 	ctx, cancel := context.WithTimeout(context.Background(), lostSessionWait)
 	defer cancel()
 	sb, err := c.GetSandbox(ctx, x.SandboxId)
-	if err != nil || (sb.State != api.SandboxStateStopping && sb.State != api.SandboxStateStopped) {
+	if err != nil {
 		return
 	}
-	why := str(sb.Error)
-	if why == "" || str(sb.StopReason) == "" {
+	what := "command"
+	if o.agent {
+		what = "agent"
+	}
+	msg := ""
+	switch sb.State {
+	case api.SandboxStateStopping, api.SandboxStateStopped:
+		if why := str(sb.Error); why != "" && str(sb.StopReason) != "" {
+			msg = fmt.Sprintf("the %s ended because sandbox %s stopped: %s", what, clean(sb.Name), clean(why))
+		}
+	case api.SandboxStateRunning:
+		// The daemon and the exec have the same clock.
+		if k := sb.MemoryKill; k != nil && code == killedExit && !k.At.Before(x.CreatedAt) {
+			msg = memoryKillText(sb, what)
+		}
+	}
+	if msg == "" {
 		return
 	}
 	if o.tty {
 		// The command can end in the middle of a line.
 		fmt.Fprint(a.errOut, "\r\n")
 	}
-	what := "command"
-	if o.agent {
-		what = "agent"
+	a.warnf("%s", msg)
+}
+
+// killedExit is the exit code of a command that SIGKILL ended.
+const killedExit = 128 + 9
+
+// memoryKillText tells that the kernel of the host killed a process in the
+// running sandbox sb while what ran.
+func memoryKillText(sb *api.Sandbox, what string) string {
+	name := clean(sb.Name)
+	text := fmt.Sprintf("the kernel of the host stopped a process in sandbox %s while the %s ran, because ", name, what)
+	switch sb.MemoryKill.Reason {
+	case "memory-limit":
+		limit := ""
+		if n := val(sb.Resources.MemoryBytes); n > 0 {
+			limit = " of " + termtext.Size(n)
+		}
+		return text + fmt.Sprintf("the sandbox needed more than its memory limit%s. To give it more memory, run: sandpit update %s --memory SIZE. Then run: sandpit restart %[2]s", limit, name)
+	case "host-memory":
+		return text + "the host had no free memory. Close other programs on the host, then try again."
 	}
-	a.warnf("the %s ended because sandbox %s stopped: %s", what, clean(sb.Name), clean(why))
+	return text + "it needed too much memory"
 }
 
 // lostSessionWait is how long lostSession waits for the daemon to see that

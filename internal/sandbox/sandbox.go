@@ -495,6 +495,10 @@ type Sandbox struct {
 	// (helperproto.ControlResponse.CPUNanos). Zero means that the daemon
 	// cannot measure it, for example on the vz backend.
 	CPUUsage int64 `json:"-"`
+	// MemoryKill is filled by Get, and by List with Usage, when the sandbox
+	// runs and the kernel of the host killed processes in it. Nil also means
+	// that the daemon cannot tell, for example on a microVM backend.
+	MemoryKill *MemoryKill `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.

@@ -79,6 +79,9 @@ type helper struct {
 	// cpu measures the CPU time of the sandbox for OpStats. The helper
 	// opens its files before the jail (see openCPUStat).
 	cpu *cpuStat
+	// oom counts the processes of the sandbox that the kernel killed because
+	// of the memory. It is nil when the helper cannot tell.
+	oom *oomStat
 	// oomDone gives the reason when the kernel killed the sandbox because
 	// of the memory, else "" (see watchOOM). It is nil when the helper
 	// cannot tell.
@@ -711,6 +714,9 @@ func (h *helper) control(req helperproto.ControlRequest) helperproto.ControlResp
 		}
 		if n, ok := h.cpu.read(); ok {
 			resp.CPUNanos, resp.CPUSource = n, h.cpu.source
+		}
+		if n, reason, at := h.oom.kills(); n > 0 {
+			resp.MemoryKills, resp.MemoryKillReason, resp.MemoryKilledAt = n, reason, at.UnixMilli()
 		}
 		return resp
 	case helperproto.OpReviewRefresh:

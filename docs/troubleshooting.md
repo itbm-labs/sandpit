@@ -970,10 +970,22 @@ see [The disk of a microVM is full](#the-disk-of-a-microvm-is-full).
 
 ## A sandbox stops at its memory limit
 
-On the gVisor backend, a sandbox that needs more memory than its limit
-stops, with all its processes. `sandpit ls --all` then shows the state
-`stopped (memory limit)`, and a running `sandpit exec` or `sandpit attach`
-ends with this message:
+On the gVisor backend, the kernel of the host stops a process of the sandbox
+when the sandbox needs more memory than its limit.
+
+Most often, it stops one program, and the sandbox continues to run. The
+program ends with the exit code 137. `sandpit exec` then shows this message:
+
+```text
+Warning: the kernel of the host stopped a process in sandbox NAME while the command ran, because the sandbox needed more than its memory limit of 4 GiB. ...
+```
+
+`sandpit inspect NAME` shows the number of the stopped processes in the row
+`Memory stops`. Use less memory, or set a larger limit (steps 2 and 3).
+
+The kernel can also stop the sandbox, with all its processes.
+`sandpit ls --all` then shows the state `stopped (memory limit)`, and a
+running `sandpit exec` or `sandpit attach` ends with this message:
 
 ```text
 Error: sandbox NAME stopped before the command exited: the sandbox needed more than its memory limit of 4 GiB, so the kernel of the host stopped it; ...
@@ -1006,7 +1018,8 @@ its limit, but the host had no free memory. Close other programs or stop
 other sandboxes, then start the sandbox again.
 
 In a microVM, the kernel of the guest stops one process, and the sandbox
-continues to run. The process then ends with exit code 137.
+continues to run. The process then ends with the exit code 137. Sandpit does
+not show the reason.
 
 ## The kernel has no Landlock
 

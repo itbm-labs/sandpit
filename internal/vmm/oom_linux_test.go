@@ -87,23 +87,9 @@ func TestWatchOOM(t *testing.T) {
 					t.Fatal("no counters")
 				}
 				defer o.close()
-				start, ok := o.read()
-				if !ok {
-					t.Fatal("cannot read the counters")
-				}
-				cmd := exec.Command("sleep", "60")
-				if err := cmd.Start(); err != nil {
-					t.Skipf("sleep does not start: %v", err)
-				}
-				defer cmd.Wait()
-				defer cmd.Process.Kill()
-				fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
-				if err != nil {
-					t.Skipf("pidfd_open: %v", err)
-				}
-				defer unix.Close(fd)
+				cmd, fd := startSleep(t)
 				got := make(chan string, 1)
-				go func() { got <- o.watchOOM(fd, start) }()
+				go func() { got <- o.watchOOM(fd) }()
 				select {
 				case r := <-got:
 					t.Fatalf("the watch ended before the process: %q", r)
@@ -121,6 +107,81 @@ func TestWatchOOM(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// startSleep starts a process that stands for the sandbox, and returns its
+// pidfd.
+func startSleep(t *testing.T) (*exec.Cmd, int) {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("sleep does not start: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
+	if err != nil {
+		t.Skipf("pidfd_open: %v", err)
+	}
+	t.Cleanup(func() { unix.Close(fd) })
+	return cmd, fd
+}
+
+// The kernel can kill a process of the sandbox while the sandbox continues to
+// run. The helper counts it, and it is not the reason of a later end.
+func TestOOMKills(t *testing.T) {
+	for _, kind := range []string{"v1", "v2"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFakeMem(t, kind)
+			// The cgroup is older than the sandbox.
+			newOOMFiles(f, "7", "2")
+			o := openOOMStat(f.paths, oomTestID, 10)
+			if o == nil {
+				t.Fatal("no counters")
+			}
+			defer o.close()
+			if n, reason, at := o.kills(); n != 0 || reason != "" || !at.IsZero() {
+				t.Errorf("kills at the start = %d, %q, %v", n, reason, at)
+			}
+			cmd, fd := startSleep(t)
+			got := make(chan string, 1)
+			go func() { got <- o.watchOOM(fd) }()
+
+			before := time.Now()
+			setOOMFiles(f, "9", "5")
+			n, reason, at := o.kills()
+			if n != 3 || reason != vmmconf.StopMemoryLimit || at.Before(before) || at.After(time.Now()) {
+				t.Errorf("kills = %d, %q, %v", n, reason, at)
+			}
+			if _, _, again := o.kills(); !again.Equal(at) {
+				t.Errorf("the time of the last kill changed from %v to %v", at, again)
+			}
+			// The counters stay when the cgroup goes.
+			setOOMFiles(f, "", "")
+			if n, _, _ := o.kills(); n != 3 {
+				t.Errorf("%d kills with no counters", n)
+			}
+
+			o.mu.Lock()
+			o.killedAt = at.Add(-2 * oomStopWindow)
+			o.mu.Unlock()
+			_ = cmd.Process.Kill()
+			select {
+			case r := <-got:
+				if r != "" {
+					t.Errorf("an old kill is the reason %q of the end", r)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the watch did not end")
+			}
+		})
+	}
+	var none *oomStat
+	if n, _, _ := none.kills(); n != 0 {
+		t.Errorf("%d kills with no counters", n)
 	}
 }
 

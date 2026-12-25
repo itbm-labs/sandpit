@@ -198,12 +198,22 @@ space left on device", and the sandbox continues to run. Remove files in
 the sandbox to make space. The virtual machine applies the CPU and memory
 limits.
 
-On the gVisor backend, the memory limit applies to the whole sandbox: when
-the sandbox needs more memory than its limit, the kernel of the host stops
-it. The daemon sends a `memory-limit` alert. `sandpit ls --all` shows the
-state `stopped (memory limit)`, and `sandpit inspect` shows the limit and
-the next step. In a microVM, the kernel of the guest stops one process, and
-the sandbox continues to run. See
+On the gVisor backend, the memory limit applies to the whole sandbox. When
+the sandbox needs more memory than its limit, the kernel of the host stops a
+process of the sandbox:
+
+- Most often, it stops one program. The program ends with the exit code 137,
+  and the sandbox continues to run. `sandpit exec` and `sandpit inspect` tell
+  the reason.
+- It can also stop the sandbox with all its processes. `sandpit ls --all`
+  then shows the state `stopped (memory limit)`, and `sandpit inspect` shows
+  the limit and the next step.
+
+In both cases, the daemon sends a `memory-limit` alert. For a stopped
+program, the alert can come 30 seconds later, and the daemon sends at most
+one alert in 10 minutes. In a microVM, the kernel of the guest stops one
+process, and the sandbox continues to run. The daemon does not know about it,
+so there is no alert. See
 [A sandbox stops at its memory limit](troubleshooting.md#a-sandbox-stops-at-its-memory-limit).
 
 On the gVisor backend with no root, runsc cannot use cgroups, so it does
