@@ -142,7 +142,7 @@ sandboxes:
     resources: {cpus: 4, memory: 8GiB}
     mounts: [{source: ., target: /in}]
     shadows: [node_modules]
-    agent_args: [--model, opus]
+    agent_args: [--level, high]
     env: {ANTHROPIC_BASE_URL: "https://other.example", NODE_ENV: test, DB_PASSWORD: hunter2hunter2}
     network: {allow: [example.com]}
     setup: ["`+long+`"]
@@ -162,7 +162,7 @@ sandboxes:
 		"has at most 4 CPUs, 8GiB of memory":                                  false,
 		"mounts " + e.dir + " -> /in":                                         false,
 		`hides the folder "node_modules"`:                                     false,
-		`starts the agent with the arguments "--model" "opus"`:                false,
+		`starts the agent with the arguments "--level" "high"`:                false,
 		`sets the variable ANTHROPIC_BASE_URL to "https://other.example" (it`: true,
 		`sets the variable NODE_ENV to "test"`:                                false,
 		"sets the variable DB_PASSWORD to a value that the plan does not":     true,

@@ -753,9 +753,10 @@ func (a *applier) settle(ctx context.Context, key string, sb *api.Sandbox) (*api
 	return sb, nil
 }
 
-// start starts a sandbox and returns it.
+// start starts a sandbox and returns it. The agent does not start, because the
+// setup lines come first (startAgent).
 func (a *applier) start(ctx context.Context, key, name string) (*api.Sandbox, error) {
-	op, err := a.c.StartSandbox(ctx, name)
+	op, err := a.c.StartSandboxNoAgent(ctx, name)
 	if err != nil {
 		return nil, err
 	}
