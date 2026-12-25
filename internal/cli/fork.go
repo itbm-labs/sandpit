@@ -27,8 +27,8 @@ run on. The default name is SANDBOX-fork.
 
 The fork gets the agent, the mode, the backend, the resources, the mounts,
 the network rules and the kits of SANDBOX. It does not get the published
-ports, the kit volumes and the secrets that only SANDBOX has. Fork shows a
-warning for each of these.
+ports, the kit volumes, and the secrets and the MCP servers that only SANDBOX
+has. Fork shows a warning for each of these.
 
 In direct and review mode, the fork uses the same host folder as SANDBOX. In
 direct mode, the two agents then change the same files. To give the fork its

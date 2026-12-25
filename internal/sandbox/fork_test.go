@@ -70,7 +70,7 @@ func TestFork(t *testing.T) {
 	}
 	src = te.get("box")
 
-	f := te.fork(ForkRequest{Sandbox: "box"})
+	f := te.fork(ForkRequest{Sandbox: "box", MCPServers: []string{"docs", "tickets"}})
 	if f.Name != "box-fork" || f.ID == src.ID || f.State != StateStopped {
 		t.Fatalf("fork = %+v", f)
 	}
@@ -88,7 +88,8 @@ func TestFork(t *testing.T) {
 	if !maps.Equal(f.Labels, map[string]string{"team": "x"}) {
 		t.Errorf("labels = %v", f.Labels)
 	}
-	if len(f.Ports) != 0 || !anyHas(f.Warnings, "127.0.0.1:18080") || !anyHas(f.Warnings, "secrets that only sandbox box has: github") {
+	if len(f.Ports) != 0 || !anyHas(f.Warnings, "127.0.0.1:18080") || !anyHas(f.Warnings, "secrets that only sandbox box has: github") ||
+		!anyHas(f.Warnings, "MCP servers that only sandbox box has: docs, tickets. Add a server with: sandpit mcp add NAME --sandbox box-fork") {
 		t.Errorf("ports %v, warnings %q", f.Ports, f.Warnings)
 	}
 	rules := te.pol.Rules("box-fork", false)

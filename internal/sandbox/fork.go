@@ -80,6 +80,9 @@ type ForkRequest struct {
 	Worktree string
 	// WorktreeAllowed is as in CreateRequest.
 	WorktreeAllowed func(workspace.Info) bool
+	// MCPServers are the names of the MCP servers that only the source has.
+	// The fork does not get them, and a warning names them.
+	MCPServers []string
 	// Start starts the new sandbox.
 	Start bool
 }
@@ -783,6 +786,10 @@ func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
 	} else if len(own) > 0 {
 		r.warnings = append(r.warnings, fmt.Sprintf("The fork does not have the secrets that only sandbox %s has: %s. Set a secret with: sandpit secret set NAME --sandbox %s",
 			sb.Name, listNames(own), r.p.name))
+	}
+	if names := r.p.req.MCPServers; len(names) > 0 {
+		r.warnings = append(r.warnings, fmt.Sprintf("The fork does not have the MCP servers that only sandbox %s has: %s. Add a server with: sandpit mcp add NAME --sandbox %s",
+			sb.Name, listNames(names), r.p.name))
 	}
 	rules, _ := moveRules(m.scopeRules(sb.Name), r.p.name)
 	switch {

@@ -242,6 +242,21 @@ func TestForkEndpoint(t *testing.T) {
 	h.expectError(http.StatusConflict, "conflict", "POST", "/v1/sandboxes/box/fork", map[string]any{})
 }
 
+// TestForkMCPServers checks that a fork knows the MCP servers that only its
+// source has.
+func TestForkMCPServers(t *testing.T) {
+	h, _ := newMCPHarness(t)
+	m := h.withCheckpointManager()
+	m.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box", Mode: sandbox.ModeDirect})
+	for _, path := range []string{"global/all", "sandbox:box/docs", "sandbox:box/tickets", "sandbox:other/mail"} {
+		h.expect(http.StatusOK, "PUT", "/v1/mcp/servers/"+path, map[string]any{"transport": "http", "url": "https://mcp.example.com/mcp"}, nil)
+	}
+	h.expect(http.StatusAccepted, "POST", "/v1/sandboxes/0123456789ab/fork", map[string]any{}, nil)
+	if len(m.forks) != 1 || !slices.Equal(m.forks[0].MCPServers, []string{"docs", "tickets"}) {
+		t.Errorf("requests = %+v", m.forks)
+	}
+}
+
 // TestForkRoots checks the new folder of a fork with a run token.
 func TestForkRoots(t *testing.T) {
 	th := newTokenHarness(t)

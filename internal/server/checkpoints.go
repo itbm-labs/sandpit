@@ -222,12 +222,35 @@ func (s *server) ForkSandbox(w http.ResponseWriter, r *http.Request, id api.Sand
 	if req.Worktree != "" {
 		req.WorktreeAllowed = worktreeCheck(r)
 	}
+	req.MCPServers = s.ownMCPServers(id)
 	op, err := m.Fork(background(r), req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
 	s.writeOperation(w, op)
+}
+
+// ownMCPServers returns the names of the MCP servers that only this sandbox
+// has. A fork only warns about them, so an error gives none.
+func (s *server) ownMCPServers(id string) []string {
+	if s.opts.MCP == nil {
+		return nil
+	}
+	sb, err := s.mgr.Lookup(id)
+	if err != nil || sb == nil {
+		return nil
+	}
+	list, err := s.opts.MCP.List(sb.Name, "")
+	if err != nil {
+		s.log.Warn("cannot list the MCP servers of the source of a fork", "sandbox", sb.Name, "error", err)
+		return nil
+	}
+	var names []string
+	for _, srv := range list {
+		names = append(names, srv.Name)
+	}
+	return names
 }
 
 // authorizeFork checks the new folder of a fork: below the admin scope, it

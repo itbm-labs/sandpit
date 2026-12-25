@@ -319,8 +319,8 @@ A global secret works in the fork, as in each sandbox. The fork gets its own
 credential placeholders. A file on the disk with a placeholder of the source
 does not work in the fork.
 
-The command shows a warning for the published ports, the kit volumes and the
-secrets that the fork does not get.
+The command shows a warning for the published ports, the kit volumes, the
+secrets and the MCP servers that the fork does not get.
 
 ### Remove a fork
 
