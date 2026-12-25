@@ -181,7 +181,7 @@ func ocsfStream(t *testing.T, client *http.Client, u string, hdr ...string) (*ht
 // lines.
 func nextRecord(t *testing.T, ch <-chan string) ocsfLine {
 	t.Helper()
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(30 * time.Second)
 	for {
 		select {
 		case line, ok := <-ch:

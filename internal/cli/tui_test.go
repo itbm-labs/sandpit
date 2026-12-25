@@ -90,7 +90,7 @@ func TestTUIQuit(t *testing.T) {
 	// example "Cannot show the sandbox"), the info line shows the error
 	// and not the state.
 	waitUntil(t, "the dashboard shows the sandbox", func() bool {
-		return strings.Contains(h.out(), "box is running.")
+		return h.shows("box is running.")
 	})
 	if _, err := inW.Write([]byte("q")); err != nil {
 		t.Fatal(err)
@@ -109,6 +109,17 @@ func TestTUIQuit(t *testing.T) {
 	if n := len(h.srv.RequestsTo("GET", "/v1/sandboxes/0123456789ab")); n == 0 {
 		t.Error("sandpit tui --sandbox ID did not check the sandbox")
 	}
+}
+
+// ansiCSI matches a control sequence of the terminal, for example a colour
+// or a cursor move.
+var ansiCSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
+// shows tells if the dashboard wrote text. It ignores the control sequences:
+// the renderer can put one in the middle of a text, for example to insert
+// characters before the rest of the line comes.
+func (h *harness) shows(text string) bool {
+	return strings.Contains(ansiCSI.ReplaceAllString(h.out(), ""), text)
 }
 
 // tuiAttachHarness starts sandpit tui --sandbox box with a pipe as stdin.
@@ -134,7 +145,7 @@ func tuiAttachHarness(t *testing.T, state api.SandboxState) (*harness, *os.File,
 	done := make(chan int, 1)
 	go func() { done <- h.run("tui", "--sandbox", "box", "--refresh", "1s") }()
 	waitUntil(t, "the dashboard shows the sandbox", func() bool {
-		return strings.Contains(h.out(), "box is "+string(state)+".")
+		return h.shows("box is " + string(state) + ".")
 	})
 	return h, w, done
 }
@@ -173,7 +184,7 @@ func TestTUIAttach(t *testing.T) {
 	})
 	typeKeys(t, w, "\x10\x11")
 	waitUntil(t, "the dashboard comes back", func() bool {
-		return strings.Contains(h.out(), "Back from the agent session of box.")
+		return h.shows("Back from the agent session of box.")
 	})
 	// q goes to the dashboard, not to a read of the attach that waits.
 	typeKeys(t, w, "q")
@@ -233,7 +244,7 @@ func TestTUIShell(t *testing.T) {
 	typeKeys(t, w, "exit")
 	// The exit code 3 of the shell is not an error of the dashboard.
 	waitUntil(t, "the dashboard comes back", func() bool {
-		return strings.Contains(h.out(), "Back from the shell in box.")
+		return h.shows("Back from the shell in box.")
 	})
 	typeKeys(t, w, "q")
 	waitExit(t, h, done, 0)

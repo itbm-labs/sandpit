@@ -47,6 +47,7 @@ type sshGuest struct {
 	queue chan net.Conn
 
 	accepts atomic.Int32 // all accept calls
+	times   callTimes    // the times of the accept calls
 	waiting atomic.Int32 // accept calls that wait for a guest connection
 	active  atomic.Int32 // guest connections that the daemon serves
 	ended   atomic.Int32 // accept calls that the daemon ended
@@ -78,6 +79,7 @@ type firstRead struct {
 // serveAccept handles guestproto.OpSSHAgentAccept as the guest agent does.
 func (g *sshGuest) serveAccept(st net.Conn) {
 	g.accepts.Add(1)
+	g.times.add()
 	if g.acceptErr != "" {
 		_ = guestproto.WriteJSON(st, guestproto.Response{Error: g.acceptErr})
 		return
@@ -543,11 +545,8 @@ func TestSSHAgentGuestError(t *testing.T) {
 	se := newSSHEnv(t, nil)
 	se.ssh.acceptErr = "the guest agent could not make the SSH agent socket\x1b[2J"
 	se.forwarded("broken", false, "key-one")
-	time.Sleep(time.Second)
 	// The loop waits longer after each failure.
-	if n := se.ssh.accepts.Load(); n < 1 || n > 4 {
-		t.Fatalf("%d accept calls in 1 s", n)
-	}
+	se.ssh.times.checkBackoff(t, sshBackoffMin)
 }
 
 func TestSSHAgentConnectionLimit(t *testing.T) {
@@ -565,6 +564,7 @@ func TestSSHAgentConnectionLimit(t *testing.T) {
 	eventually(t, "8 active connections", func() bool { return se.ssh.active.Load() == maxSSHConns })
 	// With all slots in use, no accept call is open: the next guest
 	// connection waits in the queue of the guest agent.
+	eventually(t, "no accept call", func() bool { return se.ssh.waiting.Load() == 0 })
 	time.Sleep(100 * time.Millisecond)
 	if n := se.ssh.waiting.Load(); n != 0 {
 		t.Fatalf("%d accept calls wait with %d active connections", n, maxSSHConns)

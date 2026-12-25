@@ -104,6 +104,32 @@ func TestUnreachableAtStart(t *testing.T) {
 	}
 }
 
+// TestUnreachableStartAgain checks a sandbox that the last daemon stopped for
+// an operation, for example a recreate, and whose helper runs with no runtime
+// files. The daemon stops the helper, and starts the sandbox again.
+func TestUnreachableStartAgain(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "again"), Start: true})
+	te.lose(sb.ID)
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	te.editState(sb.ID, func(sb *Sandbox, _ *agentState) { sb.State, sb.StartAgain = StateStopping, true })
+	// The next start of the helper makes new runtime files.
+	te.drv.mu.Lock()
+	te.drv.onStart = func(id string) {
+		te.drv.mu.Lock()
+		defer te.drv.mu.Unlock()
+		te.drv.boxes[id].lost = false
+	}
+	te.drv.mu.Unlock()
+	te.open(te.options())
+	eventually(t, "the start after the stop", func() bool { return te.get(sb.ID).State == StateRunning })
+	if got := te.get(sb.ID); got.StartAgain || te.drv.startCount(sb.ID) != 2 {
+		t.Errorf("the mark is %v after %d starts", got.StartAgain, te.drv.startCount(sb.ID))
+	}
+}
+
 // TestUnreachableLook checks that a helper that ends does not count as
 // unreachable: it can look so for a moment, before its process ends.
 func TestUnreachableLook(t *testing.T) {
@@ -184,6 +210,10 @@ func TestLockedDisk(t *testing.T) {
 	check("the start", op, err)
 	op, err = te.m.Remove(t.Context(), sb.ID, true)
 	check("the removal", op, err)
+	// The rules and the secrets are gone, so only another removal is possible.
+	if got := te.get(sb.ID); got.State != StateError || got.Repair != RepairRemove {
+		t.Errorf("after the removal: %s, repair %q", got.State, got.Repair)
+	}
 	te.drv.mu.Lock()
 	te.drv.startErr, te.drv.removeErr = nil, nil
 	te.drv.mu.Unlock()

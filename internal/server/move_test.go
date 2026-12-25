@@ -296,12 +296,14 @@ func TestMoveExportIdle(t *testing.T) {
 // all the data.
 func TestMoveExportSlowSource(t *testing.T) {
 	old := exportIdleTimeout
-	exportIdleTimeout = 100 * time.Millisecond
+	// The client has this time to read a part of the data, also on a busy
+	// host.
+	exportIdleTimeout = time.Second
 	t.Cleanup(func() { exportIdleTimeout = old })
 	h := newHarness(t)
 	m := h.withMoveManager()
 	m.export = bytes.Repeat([]byte("b"), 256<<10)
-	m.exportPause = 400 * time.Millisecond
+	m.exportPause = 1500 * time.Millisecond
 	res, err := h.ts.Client().Get(h.ts.URL + "/v1/sandboxes/box/export")
 	if err != nil {
 		t.Fatal(err)

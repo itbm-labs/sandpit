@@ -99,11 +99,16 @@ func TestErrorReason(t *testing.T) {
 }
 
 func TestPruneOps(t *testing.T) {
-	now := time.Now().UTC()
+	now := time.Now()
+	done := func(id string, at time.Time) *Operation {
+		return &Operation{ID: id, FinishedAt: at.UTC(), ended: at}
+	}
 	m := &manager{ops: map[string]*Operation{
-		"old":     {ID: "old", FinishedAt: now.Add(-opKeep - time.Minute)},
-		"recent":  {ID: "recent", FinishedAt: now.Add(-time.Minute)},
+		"old":     done("old", now.Add(-opKeep-time.Minute)),
+		"recent":  done("recent", now.Add(-time.Minute)),
 		"running": {ID: "running", State: OpRunning},
+		// The clock of the host jumped after the end of the operation.
+		"jump": {ID: "jump", FinishedAt: now.UTC().Add(-48 * time.Hour), ended: now.Add(-time.Second)},
 	}}
 	m.pruneOpsLocked(now)
 	if _, ok := m.ops["old"]; ok {
@@ -115,11 +120,14 @@ func TestPruneOps(t *testing.T) {
 	if _, ok := m.ops["running"]; !ok {
 		t.Error("a running operation was removed")
 	}
+	if _, ok := m.ops["jump"]; !ok {
+		t.Error("an operation went because the clock jumped")
+	}
 
 	m.ops = map[string]*Operation{}
 	for i := range maxOps + 5 {
 		id := fmt.Sprintf("op-%d", i)
-		m.ops[id] = &Operation{ID: id, FinishedAt: now.Add(time.Duration(i) * time.Millisecond)}
+		m.ops[id] = done(id, now.Add(time.Duration(i)*time.Millisecond))
 	}
 	m.ops["running"] = &Operation{ID: "running", State: OpRunning}
 	m.pruneOpsLocked(now)

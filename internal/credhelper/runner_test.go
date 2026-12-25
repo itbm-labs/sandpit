@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
@@ -568,10 +569,10 @@ func TestVersionAndHelpers(t *testing.T) {
 }
 
 func TestFromSettings(t *testing.T) {
-	p := paths.Paths{ConfigDir: "/home/me/.config/sandpit"}
+	p := paths.Paths{ConfigDir: hosttest.Path("/home/me/.config/sandpit")}
 	s := config.Defaults()
 	c := FromSettings(p, s)
-	if !slices.Equal(c.Dirs, []string{"/home/me/.config/sandpit/helpers"}) {
+	if !slices.Equal(c.Dirs, []string{hosttest.Path("/home/me/.config/sandpit/helpers")}) {
 		t.Errorf("Dirs = %q", c.Dirs)
 	}
 	if c.Timeout != config.DefaultHelperTimeout || len(c.PassEnv) != 0 {
@@ -591,7 +592,8 @@ func TestFromSettings(t *testing.T) {
 	if !slices.Equal(c.Dirs, s.CredentialHelpers.Dirs) || c.Timeout != 30*time.Second || !slices.Equal(c.PassEnv, []string{"VAULT_ADDR"}) {
 		t.Errorf("config = %#v", c)
 	}
-	if got := (Config{Dirs: []string{"/a", "/a/", "rel", "/b"}, ExeDir: "/b"}).searchDirs(); !slices.Equal(got, []string{"/a", "/b"}) {
+	a, b := hosttest.Path("/a"), hosttest.Path("/b")
+	if got := (Config{Dirs: []string{a, a + "/", "rel", b}, ExeDir: b}).searchDirs(); !slices.Equal(got, []string{a, b}) {
 		t.Errorf("searchDirs = %q", got)
 	}
 	if MinCacheTTL != 10*time.Second || MaxCacheTTL != 24*time.Hour || DefaultCacheTTL != 5*time.Minute {

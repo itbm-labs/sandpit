@@ -500,6 +500,8 @@ A sandbox object has these fields, and others:
 | Field | Value |
 | --- | --- |
 | `state` | `creating`, `stopped`, `starting`, `running`, `stopping`, `removing` or `error`. |
+| `error` | In the state `error`, the cause. |
+| `repair` | In the state `error`, what the sandbox needs before it can start: `create`, `recreate`, `remove` or `state-file`. See below. With no `repair`, a start tries again. |
 | `backend` | The backend of the sandbox, for example `libkrun` or `gvisor`. It does not change after the create. |
 | `limited` | The features that work only partly: for example `docker`, `docker-network`, `file-events`, `resource-limits`, `helper-jail` and `file-ownership`. |
 | `ports` | The [published ports](#published-ports), with their live state. The field is not there when the sandbox has no published ports. |
@@ -519,6 +521,23 @@ A sandbox object has these fields, and others:
 | `cpu_usage_ns` | The CPU time that a running sandbox used since its start, in nanoseconds. On vz and openvmm, the guest reports it. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
+
+A sandbox with `repair` is not complete, because an operation on it did not
+end. A request that starts, saves or exports it gives `409 conflict`, with
+a hint. The values of `repair` are:
+
+- `create`: the create did not end. Send the create request again. The
+  sandbox keeps its ID and its name, and gets the settings of the new
+  request.
+- `recreate`: the recreate of a sandbox with kits did not end. Send the
+  recreate request again.
+- `remove`: the remove did not end. Remove the sandbox again.
+- `state-file`: the daemon cannot read the state file of the sandbox. Only
+  a remove with `force=true` is possible. The name is the ID when the file
+  gives no name.
+
+A newer daemon can have more values. Show the text of `error` for a value
+that you do not know.
 
 The helper of the sandbox measures `memory_usage_bytes` and
 `cpu_usage_ns`. On libkrun, the memory is the resident memory (RSS) of the
@@ -1598,7 +1617,9 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
-the approval: `network`, `ssh-sign`, `browser` or `kit`.
+the approval: `network`, `ssh-sign`, `browser` or `kit`. The
+`approval.requested` event of an approval always comes before its
+`approval.resolved` event.
 
 These are the alert kinds:
 

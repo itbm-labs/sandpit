@@ -199,9 +199,9 @@ func addHook(t *testing.T, gitDir, name, text string) string {
 	return h
 }
 
-// editState changes the sandbox in the state file of the sandbox id. No
+// editStateJSON changes the sandbox in the state file of the sandbox id. No
 // manager is open.
-func (te *testEnv) editState(id string, f func(sb map[string]any)) {
+func (te *testEnv) editStateJSON(id string, f func(sb map[string]any)) {
 	te.t.Helper()
 	p := filepath.Join(te.paths.SandboxDataDir(id), stateFileName)
 	data, err := os.ReadFile(p)
@@ -272,7 +272,7 @@ func TestGitGuardOutageWithWaitingMounts(t *testing.T) {
 			evil := []string{addHook(t, gitDir, "pre-commit", "evil"), addHook(t, oldDir, "pre-commit", "evil")}
 			te.drv.crash(sb.ID)
 			if tc.edit != nil {
-				te.editState(sb.ID, tc.edit)
+				te.editStateJSON(sb.ID, tc.edit)
 			}
 			te.open(te.options())
 			if tc.start {

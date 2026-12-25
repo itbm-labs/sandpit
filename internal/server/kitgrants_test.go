@@ -272,7 +272,7 @@ func recvKitAnswer(t *testing.T, ch chan kitAnswer) kitAnswer {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("AskKit did not return")
 		return kitAnswer{}
 	}

@@ -10,6 +10,7 @@
                                  helper of clone mode.
     bin\sandpitd.exe             The daemon.
     bin\sandpit-vmm.exe          The helper process of each sandbox.
+    bin\sandpit-credential-*.exe The built-in credential helpers.
     bin\openvmm.exe              The virtual machine monitor.
     bin\sandpit-desktop.exe      The desktop app (feature Desktop).
     lib\guest\<arch>\            The guest kernel (vmlinux on x64, Image on
@@ -17,10 +18,10 @@
     licenses\                    The licences and the note about the GPL
                                  source code.
 
-  The daemon finds sandpit-vmm.exe and openvmm.exe next to sandpitd.exe,
-  and the guest files in ..\lib. Keep the files under Program Files: an
-  AppContainer jail (microvm.windows_appcontainer) can read only folders
-  that all application packages can read.
+  The daemon finds sandpit-vmm.exe, the credential helpers and openvmm.exe
+  next to sandpitd.exe, and the guest files in ..\lib. Keep the files under
+  Program Files: an AppContainer jail (microvm.windows_appcontainer) can
+  read only folders that all application packages can read.
 
   The installer does not write the start-up entry of the daemon. Each user
   gets the entry (HKCU Run value "Sandpit Daemon") when the desktop app
@@ -201,6 +202,21 @@
       </Component>
       <Component>
         <File Id="SandpitVmmExe" Source="$(var.SourceDir)\bin\sandpit-vmm.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="SandpitCredentialOnePasswordExe" Source="$(var.SourceDir)\bin\sandpit-credential-1password.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="SandpitCredentialAwsExe" Source="$(var.SourceDir)\bin\sandpit-credential-aws.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="SandpitCredentialAzureExe" Source="$(var.SourceDir)\bin\sandpit-credential-azure.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="SandpitCredentialGcpExe" Source="$(var.SourceDir)\bin\sandpit-credential-gcp.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="SandpitCredentialVaultExe" Source="$(var.SourceDir)\bin\sandpit-credential-vault.exe" KeyPath="yes" />
       </Component>
       <Component>
         <File Id="OpenVMMExe" Source="$(var.SourceDir)\bin\openvmm.exe" KeyPath="yes" />

@@ -20,7 +20,10 @@ class SandboxUsage:
         id (str):
         name (str):
         bytes_ (int):
-        state (SandboxState | Unset):
+        state (SandboxState | Unset): A sandbox stays `starting` until the lifecycle commands of its kits
+            and the clone of its workspace end. In the state `error`, `error` of
+            the sandbox says why, and `repair` says what the sandbox needs. A
+            start of a sandbox in this state with no `repair` tries again.
         last_used_at (datetime.datetime | Unset):
         limit_bytes (int | Unset): The disk limit of the sandbox.
     """

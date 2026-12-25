@@ -487,7 +487,7 @@ jobs:
           $licenses = Join-Path $stage 'licenses'
           New-Item -ItemType Directory -Force -Path $bin, $guestDir, $licenses | Out-Null
           $ldflags = "-s -w -X github.com/itbm-labs/sandpit/internal/version.Version=$env:CI_VERSION"
-          go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+          go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm './cmd/sandpit-credential-...'
           go -C desktop build -trimpath -tags production -ldflags "$ldflags -H windowsgui" -o (Join-Path $bin 'sandpit-desktop.exe') .
           Copy-Item -LiteralPath (Join-Path $bin 'sandpit.exe') -Destination (Join-Path $bin 'git-remote-sandpit.exe')
           $env:GOOS = 'linux'
@@ -546,6 +546,9 @@ jobs:
 
           $installed = Join-Path ${env:ProgramFiles} 'Sandpit\bin\sandpit-desktop.exe'
           if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { throw "$installed does not exist" }
+          $missing = Get-ChildItem -LiteralPath (Join-Path $env:STAGE 'bin') -File |
+            Where-Object { -not (Test-Path -LiteralPath (Join-Path ${env:ProgramFiles} "Sandpit\bin\$($_.Name)") -PathType Leaf) }
+          if ($missing) { throw "the installer does not have $($missing.Name -join ', ')" }
           $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Sandpit.lnk'
           if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "$shortcut does not exist" }
           $out = Join-Path $env:RUNNER_TEMP 'version.txt'

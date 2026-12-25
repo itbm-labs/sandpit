@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fsGuest is the file event replay of a fake guest agent. It records the
@@ -35,6 +36,7 @@ type fsGuest struct {
 	events []guestproto.FSEvent
 
 	calls  atomic.Int32 // all OpFSEvents calls
+	times  callTimes    // the times of the calls
 	active atomic.Int32 // streams that are open
 }
 
@@ -44,6 +46,7 @@ func newFSGuest() *fsGuest {
 
 func (g *fsGuest) serve(req guestproto.Request, st net.Conn) {
 	g.calls.Add(1)
+	g.times.add()
 	g.mu.Lock()
 	supported := slices.Contains(g.features, guestproto.FeatureFSEvents)
 	refuse, ack, replay := g.refuse, g.ack, g.replay
@@ -471,11 +474,8 @@ func TestFileEventsGuestError(t *testing.T) {
 	fe.fs.set(func(g *fsGuest) { g.refuse = "cannot open the roots\x1b[2J" })
 	ws := workspaceDir(t, "refused")
 	fe.sandbox("refused", ws)
-	time.Sleep(time.Second)
 	// The loop waits longer after each failure.
-	if n := fe.fs.calls.Load(); n < 1 || n > 4 {
-		t.Fatalf("%d file event calls in 1 s", n)
-	}
+	fe.fs.times.checkBackoff(t, fsBackoffMin)
 	// The events wait in the Watch, and come when the guest takes them.
 	if err := os.WriteFile(filepath.Join(ws, "early.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -502,10 +502,12 @@ func TestFileEventsReconnect(t *testing.T) {
 	for i := range 6 {
 		calls := fe.fs.calls.Load()
 		fe.drv.dropConns(sb.ID)
-		deadline := time.Now().Add(1500 * time.Millisecond)
+		// A backoff that grows would be 6.4 s after the sixth end.
+		const limit = 5 * time.Second
+		deadline := time.Now().Add(limit)
 		for fe.fs.calls.Load() == calls {
 			if time.Now().After(deadline) {
-				t.Fatalf("no new stream in 1.5 s after the end %d of the guest connection", i+1)
+				t.Fatalf("no new stream in %v after the end %d of the guest connection", limit, i+1)
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -551,13 +553,18 @@ func TestFileEventsEcho(t *testing.T) {
 	})
 	fe.sandbox("echo", ws)
 	fe.waitReplay(ws, "f.txt", "f.txt")
-	// The events of the last host write come in this time. An echo
-	// would come again and again.
-	time.Sleep(4 * fsevents.Window)
-	n := len(fe.fs.seen("f.txt"))
-	time.Sleep(500 * time.Millisecond)
-	if got := len(fe.fs.seen("f.txt")); got != n {
-		t.Fatalf("%d events for f.txt after the replay, %d before: the echo came back", got, n)
+	// The events of the last host writes can still come. An echo would
+	// come again and again, so there would be no time with no event.
+	for end, n := time.Now().Add(waittest.Limit), -1; ; {
+		got := len(fe.fs.seen("f.txt"))
+		if got == n {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d events for f.txt after the replay: the echo comes back", got)
+		}
+		n = got
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 
