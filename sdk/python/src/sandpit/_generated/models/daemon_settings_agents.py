@@ -12,7 +12,7 @@ T = TypeVar("T", bound="DaemonSettingsAgents")
 @_attrs_define
 class DaemonSettingsAgents:
     """The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template
-    reference.
+    reference, or to the short name of a base template.
 
     """
 

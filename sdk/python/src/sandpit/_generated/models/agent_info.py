@@ -19,7 +19,8 @@ class AgentInfo:
     Attributes:
         name (str):
         description (str):
-        custom_template (bool): True when the settings have a template for the agent (`agents.<name>.template`).
+        custom_template (bool): True when the settings have a template reference for the agent
+            (`agents.<name>.template`). A short name of a base template is not a reference.
         template_ready (bool): True when the template is on the host. If not, the next create
             makes it or pulls it.
         version_setting (str | Unset): The setting `agents.<name>.version`: `pinned`, `latest` or a

@@ -25,11 +25,14 @@ const (
 // file it is a map, or only the text of Template.
 type Agent struct {
 	// Template is a template reference that replaces the default template
-	// of the agent.
+	// of the agent, or the short name of a base template ("slim", "docker"
+	// or "full"). A short name keeps the default template and selects its
+	// base image, in the place of templates.base_image. Use
+	// Settings.AgentTemplate and Settings.AgentBase to read it.
 	Template string `yaml:"template,omitempty" json:"template,omitempty"`
 	// Version selects the version of the agent in its official template:
 	// VersionPinned, VersionLatest or a version number. Empty is
-	// VersionPinned.
+	// VersionPinned. It cannot go with a template reference.
 	Version string `yaml:"version,omitempty" json:"version,omitempty"`
 }
 
@@ -43,6 +46,26 @@ func (a *Agent) UnmarshalYAML(n *yaml.Node) error {
 	// this function again.
 	type plain Agent
 	return n.Decode((*plain)(a))
+}
+
+// AgentTemplate returns the template reference that the settings have for
+// the agent name in the place of its default template, or "".
+func (s Settings) AgentTemplate(name string) string {
+	t := strings.TrimSpace(s.Agents[name].Template)
+	if _, ok := officialtemplates.LookupBase(t); ok {
+		return ""
+	}
+	return t
+}
+
+// AgentBase returns the reference of the base image of the default template
+// of the agent name: the base template of agents.<name>.template, or
+// templates.base_image.
+func (s Settings) AgentBase(name string) string {
+	if b, ok := officialtemplates.LookupBase(s.Agents[name].Template); ok {
+		return b.Ref
+	}
+	return s.BaseImage()
 }
 
 // AgentVersion returns the version of the agent name that the settings
@@ -93,7 +116,7 @@ func (s Settings) validateAgents() error {
 			continue
 		}
 		key := "agents." + shortText(name)
-		if a.Template != "" {
+		if s.AgentTemplate(name) != "" {
 			return fmt.Errorf("%s: set template or version, not both; a template of your own has its own version of the agent", key)
 		}
 		if _, err := ParseAgentVersion(name, a.Version); err != nil {
@@ -104,7 +127,7 @@ func (s Settings) validateAgents() error {
 }
 
 // ErrAgentTemplate is the error of SetAgentVersion for an agent whose
-// settings have a template.
+// settings have a template reference.
 var ErrAgentTemplate = errors.New("the settings have a template for this agent")
 
 // SetAgentVersion writes agents.<name>.version to the file and reloads it.
@@ -132,11 +155,24 @@ func (l *Live) SetAgentVersion(name, version string) error {
 		if isEmpty(a) {
 			*a = emptyMap(a)
 		}
+		if a.Kind == yaml.ScalarNode {
+			// Only the template.
+			if !isBaseName(a) {
+				return ErrAgentTemplate
+			}
+			base, comment := a.Value, a.LineComment
+			*a = emptyMap(a)
+			a.LineComment = ""
+			mapValue(a, "template").LineComment = comment
+			setScalar(a, "template", base, "!!str")
+		}
 		if a.Kind != yaml.MappingNode {
 			return ErrAgentTemplate
 		}
-		if t := mapKey(a, "template"); t != nil && !isEmpty(mapValue(a, "template")) {
-			return ErrAgentTemplate
+		if mapKey(a, "template") != nil {
+			if t := mapValue(a, "template"); !isEmpty(t) && !isBaseName(t) {
+				return ErrAgentTemplate
+			}
 		}
 		setScalar(a, "version", version, "!!str")
 		return nil
@@ -146,6 +182,15 @@ func (l *Live) SetAgentVersion(name, version string) error {
 // hasAgent tells if the map agents of root has the key name.
 func hasAgent(root *yaml.Node, name string) bool {
 	return mapKey(root, "agents") != nil && mapKey(mapValue(root, "agents"), name) != nil
+}
+
+// isBaseName tells if n is the short name of a base template.
+func isBaseName(n *yaml.Node) bool {
+	if n.Kind != yaml.ScalarNode {
+		return false
+	}
+	_, ok := officialtemplates.LookupBase(n.Value)
+	return ok
 }
 
 // isEmpty tells if n has no text: null, or an empty text.

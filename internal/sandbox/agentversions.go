@@ -55,6 +55,8 @@ type agentVersion struct {
 	tp officialtemplates.Template
 	// version is config.VersionLatest or a version number.
 	version string
+	// base is the base image of the template.
+	base string
 }
 
 // AgentInfo is an agent and the version that a new sandbox gets.
@@ -87,16 +89,17 @@ type AgentInfo struct {
 	TemplateID string
 }
 
-// agentTemplate returns the reference of the default template of an agent,
-// with the version of the settings. When the daemon must ask the vendor
-// first, the reference is empty, and the result is the version.
-func (m *manager) agentTemplate(ag agents.Agent, s config.Settings) (string, *agentVersion) {
+// agentTemplate returns the reference of the default template of an agent on
+// the base image base, with the version of the settings. When the daemon must
+// ask the vendor first, the reference is empty, and the result is the
+// version.
+func (m *manager) agentTemplate(ag agents.Agent, s config.Settings, base string) (string, *agentVersion) {
 	tp, ok := officialtemplates.ForAgent(ag.Name)
 	v := s.AgentVersion(ag.Name)
 	if !ok || v == config.VersionPinned {
-		return ag.TemplateFor(s.BaseImage()), nil
+		return ag.TemplateFor(base), nil
 	}
-	want := &agentVersion{tp: tp, version: v}
+	want := &agentVersion{tp: tp, version: v, base: base}
 	if v == config.VersionLatest {
 		known, checked := m.versions.Known(tp)
 		if age := time.Since(checked); known == "" || age < 0 || age > latestMaxAge {
@@ -108,7 +111,7 @@ func (m *manager) agentTemplate(ag agents.Agent, s config.Settings) (string, *ag
 	if !ok {
 		return "", want
 	}
-	ref, err := t.Ref(s.BaseImage())
+	ref, err := t.Ref(base)
 	if err != nil {
 		return "", want
 	}
@@ -127,7 +130,6 @@ func (m *manager) resolveVersion(ctx context.Context, e *entry, w *agentVersion,
 		return "", "", newError(CodeUnavailable, "", "the version of %s was not looked up: %v", w.tp.Agent, errPullRemoved)
 	}
 	defer done()
-	base := m.settings().BaseImage()
 	limit := versionTimeout
 	if w.version == config.VersionLatest {
 		limit = latestTimeout
@@ -142,12 +144,12 @@ func (m *manager) resolveVersion(ctx context.Context, e *entry, w *agentVersion,
 		case w.version != config.VersionLatest:
 			return "", "", err
 		}
-		t = m.fallbackVersion(w.tp, base)
+		t = m.fallbackVersion(w.tp, w.base)
 		warning = fmt.Sprintf("Sandpit could not get the newest version of %s, so this sandbox has the version %s. The error: %s",
 			w.tp.Agent, templateVersion(t), asError(err, CodeUnavailable).Message)
 		progress(warning)
 	}
-	if ref, err = t.Ref(base); err != nil {
+	if ref, err = t.Ref(w.base); err != nil {
 		return "", "", newError(CodeInternal, "", "cannot name the template of %s: %s", w.tp.Agent, cleanText(err.Error(), maxErrText))
 	}
 	return ref, warning, nil
@@ -278,13 +280,13 @@ func (m *manager) agentList(ctx context.Context, check bool) []AgentInfo {
 			a.PinnedVersion = templateVersion(tp)
 			a.LatestVersion, a.CheckedAt = m.versions.Known(tp)
 		}
-		if a.Template = s.Agents[name].Template; a.Template != "" {
+		if a.Template = s.AgentTemplate(name); a.Template != "" {
 			a.CustomTemplate = true
 			if r, err := templates.NormaliseRef(a.Template); err == nil {
 				a.Template = r
 			}
 		} else {
-			a.Template, _ = m.agentTemplate(ag, s)
+			a.Template, _ = m.agentTemplate(ag, s, s.AgentBase(name))
 			if versioned {
 				switch a.Setting = s.AgentVersion(name); a.Setting {
 				case config.VersionPinned:
@@ -337,7 +339,7 @@ func (m *manager) updateAgent(name, version string) (*Operation, error) {
 	}
 	tp, ok := officialtemplates.ForAgent(ag.Name)
 	if !ok {
-		return nil, errInvalid("Its template is the base image. To get a new base image, run: sandpit template pull "+cleanText(m.settings().BaseImage(), 256),
+		return nil, errInvalid("Its template is the base image. To get a new base image, run: sandpit template pull "+cleanText(m.settings().AgentBase(ag.Name), 256),
 			"the agent %s has no version", ag.Name)
 	}
 	if version != "" {
@@ -362,7 +364,7 @@ func (m *manager) updateAgent(name, version string) (*Operation, error) {
 // checkNoAgentTemplate returns an error when the settings have a template
 // for the agent: the version of the agent is then the one of the template.
 func (m *manager) checkNoAgentTemplate(name string) *Error {
-	ref := m.settings().Agents[name].Template
+	ref := m.settings().AgentTemplate(name)
 	if ref == "" {
 		return nil
 	}
@@ -393,16 +395,16 @@ func (m *manager) runAgentUpdate(ctx context.Context, tp officialtemplates.Templ
 			return nil, err
 		}
 	}
-	ref, err := t.Ref(s.BaseImage())
+	ref, err := t.Ref(s.AgentBase(tp.Agent))
 	if err != nil {
 		return nil, newError(CodeInternal, "", "cannot name the template of %s: %s", tp.Agent, cleanText(err.Error(), maxErrText))
 	}
 	progress(fetchText(ref))
-	made, err := m.pull(ctx, nil, ref, false, progress)
+	made, _, err := m.pull(ctx, nil, ref, false, progress)
 	if err != nil {
 		return nil, err
 	}
-	if m.settings().AgentVersion(tp.Agent) == setting && m.settings().Agents[tp.Agent].Template == "" {
+	if m.settings().AgentVersion(tp.Agent) == setting && m.settings().AgentTemplate(tp.Agent) == "" {
 		return made, nil
 	}
 	if m.setAgentVersion == nil {
@@ -411,7 +413,7 @@ func (m *manager) runAgentUpdate(ctx context.Context, tp officialtemplates.Templ
 	if err := m.setAgentVersion(tp.Agent, setting); err != nil {
 		if errors.Is(err, config.ErrAgentTemplate) {
 			// The settings changed during the update.
-			return nil, errAgentTemplate(tp.Agent, m.settings().Agents[tp.Agent].Template)
+			return nil, errAgentTemplate(tp.Agent, m.settings().AgentTemplate(tp.Agent))
 		}
 		return nil, newError(CodeInternal, "Correct the settings file, or set agents."+tp.Agent+".version to "+setting+" in it.",
 			"the template with %s %s is ready, but Sandpit cannot write the settings: %s", tp.Agent, templateVersion(t), cleanText(err.Error(), maxErrText))

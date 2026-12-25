@@ -17,16 +17,22 @@ class TemplateRef:
     Attributes:
         ref (str):
         digest (str | Unset):
+        base (str | Unset): The base template that the template starts from: `slim`,
+            `docker` or `full`. Each one has all that the ones before it
+            have. Not set when the template does not tell it.
     """
 
     ref: str
     digest: str | Unset = UNSET
+    base: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         ref = self.ref
 
         digest = self.digest
+
+        base = self.base
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -37,6 +43,8 @@ class TemplateRef:
         )
         if digest is not UNSET:
             field_dict["digest"] = digest
+        if base is not UNSET:
+            field_dict["base"] = base
 
         return field_dict
 
@@ -47,9 +55,12 @@ class TemplateRef:
 
         digest = d.pop("digest", UNSET)
 
+        base = d.pop("base", UNSET)
+
         template_ref = cls(
             ref=ref,
             digest=digest,
+            base=base,
         )
 
         template_ref.additional_properties = d

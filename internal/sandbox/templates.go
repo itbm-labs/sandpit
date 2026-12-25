@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, error) {
@@ -16,13 +17,16 @@ func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, err
 	if strings.TrimSpace(ref) == "" {
 		return nil, errInvalid("Give an image reference.", "no template reference")
 	}
+	if b, ok := officialtemplates.LookupBase(ref); ok {
+		ref = b.Ref
+	}
 	norm, err := templates.NormaliseRef(ref)
 	if err != nil {
 		return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
 			"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
 	}
 	return m.runOp(OpTemplatePull, norm, "", func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		t, err := m.pull(ctx, nil, norm, true, m.progress(opID, ""))
+		t, _, err := m.pull(ctx, nil, norm, true, m.progress(opID, ""))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -60,6 +64,9 @@ func (m *manager) removeTemplate(key string) error {
 	}
 	if key == "" {
 		return errInvalid("Give a template ID, digest or reference.", "no template")
+	}
+	if b, ok := officialtemplates.LookupBase(key); ok {
+		key = b.Ref
 	}
 	err := m.tpl.Remove(key, m.digestInUse)
 	switch {

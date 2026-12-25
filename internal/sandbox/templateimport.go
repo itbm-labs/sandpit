@@ -317,6 +317,9 @@ func importTag(tag string) ([]string, *Error) {
 	case strings.HasPrefix(t, "oci-layout:") || strings.HasPrefix(t, "docker-archive:"):
 		return nil, errInvalid(hint, "the tag of an imported template must be a registry reference, not %s", quoteKey(t))
 	}
+	if xerr := checkShortName(t); xerr != nil {
+		return nil, xerr
+	}
 	norm, err := importRef(t)
 	if err != nil {
 		return nil, errInvalid(hint, "bad template reference %s: %s", quoteKey(t), cleanText(err.Error(), maxErrText))

@@ -148,6 +148,9 @@ func (m *manager) saveRef(ref string) (string, *Error) {
 	if r == "" {
 		return "", errInvalid(hint, "no template reference; name the new template")
 	}
+	if xerr := checkShortName(r); xerr != nil {
+		return "", xerr
+	}
 	if strings.HasPrefix(r, "oci-layout:") || strings.HasPrefix(r, "docker-archive:") {
 		return "", errInvalid(hint, "a saved template needs a registry reference, not %q", cleanText(r, 256))
 	}
@@ -162,7 +165,10 @@ func (m *manager) saveRef(ref string) (string, *Error) {
 		return "", errInvalid("The daemon makes the official templates. Give another name, such as my-template:1.",
 			"%q is the name of an official template", cleanText(r, 256))
 	}
-	if base, err := templates.NormaliseRef(m.settings().BaseImage()); err == nil && norm == base {
+	if slices.ContainsFunc(baseImages(m.settings()), func(b string) bool {
+		n, err := templates.NormaliseRef(b)
+		return err == nil && n == norm
+	}) {
 		return "", errInvalid("The official templates are built on the base image. Give another name, such as my-template:1.",
 			"%q is the base image of the official templates", cleanText(r, 256))
 	}

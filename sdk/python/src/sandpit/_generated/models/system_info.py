@@ -60,7 +60,9 @@ class SystemInfo:
             name out, and an old daemon does not send the field.
             `official-templates`: the daemon makes the official agent
             templates. `agent-versions`: the daemon has the operations
-            `listAgents` and `updateAgent`.
+            `listAgents` and `updateAgent`. `base-templates`: the daemon
+            knows the short names `slim`, `docker` and `full` of the base
+            templates.
     """
 
     version: str

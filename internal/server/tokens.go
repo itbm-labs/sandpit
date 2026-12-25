@@ -698,21 +698,27 @@ func (s *server) authorizeRoute(r *http.Request, pattern string) *apiError {
 	}
 	if s.reservedTemplate(norm) {
 		return insufficientScope(tokens.ScopeAdmin, have).
-			withHint("The official templates, the base image and the agent templates of the settings need the admin scope. Give another template name.")
+			withHint("The official templates, the base templates, the base image and the agent templates of the settings need the admin scope. Give another template name.")
 	}
 	return nil
 }
 
 // reservedTemplate tells if the normal reference norm names an official
-// template, the base image or an agent template of the settings.
+// template, a base template, or the base image or an agent template of the
+// settings.
 func (s *server) reservedTemplate(norm string) bool {
 	if strings.HasPrefix(norm, officialtemplates.Registry+"/") {
 		return true
 	}
 	st := s.opts.Settings.Get()
 	refs := []string{st.BaseImage()}
-	for _, a := range st.Agents {
-		refs = append(refs, a.Template)
+	for _, b := range officialtemplates.Bases() {
+		refs = append(refs, b.Ref)
+	}
+	for name := range st.Agents {
+		if t := st.AgentTemplate(name); t != "" {
+			refs = append(refs, t)
+		}
 	}
 	for _, ref := range refs {
 		if n, err := templates.NormaliseRef(ref); err == nil && n == norm {

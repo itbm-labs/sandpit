@@ -13,7 +13,8 @@ T = TypeVar("T", bound="TemplatePull")
 class TemplatePull:
     """
     Attributes:
-        ref (str): An image reference, `oci-layout:/path[:tag]` or `docker-archive:/path.tar`.
+        ref (str): An image reference, `oci-layout:/path[:tag]`, `docker-archive:/path.tar`, or `slim`, `docker` or
+            `full`.
     """
 
     ref: str

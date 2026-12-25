@@ -543,7 +543,7 @@ func TestAuthorizePublishAndPull(t *testing.T) {
 func TestAuthorizeTemplateImport(t *testing.T) {
 	th := newTokenHarness(t)
 	th.withFakeManager()
-	if err := os.WriteFile(th.paths.SettingsFile(), []byte("agents:\n  opencode: acme/opencode-tpl:2\n"), 0o600); err != nil {
+	if err := os.WriteFile(th.paths.SettingsFile(), []byte("agents:\n  opencode: acme/opencode-tpl:2\n  kiro: docker\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := th.live.Reload(); err != nil {
@@ -561,6 +561,9 @@ func TestAuthorizeTemplateImport(t *testing.T) {
 		{"format=docker-archive&tag=sandpit.invalid/opencode:1", run, true},
 		{"format=docker-archive&tag=" + base, run, true},
 		{"format=docker-archive&tag=docker.io/acme/opencode-tpl:2", run, true},
+		{"format=docker-archive&tag=ghcr.io/itbm-labs/sandpit/base:1", run, true},
+		{"format=docker-archive&tag=ghcr.io/itbm-labs/sandpit/base:1-docker", run, true},
+		{"format=docker-archive&tag=docker:latest", run, false},
 		{"format=docker-archive&tag=my-template:1", run, false},
 		{"format=docker-archive", admin, false},
 		{"format=docker-archive&tag=" + base, admin, false},

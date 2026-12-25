@@ -394,7 +394,7 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 		return nil, newError(CodeConflict, kitRecreateHint(sb.Name), "the image of the kits of sandbox %s is not on the host", sb.Name)
 	}
 	progress(fetchText(sb.Template.Ref))
-	t, err := m.pull(ctx, e, sb.Template.Ref, false, progress)
+	t, _, err := m.pull(ctx, e, sb.Template.Ref, false, progress)
 	if err != nil {
 		return nil, err
 	}

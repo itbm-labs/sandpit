@@ -27,7 +27,7 @@ class DaemonSettings:
         templates_base_image (str | Unset): The reference of the base image of templates (`templates.base_image`, or the
             default).
         agents (DaemonSettingsAgents | Unset): The template of each agent whose template the settings change
-            (`agents.<name>.template`): agent name to template reference.
+            (`agents.<name>.template`): agent name to template reference, or to the short name of a base template.
         mcp_gateway (bool | Unset): True when new sandboxes get the MCP gateway (`mcp.gateway`).
     """
 

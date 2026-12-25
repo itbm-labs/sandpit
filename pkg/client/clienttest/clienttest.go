@@ -41,6 +41,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Request is a request that the fake received.
@@ -123,6 +124,9 @@ type Server struct {
 	// FailPull, if set, makes the template pull operations fail with this
 	// error at their end.
 	FailPull *api.Error
+	// PullDigest is the digest of the templates that a pull adds. Empty
+	// gives a fixed digest.
+	PullDigest string
 	// Agents are the agents of GET /v1/agents (see agents.go).
 	Agents []api.AgentInfo
 	// AgentNewest and AgentCheckErrors are the answers of the vendors for a
@@ -254,7 +258,7 @@ func StartAt(socket string) (*Server, error) {
 			Preset:         api.Balanced,
 			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
 			SecretStore:    "file",
-			Features:       &[]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions},
+			Features:       &[]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates},
 		},
 		Agents:   defaultAgents(),
 		Settings: defaultSettings(),
@@ -674,6 +678,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	if req.Template != nil {
 		sb.Template.Ref = *req.Template
+		if b, ok := officialtemplates.LookupBase(*req.Template); ok {
+			sb.Template = api.TemplateRef{Ref: b.Ref, Base: &b.Name}
+		}
 	}
 	if req.Backend != nil {
 		sb.Backend = *req.Backend
@@ -1293,6 +1300,9 @@ func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 		return
 	}
 	ref := p.Ref
+	if b, ok := officialtemplates.LookupBase(p.Ref); ok {
+		ref = b.Ref
+	}
 	if f, ok := strings.CutPrefix(p.Ref, "docker-archive:"); ok {
 		if _, err := os.Stat(f); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "cannot read "+f, "")
@@ -1308,6 +1318,9 @@ func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 	defer s.mu.Unlock()
 	s.Pulls = append(s.Pulls, p.Ref)
 	tpl := api.Template{Id: fmt.Sprintf("%012d", len(s.Templates)+1), Ref: ref, Digest: "sha256:" + strings.Repeat("ab", 32), SizeBytes: 1 << 20, PulledAt: time.Now().UTC()}
+	if s.PullDigest != "" {
+		tpl.Digest = s.PullDigest
+	}
 	fail := s.FailPull
 	op := s.newOp(api.OperationKindTemplatePull, p.Ref, func(op *api.Operation) {
 		if fail != nil {

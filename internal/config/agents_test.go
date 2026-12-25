@@ -58,6 +58,34 @@ func TestAgents(t *testing.T) {
 	}
 }
 
+// A short name of a base template keeps the default template of the agent,
+// with the version of the settings.
+func TestAgentBase(t *testing.T) {
+	s, err := Load(writeSettings(t, `agents:
+  claude: docker
+  codex: {template: " full ", version: latest}
+  gemini: ghcr.io/example/gemini:1
+  kiro: docker:latest
+templates:
+  base_image: registry.example.com/base:7
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mine = "registry.example.com/base:7"
+	for name, want := range map[string]struct{ template, base, version string }{
+		"claude":   {"", "ghcr.io/itbm-labs/sandpit/base:1-docker", "pinned"},
+		"codex":    {"", "ghcr.io/itbm-labs/sandpit/base:1", "latest"},
+		"gemini":   {"ghcr.io/example/gemini:1", mine, "pinned"},
+		"kiro":     {"docker:latest", mine, "pinned"},
+		"opencode": {"", mine, "pinned"},
+	} {
+		if tp, b, v := s.AgentTemplate(name), s.AgentBase(name), s.AgentVersion(name); tp != want.template || b != want.base || v != want.version {
+			t.Errorf("%s: template %q, base %q, version %q, want %+v", name, tp, b, v, want)
+		}
+	}
+}
+
 func TestAgentsErrors(t *testing.T) {
 	for text, want := range map[string]string{
 		"claude: {version: newest}":                            `agents.claude.version: "newest" is not a version, for example 1.2.3; use pinned, latest or a version number`,
@@ -88,6 +116,8 @@ func TestSetAgentVersion(t *testing.T) {
 		{"back to pinned", "agents:\n  claude:\n    version: latest # why\n", "claude", "pinned", "agents:\n  claude:\n    version: pinned # why\n"},
 		{"other agents", "# my settings\nagents:\n  # my image\n  codex: ghcr.io/example/codex:1\nbackend: gvisor # pinned\n", "claude", "latest",
 			"# my settings\nagents:\n  # my image\n  codex: ghcr.io/example/codex:1\n  claude:\n    version: latest\nbackend: gvisor # pinned\n"},
+		{"a base template", "agents:\n  claude: docker # with Docker\n", "claude", "latest", "agents:\n  claude:\n    template: docker # with Docker\n    version: latest\n"},
+		{"a base template in a map", "agents:\n  claude:\n    template: full\n", "claude", "latest", "agents:\n  claude:\n    template: full\n    version: latest\n"},
 		{"an empty template", "agents:\n  claude: {template: \"\"}\n", "claude", "latest", "agents:\n  claude: {template: \"\", version: latest}\n"},
 	} {
 		p := writeSettings(t, tc.in)

@@ -69,8 +69,11 @@ def sync_detailed(
     makes this template: it downloads the base image and the files of
     the agent from the vendor. Each pull of the name looks for a new
     base image. A create that needs the template makes it too. The
-    daemon makes only the names of its own version and of the base
-    image in its settings.
+    daemon makes only the names of its own version, on the base image
+    in its settings and on the base templates.
+
+    The short names `slim`, `docker` and `full` are the base templates
+    of Sandpit, when the daemon has the function `base-templates`.
 
     Args:
         idempotency_key (str | Unset):
@@ -113,8 +116,11 @@ def sync(
     makes this template: it downloads the base image and the files of
     the agent from the vendor. Each pull of the name looks for a new
     base image. A create that needs the template makes it too. The
-    daemon makes only the names of its own version and of the base
-    image in its settings.
+    daemon makes only the names of its own version, on the base image
+    in its settings and on the base templates.
+
+    The short names `slim`, `docker` and `full` are the base templates
+    of Sandpit, when the daemon has the function `base-templates`.
 
     Args:
         idempotency_key (str | Unset):
@@ -152,8 +158,11 @@ async def asyncio_detailed(
     makes this template: it downloads the base image and the files of
     the agent from the vendor. Each pull of the name looks for a new
     base image. A create that needs the template makes it too. The
-    daemon makes only the names of its own version and of the base
-    image in its settings.
+    daemon makes only the names of its own version, on the base image
+    in its settings and on the base templates.
+
+    The short names `slim`, `docker` and `full` are the base templates
+    of Sandpit, when the daemon has the function `base-templates`.
 
     Args:
         idempotency_key (str | Unset):
@@ -194,8 +203,11 @@ async def asyncio(
     makes this template: it downloads the base image and the files of
     the agent from the vendor. Each pull of the name looks for a new
     base image. A create that needs the template makes it too. The
-    daemon makes only the names of its own version and of the base
-    image in its settings.
+    daemon makes only the names of its own version, on the base image
+    in its settings and on the base templates.
+
+    The short names `slim`, `docker` and `full` are the base templates
+    of Sandpit, when the daemon has the function `base-templates`.
 
     Args:
         idempotency_key (str | Unset):

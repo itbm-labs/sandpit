@@ -165,7 +165,7 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 	}
 	ref := strings.TrimSpace(body.Ref)
 	if ref == "" {
-		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1"}.`))
+		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1-docker"}.`))
 		return
 	}
 	if _, err := templates.NormaliseRef(ref); err != nil {
@@ -456,7 +456,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	} else {
 		info.Uid = ptr(os.Getuid())
 	}
-	info.Features = ptr([]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions})
+	info.Features = ptr([]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates})
 	info.ApiAddress = ptr(apiAddress(p.Socket()))
 	info.DefaultBackend = <-defBackend
 	if s.mgr != nil {

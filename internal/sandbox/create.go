@@ -169,18 +169,24 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
-	tplRef := ""
+	tplRef, wantBase := "", ""
 	var version *agentVersion
 	if mv != nil {
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
 		ref := req.Template
-		if ref == "" {
-			ref = s.Agents[ag.Name].Template
+		if b, ok := officialtemplates.LookupBase(ref); ok {
+			ref, wantBase = "", b.Name
+		} else if ref == "" {
+			ref = s.AgentTemplate(ag.Name)
 		}
 		if ref == "" {
-			ref, version = m.agentTemplate(ag, s)
+			base, xerr := selectBase(s, ag.Name, wantBase, disp)
+			if xerr != nil {
+				return nil, xerr
+			}
+			ref, version = m.agentTemplate(ag, s, base)
 		}
 		if ref == "" && version == nil {
 			return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
@@ -238,7 +244,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if req.Worktree != "" {
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
-			} else if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
+			} else if xerr := m.checkOfficialWorktree(tplRef, ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
 			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
@@ -273,7 +279,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// sandbox, not the reuse of an existing one.
 	var missing *Error
 	if kitReq == nil && mv == nil {
-		missing = m.checkOfficial(tplRef, s.BaseImage())
+		missing = m.checkOfficial(tplRef)
 	}
 	// A mount over the Docker folder of a microVM guest also stops only a
 	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
@@ -316,6 +322,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if reuse != nil {
 		// The kits are fixed at create; a recreate changes them.
 		if xerr := checkReuseKits(reuse, kitReq, req); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
+		// The template is fixed at create. Only a short name asks for one
+		// that has something.
+		if xerr := checkReuseBase(reuse.sb, wantBase); xerr != nil {
 			m.mu.Unlock()
 			return nil, xerr
 		}
@@ -509,7 +521,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
-	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
+	} else if tpl, p.tplRef, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
 		return fail(err)
 	}
 	// The lease keeps the template until the sandbox records its digest:
@@ -578,7 +590,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 	}
 	m.mu.Lock()
-	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest}
+	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest, Base: baseOf(tpl)}
 	if p.mode == ModeMountless {
 		e.sb.Workdir = templateWorkdir(tpl)
 		if p.move != nil && p.move.workdir != "" {
@@ -724,27 +736,28 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 var errPullRemoved = errors.New("the sandbox is being removed")
 
 // resolveTemplate finds a template in the store, or pulls it for the
-// sandbox e. It holds the template (templates.Store.Acquire) until release
-// runs, so that no removal deletes it before the sandbox records its
-// digest.
-func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (t *templates.Template, release func(), err error) {
+// sandbox e. used is the reference of the template, which can be another one
+// than ref (pull). resolveTemplate holds the template
+// (templates.Store.Acquire) until release runs, so that no removal deletes
+// it before the sandbox records its digest.
+func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (t *templates.Template, used string, release func(), err error) {
 	if m.tpl == nil {
-		return nil, nil, newError(CodeUnavailable, "", "the template store is not available")
+		return nil, "", nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
 	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
-		return t, release, nil
+		return t, ref, release, nil
 	}
 	progress(fetchText(ref))
-	pulled, err := m.pull(ctx, e, ref, false, progress)
+	pulled, used, err := m.pull(ctx, e, ref, false, progress)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	// A removal can delete the template between the pull and Acquire.
 	t, release, err = m.tpl.Acquire(ctx, pulled.Digest)
 	if err != nil {
-		return nil, nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(ref, 256))
+		return nil, "", nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(used, 256))
 	}
-	return t, release, nil
+	return t, used, release, nil
 }
 
 // pull pulls a template, or makes it when ref is the name of an official
@@ -754,47 +767,71 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 // send nothing. When e is not nil, a forced remove of e stops the pull,
 // because the operation that pulls holds the operation lock of e.
 //
+// The base image is the one that this Sandpit version pins, or with refresh
+// the one that its tag names. When the registry does not have it, pull can
+// use the full base template (baseFallback). used is the reference of the
+// template that pull returns.
+//
 // The pull makes the artefact that the backend of e starts a sandbox from
 // (pullOptions).
-func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (*templates.Template, error) {
-	base := m.settings().BaseImage()
-	_, _, official := officialtemplates.ParseRef(ref)
-	var tp officialtemplates.Template
-	if official {
-		var ok bool
-		if tp, ok = m.officialTemplate(ref, base); !ok {
-			return nil, officialStale(ref)
+func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (t *templates.Template, used string, err error) {
+	base := ref
+	var tp *officialtemplates.Template
+	if _, _, ok := officialtemplates.ParseRef(ref); ok {
+		o, b, ok := m.officialTemplate(ref)
+		if !ok {
+			return nil, "", officialStale(ref)
 		}
+		tp, base = &o, b
 	}
 	cctx, done, ok := m.stopOnRemove(ctx, e)
 	if !ok {
-		return nil, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
+		return nil, "", newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
 	}
 	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
 	defer cancel()
-	var t *templates.Template
-	var err error
-	if official {
-		t, err = m.makeOfficial(pctx, tp, ref, base, refresh, m.pullOptions(ctx, e), progress)
-	} else {
-		t, err = m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
+	get := func(ref, base string) (*templates.Template, error) {
+		opts := m.pullOptions(ctx, e)
+		if tp != nil {
+			return m.makeOfficial(pctx, *tp, ref, base, refresh, opts, progress)
+		}
+		if !refresh {
+			opts.Digest = basePin(ref)
+		}
+		return m.tpl.PullWith(pctx, ref, opts, progress)
+	}
+	t, err = get(ref, base)
+	if err != nil && pctx.Err() == nil {
+		if f, ok := m.baseFallback(tp, base, refresh, err); ok {
+			m.log.Warn(f.warn)
+			progress(f.warn)
+			if f.stored != nil {
+				return f.stored, f.ref, nil
+			}
+			ref, base = f.ref, f.base
+			t, err = get(ref, base)
+		}
 	}
 	if err == nil {
-		return t, nil
+		return t, ref, nil
 	}
 	switch {
 	case ctx.Err() != nil:
 	case errors.Is(context.Cause(cctx), errPullRemoved):
-		return nil, newError(CodeUnavailable, "", "the pull of the template %s stopped: %v", ref, errPullRemoved)
+		return nil, "", newError(CodeUnavailable, "", "the pull of the template %s stopped: %v", ref, errPullRemoved)
 	case errors.Is(pctx.Err(), context.DeadlineExceeded):
-		return nil, newError(CodeUnavailable, "Check the network and the registry, then try again: sandpit template pull "+ref,
+		return nil, "", newError(CodeUnavailable, "Check the network and the registry, then try again: sandpit template pull "+ref,
 			"the pull of the template %s did not finish in %s", ref, m.pullTimeout)
 	}
-	if official {
-		return nil, asError(err, CodeUnavailable)
+	if tp != nil {
+		return nil, "", asError(officialError(*tp, base, err), CodeUnavailable)
 	}
-	return nil, pullError(ref, err)
+	xerr := pullError(ref, err)
+	if xerr.Code == CodeNotFound && !refresh && basePin(ref) != "" {
+		xerr.Hint = goneHint(ref)
+	}
+	return nil, "", xerr
 }
 
 // pullError maps an error of a template pull.

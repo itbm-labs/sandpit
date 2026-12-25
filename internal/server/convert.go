@@ -29,7 +29,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Workspace: ptrIf(sb.Workspace),
 		Mode:      api.WorkspaceMode(sb.Mode),
 		Backend:   sb.Backend,
-		Template:  api.TemplateRef{Ref: sb.Template.Ref, Digest: ptrIf(sb.Template.Digest)},
+		Template:  api.TemplateRef{Ref: sb.Template.Ref, Digest: ptrIf(sb.Template.Digest), Base: ptrIf(sb.Template.Base)},
 		State:     api.SandboxState(sb.State),
 		Error:     ptrIf(sb.Error),
 		Resources: apiResources(sb.Resources),

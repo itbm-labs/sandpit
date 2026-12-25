@@ -303,15 +303,19 @@ func TestSetApprovalsKeepsComments(t *testing.T) {
 	}
 }
 
-// templates.base_image: a registry reference, or empty for the default of
-// the build.
+// templates.base_image: a short name, a registry reference, or empty for
+// the default of the build.
 func TestTemplatesBaseImage(t *testing.T) {
 	for _, tc := range []struct {
 		in, want, err string
 	}{
-		{"", "ghcr.io/itbm-labs/sandpit/base:1", ""},
-		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
-		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
+		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
+		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
+		{"templates:\n  base_image: slim\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
+		{"templates:\n  base_image: docker\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: full\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"templates:\n  base_image: docker:latest\n", "docker:latest", ""},
 		{"templates:\n  base_image: registry.example.com/sandpit/base:1\n", "registry.example.com/sandpit/base:1", ""},
 		{"templates:\n  base_image: localhost:5000/base@sha256:" + strings.Repeat("a", 64) + "\n", "localhost:5000/base@sha256:" + strings.Repeat("a", 64), ""},
 		{"templates:\n  base_image: Bad/Name:1\n", "", "templates.base_image: the base image reference \"Bad/Name:1\" is not valid"},
@@ -333,7 +337,7 @@ func TestTemplatesBaseImage(t *testing.T) {
 			t.Errorf("%q: BaseImage = %q, want %q", tc.in, s.BaseImage(), tc.want)
 		}
 	}
-	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1" {
+	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1-slim" {
 		t.Errorf("zero settings: BaseImage = %q", (Settings{}).BaseImage())
 	}
 }

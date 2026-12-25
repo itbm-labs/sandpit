@@ -400,6 +400,10 @@ const (
 type TemplateRef struct {
 	Ref    string `json:"ref"`
 	Digest string `json:"digest,omitempty"`
+	// Base is the short name of the base template that the template starts
+	// from (officialtemplates.BaseSlim, BaseDocker or BaseFull). It is
+	// empty when the template does not tell it.
+	Base string `json:"base,omitempty"`
 }
 
 // Sandbox is the state of one sandbox.

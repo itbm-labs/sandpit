@@ -264,7 +264,7 @@ func TestOfficialTemplateStale(t *testing.T) {
 		t.Errorf("%d layers made", n)
 	}
 	for _, ref := range []string{"ghcr.io/itbm-labs/sandpit/base:1", "oci-layout:/x:y", "docker-archive:/x.tar", "sandpit.invalid/nope:1", "ghcr.io/itbm-labs/sandpit/kiro:1"} {
-		if e := oe.mi.checkOfficial(ref, oe.base); e != nil {
+		if e := oe.mi.checkOfficial(ref); e != nil {
 			t.Errorf("%s: %v", ref, e)
 		}
 	}

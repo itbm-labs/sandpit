@@ -279,7 +279,7 @@ export interface CustomSecretSpec {
  */
 export interface DaemonSettings {
     /**
-     * Agents The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference.
+     * Agents The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference, or to the short name of a base template.
      */
     "agents"?: { [_ in string]?: string } | null;
 
@@ -2400,7 +2400,13 @@ export interface SandboxCreate {
     "start"?: boolean | null;
 
     /**
-     * Template Template image reference. The default comes from the agent.
+     * Template Template image reference. The default comes from the agent. The
+     * short names `slim`, `docker` and `full` are the base templates
+     * of Sandpit, when the daemon has the function `base-templates`.
+     * A short name selects the base image of the official template of
+     * the agent. For the agent `shell`, it selects the template. When
+     * the request finds a sandbox that exists and whose base template
+     * has less than the short name asks for, the error is `conflict`.
      */
     "template"?: string | null;
 
@@ -2824,7 +2830,9 @@ export interface SystemInfo {
      * name out, and an old daemon does not send the field.
      * `official-templates`: the daemon makes the official agent
      * templates. `agent-versions`: the daemon has the operations
-     * `listAgents` and `updateAgent`.
+     * `listAgents` and `updateAgent`. `base-templates`: the daemon
+     * knows the short names `slim`, `docker` and `full` of the base
+     * templates.
      */
     "features"?: string[] | null;
 
@@ -2924,6 +2932,12 @@ export interface Template {
  * TemplateRef defines model for TemplateRef.
  */
 export interface TemplateRef {
+    /**
+     * Base The base template that the template starts from: `slim`,
+     * `docker` or `full`. Each one has all that the ones before it
+     * have. Not set when the template does not tell it.
+     */
+    "base"?: string | null;
     "digest"?: string | null;
     "ref": string;
 }

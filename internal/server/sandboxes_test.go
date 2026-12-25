@@ -784,3 +784,15 @@ func TestIdemCacheLimits(t *testing.T) {
 		t.Error("an expired entry is replayed")
 	}
 }
+
+// The base template of a sandbox is in the API only when it is known.
+func TestAPISandboxTemplateBase(t *testing.T) {
+	sb := &sandbox.Sandbox{ID: "0123456789ab", Name: "box", Template: sandbox.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/base:1-docker", Digest: "sha256:abc", Base: "docker"}}
+	if out := apiSandbox(sb).Template; deref(out.Base) != "docker" || deref(out.Digest) != "sha256:abc" || out.Ref != sb.Template.Ref {
+		t.Errorf("template %+v", out)
+	}
+	sb.Template.Base = ""
+	if out := apiSandbox(sb).Template; out.Base != nil {
+		t.Errorf("base %q", *out.Base)
+	}
+}

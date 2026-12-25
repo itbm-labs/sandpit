@@ -53,7 +53,13 @@ class SandboxCreate:
             `sandpit::<name>`. When you remove the sandbox, the daemon also
             removes the remote. If the daemon cannot remove the remote, the remove
             does not fail.
-        template (str | Unset): Template image reference. The default comes from the agent.
+        template (str | Unset): Template image reference. The default comes from the agent. The
+            short names `slim`, `docker` and `full` are the base templates
+            of Sandpit, when the daemon has the function `base-templates`.
+            A short name selects the base image of the official template of
+            the agent. For the agent `shell`, it selects the template. When
+            the request finds a sandbox that exists and whose base template
+            has less than the short name asks for, the error is `conflict`.
         backend (str | Unset): Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
             `microvm`. The default comes from the settings. `auto` selects
             the microVM backend of the host when it is available, and

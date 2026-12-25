@@ -28,9 +28,9 @@ import (
 // official name: the registry host of the name does not resolve.
 //
 // The name of a template is a hash of what goes into it. So the daemon
-// makes only the templates of its own version and of the base image of the
-// settings, with the pinned version of the agent or a version that this
-// computer used before (agentversions.go).
+// makes only the templates of its own version, on the base image of the
+// settings or a base template (basetemplates.go), with the pinned version of
+// the agent or a version that this computer used before (agentversions.go).
 
 // layerMaker writes the layer of an official agent template.
 // agentlayer.Maker implements it.
@@ -38,34 +38,36 @@ type layerMaker interface {
 	Write(ctx context.Context, l *officialtemplates.Layer, w io.Writer, progress func(string)) error
 }
 
-// officialTemplate returns the official agent template with the name ref on
-// the base image base: the pinned one, or one of the record of the agent
-// versions. ok is false when the daemon cannot make a template with this
-// name.
-func (m *manager) officialTemplate(ref, base string) (_ officialtemplates.Template, ok bool) {
+// officialTemplate returns the official agent template with the name ref and
+// its base image: the template with the pinned version of the agent, or with
+// one of the record of the agent versions. ok is false when the daemon
+// cannot make a template with this name.
+func (m *manager) officialTemplate(ref string) (_ officialtemplates.Template, base string, ok bool) {
 	name, _, _ := officialtemplates.ParseRef(ref)
 	tp, ok := officialtemplates.Lookup(name)
 	if !ok {
-		return officialtemplates.Template{}, false
+		return officialtemplates.Template{}, "", false
 	}
-	for _, t := range m.versions.All(tp) {
-		if t.HasRef(ref, base) {
-			return t, true
+	all := m.versions.All(tp)
+	for _, base := range baseImages(m.settings()) {
+		for _, t := range all {
+			if t.HasRef(ref, base) {
+				return t, base, true
+			}
 		}
 	}
-	return officialtemplates.Template{}, false
+	return officialtemplates.Template{}, "", false
 }
 
 // checkOfficial returns an error when ref is the name of an official agent
 // template that the template store does not have and that the daemon cannot
-// make: a name of another Sandpit version or of another base image. base is
-// the base image of the settings. A reference that is not an official name
-// gives nil.
-func (m *manager) checkOfficial(ref, base string) *Error {
+// make: a name of another Sandpit version or of another base image. A
+// reference that is not an official name gives nil.
+func (m *manager) checkOfficial(ref string) *Error {
 	if _, _, ok := officialtemplates.ParseRef(ref); !ok || m.hasTemplate(ref) {
 		return nil
 	}
-	if _, ok := m.officialTemplate(ref, base); ok {
+	if _, _, ok := m.officialTemplate(ref); ok {
 		return nil
 	}
 	return officialStale(ref)
@@ -77,8 +79,8 @@ func (m *manager) checkOfficial(ref, base string) *Error {
 // exists, a sandbox for it can exist too, so it returns nil: create then
 // checks the template after the reuse lookup. It also returns nil for a
 // branch name that makeWorktree refuses, so that the user gets that error.
-func (m *manager) checkOfficialWorktree(ref, base string, repo workspace.Info, branch string) *Error {
-	xerr := m.checkOfficial(ref, base)
+func (m *manager) checkOfficialWorktree(ref string, repo workspace.Info, branch string) *Error {
+	xerr := m.checkOfficial(ref)
 	if xerr == nil || !plausibleBranch(branch) {
 		return nil
 	}
@@ -110,14 +112,14 @@ func (m *manager) hasTemplate(ref string) bool {
 // makeOfficial makes the official agent template tp on the base image base
 // and puts it into the template store. When the store has the template, it
 // returns it. With refresh, it looks for a new base image first. ref is the
-// name of tp on base (officialTemplate).
+// name of tp on base (officialTemplate). officialError maps the error.
 func (m *manager) makeOfficial(ctx context.Context, tp officialtemplates.Template, ref, base string, refresh bool, opts templates.PullOptions, progress func(string)) (*templates.Template, error) {
 	l, err := tp.Layer(officialtemplates.Platform{Arch: goruntime.GOARCH, AVX2: cpu.X86.HasAVX2})
 	if err != nil {
 		return nil, newError(CodeInternal, "", "cannot make the official template %s: %s", tp.Name, cleanText(err.Error(), maxErrText))
 	}
-	t, err := m.tpl.Derive(ctx, templates.DeriveOptions{
-		Base: base, Ref: ref, Key: l.Key(), Title: "the " + tp.Name + " layer",
+	return m.tpl.Derive(ctx, templates.DeriveOptions{
+		Base: base, BaseDigest: basePin(base), Ref: ref, Key: l.Key(), Title: "the " + tp.Name + " layer",
 		Layer: func(ctx context.Context, w io.Writer, progress func(string)) error {
 			return m.layers.Write(ctx, l, w, progress)
 		},
@@ -128,10 +130,6 @@ func (m *manager) makeOfficial(ctx context.Context, tp officialtemplates.Templat
 		CreatedBy: "sandpit official template " + tp.Name,
 		Refresh:   refresh, Artefacts: opts,
 	}, progress)
-	if err != nil {
-		return nil, officialError(tp, base, err)
-	}
-	return t, nil
 }
 
 // fetchText returns the progress text of a pull of ref: the daemon makes an
@@ -146,8 +144,9 @@ func fetchText(ref string) string {
 // officialError maps an error of makeOfficial.
 func officialError(tp officialtemplates.Template, base string, err error) error {
 	var xerr *Error
-	if errors.As(err, &xerr) && xerr.Code == CodeNotImplemented {
-		// The error of a host with no backend (NoBackendError).
+	if errors.As(err, &xerr) && (xerr.Code == CodeNotImplemented || xerr.Code == CodeInternal) {
+		// The error of a host with no backend (NoBackendError), or of
+		// makeOfficial.
 		return xerr
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -166,6 +165,9 @@ func officialError(tp officialtemplates.Template, base string, err error) error 
 		switch e.Code {
 		case CodeNotFound:
 			e.Hint = "The registry does not have the base image " + base + ". Check the setting templates.base_image."
+			if basePin(base) != "" {
+				e.Hint = goneHint(base)
+			}
 		case CodeUnavailable:
 			e.Hint = "Check that this computer can connect to the registry of the base image " + base + ". Then try again: " + retry
 		}

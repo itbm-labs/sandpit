@@ -628,11 +628,12 @@ const (
 
 // Templates configures the official templates.
 type Templates struct {
-	// BaseImage is the reference of the base image: the template of the
-	// shell agent and of the builder sandbox, and the base of the official
-	// agent templates. It must be a registry reference. Empty means the
-	// default of the build, ghcr.io/itbm-labs/sandpit/base:1 (see package
-	// officialtemplates). The reference is part of the name of each
+	// BaseImage is the base image: the template of the shell agent and the
+	// base of the official agent templates. It is the short name of a base
+	// template ("slim", "docker" or "full") or a registry reference. Empty
+	// means slim, ghcr.io/itbm-labs/sandpit/base:1-slim (see package
+	// officialtemplates). The builder sandbox uses it too, but gets docker
+	// in the place of slim. The reference is part of the name of each
 	// official agent template, so a new value gives new names, and the
 	// next use of an agent makes its template again.
 	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
@@ -1498,8 +1499,8 @@ func shortText(s string) string {
 	return s[:n] + "..."
 }
 
-// BaseImage returns templates.base_image, or the default base image of the
-// build when it is not set.
+// BaseImage returns the reference of templates.base_image, or of the
+// default base image of the build when it is not set.
 func (s Settings) BaseImage() string { return officialtemplates.BaseImage(s.Templates.BaseImage) }
 
 // builtinBackends are the names of the built-in backends: the values of

@@ -694,8 +694,11 @@ export interface paths {
          *     makes this template: it downloads the base image and the files of
          *     the agent from the vendor. Each pull of the name looks for a new
          *     base image. A create that needs the template makes it too. The
-         *     daemon makes only the names of its own version and of the base
-         *     image in its settings.
+         *     daemon makes only the names of its own version, on the base image
+         *     in its settings and on the base templates.
+         *
+         *     The short names `slim`, `docker` and `full` are the base templates
+         *     of Sandpit, when the daemon has the function `base-templates`.
          */
         post: operations["pullTemplate"];
         delete?: never;
@@ -2075,7 +2078,15 @@ export interface components {
             /** @description Absolute host path of the primary workspace. Empty for a mountless sandbox. */
             workspace?: string;
             mode?: components["schemas"]["WorkspaceMode"];
-            /** @description Template image reference. The default comes from the agent. */
+            /**
+             * @description Template image reference. The default comes from the agent. The
+             *     short names `slim`, `docker` and `full` are the base templates
+             *     of Sandpit, when the daemon has the function `base-templates`.
+             *     A short name selects the base image of the official template of
+             *     the agent. For the agent `shell`, it selects the template. When
+             *     the request finds a sandbox that exists and whose base template
+             *     has less than the short name asks for, the error is `conflict`.
+             */
             template?: string;
             /**
              * @description Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -2236,6 +2247,12 @@ export interface components {
         TemplateRef: {
             ref: string;
             digest?: string;
+            /**
+             * @description The base template that the template starts from: `slim`,
+             *     `docker` or `full`. Each one has all that the ones before it
+             *     have. Not set when the template does not tell it.
+             */
+            base?: string;
         };
         /** @enum {string} */
         OperationState: "pending" | "running" | "succeeded" | "failed";
@@ -2665,7 +2682,7 @@ export interface components {
              *     the daemon must ask the vendor first.
              */
             template?: string;
-            /** @description True when the settings have a template for the agent (`agents.<name>.template`). */
+            /** @description True when the settings have a template reference for the agent (`agents.<name>.template`). A short name of a base template is not a reference. */
             custom_template: boolean;
             /**
              * @description True when the template is on the host. If not, the next create
@@ -2686,7 +2703,7 @@ export interface components {
             version?: string;
         };
         TemplatePull: {
-            /** @description An image reference, `oci-layout:/path[:tag]` or `docker-archive:/path.tar`. */
+            /** @description An image reference, `oci-layout:/path[:tag]`, `docker-archive:/path.tar`, or `slim`, `docker` or `full`. */
             ref: string;
         };
         Event: {
@@ -2752,7 +2769,9 @@ export interface components {
              *     name out, and an old daemon does not send the field.
              *     `official-templates`: the daemon makes the official agent
              *     templates. `agent-versions`: the daemon has the operations
-             *     `listAgents` and `updateAgent`.
+             *     `listAgents` and `updateAgent`. `base-templates`: the daemon
+             *     knows the short names `slim`, `docker` and `full` of the base
+             *     templates.
              */
             features?: string[];
         };
@@ -3078,7 +3097,7 @@ export interface components {
             file: string;
             /** @description The reference of the base image of templates (`templates.base_image`, or the default). */
             readonly templates_base_image?: string;
-            /** @description The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference. */
+            /** @description The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference, or to the short name of a base template. */
             readonly agents?: {
                 [key: string]: string;
             };
