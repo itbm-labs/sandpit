@@ -96,7 +96,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
   // poll starts again when the daemon answers.
   const refresh = usePoll(load, PollInterval, !daemon.known || daemon.connected);
   useEvents(
-    { types: [EventTypes.sandboxState, EventTypes.operation] },
+    { types: [EventTypes.sandboxState, EventTypes.agentState, EventTypes.operation] },
     (ev) => {
       if (listChanges(ev)) {
         refresh();

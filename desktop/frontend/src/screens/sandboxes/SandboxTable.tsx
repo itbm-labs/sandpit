@@ -2,6 +2,7 @@
 // daemon, so it shows through <Untrusted>. Links use the sandbox ID, encoded
 // into the route.
 
+import { AgentBadge } from "../../components/AgentBadge.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
@@ -111,7 +112,8 @@ function Row({ row, busy, onAction, ssh }: { row: SandboxRow; busy: string; onAc
         </span>
       </td>
       <td className="nowrap">
-        {isBusy ? <span className="badge info">{busy}…</span> : <StateBadge state={sb.state} detail={sb.error} />}
+        {isBusy ? <span className="badge info">{busy}…</span> : <StateBadge state={sb.state} detail={sb.error} />}{" "}
+        <AgentBadge sandbox={sb} />
       </td>
       <td className="num" title={cpuLimit} data-testid="sandbox-cpu">
         {row.cpu_percent !== undefined && row.cpu_percent !== null ? formatPercent(row.cpu_percent) : <span className="muted">-</span>}

@@ -11,6 +11,108 @@ export interface AgentSession {
 }
 
 /**
+ * AgentState What the agent of a sandbox does now:
+ * 
+ *   - `starting`: the agent program started.
+ *   - `working`: the agent works on a task.
+ *   - `waiting-input`: the agent asked a question and waits for the
+ *     answer of the user.
+ *   - `waiting-permission`: the agent waits for the permission of the
+ *     user to use a tool.
+ *   - `finished`: the agent completed its task, or its program ended
+ *     with no error.
+ *   - `failed`: an error stopped the task, or the program of the agent
+ *     ended with an error.
+ *   - `idle`: the agent has no task.
+ */
+export enum AgentState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for AgentState.
+     */
+    AgentStateFailed = "failed",
+    AgentStateFinished = "finished",
+    AgentStateIdle = "idle",
+    AgentStateStarting = "starting",
+    AgentStateWaitingInput = "waiting-input",
+    AgentStateWaitingPermission = "waiting-permission",
+    AgentStateWorking = "working",
+};
+
+/**
+ * AgentStatus The state of the agent of a running sandbox. It comes from programs
+ * in the sandbox, so use it only as information for the user. It is
+ * not set when the sandbox does not run, before the agent starts, and
+ * when the sandbox started with an older version of Sandpit.
+ */
+export interface AgentStatus {
+    /**
+     * Guess True when the state can be wrong, for example because the agent only stopped its output.
+     */
+    "guess": boolean;
+
+    /**
+     * Message A short text of the agent in one line, for example its question or the first line of its answer. Sandpit removed the control characters.
+     */
+    "message"?: string | null;
+
+    /**
+     * Since The start of the state.
+     */
+    "since": string;
+
+    /**
+     * Source How Sandpit knows the state. `hook`: a hook of the agent
+     * program. `terminal`: a notification in the terminal output.
+     * `process`: the end of the program or a command of a shell.
+     * `output`: the terminal output goes on, or it stopped.
+     */
+    "source": AgentStatusSource;
+
+    /**
+     * State What the agent of a sandbox does now:
+     * 
+     * - `starting`: the agent program started.
+     * - `working`: the agent works on a task.
+     * - `waiting-input`: the agent asked a question and waits for the
+     *   answer of the user.
+     * - `waiting-permission`: the agent waits for the permission of the
+     *   user to use a tool.
+     * - `finished`: the agent completed its task, or its program ended
+     *   with no error.
+     * - `failed`: an error stopped the task, or the program of the agent
+     *   ended with an error.
+     * - `idle`: the agent has no task.
+     */
+    "state": AgentState;
+}
+
+/**
+ * AgentStatusSource How Sandpit knows the state. `hook`: a hook of the agent
+ * program. `terminal`: a notification in the terminal output.
+ * `process`: the end of the program or a command of a shell.
+ * `output`: the terminal output goes on, or it stopped.
+ */
+export enum AgentStatusSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for AgentStatusSource.
+     */
+    AgentStatusSourceHook = "hook",
+    AgentStatusSourceOutput = "output",
+    AgentStatusSourceProcess = "process",
+    AgentStatusSourceTerminal = "terminal",
+};
+
+/**
  * Approval defines model for Approval.
  */
 export interface Approval {
@@ -1046,6 +1148,47 @@ export enum NetworkRecordDecision {
      */
     NetworkRecordDecisionAllow = "allow",
     NetworkRecordDecisionDeny = "deny",
+};
+
+/**
+ * NotificationInfo How the daemon shows the notifications about the agents.
+ */
+export interface NotificationInfo {
+    /**
+     * Events The events that cause a notification (`notifications.events` in the settings).
+     */
+    "events": string[] | null;
+
+    /**
+     * Reason Why no desktop shows the notifications, and what to do.
+     */
+    "reason"?: string | null;
+
+    /**
+     * ShownBy The program that shows the next notification. `app`: the desktop
+     * app. `desktop`: the daemon, on the desktop of its host. `none`:
+     * no desktop shows it, so only an attached terminal can.
+     */
+    "shown_by": NotificationInfoShownBy;
+}
+
+/**
+ * NotificationInfoShownBy The program that shows the next notification. `app`: the desktop
+ * app. `desktop`: the daemon, on the desktop of its host. `none`:
+ * no desktop shows it, so only an attached terminal can.
+ */
+export enum NotificationInfoShownBy {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for NotificationInfoShownBy.
+     */
+    NotificationInfoShownByApp = "app",
+    NotificationInfoShownByDesktop = "desktop",
+    NotificationInfoShownByNone = "none",
 };
 
 /**
@@ -2159,6 +2302,14 @@ export interface SSHSignRequest {
 export interface Sandbox {
     "agent": string;
     "agent_session"?: AgentSession | null;
+
+    /**
+     * AgentStatus The state of the agent of a running sandbox. It comes from programs
+     * in the sandbox, so use it only as information for the user. It is
+     * not set when the sandbox does not run, before the agent starts, and
+     * when the sandbox started with an older version of Sandpit.
+     */
+    "agent_status"?: AgentStatus | null;
     "backend": string;
 
     /**
@@ -2831,6 +2982,11 @@ export interface SystemInfo {
      * Mirror The pull-through registry mirror of the daemon.
      */
     "mirror"?: MirrorInfo | null;
+
+    /**
+     * Notifications How the daemon shows the notifications about the agents.
+     */
+    "notifications"?: NotificationInfo | null;
     "org_policy"?: SystemOrgPolicyInfo | null;
     "os": string;
     "paths": { [_ in string]?: string } | null;

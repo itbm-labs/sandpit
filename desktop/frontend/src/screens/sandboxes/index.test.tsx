@@ -39,6 +39,18 @@ describe("Sandboxes screen", () => {
     expect(within(row("sb-c4e512")).getByTestId("sandbox-cpu").textContent).toBe("-");
   });
 
+  it("tells what an agent does, and lists again when that changes", async () => {
+    startEvents();
+    renderScreen();
+    await rows();
+    expect(within(row("sb-7f3a9c")).getByTestId("agent-badge").textContent).toBe("Waits for permission");
+    expect(within(row("sb-2b81d0")).queryByTestId("agent-badge")).toBeNull();
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-7f3a9c")!;
+    sb.agent_status = { ...sb.agent_status!, state: "finished" as NonNullable<typeof sb.agent_status>["state"] };
+    act(() => sendEvents([{ type: "agent.state", sandbox: "claude-sandpit", data: { state: "finished" } }]));
+    await waitFor(() => expect(within(row("sb-7f3a9c")).getByTestId("agent-badge").textContent).toBe("Finished"));
+  });
+
   it("shows the empty state", async () => {
     resetMock("empty", { opDelay: 0 });
     renderScreen();
