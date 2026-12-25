@@ -41,7 +41,9 @@ type ApplyRequest struct {
 	// host.
 	Overwrite bool `json:"overwrite,omitempty"`
 	// Expect holds the digests of the changes that the client saw, one
-	// item for each path at most.
+	// item for each path at most. An item for a folder of Paths tells that
+	// the client saw the changes in the folder: it must have an item for
+	// each of them.
 	Expect []Expect `json:"expect,omitempty"`
 }
 
@@ -166,6 +168,7 @@ const (
 	conflictNewChanged   = "the sandbox entry is not the entry of the diff that you saw"
 	conflictOldChanged   = "the host entry is not the entry of the diff that you saw"
 	conflictGone         = "the change is not in the diff now"
+	conflictUnseen       = "the change is not in the diff that you saw"
 	conflictNotEmpty     = "the host folder has entries that the diff does not show"
 	conflictDuring       = "the host entry changed during the apply"
 	conflictGuestDuring  = "the sandbox changed the file during the apply"
@@ -315,6 +318,9 @@ func validDigest(s string) bool {
 //     req.Overwrite is false, Apply writes nothing: all other items are
 //     skipped. req.Overwrite applies a conflict with the host, but never a
 //     sandbox entry that is not the entry of Expect.NewDigest.
+//   - A change in a selected folder is in conflict when Expect has an item
+//     for the folder and none for the change: the sandbox made the change
+//     after the client read the diff. req.Overwrite does not apply it.
 //   - A change in a new folder needs the change that makes the folder, so
 //     Apply adds that change.
 //   - Each parent of a written path must be a real folder on the host,
@@ -598,7 +604,9 @@ func (a *applier) plan() error {
 		c := &a.d.Changes[i]
 		if m, ok := a.selects(c.Path); ok {
 			matched[m] = true
-			a.add(c, false, false)
+			if it := a.add(c, false, false); a.unseen(c.Path) {
+				it.conflict(conflictUnseen, true)
+			}
 		}
 	}
 	for p := range a.reqPaths {
@@ -680,6 +688,20 @@ func (a *applier) selects(p string) (string, bool) {
 			return "", false
 		}
 	}
+}
+
+// unseen tells if Expect has no item for the change at p, but has one for a
+// folder of the request that selects p.
+func (a *applier) unseen(p string) bool {
+	if _, ok := a.expect[p]; ok {
+		return false
+	}
+	for q := parentPath(p); q != ""; q = parentPath(q) {
+		if _, ok := a.expect[q]; ok && a.reqPaths[q] {
+			return true
+		}
+	}
+	return false
 }
 
 // add adds an item for the change c, and sets its status.
@@ -1983,26 +2005,38 @@ func (a *applier) recordDiscard(it *item) {
 	a.st.Discarded[src] = r
 }
 
-// updateState updates Pending and AppliedAt of the state after phase 2.
+// updateState updates Pending, Folders and AppliedAt of the state after
+// phase 2.
 func (a *applier) updateState() {
 	if a.st == nil {
 		return
 	}
-	n := 0
+	var applied []Change
+	done := make(map[string]bool)
 	for _, it := range a.items {
 		if it.status == StatusApplied && it.c != nil && !it.synth {
-			n++
+			applied = append(applied, *it.c)
+			done[it.path] = true
 		}
 	}
-	if n == 0 {
+	if len(applied) == 0 {
 		return
 	}
 	a.st.AppliedAt = a.now
 	if a.d.filtered {
-		a.st.Pending = max(0, a.st.Pending-n)
-	} else {
-		a.st.Pending = max(0, len(a.d.Changes)-n)
+		// The other changes are not known here. The next check gives the
+		// right numbers.
+		a.st.Pending = max(0, a.st.Pending-len(applied))
+		a.st.Folders = max(0, a.st.Folders-countFolders(applied))
+		return
 	}
+	left := make([]Change, 0, len(a.d.Changes))
+	for _, c := range a.d.Changes {
+		if !done[c.Path] {
+			left = append(left, c)
+		}
+	}
+	a.st.Pending, a.st.Folders = len(left), countFolders(left)
 }
 
 // dirCache opens host folders of the workspace for phase 2. It keeps the

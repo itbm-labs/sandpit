@@ -262,6 +262,8 @@ func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *creat
 		// operation lock.
 		locked = false
 		unlockEntry(e)
+		reused := true
+		m.setOp(opID, old.Name, func(o *Operation) { o.Reused = &reused })
 		return m.runReuse(ctx, e, p.start, opID)
 	}
 	m.log.Info("making a sandbox complete whose create did not end", "sandbox", old.Name, "id", old.ID)

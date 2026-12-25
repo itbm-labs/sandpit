@@ -1,5 +1,5 @@
-// The Settings screen. Each part is a tab with the route
-// #/settings/<part>, and #/settings shows the first part. Each part module
+// The Settings screen: the list of the parts, and one part beside it. Each
+// part has the route #/settings/<part>, and #/settings shows the first part. Each part module
 // registers itself (see sections.ts): this file only imports it. To add a
 // part, add one import line below, for example: import "./Updates.tsx";
 
@@ -28,28 +28,30 @@ export default function SettingsScreen({ params }: ScreenProps) {
   const Part = current?.component;
   return (
     <Page title="Settings" testId="screen-settings">
-      <nav className="settings-tabs" aria-label="Parts of the settings">
-        {sections.map((s) => (
-          <a
-            key={s.id}
-            href={href(`/settings/${s.id}`)}
-            className={s.id === id ? "settings-tab active" : "settings-tab"}
-            aria-current={s.id === id ? "page" : undefined}
-            data-testid={`settings-tab-${s.id}`}
-          >
-            {s.title}
-          </a>
-        ))}
-      </nav>
-      {Part ? (
-        <Part key={id} />
-      ) : (
-        <div className="note warn" data-testid="settings-unknown">
-          <p>
-            The settings have no part “<Untrusted value={id} max={32} />”. Select a part above.
-          </p>
-        </div>
-      )}
+      <div className="settings-layout">
+        <nav className="settings-list" aria-label="Settings sections">
+          {sections.map((s) => (
+            <a
+              key={s.id}
+              href={href(`/settings/${s.id}`)}
+              className="settings-link"
+              aria-current={s.id === id ? "page" : undefined}
+              data-testid={`settings-tab-${s.id}`}
+            >
+              {s.title}
+            </a>
+          ))}
+        </nav>
+        {Part ? (
+          <Part key={id} />
+        ) : (
+          <div className="note warn" data-testid="settings-unknown">
+            <p>
+              The settings have no part “<Untrusted value={id} max={32} />”. Select a part in the list.
+            </p>
+          </div>
+        )}
+      </div>
     </Page>
   );
 }

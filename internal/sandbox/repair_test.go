@@ -121,7 +121,11 @@ func TestCreateRepair(t *testing.T) {
 			// The ports of the user stay, and the settings of the new
 			// request count.
 			req.Start, req.Env = true, map[string]string{"NEW": "1"}
-			got := te.create(req)
+			op = te.mustOp(te.m.Create(bg, req))
+			if op.Reused == nil || *op.Reused {
+				t.Error("the operation tells that it used a sandbox that was complete")
+			}
+			got := te.get(op.Sandbox.ID)
 			if got.ID != sb.ID || got.Name != sb.Name || got.State != StateRunning || got.Repair != "" || got.Error != "" {
 				t.Fatalf("after the create: %+v, want sandbox %s (%s) running", got, sb.Name, sb.ID)
 			}

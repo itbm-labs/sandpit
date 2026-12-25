@@ -448,7 +448,7 @@ These variables change the tests:
 | `SANDPIT_DESKTOP_E2E_BIN` | A folder with `sandpit-desktop`, `sandpit-desktop-e2e` and `sandpit-desktop-fake`. The tests then build none of them. |
 | `SANDPIT_DESKTOP_E2E_SHOTS` | A folder for the screenshots of the tests. The screenshots of `docs/desktop.md` come from this folder (`docs/images/desktop`). |
 | `SANDPIT_DESKTOP_E2E_ROOT` | Set it to `1` to run `TestDesktopRealDaemon` and `TestDesktopRealDisplay` as root, with a daemon that runs as root. Without it, the test runs only as a user that is not root, with a rootless daemon, because the app never runs as root. |
-| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon` or `runsc` a failure. |
+| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon`, `xdotool`, `xclip` or `runsc` a failure. |
 | `SANDPIT_TEST_REQUIRE_DBUS` | Set it to `1` to make a missing `dbus-daemon` a failure in the tests of the private bus. |
 | `SANDPIT_E2E_RUNSC`, `SANDPIT_E2E_UPSTREAM_CA`, `SANDPIT_E2E_TEMPLATE`, `SANDPIT_E2E_BIN` | The same as for the end-to-end tests. `TestDesktopRealDaemon` and `TestDesktopRealDisplay` use them. Without `SANDPIT_E2E_BIN`, the test builds `sandpit`, `sandpitd`, `sandpit-init` and `sandpit-vmm`. |
 
@@ -566,8 +566,9 @@ $ go test -C desktop -run '^$' -fuzz '^FuzzParseOpen$' -fuzztime 30s ./internal/
 | `desktop/internal/logs` | `FuzzParseLogLine` |
 | `desktop/internal/notify` | `FuzzNotifyText` |
 | `desktop/internal/opener` | `FuzzEditorURI` |
+| `desktop/internal/recent` | `FuzzParse` |
 | `desktop/internal/security` | `FuzzParseRuntimeCall` |
-| `desktop/internal/services` | `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzSinkHeaders` |
+| `desktop/internal/services` | `FuzzCLIError`, `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzParseBuildStep`, `FuzzSinkHeaders` |
 | `desktop/internal/update` | `FuzzCheckRelease`, `FuzzParseManifest` |
 
 ## The kit conformance suites

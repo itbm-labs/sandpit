@@ -415,3 +415,43 @@ func TestBakeFile(t *testing.T) {
 		}
 	}
 }
+
+func TestChoose(t *testing.T) {
+	base := DefaultBaseImage()
+	other := "registry.example.com/sandpit/base:7"
+	claude, err := RefFor("claude-code", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeOther, err := RefFor("claude-code", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codex, err := RefFor("codex", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, agent, request, setting, base, ref, build string
+	}{
+		{"the official template", "claude", "", "", base, claude, "claude-code"},
+		{"another base image", "claude", "", "", other, claudeOther, "claude-code"},
+		{"the shell uses the base image", "shell", "", "", other, other, ""},
+		{"the setting", "claude", "", " registry.example.com/me/claude:1 ", base, "registry.example.com/me/claude:1", ""},
+		{"the setting for the shell", "shell", "", "debian:13", base, "debian:13", ""},
+		{"the request wins", "claude", "alpine:3.22", "debian:13", base, "alpine:3.22", ""},
+		{"an official request", "shell", codex, "", base, codex, "codex"},
+		{"an official setting", "claude", "", codex, base, codex, "codex"},
+		{"the name of another base image", "claude", claudeOther, "", base, claudeOther, ""},
+		{"a base image that is not valid", "claude", "", "", "Bad Base", "", ""},
+	} {
+		ref, build := Choose(c.agent, c.request, c.setting, c.base)
+		got := ""
+		if build != nil {
+			got = build.Name
+		}
+		if ref != c.ref || got != c.build {
+			t.Errorf("%s: Choose = %q, %q, want %q, %q", c.name, ref, got, c.ref, c.build)
+		}
+	}
+}

@@ -7,50 +7,17 @@
   gap: 4px;
 }
 
-/* Tabs */
-
-.tabs {
+.tab-panel {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  gap: 2px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-
-.tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  color: var(--muted);
-  text-decoration: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  font-weight: 550;
-}
-
-.tab:hover {
-  color: var(--text);
-  text-decoration: none;
-}
-
-.tab[aria-current="page"] {
-  color: var(--text);
-  border-bottom-color: var(--accent);
+  flex-direction: column;
 }
 
 .tab-panel[hidden] {
   display: none;
 }
 
-.tab-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.tab-toolbar .label,
 .settings-section .label {
   font-weight: 600;
   font-size: 13px;
@@ -59,15 +26,103 @@
 /* Terminal */
 
 .terminal-tab {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
 }
 
+.terminal-bar,
+.terminal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.terminal-bar .grow,
+.terminal-foot .grow {
+  flex: 1;
+}
+
+.terminal-foot {
+  gap: 6px 16px;
+  font-size: 13px;
+}
+
+.term-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.term-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  height: 27px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.term-tab:hover {
+  background: var(--hover);
+}
+
+.term-tab[aria-selected="true"] {
+  background: var(--badge);
+  font-weight: 600;
+}
+
+.term-tab .muted {
+  font-weight: 400;
+  color: inherit;
+}
+
+.term-close {
+  display: inline-flex;
+  margin-right: -5px;
+  padding: 3px;
+  border-radius: 4px;
+}
+
+.term-close:hover {
+  background: var(--panel);
+}
+
+.term-close .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.terminal-panel,
+.terminal-view,
+.terminal-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.terminal-panel[hidden] {
+  display: none;
+}
+
+.terminal-frame {
+  position: relative;
+}
+
 .terminal-box {
-  height: clamp(320px, calc(100vh - 290px), 2000px);
-  min-height: 320px;
+  flex: 1;
+  min-height: 240px;
   background: #11151c;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -75,9 +130,34 @@
   overflow: hidden;
 }
 
-.terminal-status,
-.terminal-title {
-  font-size: 13px;
+.terminal-box:focus-within {
+  border-color: var(--accent);
+}
+
+.find-bar {
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.find-bar .input {
+  width: 180px;
+  padding: 3px 7px;
+}
+
+.find-count {
+  min-width: 74px;
+  font-size: 12px;
+  text-align: center;
 }
 
 .terminal-title {
@@ -87,100 +167,22 @@
   white-space: nowrap;
 }
 
-/* Network and Changes */
+/* Network */
 
 /* The Settings screen of the app has its own .settings-tab class (the
    links of its parts), so the Settings tab of a sandbox uses
    .sandbox-settings. */
 .network-tab,
-.diff-tab,
 .sandbox-settings {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.cell-clip.wide {
-  max-width: clamp(160px, 32vw, 520px);
-}
-
 .sub {
   font-size: 12px;
   color: var(--muted);
   margin-top: 2px;
-}
-
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.add-count {
-  color: var(--ok);
-}
-
-.del-count {
-  color: var(--danger);
-}
-
-.plain-list {
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.patch-view {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.patch-view h2 {
-  margin: 0;
-  font-size: 15px;
-}
-
-pre.patch {
-  margin: 0;
-  padding: 10px 12px;
-  max-height: 60vh;
-  overflow: auto;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.45;
-  tab-size: 4;
-  white-space: pre;
-}
-
-.pl {
-  display: block;
-  min-height: 1.45em;
-}
-
-.pl.add {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-
-.pl.del {
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-
-.pl.hunk {
-  color: var(--accent);
-}
-
-.pl.meta {
-  color: var(--muted);
-  font-weight: 600;
 }
 
 /* Settings */
@@ -200,59 +202,8 @@ pre.patch {
   margin: 0;
 }
 
-.details {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 18px;
-  margin: 0;
-  padding: 12px 14px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.details dt {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.details dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
-}
-
 .input.narrow {
   width: 8ch;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.field-error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 13px;
-}
-
-textarea.input {
-  font: inherit;
-  resize: vertical;
-  min-height: 4em;
-}
-
-textarea.input.mono {
-  font-family: var(--mono);
 }
 
 /* Display */
@@ -296,7 +247,7 @@ textarea.input.mono {
   gap: 6px;
 }
 
-.display-type h3 {
+.display-type h2 {
   margin: 0;
   font-size: 14px;
 }
@@ -304,4 +255,168 @@ textarea.input.mono {
 .display-type textarea {
   resize: vertical;
   min-height: 60px;
+}
+
+/* Network */
+
+.badge.now {
+  margin-left: 4px;
+}
+
+/* Overview */
+
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  container-type: inline-size;
+}
+
+.overview-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.overview-section h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.overview-section h2 .muted {
+  font-weight: 400;
+}
+
+.overview-section p {
+  margin: 0;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.overview-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@container (max-width: 859px) {
+  .overview-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 759px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.tile {
+  padding: 12px 14px 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.tile h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.tile-value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.tile-note {
+  min-height: 18px;
+  font-size: 12.5px;
+}
+
+/* The chart goes to the edge of the tile. */
+.spark {
+  position: relative;
+  height: 52px;
+  margin: 8px -14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.spark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.spark-area {
+  fill: var(--accent);
+  opacity: 0.12;
+}
+
+.spark-stroke {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.spark-bar {
+  fill: var(--accent);
+}
+
+.spark-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--muted);
+  pointer-events: none;
+}
+
+.spark-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--panel);
+  pointer-events: none;
+}
+
+.spark-tip {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 4px);
+  margin-left: -8px;
+  padding: 3px 8px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.spark-tip.end {
+  margin: 0 -8px 0 0;
 }

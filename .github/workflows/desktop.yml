@@ -210,15 +210,15 @@ jobs:
         with:
           node-version: 22.22.2
           package-manager-cache: false
-      # GTK 4 and WebKitGTK 6.0 for the app, Xvfb and D-Bus for the
-      # end-to-end tests, newuidmap for the rootless daemon, rpm to read
-      # the .rpm package, and the tools that check the desktop entry and
-      # the AppStream metadata.
+      # GTK 4 and WebKitGTK 6.0 for the app, Xvfb, D-Bus, xdotool and
+      # xclip for the end-to-end tests, newuidmap for the rootless daemon,
+      # rpm to read the .rpm package, and the tools that check the desktop
+      # entry and the AppStream metadata.
       - name: Install the packages
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth dbus uidmap rpm \
+            libgtk-4-dev libwebkitgtk-6.0-dev xvfb xauth dbus xdotool xclip uidmap rpm \
             desktop-file-utils appstream
       - name: Check the desktop entry and the AppStream metadata
         run: |

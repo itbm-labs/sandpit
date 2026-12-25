@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/itbm-labs/sandpit/desktop/internal/doctor"
@@ -33,6 +34,22 @@ type DaemonState struct {
 	Socket string `json:"socket"`
 	// Error tells why the app cannot reach the daemon.
 	Error string `json:"error,omitempty"`
+	// Start tells about the last start of the daemon by this app. Only
+	// SystemService.State sets it: the event of the event stream does not
+	// (see EventDaemonStart).
+	Start DaemonStart `json:"start"`
+}
+
+// EventDaemonStart carries the state of a start of the daemon by the app
+// (DaemonStart) when it changes.
+const EventDaemonStart = "sandpit:daemon-start"
+
+// DaemonStart is the state of the start of the daemon by this app.
+type DaemonStart struct {
+	// Running tells that a start has not ended.
+	Running bool `json:"running"`
+	// Error is the error of the last start, or nil when it worked.
+	Error *Error `json:"error,omitempty"`
 }
 
 // ServiceStatus is the state of the per-user service of the daemon.
@@ -55,6 +72,11 @@ type ServiceStatus struct {
 // SystemService shows the state of the daemon and controls it.
 type SystemService struct {
 	d *Deps
+
+	// startMu makes the starts of the daemon one at a time.
+	startMu sync.Mutex
+	mu      sync.Mutex
+	start   DaemonStart
 }
 
 // Info returns the system information of the daemon.
@@ -125,6 +147,7 @@ func (s *SystemService) State(ctx context.Context) DaemonState {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	info, err := s.d.Client.SystemInfo(ctx)
+	st.Start = s.startState(err == nil)
 	if err != nil {
 		st.Error = AsError(err).Message
 		return st
@@ -201,19 +224,66 @@ func (s *SystemService) UninstallService(ctx context.Context) (*ServiceStatus, e
 
 // StartDaemon starts the daemon with "sandpit daemon start", which uses the
 // per-user service when it is installed. It waits until the daemon
-// answers.
+// answers. A second call waits for the first one.
 func (s *SystemService) StartDaemon(ctx context.Context) (*DaemonState, error) {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
 	if healthy(ctx, s.d.Client) {
+		s.setStart(DaemonStart{})
 		st := s.State(ctx)
 		return &st, nil
 	}
+	s.setStart(DaemonStart{Running: true})
 	ctx, cancel := context.WithTimeout(ctx, daemonWait+10*time.Second)
 	defer cancel()
 	if err := s.runCLI(ctx, "--no-input", "daemon", "start", "--timeout", daemonWait.String()); err != nil {
+		s.setStart(DaemonStart{Error: AsError(err)})
 		return nil, err
 	}
+	s.setStart(DaemonStart{})
 	st := s.State(ctx)
 	return &st, nil
+}
+
+// AutoStartDaemon starts the daemon when the app starts: when the
+// preference StartDaemon is on, the app uses the local daemon of this user
+// and the daemon does not run. It is a function and not a method, so that
+// the front end cannot call it. The front end shows the result from
+// SystemService.State and from the event EventDaemonStart.
+func AutoStartDaemon(ctx context.Context, s *SystemService) error {
+	// The CLI starts only the daemon of the default socket.
+	if h := strings.TrimSpace(s.d.Host); h != "" && h != "local" {
+		return nil
+	}
+	// A bad preferences file gives the defaults.
+	if p, _ := s.d.Prefs.Load(); !p.StartDaemon {
+		return nil
+	}
+	_, err := s.StartDaemon(ctx)
+	return err
+}
+
+// startState returns the state of the last start. When the daemon answers,
+// the error of an old start is gone: after the next stop of the daemon, it
+// is not the reason any more.
+func (s *SystemService) startState(connected bool) DaemonStart {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if connected {
+		s.start.Error = nil
+	}
+	return s.start
+}
+
+// setStart changes the state of the start, and sends it when it changed.
+func (s *SystemService) setStart(st DaemonStart) {
+	s.mu.Lock()
+	changed := s.start.Running != st.Running || s.start.Error != nil || st.Error != nil
+	s.start = st
+	s.mu.Unlock()
+	if changed {
+		s.d.Emitter.Emit(EventDaemonStart, st)
+	}
 }
 
 // StopDaemon stops the daemon with "sandpit daemon stop". The sandboxes
@@ -243,8 +313,8 @@ func (s *SystemService) RestartDaemon(ctx context.Context) (*DaemonState, error)
 	return s.StartDaemon(ctx)
 }
 
-// runCLI runs the CLI and turns a failure into an *Error with the last
-// line of its error output.
+// runCLI runs the CLI and turns a failure into an *Error with the message
+// and the hint of its error output (cliError).
 func (s *SystemService) runCLI(ctx context.Context, args ...string) error {
 	res, err := s.d.CLI.Output(ctx, args...)
 	if err != nil {
@@ -258,25 +328,16 @@ func (s *SystemService) runCLI(ctx context.Context, args ...string) error {
 		return errorf(CodeInternal, "run sandpit %s: %v", strings.Join(args[1:3], " "), err)
 	}
 	if res.Code != 0 {
-		msg := lastErrorLine(res.Stderr)
+		msg, hint := cliError(strings.Split(res.Stderr, "\n"))
 		if msg == "" {
 			msg = "sandpit " + strings.Join(args[1:3], " ") + " failed"
 		}
-		return &Error{Code: CodeUnavailable, Message: msg, Hint: "Look at the daemon log in Settings."}
+		if hint == "" {
+			hint = "Look at the daemon log in Settings."
+		}
+		return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
 	}
 	return nil
-}
-
-// lastErrorLine returns the last line of CLI error output that is not
-// empty, with no "error: " prefix.
-func lastErrorLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(lines[i]); l != "" {
-			return cleanText(strings.TrimPrefix(l, "error: "), 500)
-		}
-	}
-	return ""
 }
 
 // shutdown asks the daemon to stop over the API. A daemon with no shutdown

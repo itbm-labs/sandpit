@@ -47,11 +47,11 @@ func (c *Client) SubmitOperationCode(ctx context.Context, id, code string) (*api
 }
 
 // CancelOperation cancels an operation that has not ended. These kinds can
-// be cancelled: sandbox.create, secret.login, mcp.login, template.save,
-// sandbox.import, template.import and kit.pull. The operation then ends in
-// the state failed, with the code conflict. Another operation gives an
-// *Error with the code conflict (IsConflict), and so does a sandbox.create
-// on an older daemon.
+// be cancelled: sandbox.create, secret.login, mcp.login, template.pull,
+// template.save, sandbox.import, template.import and kit.pull. The operation
+// then ends in the state failed, with the code conflict. Another operation
+// gives an *Error with the code conflict (IsConflict), and so does a
+// sandbox.create or a template.pull on an older daemon.
 //
 // The cancel of a sandbox.create removes the new sandbox. When the create
 // found a sandbox that exists, the sandbox stays, and only its start stops.

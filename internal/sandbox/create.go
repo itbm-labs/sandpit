@@ -353,7 +353,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		start := req.Start
-		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		reused := true
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runReuse(ctx, reuse, start, opID)
 		})
 	}
@@ -435,7 +436,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	if broken != nil {
 		m.mu.Unlock()
-		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		// The operation makes the sandbox, as for a new one.
+		reused := false
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runRepair(ctx, broken, sb, plan, opID)
 		})
 	}
@@ -457,7 +460,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, nil
 	}
 
-	op, err := m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	reused := false
+	op, err := m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		return m.runCreate(ctx, e, plan, opID)
 	})
 	if err != nil {
@@ -838,7 +842,9 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(
 	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
 	defer cancel()
-	t, err := m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
+	opts := m.pullOptions(ctx, e)
+	opts.Bytes = m.downloadBytes(ctx)
+	t, err := m.tpl.PullWith(pctx, ref, opts, progress)
 	if err == nil {
 		return t, nil
 	}

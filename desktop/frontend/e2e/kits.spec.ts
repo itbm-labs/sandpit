@@ -1,4 +1,4 @@
-// The Kits tab of the Templates screen and the Kits part of the sandbox
+// The Kits screen and the Kits part of the sandbox
 // Settings tab in the mock build: the lists, an inspection with an
 // optional capability, a grant, a remove, a kit build and the XSS probes.
 // The screenshots go to test-results/screens/.
@@ -38,24 +38,49 @@ async function expectNoInjection(page: Page): Promise<void> {
   }
 }
 
-test("the Kits tab lists the kits, grants, volumes and host folders", async ({ page }) => {
+test("the Kits screen lists the kits, grants, volumes and host folders", async ({ page }) => {
   await page.goto("/#/templates");
   await expect(page.getByTestId("template-row")).toHaveCount(3);
-  await page.getByTestId("tab-kits").click();
-  await expect(page).toHaveURL(/#\/templates\/kits$/);
+  await page.getByTestId("nav-kits").click();
+  await expect(page).toHaveURL(/#\/kits$/);
   await expect(page.getByTestId("kit-row")).toHaveCount(3);
-  await expect(page.getByTestId("tab-kits")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("nav-kits")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("grant-row")).toHaveCount(1);
   await expect(page.getByTestId("volume-row")).toHaveCount(2);
   await expect(page.getByTestId("mount-row")).toHaveCount(1);
   await expect(page.getByText("3 kits, 1 grant, 2 volumes")).toBeVisible();
   await page.screenshot({ path: "test-results/screens/kits.png", fullPage: true });
-  await page.getByTestId("tab-templates").click();
-  await expect(page.getByTestId("template-row")).toHaveCount(3);
+  // The address of an earlier version still works.
+  await page.goto("/#/templates/kits");
+  await expect(page.getByTestId("kit-row")).toHaveCount(3);
+});
+
+test("the name and the tag of each kit are in view in a narrow window", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 700 });
+  await page.goto("/#/kits");
+  await expect(page.getByTestId("kit-row")).toHaveCount(3);
+  const names = page.locator('[data-testid="kit-row"] .ref-main bdi, [data-testid="grant-row"] .ref-main bdi');
+  await expect(names).toHaveText(["docker:2", "gh-cli:1", "node-tools:1.4", "docker@a91f03d4c2b7", "node-tools@4b8e2f1c9a7d"]);
+  const cut = await names.evaluateAll((els) =>
+    els
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        const cell = el.closest("td")!.getBoundingClientRect();
+        return r.left < cell.left || r.right > cell.right || r.bottom > cell.bottom || r.height > 30;
+      })
+      .map((el) => el.textContent),
+  );
+  expect(cut).toEqual([]);
+  // The reference is under the display name, not beside it.
+  const row = page.getByTestId("kit-row").filter({ hasText: "Docker engine" });
+  const title = (await row.locator(".kit-name").boundingBox())!;
+  const ref = (await row.getByTestId("ref-name").boundingBox())!;
+  expect(ref.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+  await page.screenshot({ path: "test-results/screens/kits-narrow.png", fullPage: true });
 });
 
 test("an inspection turns off an optional capability and stores a grant", async ({ page }) => {
-  await page.goto("/#/templates/kits");
+  await page.goto("/#/kits");
   const row = page.locator(`[data-testid="kit-row"][data-ref="${gh}"]`);
   await row.getByRole("button", { name: `Inspect ${gh}` }).click();
   const panel = page.getByTestId("kit-inspect");
@@ -76,7 +101,7 @@ test("an inspection turns off an optional capability and stores a grant", async 
 });
 
 test("a kit volume is removed after a confirmation", async ({ page }) => {
-  await page.goto("/#/templates/kits");
+  await page.goto("/#/kits");
   await expect(page.getByRole("button", { name: "Remove the volume 0123456789abcdef" })).toBeDisabled();
   await page.getByRole("button", { name: "Remove the volume fedcba9876543210" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
@@ -85,7 +110,7 @@ test("a kit volume is removed after a confirmation", async ({ page }) => {
 });
 
 test("a kit build shows its live output and adds the kit", async ({ page }) => {
-  await page.goto("/#/templates/kits");
+  await page.goto("/#/kits");
   await expect(page.getByTestId("kit-row")).toHaveCount(3);
   await page.getByRole("button", { name: "Build a kit" }).click();
   const dialog = page.getByTestId("kit-build-dialog");
@@ -110,8 +135,8 @@ test("the sandbox Settings tab shows the kits of the sandbox", async ({ page }) 
   await page.screenshot({ path: "test-results/screens/sandbox-kits.png" });
 });
 
-test("the Kits tab shows the probes as text", async ({ page }) => {
-  await page.goto("/?mock=xss#/templates/kits");
+test("the Kits screen shows the probes as text", async ({ page }) => {
+  await page.goto("/?mock=xss#/kits");
   await expect(page.getByTestId("kit-row")).toHaveCount(3);
   await expect(page.getByTestId("screen-kits")).toContainText(probes.img.slice(0, 20));
   await page.getByTestId("kit-row").first().getByRole("button", { name: /^Inspect / }).click();

@@ -1763,12 +1763,46 @@ a React front end in `desktop/frontend`. The user guide is
   (package `tray`), the approval window (package `approvalui`), the
   notifications, the start at login and the updater. With package `main`,
   it is the only package that imports Wails, so the tests of the other
-  packages need no GTK.
+  packages need no GTK. Each service has the function
+  `services.MarshalError` in its own Wails options. Wails does not use the
+  function of the application for the errors of a service, and a service
+  with no function shows generic error texts.
 - Package `services` has the bound services. A page of the app can call
   each exported method, so the front end is not a trust boundary. Each
   method checks its own input. `OpenURL` opens only `https` URLs, after a
   native dialogue. `OpenFolder` and `OpenInEditor` take a sandbox ID, not
   a path. A secret value goes to the daemon only.
+- `JobService` (`services/job.go`) runs the long work of the app as jobs:
+  make a sandbox, build an official agent template, and pull a template.
+  A job runs in the app, not in a page, so it goes on when the user opens
+  another screen. Each change of a job goes to the pages as the event
+  `sandpit:job`, with a revision number that grows. The daemon never builds
+  an official agent template, so a create job does what `sandpit run` does:
+  - It sends the create request first. A request that is not valid fails
+    here, before a long download. The page keeps the form.
+  - When only the official agent template is missing (`not_found`), the
+    job pulls the base image, builds the template with the CLI, and sends
+    the create request again. The rule that selects the template is
+    `officialtemplates.Choose`, also for the CLI.
+  - The bytes of a download come from `Operation.download`. The step of a
+    build comes from the output of the builder (`buildstep.go`). This
+    output is not trusted: the parser takes a limited length and only
+    numbers.
+  - A cancel stops the pull (`DELETE /v1/operations/{id}`) or the
+    CLI, and removes the sandbox. It never removes a sandbox that the
+    daemon had before the job.
+  - Two jobs never build the same template at the same time.
+- `TemplateService.Agents` tells which agents have their template on the
+  host. The agent picker shows this.
+- The app starts the daemon at its own start (`AutoStartDaemon`), one
+  time, unless the preference `start_daemon` is off or the app uses
+  another socket. The event `sandpit:daemon-start` tells the pages that a
+  start runs, or why it failed. `clierror.go` finds the message and the
+  hint in the output of the CLI.
+- In the front end, `lib/jobs.ts` keeps the jobs for all screens, and
+  `lib/toasts.ts` keeps the messages in the corner of the window.
+  `<JobWatch>` shows the end of a job on each screen, but not on the page
+  of the job.
 - Package `bridge` sends the event stream of the daemon to the page in
   batches, and serves the attach stream of a terminal. It accepts only the
   frames of the attach protocol, only the sessions that the app opened,

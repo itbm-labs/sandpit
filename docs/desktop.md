@@ -116,17 +116,45 @@ daemon, as in the CLI. To use a remote daemon, use the CLI with `--host`.
 Programs on other computers can still use the daemon of this computer.
 See [Remote access](#remote-access).
 
-When the daemon does not run, the app shows the message "The app cannot
-reach the Sandpit daemon." To start the daemon:
+The app starts the daemon when the daemon does not run. It uses the
+service manager when the service is installed. Else it starts `sandpitd`
+as a background process. The app does this one time, at its own start. It
+does not start a daemon again that you stopped. It also does not start a
+daemon when `--host` or `SANDPIT_HOST` selects another socket.
 
-1. Select **Start the daemon**.
-2. Wait until the message goes away.
+When the daemon does not run, the screens show this. To start the daemon,
+select **Start the daemon**. When the start fails, the screen shows the
+reason and the next step.
 
-The app starts the daemon with the service manager when the service is
-installed. Else it starts `sandpitd` as a background process.
+To stop the automatic start of the daemon:
+
+1. Go to **Settings** > **App**.
+2. Clear **Start the daemon when the app starts**.
+3. Select **Save**.
 
 When you start the app again while it runs, the app that runs shows its
 main window. The second start does nothing more.
+
+### Make the first sandbox
+
+While you have no sandboxes, the **Sandboxes** screen shows a guide with
+four steps:
+
+1. **Check this computer**: the app runs the checks of `sandpit doctor`,
+   and shows the problems with their solutions. Correct each problem that
+   has the mark **Failed**.
+2. **Select an agent**: each card shows if the agent is ready (see
+   [Agents that need a first download](#agents-that-need-a-first-download)).
+3. **Sign in**: sign in to the account of the agent, or set an API key.
+   Sandpit keeps the secret on your computer. The sandbox gets only a
+   placeholder. You can skip this step.
+4. **Select a folder**: select the folder of your project and the
+   workspace mode. Then select **Create the sandbox**.
+
+![The guide to the first sandbox](images/desktop/setup.png)
+
+The app then shows the progress (see
+[The progress of a new sandbox](#the-progress-of-a-new-sandbox)).
 
 ## Start the daemon at login
 
@@ -153,7 +181,13 @@ control them until the daemon runs again.
 ## The screens
 
 The bar on the left side of the window opens the screens. The bottom of the
-bar shows the state and the version of the daemon.
+bar shows the state and the version of the daemon. In a window narrower
+than 1000 pixels, the bar shows only the icons of the screens. The tables
+then leave out the columns with the least value, and keep the buttons of
+each row in view.
+
+The app has a light and a dark theme, and follows the theme of your
+desktop. To select a theme, open **Settings** > **App**.
 
 ### Sandboxes
 
@@ -162,25 +196,128 @@ backend, state and resource use. Each row has buttons to open a terminal,
 to start or stop the sandbox, and a **More** menu. The menu opens the
 workspace folder, opens the sandbox in an editor (see
 [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
-the sandbox.
+the sandbox. While the app cannot reach the daemon, these actions are off.
+
+To find a sandbox in a long list:
+
+- Type a part of its name, agent, folder, backend or state in the filter
+  above the list. With more words, a sandbox must have each word.
+- Select a state next to the filter, for example **Running**.
+- Select the title of a column to sort the list. Select it again to change
+  the direction.
+
+To start, stop or remove more than one sandbox:
+
+1. Select the boxes of the sandboxes. The box in the title row selects all
+   sandboxes that the list shows.
+2. Select **Start**, **Stop** or **Remove** above the list. The number on
+   the button is the number of the sandboxes that the action changes.
+3. For **Remove**, read the names in the dialog, and select the button to
+   remove them.
+
+#### Make a sandbox
 
 To make a sandbox:
 
 1. Select **New sandbox**.
-2. Select the agent.
+2. Select the agent. The line below the agents shows if you are signed in.
+   If you are not, select **Sign in to** or **Set an API key**.
 3. Select the workspace mode.
-4. Select the workspace folder.
+4. Type the workspace folder, or select it with **Select…**. A path can
+   start with `~/`. **Recent** has the last 10 folders that you used.
 5. Optional: type a name.
 6. Optional: select a backend.
 7. Optional: select a screen size in **Display**. The sandbox then gets a
    virtual screen, which you see in the **Display** tab (see
    [The Display tab](#the-display-tab)). You cannot add or change the
    display after you make the sandbox.
-8. Select **Create**.
+8. Optional: open **Advanced**, and set the other options (see
+   [The other options of a new sandbox](#the-other-options-of-a-new-sandbox)).
+9. Select **Create**.
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
-See [workspaces.md](workspaces.md) for the workspace modes.
+See [workspaces.md](workspaces.md) for the workspace modes. The dialog
+tells you when a folder does not fit, for example when Git cannot work in
+the sandbox. When a value is not correct, **Create** goes to the field and
+shows what to change. The daemon then checks all values again. The dialog
+keeps your values after an error.
+
+If a sandbox has the same agent, folder and mode, **Create** opens that
+sandbox. To make another sandbox, type a name. The grey text in **Name**
+shows the default name. When another sandbox has this name, Sandpit adds a
+suffix to it.
+
+#### The other options of a new sandbox
+
+**Advanced** has the most used options of
+[`sandpit create`](cli.md#sandpit-create). The title shows how many options
+you changed. For the other options, for example `--account`, `--restart` and
+`--idle-timeout`, use the command.
+
+![The Advanced section of the New sandbox dialog](images/desktop/new-sandbox-advanced.png)
+
+| Option | Meaning |
+| --- | --- |
+| **Template** | The image of the sandbox (see [templates.md](templates.md)). |
+| **Kits** | The kits of the sandbox, one on each line (see [kits.md](kits.md)). A sandbox with kits cannot have a template. |
+| **CPUs**, **Memory**, **Disk** | The limits of the sandbox. The grey text shows the default of the settings. A size is, for example, `8g` or `512m`. |
+| **Environment variables** | The variables of the agent, one `NAME=VALUE` on each line. The agent can read the values. For a key or a password, use a secret. |
+| **Agent arguments** | The arguments for each start of the agent. |
+| **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
+| **Shadow folders** | Paths in the workspace that get their own folder in the sandbox, for example `node_modules`. |
+| **New Git worktree branch** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
+| **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. You can remove the rule on the **Settings** tab of the sandbox. |
+| **Let the agent sign with SSH keys of this computer** | The sandbox can use the keys that you select. Sandpit asks you before each signature. |
+| **Give the agent the MCP servers of Sandpit** | Clear the box to turn the MCP gateway off for this sandbox. |
+
+The dialog shows only the options that the workspace mode has.
+
+Open **Show the command for the terminal** to see the command that makes the
+same sandbox in a terminal. **Copy** copies the command. With a choice in
+**Network**, there are more commands: one makes the sandbox, one adds the
+rule, and one starts the sandbox. When one of them fails, the next ones do not run.
+
+#### Agents that need a first download
+
+The card of each agent shows one of these marks:
+
+| Mark | Meaning |
+| --- | --- |
+| **Ready** | The template of the agent is on this computer. A new sandbox starts in seconds. |
+| **First build** | Sandpit builds the template before the first sandbox. This takes some minutes. |
+| **First download** | Sandpit downloads an image before the first sandbox: the base image of the agent templates, or the template of the agent. Then it builds the template, if the agent needs this. |
+| **Not available** | The settings of the daemon select a template that this version of Sandpit cannot build. |
+
+You do not have to prepare an agent. After you select **Create**, the app
+downloads and builds the template, and then makes the sandbox. See
+[Agent templates on first use](templates.md#agent-templates-on-first-use).
+For the size of the download and the free disk that the build needs, see
+[The first run of an agent](install.md#the-first-run-of-an-agent).
+
+#### The progress of a new sandbox
+
+After you select **Create**, the app shows a page with the steps of the
+work: the download, the build and the create. The page shows the size of
+the download, and the step of the build. **Show the build output** shows
+the output of the build.
+
+![The progress of a new sandbox](images/desktop/job.png)
+
+- When the sandbox is ready, the page opens the terminal of the sandbox.
+- You can open other screens. The work goes on. The **Sandboxes** screen
+  shows the progress in a row of its table. A message in the corner of the
+  window tells you when the sandbox is ready.
+- **Cancel** stops the download or the build, and removes the new sandbox.
+  It never removes a sandbox that existed before. Sandpit keeps the parts
+  that it downloaded, so the next download is shorter.
+- When the work fails, a message shows the error on each screen, and stays
+  until you close it. Select **Show the job** to see the step that failed.
+  When a build fails, the page also shows the output of the build. Select
+  **Try again** to start the work again.
+
+When you quit the app, the app stops the build. The daemon continues a
+download and a create.
 
 #### Open a sandbox in an editor
 
@@ -227,42 +364,135 @@ To open the host folder in VS Code and Cursor too:
 Select the name of a sandbox to open its screen. The screen has these
 tabs:
 
-- **Terminal**: a terminal in the sandbox. Select **Agent session** or
-  **Shell**. The terminal shows the exit code when the session ends.
+- **Terminal**: the session of the agent, and shells beside it (see
+  [The Terminal tab](#the-terminal-tab)).
+- **Overview**: the CPU, memory, disk and network use of the last
+  minutes, the hosts that Sandpit denied, and the published ports.
+  Select **Allow** beside a denied host to add a rule for this sandbox.
+  Select **Open** beside a port to open the port in your browser. The app
+  counts the bytes of a connection when the connection ends. The charts
+  start when the app starts, and have a gap for the time that the daemon
+  did not run.
 - **Display**: only for a sandbox with a display. The tab shows the
   screen of the sandbox, and sends your keyboard and mouse to it (see
   [The Display tab](#the-display-tab)).
-- **Network**: the network decisions of the sandbox. Each row has
-  **Allow** and **Deny** buttons. They add a rule for the host and port of
-  the row, for this sandbox or for all sandboxes. A row of an MCP call
-  shows the server and the tool. A network rule does not change an MCP
-  call, so this row has no rule buttons. A network rule also does not
-  change a DNS query, a connection to a kit host port or a blocked
-  secret. On such a row, **Allow** and **Deny** show an error and add no
-  rule. For a DNS query, use the row of the connection to the host. A
-  row of a connection of the MCP gateway to a remote server shows the
-  host with an **MCP** badge. A rule that denies this host also blocks
-  the gateway. Select **MCP gateway** in **Show** to see only the rows of
-  the MCP gateway.
-- **Changes**: only for a sandbox in review mode. The tab lists the changes
-  in the review copy of the workspace. Select the changes, then show their
-  patch, apply them to your workspace, or discard them. The patch and the
-  apply send the digests of the list, so the apply writes only the
-  content that the patch showed. When the sandbox changed a file after
-  the list, the patch fails. Select **Refresh** to load the list again.
+- **Network**: the network decisions of the sandbox (see
+  [The Network tab](#the-network-tab)).
+- **Changes**: only for a sandbox in review mode. The tab shows the
+  changes in the review copy of the workspace (see
+  [The Changes tab](#the-changes-tab)).
 - **Settings**: the details of the sandbox, its published ports, its
   rules, its secrets and its MCP servers (see
   [MCP servers in a sandbox](#mcp-servers-in-a-sandbox)). For a sandbox
   with kits, the tab also shows the kits, the kit phase, the kept data of
   an earlier sandbox and the permissions of the kits (see [Kits](#kits)).
 
+When a sandbox does not work, the screen shows the reason above the tabs.
+
+![The Overview tab of a sandbox](images/desktop/overview.png)
+
+![The Settings tab of a sandbox](images/desktop/sandbox-settings.png)
+
+#### The Terminal tab
+
+The tab has one terminal for the session of the agent. Select
+**New shell** to open a shell beside it. A sandbox can have 8 shells in the
+app. A shell keeps running when you open another screen. When you come
+back, the tab connects to the shell again.
+
+When a terminal loses its connection, the tab shows **(not connected)**. The
+shell can still run. Select **Connect again** to go back to the same shell.
+When the shell ended, the tab shows **(ended)**. Select **Start again** to
+open a new one.
+
+To end a shell, select the cross on its tab. The programs that run in the
+shell end too. A program that you started with `nohup` or `setsid` keeps
+running.
+
+A right click in a terminal opens a menu. These keys also work in a
+terminal:
+
+| Linux and Windows | macOS | Action |
+| --- | --- | --- |
+| Ctrl+Shift+C | Cmd+C | Copy the selected text. |
+| Ctrl+Shift+V | Cmd+V | Paste a text. |
+| Ctrl+Shift+F | Cmd+F | Find a text in the output. |
+| Ctrl++ or Ctrl+- | Cmd++ or Cmd+- | Make the text larger or smaller. |
+| Ctrl+0 | Cmd+0 | Set the size of the text to its default. |
+| Ctrl+Shift+M | Cmd+Shift+M | Move the focus out of the terminal. |
+
+**Paste** in the menu shows the text in a dialog first, because the page of
+the app cannot read your clipboard. The app removes the control characters
+of each text that you paste, but keeps the tabs and the line ends.
+
 ![The terminal of a sandbox](images/desktop/terminal.png)
+
+#### The Network tab
+
+Each row is a connection of the sandbox, with the decision of Sandpit. A
+row has one button: **Allow** for a host that Sandpit denies, and **Deny**
+for a host that it allows. The button adds a rule for the host and port of
+the row, for this sandbox or for all sandboxes. The rule applies to new
+connections, and the row shows what Sandpit does now. A deny rule always
+wins. To allow its host, remove the rule. The rules of the sandbox are on its
+**Settings** tab, and the rules for all sandboxes are on the
+**Network policy** screen.
+
+A network rule does not change some rows. Such a row has no button:
+
+- An MCP call. The row shows the server and the tool.
+- A DNS query. Use the row of the connection to the host.
+- A connection to a kit host port.
+- A blocked secret.
+
+A row of a connection of the MCP gateway to a remote server shows the host
+with an **MCP** badge. A rule that denies this host also blocks the gateway.
+Select **MCP gateway** in **Show** to see only the rows of the MCP gateway.
+
+When the approvals are off, Sandpit denies an unknown host and does not ask
+you. The tab then has the button **Turn on approvals** (see
+[Approvals](#approvals)).
 
 ![The Network tab of a sandbox](images/desktop/network.png)
 
-![The Changes tab of a sandbox in review mode](images/desktop/changes.png)
+#### The Changes tab
 
-![The Settings tab of a sandbox](images/desktop/sandbox-settings.png)
+The left side shows the changed files as a tree. The right side shows the
+selected file with its line numbers. Select **Unified** or **Split** to
+change the view.
+
+To review the changes:
+
+1. Select a file. Press J for the next file and K for the previous file.
+2. Read the change. Select **Viewed** or press V to mark the file. The mark
+   goes away when the sandbox changes the file again, and when you quit the
+   app.
+3. Select **Apply** to write the file to your workspace. Select **Discard**
+   to remove the change from the review copy.
+
+To apply or discard more files at the same time:
+
+1. Select the boxes of the files in the tree, or press X. The box of a
+   folder selects each file in it.
+2. Select **Apply selected** or **Discard selected**.
+
+You can apply a file only as a whole, not a part of it. The number on the
+tab is the number of the changed files. It does not count a folder that
+only holds other changes.
+
+The app does not show the content of a binary file. For a long patch or a
+long line, it shows the first part and a button for more. The app asks you
+before it applies such a file, unless you made it show all of the lines. The
+question names the files that you must look at, with the reason: for
+example, a file that programs on your computer can run.
+
+The apply sends the digests of the files in the list, so it writes only the
+content that the app showed. When the sandbox changed a file after the
+list, the apply does not write the file. It also does not write a file that
+the sandbox added to a selected folder after the list. Select **Refresh** to
+load the list again.
+
+![The Changes tab of a sandbox in review mode](images/desktop/changes.png)
 
 #### The Display tab
 
@@ -376,16 +606,18 @@ also reads the policy again when the daemon sends a change event.
   See [credentials.md](credentials.md) and
   [OAuth logins](credentials.md#oauth-logins). Use **Use a helper** or
   **Use a credential helper** to get the value of a secret from a
-  credential helper (see [Credential helpers](#credential-helpers)). The
-  **MCP servers** tab of the screen shows the MCP servers (see
-  [MCP servers](#mcp-servers)).
-- **Templates** lists the templates and the saved templates. The
-  **Kits** tab of the screen shows the kits (see [Kits](#kits)). Use
-  **Pull a template** and **Build a template** to get a template, and
-  **Remove** to remove one. Use **Save a sandbox** to save a sandbox as a template. You
-  can stop a running sandbox first, leave out paths, and also save the
-  workspace of a sandbox in mountless or clone mode. You can cancel a save
-  or a build. See [templates.md](templates.md) and
+  credential helper (see [Credential helpers](#credential-helpers)).
+- **Templates** lists the templates and the saved templates. A row shows
+  the name of a template first, and its registry under it. The button
+  beside the name copies the full reference. Use **Add a template** to get
+  a template (see [Add a template](#add-a-template)). Use **Build a
+  template** to build a template from your Dockerfile, and **Remove** to
+  remove a template. Use
+  **Save a sandbox** to save a sandbox as a template. Sandpit stops a
+  running sandbox for the save, then starts it again. You can leave out
+  paths, and also save the workspace of a sandbox in mountless or clone
+  mode. You can cancel a save or a build. See
+  [templates.md](templates.md) and
   [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
 - **Settings** has the settings of the daemon and of the app, the remote
   access of the daemon (see [Remote access](#remote-access)), the event
@@ -396,6 +628,27 @@ also reads the policy again when the daemon sends a change event.
 ![The Secrets screen](images/desktop/secrets.png)
 
 ![The Templates screen](images/desktop/templates.png)
+
+### Add a template
+
+The template of an agent is not in a registry. Sandpit builds it on your
+computer. The app does this before the first sandbox of the agent. To
+build the template before you need it:
+
+1. On the **Templates** screen, select **Add a template**.
+2. In the row of the agent, select **Build**.
+
+To download a template from a registry:
+
+1. On the **Templates** screen, select **Add a template**.
+2. Type the reference of the template, for example
+   `ghcr.io/itbm-labs/sandpit/base:1`.
+3. Select **Pull**.
+
+![The Add a template dialog](images/desktop/template-add.png)
+
+The **Templates** screen shows the progress of each build and download.
+You can cancel it.
 
 ### Credential helpers
 
@@ -539,9 +792,9 @@ when the daemon starts again. Your organisation can turn the plug-ins off.
 
 ### Kits
 
-The **Kits** tab of the **Templates** screen shows the kits on this
-computer. A kit adds tools and permissions to a sandbox. See
-[kits.md](kits.md). The tab has these parts:
+The **Kits** screen shows the kits on this computer. A kit adds tools and
+permissions to a sandbox. See [kits.md](kits.md). The screen has these
+parts:
 
 - **Kits**: the kits in the kit store, with their kind, capabilities,
   size and use. Use **Pull a kit** to pull a kit from a registry. Use
@@ -578,13 +831,13 @@ be private, so an error never shows its value. The app forgets the
 values of build arguments when the build starts. It keeps the values of
 kit arguments only while the inspection shows.
 
-![The Kits tab of the Templates screen](images/desktop/kits.png)
+![The Kits screen](images/desktop/kits.png)
 
 ### MCP servers
 
-The **MCP servers** tab of the **Secrets** screen shows the MCP server
-definitions of the daemon. The gateway of each sandbox connects to these
-servers for the agents. The keys and the OAuth tokens of a server stay
+The **MCP servers** screen shows the MCP server definitions of the
+daemon. The gateway of each sandbox connects to these servers for the
+agents. The keys and the OAuth tokens of a server stay
 on the host of the daemon. A sandbox never gets them.
 
 Each row shows the name and the scope of a server, its address or its
@@ -601,14 +854,14 @@ To add a remote server:
    `https://`.
 5. Select the transport: **Streamable HTTP**, or **SSE** for an older
    server.
-6. Select the authentication: **None**, **A secret from the Secrets tab**
+6. Select the authentication: **None**, **A secret from the Secrets screen**
    or **OAuth login**.
 7. For a secret, type the name of the secret and select how the gateway
    sends it.
 8. Select **Add**.
 
 The dialog takes the name of a secret, not its value. Set the value on
-the **Secrets** tab. To add a server that runs a program, use
+the **Secrets** screen. To add a server that runs a program, use
 `sandpit mcp add` or an environment file (see
 [environment-files.md](environment-files.md#mcp-servers)). The program
 runs in a helper sandbox.
@@ -646,9 +899,9 @@ The other buttons of a row:
   its scope.
 - **Details** shows the definition.
 - **Remove** removes the definition. The secrets stay on the **Secrets**
-  tab.
+  screen.
 
-![The MCP servers tab of the Secrets screen](images/desktop/mcp-servers.png)
+![The MCP servers screen](images/desktop/mcp-servers.png)
 
 ### MCP servers in a sandbox
 
@@ -665,7 +918,7 @@ also shows its helper sandbox.
   app removes the copy, so the sandbox uses the definition of all
   sandboxes again.
 - Select **Sign in** or **Check and approve** to open the **MCP servers**
-  tab of the **Secrets** screen.
+  screen.
 - Select **Show the tools** to list the tools of the servers that are
   ready. The sandbox must run. The list shows the description of each
   tool, and tells if the definition blocks the tool.
@@ -677,6 +930,33 @@ sandbox starts again.
 
 The names, descriptions and errors come from the MCP servers. The app
 shows them only as text.
+
+## Keyboard shortcuts
+
+These keys work in the main window. On macOS, press Cmd in place of Ctrl.
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+K | Find a sandbox, a screen or an action. |
+| Ctrl+N | Make a new sandbox. |
+| Ctrl+1 to Ctrl+8 | Go to a screen of the bar on the left side. |
+| Ctrl+, | Open the settings. |
+| / | Go to the filter of the **Sandboxes** screen. |
+| ? | Show the list of the shortcuts. |
+
+Ctrl+K opens the command palette. Type a part of a name, for example
+`stop web`. Use the arrow keys to select an entry, and press Enter. The
+palette also opens with **Find** in the bar on the left side.
+
+When the terminal or the display of a sandbox has the focus, the sandbox
+gets each key. To use a shortcut, select a part of the window that is not
+the terminal or the display. In a terminal, you can also press Ctrl+Shift+M
+(Cmd+Shift+M on macOS) first. The [Terminal tab](#the-terminal-tab) and the
+[Changes tab](#the-changes-tab) have more keys.
+
+In a menu, use the arrow keys, Home, End, or the first letter of an item.
+Escape closes a menu or a dialog. A click beside a dialog closes the dialog
+only when you changed nothing in it.
 
 ## The tray icon
 
@@ -712,7 +992,16 @@ On GNOME, the tray icon needs an extension (see
 
 With approvals on, a sandbox asks you before it connects to a host that no
 rule allows. The connection waits for your answer. When the time ends, the
-daemon denies the connection. To turn approvals on, and to set the time:
+daemon denies the connection.
+
+Approvals are off until you turn them on. With approvals off, the daemon
+denies each connection to a host that no rule allows, and it does not ask
+you. The **Approvals** screen then shows this, with the button **Turn on
+approvals**.
+
+![The Approvals screen with approvals off](images/desktop/approvals-off.png)
+
+To turn approvals on, and to set the time to answer:
 
 1. Go to **Settings** > **Approvals**.
 2. Select **Ask before a sandbox connects to a host that no rule allows**.
@@ -729,9 +1018,11 @@ credential.
 ### The approval window
 
 When a request arrives, the app shows a small approval window on top of
-the other windows. The window shows the oldest request: the sandbox, the
-host and port, and the process in the sandbox that made the request. The
-window shows the number of the other requests that wait.
+the other windows. The window shows the oldest request. The first line
+names the sandbox and the host. Below it, you see the process in the
+sandbox that made the request, and the time that is left to answer. Select
+**More details** to see the other values. The buttons always show, also
+when the text is long.
 
 ![The approval window](images/desktop/approval-window.png)
 
@@ -747,13 +1038,24 @@ The buttons of a network request are:
 A rule that an answer adds has the exact host and port of the request. It
 never has a wildcard.
 
+When other requests wait, the window shows their number. **Show all** opens
+[the Approvals view](#the-approvals-view). When the sandbox has more
+requests, **Deny all** denies them together.
+
+A sandbox can have 5 requests that wait at the same time. The daemon denies
+its next connections with no question. The window and the Approvals view
+tell you when a sandbox is at this limit. The **Network** tab of the
+sandbox shows the connections that the daemon denied.
+
 An SSH signature has **Allow once**, **Allow until the sandbox stops** and
 **Deny**. A web page has **Allow once**, **Allow for this sandbox** and
 **Deny**, with no **Allow always**.
 
 To protect you from a click by mistake, the buttons stay off for a short
-time (750 ms) after the window shows. The app also refuses an allow in
-this time. Press Escape to deny the request at the top of the window.
+time (750 ms) after the window shows. When another request takes the place
+of the first one, its buttons also stay off for this time. The app also
+refuses an allow in this time. Press Escape to deny the request at the top
+of the window.
 
 ### Kit approvals
 
@@ -790,7 +1092,18 @@ look at the permissions in the window first.
 
 The **Approvals** screen of the main window lists all requests that wait,
 with the same buttons. The number of the requests that wait shows next to
-**Approvals** in the bar.
+**Approvals** in the bar. The first line of a long request stays in view
+together with its buttons, so you always see which request you answer.
+
+The requests of one sandbox are together. When a sandbox has more than one
+request, two more buttons show:
+
+- **Allow all connections for this sandbox** allows its network requests,
+  and adds a rule for each host. It does not answer an SSH signature, a web
+  page or a kit approval. Answer these one by one.
+- **Deny all** denies each request of the sandbox.
+
+Both buttons show the number of the requests that they answer.
 
 ![The Approvals screen](images/desktop/approvals.png)
 
@@ -900,6 +1213,16 @@ With no tray, the app works without the icon:
   display through the daemon. The tab draws the screen as pixels on a
   canvas. It shows the desktop name and the errors of the display as plain
   text.
+- The page of the app cannot read the clipboard of your computer. **Paste**
+  in the menu of a terminal shows the text in a native dialog first, and
+  the page gets the text only when you confirm it. **Copy** writes only a
+  text that the page shows. A command in a terminal cannot read or write
+  the clipboard.
+- **Open** beside a published port gives the app only the numbers of the
+  port. The app makes the address from the list of the daemon.
+- The app keeps the last 10 folders of your new sandboxes in the file
+  `desktop-folders.json` in the state folder of Sandpit. Only your user can
+  read the file. To forget the folders, delete the file.
 - The **Display** tab never reads or writes the clipboard of your
   computer. It sends no clipboard text to the sandbox, and it ignores the
   clipboard text of the sandbox.
@@ -914,10 +1237,23 @@ The window of the app is empty or white on Linux.
     $ WEBKIT_DISABLE_DMABUF_RENDERER=1 sandpit-desktop
     ```
 
-The app shows "The app cannot reach the Sandpit daemon".
-:   Select **Start the daemon**. If the daemon does not start, run
-    `sandpit doctor`, and read the daemon log in **Settings** > **Daemon
-    log**. See [troubleshooting.md](troubleshooting.md).
+The app shows "The daemon does not run" or "The app cannot reach the Sandpit daemon".
+:   Select **Start the daemon**.
+
+The app shows "The daemon did not start".
+:   Read the error on the screen, and do the step that it gives. If the
+    error does not help, select **check this computer** to see the results
+    of `sandpit doctor`, or select **open the daemon log**. See
+    [troubleshooting.md](troubleshooting.md).
+
+A new sandbox stops at "Build the agent template".
+:   Read the last lines of the build output on the page of the work. A
+    common cause is a network connection that does not work.
+    Correct the problem, then select **Try again**.
+
+The message "This version of the daemon cannot stop a download" shows after a cancel.
+:   The daemon that runs is older than the app. The daemon continues the
+    download. Restart the daemon in **Settings** > **Daemon**.
 
 The tray icon does not show.
 :   Install a tray extension on GNOME (see
@@ -962,8 +1298,9 @@ The app does not start on Ubuntu 22.04 or Red Hat Enterprise Linux 9.
 ## Test the app
 
 The end-to-end tests of the app run the real app under Xvfb on Linux. The
-tests use a fake daemon, and two tests use a real daemon with the gVisor
-backend. The screenshots on this page come from these tests.
+tests use a fake daemon, two tests use a real daemon with no sandbox, and
+two tests use a real daemon with the gVisor backend. The screenshots on
+this page come from these tests.
 
 The fake daemon (`sandpit-desktop-fake`) gives the sandbox `claude-my-app`
 a demo desktop, so that you can try the **Display** tab with no real

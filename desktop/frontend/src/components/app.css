@@ -1,8 +1,8 @@
 /* Styles of the app: plain CSS with variables, light and dark, system
-   fonts only. */
+   fonts only. The attribute data-theme of the root element is the theme. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --font: system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, "Noto Sans", sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, monospace;
   --bg: #f6f7f9;
@@ -13,8 +13,12 @@
   --border: #d9dde5;
   --accent: #2f6fde;
   --accent-text: #ffffff;
+  --link: #2560c8;
   --hover: #e6eaf1;
+  --badge: #dbe0e9;
+  --badge-text: #475063;
   --danger: #c4372f;
+  --danger-text: #ffffff;
   --danger-bg: #fdecea;
   --warn: #9a6200;
   --warn-bg: #fff5d6;
@@ -25,25 +29,37 @@
   --radius: 6px;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151920;
+  --panel: #1d222b;
+  --sidebar: #191d25;
+  --text: #e5e8ee;
+  --muted: #9aa3b2;
+  --border: #2f3542;
+  --accent: #5a8ff0;
+  --accent-text: #0b1220;
+  --link: #7aa5f5;
+  --hover: #262c37;
+  --badge: #343c4a;
+  --badge-text: #bcc4d2;
+  --danger: #f0756c;
+  --danger-text: #2a0907;
+  --danger-bg: #3a1f1d;
+  --warn: #f0c060;
+  --warn-bg: #352a12;
+  --ok: #6fd18e;
+  --ok-bg: #16301f;
+  --info-bg: #1b2a44;
+  --shadow: 0 8px 28px rgb(0 0 0 / 50%);
+}
+
+/* Until the script of the page sets the theme (lib/theme.ts), the empty
+   window has the colour of the desktop. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
+    color-scheme: dark;
     --bg: #151920;
-    --panel: #1d222b;
-    --sidebar: #191d25;
-    --text: #e5e8ee;
-    --muted: #9aa3b2;
-    --border: #2f3542;
-    --accent: #5a8ff0;
-    --accent-text: #0b1220;
-    --hover: #262c37;
-    --danger: #f0756c;
-    --danger-bg: #3a1f1d;
-    --warn: #f0c060;
-    --warn-bg: #352a12;
-    --ok: #6fd18e;
-    --ok-bg: #16301f;
-    --info-bg: #1b2a44;
-    --shadow: 0 8px 28px rgb(0 0 0 / 50%);
   }
 }
 
@@ -67,11 +83,13 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--link);
   text-decoration: none;
 }
 
-a:hover {
+a:hover,
+p a:not(.btn),
+.muted a:not(.btn) {
   text-decoration: underline;
 }
 
@@ -97,11 +115,62 @@ code,
   color: var(--muted);
 }
 
+/* Text for a screen reader only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* Icons: one colour, the colour of the text. The pictures are masks and not
+   <svg> elements, so that a page never has an element that could hold
+   more than a shape. icons.css has them. */
+
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+@media (forced-colors: active) {
+  .icon {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  a .icon {
+    background: LinkText;
+  }
+
+  button .icon {
+    background: ButtonText;
+  }
+}
+
 /* Shell */
 
 .shell {
   display: grid;
-  grid-template-columns: 210px 1fr;
+  grid-template-columns: 210px minmax(0, 1fr);
   height: 100%;
 }
 
@@ -112,6 +181,8 @@ code,
   border-right: 1px solid var(--border);
   padding: 14px 10px;
   gap: 4px;
+  min-height: 0;
+  overflow: hidden auto;
 }
 
 .brand {
@@ -120,10 +191,49 @@ code,
   padding: 4px 10px 14px;
 }
 
-.nav-link {
+.nav-find {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 5px 8px 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-find:hover {
+  color: var(--text);
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 7px 10px;
   border-radius: var(--radius);
   color: var(--text);
@@ -134,19 +244,33 @@ code,
   text-decoration: none;
 }
 
-.nav-link[aria-current="page"] {
+.nav-link[aria-current] {
   background: var(--accent);
   color: var(--accent-text);
 }
 
+/* A number that asks the user to do something. */
 .nav-badge {
   min-width: 20px;
   padding: 0 6px;
   border-radius: 10px;
   background: var(--danger);
-  color: #fff;
+  color: var(--danger-text);
   font-size: 12px;
   text-align: center;
+}
+
+/* A number that only tells how many there are. */
+.count-badge {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--badge);
+  color: var(--badge-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .sidebar-foot {
@@ -157,6 +281,16 @@ code,
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.nav-help {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-help .icon {
+  display: none;
 }
 
 .dot {
@@ -176,11 +310,78 @@ code,
   background: var(--danger);
 }
 
+/* In a narrow window the sidebar has only the icons. The names stay for a
+   screen reader and in the tooltips. */
+@media (max-width: 999px) {
+  .shell {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+
+  .sidebar {
+    padding: 12px 8px;
+  }
+
+  .brand,
+  .nav-label,
+  .nav-find kbd,
+  .foot-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .nav-link,
+  .nav-find {
+    justify-content: center;
+    height: 36px;
+    padding: 0;
+  }
+
+  .nav-link .nav-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 10.5px;
+    line-height: 15px;
+  }
+
+  .sidebar-foot {
+    align-items: center;
+    padding: 10px 0 4px;
+    gap: 10px;
+  }
+
+  .sidebar-foot .dot {
+    margin: 0;
+  }
+
+  .nav-help {
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+  }
+
+  .nav-help .icon {
+    display: inline-block;
+  }
+}
+
 .main {
   display: flex;
   flex-direction: column;
   min-width: 0;
   overflow: auto;
+}
+
+/* The page gets the focus when the button that had it is gone. */
+main:focus {
+  outline: none;
 }
 
 .bare {
@@ -198,6 +399,18 @@ code,
   min-width: 0;
 }
 
+/* The page has the height of the window, and a part of it scrolls. In a
+   very low window the page scrolls. */
+.page.fill {
+  flex: 1 0 auto;
+  height: 100%;
+  min-height: 520px;
+}
+
+.page-title {
+  min-width: 0;
+}
+
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -210,6 +423,37 @@ code,
   margin: 0;
   font-size: 22px;
   font-weight: 650;
+}
+
+.title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.title-line h1 {
+  overflow-wrap: anywhere;
+}
+
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 0 2px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.crumbs li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.crumbs li + li::before {
+  content: "/";
+  margin: 0 7px;
 }
 
 .page-sub {
@@ -263,12 +507,82 @@ code,
 .btn.danger.solid {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--danger-text);
 }
 
 .btn.small {
   padding: 3px 8px;
   font-size: 12.5px;
+}
+
+.check,
+.field label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.check input {
+  margin-top: 2px;
+}
+
+.check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* A button with only an icon. */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+}
+
+/* Two or three buttons for one choice. */
+.segments {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.segments button {
+  font: inherit;
+  font-size: 12.5px;
+  padding: 3px 9px;
+  border: 0;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.segments button + button {
+  border-left: 1px solid var(--border);
+}
+
+.segments button:hover {
+  background: var(--hover);
+}
+
+.segments button[aria-pressed="true"] {
+  background: var(--badge);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.segments button:focus-visible {
+  outline-offset: -2px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .field {
@@ -297,6 +611,184 @@ select.input {
   background: var(--panel);
   color: var(--text);
   min-width: 0;
+}
+
+.field-error,
+.field-warn {
+  margin: 0;
+  font-size: 13px;
+}
+
+.field-error {
+  color: var(--danger);
+}
+
+.field-warn {
+  color: var(--warn);
+}
+
+/* The select has the same height and the same colours as the buttons
+   beside it, and its own arrow. */
+select.input {
+  appearance: none;
+  padding-right: 28px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 50%,
+    calc(100% - 10px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select.input:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+select.input option,
+select.input optgroup {
+  background-color: var(--panel);
+  color: var(--text);
+}
+
+@media (forced-colors: active) {
+  select.input {
+    appearance: auto;
+    padding-right: 8px;
+    background-image: none;
+  }
+}
+
+/* The boxes and the round buttons have the colours of the app. */
+:where(input[type="checkbox"], input[type="radio"]) {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  background: var(--panel);
+  vertical-align: -2px;
+}
+
+:where(input[type="radio"]) {
+  border-radius: 50%;
+}
+
+:where(input[type="checkbox"], input[type="radio"]):disabled {
+  opacity: 0.5;
+}
+
+:where(input[type="checkbox"]):is(:checked, :indeterminate),
+:where(input[type="radio"]):checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+:where(input[type="checkbox"]):checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--accent-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+:where(input[type="checkbox"]):indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: 5.5px 2px;
+  border: 0;
+  width: auto;
+  height: 2px;
+  transform: none;
+  background: var(--accent-text);
+}
+
+:where(input[type="radio"]):checked::after {
+  content: "";
+  position: absolute;
+  inset: 3.5px;
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+@media (forced-colors: active) {
+  :where(input[type="checkbox"], input[type="radio"]) {
+    appearance: auto;
+  }
+
+  :where(input[type="checkbox"], input[type="radio"])::after {
+    display: none;
+  }
+}
+
+.input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+textarea.input {
+  font: inherit;
+  resize: vertical;
+  min-height: 4em;
+}
+
+textarea.input.mono {
+  font-family: var(--mono);
+}
+
+/* A button that looks like a link, in a line of text. */
+.link-btn {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* A part of a form that the user opens. */
+.fold {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.fold > summary {
+  padding: 8px 12px;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: var(--radius);
+}
+
+.fold > summary:hover {
+  background: var(--hover);
+}
+
+.fold > summary .muted {
+  font-weight: 400;
+}
+
+.fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 12px 14px;
 }
 
 .row {
@@ -343,6 +835,11 @@ select.input {
   background: var(--info-bg);
 }
 
+.note h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
 .banner {
   margin: 0;
   border-radius: 0;
@@ -352,7 +849,11 @@ select.input {
 
 /* Tables */
 
+/* The columns of a table depend on the width of the table, not of the
+   window. The attributes data-low and data-mid of a table name its columns
+   that go away first: data-low="3 5" are the third and the fifth column. */
 .table-wrap {
+  container-type: inline-size;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -389,8 +890,48 @@ table.table {
   border-bottom: 0;
 }
 
+.table tbody tr {
+  background: var(--panel);
+}
+
 .table tbody tr:hover {
   background: var(--hover);
+}
+
+/* The actions of a row stay in view when the table is wider than the
+   window. */
+.table .actions-cell {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+}
+
+.table tbody .actions-cell {
+  background: inherit;
+}
+
+@container (max-width: 899px) {
+  .table[data-low~="2"] tr > :nth-child(2),
+  .table[data-low~="3"] tr > :nth-child(3),
+  .table[data-low~="4"] tr > :nth-child(4),
+  .table[data-low~="5"] tr > :nth-child(5),
+  .table[data-low~="6"] tr > :nth-child(6) {
+    display: none;
+  }
+}
+
+@container (max-width: 799px) {
+  .table[data-mid~="2"] tr > :nth-child(2),
+  .table[data-mid~="3"] tr > :nth-child(3),
+  .table[data-mid~="4"] tr > :nth-child(4),
+  .table[data-mid~="5"] tr > :nth-child(5),
+  .table[data-mid~="6"] tr > :nth-child(6) {
+    display: none;
+  }
+
+  .table .actions {
+    flex-wrap: wrap;
+  }
 }
 
 .table td.num,
@@ -400,12 +941,12 @@ table.table {
   font-variant-numeric: tabular-nums;
 }
 
-/* The clipped cells get narrower in a narrow window, so that the actions
-   of a table stay in view. */
+/* A clipped cell gets narrower with its table, so that the actions stay in
+   view. */
 .cell-clip {
   display: inline-block;
   vertical-align: middle;
-  max-width: clamp(120px, 17vw, 260px);
+  max-width: clamp(110px, 20cqi, 420px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -415,8 +956,68 @@ table.table {
   max-width: 130px;
 }
 
+.cell-clip.wide {
+  max-width: clamp(160px, 34cqi, 640px);
+}
+
 .cell-clip.name {
-  max-width: clamp(110px, 14vw, 220px);
+  max-width: clamp(110px, 18cqi, 320px);
+}
+
+/* A text that a user must read, for example a rule: at most three lines. */
+.cell-wrap {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.cell-wrap.host {
+  min-width: 26ch;
+}
+
+/* The reference of a template or a kit. */
+.ref-name {
+  display: inline-flex;
+  flex-direction: column;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.ref-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.ref-place {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.copy-btn {
+  flex: none;
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  background: var(--badge);
+  color: var(--text);
+}
+
+.copy-btn .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .actions {
@@ -432,6 +1033,10 @@ table.table {
   color: var(--muted);
 }
 
+.empty p {
+  margin: 0 0 12px;
+}
+
 /* Badges */
 
 .badge {
@@ -440,8 +1045,8 @@ table.table {
   border-radius: 10px;
   font-size: 12px;
   font-weight: 600;
-  background: var(--hover);
-  color: var(--muted);
+  background: var(--badge);
+  color: var(--badge-text);
   white-space: nowrap;
   max-width: 150px;
   overflow: hidden;
@@ -466,12 +1071,100 @@ table.table {
 
 .badge.info {
   background: var(--info-bg);
-  color: var(--accent);
+  color: var(--link);
 }
 
-.badge.mode {
-  margin-left: 6px;
-  font-weight: 500;
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Tabs: the views of one thing. */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 550;
+}
+
+.tab:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.tab[aria-current="page"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+/* The bar over the content of a tab or of a part of a screen. */
+.tab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.tab-toolbar .label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+/* Names and values, for example the details of a sandbox. */
+
+.details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+  margin: 0;
+}
+
+.details.boxed {
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.details dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.details dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plain-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
 }
 
 /* Dialogs */
@@ -494,22 +1187,152 @@ table.table {
   box-shadow: var(--shadow);
   width: min(520px, 100%);
   max-height: calc(100vh - 32px);
-  overflow: auto;
-  padding: 18px 20px;
+  padding: 18px 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
+.dialog.wide {
+  width: min(640px, 100%);
+}
+
+.dialog:focus {
+  outline: none;
+}
+
 .dialog h2 {
   margin: 0;
+  padding: 0 20px;
   font-size: 17px;
+}
+
+/* Only the body scrolls. Its padding leaves room for the focus ring of the
+   fields at its edge. */
+.dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 3px 20px;
+  margin: -3px 0;
 }
 
 .dialog-foot {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  margin-top: -15px;
+  padding: 14px 20px 0;
+  border-top: 1px solid transparent;
+}
+
+/* The body has more content below its lower edge. */
+.dialog-body[data-more="true"] ~ .dialog-foot {
+  border-top-color: var(--border);
+  box-shadow: 0 -9px 9px -9px rgb(0 0 0 / 45%);
+}
+
+.dialog-held {
+  margin: 0;
+  padding: 0 20px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: right;
+}
+
+/* The command palette and the list of the shortcuts */
+
+.backdrop:has(.palette) {
+  align-items: flex-start;
+  padding-top: 12vh;
+}
+
+.dialog.palette {
+  width: min(600px, 100%);
+  max-height: 70vh;
+  padding: 12px 0 0;
+  gap: 0;
+}
+
+.palette .dialog-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 3px 12px 0;
+}
+
+.palette-input {
+  padding: 9px 11px;
+  font-size: 15px;
+}
+
+.palette-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+}
+
+.palette-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 11px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.palette-item[aria-selected="true"] {
+  background: var(--info-bg);
+}
+
+.palette-label {
+  min-width: 0;
+}
+
+.palette-about {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-note {
+  margin: 0;
+  padding: 10px 11px;
+  color: var(--muted);
+}
+
+.palette-note:empty {
+  padding: 5px;
+}
+
+.shortcut-list {
+  margin: 0;
+}
+
+.shortcut-group {
+  font-size: 13.5px;
+  margin: 6px 0 -6px;
+}
+
+.shortcut-list > div {
+  display: flex;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.shortcut-list dt {
+  flex: 0 0 110px;
+}
+
+.shortcut-list dd {
+  margin: 0;
 }
 
 .placeholder {
@@ -520,8 +1343,9 @@ table.table {
 
 .menu {
   position: fixed;
-  z-index: 40;
+  z-index: 55;
   min-width: 180px;
+  max-width: min(520px, calc(100vw - 16px));
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -534,6 +1358,7 @@ table.table {
 .menu-item {
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   padding: 6px 10px;
   border: 0;
   border-radius: 4px;
@@ -545,6 +1370,19 @@ table.table {
 .menu-item:hover:not(:disabled),
 .menu-item:focus-visible {
   background: var(--hover);
+}
+
+/* The keys are not text, so that a letter key finds the item by its name. */
+.menu-item:has(.menu-keys) {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.menu-keys::after {
+  content: attr(data-keys);
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .menu-item:disabled {
@@ -562,4 +1400,146 @@ table.table {
 
 .nowrap .untrusted {
   overflow-wrap: normal;
+}
+
+/* Progress */
+
+.progress {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--hover);
+  overflow: hidden;
+}
+
+.progress.small {
+  height: 4px;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  transition: width 0.3s linear;
+}
+
+.progress.busy .progress-fill {
+  width: 35%;
+  animation: progress-busy 1.6s ease-in-out infinite;
+}
+
+@keyframes progress-busy {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(290%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill {
+    transition: none;
+  }
+
+  .progress.busy .progress-fill {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
+/* Messages on top of each screen (toasts) */
+
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  width: min(420px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.toast.ok {
+  border-left-color: var(--ok);
+}
+
+.toast.error {
+  border-left-color: var(--danger);
+}
+
+.toast p {
+  margin: 0;
+}
+
+.toast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.toast-title {
+  font-weight: 600;
+}
+
+.toast .hint {
+  color: var(--muted);
+}
+
+.toast-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The page that takes the place of a screen while the daemon is down */
+
+.no-daemon {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.no-daemon-box {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.no-daemon-box h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.no-daemon-box p {
+  margin: 0;
 }
