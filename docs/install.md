@@ -3,11 +3,15 @@
 This page tells you how to install Sandpit, prepare the host for the gVisor
 and libkrun backends, and start the daemon.
 
-> **There is no release yet.** The releases page has no files, so the
-> installer script and the packages do not work today. Build Sandpit from
-> source on Linux: follow [Install from source](#install-from-source), then
-> run [`sandpit setup`](#set-up-sandpit). The other parts of this page tell
-> what a release contains and how you install it.
+> **There is no final release yet.** The commands of this page that use the
+> latest release do not work today. Build Sandpit from source on Linux: follow
+> [Install from source](#install-from-source), then run
+> [`sandpit setup`](#set-up-sandpit). The other parts of this page tell what a
+> release contains and how you install it.
+>
+> The [releases page](https://github.com/itbm-labs/sandpit/releases) can have a
+> pre-release for tests. The page of a pre-release has the command that
+> installs it.
 
 The first release is for Linux hosts. The code also has the vz backend for
 macOS and the openvmm backend for Windows (see [macOS](#macos) and
@@ -1511,6 +1515,9 @@ newer, the next step depends on the way that you installed Sandpit:
 - Upgrade never installs a release with no good signature. To check the
   signature, it uses the public key that is in the release builds of
   Sandpit, or [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+- Upgrade installs only final releases. To go from one pre-release to the
+  next one, run the command on the page of the new pre-release. See the
+  [releases page](https://github.com/itbm-labs/sandpit/releases).
 - For a mirror of the releases, set `SANDPIT_INSTALL_URL`, as for the
   [installer script](#install-with-one-command).
 
