@@ -1,8 +1,9 @@
 # One round of the end-to-end tests of the vz backend. e2e-vz.yml calls this
 # workflow, and its comment at the top tells why the tests run in rounds.
 #
-# The job plan makes groups of the tests that have no result yet. Each group
-# runs on its own Mac and uploads its results at the end. A Mac that stops
+# The job plan makes groups of the tests that have no result yet, from the
+# number of VMs that each test starts (test/vzshard/vms.txt). Each group runs
+# on its own Mac and uploads its results at the end. A Mac that stops
 # uploads nothing, so its tests stay for the next round. The job e2e always
 # has a good result: the last job of e2e-vz.yml reads the results of the
 # tests.
@@ -22,8 +23,8 @@ on:
         description: "The label of a runner of GitHub, or self-hosted."
         required: true
         type: string
-      size:
-        description: "The largest number of tests on one Mac. 0 runs all tests on one Mac."
+      vms:
+        description: "The largest number of VMs that the tests of one Mac start. 0 runs all tests on one Mac."
         required: true
         type: number
 
@@ -61,8 +62,8 @@ jobs:
       - name: Make groups of the tests
         id: plan
         env:
-          SIZE: ${{ inputs.size }}
-        run: go run ./test/vzshard plan -tests "$RUNNER_TEMP/tests/tests.txt" -results "$RUNNER_TEMP/results" -size "$SIZE" | tee -a "$GITHUB_OUTPUT"
+          VMS: ${{ inputs.vms }}
+        run: go run ./test/vzshard plan -tests "$RUNNER_TEMP/tests/tests.txt" -results "$RUNNER_TEMP/results" -vms "$VMS" | tee -a "$GITHUB_OUTPUT"
 
   e2e:
     name: Tests (${{ inputs.round }}.${{ strategy.job-index }})
@@ -70,7 +71,7 @@ jobs:
     if: needs.plan.outputs.shards != '[]'
     runs-on: ${{ fromJSON(inputs.runner == 'self-hosted' && '["self-hosted","macOS","ARM64"]' || format('["{0}"]', inputs.runner)) }}
     # GitHub sees late that a Mac stopped. This limit ends the wait.
-    timeout-minutes: ${{ inputs.runner == 'self-hosted' && 240 || 30 }}
+    timeout-minutes: ${{ inputs.runner == 'self-hosted' && 240 || 25 }}
     continue-on-error: true
     strategy:
       fail-fast: false

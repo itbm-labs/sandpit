@@ -527,8 +527,11 @@ automatic test ran on a Mac that is not a virtual machine yet.
 For this reason, `e2e-vz.yml` runs the tests in rounds, with the program
 `test/vzshard`:
 
-- In a round, each Mac runs a few tests: at most eight in the first round,
-  then four, two and one. A Mac starts no more tests after 10 VMs.
+- In a round, each Mac runs a few tests. Together, the tests of one Mac start
+  at most 10 VMs in the first round, and fewer in the next rounds. The file
+  `test/vzshard/vms.txt` has the number of VMs of each test. The last job
+  prints the lines that need a change. You can add a new test there, but you
+  do not have to.
 - A Mac uploads its results at the end. The tests of a Mac that stopped have
   no result, so they run again in the next round.
 - A test that failed does not run again.
@@ -573,7 +576,7 @@ phase 2. Some tests need more than a gVisor host. The variables of
 
 | Feature | Unit tests (packages) | End-to-end tests |
 | --- | --- | --- |
-| Kits | `internal/kits`, `internal/templates`, `internal/templates/layoutstage`, `internal/approvals`, `internal/credentials`, `internal/oauth`, `internal/portfwd`, `internal/sshagent`, `internal/hostopen`, `internal/guestproto`, `internal/guest/agent`, `internal/gateway`, `internal/sandbox`, `internal/server`, `internal/cli`, `test/kittck/adapter` | `TestKitPull`, `TestKitBuild`, `TestKitCreate`, `TestKitLifecycle`, `TestKitApproval`, `TestKitWidening`, `TestKitNetworkV1`, `TestKitNetworkV2`, `TestKitNetworkPhases`, `TestKitNetworkApproval`, `TestKitCredential`, `TestKitOAuth`, `TestKitDockerAuth`, `TestKitRegistry`, `TestKitClipboard`, `TestKitDockerd`, `TestKitConfine`, `TestKitHostPort`, `TestKitSSH`, `TestKitOpenURL`, `TestKitAutoRestart`, `TestKitSessions`, `TestKitSbx`, `TestKitContext`, `TestKitVolumes`; `TestKitTCK` with `SANDPIT_E2E_KIT_TCK=1` (see [The kit conformance suites](#the-kit-conformance-suites)) |
+| Kits | `internal/kits`, `internal/templates`, `internal/templates/layoutstage`, `internal/approvals`, `internal/credentials`, `internal/oauth`, `internal/portfwd`, `internal/sshagent`, `internal/hostopen`, `internal/guestproto`, `internal/guest/agent`, `internal/gateway`, `internal/sandbox`, `internal/server`, `internal/cli`, `test/kittck/adapter` | `TestKitPull`, `TestKitBuild`, `TestKitCreate`, `TestKitLifecycle`, `TestKitApproval`, `TestKitWidening`, `TestKitNetworkV1`, `TestKitNetworkV2`, `TestKitNetworkPhases`, `TestKitNetworkApproval`, `TestKitCredential`, `TestKitOAuth`, `TestKitDockerAuth`, `TestKitRegistry`, `TestKitClipboard`, `TestKitDockerd`, `TestKitDockerdNoEngine`, `TestKitConfine`, `TestKitHostPort`, `TestKitSSH`, `TestKitOpenURL`, `TestKitAutoRestart`, `TestKitSessions`, `TestKitSbx`, `TestKitContext`, `TestKitVolumes`; `TestKitTCK` with `SANDPIT_E2E_KIT_TCK=1` (see [The kit conformance suites](#the-kit-conformance-suites)) |
 | MCP gateway | `internal/mcpdef`, `internal/mcpgw`, `internal/gateway`, `internal/credentials`, `internal/agents`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestMCPGatewayRemote`, `TestMCPGatewayFilterAndAuth`, `TestMCPGatewayStateful`, `TestMCPGatewayStdio`, `TestMCPPolicyMisuse`; `scripts/mcp-config-check.sh` (see [The MCP configuration check](#the-mcp-configuration-check)) |
 | MCP server (`sandpit mcp serve`) | `internal/mcpserve`, `internal/agents`, `internal/cli` | `TestMCPServe`, `TestMCPServeHTTP` |
 | Remote daemons, API tokens and scopes | `internal/tokens`, `internal/remotetls`, `internal/hostcreds`, `internal/daemon`, `internal/server`, `api`, `pkg/client`, `internal/cli` | `TestRemoteSSH`, `TestRemoteTLS`, `TestRemoteSocketNeedsToken`, `TestHostAddOverSSH`, `TestToken`, `TestTokenScopes`, `TestLocalToken`. The tests over SSH need `SANDPIT_E2E_SSHD`. |

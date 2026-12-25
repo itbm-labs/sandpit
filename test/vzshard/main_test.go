@@ -46,25 +46,24 @@ func TestPlanGivesEachTestOneTime(t *testing.T) {
 	dir := t.TempDir()
 	names := []string{"TestA", "TestB", "TestC", "TestD", "TestE", "TestF", "TestG"}
 	list := write(t, dir, "tests.txt", strings.Join(names, "\n")+"\n")
-	for _, size := range []string{"0", "1", "2", "3", "7", "100"} {
-		groups := plan(t, "-tests", list, "-results", filepath.Join(dir, "no-folder"), "-size", size)
+	for _, vms := range []string{"0", "1", "6", "9", "21", "100"} {
+		groups := plan(t, "-tests", list, "-results", filepath.Join(dir, "no-folder"), "-vms", vms)
 		var got []string
 		for _, g := range groups {
 			f := strings.Fields(g)
 			if len(f) == 0 {
-				t.Errorf("size %s: an empty group", size)
+				t.Errorf("%s VMs: an empty group", vms)
 			}
 			got = append(got, f...)
 		}
 		slices.Sort(got)
 		if !slices.Equal(got, names) {
-			t.Errorf("size %s: the groups have the tests %v", size, got)
+			t.Errorf("%s VMs: the groups have the tests %v", vms, got)
 		}
-		if size == "3" && len(groups) != 3 {
-			t.Errorf("size 3: got %d groups, want 3", len(groups))
-		}
-		if size == "0" && len(groups) != 1 {
-			t.Errorf("size 0: got %d groups, want 1", len(groups))
+		// vms.txt does not have these tests, so each one counts as
+		// unknownVMs VMs.
+		if want, ok := map[string]int{"0": 1, "1": 7, "6": 4, "9": 3, "21": 1}[vms]; ok && len(groups) != want {
+			t.Errorf("%s VMs: got %d groups, want %d", vms, len(groups), want)
 		}
 	}
 }
@@ -75,25 +74,25 @@ func TestPlanLeavesOutTestsWithAResult(t *testing.T) {
 	res := filepath.Join(dir, "results")
 	write(t, res, "round-1-0/"+resultFile, `{"test":"TestA","outcome":"pass","attempt":1}`+"\n"+`{"test":"TestB","outcome":"fail","attempt":1}`+"\n"+`{"test":"TestC","outc`)
 	write(t, res, "round-1-1/"+resultFile, `{"test":"TestD","outcome":"","attempt":1}`+"\n")
-	if got := plan(t, "-tests", list, "-results", res, "-size", "5"); !slices.Equal(got, []string{"TestC TestD"}) {
+	if got := plan(t, "-tests", list, "-results", res, "-vms", "10"); !slices.Equal(got, []string{"TestC TestD"}) {
 		t.Errorf("got the groups %q", got)
 	}
 	// All tests have a result: the list is empty, and not null.
 	write(t, res, "round-2-0/"+resultFile, `{"test":"TestC","outcome":"skip","attempt":1}`+"\n"+`{"test":"TestD","outcome":"pass","attempt":1}`+"\n")
 	var out bytes.Buffer
-	if err := run([]string{"plan", "-tests", list, "-results", res, "-size", "5"}, &out); err != nil || out.String() != "shards=[]\n" {
+	if err := run([]string{"plan", "-tests", list, "-results", res, "-vms", "10"}, &out); err != nil || out.String() != "shards=[]\n" {
 		t.Errorf("got %q, %v", out.String(), err)
 	}
 	// A second attempt of the workflow run starts again.
 	write(t, res, "again/"+resultFile, `{"test":"TestA","outcome":"pass","attempt":2}`+"\n")
-	if got := plan(t, "-tests", list, "-results", res, "-size", "1"); !slices.Equal(got, []string{"TestB", "TestC", "TestD"}) {
+	if got := plan(t, "-tests", list, "-results", res, "-vms", "1"); !slices.Equal(got, []string{"TestB", "TestC", "TestD"}) {
 		t.Errorf("second attempt: got the groups %q", got)
 	}
 }
 
 func TestPlanRefusesOtherNames(t *testing.T) {
 	list := write(t, t.TempDir(), "tests.txt", "TestA\nTestB$(id)\n")
-	if err := run([]string{"plan", "-tests", list, "-size", "5"}, &bytes.Buffer{}); err == nil {
+	if err := run([]string{"plan", "-tests", list, "-vms", "10"}, &bytes.Buffer{}); err == nil {
 		t.Error("plan accepts a name that is not the name of a test")
 	}
 }
@@ -212,5 +211,37 @@ func TestErrorLines(t *testing.T) {
 	}
 	if got := errorLines("a_test.go:1: "+strings.Repeat("x", 2000), 1); len(got) != 1001 {
 		t.Errorf("a long line has %d bytes", len(got))
+	}
+}
+
+func TestSplitByVMs(t *testing.T) {
+	known := map[string]int{"TestBig": 9, "TestHuge": 20, "TestMid": 4, "TestSmall": 1, "TestNone": 0}
+	got := split([]string{"TestNone", "TestSmall", "TestMid", "TestBig", "TestNew", "TestHuge"}, known, 10)
+	want := []string{"TestHuge", "TestBig TestSmall", "TestMid TestNew TestNone"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got the groups %q, want %q", got, want)
+	}
+}
+
+func TestReadVMs(t *testing.T) {
+	known, err := readVMs(vmsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(known) == 0 {
+		t.Error("vms.txt has no test")
+	}
+	for _, bad := range []string{"TestA", "TestA x", "TestA -1", "Other 1", "TestA 1\nTestA 2"} {
+		if _, err := readVMs(bad); err == nil {
+			t.Errorf("readVMs(%q) gave no error", bad)
+		}
+	}
+	done := map[string]result{
+		"TestA": {Outcome: pass, VMs: 2}, "TestB": {Outcome: pass, VMs: 3},
+		"TestC": {Outcome: fail, VMs: 1}, "TestD": {Outcome: pass, VMs: 0},
+	}
+	got := wrongVMs([]string{"TestA", "TestB", "TestC", "TestD", "TestE"}, done, map[string]int{"TestA": 2, "TestB": 1, "TestC": 5})
+	if want := []string{"TestB 3", "TestD 0"}; !slices.Equal(got, want) {
+		t.Errorf("the new lines are %q, want %q", got, want)
 	}
 }

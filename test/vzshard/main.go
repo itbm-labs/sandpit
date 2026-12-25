@@ -11,7 +11,7 @@
 //
 // Usage:
 //
-//	vzshard plan -tests FILE -results DIR -size N
+//	vzshard plan -tests FILE -results DIR -vms N
 //	vzshard run -bin FILE [-dir DIR] [-vms N] -out DIR TEST...
 //	vzshard report -tests FILE -results DIR [-summary FILE]
 //
@@ -19,12 +19,18 @@
 // each string has the names of the tests of one Mac. run runs each test in
 // its own process and writes DIR/results.jsonl. report writes a summary, and
 // it fails when a test failed or when too many tests have no result.
+//
+// The file vms.txt has the number of VMs that a test starts. plan uses it to
+// give each Mac about the same number of VMs, and report tells which numbers
+// are wrong.
 package main
 
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -61,6 +67,14 @@ const (
 	maxErrorLines = 40
 )
 
+// vmsFile has a line with the name and the number of VMs of each known test.
+//
+//go:embed vms.txt
+var vmsFile string
+
+// unknownVMs is the number of VMs of a test that vms.txt does not have.
+const unknownVMs = 3
+
 // maxMissing is the part of the tests, in percent, that can have no result
 // in a good report.
 const maxMissing = 10
@@ -94,11 +108,11 @@ func run(args []string, out io.Writer) error {
 	results := f.String("results", "", "the `DIR` with the result files of the earlier rounds")
 	switch args[0] {
 	case "plan":
-		size := f.Int("size", 0, "the largest number of tests on one Mac; 0 gives one group with all tests")
+		vms := f.Int("vms", 0, "the largest number of VMs of the tests of one Mac; 0 gives one group with all tests")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}
-		return planCmd(*tests, *results, *size, out)
+		return planCmd(*tests, *results, *vms, out)
 	case "run":
 		bin := f.String("bin", "", "the test program")
 		dir := f.String("dir", ".", "the folder in which the tests run")
@@ -119,7 +133,7 @@ func run(args []string, out io.Writer) error {
 }
 
 // planCmd writes the groups of the tests that have no result.
-func planCmd(tests, results string, size int, out io.Writer) error {
+func planCmd(tests, results string, vms int, out io.Writer) error {
 	all, err := readTests(tests)
 	if err != nil {
 		return err
@@ -128,7 +142,11 @@ func planCmd(tests, results string, size int, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	groups := split(missing(all, done), size)
+	known, err := readVMs(vmsFile)
+	if err != nil {
+		return err
+	}
+	groups := split(missing(all, done), known, vms)
 	b, err := json.Marshal(groups)
 	if err != nil {
 		return err
@@ -137,26 +155,79 @@ func planCmd(tests, results string, size int, out io.Writer) error {
 	return err
 }
 
-// split divides tests into groups of at most size tests. Tests that are
-// near each other in the list use the same features and often have the same
-// cost, so each group gets tests from the whole list.
-func split(tests []string, size int) []string {
+// split divides tests into groups that start at most vms VMs each. A test
+// that starts more VMs gets a group of its own. A test with no VM counts as
+// half a VM, because it needs time too.
+func split(tests []string, known map[string]int, vms int) []string {
 	groups := []string{}
 	if len(tests) == 0 {
 		return groups
 	}
-	if size <= 0 {
-		size = len(tests)
+	if vms <= 0 {
+		return append(groups, strings.Join(tests, " "))
 	}
-	n := (len(tests) + size - 1) / size
-	for i := range n {
-		var g []string
-		for j := i; j < len(tests); j += n {
-			g = append(g, tests[j])
+	// The cost is the number of VMs times two.
+	cost := func(t string) int {
+		n, ok := known[t]
+		if !ok {
+			n = unknownVMs
 		}
-		groups = append(groups, strings.Join(g, " "))
+		return max(1, 2*n)
+	}
+	// The large tests come first, and each test goes to the first group with
+	// enough room.
+	sorted := slices.Clone(tests)
+	slices.SortStableFunc(sorted, func(a, b string) int { return cmp.Compare(cost(b), cost(a)) })
+	var sums []int
+	for _, t := range sorted {
+		i := slices.IndexFunc(sums, func(sum int) bool { return sum+cost(t) <= 2*vms })
+		if i < 0 {
+			sums = append(sums, cost(t))
+			groups = append(groups, t)
+			continue
+		}
+		sums[i] += cost(t)
+		groups[i] += " " + t
 	}
 	return groups
+}
+
+// readVMs reads the lines of vms.txt. A line that starts with # is a
+// comment.
+func readVMs(text string) (map[string]int, error) {
+	known := map[string]int{}
+	for l := range strings.Lines(text) {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		name, num, _ := strings.Cut(l, " ")
+		n, err := strconv.Atoi(num)
+		if err != nil || n < 0 || !testName.MatchString(name) {
+			return nil, fmt.Errorf("vms.txt: %q is not the name of a test and its number of VMs", l)
+		}
+		if _, ok := known[name]; ok {
+			return nil, fmt.Errorf("vms.txt: %s has two lines", name)
+		}
+		known[name] = n
+	}
+	return known, nil
+}
+
+// wrongVMs returns the lines that vms.txt needs for the tests that passed
+// with another number of VMs, and for the tests that it does not have.
+func wrongVMs(all []string, done map[string]result, known map[string]int) []string {
+	var lines []string
+	for _, t := range all {
+		r, ok := done[t]
+		if !ok || r.Outcome != pass {
+			continue
+		}
+		if n, ok := known[t]; !ok || n != r.VMs {
+			lines = append(lines, fmt.Sprintf("%s %d", t, r.VMs))
+		}
+	}
+	return lines
 }
 
 // missing returns the tests that have no result, in the order of all.
@@ -467,6 +538,11 @@ func report(all []string, done map[string]result, out io.Writer) (string, error)
 	if len(lost) > 0 {
 		fmt.Fprintf(&md, "\nNo result, because each Mac that ran them stopped: `%s`\n", strings.Join(lost, "`, `"))
 		fmt.Fprintf(out, "::warning::no result, because each Mac that ran them stopped: %s\n", strings.Join(lost, ", "))
+	}
+	if known, err := readVMs(vmsFile); err != nil {
+		return md.String(), err
+	} else if wrong := wrongVMs(all, done, known); len(wrong) > 0 {
+		fmt.Fprintf(out, "::group::New lines for test/vzshard/vms.txt\n%s\n::endgroup::\n", strings.Join(wrong, "\n"))
 	}
 	switch {
 	case len(failed) > 0:

@@ -199,7 +199,7 @@ jobs:
     with:
       round: 1
       runner: ${{ inputs.runner || 'macos-15-intel' }}
-      size: ${{ inputs.runner != 'self-hosted' && 8 || 0 }}
+      vms: ${{ inputs.runner != 'self-hosted' && 10 || 0 }}
 
   round-2:
     name: Round 2
@@ -209,7 +209,7 @@ jobs:
     with:
       round: 2
       runner: ${{ inputs.runner || 'macos-15-intel' }}
-      size: ${{ inputs.runner != 'self-hosted' && 4 || 0 }}
+      vms: ${{ inputs.runner != 'self-hosted' && 8 || 0 }}
 
   round-3:
     name: Round 3
@@ -219,7 +219,7 @@ jobs:
     with:
       round: 3
       runner: ${{ inputs.runner || 'macos-15-intel' }}
-      size: ${{ inputs.runner != 'self-hosted' && 2 || 0 }}
+      vms: ${{ inputs.runner != 'self-hosted' && 5 || 0 }}
 
   round-4:
     name: Round 4
@@ -229,7 +229,7 @@ jobs:
     with:
       round: 4
       runner: ${{ inputs.runner || 'macos-15-intel' }}
-      size: 1
+      vms: 1
 
   result:
     name: End-to-end tests (vz)
