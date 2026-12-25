@@ -169,12 +169,13 @@ Other rules:
 
 ### Network rules
 
-The `network` key has four lists:
+The `network` key has five lists:
 
 ```yaml
 network:
   allow: ["api.stripe.com:443", "*.npmjs.org"]
   groups: [playwright]
+  github_repos: ["octo-org/octo-app", "octo-org/octo-docs:ro"]
   deny: ["telemetry.example.com"]
   http:
     - hosts: [api.github.com]
@@ -192,6 +193,12 @@ network:
   that the sandbox can connect to. `sandpit policy groups` lists them. Each
   name becomes one group rule. A daemon with an earlier version has no
   groups, and `env up` then stops with an error.
+- `github_repos` are the only repositories on GitHub that the sandbox can
+  use, each as `OWNER/NAME`. With `:ro` at the end, the sandbox cannot push.
+  Each repository becomes some HTTP rules and one network rule. See
+  [One repository on GitHub](network-policy.md#one-repository-on-github). The
+  word `origin` does not work here, because an agent can change the Git remote
+  of the workspace.
 - Each `http` item becomes one HTTP rule. `decision` is `allow` (the
   default) or `deny`. `methods` are HTTP methods in upper case, or `ANY`.
   Each path starts with `/`. A path has no spaces, `?`, `#`, empty

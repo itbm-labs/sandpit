@@ -120,6 +120,9 @@ type Server struct {
 	// NoGroups makes the fake a daemon that has no groups of hosts (see
 	// policygroups.go).
 	NoGroups bool
+	// RefuseRuleKind is a kind of a rule that the fake refuses, as a daemon
+	// with a rule of the other decision for the same hosts does.
+	RefuseRuleKind api.RuleKind
 	// ReloadResult, if set, is the answer of POST /v1/system/reload.
 	ReloadResult *api.ReloadResult
 	// CheckResult, if set, is the answer of POST /v1/policy/check.

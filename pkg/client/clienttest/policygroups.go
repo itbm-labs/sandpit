@@ -45,6 +45,8 @@ func (s *Server) checkRuleKind(c api.PolicyRuleCreate) (hosts []string, e *api.E
 	}
 	groups := deref(c.Groups)
 	switch {
+	case c.Kind == s.RefuseRuleKind && c.Kind != "":
+		return bad("policy rule conflict")
 	case c.Groups != nil && s.NoGroups:
 		return bad("bad JSON body: unknown field \"groups\"")
 	case c.Kind == api.Group && s.NoGroups:

@@ -482,6 +482,9 @@ func (v *validator) loopback(field string, hosts []string) {
 	}
 }
 
+// githubRules is the largest number of rules of one repository.
+const githubRules = 5
+
 // groups checks the names of groups of hosts.
 func (v *validator) groups(field string, names []string) {
 	for i, n := range names {
@@ -577,7 +580,7 @@ func rulePathError(p string) string {
 
 func (v *validator) network(s *Spec, field string) {
 	n := s.Network
-	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP) + len(n.Groups); total > MaxRules {
+	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP) + len(n.Groups) + githubRules*len(n.GitHubRepos); total > MaxRules {
 		v.add(field, "the entry has %d network rules; the limit is %d", total, MaxRules)
 		return
 	}
@@ -585,6 +588,15 @@ func (v *validator) network(s *Spec, field string) {
 	v.loopback(field+".allow", n.Allow)
 	v.hosts(field+".deny", n.Deny)
 	v.groups(field+".groups", n.Groups)
+	for i, r := range n.GitHubRepos {
+		sub := index(field+".github_repos", i)
+		if !v.text(sub, r, maxShortText, false) {
+			continue
+		}
+		if _, err := ParseGitHubRepo(r); err != nil {
+			v.add(sub, "%s", cleanText(err.Error(), 256))
+		}
+	}
 	v.ruleConflicts(n, field)
 	for i, r := range n.HTTP {
 		sub := index(field+".http", i)

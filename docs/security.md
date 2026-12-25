@@ -1183,8 +1183,8 @@ limits:
 - **Data that leaves through an allowed host.** For example, the agent can
   use the `github` secret. It can then push to each repository that your
   token can write to. Use a fine-grained token with access to one
-  repository, and HTTP rules. See
-  [HTTP method and path rules](network-policy.md#http-method-and-path-rules).
+  repository, and the rules for
+  [one repository on GitHub](network-policy.md#one-repository-on-github).
 - **Uploads with the key of an attacker.** The `balanced` preset allows many
   model APIs, code hosts and registries. A hostile instruction can give the
   agent a key for one of them, and the agent can upload your files to the

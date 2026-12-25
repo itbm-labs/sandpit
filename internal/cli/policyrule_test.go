@@ -74,7 +74,7 @@ func TestPolicyRuleNoKind(t *testing.T) {
 		{[]string{"allow", "api.github.com", "--method", "GET", "--path", "/repos/**"}, "Run: sandpit policy allow http api.github.com --method GET --path '/repos/**'\n"},
 		{[]string{"allow", "playwright", "rust"}, "Run: sandpit policy allow group playwright rust\n"},
 		{[]string{"allow", "localhost"}, "Run: sandpit policy allow network localhost\n"},
-		{[]string{"allow", "dns", "a.com"}, `unknown rule kind "dns": use network, http or group`},
+		{[]string{"allow", "dns", "a.com"}, `unknown rule kind "dns": use network, http, group or github-repo`},
 		{[]string{"deny", "playwright"}, `unknown rule kind "playwright": use network or http`},
 	} {
 		if code := h.run(append([]string{"policy"}, tt.args...)...); code != 125 || !strings.Contains(h.errs(), tt.want) || strings.Contains(h.errs(), "hunter2") {

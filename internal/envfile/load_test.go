@@ -257,6 +257,8 @@ func TestParseErrors(t *testing.T) {
 		{"http localhost", entry("    network: {http: [{hosts: [localhost]}]}\n"), ":4:31: sandboxes.web.network.http[0].hosts[0]: ", "host.sandpit.internal:PORT"},
 		{"unknown group", entry("    network: {groups: [rust, playwrigth]}\n"), ":4:30: sandboxes.web.network.groups[1]: ", "no group \"playwrigth\""},
 		{"group control character", entry("    network: {groups: [\"a\\u0007\"]}\n"), ":4:24: sandboxes.web.network.groups[0]: ", "control character"},
+		{"github repository", entry("    network: {github_repos: [octo/app, \"octo/app:ro\", octo]}\n"), ":4:55: sandboxes.web.network.github_repos[2]: ", "OWNER/NAME"},
+		{"github origin", entry("    network: {github_repos: [origin]}\n"), ":4:30: sandboxes.web.network.github_repos[0]: ", "has no meaning in this file"},
 		{"allow and deny", entry("    network: {allow: [a.example], deny: [a.example]}\n"), "", "is in allow and in deny"},
 		{"allow and deny canonical", entry("    network: {allow: [a.example], deny: [A.Example.]}\n"), ":4:42: sandboxes.web.network.deny[0]: ", "is in allow and in deny"},
 		{"http allow and deny", entry("    network:\n      http:\n        - {hosts: [a.example, b.example], paths: [/a]}\n        - {decision: deny, hosts: [b.example, a.example], paths: [/b]}\n"),

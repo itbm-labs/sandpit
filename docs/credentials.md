@@ -462,7 +462,8 @@ for a service counts:
 - The token of `github` gives the agents all rights that the token has on
   GitHub. Thus the default answer for `github` is no, and `sandpit setup
   --yes` does not import it. `--all` imports it. A fine-grained token with
-  access to one repository is safer.
+  access to one repository is safer. To limit the sandbox too, see
+  [One repository on GitHub](network-policy.md#one-repository-on-github).
 - The command does not copy an account login of an agent, for example a
   Claude, ChatGPT or Google account. The refresh token of such a login can
   change at each use. With a copy, the agent on your computer or the

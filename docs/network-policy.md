@@ -477,6 +477,75 @@ The guest trusts this CA. A program that pins its certificates, or that has
 its own trust store, can fail on such a host. See
 [Troubleshooting](troubleshooting.md#tls-errors-on-intercepted-hosts).
 
+### One repository on GitHub
+
+The `balanced` preset allows GitHub completely. Your token decides which
+repositories the agent can change, and the agent can read each public
+repository. To let a sandbox use only one repository:
+
+```console
+$ sandpit policy allow github-repo octo-org/octo-app --sandbox claude-my-app
+```
+
+- In place of `OWNER/NAME`, you can give the URL of the repository, or
+  `origin` for the Git remote of the current folder. An agent in direct mode
+  can change this remote, so look at the repository that the command prints.
+- With `--read-only`, the sandbox can clone and read the repository, and it
+  cannot push or change something with the API.
+- For more repositories, run the command one time for each of them.
+- In `sandpit.yaml`, use
+  [`network.github_repos`](environment-files.md#network-rules).
+
+The command adds normal rules, which `sandpit policy ls` shows. To remove
+them, use `sandpit policy rm` with their IDs. The rules work with each preset:
+
+| Host | What the sandbox can do |
+| --- | --- |
+| `github.com` | Clone, fetch and push over HTTPS, Git LFS, the web pages and the releases of the repository |
+| `api.github.com`, `uploads.github.com` | The REST API of the repository: the paths `/repos/OWNER/NAME/**` |
+| `raw.githubusercontent.com`, `codeload.github.com` | Read the files and the archives of the repository |
+| `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | All downloads. GitHub makes a signed URL for each file, and the URL does not name the repository. |
+
+These things do not work with the rules:
+
+- **GraphQL.** Its requests do not name a repository in the path, so a rule
+  can only open it for each repository of your token. `gh pr` and `gh issue`
+  use GraphQL. Use the REST API in place of them:
+
+  ```console
+  $ gh api repos/octo-org/octo-app/pulls -f title="Correct the parser" -f head=fix-parser -f base=main
+  ```
+
+  To open GraphQL, add a rule for the path `/graphql` with the method `POST`.
+  The agent can then read and change each repository of the token.
+- **Git over SSH.** SSH does not show the name of the repository to the
+  gateway. Use an `https://` remote.
+- **Other paths of the API**, for example `/user`, `/search` and `/gists`. The
+  next pages of some lists have URLs such as `/repositories/123/issues`. Add
+  a rule for the path with the number of your repository.
+- **Downloads from other repositories**, for example a tool from the releases
+  of another project. Add the command for that repository with `--read-only`.
+- **A renamed repository, and another letter case.** GitHub accepts the old
+  name and each letter case, but the rules have only the name that you give.
+  Use the present name, in the same form as in the URL of the Git remote.
+
+These things stay open:
+
+- An older `allow: http` rule for one of these hosts. A request needs to match
+  only one `allow: http` rule. The command names each such rule, and gives the
+  command that removes it.
+- The other hosts of GitHub, when a rule or the `allow-all` preset opens them.
+  `gist.github.com` takes a push to a gist, and `ssh.github.com` takes Git
+  over SSH. `balanced` does not allow these two hosts.
+- `ghcr.io` and the other hosts of GitHub Packages. Their paths name an owner
+  and a package, not a repository.
+- A fork. `POST /repos/OWNER/NAME/forks` is a path of the repository, and it
+  makes a repository in another account when your token permits it.
+
+The rules limit the sandbox, and not your token. For a second limit, use a
+[fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+for the same repository.
+
 ## Keys that are not yours
 
 The `balanced` preset allows the hosts of many model APIs and code hosts.
@@ -1507,6 +1576,7 @@ gateway refuses the connection. See
 
 | Task | Command or rule |
 | --- | --- |
+| Let a sandbox use only one repository on GitHub | `sandpit policy allow github-repo OWNER/NAME --sandbox NAME` |
 | Allow what a tool needs | `sandpit policy groups`, then `sandpit policy allow group NAME --sandbox NAME` |
 | Find out what the policy blocked | `sandpit policy log --summary --decision deny --since 1d` |
 | Git over SSH to GitHub | `sandpit policy allow network github.com:22`, and `--ssh-agent --ssh-key KEY` when you make the sandbox (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
