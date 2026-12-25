@@ -21,8 +21,10 @@ import (
 
 // fakeTerm is a terminal for tests.
 type fakeTerm struct {
-	mu       sync.Mutex
-	isTerm   bool
+	mu     sync.Mutex
+	isTerm bool
+	// outFile tells that the output is not a terminal.
+	outFile  bool
 	password string
 	raw      int
 	restored int
@@ -31,7 +33,7 @@ type fakeTerm struct {
 }
 
 func (f *fakeTerm) StdinIsTerminal() bool  { return f.isTerm }
-func (f *fakeTerm) StdoutIsTerminal() bool { return f.isTerm }
+func (f *fakeTerm) StdoutIsTerminal() bool { return f.isTerm && !f.outFile }
 
 func (f *fakeTerm) MakeRaw() (func() error, error) {
 	f.mu.Lock()

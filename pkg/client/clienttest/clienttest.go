@@ -138,6 +138,9 @@ type Server struct {
 	// SensitiveFolders are the host folders that a create request must
 	// accept with allow_sensitive_folders, with the text of the error.
 	SensitiveFolders map[string]string
+	// Conversation tells that the agent of each sandbox has an earlier
+	// conversation.
+	Conversation bool
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
 	// MirrorBytes is the size of the cache of the registry mirror (see
@@ -636,6 +639,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		Shadows:   req.Shadows,
 		Warnings:  &[]string{},
 		Labels:    labels,
+		AgentArgs: req.AgentArgs,
 	}
 	if req.Mode != nil {
 		sb.Mode = *req.Mode
@@ -697,6 +701,12 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 				return
 			}
 		}
+	}
+	if req.StartAgent != nil && !s.hasFeatureLocked(api.FeatureAgentRun) ||
+		req.AgentConfig != nil && !s.hasFeatureLocked(api.FeatureAgentConfig) {
+		// An old daemon refuses a field that it does not know.
+		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown field", "")
+		return
 	}
 	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start

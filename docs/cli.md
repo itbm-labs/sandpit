@@ -77,6 +77,9 @@ sandpit create AGENT [PATH...] [-- AGENT_ARGS...] [flags]
 Create makes a sandbox for a folder (default: the current folder) and an
 agent, and starts it. If the sandbox exists, create returns it.
 
+The sandbox keeps the arguments after --: the agent gets them at each start.
+For the arguments of one run, use sandpit run AGENT -- ARGS.
+
 When the host has no credential for the agent, create asks you to log in or
 to set a key. With no terminal, or with --no-input, it shows a warning.
 
@@ -321,6 +324,18 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The arguments after -- are for this run of the agent. The sandbox does not
+keep them. When the agent runs already, it cannot get arguments: run says so
+and offers to attach.
+
+With --continue, the agent goes on with its last conversation, for example
+after a stop of the sandbox. When there is none, it starts a new one.
+
+With --prompt, the agent does one task and ends. It gets no terminal, so the
+output is clean. Run sends its input to the agent, and returns the exit code
+of the agent. The agent also gets no terminal when the input or the output
+of run is not a terminal.
+
 When the host has no credential for the agent of a new sandbox, run asks you
 to log in or to set a key. With no terminal, or with --no-input, it shows a
 warning.
@@ -352,6 +367,7 @@ Options:
 | --- | --- |
 | `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--continue` | Go on with the last conversation of the agent in the sandbox. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -372,6 +388,7 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--prompt STRING` | Give the agent this one task, with no terminal, and end; - reads the task from the input. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
@@ -384,6 +401,9 @@ Examples:
 
 ```console
 $ sandpit run claude
+$ sandpit run claude --continue
+$ sandpit run claude --prompt "fix the failing test"
+$ git diff | sandpit run claude --prompt "review this change"
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone

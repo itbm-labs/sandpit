@@ -27,6 +27,9 @@ type attachOpts struct {
 	detachKeys bool
 	// closeStdin sends close-stdin at EOF of stdin.
 	closeStdin bool
+	// ended, when it is not nil, is set to true when the session ended and
+	// gave its exit code.
+	ended *bool
 }
 
 // attachExec attaches the terminal to a command session. It returns nil
@@ -150,6 +153,9 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 		return &sandpitError{msg: "the connection to the session closed before the command exited"}
 	case err != nil:
 		return err
+	}
+	if o.ended != nil {
+		*o.ended = true
 	}
 	return exitFor(code)
 }

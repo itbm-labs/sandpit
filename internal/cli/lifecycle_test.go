@@ -30,17 +30,19 @@ func TestRunCreateBody(t *testing.T) {
 	var got map[string]any
 	h.body("POST", "/v1/sandboxes", &got)
 	want := map[string]any{
-		"agent":      "claude",
-		"name":       "box",
-		"workspace":  ws,
-		"mode":       "direct",
-		"template":   "registry.example.com/team/claude-code:1",
-		"backend":    "gvisor",
-		"worktree":   "feature-x",
-		"shadows":    []any{"node_modules", "dist"},
-		"env":        map[string]any{"A": "1", "B": "x=y"},
-		"agent_args": []any{"--model", "opus"},
-		"start":      true,
+		"agent":     "claude",
+		"name":      "box",
+		"workspace": ws,
+		"mode":      "direct",
+		"template":  "registry.example.com/team/claude-code:1",
+		"backend":   "gvisor",
+		"worktree":  "feature-x",
+		"shadows":   []any{"node_modules", "dist"},
+		"env":       map[string]any{"A": "1", "B": "x=y"},
+		"start":     true,
+		// The arguments after -- are for this run: the agent gets them from
+		// the request of the session.
+		"start_agent": false,
 		"mounts": []any{
 			map[string]any{"source": extra, "destination": extra},
 			map[string]any{"source": ref, "destination": "/ref", "read_only": true},
@@ -50,6 +52,11 @@ func TestRunCreateBody(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		gb, _ := json.MarshalIndent(got, "", " ")
 		t.Fatalf("create body:\n%s", gb)
+	}
+	var x api.ExecCreate
+	h.body("POST", "/v1/sandboxes/box/exec", &x)
+	if x.Agent == nil || !*x.Agent || x.AgentArgs == nil || !slices.Equal(*x.AgentArgs, []string{"--model", "opus"}) {
+		t.Errorf("exec body = %+v", x)
 	}
 	if h.out() != "Sandbox box runs (running).\n" {
 		t.Errorf("stdout = %q", h.out())

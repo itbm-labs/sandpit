@@ -1,0 +1,258 @@
+package cli
+
+import (
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+)
+
+// runBox makes a harness with a running sandbox of claude in the current
+// folder.
+func runBox(t *testing.T, sb api.Sandbox) *harness {
+	t.Helper()
+	h := newHarness(t)
+	h.wd = h.workspace("app")
+	sb.Name, sb.Workspace = "claude-app", &h.wd
+	if sb.Agent == "" {
+		sb.Agent = "claude"
+	}
+	h.srv.AddSandbox(sb)
+	return h
+}
+
+func (h *harness) lastExec() api.ExecCreate {
+	h.t.Helper()
+	var x api.ExecCreate
+	h.body("POST", "/v1/sandboxes/claude-app/exec", &x)
+	return x
+}
+
+func echoAgent(code int) func(*clienttest.ExecIO) int {
+	return func(x *clienttest.ExecIO) int {
+		in, _ := io.ReadAll(x.Stdin)
+		_, _ = x.Stdout.Write([]byte(strings.Join(x.Cmd, " ") + "|" + string(in)))
+		return code
+	}
+}
+
+func TestRunHeadless(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		term, outFile   bool
+		stdin           string
+		args            []string
+		want            string
+		stdinOn, prompt bool
+	}{
+		{name: "pipe", stdin: "data", args: []string{"--", "-p", "hi"}, want: "claude -p hi|data", stdinOn: true},
+		{name: "output to a file", term: true, outFile: true, args: []string{"--", "-p", "hi"}, want: "claude -p hi|"},
+		{name: "prompt in a terminal", term: true, args: []string{"--prompt", "fix it"}, want: "claude -p fix it|", prompt: true},
+		{name: "prompt and data", stdin: "data", args: []string{"--prompt", "fix it"}, want: "claude -p fix it|data", stdinOn: true, prompt: true},
+		{name: "prompt from the input", stdin: "fix\nit\n", args: []string{"--prompt", "-", "--", "--model", "x"}, want: "claude -p fix\nit --model x|", prompt: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := runBox(t, api.Sandbox{State: api.SandboxStateStopped})
+			h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+				if x.Exec.Request.Stdin == nil {
+					x.Stdin = strings.NewReader("")
+				}
+				return echoAgent(4)(x)
+			}
+			h.term.isTerm, h.term.outFile, h.stdin = tc.term, tc.outFile, strings.NewReader(tc.stdin)
+			h.mustRun(4, append([]string{"run", "claude"}, tc.args...)...)
+			if h.out() != tc.want {
+				t.Errorf("output %q, want %q", h.out(), tc.want)
+			}
+			x := h.lastExec()
+			if x.Tty != nil || (x.Stdin != nil) != tc.stdinOn || (x.Prompt != nil) != tc.prompt || (x.Headless != nil) == tc.prompt {
+				t.Errorf("request %+v", x)
+			}
+			if h.term.raw != 0 {
+				t.Error("a run with no terminal changes the terminal")
+			}
+			// The sandbox starts with no agent session.
+			if q := h.srv.RequestsTo("POST", "/v1/sandboxes/claude-app/start")[0].Query; q != "start_agent=false" {
+				t.Errorf("start query %q", q)
+			}
+			if strings.Contains(h.errs(), "sandpit stop") {
+				t.Errorf("a script gets the line for a user: %s", h.errs())
+			}
+		})
+	}
+}
+
+func TestRunPromptErrors(t *testing.T) {
+	h := runBox(t, api.Sandbox{})
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"run", "claude", "--prompt", " "}, "the prompt is empty"},
+		{[]string{"run", "claude", "--prompt", ""}, "the prompt is empty"},
+		{[]string{"run", "claude", "--prompt", strings.Repeat("x", maxPrompt+1)}, "longer than 64 KiB"},
+		{[]string{"run", "claude", "--prompt", "a\xff"}, "not UTF-8"},
+		{[]string{"run", "claude", "--prompt", "x", "-d"}, "--detach"},
+		{[]string{"run", "shell", "--prompt", "x"}, "the agent shell cannot run a prompt"},
+		{[]string{"run", "shell", "--continue"}, "the agent shell has no conversation"},
+	} {
+		if code := h.run(tc.args...); code != 125 || !strings.Contains(h.errs(), tc.want) {
+			t.Errorf("%.60q: exit %d, %.300s", tc.args, code, h.errs())
+		}
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Errorf("%d creates", n)
+	}
+}
+
+func TestRunContinue(t *testing.T) {
+	const newOne = "has no earlier conversation in sandbox claude-app, so it starts a new one"
+	for _, tc := range []struct {
+		name     string
+		old      bool
+		args     []string
+		cmd      []string
+		want, no string
+	}{
+		{"continue", true, []string{"--continue"}, []string{"claude", "--continue"}, "", "conversation"},
+		{"continue with arguments", true, []string{"--continue", "--", "--model", "x"}, []string{"claude", "--continue", "--model", "x"}, "", "conversation"},
+		{"nothing to continue", false, []string{"--continue"}, []string{"claude"}, newOne, "To continue"},
+		{"plain with an old conversation", true, nil, []string{"claude"}, "To continue the last one, end the agent and run: sandpit run claude --continue\n", newOne},
+		{"plain and new", false, nil, []string{"claude"}, "", "conversation"},
+		{"arguments of the user", true, []string{"--", "--resume", "x"}, []string{"claude", "--resume", "x"}, "", "conversation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := runBox(t, api.Sandbox{State: api.SandboxStateStopped})
+			h.srv.Conversation = tc.old
+			h.term.isTerm = true
+			var cmd []string
+			h.srv.ExecFunc = func(x *clienttest.ExecIO) int { cmd = x.Cmd; return 0 }
+			h.mustRun(0, append([]string{"run", "claude"}, tc.args...)...)
+			if !slices.Equal(cmd, tc.cmd) {
+				t.Errorf("command %q, want %q", cmd, tc.cmd)
+			}
+			if !strings.Contains(h.errs(), tc.want) || tc.no != "" && strings.Contains(h.errs(), tc.no) {
+				t.Errorf("stderr %q", h.errs())
+			}
+			if !strings.Contains(h.errs(), "The agent ended. Sandbox claude-app still runs. Stop it with: sandpit stop claude-app\n") {
+				t.Errorf("no line about the sandbox: %q", h.errs())
+			}
+		})
+	}
+	// The command names the sandbox when the folder does not give it.
+	h := runBox(t, api.Sandbox{})
+	h.srv.Conversation, h.term.isTerm = true, true
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { return 0 }
+	for _, args := range [][]string{{"run", "claude", h.wd}, {"attach", "claude-app"}} {
+		h.mustRun(0, args...)
+		if !strings.Contains(h.errs(), "run: sandpit run claude --name claude-app --continue\n") {
+			t.Errorf("%q: stderr %q", args, h.errs())
+		}
+	}
+}
+
+// TestRunWhileAgentRuns checks a run with arguments when the agent session
+// runs: the arguments never get lost with no message.
+func TestRunWhileAgentRuns(t *testing.T) {
+	setup := func(t *testing.T) *harness {
+		h := runBox(t, api.Sandbox{})
+		h.srv.ExecFunc = func(x *clienttest.ExecIO) int { _, _ = x.Stdout.Write([]byte(strings.Join(x.Cmd, " "))); return 0 }
+		h.mustRun(0, "run", "claude", "-d")
+		h.term.isTerm = true
+		return h
+	}
+	t.Run("attach", func(t *testing.T) {
+		h := setup(t)
+		h.stdin = strings.NewReader("\n")
+		h.mustRun(0, "run", "claude", "--", "--model", "x")
+		if h.out() != "claude" || !strings.Contains(h.errs(), "runs already, so it cannot get the arguments of this run") {
+			t.Errorf("output %q, stderr %q", h.out(), h.errs())
+		}
+	})
+	t.Run("no", func(t *testing.T) {
+		h := setup(t)
+		h.stdin = strings.NewReader("n\n")
+		if code := h.run("run", "claude", "--", "--model", "x"); code == 0 || h.out() != "" || !strings.Contains(h.errs(), "sandpit stop claude-app") {
+			t.Errorf("exit %d, output %q, stderr %q", code, h.out(), h.errs())
+		}
+	})
+	t.Run("no question", func(t *testing.T) {
+		h := setup(t)
+		for _, args := range [][]string{{"--no-input", "run", "claude", "--", "--model", "x"}, {"run", "claude", "-d", "--continue"}} {
+			h.mustRun(125, args...)
+			if !strings.Contains(h.errs(), "runs already") || !strings.Contains(h.errs(), "sandpit attach claude-app") {
+				t.Errorf("stderr %q", h.errs())
+			}
+		}
+	})
+	t.Run("continue", func(t *testing.T) {
+		h := setup(t)
+		h.mustRun(0, "run", "claude", "--continue")
+		if h.out() != "claude" || !strings.Contains(h.errs(), "runs already, with its last conversation") {
+			t.Errorf("output %q, stderr %q", h.out(), h.errs())
+		}
+	})
+	t.Run("prompt", func(t *testing.T) {
+		// A headless run is beside the session.
+		h := setup(t)
+		h.mustRun(0, "run", "claude", "--prompt", "x")
+		if h.out() != "claude -p x" || len(h.execs()) != 2 {
+			t.Errorf("output %q, %d execs", h.out(), len(h.execs()))
+		}
+	})
+}
+
+// TestRunKeptArgs checks a sandbox of create AGENT -- ARGS, or of an earlier
+// version of Sandpit, that keeps arguments.
+func TestRunKeptArgs(t *testing.T) {
+	kept := []string{"-p", "hello\x1b[2J" + strings.Repeat("x", 300)}
+	h := runBox(t, api.Sandbox{AgentArgs: &kept})
+	h.setSecret("openai", nil)
+	h.term.isTerm = true
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { return 0 }
+	h.mustRun(0, "run", "claude")
+	if !strings.Contains(h.errs(), "The agent gets the arguments that sandbox claude-app keeps: -p hello") || strings.Contains(h.errs(), "\x1b") ||
+		!strings.Contains(h.errs(), "xxx... To leave them out for one run, add -- at the end") && !strings.Contains(h.errs(), "xxx.... To leave") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.mustRun(0, "run", "claude", "--")
+	if x := h.lastExec(); x.AgentArgs == nil || len(*x.AgentArgs) != 0 || strings.Contains(h.errs(), "keeps") {
+		t.Errorf("request %+v, stderr %q", x, h.errs())
+	}
+	// create stores the arguments.
+	h.mustRun(0, "create", "codex", "--no-start", "--", "--model", "x")
+	var got api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &got)
+	if got.AgentArgs == nil || len(*got.AgentArgs) != 2 {
+		t.Errorf("create body %+v", got)
+	}
+	if strings.Contains(h.errs(), "keeps its own") {
+		t.Errorf("stderr %q", h.errs())
+	}
+}
+
+// TestRunOldDaemon checks a daemon with no agent-run function: it refuses the
+// new fields.
+func TestRunOldDaemon(t *testing.T) {
+	h := runBox(t, api.Sandbox{})
+	h.setSecret("openai", nil)
+	h.srv.Info.Features = nil
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { return 0 }
+	h.term.isTerm = true
+	h.mustRun(0, "run", "claude")
+	h.mustRun(0, "run", "codex", "-d", "--", "--model", "x")
+	var got api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &got)
+	if got.AgentArgs == nil || got.StartAgent != nil {
+		t.Errorf("create body %+v", got)
+	}
+	for _, args := range [][]string{{"run", "claude", "--prompt", "x"}, {"run", "claude", "--continue"}, {"run", "claude", "--", "--model", "x"}} {
+		h.mustRun(125, args...)
+		if !strings.Contains(h.errs(), "the daemon is of an earlier version") || !strings.Contains(h.errs(), "sandpit daemon stop") {
+			t.Errorf("%q: stderr %q", args, h.errs())
+		}
+	}
+}

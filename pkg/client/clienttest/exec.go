@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,16 +119,33 @@ func (s *Server) CreateExec(w http.ResponseWriter, r *http.Request, id string, _
 		return
 	}
 	agent := req.Agent != nil && *req.Agent
+	resume := req.Resume != nil && *req.Resume
+	headless := req.Prompt != nil || req.Headless != nil && *req.Headless
+	if (resume || headless || req.AgentArgs != nil) && !s.hasFeatureLocked(api.FeatureAgentRun) {
+		// An old daemon refuses a field that it does not know.
+		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown field", "")
+		return
+	}
 	eid := sb.Id + "." + strings.TrimPrefix(s.nextID("e"), "e")
 	cmd := []string{}
 	if agent {
-		eid = sb.Id + ".agent"
-		cmd = []string{sb.Agent}
+		if !headless {
+			eid = sb.Id + ".agent"
+		}
+		cmd = agentCommand(sb, &req, resume && s.Conversation)
 	} else if req.Cmd != nil {
 		cmd = *req.Cmd
 	}
-	if old, ok := s.Execs[eid]; ok && agent {
-		writeJSON(w, http.StatusCreated, old.Exec)
+	if old, ok := s.Execs[eid]; ok && agent && old.Running {
+		if resume || req.AgentArgs != nil {
+			writeAPIError(w, &api.Error{Code: "conflict", Reason: ptr("agent_running"),
+				Message: "the agent of sandbox " + sb.Name + " runs already, so this run cannot give it arguments",
+				Hint:    ptr("Attach to the agent: sandpit attach " + sb.Name + ". Or end the agent, then try again.")})
+			return
+		}
+		x := old.Exec
+		x.Started = ptr(false)
+		writeJSON(w, http.StatusCreated, x)
 		return
 	}
 	x := &Exec{
@@ -142,8 +160,34 @@ func (s *Server) CreateExec(w http.ResponseWriter, r *http.Request, id string, _
 		Request: req,
 		Sandbox: sb.Name,
 	}
+	if agent && s.hasFeatureLocked(api.FeatureAgentRun) {
+		x.Started, x.Resumed, x.Conversation = ptr(true), ptr(resume && s.Conversation), ptr(s.Conversation)
+	}
 	s.Execs[eid] = x
 	writeJSON(w, http.StatusCreated, x.Exec)
+}
+
+// agentCommand returns the command of a run of the agent in the form of
+// Claude Code, with the name of the agent as the program.
+func agentCommand(sb *api.Sandbox, req *api.ExecCreate, resume bool) []string {
+	cmd := []string{sb.Agent}
+	if resume {
+		cmd = append(cmd, "--continue")
+	}
+	if req.Prompt != nil {
+		cmd = append(cmd, "-p", *req.Prompt)
+	} else if req.AgentArgs == nil && sb.AgentArgs != nil {
+		cmd = append(cmd, *sb.AgentArgs...)
+	}
+	if req.AgentArgs != nil {
+		cmd = append(cmd, *req.AgentArgs...)
+	}
+	return cmd
+}
+
+// hasFeatureLocked tells if Info.Features has name. The caller holds s.mu.
+func (s *Server) hasFeatureLocked(name string) bool {
+	return s.Info.Features != nil && slices.Contains(*s.Info.Features, name)
 }
 
 // GetExec implements api.ServerInterface.

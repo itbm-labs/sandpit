@@ -51,6 +51,9 @@ type createFlags struct {
 	// allowSensitive accepts the home folder and the folders with keys (see
 	// allowSensitive).
 	allowSensitive bool
+	// The flags of run for one run of the agent (see agentRun).
+	prompt string
+	resume bool
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
@@ -744,6 +747,11 @@ func (a *app) showWarnings(sb *api.Sandbox) {
 // ensureRunning starts a sandbox that does not run.
 // It warns about each published port that the daemon cannot open.
 func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
+	return a.ensureRunningWith(ctx, c, sb, c.StartSandbox)
+}
+
+// ensureRunningWith is ensureRunning with the call that starts the sandbox.
+func (a *app) ensureRunningWith(ctx context.Context, c *client.Client, sb *api.Sandbox, start func(context.Context, string) (*api.Operation, error)) (*api.Sandbox, error) {
 	var err error
 	if sb.State == api.SandboxStateCreating || sb.State == api.SandboxStateStarting || sb.State == api.SandboxStateStopping {
 		if sb, err = a.pollSandbox(ctx, c, sb.Name); err != nil {
@@ -756,7 +764,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		return sb, nil
 	case api.SandboxStateStopped, api.SandboxStateError:
 		a.infof("Starting sandbox %s...", clean(sb.Name))
-		op, err := c.StartSandbox(ctx, sb.Name)
+		op, err := start(ctx, sb.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -778,49 +786,6 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		return nil, &sandpitError{msg: msg, hint: "sandpit inspect " + sb.Name}
 	}
 	return sb, nil
-}
-
-// startAgent starts the agent of a running sandbox when it does not run,
-// for example after the agent exited, and does not attach. The guest
-// starts the agent session at the exec call. It returns the sandbox again.
-func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
-	if s := sb.AgentSession; s != nil && s.Running {
-		return sb, nil
-	}
-	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
-	if cols, rows, err := a.term.Size(); err == nil {
-		req.Cols, req.Rows = &cols, &rows
-	}
-	if _, err := c.CreateExec(ctx, sb.Name, req); err != nil {
-		return nil, err
-	}
-	if nsb, err := c.GetSandbox(ctx, sb.Name); err == nil {
-		sb = nsb
-	}
-	return sb, nil
-}
-
-// attachAgent attaches to the agent session of a running sandbox.
-func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
-	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
-	if cols, rows, err := a.term.Size(); err == nil {
-		req.Cols, req.Rows = &cols, &rows
-	}
-	x, err := c.CreateExec(ctx, sb.Name, req)
-	if err != nil {
-		return err
-	}
-	isTerm := a.term.StdinIsTerminal()
-	if isTerm {
-		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
-	}
-	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
-	var ex *exitError
-	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
-		// The attach ended: the agent exited, or the user detached.
-		a.reviewHint(ctx, c, sb.Name)
-	}
-	return err
 }
 
 func (a *app) printSandbox(sb *api.Sandbox, verb string) error {
@@ -848,6 +813,18 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The arguments after -- are for this run of the agent. The sandbox does not
+keep them. When the agent runs already, it cannot get arguments: run says so
+and offers to attach.
+
+With --continue, the agent goes on with its last conversation, for example
+after a stop of the sandbox. When there is none, it starts a new one.
+
+With --prompt, the agent does one task and ends. It gets no terminal, so the
+output is clean. Run sends its input to the agent, and returns the exit code
+of the agent. The agent also gets no terminal when the input or the output
+of run is not a terminal.
+
 When the host has no credential for the agent of a new sandbox, run asks you
 to log in or to set a key. With no terminal, or with --no-input, it shows a
 warning.
@@ -873,6 +850,9 @@ the server. Give absolute paths. With no PATH, the sandbox is mountless.
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
+  sandpit run claude --continue
+  sandpit run claude --prompt "fix the failing test"
+  git diff | sandpit run claude --prompt "review this change"
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
@@ -881,67 +861,13 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			pre, agentArgs := splitDash(cmd, args)
-			agent, paths := "", pre
-			if len(pre) > 0 && !looksLikePath(pre[0]) {
-				agent, paths = pre[0], pre[1:]
-			}
-			req, err := a.buildCreate(cmd, &f, agent, paths, agentArgs)
-			if err != nil {
-				return err
-			}
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			sb, err := a.findSandbox(ctx, c, req)
-			if err != nil {
-				return err
-			}
-			if sb == nil {
-				if agent == "" {
-					where := "this folder"
-					if req.Workspace != nil {
-						where = *req.Workspace
-					}
-					hint := "Name an agent, for example: sandpit run claude"
-					if req.Kits != nil {
-						hint = "Name an agent, for example: sandpit run shell --kit REF"
-					}
-					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
-				}
-				if sb, err = a.createSandbox(ctx, c, req); err != nil {
-					return err
-				}
-			} else {
-				changed := len(agentArgs) > 0
-				for _, n := range specFlags {
-					changed = changed || flagChanged(cmd.Flags(), n)
-				}
-				// The same kits with no arguments are no change.
-				kitsChanged := req.Kits != nil && (!sameKits(sb, *req.Kits) || kitArgsGiven(*req.Kits))
-				switch {
-				case sb.Kit != nil && (changed || kitsChanged):
-					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. To change its kits, run: sandpit recreate %s --kit REF", clean(sb.Name), clean(sb.Name))
-				case changed || kitsChanged:
-					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
-				}
-			}
-			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
-				return err
-			}
-			if f.detach {
-				if sb, err = a.startAgent(ctx, c, sb); err != nil {
-					return err
-				}
-				return a.printSandbox(sb, "runs")
-			}
-			return a.attachAgent(ctx, c, sb)
+			return a.runAgent(cmd, &f, args)
 		},
 	}
 	f.register(cmd.Flags())
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
+	cmd.Flags().StringVar(&f.prompt, "prompt", "", "give the agent this one task, with no terminal, and end; - reads the task from the input")
+	cmd.Flags().BoolVar(&f.resume, "continue", false, "go on with the last conversation of the agent in the sandbox")
 	return cmd
 }
 
@@ -952,6 +878,9 @@ func (a *app) createCmd() *cobra.Command {
 		Short: "Create a sandbox and do not attach",
 		Long: `Create makes a sandbox for a folder (default: the current folder) and an
 agent, and starts it. If the sandbox exists, create returns it.
+
+The sandbox keeps the arguments after --: the agent gets them at each start.
+For the arguments of one run, use sandpit run AGENT -- ARGS.
 
 When the host has no credential for the agent, create asks you to log in or
 to set a key. With no terminal, or with --no-input, it shows a warning.
@@ -999,6 +928,7 @@ the sandbox. To change them, use sandpit recreate.`,
 			if err != nil {
 				return err
 			}
+			a.warnKeptArgs(cmd.Context(), c, sb, agentArgs)
 			return a.printSandbox(sb, "is ready")
 		},
 	}
