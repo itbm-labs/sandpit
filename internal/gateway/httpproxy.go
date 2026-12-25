@@ -926,15 +926,16 @@ type countWriter struct {
 	http.ResponseWriter
 	status int
 	n      atomic.Int64
-	// busy is the time (Unix nanoseconds) when the write or the flush that
-	// runs began, or 0.
-	busy atomic.Int64
+	// busy is the time when the write or the flush that runs began, or nil.
+	// It is no Unix time: the wall clock also goes on while the computer
+	// sleeps, and a sleep is not a guest that takes no data.
+	busy atomic.Pointer[time.Time]
 	// stalled tells that the watch ended the response.
 	stalled atomic.Bool
 }
 
-func (w *countWriter) begin() { w.busy.Store(time.Now().UnixNano()) }
-func (w *countWriter) end()   { w.busy.Store(0) }
+func (w *countWriter) begin() { now := time.Now(); w.busy.Store(&now) }
+func (w *countWriter) end()   { w.busy.Store(nil) }
 
 func (w *countWriter) WriteHeader(code int) {
 	if w.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
@@ -977,8 +978,8 @@ func (w *countWriter) watch(stall time.Duration, abort func()) (stop func()) {
 	stopped := false
 	check := func() {
 		next := stall
-		if b := w.busy.Load(); b != 0 {
-			waited := time.Since(time.Unix(0, b))
+		if b := w.busy.Load(); b != nil {
+			waited := time.Since(*b)
 			if waited >= stall {
 				w.stalled.Store(true)
 				abort()
