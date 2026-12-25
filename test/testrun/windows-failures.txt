@@ -49,7 +49,7 @@ internal/sandbox TestCheckCloneState TestCloneCreateStartRemove TestCloneLinkedW
 internal/sandbox TestCloneModeChecks TestFileEventsCap TestFileEventsReplay TestFileEventsRoots # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestForgedCommonDirIsNotMounted TestGuestConfig TestGuestPathUnix # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestKitContextLabel TestKitContextStart TestLinkedExtraMount # Paths of a Unix host: the guest path is the same as the host path.
-internal/sandbox TestMountsLinkedWorktree TestMoveKitPlanChecks TestOfficialTemplateWorktree # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestMountsLinkedWorktree TestMoveKitPlanChecks TestMoveShadowDirs TestOfficialTemplateWorktree # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestParseState TestParseStateLabels TestParseStatePorts TestReviewCreateRules # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestReviewLinkedWorktree TestReviewPaths TestShadows TestUpdateMounts # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestWorktreeChecksBeforeGit TestWorktreeOption TestWorktreeRefusesCommandKeys # Paths of a Unix host: the guest path is the same as the host path.

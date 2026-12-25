@@ -309,19 +309,26 @@ the event stream. The daemon keeps a finished operation for 1 hour.
 - When it ends, an operation has `sandbox` with the sandbox, and a
   `template.pull`, a `template.save` or a `template.import` has `template`
   with the template.
+- While an operation downloads the layers of a template, it has `download`
+  with `done_bytes` and `total_bytes`. The layers that the host has already
+  do not count. The `operation` events never have it, so poll
+  `GET /v1/operations/{id}` to show the progress of a download.
 - A `secret.login` or an `mcp.login` has `login`, which tells you what to
   do. Only the answers of the API have `login`, and only for a caller with
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
   has not ended: `sandbox.create`, `secret.login`, `mcp.login`,
-  `template.save`, `template.import`, `kit.pull` and `sandbox.import`. A
-  cancel of a login needs the `admin` scope. The answer is `202` with the
-  operation. The operation then ends in the state `failed`, with the code
-  `conflict` and the message "the operation was cancelled". An operation of
-  another kind, or an operation that has ended, gives `409 conflict`.
+  `template.pull`, `template.save`, `template.import`, `kit.pull` and
+  `sandbox.import`. A cancel of a login needs the `admin` scope. The answer
+  is `202` with the operation. The operation then ends in the state
+  `failed`, with the code `conflict` and the message "the operation was
+  cancelled". An operation of another kind, or an operation that has ended,
+  gives `409 conflict`.
 - The cancel of a `sandbox.create` removes the new sandbox. When the create
   found a sandbox that exists, the sandbox stays, and only its start stops.
+  `DELETE /v1/sandboxes/{id}?force=true` also stops the create of the
+  sandbox, and the pull of its template.
 
 ## Sandboxes
 
@@ -516,7 +523,7 @@ A sandbox object has these fields, and others:
 | `accounts` | The name of the account of each service that does not use the global secret. |
 | `mode` | `direct`, `mountless`, `clone` or `review`. |
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
-| `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
+| `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `files` is the number of these changes without the folders that only hold other changes. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
 | `pending` | The settings of an update that wait for the next start: `resources`, `mounts`, `shadows` and `env` (only names). |
 | `restart_policy`, `idle_timeout_seconds`, `auto_remove` | See [Restart policy](concepts.md#restart-policy), [Idle timeout](concepts.md#idle-timeout) and [Automatic removal](concepts.md#automatic-removal). |

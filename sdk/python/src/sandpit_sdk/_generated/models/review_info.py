@@ -19,17 +19,23 @@ class ReviewInfo:
     Attributes:
         pending (int): The number of changes that are not applied, at the last check. The changes are lost when you
             remove the sandbox.
+        files (int | Unset): The number of the changes in `pending` without the folders that
+            only hold other changes. A new folder with nothing in it counts.
+            An older daemon does not send it.
         checked_at (datetime.datetime | Unset): The time of the last check of the changes.
         applied_at (datetime.datetime | Unset): The time of the last apply or discard.
     """
 
     pending: int
+    files: int | Unset = UNSET
     checked_at: datetime.datetime | Unset = UNSET
     applied_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         pending = self.pending
+
+        files = self.files
 
         checked_at: str | Unset = UNSET
         if not isinstance(self.checked_at, Unset):
@@ -46,6 +52,8 @@ class ReviewInfo:
                 "pending": pending,
             }
         )
+        if files is not UNSET:
+            field_dict["files"] = files
         if checked_at is not UNSET:
             field_dict["checked_at"] = checked_at
         if applied_at is not UNSET:
@@ -57,6 +65,8 @@ class ReviewInfo:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         pending = d.pop("pending")
+
+        files = d.pop("files", UNSET)
 
         _checked_at = d.pop("checked_at", UNSET)
         checked_at: datetime.datetime | Unset
@@ -74,6 +84,7 @@ class ReviewInfo:
 
         review_info = cls(
             pending=pending,
+            files=files,
             checked_at=checked_at,
             applied_at=applied_at,
         )

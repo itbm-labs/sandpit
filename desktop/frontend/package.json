@@ -23,6 +23,7 @@
     "@novnc/novnc": "1.7.0",
     "@wailsio/runtime": "3.1.0",
     "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
     "@xterm/xterm": "6.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -36,6 +37,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "axe-core": "4.14.1",
     "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",

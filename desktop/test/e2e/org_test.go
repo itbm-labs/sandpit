@@ -215,7 +215,7 @@ return {
 		Badge   string   `json:"badge"`
 		SetOff  bool     `json:"setOff"`
 	}
-	a.EvalInto(t, "main", `const open = await waitFor(() => $('button[aria-label="Use a credential helper for github"]'), 15000, "the button");
+	a.EvalInto(t, "main", `const open = await waitFor(() => $('button[aria-label="Use a helper for github"]'), 15000, "the button");
 click(open);
 const dialog = await waitFor(() => $('[data-testid="helper-dialog"]'), 5000, "the dialog");
 await waitFor(() => $$('[data-testid="helper-name"] option').length === 2, 10000, "the helpers");
@@ -237,7 +237,7 @@ const row = await waitFor(() => {
 return {
   helpers, keys, key,
   badge: norm($('[data-testid="helper-badge"]', row).textContent),
-  setOff: $('button[aria-label="Set the API key of github"]', row).disabled,
+  setOff: $('button[aria-label="Set key of github"]', row).disabled,
 };`, &helper)
 	if !slices.Equal(helper.Helpers, []string{"pass", "vault"}) || helper.Keys != 2 || helper.Key != "secret/data/github#token" {
 		t.Errorf("the dialog lists the helpers %q and %d keys, and the key is %q", helper.Helpers, helper.Keys, helper.Key)

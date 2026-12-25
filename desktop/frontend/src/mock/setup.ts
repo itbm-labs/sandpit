@@ -7,6 +7,9 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach } from "vitest";
 import { stopDaemonWatch } from "../lib/daemon.ts";
 import { stopEvents } from "../lib/events.ts";
+import { stopJobs } from "../lib/jobs.ts";
+import { clearToasts } from "../lib/toasts.ts";
+import { resetListView } from "../screens/sandboxes/list.ts";
 import { resetMock } from "./index.ts";
 import { Events } from "./runtime.ts";
 
@@ -20,6 +23,9 @@ const browser = typeof window !== "undefined";
 // its own effects.
 const immediate = setImmediate;
 configure((old) => ({
+  // The default of one second is too short for the first load of a screen
+  // on such a computer. Only a test that fails waits for all of this time.
+  asyncUtilTimeout: 5000,
   asyncWrapper: (cb) =>
     old.asyncWrapper(async () => {
       const r = await cb();
@@ -47,5 +53,8 @@ afterEach(() => {
   cleanup();
   stopEvents();
   stopDaemonWatch();
+  stopJobs();
+  clearToasts();
+  resetListView();
   Events.OffAll();
 });

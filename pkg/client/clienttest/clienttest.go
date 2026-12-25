@@ -59,6 +59,9 @@ type PutFiles struct {
 	Tar     []byte
 }
 
+// pullBytes is the size of the download of each template pull of the fake.
+const pullBytes = 48 << 20
+
 // Server is a fake sandpitd. Change its fields only under Lock and Unlock,
 // or before the first request.
 type Server struct {
@@ -75,8 +78,17 @@ type Server struct {
 	OpPolls int
 	opSeen  map[string]int
 	opDone  map[string]func(*api.Operation)
+	// opPulls holds the IDs of the operations that show a download.
+	opPulls map[string]bool
+	// opReuses holds the IDs of the creates that use a sandbox that existed.
+	opReuses map[string]bool
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// StrictCreate makes a create follow more rules of the daemon (see
+	// create.go): it refuses an official agent template that is not in
+	// Templates, it uses the sandbox that exists for the same agent, folder
+	// and mode, and it downloads another template that is not in Templates.
+	StrictCreate bool
 	// FailRemove makes the remove operations of the sandboxes with these
 	// names fail with these errors.
 	FailRemove map[string]*api.Error
@@ -157,8 +169,15 @@ type Server struct {
 	Answers map[string]api.ApprovalAnswer
 	// Templates on the host.
 	Templates []api.Template
-	// Pulls records the references of template pulls.
+	// Pulls records the references of template pulls. A pull shows a
+	// download of pullBytes while it runs.
 	Pulls []string
+	// NoDownload makes the fake a daemon of an old version: a pull does not
+	// show its download.
+	NoDownload bool
+	// NoReused makes the fake a daemon of an old version: the operation of
+	// a create does not tell if the sandbox existed before.
+	NoReused bool
 	// Saves records the template saves that the fake accepted (see
 	// templatesave.go).
 	Saves []api.TemplateSave
@@ -255,6 +274,8 @@ func StartAt(socket string) (*Server, error) {
 		OpPolls:      1,
 		opSeen:       map[string]int{},
 		opDone:       map[string]func(*api.Operation){},
+		opPulls:      map[string]bool{},
+		opReuses:     map[string]bool{},
 		Execs:        map[string]*Exec{},
 		Files:        map[string][]byte{},
 		SecretValues: map[string]string{},
@@ -622,6 +643,11 @@ func sameFolder(a, b string) bool {
 	return err1 == nil && err2 == nil && ra == rb
 }
 
+// incompleteCreate tells if the create of the sandbox did not end.
+func incompleteCreate(sb *api.Sandbox) bool {
+	return sb.Repair != nil && *sb.Repair == api.SandboxRepairCreate
+}
+
 // CreateSandbox implements api.ServerInterface.
 func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
 	var req api.SandboxCreate
@@ -663,16 +689,11 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	old := s.find(name)
 	// As in the daemon, a create makes a sandbox complete whose create did
 	// not end. The sandbox keeps its ID.
-	incomplete := old != nil && old.Repair != nil && *old.Repair == api.SandboxRepairCreate
-	if old != nil && !incomplete && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
-		// As in the daemon, a create uses a sandbox that exists.
-		writeJSON(w, http.StatusAccepted, s.newOp(api.OperationKindSandboxCreate, old.Id, func(op *api.Operation) {
-			if req.Start == nil || *req.Start {
-				old.State = api.SandboxStateRunning
-			}
-			c := *old
-			op.Sandbox = &c
-		}))
+	incomplete := old != nil && incompleteCreate(old)
+	if !s.StrictCreate && old != nil && !incomplete && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
+		// As in the daemon, a create uses a sandbox that exists. The rules
+		// of StrictCreate for this are below.
+		writeJSON(w, http.StatusAccepted, s.reuseOp(old, req.Start == nil || *req.Start))
 		return
 	}
 	sb := api.Sandbox{
@@ -713,7 +734,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	if sb.Mode == api.Review {
 		// As in the daemon, a sandbox in review mode has a review summary.
-		sb.Review = &api.ReviewInfo{}
+		sb.Review = &api.ReviewInfo{Files: ptr(0)}
 	}
 	if req.Resources != nil {
 		sb.Resources = *req.Resources
@@ -738,11 +759,25 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeAPIError(w, e)
 		return
 	}
+	start := req.Start == nil || *req.Start
+	var pull *api.Template
+	if s.StrictCreate {
+		if e := s.strictCreate(&sb, req.Name == nil); e != nil {
+			writeAPIError(w, e)
+			return
+		}
+		old = s.sameSandbox(&sb, req.Name)
+		incomplete = old != nil && incompleteCreate(old)
+		if old != nil && !incomplete {
+			writeJSON(w, http.StatusAccepted, s.reuseOp(old, start))
+			return
+		}
+		pull = s.missingTemplate(sb.Template.Ref)
+	}
 	if incomplete {
-		sb.Id = old.Id
+		sb.Id, sb.Name = old.Id, old.Name
 	}
 	created := s.addSandbox(sb)
-	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
 	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
 		if fail != nil {
@@ -750,6 +785,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 			op.Error = fail
 			created.State = api.SandboxStateError
 			return
+		}
+		if pull != nil {
+			s.Templates = append(s.Templates, *pull)
 		}
 		if start {
 			created.State = api.SandboxStateRunning
@@ -759,6 +797,12 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		c := *created
 		op.Sandbox = &c
 	})
+	if pull != nil {
+		s.opPulls[op.Id] = true
+	}
+	if !s.NoReused {
+		op.Reused = ptr(false)
+	}
 	writeJSON(w, http.StatusAccepted, op)
 }
 
@@ -805,6 +849,9 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 	}
 	sid := sb.Id
 	fail := s.FailRemove[sb.Name]
+	if force && fail == nil {
+		s.stopCreate(sid)
+	}
 	op := s.newOp(api.OperationKindSandboxRemove, sid, func(op *api.Operation) {
 		if fail != nil {
 			op.State = api.OperationStateFailed
@@ -878,9 +925,15 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 			}
 			now := time.Now().UTC()
 			op.FinishedAt = &now
+			op.Download = nil
 		} else {
 			op.State = api.OperationStateRunning
 			op.Progress = ptr(fmt.Sprintf("step %d", s.opSeen[id]))
+			if (op.Kind == api.OperationKindTemplatePull || s.opPulls[id]) && !s.NoDownload {
+				// The last poll has the whole download.
+				op.Progress = ptr("downloading layer 2/2 (32 B)")
+				op.Download = &api.Download{DoneBytes: pullBytes * int64(s.opSeen[id]) / int64(s.OpPolls), TotalBytes: pullBytes}
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, op)

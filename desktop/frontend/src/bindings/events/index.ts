@@ -24,9 +24,19 @@ export const SandpitBuild = "sandpit:build";
 export const SandpitDaemon = "sandpit:daemon";
 
 /**
+ * Name of the custom event "sandpit:daemon-start".
+ */
+export const SandpitDaemonStart = "sandpit:daemon-start";
+
+/**
  * Name of the custom event "sandpit:events".
  */
 export const SandpitEvents = "sandpit:events";
+
+/**
+ * Name of the custom event "sandpit:job".
+ */
+export const SandpitJob = "sandpit:job";
 
 /**
  * Name of the custom event "sandpit:kit-build".

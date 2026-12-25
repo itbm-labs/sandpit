@@ -384,6 +384,17 @@ export interface DisplaySize {
 }
 
 /**
+ * Download The download of the layers of a template image. An operation has it
+ * only while it downloads layers. The layers that the host has already
+ * do not count. The `operation` events never have it: poll the
+ * operation.
+ */
+export interface Download {
+    "done_bytes": number;
+    "total_bytes": number;
+}
+
+/**
  * DriverPlugin defines model for DriverPlugin.
  */
 export interface DriverPlugin {
@@ -1185,6 +1196,14 @@ export enum NetworkRecordDecision {
  */
 export interface Operation {
     "created_at": string;
+
+    /**
+     * Download The download of the layers of a template image. An operation has it
+     * only while it downloads layers. The layers that the host has already
+     * do not count. The `operation` events never have it: poll the
+     * operation.
+     */
+    "download"?: Download | null;
     "error"?: Error | null;
     "finished_at": string | null;
     "id": string;
@@ -1195,6 +1214,14 @@ export interface Operation {
      */
     "login"?: SecretLogin | null;
     "progress"?: string | null;
+
+    /**
+     * Reused Only for `sandbox.create`. `true`: the sandbox existed before the
+     * request, and the operation made no new one. `false`: the
+     * operation makes the sandbox. A daemon of an older version does
+     * not send it.
+     */
+    "reused"?: boolean | null;
     "sandbox"?: Sandbox | null;
     "state": OperationState;
 
@@ -1913,6 +1940,13 @@ export interface ReviewApply {
      * DryRun Check the changes and tell what the daemon would do. Write nothing.
      */
     "dry_run"?: boolean | null;
+
+    /**
+     * Expect The changes that you saw, with their digests. When `expect` has
+     * an item for a folder of `paths`, give an item for each change in
+     * the folder: a change with no item is then in conflict, and
+     * `overwrite` does not apply it.
+     */
     "expect"?: ReviewExpect[] | null;
 
     /**
@@ -2140,6 +2174,13 @@ export interface ReviewInfo {
      * CheckedAt The time of the last check of the changes.
      */
     "checked_at"?: string | null;
+
+    /**
+     * Files The number of the changes in `pending` without the folders that
+     * only hold other changes. A new folder with nothing in it counts.
+     * An older daemon does not send it.
+     */
+    "files"?: number | null;
 
     /**
      * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.

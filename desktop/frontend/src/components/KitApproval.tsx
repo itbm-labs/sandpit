@@ -24,6 +24,8 @@ export interface KitApprovalProps {
   off: readonly string[];
   /** disabled disables the boxes, for example while an answer runs. */
   disabled?: boolean;
+  /** heading is the level of the headings of the lists. */
+  heading?: "h2" | "h3" | "h4";
   /** onToggle turns an optional capability type on or off. */
   onToggle: (type: string, on: boolean) => void;
 }
@@ -36,7 +38,7 @@ export interface KitApprovalProps {
  */
 export const MaxShown = 256;
 
-export function KitApproval({ kit, more = 0, off, disabled = false, onToggle }: KitApprovalProps) {
+export function KitApproval({ kit, more = 0, off, disabled = false, heading: Heading = "h3", onToggle }: KitApprovalProps) {
   const ids = useId();
   const widenings = (kit?.widenings ?? []).slice(0, MaxShown);
   const groups = optionalGroups(kit?.optional).slice(0, MaxShown);
@@ -49,7 +51,7 @@ export function KitApproval({ kit, more = 0, off, disabled = false, onToggle }: 
   return (
     <div className="kit-approval" data-testid="kit-approval">
       <section aria-labelledby={`${ids}-new`}>
-        <h3 id={`${ids}-new`}>New permissions</h3>
+        <Heading id={`${ids}-new`}>New permissions</Heading>
         {widenings.length === 0 ? (
           <p className="muted">The kits ask for no new permissions.</p>
         ) : (
@@ -71,7 +73,7 @@ export function KitApproval({ kit, more = 0, off, disabled = false, onToggle }: 
       {groups.length > 0 ? <KitOptionalToggles groups={groups} off={off} disabled={disabled} onToggle={onToggle} /> : null}
       {kept.length > 0 ? (
         <section aria-labelledby={`${ids}-kept`} data-testid="kit-kept">
-          <h3 id={`${ids}-kept`}>Data of an earlier sandbox</h3>
+          <Heading id={`${ids}-kept`}>Data of an earlier sandbox</Heading>
           <p className="help">
             The sandbox gets these volumes again. They keep the data of an earlier sandbox with the same name. If this sandbox must not see that data,
             deny the request.

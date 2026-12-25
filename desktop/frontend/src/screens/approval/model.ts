@@ -6,10 +6,13 @@
 // from the daemon, a guest or a kit: show it only through <Untrusted>.
 
 import type { ApprovalItem, ApprovalQueue } from "../../lib/services.ts";
-import { Limits } from "../../lib/text.ts";
+import { cleanText, Limits } from "../../lib/text.ts";
 
-/** ArmDelay is the time in milliseconds after the window shows, or after its top item changes, in which the buttons stay disabled. */
+/** ArmDelay is the time in milliseconds after a card shows or moves in which its buttons stay disabled. */
 export const ArmDelay = 750;
+
+/** SoonSeconds is the time that is left when the countdown gets a strong colour. */
+export const SoonSeconds = 10;
 
 /** PollInterval is the time in milliseconds between two loads of the queue when no event comes. */
 export const PollInterval = 5000;
@@ -39,7 +42,7 @@ export const MaxItems = 400;
 export const MaxURL = 8192;
 
 /** emptyQueue is the queue before the first load. */
-export const emptyQueue: ApprovalQueue = { items: [], tray: true, notifications: false, shown: 0 };
+export const emptyQueue: ApprovalQueue = { items: [], tray: true, notifications: false, shown: 0, limit: 0 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -77,6 +80,7 @@ export function parseQueue(v: unknown): ApprovalQueue | null {
     tray: v.tray !== false,
     notifications: v.notifications === true,
     shown: typeof v.shown === "number" && Number.isFinite(v.shown) ? v.shown : 0,
+    limit: typeof v.limit === "number" && Number.isFinite(v.limit) && v.limit > 0 ? v.limit : 0,
   };
 }
 
@@ -184,24 +188,51 @@ export function escapeButton(it: ApprovalItem): Button {
   return isApproval(it) ? deny : dismiss;
 }
 
-/** titleFor returns the heading of an item. */
-export function titleFor(it: ApprovalItem): string {
+/** Name is an untrusted text in a headline: a sandbox, a host or a key. */
+export interface Name {
+  value: string;
+  max: number;
+}
+
+/** hostPort returns a host and a port as one text, for example "[::1]:443". */
+export function hostPort(host: string, port: number): string {
+  const h = host.includes(":") ? `[${host}]` : host;
+  return port > 0 ? `${h}:${port}` : h;
+}
+
+/**
+ * headlineOf returns the headline of an item: who asks, and for what. The
+ * parts that are a Name are untrusted; the other parts are text of the app.
+ */
+export function headlineOf(it: ApprovalItem): Array<string | Name> {
+  const sandbox: string | Name = it.sandbox === "" ? "A sandbox" : { value: it.sandbox, max: 64 };
+  const host = (value: string): Name => ({ value, max: 260 });
+  const a = it.approval;
   switch (it.kind) {
     case Kinds.network:
-      return "A sandbox asks for a connection";
-    case Kinds.sshSign:
-      return "A sandbox asks for an SSH signature";
+      return [sandbox, " wants to connect to ", host(hostPort(a?.host || a?.ip || "", a?.port ?? 0))];
+    case Kinds.sshSign: {
+      const key = a?.ssh?.key_comment || a?.ssh?.key_fingerprint || "";
+      return key === "" ? [sandbox, " wants to sign with your SSH key"] : [sandbox, " wants to sign with your SSH key ", { value: key, max: 128 }];
+    }
     case Kinds.browser:
-      return "A sandbox asks to open a web page";
+      return [sandbox, " wants to open a web page on ", host(a?.browser?.host ?? "")];
     case Kinds.kit:
-      return "Kits ask for new permissions";
+      return it.sandbox === "" ? ["Kits ask for new permissions"] : ["The kits of ", sandbox, " ask for new permissions"];
     case Kinds.credentialMisuse:
-      return "Sandpit blocked a credential";
+      return ["Sandpit blocked a credential that ", it.sandbox === "" ? "a sandbox" : sandbox, " sent to ", host(it.alert?.host ?? "")];
     case Kinds.login:
-      return "A sandbox asks you to log in";
+      return [sandbox, " asks you to log in on ", host(it.login?.host ?? "")];
     default:
-      return "Alert";
+      return it.sandbox === "" ? ["Alert"] : ["Alert about ", sandbox];
   }
+}
+
+/** headlineText returns the headline as one clean text, for the name of a card. */
+export function headlineText(it: ApprovalItem): string {
+  return headlineOf(it)
+    .map((p) => (typeof p === "string" ? p : cleanText(p.value, p.max)))
+    .join("");
 }
 
 /** Detail is one row of the details of an item. The value is untrusted. */
@@ -214,16 +245,27 @@ export interface Detail {
   block?: boolean;
   /** multiline keeps the line feeds of the value. */
   multiline?: boolean;
+  /**
+   * fold puts the detail into the part that the user opens. The headline has
+   * it already, or few users need it for an answer.
+   */
+  fold?: boolean;
 }
 
 /** MaxKitRefsShown is the most kit references that the details of a kit approval show. */
 export const MaxKitRefsShown = 32;
 
-function add(out: Detail[], label: string, value: unknown, max: number = Limits.short, mono = false): void {
+interface AddOptions {
+  max?: number;
+  mono?: boolean;
+  fold?: boolean;
+}
+
+function add(out: Detail[], label: string, value: unknown, { max = Limits.short, mono = false, fold = false }: AddOptions = {}): void {
   if (typeof value === "string" && value !== "") {
-    out.push({ label, value, max, mono });
+    out.push({ label, value, max, mono, fold });
   } else if (typeof value === "number" && Number.isFinite(value)) {
-    out.push({ label, value: String(value), max, mono });
+    out.push({ label, value: String(value), max, mono, fold });
   }
 }
 
@@ -232,75 +274,75 @@ function add(out: Detail[], label: string, value: unknown, max: number = Limits.
 function addProcess(out: Detail[], a: ApprovalItem["approval"]): void {
   const p = a?.process;
   if (p) {
-    add(out, "Process", p.command ?? "", 200, true);
-    add(out, "Process ID", p.pid ?? undefined);
-    add(out, "User", p.user ?? "", 64);
+    add(out, "Process", p.command ?? "", { max: 200, mono: true });
+    add(out, "Process ID", p.pid ?? undefined, { fold: true });
+    add(out, "Process user", p.user ?? "", { max: 64, fold: true });
   }
 }
 
 /**
- * detailsFor returns the details of an item, in the order of the window.
- * An approval shows the guest process that made the request. A browser
- * request also shows its full URL.
+ * detailsFor returns the details of an item. The ones that the user needs for
+ * an answer always show, for example the process, the full URL of a browser
+ * request and the purpose of a signature. The others have fold.
  */
 export function detailsFor(it: ApprovalItem): Detail[] {
   const out: Detail[] = [];
-  add(out, "Sandbox", it.sandbox, 64);
   const a = it.approval;
   switch (it.kind) {
     case Kinds.network:
       if (a) {
-        add(out, "Host", a.host || a.ip || "", 253, true);
-        add(out, "Port", a.port > 0 ? a.port : undefined);
-        add(out, "Path type", a.path_type ?? "");
         addProcess(out, a);
+        add(out, "Host", a.host, { max: 253, mono: true, fold: true });
+        add(out, "IP address", a.ip ?? "", { max: 64, mono: true, fold: true });
+        add(out, "Port", a.port > 0 ? a.port : undefined, { fold: true });
+        add(out, "Path type", a.path_type ?? "", { fold: true });
       }
       break;
     case Kinds.sshSign:
       if (a?.ssh) {
         const s = a.ssh;
-        add(out, "Key", s.key_comment ?? "", 128);
-        add(out, "Fingerprint", s.key_fingerprint ?? "", 128, true);
-        add(out, "Key type", s.key_type ?? "", 64);
-        add(out, "Purpose", s.purpose ?? "", 128);
-        add(out, "User", s.user ?? "", 64);
-        add(out, "Namespace", s.namespace ?? "", 128);
-        add(out, "Server host key", s.server_host_key ?? "", 128, true);
+        add(out, "Purpose", s.purpose ?? "", { max: 128 });
+        add(out, "User", s.user ?? "", { max: 64 });
+        add(out, "Namespace", s.namespace ?? "", { max: 128 });
+        add(out, "Fingerprint", s.key_fingerprint ?? "", { max: 128, mono: true });
+        add(out, "Server host key", s.server_host_key ?? "", { max: 128, mono: true });
+        add(out, "Key", s.key_comment ?? "", { max: 128, fold: true });
+        add(out, "Key type", s.key_type ?? "", { max: 64, fold: true });
       }
       addProcess(out, a);
       break;
     case Kinds.browser:
       if (a?.browser) {
-        add(out, "Host", a.browser.host, 253, true);
-        add(out, "Path", a.browser.path, 200, true);
         if (typeof a.browser.url === "string" && a.browser.url !== "") {
           out.push({ label: "URL", value: a.browser.url, max: MaxURL, mono: true, block: true });
         }
+        add(out, "Host", a.browser.host, { max: 253, mono: true, fold: true });
+        add(out, "Path", a.browser.path, { max: 200, mono: true, fold: true });
       }
       addProcess(out, a);
       break;
     case Kinds.kit:
       if (a?.kit) {
-        add(out, "Kits", a.kit.display_name ?? "", Limits.short);
+        add(out, "Kits", a.kit.display_name ?? "");
         const refs = (a.kit.refs ?? []).filter((r) => typeof r === "string" && r !== "");
         if (refs.length > 0) {
           out.push({ label: "References", value: refs.slice(0, MaxKitRefsShown).join("\n"), max: Limits.message, mono: true, block: true, multiline: true });
         }
-        add(out, "Identity", a.kit.identity, Limits.short, true);
+        add(out, "Identity", a.kit.identity, { mono: true, fold: true });
       }
       break;
     case Kinds.credentialMisuse:
-      add(out, "Service", it.alert?.service ?? "", 64);
-      add(out, "Host", it.alert?.host ?? "", 253, true);
-      add(out, "Where", it.alert?.where ?? "", 64);
+      add(out, "Service", it.alert?.service ?? "", { max: 64 });
+      add(out, "Host", it.alert?.host ?? "", { max: 253, mono: true });
+      add(out, "Where", it.alert?.where ?? "", { max: 64 });
       break;
     case Kinds.login:
-      add(out, "Host", it.login?.host ?? "", 253, true);
-      add(out, "Path", it.login?.path ?? "", 200, true);
+      add(out, "Host", it.login?.host ?? "", { max: 253, mono: true });
+      add(out, "Path", it.login?.path ?? "", { max: 200, mono: true });
       break;
     default:
-      add(out, "Kind", it.alert?.kind ?? "", 64);
-      add(out, "Message", it.alert?.message ?? "", Limits.message);
+      add(out, "Kind", it.alert?.kind ?? "", { max: 64 });
+      add(out, "Message", it.alert?.message ?? "", { max: Limits.message });
   }
   return out;
 }
@@ -338,9 +380,21 @@ export function countdown(seconds: number): string {
   return s === 0 ? `${m} min` : `${m} min ${s} s`;
 }
 
+// The daemon puts the scope of an answer into the field "warning". It is a
+// warning only when the host is not known, because a rule then allows an
+// address and not a name.
+function isScope(it: ApprovalItem): boolean {
+  return it.kind === Kinds.network && !!it.approval?.host;
+}
+
 /** warningOf returns the warning of the daemon for an approval, or an empty text. */
 export function warningOf(it: ApprovalItem): string {
-  return it.approval?.warning ?? "";
+  return isScope(it) ? "" : (it.approval?.warning ?? "");
+}
+
+/** scopeOf returns the text of the daemon about what an answer allows, or an empty text. */
+export function scopeOf(it: ApprovalItem): string {
+  return isScope(it) ? (it.approval?.warning ?? "") : "";
 }
 
 /** messageOf returns the message of an alert, or an empty text. */
@@ -348,7 +402,59 @@ export function messageOf(it: ApprovalItem): string {
   return it.kind === Kinds.credentialMisuse ? (it.alert?.message ?? "") : "";
 }
 
-/** listKey returns a key that changes when the IDs or the order of the items change. */
-export function listKey(items: readonly ApprovalItem[]): string {
-  return items.map((it) => it.id).join("\n");
+/** Group has the items of one sandbox. */
+export interface Group {
+  /** sandbox is the name of the sandbox, or "" for items of no sandbox. */
+  sandbox: string;
+  items: ApprovalItem[];
+}
+
+/**
+ * groupItems puts the items of a sandbox together, in the order of the oldest
+ * item of each sandbox. A new item goes to the end of its group. before has
+ * the sandboxes in the order that shows now: they keep their places, so that
+ * an answer does not move the other groups around.
+ */
+export function groupItems(items: readonly ApprovalItem[], before: readonly string[] = []): Group[] {
+  const groups = new Map<string, Group>();
+  const has = new Set(items.map((it) => it.sandbox));
+  for (const sandbox of before) {
+    if (has.has(sandbox)) {
+      groups.set(sandbox, { sandbox, items: [] });
+    }
+  }
+  for (const it of items) {
+    const g = groups.get(it.sandbox);
+    if (g) {
+      g.items.push(it);
+    } else {
+      groups.set(it.sandbox, { sandbox: it.sandbox, items: [it] });
+    }
+  }
+  return [...groups.values()];
+}
+
+/** denyTogether returns the items that "Deny all" answers: each approval. It is empty for fewer than two. */
+export function denyTogether(items: readonly ApprovalItem[]): ApprovalItem[] {
+  const list = items.filter(isApproval);
+  return list.length > 1 ? list : [];
+}
+
+/**
+ * allowTogether returns the items that "Allow all for this sandbox" answers.
+ * These are only the network approvals: a signature, a web page and the
+ * permissions of a kit each need their own look. It is empty for fewer than
+ * two.
+ */
+export function allowTogether(items: readonly ApprovalItem[]): ApprovalItem[] {
+  const list = items.filter((it) => it.kind === Kinds.network);
+  return list.length > 1 ? list : [];
+}
+
+/**
+ * atLimit tells if a sandbox has as many approvals as the daemon keeps. The
+ * daemon then denies each new request of the sandbox with no question.
+ */
+export function atLimit(items: readonly ApprovalItem[], limit: number): boolean {
+  return limit > 0 && items.filter(isApproval).length >= limit;
 }

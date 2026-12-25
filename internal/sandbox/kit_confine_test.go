@@ -17,6 +17,15 @@ import (
 	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
+// setHostMemory sets the memory of the host for a test, because Sandpit
+// does not read it on each system.
+func setHostMemory(t *testing.T, n int64) {
+	t.Helper()
+	old := hostMemory
+	hostMemory = func() int64 { return n }
+	t.Cleanup(func() { hostMemory = old })
+}
+
 // resourcesCap returns a resources@1 request with the config r.
 func resourcesCap(t *testing.T, r spec.Resources, optional bool) spec.Capability {
 	t.Helper()
@@ -282,9 +291,7 @@ func TestKitResourcesUnmet(t *testing.T) {
 		t.Fatal(xerr)
 	}
 	// The host has 1 GiB of memory in this test.
-	old := hostMemory
-	hostMemory = func() int64 { return 1 << 30 }
-	t.Cleanup(func() { hostMemory = old })
+	setHostMemory(t, 1<<30)
 	tooMany := spec.Resources{CPU: float64(goruntime.NumCPU() + 1)}
 	gpu := spec.Resources{GPU: "nvidia"}
 	tooMuchMemory := spec.Resources{Memory: "2g"}

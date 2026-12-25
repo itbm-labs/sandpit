@@ -46,7 +46,8 @@ const (
 	// defaultUseInterval is the time between two measurements of the use.
 	defaultUseInterval = 30 * time.Second
 	// useSaveInterval is the time after which a new LastUsedAt goes to the
-	// state file. Each other change of the state saves it too.
+	// state file. Each other change of the state saves it too, and so does
+	// the close of the manager.
 	useSaveInterval = 5 * time.Minute
 
 	// The work that counts as use, for each second: CPU time (a part of one
@@ -211,9 +212,7 @@ func (rt *runtime) useLoop() {
 		m.mu.Unlock()
 		if last.After(saw) && time.Since(saved) >= useSaveInterval {
 			saw, saved = last, time.Now()
-			if err := m.save(e); err != nil {
-				m.log.Warn("cannot write the last use of a sandbox", "sandbox", rt.name, "err", err)
-			}
+			rt.saveUse()
 		}
 		idle := rt.idleTime()
 		if rt.wantsIdleStop(idle) {
@@ -227,6 +226,25 @@ func (rt *runtime) useLoop() {
 		if ended && wasEnded {
 			m.goBackground(func() { m.stopEnded(e, rt) })
 		}
+	}
+}
+
+// saveUse writes the last use of the sandbox to the state file. A client that
+// is connected uses the sandbox now. After the end of the run, saveUse does
+// nothing: the operation that ended the run saves the state, or removes it.
+func (rt *runtime) saveUse() {
+	m, e := rt.m, rt.e
+	m.mu.Lock()
+	if e.rt != rt {
+		m.mu.Unlock()
+		return
+	}
+	if e.users > 0 {
+		e.sb.LastUsedAt = time.Now()
+	}
+	m.mu.Unlock()
+	if err := m.save(e); err != nil {
+		m.log.Warn("cannot write the last use of a sandbox", "sandbox", rt.name, "err", err)
 	}
 }
 
