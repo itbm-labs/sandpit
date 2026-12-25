@@ -27,6 +27,10 @@ const (
 	// zstdMaxWindow limits the zstd window (memory) size: 128 MiB, the
 	// largest window of "zstd --long".
 	zstdMaxWindow = 1 << 27
+	// zstdBigWindow is the largest window of a layer that is decompressed
+	// ahead: "zstd -19" uses 8 MiB. With a larger one, several decoders at
+	// the same time would need too much memory.
+	zstdBigWindow = 16 << 20
 
 	whiteoutPrefix = ".wh."
 	whiteoutMeta   = ".wh..wh."
@@ -41,30 +45,61 @@ var (
 // errTooLarge is returned when the layers are larger than the limit.
 var errTooLarge = errors.New("layer contents are larger than the size limit")
 
-func extractLayers(ctx context.Context, blobs []string, dst string, opts Options) error {
-	x, err := newExtractor(ctx, dst, opts)
-	if err != nil {
-		return err
+func extractFolders(ctx context.Context, folders []Folder, opts Options, target func(i int) (string, func() error, error)) error {
+	var blobs []string
+	for _, f := range folders {
+		blobs = append(blobs, f.Layers...)
 	}
-	defer x.close()
-	for i, b := range blobs {
-		if err := x.layerFile(b); err != nil {
-			return fmt.Errorf("unpack layer %d of %d: %w", i+1, len(blobs), err)
+	ahead := NewReadAhead(ctx, len(blobs), 0, func(i int) (io.ReadCloser, error) { return os.Open(blobs[i]) })
+	defer ahead.Close()
+	x := newExtractor(ctx, opts)
+	done := 0
+	extract := func(f Folder, dir string) error {
+		if err := x.open(dir); err != nil {
+			return err
+		}
+		defer x.close()
+		for range f.Layers {
+			done++
+			if err := x.nextLayer(ahead); err != nil {
+				return fmt.Errorf("unpack layer %d of %d: %w", done, len(blobs), err)
+			}
+		}
+		return nil
+	}
+	for i, f := range folders {
+		if len(f.Layers) == 0 && target != nil {
+			continue
+		}
+		dir, finish := f.Dir, func() error { return nil }
+		if target != nil {
+			var err error
+			if dir, finish, err = target(i); err != nil {
+				return err
+			}
+		}
+		err := extract(f, dir)
+		if ferr := finish(); err == nil {
+			err = ferr
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func extractTar(ctx context.Context, r io.Reader, dst string, opts Options) error {
-	x, err := newExtractor(ctx, dst, opts)
-	if err != nil {
+	x := newExtractor(ctx, opts)
+	if err := x.open(dst); err != nil {
 		return err
 	}
 	defer x.close()
 	return x.layer(r)
 }
 
-// extractor holds the state of one extraction into one folder.
+// extractor holds the state of one extraction. It writes to one folder at
+// a time (open, close), and its limits apply to all the folders together.
 type extractor struct {
 	ctx  context.Context
 	root *os.Root
@@ -93,46 +128,40 @@ type dirMeta struct {
 	atime, mtime time.Time
 }
 
-func newExtractor(ctx context.Context, dst string, opts Options) (*extractor, error) {
+func newExtractor(ctx context.Context, opts Options) *extractor {
+	limit := opts.MaxBytes
+	if limit <= 0 {
+		limit = DefaultMaxBytes
+	}
+	return &extractor{ctx: ctx, opts: opts, max: limit, buf: make([]byte, 256<<10)}
+}
+
+// open sets the folder that the extractor writes to. It makes the folder
+// when it does not exist.
+func (x *extractor) open(dst string) error {
 	if dst == "" {
-		return nil, errors.New("unpack: empty target folder")
+		return errors.New("unpack: empty target folder")
 	}
 	if err := os.MkdirAll(dst, 0o755); err != nil {
-		return nil, fmt.Errorf("unpack: make target folder: %w", err)
+		return fmt.Errorf("unpack: make target folder: %w", err)
 	}
 	root, err := os.OpenRoot(dst)
 	if err != nil {
-		return nil, fmt.Errorf("unpack: open target folder: %w", err)
+		return fmt.Errorf("unpack: open target folder: %w", err)
 	}
-	max := opts.MaxBytes
-	if max <= 0 {
-		max = DefaultMaxBytes
-	}
-	return &extractor{
-		ctx:  ctx,
-		root: root,
-		opts: opts,
-		max:  max,
-		buf:  make([]byte, 256<<10),
-		dirs: map[string]struct{}{".": {}},
-	}, nil
+	x.root = root
+	x.dirs = map[string]struct{}{".": {}}
+	return nil
 }
 
 func (x *extractor) close() { x.root.Close() }
 
-// layerFile extracts one blob file, with the compression from its magic
-// bytes.
-func (x *extractor) layerFile(name string) error {
-	f, err := os.Open(name)
+// nextLayer extracts the next layer of ahead.
+func (x *extractor) nextLayer(ahead *ReadAhead) error {
+	r, err := ahead.Next()
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	r, closer, err := decompress(f)
-	if err != nil {
-		return err
-	}
-	defer closer()
 	if err := x.layer(r); err != nil {
 		return err
 	}
@@ -141,8 +170,9 @@ func (x *extractor) layerFile(name string) error {
 	return x.drain(r)
 }
 
-// decompress returns a reader of the tar stream in r.
-func decompress(r io.Reader) (io.Reader, func(), error) {
+// decompress returns a reader of the tar stream in r. It calls bigWindow
+// before it makes a decoder that needs much memory.
+func decompress(r io.Reader, bigWindow func() error) (io.Reader, func(), error) {
 	br := bufio.NewReaderSize(r, 1<<20)
 	magic, err := br.Peek(4)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -156,6 +186,13 @@ func decompress(r io.Reader) (io.Reader, func(), error) {
 		}
 		return zr, func() { zr.Close() }, nil
 	case bytes.HasPrefix(magic, magicZstd):
+		var h zstd.Header
+		head, _ := br.Peek(zstd.HeaderMaxSize)
+		if h.Decode(head) == nil && h.WindowSize > zstdBigWindow {
+			if err := bigWindow(); err != nil {
+				return nil, nil, err
+			}
+		}
 		zr, err := zstd.NewReader(br,
 			zstd.WithDecoderConcurrency(1),
 			zstd.WithDecoderLowmem(true),
