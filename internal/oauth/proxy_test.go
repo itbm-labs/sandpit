@@ -19,6 +19,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // The secrets of the proxy tests. Each test checks that no answer, log line
@@ -337,15 +338,7 @@ func (fx *proxyFixture) putRecord(t *testing.T, scope, origin string, expiresIn 
 
 // events returns the events that the bus has sent so far.
 func (fx *proxyFixture) events() []events.Event {
-	var out []events.Event
-	for {
-		select {
-		case e := <-fx.evs:
-			out = append(out, e)
-		case <-time.After(50 * time.Millisecond):
-			return out
-		}
-	}
+	return waittest.Drain(fx.evs, 50*time.Millisecond)
 }
 
 // checkClean fails when a secret of the tests is in s.

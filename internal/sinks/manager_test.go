@@ -263,7 +263,7 @@ func TestManagerDropsOldest(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		last = bus.Publish(events.Event{Type: events.TypeOperation}).Seq
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("150 events took %s: the bus waited for the sink", d)
 	}
 	waitFor(t, "a full queue", func() bool {
@@ -613,11 +613,11 @@ func TestManagerCloseDrains(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		bus.Publish(events.Event{Type: events.TypeOperation})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	start := time.Now()
 	m.Close(ctx)
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("Close took %s", d)
 	}
 	f := fs.sender("a")

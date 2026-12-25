@@ -75,6 +75,41 @@ func Gone(t testing.TB, fn string) {
 	}
 }
 
+// Drain returns the values that ch has now, and those that come until ch is
+// quiet for the time quiet. It never loses a value that waits in ch, also
+// when the host stops the test for longer than quiet.
+//
+// For a value that another goroutine sends later, wait for the end of its
+// work first.
+func Drain[T any](ch <-chan T, quiet time.Duration) []T {
+	var out []T
+	for {
+		select {
+		case v, ok := <-ch:
+			if !ok {
+				return out
+			}
+			out = append(out, v)
+			continue
+		default:
+		}
+		if quiet <= 0 {
+			return out
+		}
+		select {
+		case v, ok := <-ch:
+			if !ok {
+				return out
+			}
+			out = append(out, v)
+		case <-time.After(quiet):
+			// The value and the end of the time can come together: look at ch
+			// again, with no wait.
+			quiet = 0
+		}
+	}
+}
+
 // stacks returns the stacks of all goroutines.
 func stacks() string {
 	for size := 1 << 20; ; size *= 2 {

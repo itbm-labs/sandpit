@@ -18,24 +18,20 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
-// alertsOf returns the alerts in the events that ch has now or gets within
-// wait.
-func alertsOf(ch <-chan events.Event, wait time.Duration) []events.Alert {
+// alertsOf returns the alerts in the events that ch has now, or gets until
+// it is quiet for a short time.
+func alertsOf(ch <-chan events.Event, quiet time.Duration) []events.Alert {
 	var out []events.Alert
-	timeout := time.After(wait)
-	for {
-		select {
-		case ev := <-ch:
-			if a, ok := ev.Data.(events.Alert); ok {
-				out = append(out, a)
-			}
-		case <-timeout:
-			return out
+	for _, ev := range waittest.Drain(ch, quiet) {
+		if a, ok := ev.Data.(events.Alert); ok {
+			out = append(out, a)
 		}
 	}
+	return out
 }
 
 func hasAlert(list []events.Alert, kind, text string) bool {

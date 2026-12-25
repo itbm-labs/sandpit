@@ -20,40 +20,42 @@ import (
 type kitGate struct {
 	mu   sync.Mutex
 	ops  []string
-	gate map[string]chan guestproto.Response
+	gate map[string]*heldStep
+}
+
+// heldStep is a step that waits. Each call that waits gets the answer
+// after done closes, as in the guest agent.
+type heldStep struct {
+	done   chan struct{}
+	answer guestproto.Response
 }
 
 // hold makes the step op wait, and returns a function that ends it.
 func (g *kitGate) hold(op string) func(guestproto.Response) {
-	c := make(chan guestproto.Response)
+	h := &heldStep{done: make(chan struct{})}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.gate == nil {
-		g.gate = map[string]chan guestproto.Response{}
+		g.gate = map[string]*heldStep{}
 	}
-	g.gate[op] = c
+	g.gate[op] = h
 	return func(r guestproto.Response) {
 		g.mu.Lock()
 		delete(g.gate, op)
 		g.mu.Unlock()
-		for {
-			// Each call that waits gets the answer, as in the guest agent.
-			select {
-			case c <- r:
-			case <-time.After(100 * time.Millisecond):
-				return
-			}
-		}
+		h.answer = r
+		close(h.done)
 	}
 }
 
 func (g *kitGate) serve(op string) guestproto.Response {
 	g.mu.Lock()
 	g.ops = append(g.ops, op)
-	c := g.gate[op]
+	h := g.gate[op]
 	g.mu.Unlock()
-	if c != nil {
-		return <-c
+	if h != nil {
+		<-h.done
+		return h.answer
 	}
 	return guestproto.Response{OK: true}
 }

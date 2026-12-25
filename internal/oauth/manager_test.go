@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // mgrState is the state value of the login URLs of the manager tests
@@ -234,22 +235,18 @@ func newManagerFixture(t *testing.T, edit func(o *Options)) *managerFixture {
 func (fx *managerFixture) browserEvents(t *testing.T) []events.OAuthBrowser {
 	t.Helper()
 	var out []events.OAuthBrowser
-	for {
-		select {
-		case e := <-fx.evs:
-			b, _ := json.Marshal(e)
-			if d, ok := e.Data.(events.OAuthBrowser); ok {
-				if d.URL == "" {
-					checkClean(t, "an event", string(b), mgrState)
-				}
-				out = append(out, d)
-			} else {
+	for _, e := range waittest.Drain(fx.evs, 50*time.Millisecond) {
+		b, _ := json.Marshal(e)
+		if d, ok := e.Data.(events.OAuthBrowser); ok {
+			if d.URL == "" {
 				checkClean(t, "an event", string(b), mgrState)
 			}
-		case <-time.After(50 * time.Millisecond):
-			return out
+			out = append(out, d)
+		} else {
+			checkClean(t, "an event", string(b), mgrState)
 		}
 	}
+	return out
 }
 
 // checkLog fails when the log shows the state value or the code challenge

@@ -1,8 +1,10 @@
 package waittest
 
 import (
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -108,4 +110,34 @@ func TestUntil(t *testing.T) {
 	if until(20*time.Millisecond, func() bool { return false }) {
 		t.Error("until is true for a condition that is never true")
 	}
+}
+
+func TestDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ch := make(chan int, 4)
+		if got := Drain(ch, time.Second); len(got) != 0 {
+			t.Errorf("an empty channel gave %v", got)
+		}
+		ch <- 1
+		ch <- 2
+		if got := Drain(ch, 0); !slices.Equal(got, []int{1, 2}) {
+			t.Errorf("the values that wait: %v", got)
+		}
+		// A value in the quiet time starts a new quiet time.
+		go func() {
+			for i := range 3 {
+				time.Sleep(900 * time.Millisecond)
+				ch <- i
+			}
+			time.Sleep(1100 * time.Millisecond)
+			ch <- 3
+			close(ch)
+		}()
+		if got := Drain(ch, time.Second); !slices.Equal(got, []int{0, 1, 2}) {
+			t.Errorf("the values that come: %v", got)
+		}
+		if got := Drain(ch, time.Second); !slices.Equal(got, []int{3}) {
+			t.Errorf("a closed channel: %v", got)
+		}
+	})
 }

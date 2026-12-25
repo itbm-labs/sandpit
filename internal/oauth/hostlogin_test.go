@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // The secrets of the host login tests. No log line, error text or page
@@ -1400,20 +1401,25 @@ func TestHostLoginConcurrentStarts(t *testing.T) {
 	}
 	wg.Wait()
 	close(chans)
-	running := 0
+	if started.Load() == 0 {
+		t.Fatal("no login started")
+	}
+	// All logins but one end. The last one runs until the end of the test.
+	results := make(chan LoginResult, 8)
 	for ch := range chans {
+		go func() { results <- <-ch }()
+	}
+	for range started.Load() - 1 {
 		select {
-		case r := <-ch:
+		case r := <-results:
 			if !errors.Is(r.Err, ErrLoginReplaced) {
 				t.Errorf("result %+v", r)
 			}
-		case <-time.After(500 * time.Millisecond):
-			running++
+		case <-time.After(waittest.Limit):
+			t.Fatal("two logins still run, want one")
 		}
 	}
-	if started.Load() == 0 || running != 1 {
-		t.Errorf("%d logins started and %d still run, want 1", started.Load(), running)
-	}
+	noResult(t, results)
 }
 
 func TestLoopbackHostHeader(t *testing.T) {
