@@ -43,6 +43,8 @@ type RestoreOptions struct {
 type RestoreResult struct {
 	// Written and Deleted are the numbers of files.
 	Written, Deleted int
+	// Changed are the paths of these files.
+	Changed []string
 	// Kept are the paths that differ from the copy, and that Restore did
 	// not change.
 	Kept []Skipped
@@ -190,6 +192,7 @@ func (rs *restorer) remove(c Change) error {
 		return hostError("delete a file", err)
 	}
 	rs.res.Deleted++
+	rs.res.Changed = append(rs.res.Changed, c.Path)
 	for dir := parentOf(c.Path); dir != ""; dir = parentOf(dir) {
 		rs.dirs.close()
 		up, err := rs.dirs.open(parentOf(dir))
@@ -287,6 +290,7 @@ func (rs *restorer) rename(r *os.Root, c Change, name, tmp string, err error) er
 	if err == nil && ok {
 		if err = r.Rename(tmp, name); err == nil {
 			rs.res.Written++
+			rs.res.Changed = append(rs.res.Changed, c.Path)
 			return nil
 		}
 		err = hostError("rename a file", err)

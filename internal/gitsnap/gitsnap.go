@@ -283,9 +283,11 @@ func (s *Store) Compact(ctx context.Context) error {
 }
 
 // Usage returns the bytes of the files of the store.
-func (s *Store) Usage() int64 { return treeSize(s.dir) }
+func (s *Store) Usage() int64 { return DirUsage(s.dir) }
 
-func treeSize(dir string) int64 {
+// DirUsage returns the bytes of the files of the store in the folder dir. It
+// does not open the store, so another process can use it.
+func DirUsage(dir string) int64 {
 	var n int64
 	_ = filepath.WalkDir(dir, func(_ string, e fs.DirEntry, err error) error {
 		if err != nil {

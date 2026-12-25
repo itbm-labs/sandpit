@@ -95,6 +95,9 @@ type ApplyResult struct {
 	Refused int `json:"refused"`
 	// Conflicts is the number of items with StatusConflict.
 	Conflicts int `json:"conflicts"`
+	// Checkpoint is the ID of the checkpoint of the workspace from before
+	// the apply, or "". Apply does not set it: the sandbox manager does.
+	Checkpoint string `json:"checkpoint,omitempty"`
 }
 
 // The actions of an ApplyItem.
