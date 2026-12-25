@@ -236,12 +236,12 @@ export default function SecretsScreen() {
                     </span>
                   </td>
                   <td>
-                    <span className="cell-wrap mono">
+                    <span className="cell-wrap mono" title={cleanText((sec.hosts ?? []).join(", "), Limits.message)}>
                       <Untrusted value={(sec.hosts ?? []).join(", ")} max={Limits.path} />
                     </span>
                   </td>
                   <td>
-                    <span className="cell-wrap mono">
+                    <span className="cell-wrap mono" title={cleanText((sec.env ?? []).join(", "), Limits.message) || undefined}>
                       <Untrusted value={(sec.env ?? []).join(", ")} max={Limits.path} empty="None" />
                     </span>
                     {isHelperSecret(sec) ? (
