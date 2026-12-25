@@ -30,11 +30,11 @@ export function demoLogs(now: number): Record<string, api.SandboxLogEntry[]> {
       { source: agent, message: "  2. No" },
     ],
     "sb-09aa41": [
-      { source: helper, time: at(7300), message: 'level=INFO msg="the sandbox starts" backend=libkrun' },
-      { source: helper, time: at(7299), message: 'level=INFO msg="start the virtual machine" cpus=2 memory=2GiB' },
+      { source: helper, time: at(7300), message: 'level=INFO msg="the sandbox starts" backend=gvisor' },
+      { source: helper, time: at(7299), message: 'level=INFO msg="start the container" cpus=2 memory=2GiB' },
       { source: helper, time: at(7284), message: 'level=WARN msg="the guest agent does not answer" after=15s' },
       { source: helper, time: at(7269), message: 'level=ERROR msg="the guest agent did not answer within 30s"' },
-      { source: helper, time: at(7268), message: 'level=INFO msg="the virtual machine ended" code=1' },
+      { source: helper, time: at(7268), message: 'level=INFO msg="the container ended" code=1' },
     ],
   };
 }

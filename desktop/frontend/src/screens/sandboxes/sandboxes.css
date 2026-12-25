@@ -384,3 +384,9 @@ th[aria-sort="descending"] .th-sort::after {
 .setup-problems .badge {
   flex: none;
 }
+
+/* The state of the agent is below the state of the sandbox, so that the
+   column stays narrow. */
+.agent-line:not(:empty) {
+  margin-top: 4px;
+}

@@ -141,7 +141,7 @@ export function ContinueDialog({ entry: e, sandboxes, onClose }: ContinueDialogP
               <span className="muted history-about">
                 {targets.length > 0
                   ? "The sandbox keeps its own conversations. Sandpit starts it when it is stopped."
-                  : `No sandbox has the agent ${cleanText(e.agent, 64)} and no kits.`}
+                  : `No sandbox can take it. The sandbox must have the agent ${cleanText(e.agent, 64)}, and it must have no kits.`}
               </span>
             </span>
           </label>

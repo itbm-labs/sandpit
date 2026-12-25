@@ -37,6 +37,12 @@ button.tile[aria-pressed="true"] {
   display: block;
 }
 
+.tile .tile-unit {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .usage-chart {
   padding: 12px 14px 8px;
   background: var(--panel);

@@ -13,7 +13,7 @@
 // use the ID that the daemon gives back.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AgentBadge } from "../../components/AgentBadge.tsx";
+import { AgentBadge, agentText } from "../../components/AgentBadge.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
@@ -58,7 +58,9 @@ function Subtitle({ sandbox: sb, busy }: { sandbox: api.Sandbox; busy: string })
   const mode = typeof sb.mode === "string" && Object.hasOwn(modeNames, sb.mode) ? modeNames[sb.mode] : "";
   return (
     <span className="sandbox-sub" data-testid="sandbox-subtitle">
-      <StateBadge state={sb.state} detail={sb.error} /> <AgentBadge sandbox={sb} since /> <Untrusted value={sb.agent} max={64} />
+      <StateBadge state={sb.state} detail={sb.error} /> <AgentBadge sandbox={sb} since />
+      {agentText(sb) ? " · " : " "}
+      <Untrusted value={sb.agent} max={64} />
       {mode ? ` · ${mode}` : ""} · <Untrusted value={sb.backend} max={64} />
       {busy ? <span className="muted"> · {busy}…</span> : null}
     </span>

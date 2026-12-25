@@ -382,7 +382,7 @@ function UsageView({ only }: { only: string }) {
                     <span className="tile-title">{p.label}</span>
                     <span className="tile-value">
                       {formatTokens(t.tokens)}
-                      <span className="sr-only"> tokens</span>
+                      <span className="tile-unit"> tokens</span>
                     </span>
                     <span className="tile-note muted">
                       {costText(t) === "-" ? "" : `${costText(t)} · `}
