@@ -27,13 +27,22 @@ import (
 // ---- The host and the daemon ----
 
 // host shows the problems of this computer, and corrects them.
-func (s *setupRun) host(ctx context.Context) error {
-	for _, p := range s.a.hostProblems(nil) {
-		if err := s.correct(ctx, p); err != nil {
+func (s *setupRun) host(ctx context.Context) error { return s.correctAll(ctx, nil) }
+
+// correctAll shows each problem of the host that setup did not show before.
+// It looks again after each problem, because a correction can change the
+// next one: the AppArmor profile has the path of the new runsc.
+func (s *setupRun) correctAll(ctx context.Context, info *api.SystemInfo) error {
+	for {
+		list := s.a.hostProblems(info)
+		i := slices.IndexFunc(list, func(p hostProblem) bool { return !s.handled[p.name] })
+		if i < 0 {
+			return nil
+		}
+		if err := s.correct(ctx, list[i]); err != nil {
 			return err
 		}
 	}
-	return nil
 }
 
 // correct shows a problem of the host, and offers to run the commands that
@@ -245,13 +254,8 @@ func (s *setupRun) sandboxes(ctx context.Context) error {
 	}
 	b, ok := workingBackend(info)
 	if !ok && !s.skipped(stepHost) {
-		for _, p := range s.a.hostProblems(info) {
-			if s.handled[p.name] {
-				continue
-			}
-			if err := s.correct(ctx, p); err != nil {
-				return err
-			}
+		if err := s.correctAll(ctx, info); err != nil {
+			return err
 		}
 		if s.restart {
 			if err := s.restartDaemon(ctx); err != nil {

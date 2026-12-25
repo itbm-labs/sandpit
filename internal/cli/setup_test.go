@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm-labs/sandpit/internal/service"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -317,6 +318,56 @@ func TestSetupHostProblems(t *testing.T) {
 			t.Errorf("service calls %q", got)
 		}
 	})
+}
+
+// TestSetupNoRunsc checks that setup installs runsc in a source folder, and
+// that a user of another build gets the commands.
+func TestSetupNoRunsc(t *testing.T) {
+	setup := func(t *testing.T) *setupHost {
+		s := newSetupHost(t)
+		noRunsc(s.probes, s.host)
+		s.daemon = func(srv *clienttest.Server) {
+			if !s.host.stats["/usr/bin/runsc"] {
+				srv.Info.Backends = []api.BackendInfo{{Name: "gvisor", Reason: ptr(runscpath.ErrNotInstalled.Error())}}
+			}
+		}
+		return s
+	}
+	s := setup(t)
+	if code := s.run("setup", "--yes"); code != 1 {
+		t.Errorf("exit %d", code)
+	}
+	s.has("todo  runsc: gVisor (runsc) is not in PATH", "fail  sandboxes: ", "Still to do:",
+		"  runsc: Install gVisor "+runscpath.TestedRelease, "scripts/fetch-runsc.sh -a ")
+
+	s = setup(t)
+	src, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(src, "scripts", "fetch-runsc.sh")
+	for _, f := range []string{script, filepath.Join(src, "bin", daemonExe())} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.probes.executable = func() (string, error) { return filepath.Join(src, "bin", "sandpit"), nil }
+	s.term = func(line string) error {
+		if strings.HasPrefix(line, "cp ") {
+			s.host.stats["/usr/bin/runsc"] = true
+			s.probes.lookPath = func(n string) (string, error) { return "/usr/bin/" + n, nil }
+		}
+		return nil
+	}
+	s.answers("y", "")
+	s.mustRun(0, "setup", "--skip", "linger,preset,credentials,agent,completion,test")
+	s.has("GVisor (runsc) is not in PATH", "The commands download gVisor", "These commands correct it:", "  "+script+" -a ", "Run it now? [y/N]", "ok    runsc: corrected", "ok    sandboxes: the backend gvisor works")
+	if len(s.ran) != 3 {
+		t.Errorf("ran %q", s.ran)
+	}
 }
 
 func TestSetupKVM(t *testing.T) {

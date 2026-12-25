@@ -49,6 +49,17 @@ func fakeHost(t *testing.T, pathRunsc string, exes, dirs []string) Host {
 	}
 }
 
+// TestTestedRelease checks that the script and doctor name the same release.
+func TestTestedRelease(t *testing.T) {
+	b, err := os.ReadFile("../../../../scripts/fetch-runsc.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\nPINNED_RELEASE="+TestedRelease+"\n") {
+		t.Errorf("scripts/fetch-runsc.sh does not pin the release %s", TestedRelease)
+	}
+}
+
 func TestFind(t *testing.T) {
 	const (
 		distro = "/usr/bin/runsc"

@@ -1214,7 +1214,8 @@ credential helpers next to `sandpitd`. The packages also contain
 `/usr/lib/sandpit/guest/<arch>/mke2fs` (in a tarball: `lib/sandpit/...`).
 `packaging/licenses` has the complete licence of gVisor. When you change
 `PINNED_RELEASE` in `scripts/fetch-runsc.sh`, compare that file with the
-`LICENSE` of gVisor. The release also has
+`LICENSE` of gVisor, and change `TestedRelease` in
+`internal/backend/gvisor/runscpath`. The release also has
 `sandpit-guest-src_<version>.tar`, the GPL and LGPL source of the guest
 kernel, libkrunfw and e2fsprogs (see
 [packaging/guest/README.md](packaging/guest/README.md#the-source-archive)).

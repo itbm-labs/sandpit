@@ -68,11 +68,15 @@ func (a *app) hostProblems(info *api.SystemInfo) []hostProblem {
 		}
 		return nil
 	}
+	var out []hostProblem
+	if a.needsGVisor(info) {
+		// The AppArmor profile has the path of runsc, so runsc comes first.
+		out = append(out, a.runscProblems()...)
+	}
 	if a.probes.uid() == 0 {
 		// A daemon of root needs no user namespaces.
-		return nil
+		return out
 	}
-	var out []hostProblem
 	if a.needsGVisor(info) {
 		out = append(out, a.idMapProblems()...)
 		out = append(out, a.subIDProblems()...)

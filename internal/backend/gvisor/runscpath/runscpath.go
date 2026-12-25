@@ -17,6 +17,10 @@ import (
 // LibDir holds the binaries of a package install.
 const LibDir = "/usr/lib/sandpit"
 
+// TestedRelease is the gVisor release that the packages contain and that
+// Sandpit is tested with: PINNED_RELEASE in scripts/fetch-runsc.sh.
+const TestedRelease = "20261116"
+
 // SidecarDir is the folder next to runsc with the binaries that runsc
 // starts (the sentry, the gofer helpers). Recent gVisor releases need it.
 const SidecarDir = "gvisor-bin"
@@ -49,8 +53,7 @@ func Places(exe string) []string {
 }
 
 // ErrNotInstalled tells that no candidate is an executable file.
-var ErrNotInstalled = errors.New("runsc (gVisor) is not installed; install it from https://gvisor.dev/docs/user_guide/install/ " +
-	"or set runsc.path in settings.yaml")
+var ErrNotInstalled = errors.New("runsc (gVisor) is not installed; sandpit doctor tells how to install it")
 
 // NoSidecarError tells that runsc files were found, but none has the
 // SidecarDir folder next to it.

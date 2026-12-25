@@ -643,7 +643,9 @@ profiles and the service of the daemon have the paths of the programs in it.
    files, see
    [The files of the libkrun backend](#the-files-of-the-libkrun-backend).
 
-6. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
+6. Install `runsc`. The installed daemon does not know your source folder,
+   so `sandpit setup` cannot do this step for you. See
+   [Install gVisor runsc](#install-gvisor-runsc).
 7. Prepare the computer and start the daemon with `sandpit setup`. See
    [Set up Sandpit](#set-up-sandpit).
 
@@ -706,7 +708,7 @@ it again at any time.
 
 | Step | What setup does |
 | --- | --- |
-| `host` | Looks for problems that stop the sandboxes: `newuidmap` and `newgidmap`, the [subordinate IDs](#add-subordinate-ids), [AppArmor](#apparmor-on-ubuntu) and [`/dev/kvm`](#prepare-the-host-for-the-libkrun-backend). On macOS, it checks the version of macOS and the entitlement of `sandpit-vmm`. For each problem, it shows the command that corrects it, and offers to run it. |
+| `host` | Looks for problems that stop the sandboxes: [`runsc`](#install-gvisor-runsc), `newuidmap` and `newgidmap`, the [subordinate IDs](#add-subordinate-ids), [AppArmor](#apparmor-on-ubuntu) and [`/dev/kvm`](#prepare-the-host-for-the-libkrun-backend). On macOS, it checks the version of macOS and the entitlement of `sandpit-vmm`. For each problem, it shows the command that corrects it, and offers to run it. |
 | `service` | Installs the daemon as a [service of your user](#start-the-daemon), starts it, and checks that it can run a sandbox. |
 | `linger` | On a Linux server, offers to keep the daemon and the sandboxes after you log out. |
 | `preset` | Asks which hosts the sandboxes can open. See [Presets](network-policy.md#presets). |
@@ -804,18 +806,23 @@ gVisor package of the distribution in `/usr/bin`, and takes the next one.
 
 The script `scripts/fetch-runsc.sh` downloads the gVisor release that
 Sandpit is tested with. It checks the SHA-512 of the download.
+`sandpit doctor` names this release and the commands. When you run
+`bin/sandpit setup` in the source folder, setup offers to run them. It puts
+`runsc` into `bin/lib/sandpit`.
+
+To install `runsc` for all users of the computer:
 
 1. Download the release for your host:
 
    ```console
-   $ scripts/fetch-runsc.sh -a host /tmp/gvisor
+   $ scripts/fetch-runsc.sh -a host bin/gvisor
    ```
 
 2. Install `runsc` and its helper folder side by side:
 
    ```console
    $ sudo install -d /usr/lib/sandpit
-   $ sudo cp -r /tmp/gvisor/amd64/runsc /tmp/gvisor/amd64/gvisor-bin /usr/lib/sandpit/
+   $ sudo cp -r bin/gvisor/amd64/runsc bin/gvisor/amd64/gvisor-bin /usr/lib/sandpit/
    ```
 
 `runsc` needs the `gvisor-bin` folder next to it. Keep the two together.

@@ -68,7 +68,8 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// runsc and sandpitd are executable files, the other paths are folders.
+	// runsc, sandpitd and scripts are executable files, the other paths are
+	// folders.
 	exe := filepath.Join(t.TempDir(), "runsc")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -102,7 +103,7 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.stats[p] {
-				if b := filepath.Base(p); b == "runsc" || b == "sandpitd" {
+				if b := filepath.Base(p); b == "runsc" || b == "sandpitd" || filepath.Ext(b) == ".sh" {
 					return exeFi, nil
 				}
 				return fi, nil

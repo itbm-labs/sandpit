@@ -67,6 +67,9 @@ type probes struct {
 	// goos is the operating system of the host, as runtime.GOOS. When it
 	// is empty, doctor runs the checks of Linux.
 	goos string
+	// goarch is the architecture of the host, as runtime.GOARCH. When it is
+	// empty, doctor uses runtime.GOARCH.
+	goarch string
 	// whp checks the Windows Hypervisor Platform (see checkHypervisor).
 	// When it is nil, doctor uses checkHypervisor.
 	whp func() error
@@ -400,10 +403,10 @@ func (a *app) checkRunsc() check {
 		case explicit != "":
 			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use the runsc of Sandpit, or runsc from PATH or /usr/local/bin."
 		case errors.As(err, &nse):
-			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or set runsc.path in settings.yaml."
+			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or set runsc.path in settings.yaml. " + a.runscInstall().how
 		default:
 			c.Message = "gVisor (runsc) is not in PATH, the lib/sandpit folder next to sandpitd, " + runscpath.LibDir + " or /usr/local/bin"
-			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml. The packages and the tarball of a Sandpit release have it."
+			c.Hint = "Install gVisor " + runscpath.TestedRelease + ", the release that Sandpit is tested with, or set runsc.path in settings.yaml. " + a.runscInstall().how
 		}
 		return c
 	}

@@ -128,6 +128,55 @@ func TestHostProblemsLinux(t *testing.T) {
 	}
 }
 
+// TestRunscProblem checks the commands for a computer with no runsc.
+func TestRunscProblem(t *testing.T) {
+	a, f, h := hostApp(t)
+	a.probes.goarch = "amd64"
+	noRunsc(a.probes, f)
+	ps := a.hostProblems(nil)
+	if len(ps) != 1 || ps[0].name != "runsc" || len(ps[0].cmds) != 0 || !strings.Contains(ps[0].hint, "In the source folder of Sandpit, run: scripts/fetch-runsc.sh -a amd64 bin/gvisor && ") {
+		t.Errorf("a daemon of a package: %+v", ps)
+	}
+	// Root needs runsc too, and nothing else.
+	uid := a.probes.uid
+	a.probes.uid = func() int { return 0 }
+	f.files["/etc/subuid"] = ""
+	if ps = a.hostProblems(nil); len(ps) != 1 || ps[0].name != "runsc" {
+		t.Errorf("root: %+v", ps)
+	}
+	a.probes.uid = uid
+	f.files["/etc/subuid"] = f.files["/etc/subgid"]
+
+	// The daemon of make build in the source folder.
+	f.stats["/src/bin/sandpitd"], f.stats["/src/scripts/fetch-runsc.sh"] = true, true
+	a.probes.executable = func() (string, error) { return "/src/bin/sandpit", nil }
+	ps = a.hostProblems(nil)
+	want := []string{"runsc: /src/scripts/fetch-runsc.sh -a amd64 /src/bin/gvisor", "runsc: mkdir -p /src/bin/lib/sandpit",
+		"runsc: cp -r /src/bin/gvisor/amd64/runsc /src/bin/gvisor/amd64/gvisor-bin /src/bin/lib/sandpit"}
+	if got := commandLines(ps); strings.Join(got, "\n") != strings.Join(want, "\n") || ps[0].root {
+		t.Errorf("a source folder: %q, %+v", got, ps)
+	}
+	// The daemon finds the new runsc, and the AppArmor profile gets its path.
+	f.stats["/src/bin/lib/sandpit/runsc"], f.stats["/src/bin/lib/sandpit/gvisor-bin"] = true, true
+	restrict(f, "")
+	f.stats["/etc/apparmor.d/abi/4.0"] = true
+	ps = a.hostProblems(nil)
+	if len(ps) != 1 || ps[0].name != "apparmor" || ps[0].prepare() != nil {
+		t.Fatalf("after the install: %+v", ps)
+	}
+	if b, err := os.ReadFile(filepath.Join(h.paths.StateDir, "setup", "sandpit.apparmor")); err != nil || !strings.Contains(string(b), " /src/bin/lib/sandpit/runsc flags") {
+		t.Errorf("the profile has not the path of runsc: %v\n%s", err, b)
+	}
+
+	// A path of the settings has no commands: setup does not change it.
+	h.writeSettingsFile("runsc: {path: /opt/runsc}\n")
+	restrict(f, pkgProfile)
+	ps = a.hostProblems(nil)
+	if i := len(ps); i == 0 || ps[0].name != "runsc" || len(ps[0].cmds) != 0 || !strings.Contains(ps[0].hint, "Correct runsc.path") {
+		t.Errorf("runsc.path: %+v", ps)
+	}
+}
+
 func noIDMap(a *app, f *fakeHost) {
 	delete(f.stats, "/usr/bin/newuidmap")
 	delete(f.stats, "/usr/bin/newgidmap")
