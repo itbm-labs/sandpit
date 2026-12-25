@@ -189,3 +189,74 @@ func TestSilentGuestPolicy(t *testing.T) {
 		}
 	})
 }
+
+// TestSilentGuestFailedDial checks that the gateway uses the error of a
+// failed early dial, and does not dial the same destination again: with a
+// server that drops the packets, the guest would wait for two timeouts.
+func TestSilentGuestFailedDial(t *testing.T) {
+	const failed = "upstream dial failed"
+	h := newHarness(t, serverFirstPolicy)
+	// No server listens on these addresses, so the dial fails.
+	h.res.set("allowed.example", ipAllowed)
+	h.res.set("plain.example", ipPlain)
+	h.res.set("db.example", ipDB)
+	for _, name := range []string{"allowed.example", "plain.example", "db.example"} {
+		if _, ok := h.guestLookup(name); !ok {
+			t.Fatalf("lookup %s", name)
+		}
+	}
+	const pause = 300 * time.Millisecond
+	t.Run("TLS", func(t *testing.T) {
+		conn := h.open(ipAllowed + ":443")
+		time.Sleep(pause)
+		tc := tls.Client(conn, &tls.Config{ServerName: "allowed.example", RootCAs: h.upRoots})
+		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := tc.Handshake(); err == nil {
+			t.Fatal("a handshake with no server")
+		}
+		h.waitRecord("TLS", func(r audit.Record) bool {
+			return r.PathType == audit.PathTransparent && r.Host == "allowed.example" && strings.Contains(r.Reason, failed)
+		})
+		if n := h.dialCount(ipAllowed + ":443"); n != 1 {
+			t.Errorf("%d dials, want 1", n)
+		}
+	})
+	t.Run("HTTP", func(t *testing.T) {
+		conn := h.open(ipPlain + ":80")
+		time.Sleep(pause)
+		br := bufio.NewReader(conn)
+		for i, want := range []int{1, 2} {
+			resp, _ := rawRequest(t, conn, br, "GET / HTTP/1.1\r\nHost: plain.example\r\n\r\n")
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("status %d", resp.StatusCode)
+			}
+			// Only the first request gets the error of the early dial.
+			if n := h.dialCount(ipPlain + ":80"); n != want {
+				t.Errorf("%d dials after request %d, want %d", n, i+1, want)
+			}
+		}
+	})
+	t.Run("raw", func(t *testing.T) {
+		conn := h.open(ipDB + ":3306")
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		if b, err := io.ReadAll(conn); err != nil || len(b) > 0 {
+			t.Fatalf("%q %v", b, err)
+		}
+		h.waitRecord("raw", func(r audit.Record) bool {
+			return r.PathType == audit.PathTCP && r.Host == "db.example" && strings.Contains(r.Reason, failed)
+		})
+		if n := h.dialCount(ipDB + ":3306"); n != 1 {
+			t.Errorf("%d dials, want 1", n)
+		}
+	})
+	t.Run("another name", func(t *testing.T) {
+		// The error is only for the destination of the early dial.
+		h.upstreamHTTP(ipAllowed, http.HandlerFunc(echo), "allowed.example")
+		conn := h.open(ipPlain + ":80")
+		time.Sleep(pause)
+		resp, _ := rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+	})
+}

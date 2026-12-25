@@ -52,6 +52,24 @@ const (
 type earlyDial struct {
 	u  *upstream
 	up net.Conn
+	// err tells why the dial failed. Then up is nil.
+	err error
+}
+
+// failed returns the error of an early dial to the destination of u, so
+// that the gateway does not dial the same destination again: with a server
+// that drops the packets, the guest would wait two times for the end of
+// dialTimeout.
+func (e *earlyDial) failed(u *upstream) error {
+	if e == nil || e.err == nil || !e.same(u) {
+		return nil
+	}
+	return e.err
+}
+
+// same tells if u is the destination of the early dial.
+func (e *earlyDial) same(u *upstream) bool {
+	return e.u.host == u.host && e.u.ip == u.ip && e.u.port == u.port
 }
 
 // guestSpeaks waits up to wait for the first byte of the guest. It returns
@@ -73,8 +91,8 @@ func untilEnd(end time.Time) time.Duration {
 // dialSilent dials the destination of a transparent connection whose guest
 // is silent, and waits until end for the first side that speaks. name is
 // the host name of the DNS map, and dst the address that the guest chose.
-// It returns nil when the policy does not allow an early dial, or when the
-// dial failed.
+// It returns nil when the policy does not allow an early dial. When the dial
+// failed, the result has only the error (see earlyDial.failed).
 func (f *flow) dialSilent(conn net.Conn, br *bufio.Reader, name string, dst netip.Addr, port uint16, end time.Time) (*earlyDial, speaker) {
 	req := policy.Request{Sandbox: f.sb.Name, Host: name, IP: dst, Port: port}
 	d := f.g.opts.Policy.Decide(f.ctx, req)
@@ -87,10 +105,10 @@ func (f *flow) dialSilent(conn net.Conn, br *bufio.Reader, name string, dst neti
 	}
 	up, err := f.g.dialUpstream(f.ctx, f.sb, u)
 	if err != nil {
-		// The normal path dials again and writes the record, with the
-		// name that the guest sends.
+		// The normal path writes the record, with the name that the guest
+		// sends.
 		f.log.Debug("gateway: early dial failed", "port", port, "err", cleanText(err.Error(), 500))
-		return nil, noSpeaker
+		return &earlyDial{u: u, err: err}, noSpeaker
 	}
 	up, first := firstSpeaker(conn, br, up, end)
 	return &earlyDial{u: u, up: up}, first
@@ -144,7 +162,7 @@ func (e *earlyDial) take(f *flow, u *upstream, intercept bool, named string) net
 	if e == nil || e.up == nil {
 		return nil
 	}
-	if intercept || u.dec.Action != policy.Allow || e.u.host != u.host || e.u.ip != u.ip || e.u.port != u.port {
+	if intercept || u.dec.Action != policy.Allow || !e.same(u) {
 		e.close(f, named, u.label())
 		return nil
 	}

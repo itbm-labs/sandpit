@@ -50,6 +50,9 @@ type plainTarget struct {
 	// the guest connected to a placeholder address.
 	mapIP netip.Addr
 	port  uint16
+	// early is the dial that the gateway made before the guest spoke, or
+	// nil. Only a failed dial counts (see earlyDial.failed).
+	early *earlyDial
 }
 
 // httpProxy serves HTTP requests of one guest connection and sends them
@@ -67,6 +70,9 @@ type httpProxy struct {
 	active activeCount
 	// pins are the addresses of the hosts that the gateway dials by name.
 	pins pins
+	// earlyUsed tells that a request got the error of plainTarget.early.
+	// The next request dials.
+	earlyUsed atomic.Bool
 }
 
 // reqInfo is the state of one proxied request. The request context
@@ -328,6 +334,11 @@ func (p *httpProxy) dial(ctx context.Context, network, addr string) (net.Conn, e
 		return nil, &dialDenied{ruleID: policy.RuleInvalidRequest, reason: "The gateway has no decision for this destination."}
 	}
 	u := *ri.u
+	if p.pt != nil {
+		if err := p.pt.early.failed(&u); err != nil && p.earlyUsed.CompareAndSwap(false, true) {
+			return nil, err
+		}
+	}
 	if !u.byName() {
 		return p.f.g.dialUpstream(ctx, p.f.sb, &u)
 	}

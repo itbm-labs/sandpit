@@ -57,7 +57,7 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 	switch {
 	case res.Protocol == sniff.HTTP:
 		early.close(f, "HTTP host", cmp.Or(transparentHost(res.Host), name, addrString(dst)))
-		f.servePlain(guest, &plainTarget{pathType: audit.PathTransparent, ip: dst, mapIP: ip, port: port})
+		f.servePlain(guest, &plainTarget{pathType: audit.PathTransparent, ip: dst, mapIP: ip, port: port, early: early})
 	case res.Protocol == sniff.TLS && res.Partial:
 		early.close(f, "", cmp.Or(name, addrString(dst)))
 		f.denyTLS(guest, audit.PathTransparent, name, dst, port, incompleteHello())
@@ -87,10 +87,18 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 			f.splice(guest, up, u, audit.PathTransparent)
 			return
 		}
+		if err := early.failed(u); err != nil {
+			f.dialFailedTLS(guest, audit.PathTransparent, u, err)
+			return
+		}
 		f.spliceTLS(guest, u, audit.PathTransparent)
 	default:
 		if early != nil {
 			// The early dial has the decision of this path.
+			if early.err != nil {
+				f.dialFailed(audit.PathTCP, early.u, early.err)
+				return
+			}
 			f.splice(guardSilent(guest, br), early.up, early.u, audit.PathTCP)
 			return
 		}
