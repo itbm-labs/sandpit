@@ -224,8 +224,9 @@ $ sandpit attach fix-login-1
 $ sandpit pr fix-login-1 --branch fix-login --from sandbox
 ```
 
-When you use the saved result again for the same branch, the branch keeps this
-newer work.
+When you then use the saved result for the same branch, the branch keeps this
+newer work, and Sandpit shows a warning. To get the files of the saved result,
+give another name with `--branch`.
 
 With `--from sandbox`, the branch also has the files that the check made, when
 Git does not ignore them. To leave out all files that are not in a commit, add
