@@ -187,25 +187,81 @@ workspace folder, opens the sandbox in an editor (see
 [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
 the sandbox.
 
+To find a sandbox in a long list:
+
+- Type a part of its name, agent, folder, backend or state in the filter
+  above the list. With more words, a sandbox must have each word.
+- Select a state next to the filter, for example **Running**.
+- Select the title of a column to sort the list. Select it again to change
+  the direction.
+
+To start, stop or remove more than one sandbox:
+
+1. Select the boxes of the sandboxes. The box in the title row selects all
+   sandboxes that the list shows.
+2. Select **Start**, **Stop** or **Remove** above the list. The number on
+   the button is the number of the sandboxes that the action changes.
+3. For **Remove**, read the names in the dialog, and select the button to
+   remove them.
+
+#### Make a sandbox
+
 To make a sandbox:
 
 1. Select **New sandbox**.
-2. Select the agent.
+2. Select the agent. The line below the agents shows if you are signed in.
+   If you are not, select **Sign in to** or **Set an API key**.
 3. Select the workspace mode.
-4. Select the workspace folder.
+4. Type the workspace folder, or select it with **Select…**. A path can
+   start with `~/`. **Recent** has the last 10 folders that you used.
 5. Optional: type a name.
 6. Optional: select a backend.
 7. Optional: select a screen size in **Display**. The sandbox then gets a
    virtual screen, which you see in the **Display** tab (see
    [The Display tab](#the-display-tab)). You cannot add or change the
    display after you make the sandbox.
-8. Select **Create**.
+8. Optional: open **Advanced**, and set the other options (see
+   [The other options of a new sandbox](#the-other-options-of-a-new-sandbox)).
+9. Select **Create**.
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
-See [workspaces.md](workspaces.md) for the workspace modes. The daemon
-checks your values first. When a value is not correct, the dialog shows the
-error and keeps your values.
+See [workspaces.md](workspaces.md) for the workspace modes. The dialog
+tells you when a folder does not fit, for example when Git cannot work in
+the sandbox. When a value is not correct, **Create** goes to the field and
+shows what to change. The daemon then checks all values again. The dialog
+keeps your values after an error.
+
+If a sandbox has the same agent, folder and mode, **Create** opens that
+sandbox. To make another sandbox, type a name.
+
+#### The other options of a new sandbox
+
+**Advanced** has the options of [`sandpit create`](cli.md#sandpit-create).
+The title shows how many options you changed.
+
+![The Advanced section of the New sandbox dialog](images/desktop/new-sandbox-advanced.png)
+
+| Option | Meaning |
+| --- | --- |
+| **Template** | The image of the sandbox (see [templates.md](templates.md)). |
+| **Kits** | The kits of the sandbox, one on each line (see [kits.md](kits.md)). A sandbox with kits cannot have a template. |
+| **CPUs**, **Memory**, **Disk** | The limits of the sandbox. The grey text shows the default of the settings. A size is, for example, `8g` or `512m`. |
+| **Environment variables** | The variables of the agent, one `NAME=VALUE` on each line. The agent can read the values. For a key or a password, use a secret. |
+| **Agent arguments** | The arguments for each start of the agent. |
+| **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
+| **Shadow folders** | Paths in the workspace that get their own folder in the sandbox, for example `node_modules`. |
+| **Branch of a new Git worktree** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
+| **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. |
+| **Let the agent sign with SSH keys of this computer** | The sandbox can use the keys that you select. Sandpit asks you before each signature. |
+| **Give the agent the MCP servers of Sandpit** | Clear the box to turn the MCP gateway off for this sandbox. |
+
+The dialog shows only the options that the workspace mode has.
+
+**Command of the CLI** shows the command that makes the same sandbox in a
+terminal. **Copy** copies the command. With a choice in **Network**, there
+are more commands: one makes the sandbox, one adds the rule, and one starts
+the sandbox.
 
 #### Agents that need a first download
 
@@ -758,6 +814,31 @@ sandbox starts again.
 The names, descriptions and errors come from the MCP servers. The app
 shows them only as text.
 
+## Keyboard shortcuts
+
+These keys work in the main window. On macOS, press Cmd in place of Ctrl.
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+K | Find a sandbox, a screen or an action. |
+| Ctrl+N | Make a new sandbox. |
+| Ctrl+1 to Ctrl+6 | Go to a screen of the bar on the left side. |
+| Ctrl+, | Open the settings. |
+| / | Go to the filter of the **Sandboxes** screen. |
+| ? | Show the list of the shortcuts. |
+
+Ctrl+K opens the command palette. Type a part of a name, for example
+`stop web`. Use the arrow keys to select an entry, and press Enter. The
+palette also opens with **Find** in the bar on the left side.
+
+When the terminal or the display of a sandbox has the focus, the sandbox
+gets each key. To use a shortcut, select a part of the window that is not
+the terminal or the display.
+
+In a menu, use the arrow keys, Home, End, or the first letter of an item.
+Escape closes a menu or a dialog. A click beside a dialog closes the dialog
+only when you changed nothing in it.
+
 ## The tray icon
 
 The app shows an icon in the tray (the notification area) of your desktop.
@@ -818,9 +899,11 @@ credential.
 ### The approval window
 
 When a request arrives, the app shows a small approval window on top of
-the other windows. The window shows the oldest request: the sandbox, the
-host and port, and the process in the sandbox that made the request. The
-window shows the number of the other requests that wait.
+the other windows. The window shows the oldest request. The first line
+names the sandbox and the host. Below it, you see the process in the
+sandbox that made the request, and the time that is left to answer. Select
+**More details** to see the other values. The buttons always show, also
+when the text is long.
 
 ![The approval window](images/desktop/approval-window.png)
 
@@ -836,13 +919,24 @@ The buttons of a network request are:
 A rule that an answer adds has the exact host and port of the request. It
 never has a wildcard.
 
+When other requests wait, the window shows their number. **Show all** opens
+[the Approvals view](#the-approvals-view). When the sandbox has more
+requests, **Deny all** denies them together.
+
+A sandbox can have 5 requests that wait at the same time. The daemon denies
+its next connections with no question. The window and the Approvals view
+tell you when a sandbox is at this limit. The **Network** tab of the
+sandbox shows the connections that the daemon denied.
+
 An SSH signature has **Allow once**, **Allow until the sandbox stops** and
 **Deny**. A web page has **Allow once**, **Allow for this sandbox** and
 **Deny**, with no **Allow always**.
 
 To protect you from a click by mistake, the buttons stay off for a short
-time (750 ms) after the window shows. The app also refuses an allow in
-this time. Press Escape to deny the request at the top of the window.
+time (750 ms) after the window shows. When another request takes the place
+of the first one, its buttons also stay off for this time. The app also
+refuses an allow in this time. Press Escape to deny the request at the top
+of the window.
 
 ### Kit approvals
 
@@ -880,6 +974,16 @@ look at the permissions in the window first.
 The **Approvals** screen of the main window lists all requests that wait,
 with the same buttons. The number of the requests that wait shows next to
 **Approvals** in the bar.
+
+The requests of one sandbox are together. When a sandbox has more than one
+request, two more buttons show:
+
+- **Allow all connections for this sandbox** allows its network requests,
+  and adds a rule for each host. It does not answer an SSH signature, a web
+  page or a kit approval. Answer these one by one.
+- **Deny all** denies each request of the sandbox.
+
+Both buttons show the number of the requests that they answer.
 
 ![The Approvals screen](images/desktop/approvals.png)
 
@@ -989,6 +1093,11 @@ With no tray, the app works without the icon:
   display through the daemon. The tab draws the screen as pixels on a
   canvas. It shows the desktop name and the errors of the display as plain
   text.
+- The page of the app cannot read the clipboard of your computer. **Copy**
+  in the New sandbox dialog writes only the command that the dialog shows.
+- The app keeps the last 10 folders of your new sandboxes in the file
+  `desktop-folders.json` in the state folder of Sandpit. Only your user can
+  read the file. To forget the folders, delete the file.
 - The **Display** tab never reads or writes the clipboard of your
   computer. It sends no clipboard text to the sandbox, and it ignores the
   clipboard text of the sandbox.

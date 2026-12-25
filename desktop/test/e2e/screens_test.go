@@ -5,6 +5,8 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -29,6 +31,13 @@ type screenStep struct {
 func TestDesktopScreens(t *testing.T) {
 	f := newFake(t)
 	a := StartApp(t, AppOptions{Host: f.Host()})
+	// The folders of the New sandbox dialog are in the home folder of the
+	// app, so that the screenshots show no path of the test computer.
+	for _, p := range []string{"src/my-app/.git", "docs"} {
+		if err := os.MkdirAll(filepath.Join(a.Dir, "home", p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	a.Eval(t, "main", `window.__violations = [];
 document.addEventListener("securitypolicyviolation", (e) => window.__violations.push(e.effectiveDirective + " " + e.blockedURI));
 return true;`)
@@ -39,9 +48,33 @@ return true;`)
 			route: "/sandboxes", screen: "screen-sandboxes", ready: `$$("tbody tr").length >= 4`,
 			do: `click(byText("button", "New sandbox"));
 await waitFor(() => $('[data-testid="new-sandbox"]'), 5000, "the dialog");
-setValue($("#ns-workspace"), "/home/demo/src/my-app");
-await sleep(200);`,
+setValue($("#ns-workspace"), "~/src/my-app");
+await sleep(600);
+if ($("#ns-workspace-warning")) throw new Error("a note on a good folder: " + norm($("#ns-workspace-warning").textContent));`,
 			shot: "new-sandbox",
+		},
+		{
+			// The app looks at the folder, and the options give a command.
+			route: "/sandboxes", screen: "screen-sandboxes", ready: `$$("tbody tr").length >= 4`,
+			do: `click(byText("button", "New sandbox"));
+await waitFor(() => $('[data-testid="new-sandbox"]'), 5000, "the dialog");
+setValue($("#ns-workspace"), "~/src/no-such-app");
+await waitFor(() => norm(($("#ns-workspace-warning") || {}).textContent).includes("This folder does not exist."), 5000, "the note on the folder");
+setValue($("#ns-workspace"), "~/src/my-app");
+$('[data-testid="advanced"]').open = true;
+setValue($("#ns-cpus"), "1");
+setValue($("#ns-memory"), "4g");
+setValue($("#ns-env"), "NODE_ENV=development");
+click(byText("button", "Add a folder"));
+await sleep(100);
+setValue($("#ns-mounts"), "~/docs");
+await sleep(600);
+const got = $("#ns-command").value;
+const want = " create claude ~/src/my-app --cpus 1 --memory 4GiB --env NODE_ENV=development --mount ~/docs:ro";
+if (!got.startsWith("sandpit --host ") || !got.endsWith(want)) throw new Error("the command is " + got);
+$('[data-testid="advanced"] summary').scrollIntoView();
+await sleep(100);`,
+			shot: "new-sandbox-advanced",
 		},
 		{
 			route: "/sandboxes/" + idClaude + "/network", screen: "screen-sandbox",
