@@ -363,6 +363,7 @@ func printAgent(w io.Writer, ag api.AgentInfo) error {
 	argv("One task:", ag.Prompt)
 	argv("Resume:", ag.Resume)
 	argv("Permission flags:", ag.PermissionFlags)
+	list("Model servers:", ag.ModelProviders)
 	list("Credentials:", ag.Services)
 	list("Hosts:", ag.Hosts)
 	if ag.Env != nil {

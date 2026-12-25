@@ -103,7 +103,10 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--context-window N` | Context window of the model in tokens (default from the model server). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
@@ -120,10 +123,12 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
+| `--model STRING` | Name of the model on the model server (default the only model of the server). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
+| `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
@@ -329,6 +334,16 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --provider and --model, the agent of a new sandbox uses another model
+server, for example Ollama on this computer. The daemon checks that the
+server runs and has the model. The sandbox can reach only that server and
+that port. The model server is fixed when run makes the sandbox. To give an
+option to the agent itself, put it after --.
+
+An agent works with no question in a sandbox. With --ask, its session keeps
+its own permission prompts. A sandbox keeps the value. To change it, stop the
+sandbox first.
+
 With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
@@ -343,7 +358,10 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--context-window N` | Context window of the model in tokens (default from the model server). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -361,9 +379,11 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
+| `--model STRING` | Name of the model on the model server (default the only model of the server). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
@@ -381,6 +401,8 @@ $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
 $ sandpit run claude --worktree feature-x -- --model opus
+$ sandpit run claude --provider ollama --model MODEL
+$ sandpit run claude --ask
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```

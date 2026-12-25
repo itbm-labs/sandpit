@@ -50,6 +50,8 @@ type createFlags struct {
 	display string
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
+	// The model server and the permission prompts (see modelFlags).
+	model modelFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
@@ -74,6 +76,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
+	f.model.register(fs)
 	f.kit.register(fs, false)
 }
 
@@ -467,6 +470,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	if f.noMCP {
 		req.Mcp = ptr(false)
 	}
+	if err := modelRequest(cmd, &f.model, &req); err != nil {
+		return req, err
+	}
 	if flagChanged(cmd.Flags(), "display") {
 		size, err := display.ParseSize(f.display)
 		if err != nil {
@@ -677,7 +683,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	}
 	op, err := c.CreateSandbox(ctx, req)
 	if err != nil {
-		return nil, err
+		return nil, oldModelErr(err)
 	}
 	if hasKits {
 		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
@@ -845,6 +851,16 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --provider and --model, the agent of a new sandbox uses another model
+server, for example Ollama on this computer. The daemon checks that the
+server runs and has the model. The sandbox can reach only that server and
+that port. The model server is fixed when run makes the sandbox. To give an
+option to the agent itself, put it after --.
+
+An agent works with no question in a sandbox. With --ask, its session keeps
+its own permission prompts. A sandbox keeps the value. To change it, stop the
+sandbox first.
+
 With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
@@ -860,6 +876,8 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run claude --mode clone
   sandpit run claude --mode review
   sandpit run claude --worktree feature-x -- --model opus
+  sandpit run claude --provider ollama --model MODEL
+  sandpit run claude --ask
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		ValidArgsFunction: a.completeAgents,
@@ -911,6 +929,10 @@ terminal closes. Run returns the exit code of the agent.`,
 					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
 				}
 				a.warnAgentChanged(ctx, c, sb)
+				if sb, err = a.reuseModel(ctx, c, sb, req); err != nil {
+					return err
+				}
+				a.warnModel(ctx, c, sb)
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
@@ -925,6 +947,7 @@ terminal closes. Run returns the exit code of the agent.`,
 		},
 	}
 	f.register(cmd.Flags())
+	a.completeModelFlags(cmd, &f)
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
 	return cmd
 }
@@ -985,6 +1008,7 @@ the sandbox. To change them, use sandpit recreate.`,
 		},
 	}
 	f.register(cmd.Flags())
+	a.completeModelFlags(cmd, &f)
 	cmd.Flags().BoolVar(&f.noStart, "no-start", false, "create the sandbox but do not start it")
 	return cmd
 }
@@ -1006,6 +1030,7 @@ func (a *app) attachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.warnModel(ctx, c, sb)
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
 			}
@@ -1126,6 +1151,12 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t.row("Name:", sb.Name)
 	t.row("ID:", sb.Id)
 	t.row("Agent:", sb.Agent)
+	if sb.Model != nil {
+		t.row("Model:", oneLine(modelText(sb.Model)))
+	}
+	if sb.Ask != nil && *sb.Ask {
+		t.row("Permission prompts:", "on")
+	}
 	t.row("State:", string(sb.State))
 	if e := str(sb.Error); e != "" {
 		t.row("Error:", oneLine(e))

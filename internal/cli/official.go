@@ -187,6 +187,12 @@ func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.Sand
 		return err
 	}
 
+	// Before the build, because a model server that does not run stops the
+	// create.
+	if err := a.checkModel(ctx, c, req); err != nil {
+		return err
+	}
+
 	ctx, cancel := a.signalContext(ctx)
 	defer cancel()
 	unlock, err := a.lockBuild(ctx, ref, tp.Name)
