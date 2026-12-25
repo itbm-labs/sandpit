@@ -398,6 +398,22 @@ func TestPlanFind(t *testing.T) {
 			t.Fatalf("NewPlan: %v", err)
 		}
 	})
+	t.Run("create that did not end", func(t *testing.T) {
+		for _, sb := range []api.Sandbox{{Name: "dev"}, {Name: "dev", Labels: &map[string]string{}}} {
+			e := newTestEnv(t)
+			f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, name: dev}\n")
+			r := api.SandboxRepairCreate
+			sb.Agent, sb.Workspace, sb.State, sb.Repair = "claude", ptr(e.dir), api.SandboxStateError, &r
+			if sb.Labels != nil {
+				sb.Labels = labels(f, "web")
+			}
+			e.srv.AddSandbox(sb)
+			it := e.plan(t, f).Item("web")
+			if it.Sandbox != nil || it.Action() != ActionCreate || it.FoundBy != "" || !hasText(it.Warnings, "did not end") || hasText(it.Warnings, "no labels") {
+				t.Fatalf("item %+v", it)
+			}
+		}
+	})
 	t.Run("mountless", func(t *testing.T) {
 		e := newTestEnv(t)
 		f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, mode: mountless, workspace: sub}\n")

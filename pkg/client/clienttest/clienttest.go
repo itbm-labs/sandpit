@@ -676,6 +676,11 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeAPIError(w, e)
 		return
 	}
+	// As in the daemon, a create makes a sandbox complete whose create did
+	// not end. The sandbox keeps its ID.
+	if old := s.find(name); old != nil && old.Repair != nil && *old.Repair == api.SandboxRepairCreate {
+		sb.Id = old.Id
+	}
 	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
