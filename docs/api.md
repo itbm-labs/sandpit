@@ -375,9 +375,12 @@ and mode exists, the operation returns it.
   sandbox is made. A request with other `ssh_agent` settings for an
   existing sandbox gives `409 conflict`. See
   [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
-- An official agent template that the host does not have gives
-  `404 not_found` with a hint. The daemon does not build templates: the CLI
-  builds them. See [Agent templates on first use](templates.md#agent-templates-on-first-use).
+- When the host does not have the official template of the agent, the
+  daemon makes it. The operation shows the progress, as for a pull. See
+  [Agent templates on first use](templates.md#agent-templates-on-first-use).
+- A `template` with the official name of another Sandpit version or of
+  another base template gives `404 not_found` with a hint, when the host
+  does not have it.
 
 Poll the operation:
 
@@ -1020,7 +1023,7 @@ An approval has a `kind`:
 | Task | Request |
 | --- | --- |
 | List the templates | `GET /v1/templates` |
-| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm-labs/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
+| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm-labs/sandpit/base:1"}`. For the name of an official agent template (`sandpit.invalid/...`), the daemon makes the template (see [Templates](templates.md#agent-templates-on-first-use)). |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
@@ -1076,6 +1079,10 @@ base disk of the microVM backends. A template with no base disk has no
   daemon.
 - `client`: the access of the request. See
   [Select the daemon](#select-the-daemon).
+- `features`: the names of the functions that a client can look for before
+  it uses them. An old daemon does not send the field.
+  `official-templates` tells that the daemon makes the official agent
+  templates.
 - `kit_capabilities`: the capability types of kits that this daemon
   supports, for example `network-policy@2`. `kit_spec_version` is the
   version of the Kit Specification that the daemon uses, for example

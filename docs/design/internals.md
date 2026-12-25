@@ -41,7 +41,7 @@ the microVM backends:
 - The credential services `aws` (Bedrock with SigV4), `copilot` and `kiro`,
   and custom secrets (see [Credential services](#credential-services)).
 - The agents `copilot`, `opencode` and `kiro`, with official templates that
-  Sandpit builds on the host at the first use (see
+  Sandpit makes on the host at the first use (see
   [Official agent templates](#official-agent-templates)).
 - SSH agent forwarding with an approval for each signature (see
   [SSH agent forwarding](#ssh-agent-forwarding)).
@@ -222,7 +222,7 @@ only CI, a self-hosted runner or a person on a real host tests them:
 | Daemon | `sandpitd` | the user | API, policy, secrets, egress proxy, sandbox manager, port forwarder, SSH agent filter, host file watcher |
 | Helper | `sandpit-vmm` | root in the user namespace of the sandbox (rootless), or root | network namespace, TAP device, overlay root file system, `runsc`, user-space network stack |
 | Guest | `runsc` + `sandpit-init`, or a microVM kernel + `sandpit-init` | gVisor, or the microVM | the guest; `sandpit-init` is PID 1 |
-| CLI | `sandpit` | the user | thin API client; it also builds official agent templates |
+| CLI | `sandpit` | the user | thin API client; it also runs the builds of `sandpit template build` and `sandpit kit build` |
 | Git remote helper | `git-remote-sandpit` (a link to `sandpit`) | the user | `git fetch` from a sandbox in clone mode |
 | MicroVM helper (Linux) | `sandpit-vmm krun` | the user (rootless) or root | libkrun with one microVM, user-space network stack |
 | MicroVM helper (macOS) | `sandpit-vmm vz` | the user of the daemon | one Virtualization.framework microVM, user-space network stack; a process of Virtualization.framework runs the VM |
@@ -272,6 +272,7 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
+<data>/builds/          image archives of the CLI between a build and the import
 <data>/daemon-id        ID of the daemon; it stays after a restart
 <data>/volumes/  <data>/host-mounts/
                         kit volumes and host-mount folders; they stay when the sandbox goes
@@ -1137,35 +1138,110 @@ as a dangerous config key, because it selects a remote helper.
 
 ## Official agent templates
 
-The project publishes only the base image. The CLI builds each official
-agent template on the host at its first use: `sandpit run`, `sandpit create`
-and `sandpit template build --official`.
+The project publishes only the base image. The daemon makes each official
+agent template on the host at its first use: a create
+(`POST /v1/sandboxes`) or a pull of the official name
+(`POST /v1/templates/pull`, the call of `sandpit template build
+--official`). So the CLI, the desktop app and the SDKs get the same
+function. `SystemInfo.features` has `official-templates`, so that a client
+can find an old daemon.
+
+### Names
 
 - The name is `sandpit.invalid/<template>:<12 hex digits>`
   (package `officialtemplates` in `templates/`). The tag is the start of a
   SHA-256 over a version string, the template name, the normalised base
-  image reference (not its digest), the bake file and each file of the
-  template folder but `README.md`. A Sandpit version that changes an input
-  thus gives a new name, and the next use builds again.
-- The host `sandpit.invalid` never resolves (RFC 6761). The daemon never
-  pulls an official name. A create for an official name that the store does
-  not have gives `not_found` with a build hint.
-- The build runs in a builder sandbox from the base image
-  (`templates.base_image`, default `ghcr.io/itbm-labs/sandpit/base:1`). The CLI copies
-  the base image from the template store into the builder sandbox, and
-  gives it to the bake file as the build context `sandpit-base`. The
-  builder runs the target of the template in the embedded bake file, as CI
-  does. The CLI checks that the image archive has only the tag of the build,
-  and imports it.
+  image reference (not its digest), the `Layer` values of the template for
+  all platforms, the bake file and each file of the template folder but
+  `README.md`. A Sandpit version that changes an input thus gives a new
+  name, and the next use makes the template again.
+- The host `sandpit.invalid` never resolves (RFC 6761), and the daemon
+  never pulls an official name. The daemon makes only the names of its own
+  version and of its `templates.base_image` (`IsCurrent`). A create with
+  another official name that the store does not have gives `not_found` with
+  a hint (`officialStale`).
+
+### The layer of an agent
+
+`Template.Layer(platform)` describes the layer: the downloads with their
+URL, hosts, checksum and target, the files of the template folder, the
+links, and the changes of the image config. Two parts give these values:
+
+- The Dockerfile is the only place for the versions, the checksums, the
+  labels, the files of `COPY`, the user and the working folder.
+  `parseDockerfile` accepts only the forms that the agent templates use,
+  and gives an error for each other form.
+- `templates/layer.go` has the recipe of each template: which packages it
+  has, and which links npm or the Dockerfile makes. A test makes sure that
+  each recipe uses each pin of its Dockerfile.
+
+`agentlayer.Maker` writes the layer as a tar stream:
+
+- It downloads each file with the proxy of the daemon environment. It
+  accepts redirects only to the hosts of the download, needs HTTPS, and
+  stops when the server sends no data for some time.
+- It computes the pinned SHA-256 or SHA-512 while it reads. The layer
+  becomes part of the store only when each checksum is correct.
+- It reads the archive as not trusted: it has limits for the size, the
+  number of files and the paths, and refuses links and special files.
+- It never runs a file of the archive. npm would run install scripts; the
+  recipes make their result with links.
+- The owner is root, the modes are 0755 or 0644, the time is a fixed time,
+  and the files have a fixed order. So the same input gives the same
+  digest.
+
+`TestDockerfileImage` compares the layer with an image that Docker made from
+the Dockerfile: each path, type, mode, owner, link and content, and the
+image config. The job "Smoke test" of `templates.yml` runs it for each
+template. `make agent-pins` updates and checks the pins (see
+[Upgrade an agent](../../CONTRIBUTING.md#upgrade-an-agent)).
+
+### The template in the store
+
+`templates.Store.Derive` makes the image from the base image and the layer:
+
+- It downloads the missing blobs of the base image and makes the layer at
+  the same time. It keeps the layers of the base as they are, so two agent
+  templates share them.
+- It adds the layer as `tar+zstd`, a history entry and the config changes to
+  the manifest and the config of the base image. The `created` time is the
+  time of the base image.
+- The record in `index.json` has the reference and the digest of the base
+  image and the key of the layer. A second agent finds the base image of the
+  store there, and does not connect to its registry. A template with the
+  same layer key uses the layer again, for example on a new base image.
+- A pull (`Refresh`) looks for a new base image first. A create does not.
+- Concurrent calls for one template share one run. The run stops when all
+  callers stop.
+
+### Builds from the Dockerfile
+
+`sandpit template build --official` with `--build-arg`, `-t`, `--keep` or
+another `--base` builds the Dockerfile in a builder sandbox from the base
+image, as for `sandpit template build`:
+
+- The CLI copies the base image from the template store into the builder
+  sandbox, and gives it to the bake file as the build context
+  `sandpit-base`. The builder runs the target of the template in the
+  embedded bake file, as CI does. The CLI checks that the image archive has
+  only the tag of the build, and imports it.
 - The CLI checks that the network policy allows the hosts of the build. It
   does not change the policy.
-- A lock file `<runtime>/template-build-<hex>.lock` makes a second command
-  wait while the first one builds the same template.
-- `docker-agent` (Docker Agent) has no MCP adapter, because its
-  configuration file is also its agent file. Its template writes
-  `/etc/docker-agent/sandpit.yaml` with the toolset `mcp-gateway`, which
-  reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent
-  runs. The file holds no token.
+- The CLI copies the image archive to `<data>/builds`, not to `/tmp`, which
+  is in memory on many Linux systems. It checks the free disk space before
+  the build and before the copy.
+- With an official name (`--keep`), a lock file
+  `<runtime>/template-build-<hex>.lock` makes a second command wait while
+  the first one builds the same template.
+
+### Docker Agent
+
+`docker-agent` (Docker Agent) has no MCP adapter, because its
+configuration file is also its agent file. Its template has
+`/etc/docker-agent/sandpit.yaml` with the toolset `mcp-gateway`, which
+reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent runs.
+The file holds no token. The Dockerfile compares it with the default agent
+of the pinned version.
 
 ## Review mode
 

@@ -33,7 +33,7 @@ version for an existing sandbox, remove the sandbox and make a new one.
 The base template `ghcr.io/itbm-labs/sandpit/base:1` is on `ghcr.io/itbm-labs/sandpit`. The
 agent templates are not published. Each agent template is a Dockerfile in
 the `templates/` folder of the repository, and it starts from the base
-template. The Sandpit binaries contain these files, and Sandpit builds an
+template. The Sandpit binaries contain these files, and the daemon makes an
 agent template on your computer the first time that you use the agent.
 See [Agent templates on first use](#agent-templates-on-first-use).
 
@@ -138,124 +138,108 @@ $ cosign verify ghcr.io/itbm-labs/sandpit/base:1 \
 
 ## Agent templates on first use
 
-The first `sandpit run AGENT` or `sandpit create AGENT` builds the official
+The first `sandpit run AGENT` or `sandpit create AGENT` makes the official
 template of the agent, when the host does not have it. This happens once
-for each Sandpit version. The command shows one line, then the build
-output, and then makes the sandbox:
+for each Sandpit version. The command shows the progress, and then makes
+the sandbox:
 
 ```console
-$ sandpit run claude
-Building the claude-code template. This happens once for each Sandpit version and can take some minutes.
-Making the builder sandbox sandpit-build-85520e from ghcr.io/itbm-labs/sandpit/base:1...
-...
-Built sandpit.invalid/claude-code:3f9a1c2b7d4e (template dac15bdb4c4e, 1.8 GiB).
+$ sandpit create claude
 Creating sandbox claude-my-app for the agent claude...
+create: looking for the base image ghcr.io/itbm-labs/sandpit/base:1
+create: downloading @anthropic-ai/claude-code-linux-x64 2.1.332 (177.5 MiB)
+...
+create: starting the sandbox
+Sandbox claude-my-app is ready (running).
 ```
 
-`sandpit template build --official NAME` does the same build at any time,
+The desktop app, the API and the SDKs do the same: the daemon makes the
+template, and the create operation shows the progress.
+
+`sandpit template build --official NAME` makes the template at any time,
 for example before you go offline:
 
 ```console
 $ sandpit template build --official claude-code
 ```
 
-The build:
+The daemon makes the template on the host. It uses no Docker, no builder
+sandbox and no program from the packages:
 
-1. The CLI checks that the network policy allows the hosts of the build
-   (see the table below). It does not change the policy.
-2. The CLI makes a builder sandbox from the base template, as
-   `sandpit template build` does.
-3. The CLI copies the build files of the template from the Sandpit binary
-   into the builder sandbox. It also copies the base template from the
-   template store, so that the build does not download it again.
-4. Docker in the builder sandbox runs the target of the template in
-   `templates/docker-bake.hcl`, as CI does. Only the agent layers are new.
-5. The CLI copies the image archive out of the builder sandbox into a
-   temporary folder on this computer. It sends the archive to the daemon
-   with a template import. Then it removes the builder sandbox and the
-   temporary folder, and makes your sandbox.
+1. The daemon downloads the base template from its registry. A second
+   agent uses the files of the base template that the host has, and
+   downloads only its own files.
+2. At the same time, the daemon downloads the packages of the agent from
+   the vendor. The version and the checksum of each package are in the
+   Dockerfile of the template, and the Sandpit binaries contain them. The
+   daemon refuses a package with another checksum.
+3. The daemon writes the files of the packages, the links and the
+   configuration of the agent as one image layer, and adds the layer to
+   the base template. The same input always gives the same layer.
 
-A build takes some minutes. Docker in the builder sandbox first loads and
-unpacks the base template, and then downloads the agent. The build needs
-free disk until it ends. The builder sandbox holds the base template, its
-unpacked files and the image archive: about 9 GB for
-`ghcr.io/itbm-labs/sandpit/base:1`. The computer of the CLI holds a copy of the
-archive in its temporary folder until the import ends.
+The template has the same files and the same configuration as an image that
+Docker builds from the Dockerfile. CI compares them.
 
-On a remote host (`--host`), the build has the same steps. The CLI cannot
-read the template store of the server, so the build downloads the base
-template again. The network policy must then allow the registry of the
-base template. The image goes from the server to this computer and back.
+The template needs disk for its own files and for the base template. The
+daemon keeps the downloads of the base template only one time for all the
+agent templates.
 
-When two commands need the same template at the same time, the second
-command waits until the first one ends, and then uses its template. A file
-in the runtime folder of the CLI is the lock.
+When two sandboxes need the same template at the same time, the daemon
+makes it one time.
+
+### Hosts of the agent packages
+
+The daemon connects to these hosts on port 443. The connections come from
+the host and not from a sandbox, so the network policy does not apply to
+them:
+
+| Template | Hosts |
+| --- | --- |
+| All | The registry of the base template. For `ghcr.io/itbm-labs/sandpit/base:1`: `ghcr.io`, `pkg-containers.githubusercontent.com` |
+| `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
+| `kiro` | `prod.download.cli.kiro.dev` |
+| `docker-agent` | `github.com`, `release-assets.githubusercontent.com` |
+
+Behind an HTTP proxy, the daemon needs the variables `HTTPS_PROXY` and
+`NO_PROXY`. See
+[Troubleshooting](troubleshooting.md#the-daemon-cannot-make-an-agent-template).
 
 ### Names of the official templates
 
 Each official agent template has a name such as
 `sandpit.invalid/claude-code:3f9a1c2b7d4e`. `sandpit template ls` shows
-the official templates that you built.
+the official templates that your daemon made.
 
-- The tag is a hash of the build inputs: the files of the template folder
-  (not the README), `templates/docker-bake.hcl`, and the reference of the
-  base template.
+- The tag is a hash of the inputs: the files of the template folder (not
+  the README), `templates/docker-bake.hcl`, the contents of the agent
+  layer, and the reference of the base template.
 - A Sandpit version that changes an input gives a new name. The next use of
-  the agent then builds the new template. An existing sandbox keeps its
+  the agent then makes the new template. An existing sandbox keeps its
   template.
 - The registry host `sandpit.invalid` never resolves, so no registry can
-  give an image with an official name. Only a build on your computer makes
-  it. The daemon never pulls an official name.
-- The daemon does not build templates. When a sandbox needs an official
-  template that the host does not have, `POST /v1/sandboxes` fails at once
-  with `not_found` and the hint
-  `Build it once with the CLI: sandpit run AGENT, or sandpit template build --official NAME`.
+  give an image with an official name. Only your computer makes it. The
+  daemon never pulls an official name.
+- The daemon can make only the templates of its own version and of the base
+  template in its settings. For another official name that the host does not
+  have, `POST /v1/sandboxes` fails at once with `not_found`, and the hint
+  names the command that gets the template.
 - Remove an old official template with `sandpit template rm` when no
   sandbox uses it.
-
-### Network hosts of the build
-
-The builder sandbox uses your network policy. The CLI checks these hosts
-on port 443 before the build, and names the hosts that the policy does not
-allow:
-
-| Template | Hosts |
-| --- | --- |
-| All | Docker Hub, for the Dockerfile frontend `docker/dockerfile:1`: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`, `production.cloudfront.docker.com` |
-| `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
-| `kiro` | `prod.download.cli.kiro.dev` |
-| `docker-agent` | `github.com`, `release-assets.githubusercontent.com` |
-
-On an AWS computer, Docker Hub can also send downloads to
-`docker-images-prod.s3.dualstack.us-east-1.amazonaws.com`. The CLI does not
-check this host.
-
-The `balanced` preset allows all these hosts except
-`prod.download.cli.kiro.dev`. For the `kiro` template, add a rule:
-
-```console
-$ sandpit policy allow network prod.download.cli.kiro.dev:443
-```
-
-The CLI reads the base template from the template store of the daemon.
-When it cannot, for example when the daemon runs as another user, the
-build downloads the base template again from its registry. The CLI then
-also checks the hosts of that registry: for `ghcr.io/itbm-labs/sandpit/base:1`,
-`ghcr.io` and `pkg-containers.githubusercontent.com`.
 
 ### Security updates of the base template
 
 CI builds the base template again each week. The name of an official agent
 template does not change when the base template changes. To get the new
-base template in your agent templates:
+base template in an agent template, make the template again:
 
 ```console
-$ sandpit template pull ghcr.io/itbm-labs/sandpit/base:1
 $ sandpit template build --official claude-code
 ```
 
-The new image gets the name of the official template, and the old image
-loses it. New sandboxes use the new image. Remove and make a sandbox again
+The daemon looks for a new base template, and downloads only the layers
+that changed. It does not download the agent again. The new image gets the
+name of the official template, and the old image loses it. New sandboxes
+use the new image. Remove and make a sandbox again
 to give it the new image.
 
 ### Use another base template
@@ -269,10 +253,13 @@ templates:
   base_image: registry.example.com/mirror/sandpit-base:1
 ```
 
-- The image must be a registry reference. It must have Docker Engine with
+- The image must be a registry reference.
+- The image must have the user `agent`, `/bin/bash` and the GNU C library
+  (glibc). Codex, Gemini CLI and GitHub Copilot CLI also need Node.js.
+- For `sandpit template build`, the image must have Docker Engine with
   Buildx, because the builder sandbox runs from it.
 - Another base template gives other names to the official agent templates,
-  so the next use of each agent builds its template again.
+  so the next use of each agent makes its template again.
 - Packagers can change the default at build time. See
   [Install](install.md#change-the-default-base-template).
 
@@ -286,6 +273,35 @@ give it a name:
 $ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
 $ sandpit run codex --template my-codex:1
 ```
+
+This build runs the Dockerfile of the template in a builder sandbox, as
+[`sandpit template build`](#make-a-custom-template) does. The network
+policy must allow the hosts of the build. They are the hosts of the agent
+packages in the table above, and Docker Hub for the Dockerfile frontend
+`docker/dockerfile:1`:
+
+- `registry-1.docker.io`
+- `auth.docker.io`
+- `production.cloudflare.docker.com`
+- `production.cloudfront.docker.com`
+
+The CLI checks these hosts on port 443 before the build, and names the
+hosts that the policy does not allow. The `balanced` preset allows all of
+them except `prod.download.cli.kiro.dev`. For the `kiro` template, add a
+rule:
+
+```console
+$ sandpit policy allow network prod.download.cli.kiro.dev:443
+```
+
+On an AWS computer, Docker Hub can also send downloads to
+`docker-images-prod.s3.dualstack.us-east-1.amazonaws.com`. The CLI does not
+check this host.
+
+The CLI copies the base template from the template store of the daemon
+into the builder sandbox. When it cannot, for example on a remote host
+(`--host`), the build downloads the base template again from its registry.
+The CLI then also checks the hosts of that registry.
 
 The README of each template folder gives its build arguments. To use the
 template each time, set it as the default of the agent. See
@@ -302,7 +318,7 @@ version, and the builder sandbox does not have the image.
 | --- | --- |
 | List the templates on the host | `sandpit template ls` |
 | Pull a template | `sandpit template pull ghcr.io/itbm-labs/sandpit/base:1` |
-| Build an official agent template | `sandpit template build --official claude-code` |
+| Make an official agent template | `sandpit template build --official claude-code` |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
@@ -406,9 +422,11 @@ $ sandpit template build -t claude-pg:1 .
   policy. The policy must allow the registries of the `FROM` images.
 - The command removes the builder sandbox at the end. Use `--keep` to keep
   it and look for errors.
-- The command copies the image archive out of the builder sandbox to a
-  temporary folder on this computer. Then it sends the archive to the
-  daemon with a template import, and removes the temporary folder.
+- The command copies the image archive out of the builder sandbox to the
+  folder `builds` in the data folder of this computer. Then it sends the
+  archive to the daemon with a template import, and removes the archive.
+  The command stops when the disk does not have enough free space for the
+  archive.
 - The command imports the image only when the archive from the builder
   sandbox has one image with the tag of `-t` and no other tag. The import
   gives the template only the tag of `-t`, so a build cannot replace

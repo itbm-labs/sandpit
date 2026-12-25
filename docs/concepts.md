@@ -174,7 +174,7 @@ key. With an OAuth login, the real tokens stay on the host, and the
 sandbox gets only placeholder tokens. See
 [OAuth logins](credentials.md#oauth-logins).
 
-The official agent templates are not published. The CLI builds the
+The official agent templates are not published. The daemon makes the
 template of an agent on your computer the first time that you use the
 agent, from the published base template. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
@@ -217,10 +217,11 @@ For `linux/amd64`, it is 1.47 GB compressed (the download) and 5.72 GB
 unpacked. See [Contents of the base template](templates.md#contents-of-the-base-template).
 
 The official agent templates, for example `claude-code`, are Dockerfiles in
-the Sandpit binaries. Each one starts from the base template. The CLI builds
-an agent template on your computer the first time that you use the agent,
-once for each Sandpit version. The daemon never pulls or builds an official
-agent template.
+the Sandpit binaries. Each one starts from the base template. The daemon
+makes an agent template on your computer the first time that you use the
+agent, once for each Sandpit version. It downloads the pinned packages of
+the agent from the vendor, checks their checksums, and adds them to the base
+template as one layer. It never pulls an official agent template.
 
 `sandpit template ls`, `pull`, `build`, `save` and `rm` manage the
 templates on the host. `sandpit template save` makes a template from a

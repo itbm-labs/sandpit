@@ -118,10 +118,10 @@ sandboxes. See [OAuth logins](credentials.md#oauth-logins).
 
 The command does these steps:
 
-1. The first time, it builds the official Claude Code template on your
-   computer. It pulls the published base template `ghcr.io/itbm-labs/sandpit/base:1`,
-   and adds Claude Code in a builder sandbox. This happens once for each
-   Sandpit version and can take some minutes. See
+1. The first time, the daemon makes the official Claude Code template on
+   your computer. It downloads the published base template
+   `ghcr.io/itbm-labs/sandpit/base:1`, and adds Claude Code from the npm
+   registry. This happens once for each Sandpit version. See
    [Agent templates on first use](templates.md#agent-templates-on-first-use).
 2. It makes the sandbox `claude-my-app` for this folder and this agent.
 3. It mounts `~/src/my-app` in the sandbox at the same path.

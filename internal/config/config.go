@@ -630,7 +630,7 @@ type Templates struct {
 	// default of the build, ghcr.io/itbm-labs/sandpit/base:1 (see package
 	// officialtemplates). The reference is part of the name of each
 	// official agent template, so a new value gives new names, and the
-	// next use of an agent builds its template again.
+	// next use of an agent makes its template again.
 	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
 }
 

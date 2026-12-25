@@ -7,8 +7,8 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
 # template. CI builds this image on the base target of

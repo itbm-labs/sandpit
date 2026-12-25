@@ -432,55 +432,53 @@ log then has a warning, and `sandpit inspect` shows `resource-limits` in
    The daemon refuses a name that the host cannot resolve, because it must
    check the addresses of the name first.
 
-## The first run of an agent builds its template
+## The first run of an agent takes some time
 
-The first `sandpit run AGENT` or `sandpit create AGENT` builds the official
-template of the agent on your computer. The command shows "Building the
-NAME template. This happens once for each Sandpit version and can take some
-minutes." This is correct. Sandpit does not publish the agent templates.
-See [Agent templates on first use](templates.md#agent-templates-on-first-use).
+The first `sandpit run AGENT` or `sandpit create AGENT` makes the official
+template of the agent on your computer. The command shows the downloads,
+for example "create: downloading @openai/codex 0.172.0-linux-x64: 47.5 MiB
+of 166.3 MiB (28%)". This is correct. Sandpit does not publish the agent
+templates. See
+[Agent templates on first use](templates.md#agent-templates-on-first-use).
 
-- The build takes some minutes. The first build also downloads the base
-  template `ghcr.io/itbm-labs/sandpit/base:1`: 1.47 GB for x86-64.
-- The builder sandbox needs about 9 GB of free disk until the build ends.
+- The first agent also downloads the base template
+  `ghcr.io/itbm-labs/sandpit/base:1`: 1.47 GB for x86-64. The next agents
+  use the same files.
 - When a second command needs the same template, it waits for the first
-  build.
+  one, and shows the same progress.
+- To make the template before you need it, run for example
+  `sandpit template build --official claude-code`.
 
-If the build fails because the network policy does not allow a host, the
-error names the hosts, for example "the network policy does not allow
-registry.npmjs.org:443, which the build of the codex template needs". The
-CLI does not change the policy.
+## The daemon cannot make an agent template
 
-1. Allow the hosts that the error names, for example:
+The error starts with "cannot make the official template NAME". The daemon
+downloads the files on the host, not in the sandbox. Thus the network
+policy has no effect on these downloads.
 
-   ```console
-   $ sandpit policy allow network registry.npmjs.org:443
-   ```
+| Error | Solution |
+| --- | --- |
+| `cannot download PACKAGE from HOST` | Make sure that the host can connect to HOST on port 443. Behind a company proxy, set `HTTPS_PROXY` and `NO_PROXY` for the daemon, not only for the shell. See [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment). |
+| `HOST sent the HTTP status 403` or `407` | A proxy or a firewall refuses the download. Allow [the hosts of the template](templates.md#hosts-of-the-agent-packages). |
+| `HOST sent the HTTP status 404` | The vendor removed this version. Upgrade Sandpit. |
+| `the download of PACKAGE from HOST does not have the pinned checksum` | A proxy or a filter in the network changed the file. The daemon did not use it. Try again in another network. |
+| `not enough free disk space` | Free some disk space. `sandpit df` shows what Sandpit uses. |
+| An error about the base image | See [The template pull fails](#the-template-pull-fails). |
 
-2. Run the command again.
+After you fix the problem, run the command again. The daemon does not
+download the layers of the base template again that it has.
 
-The `kiro` template needs `prod.download.cli.kiro.dev:443`, which the
-`balanced` preset does not allow. See
-[Network hosts of the build](templates.md#network-hosts-of-the-build).
+`the official template NAME is not on this host` means that the name comes
+from another Sandpit version or another base template, for example in a
+script. Use the name of the agent and no `--template`.
 
-To build a template again, for example after an update of the base
-template:
+`the daemon has version X, which cannot make the official templates of this
+CLI` means that an old daemon still runs after an update of Sandpit. Start
+it again:
 
-1. Pull the new base template:
-
-   ```console
-   $ sandpit template pull ghcr.io/itbm-labs/sandpit/base:1
-   ```
-
-2. Build the agent template again:
-
-   ```console
-   $ sandpit template build --official claude-code
-   ```
-
-A client of the API gets `not_found` for an official agent template that
-the host does not have. The hint tells you to build it once with the CLI.
-The daemon does not build templates.
+```console
+$ sandpit daemon stop
+$ sandpit daemon start
+```
 
 ## A connection is blocked in the sandbox
 

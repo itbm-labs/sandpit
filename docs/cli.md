@@ -2006,12 +2006,16 @@ CONTEXT and the Dockerfile are on this computer, also when the daemon is
 on a remote host. The image then goes from the server to this computer
 and back.
 
-With --official NAME, build builds the official agent template NAME from
-the files in the Sandpit binary, with no CONTEXT. The image gets the name
-of the official template, for example sandpit.invalid/claude-code:<hash>,
-and an older image with that name loses it. The first use of an agent does
-the same build. --base then sets the base image of the build, and -t and
---build-arg make a custom template from the official Dockerfile.
+With --official NAME, build makes the official agent template NAME, with
+no CONTEXT. The daemon makes this template itself, with no builder sandbox,
+as at the first use of the agent. It also looks for a new base image. The
+image gets the name of the official template, for example
+sandpit.invalid/claude-code:<hash>, and an older image with that name loses
+it.
+
+With --official and -t, --build-arg, --keep or another --base, build builds
+the official Dockerfile in a builder sandbox. -t and --build-arg make a
+custom template, and --base sets the base image of the build.
 
 Options:
 
@@ -2021,7 +2025,7 @@ Options:
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
-| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode). |
+| `--official STRING` | Make the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
 
 Examples:

@@ -3,7 +3,7 @@
 The official template `opencode` adds OpenCode to the
 [base template](../base/README.md). The `opencode` agent of Sandpit uses
 this template. Sandpit does not publish the image. The Sandpit binaries
-contain this folder, and the first `sandpit run opencode` builds the
+contain this folder, and the first `sandpit run opencode` makes the
 template on your computer. See
 [Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
@@ -43,27 +43,29 @@ $ sandpit run opencode
 
 ## Build
 
-The first `sandpit run opencode` builds the template. To build it before
+The first `sandpit run opencode` makes the template. To make it before
 that, or again after an update of the base template:
 
 ```console
 $ sandpit template build --official opencode
 ```
 
-The network policy must allow `registry.npmjs.org:443` and Docker Hub. See
-[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
+The daemon downloads the packages from `registry.npmjs.org` and checks
+their SHA-512.
 
 `OPENCODE_VERSION` is the npm version of `opencode-ai`. Each Sandpit release
-pins one version. To build another version, give the template a name of your
-own:
+pins one version. To build another version from the Dockerfile, give the
+template a name of your own:
 
 ```console
 $ sandpit template build --official opencode --build-arg OPENCODE_VERSION=1.19.6 -t my-opencode:1
 $ sandpit run opencode --template my-opencode:1
 ```
 
-`--base` changes the base image.
+`--base` changes the base image. This build runs in a builder sandbox, and
+the network policy must allow its hosts. See
+[Customise an agent template](../../docs/templates.md#customise-an-agent-template).
 
-The build checks the configuration that OpenCode resolves
+The build with the Dockerfile checks the configuration that OpenCode resolves
 (`opencode debug config`) with no network. If a new version of OpenCode
 changes the names of the configuration keys, the build stops.

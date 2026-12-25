@@ -220,10 +220,10 @@ $ sandpit stop claude-my-app
    keychain.
 2. `sandpit run claude` makes the sandbox `claude-my-app` for this folder,
    starts Claude Code in it, and attaches your terminal. The sandbox sees
-   `~/src/my-app` at the same path. The first run builds the Claude Code
-   template on your computer, which can take some minutes. The agent
-   templates are not published: Sandpit builds each one once for each
-   version, from the published base template `ghcr.io/itbm-labs/sandpit/base:1`. The
+   `~/src/my-app` at the same path. The first run makes the Claude Code
+   template on your computer. The agent templates are not published: Sandpit
+   makes each one once for each version, from the published base template
+   `ghcr.io/itbm-labs/sandpit/base:1` and the packages of the vendor. The
    first run also downloads the base template: 1.47 GB for x86-64. See
    [docs/templates.md](docs/templates.md#agent-templates-on-first-use).
 3. `sandpit policy log --follow` shows each connection that the sandbox
