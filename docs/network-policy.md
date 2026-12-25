@@ -355,6 +355,11 @@ Some rules cannot work. The command tells you about them:
   for example a deny rule for the same host, or when no network rule allows
   the host of an HTTP rule. The warning has the command that corrects the
   problem.
+- It adds the rule and shows a warning when the rule allows a loopback address
+  such as `127.0.0.1:9123`. The gateway uses this address on the host, so the
+  rule is correct for an MCP server there. But a program in the sandbox that
+  connects to the address reaches the sandbox itself. For such a program, allow
+  `host.sandpit.internal:PORT`.
 
 To add rules when you make a sandbox, use `--allow-network` and
 `--deny-network` of `sandpit run` and `sandpit create`:
