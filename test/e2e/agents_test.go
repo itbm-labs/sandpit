@@ -1029,7 +1029,9 @@ var smokeCalls = map[string][]string{
 	"droid":        {"droid", "exec", "--skip-permissions-unsafe", "Say hi"},
 	"goose":        {"env", "GOOSE_MODEL=e2e-model", "goose", "run", "-t", "Say hi"},
 	"grok":         {"grok", "--always-approve", "-p", "Say hi"},
-	"pi":           {"pi", "--approve", "-p", "Say hi"},
+	// Pi selects Amazon Bedrock first, and a signed request does not have
+	// the fake secret in a header.
+	"pi": {"env", "-u", "AWS_ACCESS_KEY_ID", "-u", "AWS_SECRET_ACCESS_KEY", "pi", "--approve", "-p", "Say hi"},
 }
 
 // smokeVersionArgs are the arguments of the agent command that show its

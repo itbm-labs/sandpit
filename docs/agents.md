@@ -230,9 +230,10 @@ $ sandpit secret set anthropic
 $ sandpit run pi
 ```
 
-Pi works with each model provider. It selects a default model of the
-provider that has a secret. To select another one, use `/model` in Pi. You
-can also give the model when you make the sandbox:
+Pi works with each model provider. It selects a default model of a provider
+that has a secret, Amazon Bedrock first and then Anthropic. To select
+another one, use `/model` in Pi. You can also give the model when you make
+the sandbox:
 `sandpit run pi -- --provider PROVIDER --model MODEL`.
 
 Notes:
