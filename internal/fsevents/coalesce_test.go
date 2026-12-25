@@ -70,7 +70,8 @@ func TestCoalesceMerge(t *testing.T) {
 
 func TestCoalesceWindow(t *testing.T) {
 	w := newWatch(1, nil, nil)
-	w.window = 30 * time.Millisecond
+	const window = 30 * time.Millisecond
+	w.window = window
 	start := time.Now()
 	go func() {
 		w.add(ev(0, "f", guestproto.FSWrite, false), false)
@@ -78,8 +79,8 @@ func TestCoalesceWindow(t *testing.T) {
 		w.add(ev(0, "f", guestproto.FSWrite, false), false)
 	}()
 	b := take(t, w)
-	if d := time.Since(start); d < w.window {
-		t.Errorf("Next returned after %v, before the window of %v", d, w.window)
+	if d := time.Since(start); d < window {
+		t.Errorf("Next returned after %v, before the window of %v", d, window)
 	}
 	if len(b) != 1 || b[0].Path != "f" {
 		t.Errorf("batch %v, want one event of f", b)
@@ -90,6 +91,66 @@ func TestCoalesceWindow(t *testing.T) {
 	defer cancel()
 	if _, err := w.Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Next with no events: %v", err)
+	}
+}
+
+// In a burst, the window grows, so that one batch has more changes of a path.
+// A small batch ends the burst.
+func TestCoalesceBurst(t *testing.T) {
+	w, c := testWatch(1)
+	burst := func(n int) {
+		for i := range n {
+			w.add(ev(0, fmt.Sprintf("f%d", i), guestproto.FSCreate, false), false)
+		}
+	}
+	ready := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		_, err := w.Next(ctx)
+		return err == nil
+	}
+	want := Window
+	for range 8 {
+		burst(burstEvents)
+		if c.add(want - 1); ready() {
+			t.Fatalf("a batch before the window of %v", want)
+		}
+		c.add(1)
+		if b := take(t, w); len(b) != burstEvents {
+			t.Fatalf("%d events", len(b))
+		}
+		want = min(2*want, MaxWindow)
+	}
+	// A full batch does not wait, also when Next already waits.
+	got := make(chan int, 1)
+	go func() {
+		b, _ := w.Next(context.Background())
+		got <- len(b)
+	}()
+	w.add(ev(0, "first", guestproto.FSCreate, false), false)
+	time.Sleep(20 * time.Millisecond)
+	burst(guestproto.MaxFSBatch)
+	select {
+	case n := <-got:
+		if n != guestproto.MaxFSBatch {
+			t.Errorf("%d events", n)
+		}
+	case <-time.After(MaxWindow / 2):
+		t.Error("a full batch waits for the window")
+	}
+	if b := take(t, w); len(b) != 1 {
+		t.Errorf("rest %v", b)
+	}
+	// The first small batch ends the burst.
+	burst(1)
+	if c.add(Window); ready() {
+		t.Error("the rest of a batch ends the burst")
+	}
+	c.add(MaxWindow)
+	take(t, w)
+	burst(1)
+	if c.add(Window); !ready() {
+		t.Error("the window stays long after the burst")
 	}
 }
 
@@ -111,9 +172,9 @@ func TestCoalesceOverflow(t *testing.T) {
 	if len(got) != 1 || got[0] != (guestproto.FSEvent{Kind: guestproto.FSOverflow}) {
 		t.Fatalf("batch %v, want one overflow event", got)
 	}
-	// After the overflow, events wait again.
+	// After the overflow, events wait again. The overflow is a burst.
 	w.add(ev(1, "x", guestproto.FSCreate, false), false)
-	c.add(Window)
+	c.add(2 * Window)
 	if got := take(t, w); len(got) != 1 || got[0].Path != "x" {
 		t.Errorf("batch after the overflow %v", got)
 	}
@@ -149,7 +210,7 @@ func TestCoalesceBatchLimits(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		w.add(ev(0, fmt.Sprintf("%s%04d", long, i), guestproto.FSWrite, false), false)
 	}
-	c.add(Window)
+	c.add(MaxWindow)
 	total := 0
 	for total < 200 {
 		b := take(t, w)

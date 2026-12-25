@@ -93,7 +93,9 @@
 // # Coalescing
 //
 // Next waits Window (50 ms) after the first event, and then returns the
-// waiting events as one batch. A path has one event in a batch. When a
+// waiting events as one batch. In a burst, for example of an install of
+// packages, it waits up to MaxWindow (1 s), but it returns a full batch at
+// once. A path has one event in a batch. When a
 // path gets more events, the last FSRemove wins. Otherwise the order is
 // FSCreate, FSRename, FSWrite, FSAttrib. A batch has at most
 // guestproto.MaxFSBatch events, and its JSON frame is smaller than

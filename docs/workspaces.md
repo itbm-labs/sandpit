@@ -1310,10 +1310,14 @@ files that a host program replaced. In direct mode:
 - The daemon does not watch read-only folders, shadow folders and
   `.git/objects`.
 - The daemon collects the host changes for 50 ms. Then it sends them to the
-  sandbox.
+  sandbox. While many files change, for example during an install of packages,
+  it collects them for up to one second.
 - The guest agent does an operation on each changed path. The operation
   gives an event in the sandbox. It does not change the data or the
   modification time of the file.
+- When no program in the sandbox watches files, the guest agent does nothing
+  with the changes. In a microVM, it also looks if a program watches the
+  folders of the host. On gVisor, each program that watches some file counts.
 
 The replay gives these inotify events in the sandbox:
 
@@ -1339,8 +1343,8 @@ polling mode, for example `CHOKIDAR_USEPOLLING=1` for tools that use
 chokidar.
 
 A change that a program in the sandbox makes also shows on the host. The
-daemon replays it too, so a watcher in the sandbox can get two events for
-one change. The daemon does not replay the events of its own replay again,
+daemon cannot tell it from a change of the host, so it replays the change too.
+Thus a watcher in the sandbox can get two events for one change. The daemon does not replay the events of its own replay again,
 so there is no loop.
 
 On macOS, the daemon gets the host changes from FSEvents:

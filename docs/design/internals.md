@@ -986,12 +986,20 @@ and the guest agent replays the events. The pipeline:
    macOS, one FSEvents stream for each watch (see below).
 2. `fsevents.Watch` for each sandbox: 50 ms coalescing, one event for each
    path in a batch, at most 4096 waiting paths, then one `overflow` event.
+   After a batch with 128 events or more, the time doubles, up to 1 s. A full
+   batch does not wait. A small batch sets the time back.
 3. The `fsLoop` of the runtime calls `Watch.Replayed` before it writes a
    batch. For 2 s, the watch then drops a host `IN_ATTRIB` on each replayed
    path and its parent folder (the echo of the replay).
 4. `guestproto.WriteFSBatch` writes the batch on one `fs.events` stream.
 5. The guest replays the batch and writes one `FSAck`. The daemon reads it
    with `guestproto.ReadFSAck`. The ack is untrusted guest data.
+6. Before each batch, the guest agent looks in `/proc/*/fd` for an inotify or
+   fanotify instance (`fswatchers.go`). With none, it does no operation on the
+   files. It still looks up the names of FUSE roots again. In a Linux guest, it
+   also reads the watches in `fdinfo`, and an instance with no watch on the
+   device of a root does not count. gVisor does not show the watches. A found
+   instance counts for 5 s.
 
 A 30 s deadline covers the write of a batch and the read of its ack. A
 failed stream opens again with a backoff of 0.2 s to 30 s. A confirmed

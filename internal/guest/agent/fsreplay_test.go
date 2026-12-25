@@ -447,6 +447,7 @@ func TestFSReplayRunningProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.close()
+	r.watched = func() bool { return true }
 	if ack := r.replay([]guestproto.FSEvent{fsEv(guestproto.FSWrite, "prog")}); ack != (guestproto.FSAck{N: 1}) {
 		t.Fatalf("ack %+v, want no skipped event", ack)
 	}
@@ -484,6 +485,7 @@ func TestFSReplayStartsProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.close()
+	r.watched = func() bool { return true }
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)

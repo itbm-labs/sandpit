@@ -17,6 +17,14 @@ const (
 	// Window is the time that a Watch collects events before Next gives
 	// them as one batch.
 	Window = 50 * time.Millisecond
+	// MaxWindow is this time in a burst of events, for example while a
+	// program installs packages. The window doubles after each batch with
+	// burstEvents or more. More events of one path then become one event,
+	// and a batch changes a folder only one time.
+	MaxWindow = time.Second
+	// burstEvents is the number of events of a batch that makes the next
+	// window longer.
+	burstEvents = 128
 	// MaxPending is the largest number of paths that wait in a Watch. One
 	// more path replaces all waiting events with one FSOverflow event.
 	MaxPending = 4096

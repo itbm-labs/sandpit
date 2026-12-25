@@ -85,6 +85,10 @@ import (
 // program holds open for longer, or that is the working folder of a program,
 // stays until the next such batch.
 //
+// When no process in the guest watches files in the roots, the replay does no
+// operation on the files (fswatchers.go). It still refreshes the names of the
+// FUSE roots and of the review overlay, because each program needs them.
+//
 // Known limit: the replay undoes a host chmod that comes between its
 // fstat and its fchmod.
 
@@ -155,6 +159,10 @@ type fsReplay struct {
 	lowerPath, viewPath string
 	log                 *logger
 	now                 func() time.Time
+	// watched tells if a process in the guest watches files. idle tells
+	// that the current batch has no such process.
+	watched func() bool
+	idle    bool
 
 	// dropAgain is the time until the repeated drop of the names. again is
 	// its timer, or nil. againLower tells that a batch since the last
@@ -166,7 +174,8 @@ type fsReplay struct {
 	againLower bool
 
 	// events and skipped count all the events and the skipped events.
-	events, skipped int64
+	// unwatched counts the events of the batches that no process watched.
+	events, skipped, unwatched int64
 
 	// failed counts the unexpected failures since the last log line.
 	failed  int
@@ -201,6 +210,7 @@ func openFSReplay(sys sysRoot, roots []string, log *logger) (*fsReplay, error) {
 		r.roots[i] = root
 		r.fuse[i] = onFileSystem(root, unix.FUSE_SUPER_MAGIC)
 	}
+	r.watched = newFSWatchers(sys.path("/proc"), r.roots).any
 	log.printf("file event replay started for %d folders", len(roots))
 	return r, nil
 }
@@ -240,7 +250,7 @@ func (r *fsReplay) close() {
 // end writes the last log line of the stream. err is the error that ended
 // the stream.
 func (r *fsReplay) end(err error) {
-	msg := fmt.Sprintf("file event replay ended after %d events (%d skipped)", r.events, r.skipped)
+	msg := fmt.Sprintf("file event replay ended after %d events (%d skipped, %d with no watcher)", r.events, r.skipped, r.unwatched)
 	if r.failed > 0 {
 		msg += fmt.Sprintf("; %d more events failed, the last with: %s", r.failed, replayErrText(r.lastErr))
 	}
@@ -264,6 +274,11 @@ func (r *fsReplay) replay(events []guestproto.FSEvent) guestproto.FSAck {
 	// touches a folder only one time.
 	touched := make(map[replayDirKey]error)
 	names, all := false, false
+	// A review overlay as the only root gets no operation on its files.
+	r.idle = (r.lower < 0 || len(r.roots) > 1) && !r.watched()
+	if r.idle {
+		r.unwatched += int64(len(events))
+	}
 	for _, ev := range events {
 		if r.lower >= 0 {
 			switch ev.Kind {
@@ -326,6 +341,9 @@ func replayErrText(err error) string {
 // event replays one event. It returns an error when it skips the event.
 func (r *fsReplay) event(ev guestproto.FSEvent, touched map[replayDirKey]error) error {
 	if ev.Kind == guestproto.FSOverflow {
+		if r.idle {
+			return nil
+		}
 		return r.overflow(touched)
 	}
 	if int(ev.Root) >= len(r.roots) || r.roots[ev.Root] == nil {
@@ -345,6 +363,9 @@ func (r *fsReplay) event(ev guestproto.FSEvent, touched map[replayDirKey]error) 
 	}
 	if int(ev.Root) == r.lower {
 		return nil // The guest cannot write the lower layer.
+	}
+	if r.idle {
+		return nil
 	}
 	switch ev.Kind {
 	case guestproto.FSCreate, guestproto.FSWrite, guestproto.FSRename, guestproto.FSAttrib:

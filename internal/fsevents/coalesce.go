@@ -37,20 +37,21 @@ type echoMark struct {
 // are safe for concurrent use.
 type Watch struct {
 	nroots int
-	window time.Duration
 	now    func() time.Time
 
 	mu       sync.Mutex
+	window   time.Duration        // from Window up to MaxWindow
 	events   []guestproto.FSEvent // waiting events, in arrival order
 	index    map[key]int          // position in events
 	first    time.Time            // arrival of the oldest waiting event
+	rest     bool                 // events are the rest of a batch
 	overflow bool                 // events is one FSOverflow event
 	echo     map[key]time.Time
 	echoQ    []echoMark
 	closed   bool
 	err      error
 
-	wake     chan struct{} // a signal when events stops being empty
+	wake     chan struct{} // a signal when events stops being empty, and when a full batch waits
 	done     chan struct{} // closed by Close and fail
 	doneOnce sync.Once
 
@@ -79,7 +80,8 @@ func newWatch(nroots int, onLimit, release func()) *Watch {
 
 // Next waits for events and returns them as one batch. It waits Window
 // after the first event, so that more events of the same path become one
-// event. A batch has at most guestproto.MaxFSBatch events, and its JSON
+// event. In a burst, it waits longer, at most MaxWindow, but not when a full
+// batch waits. A batch has at most guestproto.MaxFSBatch events, and its JSON
 // frame is smaller than guestproto.MaxFrame. When events wait that do not
 // fit, the next call returns them at once.
 //
@@ -101,7 +103,7 @@ func (w *Watch) Next(ctx context.Context) ([]guestproto.FSEvent, error) {
 		}
 		if len(w.events) > 0 {
 			wait := w.first.Add(w.window).Sub(w.now())
-			if wait <= 0 {
+			if wait <= 0 || w.window > Window && len(w.events) >= guestproto.MaxFSBatch {
 				b := w.takeLocked()
 				w.mu.Unlock()
 				return b, nil
@@ -113,6 +115,8 @@ func (w *Watch) Next(ctx context.Context) ([]guestproto.FSEvent, error) {
 				t.Stop()
 				return nil, ctx.Err()
 			case <-w.done:
+				t.Stop()
+			case <-w.wake:
 				t.Stop()
 			case <-t.C:
 			}
@@ -131,9 +135,10 @@ func (w *Watch) Next(ctx context.Context) ([]guestproto.FSEvent, error) {
 // takeLocked removes the first batch from the waiting events and returns
 // it. w.mu must be held, and events must not be empty.
 func (w *Watch) takeLocked() []guestproto.FSEvent {
+	w.nextWindowLocked()
 	if w.overflow {
 		b := w.events
-		w.events, w.overflow = nil, false
+		w.events, w.overflow, w.rest = nil, false, false
 		clear(w.index)
 		return b
 	}
@@ -154,9 +159,22 @@ func (w *Watch) takeLocked() []guestproto.FSEvent {
 	for i, ev := range w.events {
 		w.index[key{ev.Root, ev.Path}] = i
 	}
-	// The rest keeps the time of its first event, so that the next call
-	// returns it at once.
+	if w.rest = len(w.events) > 0; w.rest {
+		// The next call returns the rest at once.
+		w.first = w.now().Add(-MaxWindow)
+	}
 	return b
+}
+
+// nextWindowLocked sets the window after a batch with the waiting events. The
+// rest of a large batch does not end a burst.
+func (w *Watch) nextWindowLocked() {
+	switch {
+	case w.overflow || len(w.events) >= burstEvents:
+		w.window = min(2*w.window, MaxWindow)
+	case !w.rest:
+		w.window = Window
+	}
 }
 
 // add adds an event from the Source. attrib tells that the event comes
@@ -188,6 +206,9 @@ func (w *Watch) add(ev guestproto.FSEvent, attrib bool) {
 	}
 	w.index[k] = len(w.events)
 	w.events = append(w.events, ev)
+	if len(w.events) == guestproto.MaxFSBatch {
+		w.signal()
+	}
 }
 
 // addOverflow replaces the waiting events with one FSOverflow event, for
