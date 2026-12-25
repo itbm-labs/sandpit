@@ -34,7 +34,7 @@ func TestRemote(t *testing.T) {
 	if got, err := RemoteURL(ctx, repo, name); err != nil || got != "" {
 		t.Fatalf("RemoteURL before add = %q, %v", got, err)
 	}
-	if removed, err := RemoveRemote(ctx, repo, name, url); err != nil || removed {
+	if removed, _, err := RemoveRemote(ctx, repo, name, url); err != nil || removed {
 		t.Fatalf("RemoveRemote of a missing remote = %v, %v", removed, err)
 	}
 	if err := AddRemote(ctx, repo, name, url); err != nil {
@@ -74,14 +74,14 @@ func TestRemote(t *testing.T) {
 	if err := AddRemote(ctx, repo, name, "sandpit::other"); !errors.As(err, &ce) || ce.Name != name || ce.Repo != repo {
 		t.Fatalf("AddRemote with another URL = %v, want a conflict", err)
 	}
-	if removed, err := RemoveRemote(ctx, repo, name, "sandpit::other"); removed || !errors.As(err, &ce) {
+	if removed, _, err := RemoveRemote(ctx, repo, name, "sandpit::other"); removed || !errors.As(err, &ce) {
 		t.Fatalf("RemoveRemote with another URL = %v, %v, want a conflict", removed, err)
 	}
 
 	// The user changes the URL: the remote stays, and no error gives the
 	// URL, which can hold a password.
 	git(t, repo, "remote", "set-url", name, "https://user:hunter2@example.com/r.git")
-	removed, err := RemoveRemote(ctx, repo, name, url)
+	removed, _, err := RemoveRemote(ctx, repo, name, url)
 	if removed || !errors.As(err, &ce) {
 		t.Fatalf("RemoveRemote after set-url = %v, %v, want a conflict", removed, err)
 	}
@@ -102,7 +102,7 @@ func TestRemote(t *testing.T) {
 	if err := AddRemote(ctx, repo, name, url); !errors.As(err, &ce) {
 		t.Errorf("AddRemote with two URLs = %v, want a conflict", err)
 	}
-	if removed, err := RemoveRemote(ctx, repo, name, url); removed || !errors.As(err, &ce) {
+	if removed, _, err := RemoveRemote(ctx, repo, name, url); removed || !errors.As(err, &ce) {
 		t.Errorf("RemoveRemote with two URLs = %v, %v, want a conflict", removed, err)
 	}
 
@@ -114,7 +114,7 @@ func TestRemote(t *testing.T) {
 	git(t, repo, "update-ref", "refs/remotes/"+name+"/feature/x", "HEAD")
 	// A remote with a longer name keeps its branches.
 	git(t, repo, "update-ref", "refs/remotes/"+name+"0/main", "HEAD")
-	if removed, err := RemoveRemote(ctx, repo, name, url); err != nil || !removed {
+	if removed, _, err := RemoveRemote(ctx, repo, name, url); err != nil || !removed {
 		t.Fatalf("RemoveRemote = %v, %v", removed, err)
 	}
 	if out := git(t, repo, "for-each-ref", "--format=%(refname)", "refs/remotes/"); out != "refs/remotes/"+name+"0/main" {
@@ -126,7 +126,7 @@ func TestRemote(t *testing.T) {
 	if out := git(t, repo, "for-each-ref", "refs/remotes/"+name); out != "" {
 		t.Errorf("remote-tracking branches after RemoveRemote: %s", out)
 	}
-	if removed, err := RemoveRemote(ctx, repo, name, url); err != nil || removed {
+	if removed, _, err := RemoveRemote(ctx, repo, name, url); err != nil || removed {
 		t.Errorf("RemoveRemote again = %v, %v", removed, err)
 	}
 }
@@ -148,7 +148,7 @@ func TestRemoteBadArguments(t *testing.T) {
 		if _, err := RemoteURL(ctx, repo, n); err == nil {
 			t.Errorf("RemoteURL(%q): no error", n)
 		}
-		if _, err := RemoveRemote(ctx, repo, n, "sandpit::x"); err == nil {
+		if _, _, err := RemoveRemote(ctx, repo, n, "sandpit::x"); err == nil {
 			t.Errorf("RemoveRemote(%q): no error", n)
 		}
 	}
@@ -162,7 +162,7 @@ func TestRemoteBadArguments(t *testing.T) {
 		if u != "" && strings.Contains(err.Error(), u) {
 			t.Errorf("the error gives the URL: %v", err)
 		}
-		if _, err := RemoveRemote(ctx, repo, "sandpit-x", u); err == nil {
+		if _, _, err := RemoveRemote(ctx, repo, "sandpit-x", u); err == nil {
 			t.Errorf("RemoveRemote with URL %q: no error", u)
 		}
 	}
@@ -206,7 +206,7 @@ func TestRemoteRunsNoCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	git(t, repo, "-c", "core.hooksPath=/dev/null", "update-ref", "refs/remotes/sandpit-x/main", "HEAD")
-	if removed, err := RemoveRemote(ctx, repo, "sandpit-x", "sandpit::x"); err != nil || !removed {
+	if removed, _, err := RemoveRemote(ctx, repo, "sandpit-x", "sandpit::x"); err != nil || !removed {
 		t.Fatalf("RemoveRemote = %v, %v", removed, err)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -244,7 +244,7 @@ func TestRemoveRemoteLikeGit(t *testing.T) {
 	git(t, repo, "config", "branch.main.merge", "refs/heads/main")
 	git(t, repo, "config", "branch.q.pushRemote", "origin")
 
-	if removed, err := RemoveRemote(ctx, repo, name, url); err != nil || !removed {
+	if removed, _, err := RemoveRemote(ctx, repo, name, url); err != nil || !removed {
 		t.Fatalf("RemoveRemote = %v, %v", removed, err)
 	}
 	if out := git(t, repo, "for-each-ref", "--format=%(refname)", "refs/remotes/"+name+"/"); out != "" {

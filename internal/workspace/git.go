@@ -217,7 +217,7 @@ func createWorktree(ctx context.Context, repo, branch string) (string, error) {
 
 // plainConfigKeys are the keys of the repository configuration that
 // checkoutPlain keeps. They change how Git writes the files of the work
-// tree, and none runs a command. Each function returns the value to keep,
+// tree or the permissions of the object files, and none runs a command. Each function returns the value to keep,
 // or "" for a value that it does not accept.
 var plainConfigKeys = map[string]func(e cfgEntry) string{
 	"core.autocrlf": func(e cfgEntry) string {
@@ -227,6 +227,7 @@ var plainConfigKeys = map[string]func(e cfgEntry) string{
 		return gitBool(e)
 	},
 	"core.eol":                func(e cfgEntry) string { return oneOf(e, "lf", "crlf", "native") },
+	"core.sharedrepository":   sharedRepository,
 	"core.symlinks":           gitBool,
 	"extensions.objectformat": func(e cfgEntry) string { return oneOf(e, "sha1", "sha256") },
 }
@@ -244,6 +245,18 @@ func gitBool(e cfgEntry) string {
 		return "false"
 	}
 	return ""
+}
+
+// sharedRepository returns the value of core.sharedRepository when Git
+// accepts it, else "".
+func sharedRepository(e cfgEntry) string {
+	if v := oneOf(e, "umask", "group", "all", "world", "everybody"); v != "" {
+		return v
+	}
+	if v := e.value; len(v) >= 3 && len(v) <= 5 && strings.Trim(v, "01234567") == "" {
+		return v
+	}
+	return gitBool(e)
 }
 
 func oneOf(e cfgEntry, values ...string) string {
@@ -278,20 +291,11 @@ func checkoutPlain(ctx context.Context, top, target, branch string) error {
 	if commit == "" || strings.Trim(commit, "0123456789abcdef") != "" {
 		return fmt.Errorf("cannot read the commit of branch %q", branch)
 	}
-	priv, err := os.MkdirTemp("", "sandpit-checkout-")
+	priv, err := privateGitDir(commit, plainConfig(filepath.Join(common, "config")))
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(priv)
-	if err := os.Mkdir(filepath.Join(priv, "refs"), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(priv, "HEAD"), []byte(commit+"\n"), 0o600); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(priv, "config"), plainConfig(filepath.Join(common, "config")), 0o600); err != nil {
-		return err
-	}
 	env := append(gitEnv(),
 		"GIT_DIR="+priv,
 		"GIT_WORK_TREE="+target,
@@ -305,7 +309,7 @@ func checkoutPlain(ctx context.Context, top, target, branch string) error {
 }
 
 // plainConfig returns the configuration of the private Git directory of
-// checkoutPlain: the keys of plainConfigKeys that the config file of the
+// checkoutPlain and of ObjectStore: the keys of plainConfigKeys that the config file of the
 // repository sets to a value that the map accepts. The file is untrusted.
 func plainConfig(file string) []byte {
 	var data []byte
@@ -328,7 +332,7 @@ func plainConfig(file string) []byte {
 		version = "1"
 	}
 	fmt.Fprintf(&b, "[core]\n\trepositoryformatversion = %s\n\tbare = false\n", version)
-	for _, k := range []string{"core.autocrlf", "core.eol", "core.symlinks"} {
+	for _, k := range []string{"core.autocrlf", "core.eol", "core.sharedrepository", "core.symlinks"} {
 		if v := set[k]; v != "" {
 			fmt.Fprintf(&b, "\t%s = %s\n", strings.TrimPrefix(k, "core."), v)
 		}
@@ -542,29 +546,40 @@ func RemoteURL(ctx context.Context, repo, name string) (string, error) {
 // ref and not the ref that it points to. Then it removes the section
 // remote.<name>. It tells if it removed the remote.
 //
+// Unlike "git remote remove", it keeps each ref refs/remotes/<name>/* with
+// commits that no other ref of the repository has, and returns these refs:
+// they can be the only copy of the work of a sandbox. It returns them also
+// when a later step fails.
+//
 // When the remote has no URL, RemoveRemote changes nothing and returns
 // false and no error. When the remote has another URL or more than one
 // URL, the user changed it: RemoveRemote keeps it, and returns false and a
 // *RemoteConflictError.
-func RemoveRemote(ctx context.Context, repo, name, url string) (bool, error) {
+func RemoveRemote(ctx context.Context, repo, name, url string) (removed bool, kept []RemoteRef, err error) {
 	if err := checkRemote(repo, name, url); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	urls, err := remoteURLs(ctx, repo, name)
 	switch {
 	case err != nil:
-		return false, err
+		return false, nil, err
 	case len(urls) == 0:
-		return false, nil
+		return false, nil, nil
 	case len(urls) > 1 || urls[0] != url:
-		return false, &RemoteConflictError{Repo: repo, Name: name}
+		return false, nil, &RemoteConflictError{Repo: repo, Name: name}
+	}
+	// The refs come first: when Sandpit cannot tell which refs have the
+	// only copy of a commit, the remote stays as it is.
+	del, kept, err := remoteRefsToDelete(ctx, repo, name)
+	if err != nil {
+		return false, nil, fmt.Errorf("list the branches of the Git remote %s: %w", name, err)
 	}
 	// Do not use "git remote remove": it reads no core.hooksPath, so it
 	// runs the reference-transaction hook of the repository. git
 	// update-ref reads core.hooksPath, and git config runs no hook.
 	keys, err := remoteSettings(ctx, repo, name)
 	if err != nil {
-		return false, err
+		return false, kept, err
 	}
 	for _, key := range keys {
 		args := append(slices.Clone(safeGitArgs), "config", "--local", "--unset-all", key)
@@ -572,34 +587,49 @@ func RemoveRemote(ctx context.Context, repo, name, url string) (bool, error) {
 		var ge *gitError
 		if err != nil && !(errors.As(err, &ge) && ge.code == 5) {
 			// Exit code 5 is a key that is not set.
-			return false, fmt.Errorf("remove the setting %s of the Git remote %s: %w", key, name, err)
+			return false, kept, fmt.Errorf("remove the setting %s of the Git remote %s: %w", key, name, err)
 		}
 	}
-	prefix := "refs/remotes/" + name + "/"
-	out, err := runGit(ctx, gitTimeout, repo, append(slices.Clone(safeGitArgs), "for-each-ref", "--format=%(refname)", prefix)...)
-	if err != nil {
-		return false, fmt.Errorf("list the branches of the Git remote %s: %w", name, err)
-	}
-	var del strings.Builder
-	for _, ref := range strings.Split(out, "\n") {
-		if strings.HasPrefix(ref, prefix) && !strings.ContainsFunc(ref, unicode.IsSpace) {
-			del.WriteString("delete " + ref + "\n")
-		}
-	}
-	if del.Len() > 0 {
-		// --no-deref deletes a symbolic ref itself. Without it, git deletes
-		// the ref that the symbolic ref points to, and it refuses to delete
-		// refs/remotes/<name>/HEAD and its target in one transaction.
-		args := append(slices.Clone(safeGitArgs), "update-ref", "--no-deref", "--stdin")
-		if _, err := runGitInput(ctx, gitTimeout, repo, gitEnv(), strings.NewReader(del.String()), args...); err != nil {
-			return false, fmt.Errorf("delete the branches of the Git remote %s: %w", name, err)
-		}
+	if err := updateRefs(ctx, repo, del); err != nil {
+		return false, kept, fmt.Errorf("delete the branches of the Git remote %s: %w", name, err)
 	}
 	args := append(slices.Clone(safeGitArgs), "config", "--remove-section", "remote."+name)
 	if _, err := runGit(ctx, gitTimeout, repo, args...); err != nil {
-		return false, fmt.Errorf("remove the Git remote %s: %w", name, err)
+		return false, kept, fmt.Errorf("remove the Git remote %s: %w", name, err)
 	}
-	return true, nil
+	return true, kept, nil
+}
+
+// remoteRefsToDelete returns the commands of git update-ref that delete the
+// refs refs/remotes/<name>/* of repo, and the refs that RemoveRemote keeps.
+func remoteRefsToDelete(ctx context.Context, repo, name string) (del string, kept []RemoteRef, err error) {
+	refs, err := Refs(ctx, repo)
+	if err != nil {
+		return "", nil, err
+	}
+	own, others := SplitRefs(refs, name)
+	if len(own) == 0 {
+		return "", nil, nil
+	}
+	s, err := OpenObjects(ctx, repo)
+	if err != nil {
+		return "", nil, err
+	}
+	defer s.Close()
+	if kept, err = s.uniqueRefs(ctx, name, own, others); err != nil {
+		return "", nil, err
+	}
+	keep := map[string]bool{}
+	for _, r := range kept {
+		keep[remotePrefix(name)+r.Branch] = true
+	}
+	var b strings.Builder
+	for _, r := range own {
+		if !keep[r.Name] {
+			b.WriteString("delete " + r.Name + "\n")
+		}
+	}
+	return b.String(), kept, nil
 }
 
 // remoteSettings returns the keys of the repository configuration that
