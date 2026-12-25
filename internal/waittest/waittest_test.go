@@ -1,0 +1,105 @@
+package waittest
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+// holder has functions in which goroutines wait.
+type holder struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+//go:noinline
+func (h *holder) receive() { <-h.ch }
+
+//go:noinline
+func (h *holder) lock() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+}
+
+//go:noinline
+func spin(stop chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+	}
+}
+
+func TestBlocked(t *testing.T) {
+	h := &holder{ch: make(chan struct{})}
+	h.mu.Lock()
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(h.receive)
+	}
+	for range 2 {
+		wg.Go(h.lock)
+	}
+	stop := make(chan struct{})
+	wg.Go(func() { spin(stop) })
+	Blocked(t, 3, "waittest.(*holder).receive")
+	Blocked(t, 2, "waittest.(*holder).lock")
+	s := stacks()
+	for fn, want := range map[string]int{
+		"waittest.(*holder).receive": 3,
+		"waittest.(*holder).lock":    2,
+		"waittest.spin":              0, // it runs
+		"waittest.(*holder).rec":     0, // only a part of a name
+		"test.(*holder).receive":     0,
+	} {
+		if got := blocked(s, fn); got != want {
+			t.Errorf("%d goroutines wait in %s, want %d", got, fn, want)
+		}
+	}
+	close(stop)
+	close(h.ch)
+	h.mu.Unlock()
+	wg.Wait()
+	if got := blocked(stacks(), "waittest.(*holder).receive"); got != 0 {
+		t.Errorf("%d goroutines wait after the end", got)
+	}
+}
+
+func TestBlockedStates(t *testing.T) {
+	const call = "\nexample.com/m/pkg.F(0x1, {0x2, 0x3})\n\t/src/f.go:1 +0x1\ncreated by example.com/m/pkg.G in goroutine 1\n\t/src/g.go:2 +0x2"
+	for head, want := range map[string]int{
+		"goroutine 7 [select]:":                                 1,
+		"goroutine 7 [chan receive, 2 minutes]:":                1,
+		"goroutine 7 [IO wait, 4 minutes, locked to thread]:":   1,
+		"goroutine 7 [select (durable), synctest bubble 3]:":    1,
+		"goroutine 7 [sync.Mutex.Lock]:":                        1,
+		"goroutine 7 [running]:":                                0,
+		"goroutine 7 [runnable]:":                               0,
+		"goroutine 7 [runnable (scan), locked to thread]:":      0,
+		"goroutine 7 [syscall, 4 minutes]:":                     0,
+		"goroutine 7 [GC assist wait]:":                         0,
+		"goroutine 7":                                           0,
+		"goroutine 7 gp=0xc000002380 m=nil [IO wait]:":          1,
+		"goroutine 7 gp=0xc000002380 m=3 mp=0xc00006 [syscall]": 0,
+	} {
+		if got := blocked(head+call, "pkg.F"); got != want {
+			t.Errorf("%s: %d goroutines wait, want %d", head, got, want)
+		}
+		if got := blocked(head+call, "pkg.G"); got != 0 {
+			t.Errorf("%s: %d goroutines wait in the function that started the goroutine", head, got)
+		}
+	}
+}
+
+func TestUntil(t *testing.T) {
+	n := 0
+	Until(t, "three calls", func() bool { n++; return n == 3 })
+	if n != 3 {
+		t.Errorf("%d calls, want 3", n)
+	}
+	if until(20*time.Millisecond, func() bool { return false }) {
+		t.Error("until is true for a condition that is never true")
+	}
+}

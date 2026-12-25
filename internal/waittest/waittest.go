@@ -1,0 +1,113 @@
+// Package waittest has the waits of tests that run goroutines.
+//
+// A test must never sleep for a fixed time and then take for granted that
+// another goroutine is ready: on a busy host, the goroutine can need more
+// time. Use the first of these ways that fits:
+//
+//   - A signal of the code under test: a channel, a hook or an answer.
+//   - testing/synctest, for code with no network, no files and no other
+//     processes. It also makes each time limit exact.
+//   - Until, for a condition that the test can read.
+//   - Blocked, for a condition that only the stacks of the goroutines
+//     show: N callers wait in a function.
+//
+// Only tests import this package.
+package waittest
+
+import (
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Limit is the longest wait of this package. It is long, because it only
+// counts when a test fails: a busy host can stop a process for seconds.
+const Limit = 30 * time.Second
+
+// Until waits until cond is true. The test fails after Limit, and the
+// message names what.
+func Until(t testing.TB, what string, cond func() bool) {
+	t.Helper()
+	if !until(Limit, cond) {
+		t.Fatalf("%s: still not true after %v", what, Limit)
+	}
+}
+
+// until calls cond until it is true, and tells if it was true in limit.
+func until(limit time.Duration, cond func() bool) bool {
+	pause := time.Millisecond
+	for deadline := time.Now().Add(limit); !cond(); {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(pause)
+		pause = min(2*pause, 20*time.Millisecond)
+	}
+	return true
+}
+
+// Blocked waits until n goroutines or more wait in the function fn, or in a
+// function that fn called. A goroutine waits when it is blocked on a
+// channel, a lock, the network or a timer.
+//
+// fn is the name that a stack shows, with the last part of the package
+// path: "oauth.wait" or "approvals.(*manager).ask".
+func Blocked(t testing.TB, n int, fn string) {
+	t.Helper()
+	got := 0
+	ok := until(Limit, func() bool {
+		got = blocked(stacks(), fn)
+		return got >= n
+	})
+	if !ok {
+		t.Fatalf("%d goroutines wait in %s after %v, want %d:\n%s", got, fn, Limit, n, stacks())
+	}
+}
+
+// stacks returns the stacks of all goroutines.
+func stacks() string {
+	for size := 1 << 20; ; size *= 2 {
+		buf := make([]byte, size)
+		if n := runtime.Stack(buf, true); n < size || size >= 1<<26 {
+			return string(buf[:n])
+		}
+	}
+}
+
+// blocked counts the goroutines in the output of runtime.Stack that wait
+// with fn on their stack.
+func blocked(stacks, fn string) int {
+	n := 0
+	for g := range strings.SplitSeq(stacks, "\n\n") {
+		head, calls, ok := strings.Cut(g, "\n")
+		if !ok || !waits(head) {
+			continue
+		}
+		for line := range strings.SplitSeq(calls, "\n") {
+			// "path/pkg.Func(0x1, ...)". The line after it has the file.
+			if i := strings.Index(line, fn+"("); i == 0 || i > 0 && line[i-1] == '/' {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// waits tells if the first line of a stack, for example
+// "goroutine 7 [chan receive, 2 minutes]:", is of a goroutine that waits.
+func waits(head string) bool {
+	_, state, ok := strings.Cut(head, "[")
+	if !ok {
+		return false
+	}
+	// The other states are those of a goroutine that runs, that can run, or
+	// that helps the garbage collector.
+	for _, w := range []string{"select", "chan ", "IO wait", "semacquire", "sync.", "sleep"} {
+		if strings.HasPrefix(state, w) {
+			return true
+		}
+	}
+	return false
+}
