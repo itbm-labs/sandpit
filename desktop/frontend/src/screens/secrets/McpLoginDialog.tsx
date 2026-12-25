@@ -238,7 +238,7 @@ export function McpLoginDialog({ server, onClose, onDone }: McpLoginDialogProps)
     <Modal
       title="Sign in to an MCP server"
       onClose={close}
-      keepOpen={phase === "starting" || phase === "running"}
+      beside={phase === "starting" || phase === "running" ? "never" : "unchanged"}
       testId="mcp-login-dialog"
       footer={footer}
     >

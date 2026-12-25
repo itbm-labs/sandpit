@@ -24,8 +24,10 @@ import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
 import { dismissJob, type JobItem, onJobEnd, retryJob, useJobs, useJobsLoaded } from "../../lib/jobs.ts";
+import { onNewSandbox } from "../../lib/newSandbox.ts";
 import { usePoll } from "../../lib/poll.ts";
 import { navigate, pathFor } from "../../lib/router.ts";
+import { ariaMod, keyText, modKey } from "../../lib/shortcuts.ts";
 import { type api, type EditorResult, JobService, PrefsService, SandboxService, type SandboxRow } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
@@ -297,6 +299,9 @@ export default function SandboxesScreen(_props: ScreenProps) {
     }
   };
 
+  // The shortcut and the command palette open the dialog from each screen.
+  useEffect(() => onNewSandbox(() => setCreating(true)), []);
+
   // A job that ended can have made or removed a sandbox.
   useEffect(() => onJobEnd(() => refresh()), [refresh]);
 
@@ -335,7 +340,14 @@ export default function SandboxesScreen(_props: ScreenProps) {
           <button type="button" className="btn" onClick={() => refresh()} disabled={!daemon.connected}>
             Refresh
           </button>
-          <button type="button" className="btn primary" onClick={() => setCreating(true)} disabled={!daemon.connected}>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => setCreating(true)}
+            disabled={!daemon.connected}
+            title={keyText([modKey(), "N"])}
+            aria-keyshortcuts={`${ariaMod()}+N`}
+          >
             New sandbox
           </button>
         </>

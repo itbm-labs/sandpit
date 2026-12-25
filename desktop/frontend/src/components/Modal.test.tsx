@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Modal, modalOpen } from "./Modal.tsx";
+import { Modal, modalOpen, type ModalProps } from "./Modal.tsx";
 
 const button = (name: string) => screen.getByRole("button", { name });
 const backdrop = () => document.querySelector(".backdrop") as HTMLElement;
@@ -14,7 +14,7 @@ function tab(shift = false): boolean {
   return fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab", shiftKey: shift });
 }
 
-function Example({ onClose, keepOpen }: { onClose?: () => void; keepOpen?: boolean }) {
+function Example({ onClose, beside }: { onClose?: () => void; beside?: ModalProps["beside"] }) {
   const [open, setOpen] = useState(false);
   const [gone, setGone] = useState(false);
   const [second, setSecond] = useState(false);
@@ -34,7 +34,7 @@ function Example({ onClose, keepOpen }: { onClose?: () => void; keepOpen?: boole
         <Modal
           title="Example"
           onClose={close}
-          keepOpen={keepOpen}
+          beside={beside}
           footer={
             <>
               <button type="button" onClick={close}>
@@ -64,7 +64,7 @@ function Example({ onClose, keepOpen }: { onClose?: () => void; keepOpen?: boole
   );
 }
 
-function open(props: { onClose?: () => void; keepOpen?: boolean } = {}) {
+function open(props: { onClose?: () => void; beside?: ModalProps["beside"] } = {}) {
   render(<Example {...props} />);
   button("Open").focus();
   fireEvent.click(button("Open"));
@@ -154,8 +154,15 @@ describe("<Modal>", () => {
   });
 
   it("stays open after a click beside it when work is in progress", () => {
-    open({ keepOpen: true });
+    open({ beside: "never" });
     fireEvent.mouseDown(backdrop());
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("closes after a click beside it when there is nothing to keep", () => {
+    open({ beside: "always" });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "blog" } });
+    fireEvent.mouseDown(backdrop());
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

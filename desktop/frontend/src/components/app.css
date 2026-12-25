@@ -100,6 +100,29 @@ code,
   color: var(--muted);
 }
 
+/* Text for a screen reader only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
 /* Shell */
 
 .shell {
@@ -121,6 +144,38 @@ code,
   font-weight: 650;
   font-size: 16px;
   padding: 4px 10px 14px;
+}
+
+.nav-find {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.nav-find:hover {
+  color: var(--text);
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
 }
 
 .nav-link {
@@ -551,6 +606,95 @@ table.table {
   font-size: 12.5px;
   color: var(--muted);
   text-align: right;
+}
+
+/* The command palette and the list of the shortcuts */
+
+.backdrop:has(.palette) {
+  align-items: flex-start;
+  padding-top: 12vh;
+}
+
+.dialog.palette {
+  width: min(600px, 100%);
+  max-height: 70vh;
+  padding: 12px 0 0;
+  gap: 0;
+}
+
+.palette .dialog-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 3px 12px 0;
+}
+
+.palette-input {
+  padding: 9px 11px;
+  font-size: 15px;
+}
+
+.palette-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+}
+
+.palette-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 11px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.palette-item[aria-selected="true"] {
+  background: var(--info-bg);
+}
+
+.palette-label {
+  min-width: 0;
+}
+
+.palette-about {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-note {
+  margin: 0;
+  padding: 10px 11px;
+  color: var(--muted);
+}
+
+.palette-note:empty {
+  padding: 5px;
+}
+
+.shortcut-list {
+  margin: 0;
+}
+
+.shortcut-list > div {
+  display: flex;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.shortcut-list dt {
+  flex: 0 0 110px;
+}
+
+.shortcut-list dd {
+  margin: 0;
 }
 
 .placeholder {

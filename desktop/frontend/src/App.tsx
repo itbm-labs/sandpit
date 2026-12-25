@@ -1,5 +1,6 @@
-// The shell of the app: the sidebar, the screen of the route, and the
-// messages about the jobs. The approval window route has no sidebar.
+// The shell of the app: the sidebar, the screen of the route, the keyboard
+// shortcuts, and the messages about the jobs. The approval window route has
+// no sidebar and no shortcuts.
 //
 // While the daemon does not answer, a page with a Start button takes the
 // place of the screen (NoDaemon.tsx). Two screens stay, with a banner over
@@ -11,6 +12,7 @@ import { DaemonBanner } from "./components/DaemonBanner.tsx";
 import { JobWatch } from "./components/JobWatch.tsx";
 import { Nav } from "./components/Nav.tsx";
 import { NoDaemon } from "./components/NoDaemon.tsx";
+import { type Panel, Shortcuts } from "./components/Shortcuts.tsx";
 import { Toasts } from "./components/Toasts.tsx";
 import { useDaemon } from "./lib/daemon.ts";
 import { currentPath, navigate, useRoutePath } from "./lib/router.ts";
@@ -20,6 +22,7 @@ import { defaultPath, resolve, RouteView } from "./routes.tsx";
 export function App() {
   const path = useRoutePath();
   const [appVersion, setAppVersion] = useState("");
+  const [panel, setPanel] = useState<Panel>(null);
   useEffect(() => {
     // The hash can change after the render and before this effect, for
     // example when the Go side shows a route at the start. Keep that
@@ -56,7 +59,7 @@ export function App() {
   }
   return (
     <div className="shell">
-      <Nav active={r?.route ?? null} appVersion={appVersion} />
+      <Nav active={r?.route ?? null} appVersion={appVersion} onFind={() => setPanel("palette")} onHelp={() => setPanel("help")} />
       <main className="main" tabIndex={-1}>
         {down ? (
           <NoDaemon />
@@ -67,6 +70,7 @@ export function App() {
           </>
         )}
       </main>
+      <Shortcuts panel={panel} onPanel={setPanel} />
       <JobWatch />
       <Toasts />
     </div>

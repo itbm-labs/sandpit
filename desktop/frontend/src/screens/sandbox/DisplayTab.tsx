@@ -352,6 +352,7 @@ export function DisplayTab({ sandbox, busy, onStart }: DisplayTabProps) {
         className="display-screen"
         ref={screenRef}
         hidden={!showScreen}
+        data-own-keys
         data-testid="display-screen"
         data-scale={scale ? "fit" : "full"}
         aria-label="Screen of the sandbox"

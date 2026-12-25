@@ -21,8 +21,16 @@ export interface ModalProps {
   onClose: () => void;
   /** wide makes more room, for a form with many fields. */
   wide?: boolean;
-  /** keepOpen ignores a click beside the dialog, for example while a login waits. */
-  keepOpen?: boolean;
+  /** className is one more class of the dialog. */
+  className?: string;
+  /** hideTitle keeps the title only for a screen reader. */
+  hideTitle?: boolean;
+  /**
+   * beside tells when a click beside the dialog closes it: only while the
+   * user has changed nothing (the default), always, or never, for example
+   * while a login waits.
+   */
+  beside?: "unchanged" | "always" | "never";
   testId?: string;
 }
 
@@ -73,7 +81,7 @@ function giveBack(to: HTMLElement | null): void {
   document.querySelector<HTMLElement>("main")?.focus();
 }
 
-export function Modal({ title, children, footer, onClose, wide, keepOpen, testId }: ModalProps) {
+export function Modal({ title, children, footer, onClose, wide, className, hideTitle, beside = "unchanged", testId }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const changed = useRef(false);
@@ -188,7 +196,7 @@ export function Modal({ title, children, footer, onClose, wide, keepOpen, testId
         }
         // The field in use keeps the focus.
         e.preventDefault();
-        if (changed.current || keepOpen) {
+        if (beside === "never" || (beside === "unchanged" && changed.current)) {
           setHeld(true);
         } else {
           onClose();
@@ -196,7 +204,7 @@ export function Modal({ title, children, footer, onClose, wide, keepOpen, testId
       }}
     >
       <div
-        className={wide ? "dialog wide" : "dialog"}
+        className={["dialog", wide ? "wide" : "", className ?? ""].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -204,7 +212,9 @@ export function Modal({ title, children, footer, onClose, wide, keepOpen, testId
         ref={ref}
         data-testid={testId}
       >
-        <h2 id={titleId}>{title}</h2>
+        <h2 id={titleId} className={hideTitle ? "sr-only" : undefined}>
+          {title}
+        </h2>
         <div className="dialog-body" ref={body}>
           {children}
         </div>

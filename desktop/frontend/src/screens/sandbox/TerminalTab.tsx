@@ -297,7 +297,7 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
       {error ? <ErrorNote error={error} title="Cannot open a terminal" /> : null}
       {failMessage ? <ErrorNote error={{ code: Codes.unavailable, message: failMessage, hint: "" }} title="The terminal stopped" /> : null}
       {linkError ? <ErrorNote error={linkError} title="Cannot open the link" onDismiss={() => setLinkError(null)} /> : null}
-      <div className="terminal-box" ref={box} data-testid="terminal" aria-label="Terminal" />
+      <div className="terminal-box" ref={box} data-own-keys data-testid="terminal" aria-label="Terminal" />
     </div>
   );
 }
