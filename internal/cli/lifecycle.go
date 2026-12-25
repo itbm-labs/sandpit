@@ -74,7 +74,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
 	fs.StringVar(&f.from, "from", "", "commit, branch or tag at which the new branch of --worktree starts (default: the current commit of PATH)")
-	fs.StringArrayVar(&f.include, "include", nil, "copy the host files that match PATTERN and that .gitignore ignores into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude)")
+	fs.StringArrayVar(&f.include, "include", nil, "copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude)")
 	fs.BoolVar(&f.uncommitted, "include-uncommitted", false, "copy the changes and the new files of the host that are not committed into the clone or the new worktree")
 	fs.BoolVar(&f.noOrigin, "no-origin", false, "do not give the clone of --mode clone the remote origin of the host repository")
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
@@ -1368,7 +1368,7 @@ all commits. Else rm says why, and removes nothing, also with --force. The files
 that .gitignore ignores are deleted with the worktree.`,
 		Example: `  sandpit rm claude-my-app
   sandpit rm -f claude-my-app shell-scratch
-  sandpit rm --worktree claude-my-app-feature-x`,
+  sandpit rm --worktree claude-feature-x`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {

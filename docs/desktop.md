@@ -159,6 +159,12 @@ workspace folder, opens the sandbox in an editor (see
 [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
 the sandbox.
 
+Before the app removes a sandbox, it asks. For a sandbox in clone mode, the
+question gives the commits and the files that only the clone has: this work is
+lost. For a sandbox with a Git worktree, select **Remove also the Git
+worktree** to remove the worktree and its branch too. See
+[Workspaces](workspaces.md#make-a-worktree-for-a-parallel-agent).
+
 To make a sandbox:
 
 1. Select **New sandbox**.

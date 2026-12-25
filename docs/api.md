@@ -327,8 +327,8 @@ $ curl --unix-socket "$SOCK" -X POST \
 
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
-`resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
+`resources`, `mounts`, `shadows`, `worktree`, `worktree_from`, `include`,
+`include_uncommitted`, `clone_origin`, `ssh_agent`, `env`, `agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
 and `start` (default `true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
 
@@ -366,8 +366,18 @@ and mode exists, the operation returns it.
 - `mode: "clone"` needs a `workspace` that is the top folder of a Git
   repository, and no `shadows` and no `worktree`. Otherwise the request
   gives `400 invalid_argument`. When the host repository has a remote
-  `sandpit-<name>` with another URL, the request gives `409 conflict`. See
+  `sandpit-<name>` with another URL, the request gives `409 conflict`. The
+  clone gets the remote `origin` of the host repository, unless
+  `clone_origin` is `false` or the setting `clone.origin` is off. See
   [Clone mode](workspaces.md#clone-mode).
+- `worktree` makes a Git worktree with this branch on the host. The new branch
+  starts at `worktree_from` (a commit, a branch or a tag), or at the current
+  commit of the workspace.
+- `include` and `include_uncommitted` copy host files that Git does not have
+  into the clone or the new worktree. `include` has at most 100 patterns in
+  the syntax of `.gitignore`. A request with one of them needs
+  `mode: "clone"` or `worktree`, else it gives `400 invalid_argument`. See
+  [Copy files that Git does not have](workspaces.md#copy-files-that-git-does-not-have).
 - `ssh_agent` turns on SSH agent forwarding, for example
   `{"enabled": true, "keys": ["SHA256:..."], "confirm": true}`. With
   `enabled`, `keys` must have at least one key. `confirm` (an approval for
@@ -393,7 +403,8 @@ Other calls:
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
 | Start | `POST /v1/sandboxes/{id}/start` |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
-| Remove | `DELETE /v1/sandboxes/{id}?force=true` |
+| Remove | `DELETE /v1/sandboxes/{id}?force=true`. With `worktree=true`, also the Git worktree that is the workspace: a worktree with work that is lost gives `409 conflict`, also with `force`. |
+| Check the clone of a sandbox in clone mode | `POST /v1/sandboxes/{id}/clone/check` |
 | Make a kit sandbox again from its kits | `POST /v1/sandboxes/{id}/recreate`. See [Kits](#kits). |
 
 ```console
@@ -428,7 +439,10 @@ A sandbox object has these fields, and others:
 | `backend` | The backend of the sandbox, for example `libkrun` or `gvisor`. It does not change after the create. |
 | `limited` | The features that work only partly: for example `docker`, `docker-network`, `file-events`, `resource-limits`, `helper-jail` and `file-ownership`. |
 | `ports` | The [published ports](#published-ports), with their live state. The field is not there when the sandbox has no published ports. |
-| `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). After the first check of the clone, also the time (`checked_at`), the number of commits that only the sandbox has (`unfetched_commits`), the number of commits that you did not merge (`unmerged_commits`), `uncommitted_files`, `stashes`, `branch`, `head` and `branches`. `unchecked` is true when the clone can have more work than these numbers tell. `note` tells why a check or an automatic fetch did not work. To check a running sandbox, use `POST /v1/sandboxes/{id}/clone/check`. |
+| `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest), `ready` (true when the clone is complete) and `origin` (the URL of the remote `origin`). After the first check of the clone, also the time (`checked_at`), the number of commits that only the sandbox has (`unfetched_commits`), the number of commits that you did not merge (`unmerged_commits`), `uncommitted_files`, `stashes`, `branch`, `head` and `branches`. `unchecked` is true when the clone can have more work than these numbers tell. `note` tells why a check or an automatic fetch did not work. To check a running sandbox, use `POST /v1/sandboxes/{id}/clone/check`. |
+| `worktree` | Only for a sandbox that made its workspace with `worktree`: `repository` (the main work tree), `branch` and `new_branch` (true when Sandpit made the branch). |
+| `copied_files` | The host files that Sandpit copied into the clone or the worktree: `count`, and the first 20 `names`. |
+| `shared_with` | The names of the other running sandboxes that write to the workspace, for a sandbox in direct mode. |
 | `ssh_agent` | `{"enabled": false}` with no forwarding. Else `enabled`, `keys` and `confirm`. |
 | `services` | The credential services with a placeholder in the sandbox. |
 | `mode` | `direct`, `mountless`, `clone` or `review`. |
@@ -492,6 +506,15 @@ $ curl --unix-socket "$SOCK" -X POST \
     -d '{"paths": ["src/main.go", "docs/"]}' \
     http://sandpitd/v1/sandboxes/claude-review/apply
 ```
+
+The diff and the patch also work in clone mode. They compare the clone with the
+newest commit that the host repository also has. The diff then has the field
+`clone`: `base` and `head` (the commits), `branch`, `commits` (the number of
+commits from `base` to `head`) and `uncommitted` (true when `changes` also has
+the files that are not committed; false for a stopped sandbox). It has no `git`
+and no `ignored`, the changes have no digests and no sizes, and an apply gives
+`400 invalid_argument`. A diff gets no commits into the host repository: for
+this, use `POST /v1/sandboxes/{id}/clone/check`.
 
 - `path` selects the changes at a path, or in a folder. A path is relative
   to the workspace, or absolute in the workspace. Repeat the parameter for

@@ -87,7 +87,8 @@ if you do not use it.
 The first start makes the clone before the agent starts. Sandpit runs
 `git clone` in the sandbox, from `/run/sandbox/source` to the workspace
 path on the sandbox disk, for example `/home/me/src/my-app`. The clone has
-the remote `source`. While the clone runs, the sandbox has the state
+the remote `source`, which is the host repository, and the remote `origin`
+(see [The remote origin](#the-remote-origin)). While the clone runs, the sandbox has the state
 `starting`. The clone can take 10 minutes at most. If it fails, the sandbox
 stops with the state `error` and the error message of Git. Correct the
 problem, then start the sandbox again. `sandpit stop` during the clone
@@ -95,6 +96,53 @@ stops Git and the sandbox.
 
 The agent starts in the clone. Its files stay on the sandbox disk until
 `sandpit rm`.
+
+#### The remote origin
+
+The clone gets the remote `origin` with the URL that `origin` has in your
+repository. So the agent can push a branch, and tools such as `gh` find the
+repository.
+
+- Sandpit removes the credentials from the URL. When the sandbox has a
+  secret for the host, the gateway adds the credentials to HTTPS requests. See
+  [Credentials](credentials.md). An SSH URL needs
+  [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+- The clone has the branches `origin/*` that your repository has. Your
+  branch follows the same branch of `origin` as on the host.
+- A `git push` with no remote goes to `origin`.
+- When your repository has no `origin`, or its URL is a path on the host, the
+  clone has only `source`.
+- The network policy must permit the host of the URL.
+
+To make a clone with no `origin`, use `--no-origin`. To turn `origin` off for
+all new sandboxes, set [`clone.origin`](configuration.md#keys) to `false`.
+
+#### See the changes of the agent
+
+`sandpit diff <name>` compares the files of the clone with the newest commit
+that your repository also has. So it shows the commits of the agent, and the
+files that are not committed, new files included:
+
+```console
+$ sandpit diff claude-my-app --stat
+ main.go   | 12 +++++++-----
+ README.md |  3 +++
+ 2 changes, 10 insertions(+), 5 deletions(-)
+The diff has 2 commits of the branch main, after the commit 1f6c0a9d2b7e.
+The branches sandpit-claude-my-app/* of /home/me/src/my-app have the commits. Merge them with: git -C /home/me/src/my-app merge sandpit-claude-my-app/main
+```
+
+- The options `--stat`, `--name-only`, `--name-status`, `--binary` and `-U`
+  work as in [review mode](#see-the-changes). `--git` and `--ignored` do not
+  work.
+- For a stopped sandbox, the diff has only the commits that Sandpit got at the
+  stop. A warning tells you when the clone has more.
+- `sandpit apply` does not work in clone mode. Merge the commits. To take
+  changes that are not committed, give the patch to Git:
+
+  ```console
+  $ sandpit diff claude-my-app --binary | git apply
+  ```
 
 #### Get the commits of the agent
 
@@ -159,11 +207,54 @@ $ git config fetch.fsckObjects true
 #### What the clone does not have
 
 - Changes that you did not commit on the host, and files that Git does not
-  track. Commit them first, or copy files in with `sandpit cp`.
+  track. When you make the sandbox, a warning gives their names. To copy
+  them, see [Copy files that Git does not
+  have](#copy-files-that-git-does-not-have).
 - Submodules. Run `git submodule update --init` in the sandbox when the
   network policy permits the URLs of the submodules.
 - The files of Git LFS. They are pointer files, unless the template has
   Git LFS and the network policy permits the LFS server.
+
+#### Copy files that Git does not have
+
+A new clone, and a new worktree of [`--worktree`](#make-a-worktree-for-a-parallel-agent),
+has only the files of a commit. Sandpit can copy more host files into it, for
+example an `.env` file:
+
+- Name the files with `--include PATTERN`. You can give the option again. A
+  pattern has the syntax of `.gitignore`, and it finds only files that Git
+  does not track:
+
+  ```console
+  $ sandpit run claude --mode clone --include .env --include 'config/*.local'
+  ```
+
+- To copy the same files each time, write the patterns to the file
+  `.worktreeinclude` at the top of the repository. Claude Code uses the same
+  file. Sandpit copies a file that matches a pattern only when `.gitignore`
+  also ignores it:
+
+  ```text
+  .env
+  .env.local
+  config/secrets.json
+  ```
+
+- To copy your changes that are not committed, and the new files that
+  `.gitignore` does not ignore, use `--include-uncommitted`. Files that you
+  deleted are also deleted in the copy. For a worktree, the new branch must
+  start at your current commit.
+
+Sandpit copies the files one time: into a clone at the first start, and into a
+worktree when it makes the worktree. `sandpit inspect <name>` shows the copied
+files. A file that you copy is in the sandbox, so the agent can read it: do
+not copy a file with secrets that the agent must not have. Use
+[credentials](credentials.md) for these.
+
+- Sandpit copies at most 50000 files and 2 GiB. For more files, it copies
+  none and shows a warning.
+- A symbolic link that points out of the repository, a device file and a FIFO
+  are not copied. A warning gives their names.
 
 #### Remove the sandbox
 
@@ -906,6 +997,24 @@ Sandpit makes the worktree in `~/src/my-app.worktrees/feature-x`. It makes
 the branch `feature-x` if the branch does not exist. Each worktree gets its
 own sandbox, so you can run more than one agent on the same repository.
 
+- A new branch starts at the current commit of your folder. To start it at
+  another commit, branch or tag, use `--from`:
+
+  ```console
+  $ sandpit run claude --worktree fix/login --from origin/main
+  ```
+
+- The name of the sandbox has the whole branch name. The branch `fix/login`
+  gives the sandbox `claude-fix-login`.
+- When your folder is a linked worktree, the new worktree still goes next to
+  the main repository, in `<main repository>.worktrees`.
+- When the branch or its worktree exists, Sandpit uses it. With `--from`, the
+  branch must then have that commit already, or the create fails.
+- The repository must have a commit. In an empty repository, make a first
+  commit: `git commit --allow-empty -m "first commit"`.
+- The worktree does not have the files that Git ignores, such as `.env`. See
+  [Copy files that Git does not have](#copy-files-that-git-does-not-have).
+
 An agent can change the repository configuration, so Sandpit runs no hook,
 no file system monitor and no filter driver of the repository when it makes
 the worktree. The files of Git LFS stay pointer files: run `git lfs pull`
@@ -914,13 +1023,46 @@ make the worktree when the repository configuration has a key of the list
 in [Protected Git paths](#protected-git-paths), other than `core.fsmonitor`
 and `core.hooksPath`.
 
-When the work is done, remove the sandbox, then remove the worktree on the
-host:
+When you merged the branch, remove the sandbox, the worktree and the branch
+with one command:
+
+```console
+$ sandpit rm --worktree claude-feature-x
+```
+
+`sandpit rm --worktree` refuses when work is lost, also with `-f`, and then
+removes nothing:
+
+- The worktree has a file that is not committed, or a new file that
+  `.gitignore` does not ignore.
+- The branch, or the HEAD of the worktree, has a commit that no other branch
+  or tag has.
+- The worktree is locked, or it has submodules.
+- Another sandbox uses the folder.
+
+The files that `.gitignore` ignores, such as `node_modules`, are deleted with
+the worktree. Sandpit deletes the branch only when it made the branch.
+
+With no `--worktree`, `sandpit rm` keeps the worktree and the branch, and shows
+the commands that remove them:
 
 ```console
 $ sandpit rm claude-feature-x
-$ git worktree remove ~/src/my-app.worktrees/feature-x
+claude-feature-x
+The worktree /home/me/src/my-app.worktrees/feature-x and the branch feature-x stay. When you do not need them, run: git -C /home/me/src/my-app worktree remove /home/me/src/my-app.worktrees/feature-x && git -C /home/me/src/my-app branch -d feature-x
 ```
+
+### More than one sandbox in a folder
+
+Two sandboxes in direct mode can use the same folder, for example with two
+agents. Each agent then changes the files of the other one while it works.
+When you make or start such a sandbox, Sandpit shows a note:
+
+```console
+Sandbox claude-my-app also writes to the folder /home/me/src/my-app. For parallel agents, give each sandbox its own copy: use --mode clone or --worktree BRANCH.
+```
+
+`sandpit inspect` shows these sandboxes in the row `Shared with`.
 
 ## Shadow folders
 

@@ -116,7 +116,7 @@ calculates it from two lists, so it shows `-` until the second list.
 | `e` | Open the selected sandbox in VS Code or Cursor, as `sandpit editor open` does. See [Open a sandbox in an editor](#open-a-sandbox-in-an-editor). |
 | `s` | Start the selected sandbox. |
 | `S` | Stop the selected sandbox. |
-| `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. |
+| `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. The question gives the work that is lost: changes that you did not apply, and commits and files that only a clone has. |
 
 ### The details of a sandbox
 

@@ -360,9 +360,11 @@ the runsc state in the same way.
 - A sandbox name is 2 to 63 ASCII letters, digits, hyphens or periods. Each
   dot-separated part starts and ends with a letter or a digit. `default`,
   `global` and `system` are reserved. The default name is
-  `<agent>-<workspace base name>`, changed to a valid name. If the name is
-  taken by a sandbox for another workspace, the manager adds `-` and 4 hex
-  digits.
+  `<agent>-<workspace base name>`, changed to a valid name. For a worktree of
+  `--worktree`, the whole branch name is in place of the base name, so that
+  `feat/y` and `fix/y` give other names (`workspace.WorktreeName`). If the
+  name is taken by a sandbox for another workspace, the manager adds `-` and
+  4 hex digits.
 - Policy rules, secrets, audit records and events use the sandbox name as the
   scope, because the user types names. API paths accept an ID or a name.
 - The secret scope is `global` or a sandbox name. A sandbox secret wins over a
@@ -1120,7 +1122,10 @@ stays read-only for the guest:
    the agent starts (at most 10 minutes). Then `clone.ready` is true. A
    failed clone gives the state `error`. A stop during the clone gives the
    state `stopped`, and the next start tries again.
-5. Remove removes the remote only when its URL is still `sandpit::<name>`
+5. Between the clone and `clone.ready`, `setupClone` adds the remote `origin`
+   and the files that Git does not give (see below). It can run two times,
+   because the daemon can stop in it.
+6. Remove removes the remote only when its URL is still `sandpit::<name>`
    (`workspace.RemoveRemote`). A remote that the user changed stays. The
    branches `refs/remotes/sandpit-<name>/*` with commits that no other ref
    has stay too. A create with the same name moves them to
@@ -1156,6 +1161,38 @@ the remove: `clone.unchecked` stays true, and the remove gives a warning. Get
 and List count the commits on the host again when the refs changed
 (`workspace.RefsFingerprint`), so a merge changes the numbers at once.
 
+The remote `origin` (`internal/sandbox/cloneorigin.go`) has the URL of the
+host's `origin`, after `workspace.PublicRemoteURL` removed the credentials,
+the query and the fragment. A path of the host, a `file` URL and the URL of a
+remote helper give no `origin`. A script in the guest writes the config, gets
+the refs `refs/remotes/origin/*` from `/run/sandbox/source`, and sets
+`remote.pushDefault` and the upstream of the branch. An `origin` that does not
+work gives a warning, and the sandbox starts.
+
+The files that Git does not give (`internal/sandbox/includes.go` and
+`internal/workspace/hostfiles.go`) go to a clone and to a new worktree:
+
+- `git status` and `git ls-files` find them, with a private Git directory, so
+  no filter, hook or monitor of the repository runs. Git reads the index of
+  the repository and does not write it. `.worktreeinclude`
+  selects only ignored files. `--include` selects files that Git does not
+  track. `--include-uncommitted` adds the changed files and the new files, and
+  deletes the deleted ones.
+- `workspace.FileSet` reads and writes the files through `os.Root`, with a
+  limit for the number and the size. It skips a link that leads out of the
+  repository. For a clone, the files go as a tar stream to `OpFilesPut`.
+- With no `--include-uncommitted`, a clone gets a warning with the names of the
+  files that are not committed.
+
+A diff of a clone (`internal/sandbox/clonediff.go`) runs one script in the
+guest. The base is the merge base of the `HEAD` of the clone and the refs of
+the host, but not the refs of `sandpit-<name>`. The script copies the index of
+the agent, adds the new files with `git add --intent-to-add`, and writes the
+output of `git diff` to a file in the Git folder of the clone. The manager reads
+the file with a size limit, and parses the list with `review.ParseGitDiff`. For
+a stopped sandbox, git on the host compares the commits of the last check
+(`workspace.ObjectStore.Diff`).
+
 `git-remote-sandpit` is the `sandpit` binary with another program name
 (`cli.IsGitRemoteHelper`). It connects only to `git-upload-pack`. It refuses
 push and `git archive --remote`. For a stopped sandbox whose commits are all
@@ -1174,6 +1211,22 @@ Sandpit does not set `protocol.sandpit.allow`. Git then allows the
 `sandpit::` transport only for commands that the user runs, so a
 `.gitmodules` URL cannot use it. The Git guard reports `remote.<name>.vcs`
 as a dangerous config key, because it selects a remote helper.
+
+## Worktrees
+
+`workspace.CreateWorktree` makes the worktree of `--worktree` in
+`<main work tree>.worktrees/<branch>`, also when the workspace is a linked
+worktree. When a later step of the create fails, `Worktree.Undo` removes the
+worktree and the branch that the create made. The state file has the main work
+tree, the branch and whether Sandpit made the branch (`WorktreeState`).
+
+`RemoveWithWorktree` removes the sandbox and then its worktree. The agent can
+write to the worktree until the stop, so the manager checks it two times:
+before the remove, so that a refusal keeps the sandbox, and after it. The check
+(`workspace.InspectWorktree`) refuses files that are not committed, commits
+that only the branch of the worktree or its detached `HEAD` has, submodules and
+a locked worktree. The manager refuses a folder that another sandbox mounts. A
+worktree that stays after the remove gives a warning in the operation.
 
 ## Official agent templates
 

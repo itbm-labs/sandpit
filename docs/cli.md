@@ -108,6 +108,9 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--from STRING` | Commit, branch or tag at which the new branch of --worktree starts (default: the current commit of PATH). |
+| `--include STRING` | Copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude). |
+| `--include-uncommitted` | Copy the changes and the new files of the host that are not committed into the clone or the new worktree. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -123,6 +126,7 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
@@ -201,6 +205,13 @@ Aliases: `list`.
 List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
 servers (AGENT "MCP helper").
+
+The column CHANGES is there when a sandbox has work that you did not take.
+For review mode, it is the number of changes that you did not apply. For
+clone mode, it is the number of commits that you did not merge, of files that
+are not committed and of Git stash entries. The numbers come from the last
+check: a diff, an apply, the end of an agent session or a stop. "not checked"
+is for a stopped clone that the daemon could not check.
 
 Options:
 
@@ -300,11 +311,27 @@ For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop.
 
+The Git worktree of --worktree stays, and rm prints the command that removes
+it. With --worktree, rm removes the worktree that is the workspace, and the
+branch when Sandpit made it. It does this only when no work is lost: the
+worktree has no file that is not committed, and another branch or a tag has
+all commits. Else rm says why, and removes nothing, also with --force. The files
+that .gitignore ignores are deleted with the worktree.
+
 Options:
 
 | Option | Description |
 | --- | --- |
 | `-f, --force` | Stop a running sandbox first, and do not ask about work that is only in the sandbox. |
+| `--worktree` | Remove also the Git worktree that is the workspace, when no work is lost. |
+
+Examples:
+
+```console
+$ sandpit rm claude-my-app
+$ sandpit rm -f claude-my-app shell-scratch
+$ sandpit rm --worktree claude-feature-x
+```
 
 ### sandpit run
 
@@ -353,6 +380,9 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--from STRING` | Commit, branch or tag at which the new branch of --worktree starts (default: the current commit of PATH). |
+| `--include STRING` | Copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude). |
+| `--include-uncommitted` | Copy the changes and the new files of the host that are not committed into the clone or the new worktree. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -368,6 +398,7 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
@@ -455,6 +486,9 @@ private to it. To get Git commits out of a sandbox, use clone mode. Apply
 also leaves out the changes of the paths that .gitignore ignores, for
 example node_modules. To copy them, use --ignored, or give the PATH.
 
+Apply does not work in clone mode. There, fetch and merge the commits of the
+sandbox.
+
 With --discard, apply removes the selected changes from the diff, and does
 not copy them. The next start of the sandbox removes them from the sandbox,
 so that the sandbox sees the host files again.
@@ -539,15 +573,24 @@ $ sandpit cp claude-my-app:/var/log - > logs.tar
 
 ### sandpit diff
 
-Show the changes of a sandbox in review mode.
+Show the changes of a sandbox in review or clone mode.
 
 ```text
 sandpit diff NAME [PATH...] [flags]
 ```
 
-Diff shows the changes of a sandbox in review mode. In review mode, the
-writes of the sandbox go to an overlay, and the host workspace does not
+Diff shows the changes of a sandbox in review or clone mode. In review mode,
+the writes of the sandbox go to an overlay, and the host workspace does not
 change. Diff compares the overlay with the host workspace as it is now.
+
+In clone mode, diff compares the files of the clone with the newest commit
+that the host repository also has. So the diff has the commits of the agent
+and the files that are not committed, also new files. Diff also gets the
+commits into the host repository, as a stop does, and tells how to merge
+them. For a stopped sandbox, the diff has only the commits.
+
+In direct mode, there is no diff: the sandbox writes to the workspace
+itself. Use git diff in the workspace.
 
 With no PATH, diff shows all changes. A folder selects all the changes in it.
 A relative PATH starts at the current folder when that is in the workspace,
@@ -574,8 +617,8 @@ The other outputs:
     host, x refused) and the path.
   - --format json: the list of changes, with the digests that apply uses.
 
-Two kinds of changes are not in the output. Diff shows a line on stderr that
-tells how many there are:
+In review mode, two kinds of changes are not in the output. Diff shows a line
+on stderr that tells how many there are:
 
   - The changes in .git folders. The Git data of the sandbox is private to
     it, because apply never copies it. To list these changes, use --git with
@@ -588,8 +631,8 @@ Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
 get a warning on stderr.
 
-Diff needs a running sandbox. For the gvisor backend, diff also works on a
-stopped sandbox.
+In review mode, diff needs a running sandbox. For the gvisor backend, diff
+also works on a stopped sandbox.
 
 Options:
 
