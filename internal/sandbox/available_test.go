@@ -40,6 +40,21 @@ func TestAvailableAgents(t *testing.T) {
 	}
 }
 
+// TestUnknownAgentHint checks that the hint for an unknown agent has the
+// agent that the user probably means.
+func TestUnknownAgentHint(t *testing.T) {
+	const all = "Use one of the agents: claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell."
+	for name, want := range map[string]string{
+		"cluade":     "Did you mean claude? " + all,
+		"open-code":  "Did you mean opencode? " + all,
+		"kubernetes": all,
+	} {
+		if _, err := lookupAgent(name); err == nil || err.Hint != want {
+			t.Errorf("%s: %+v, want the hint %q", name, err, want)
+		}
+	}
+}
+
 // TestAvailableServices checks the credential services that a sandbox
 // gets. Change the table only in the change that adds support for a
 // service.

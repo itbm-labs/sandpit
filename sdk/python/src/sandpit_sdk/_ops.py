@@ -71,10 +71,13 @@ from ._generated.api.sandboxes import create_sandbox as _create_sandbox
 from ._generated.api.sandboxes import delete_sandbox as _delete_sandbox
 from ._generated.api.sandboxes import get_sandbox as _get_sandbox
 from ._generated.api.sandboxes import get_sandbox_display as _get_sandbox_display
+from ._generated.api.sandboxes import get_sandbox_logs as _get_sandbox_logs
 from ._generated.api.sandboxes import get_sandbox_ssh as _get_sandbox_ssh
 from ._generated.api.sandboxes import list_sandboxes as _list_sandboxes
+from ._generated.api.sandboxes import restart_sandbox as _restart_sandbox
 from ._generated.api.sandboxes import start_sandbox as _start_sandbox
 from ._generated.api.sandboxes import stop_sandbox as _stop_sandbox
+from ._generated.api.sandboxes import update_sandbox as _update_sandbox
 from ._generated.api.secrets import delete_secret as _delete_secret
 from ._generated.api.secrets import list_secret_helper_keys as _list_secret_helper_keys
 from ._generated.api.secrets import list_secret_helpers as _list_secret_helpers
@@ -96,6 +99,7 @@ from ._generated.api.system import update_daemon_settings as _update_daemon_sett
 from ._generated.api.templates import delete_template as _delete_template
 from ._generated.api.templates import import_template as _import_template
 from ._generated.api.templates import list_templates as _list_templates
+from ._generated.api.templates import prune_templates as _prune_templates
 from ._generated.api.templates import pull_template as _pull_template
 from ._generated.api.templates import save_template as _save_template
 from ._generated.models import (
@@ -156,8 +160,10 @@ from ._generated.models import (
     SandboxImportCheck,
     SandboxImportPlan,
     SandboxKit,
+    SandboxLogSource,
     SandboxMcp,
     SandboxRecreate,
+    SandboxUpdate,
     Secret,
     SecretHelper,
     SecretHelperKey,
@@ -171,6 +177,8 @@ from ._generated.models import (
     SSHEndpoint,
     SystemInfo,
     Template,
+    TemplatePrune,
+    TemplatePruneResult,
     TemplatePull,
     TemplateSave,
     TLSClientBundle,
@@ -282,6 +290,26 @@ def start_sandbox(id: str, key: str) -> Call[Operation]:
 
 def stop_sandbox(id: str, timeout: int | None, key: str) -> Call[Operation]:
     return _json(_stop_sandbox._get_kwargs(id, timeout=_u(timeout), **_key(key)), 202, Operation.from_dict)
+
+
+def restart_sandbox(id: str, timeout: int | None, key: str) -> Call[Operation]:
+    return _json(_restart_sandbox._get_kwargs(id, timeout=_u(timeout), **_key(key)), 202, Operation.from_dict)
+
+
+def update_sandbox(id: str, req: SandboxUpdate | Mapping[str, Any]) -> Call[Sandbox]:
+    return _json(_update_sandbox._get_kwargs(id, body=model(SandboxUpdate, req)), 200, Sandbox.from_dict)
+
+
+def sandbox_logs(id: str, source: str | None, tail: int | None, follow: bool) -> dict[str, Any]:
+    """Return the arguments of the stream request of sandbox_logs."""
+    kw = _get_sandbox_logs._get_kwargs(
+        id,
+        source=UNSET if source is None else SandboxLogSource(source),
+        tail=_u(tail),
+        follow=follow or UNSET,
+    )
+    kw["headers"] = {**kw.get("headers", {}), "Accept": "application/x-ndjson"}
+    return kw
 
 
 def remove_sandbox(id: str, force: bool) -> Call[Operation]:
@@ -571,6 +599,11 @@ def save_template(req: TemplateSave | Mapping[str, Any], key: str) -> Call[Opera
 
 def delete_template(id: str) -> Call[None]:
     return _empty(_delete_template._get_kwargs(id))
+
+
+def prune_templates(all: bool, dry_run: bool) -> Call[TemplatePruneResult]:
+    kw = _prune_templates._get_kwargs(body=TemplatePrune(all_=all, dry_run=dry_run))
+    return _json(kw, 200, TemplatePruneResult.from_dict)
 
 
 # The daemon.

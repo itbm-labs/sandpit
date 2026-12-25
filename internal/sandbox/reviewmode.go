@@ -1160,26 +1160,37 @@ func (m *manager) publishReview(name string, discard bool, res *review.ApplyResu
 
 // reviewAtStop updates the summary of the review state of a running
 // sandbox in review mode before a stop, so that inspect and remove show
-// the number of changes while the sandbox is stopped. It lists the changes
-// one time, for at most reviewStopTimeout, and gives up on an error. The
-// caller holds the operation lock of e.
-func (m *manager) reviewAtStop(ctx context.Context, e *entry) {
+// the number of changes while the sandbox is stopped. It tells if it counted
+// the changes. The caller holds the operation lock of e.
+func (m *manager) reviewAtStop(ctx context.Context, e *entry) bool {
 	sb, _ := m.snapshot(e)
-	if sb.Mode != ModeReview || sb.State != StateRunning {
-		return
+	return sb.State == StateRunning && m.countReview(ctx, e)
+}
+
+// countReview counts the changes of a sandbox in review mode that the user
+// did not apply, and puts the number in its review summary. It lists the
+// changes one time, for at most reviewStopTimeout, and gives up on an error:
+// then it returns false. The sandbox can be stopped when its driver reads
+// the upper layer (backend.ReviewReader). The caller holds the operation
+// lock of e.
+func (m *manager) countReview(ctx context.Context, e *entry) bool {
+	sb, _ := m.snapshot(e)
+	if sb.Mode != ModeReview {
+		return false
 	}
 	cctx, cancel := context.WithTimeout(ctx, reviewStopTimeout)
 	defer cancel()
 	r, xerr := m.openReview(cctx, e, true, true)
 	if xerr != nil {
-		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
-		return
+		m.log.Info("cannot count the review changes of a sandbox", "sandbox", sb.Name, "err", xerr.Message)
+		return false
 	}
 	defer r.close()
 	d, xerr := r.compare(cctx, nil)
 	if xerr != nil {
-		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
-		return
+		m.log.Info("cannot count the review changes of a sandbox", "sandbox", sb.Name, "err", xerr.Message)
+		return false
 	}
 	m.observeReview(e, d, r.base)
+	return true
 }

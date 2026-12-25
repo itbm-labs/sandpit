@@ -174,7 +174,14 @@ type Store struct{ impl *store }
 // unfinished files of an earlier process, and base disks that no template
 // has. It drops a template that has no root file system and no base disk,
 // but it keeps a kit, because a kit has only blobs.
+//
+// Open also gives a Store when it cannot write the index, for example on a
+// full disk. OpenErr then has the error.
 func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
+
+// OpenErr returns the error of the index write of Open, or nil. The Store
+// works, and its next change writes the index again.
+func (s *Store) OpenErr() error { return s.impl.openErr }
 
 // SetInUse sets the function that tells if a sandbox uses a digest. Pull
 // uses it when a reference moves to a new digest: Pull removes the old

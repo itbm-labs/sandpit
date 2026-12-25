@@ -8,6 +8,7 @@ class OperationKind(StrEnum):
     SANDBOX_IMPORT = "sandbox.import"
     SANDBOX_RECREATE = "sandbox.recreate"
     SANDBOX_REMOVE = "sandbox.remove"
+    SANDBOX_RESTART = "sandbox.restart"
     SANDBOX_START = "sandbox.start"
     SANDBOX_STOP = "sandbox.stop"
     SECRET_LOGIN = "secret.login"

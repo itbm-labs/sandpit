@@ -153,8 +153,9 @@ def sync_detailed(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit) and `auto-remove` (the daemon
+    did not remove a sandbox with `auto_remove` after its stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -278,8 +279,9 @@ def sync(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit) and `auto-remove` (the daemon
+    did not remove a sandbox with `auto_remove` after its stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -398,8 +400,9 @@ async def asyncio_detailed(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit) and `auto-remove` (the daemon
+    did not remove a sandbox with `auto_remove` after its stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -521,8 +524,9 @@ async def asyncio(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit) and `auto-remove` (the daemon
+    did not remove a sandbox with `auto_remove` after its stop).
 
     No event has a token, an authorisation code or the content of a
     file.

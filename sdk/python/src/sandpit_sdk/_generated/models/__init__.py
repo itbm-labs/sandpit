@@ -97,6 +97,7 @@ from .mcp_server_status import McpServerStatus
 from .mcp_server_status_state import McpServerStatusState
 from .mcp_tool import McpTool
 from .mcp_transport import McpTransport
+from .memory_kill import MemoryKill
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
 from .mount import Mount
@@ -130,6 +131,7 @@ from .remote_access import RemoteAccess
 from .remote_ssh_access import RemoteSSHAccess
 from .remote_tls_access import RemoteTLSAccess
 from .resources import Resources
+from .restart_policy import RestartPolicy
 from .review_apply import ReviewApply
 from .review_apply_item import ReviewApplyItem
 from .review_apply_item_action import ReviewApplyItemAction
@@ -162,9 +164,14 @@ from .sandbox_kit import SandboxKit
 from .sandbox_kit_summary import SandboxKitSummary
 from .sandbox_kit_surface import SandboxKitSurface
 from .sandbox_labels import SandboxLabels
+from .sandbox_log_entry import SandboxLogEntry
+from .sandbox_log_source import SandboxLogSource
 from .sandbox_mcp import SandboxMcp
+from .sandbox_pending import SandboxPending
 from .sandbox_recreate import SandboxRecreate
 from .sandbox_state import SandboxState
+from .sandbox_update import SandboxUpdate
+from .sandbox_update_env import SandboxUpdateEnv
 from .sandbox_usage import SandboxUsage
 from .secret import Secret
 from .secret_helper import SecretHelper
@@ -193,6 +200,8 @@ from .system_mcp_info import SystemMcpInfo
 from .system_org_policy_info import SystemOrgPolicyInfo
 from .template import Template
 from .template_labels import TemplateLabels
+from .template_prune import TemplatePrune
+from .template_prune_result import TemplatePruneResult
 from .template_pull import TemplatePull
 from .template_ref import TemplateRef
 from .template_save import TemplateSave
@@ -207,6 +216,7 @@ from .token_scope import TokenScope
 from .volume import Volume
 from .volume_list import VolumeList
 from .volume_storage import VolumeStorage
+from .volume_usage import VolumeUsage
 from .workspace_mode import WorkspaceMode
 
 __all__ = (
@@ -307,6 +317,7 @@ __all__ = (
     "McpServerStatusState",
     "McpTool",
     "McpTransport",
+    "MemoryKill",
     "MirrorClear",
     "MirrorInfo",
     "Mount",
@@ -340,6 +351,7 @@ __all__ = (
     "RemoteSSHAccess",
     "RemoteTLSAccess",
     "Resources",
+    "RestartPolicy",
     "ReviewApply",
     "ReviewApplyItem",
     "ReviewApplyItemAction",
@@ -372,9 +384,14 @@ __all__ = (
     "SandboxKitSummary",
     "SandboxKitSurface",
     "SandboxLabels",
+    "SandboxLogEntry",
+    "SandboxLogSource",
     "SandboxMcp",
+    "SandboxPending",
     "SandboxRecreate",
     "SandboxState",
+    "SandboxUpdate",
+    "SandboxUpdateEnv",
     "SandboxUsage",
     "Secret",
     "SecretHelper",
@@ -403,6 +420,8 @@ __all__ = (
     "SystemOrgPolicyInfo",
     "Template",
     "TemplateLabels",
+    "TemplatePrune",
+    "TemplatePruneResult",
     "TemplatePull",
     "TemplateRef",
     "TemplateSave",
@@ -417,5 +436,6 @@ __all__ = (
     "Volume",
     "VolumeList",
     "VolumeStorage",
+    "VolumeUsage",
     "WorkspaceMode",
 )
