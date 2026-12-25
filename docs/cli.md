@@ -3866,10 +3866,15 @@ Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror. Secrets and templates stay.
 
+With --all, it removes everything: also the templates, the secrets, the
+settings, the user service of the daemon and the folders of Sandpit, as
+sandpit uninstall does.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--all` | Remove everything of Sandpit, as sandpit uninstall does. |
 | `-f, --force` | Do not ask for a confirmation. |
 
 ### sandpit system
@@ -4154,6 +4159,48 @@ certificate, the SHA-256 fingerprint of the server certificate and the
 expiry of the server certificate. Compare the CA fingerprint with the one
 in the client bundle. Compare the server fingerprint with the certificate
 that the listener shows to a client.
+
+### sandpit uninstall
+
+Remove all sandboxes, templates, secrets, settings and data.
+
+```text
+sandpit uninstall [flags]
+```
+
+Uninstall removes all that Sandpit keeps for your user:
+
+  - the sandboxes and their disks
+  - the templates, the kits and their volumes, and the registry mirror
+  - the secrets, also the ones in the keychain
+  - the settings, the policy, the API tokens and the saved hosts
+  - the user service of the daemon, and the Include line of sandpit editor
+    in ~/.ssh/config
+  - the logs, and the folders of Sandpit
+
+It shows the list and asks one question. --dry-run shows the list only.
+
+The folders of your projects stay. The programs of Sandpit stay too: the
+command tells how to remove them. When a variable such as SANDPIT_DATA_DIR
+names a folder, only the files of Sandpit in it go, and the user service
+stays, because it can belong to the daemon of the default folders.
+
+It also works with files that belong to your subordinate IDs, which "rm"
+cannot remove.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show what goes, and remove nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit uninstall --dry-run
+$ sandpit uninstall
+```
 
 ### sandpit version
 

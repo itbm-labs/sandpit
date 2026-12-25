@@ -243,9 +243,12 @@ of each sandbox.
 | `sandpit prune --filter label=KEY=VALUE` | The stopped sandboxes with a label. |
 | `sandpit template prune` | The files of pulls that stopped, and the old templates that have no reference. |
 | `sandpit template prune --all` | Also each template that no sandbox uses. |
+| `sandpit reset` | All sandboxes, the rules of the network policy and the cache of the registry mirror. |
+| `sandpit uninstall` | All data of Sandpit: also the templates, the secrets and the settings. See [Remove Sandpit](install.md#remove-sandpit). |
 
-`--dry-run` shows what goes, and removes nothing. Each command asks before it
-removes a sandbox or a template. `-f` does not ask.
+With `prune`, `template prune` and `uninstall`, `--dry-run` shows what goes,
+and removes nothing. Each command asks before it removes a sandbox or a
+template. `-f` does not ask.
 
 ## Backend
 

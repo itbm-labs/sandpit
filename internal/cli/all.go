@@ -73,42 +73,59 @@ func sandboxNames(list []api.Sandbox) []string {
 	return names
 }
 
+// losses is what the remove of some sandboxes takes away.
+type losses struct {
+	// running and clones are the names of the sandboxes that run, and of the
+	// ones with clone mode.
+	running, clones []string
+	// pending is the number of the changes of review mode that are not
+	// applied. changes has the number for each sandbox.
+	pending int
+	changes []string
+}
+
+// lossesOf returns the losses for list, sorted by name.
+func lossesOf(list []api.Sandbox) losses {
+	list = slices.Clone(list)
+	slices.SortFunc(list, func(x, y api.Sandbox) int { return strings.Compare(x.Name, y.Name) })
+	var l losses
+	for _, sb := range list {
+		if sb.State == api.SandboxStateRunning {
+			l.running = append(l.running, sb.Name)
+		}
+		if sb.Mode == api.Clone {
+			l.clones = append(l.clones, sb.Name)
+		}
+		if sb.Review != nil && sb.Review.Pending > 0 {
+			l.pending += sb.Review.Pending
+			l.changes = append(l.changes, fmt.Sprintf("%s: %d", sb.Name, sb.Review.Pending))
+		}
+	}
+	return l
+}
+
 // removeQuestion returns the question before the remove of the sandboxes of
 // list. what is their number, for example "3 stopped sandboxes". The
 // question tells what goes: the names, the sandboxes that run, the changes
 // of review mode that are not applied, and the commits of clone mode.
 func removeQuestion(what string, list []api.Sandbox) string {
-	list = slices.Clone(list)
-	slices.SortFunc(list, func(x, y api.Sandbox) int { return strings.Compare(x.Name, y.Name) })
-	var running, clones, changes []string
-	pending := 0
-	for _, sb := range list {
-		if sb.State == api.SandboxStateRunning {
-			running = append(running, sb.Name)
-		}
-		if sb.Mode == api.Clone {
-			clones = append(clones, sb.Name)
-		}
-		if sb.Review != nil && sb.Review.Pending > 0 {
-			pending += sb.Review.Pending
-			changes = append(changes, fmt.Sprintf("%s: %d", sb.Name, sb.Review.Pending))
-		}
-	}
+	names := sandboxNames(list)
+	l := lossesOf(list)
 	join := func(l []string) string { return clean(strings.Join(l, ", ")) }
 	disks := "their disks"
 	if len(list) == 1 {
 		disks = "its disk"
 	}
-	q := fmt.Sprintf("Remove %s and %s (%s)", what, disks, join(sandboxNames(list)))
-	if len(changes) > 0 {
-		q += fmt.Sprintf(", and lose %s of review mode that you did not apply (%s)", plural(pending, "change"), join(changes))
+	q := fmt.Sprintf("Remove %s and %s (%s)", what, disks, join(names))
+	if len(l.changes) > 0 {
+		q += fmt.Sprintf(", and lose %s of review mode that you did not apply (%s)", plural(l.pending, "change"), join(l.changes))
 	}
 	q += "?"
-	if len(clones) > 0 {
-		q += fmt.Sprintf(" The commits of clone mode that you did not fetch are lost (%s).", join(clones))
+	if len(l.clones) > 0 {
+		q += fmt.Sprintf(" The commits of clone mode that you did not fetch are lost (%s).", join(l.clones))
 	}
-	if len(running) > 0 {
-		q += fmt.Sprintf(" Running now: %s.", join(running))
+	if len(l.running) > 0 {
+		q += fmt.Sprintf(" Running now: %s.", join(l.running))
 	}
 	return q
 }

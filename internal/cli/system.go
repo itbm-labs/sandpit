@@ -527,15 +527,22 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 }
 
 func (a *app) resetCmd() *cobra.Command {
-	var force bool
+	var force, all bool
 	cmd := &cobra.Command{
 		Use:   "reset",
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.`,
+empties the cache of the registry mirror. Secrets and templates stay.
+
+With --all, it removes everything: also the templates, the secrets, the
+settings, the user service of the daemon and the folders of Sandpit, as
+sandpit uninstall does.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if all {
+				return a.uninstall(cmd, "sandpit reset --all -f", force, false)
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
@@ -588,6 +595,7 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
+	cmd.Flags().BoolVar(&all, "all", false, "remove everything of Sandpit, as sandpit uninstall does")
 	return cmd
 }
 

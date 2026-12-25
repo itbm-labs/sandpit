@@ -765,9 +765,19 @@ workspace with `find PATH -perm /6000`. Run the daemon as your user; see
 ## I cannot remove the Sandpit data folder
 
 On the gVisor backend, files that the guest made as root belong to your
-subordinate IDs, so your user cannot remove them. Use `sandpit rm NAME` and
-`sandpit template rm REF`. They remove the files with the correct IDs. If a
-folder stays, remove it with `sudo rm -rf`.
+subordinate IDs, so `rm` shows "Permission denied" for them. The commands of
+Sandpit remove them with the correct IDs:
+
+- To remove everything, run `sandpit uninstall`. See
+  [Remove Sandpit](install.md#remove-sandpit).
+- To remove one sandbox or one template, run `sandpit rm NAME` or
+  `sandpit template rm REF`.
+- When you removed a part of the folder with `rm`, start the daemon with
+  `sandpit daemon start`. At its start, the daemon removes the files of
+  sandboxes and templates that it does not know.
+
+If a folder stays, for example because the range of your subordinate IDs
+changed, remove it with `sudo rm -rf`.
 
 ## Docker in the sandbox fails
 

@@ -622,6 +622,7 @@ read the XDG variables there.
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
 | `<config>/tokens.json` | The API tokens of the daemon: the ID, the name, the scope and a SHA-256 hash of each token, with no token value. Mode 0600. |
 | `<config>/hosts.yaml` | The remote hosts of the CLI: the name and the URL of each host, and the references of its credentials in the secret store. It holds no token or private key. |
+| `<config>/host-secrets.json`, `<config>/host-secrets-index.json` | The credentials of the saved hosts when the keychain does not work, mode 0600, and the names of these credentials. |
 | `<config>/mcp.yaml` | The MCP server definitions, with no secret values. Mode 0600. |
 | `<config>/kit-grants.json` | The kit grants: the permissions of each kit that you approved. Mode 0600. |
 | `<config>/secret-helpers.json` | The credential helper of each secret that a helper gives, and the key of the secret in the helper, with no values. Mode 0600. |

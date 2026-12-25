@@ -77,6 +77,9 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// FailRemove makes the remove operations of the sandboxes with these
+	// names fail with these errors.
+	FailRemove map[string]*api.Error
 	// NoCreateCancel makes the fake an older daemon, which cannot cancel a
 	// create.
 	NoCreateCancel bool
@@ -766,7 +769,13 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 		return
 	}
 	sid := sb.Id
-	op := s.newOp(api.OperationKindSandboxRemove, sid, func(*api.Operation) {
+	fail := s.FailRemove[sb.Name]
+	op := s.newOp(api.OperationKindSandboxRemove, sid, func(op *api.Operation) {
+		if fail != nil {
+			op.State = api.OperationStateFailed
+			op.Error = fail
+			return
+		}
 		if gone := s.Sandboxes[sid]; gone != nil {
 			s.portEventsLocked(gone, portRemoved)
 		}

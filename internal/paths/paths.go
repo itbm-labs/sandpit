@@ -60,7 +60,7 @@ type Paths struct {
 }
 
 // Default returns the folders for the current user. It does not make them.
-func Default() (Paths, error) { return defaultPaths() }
+func Default() (Paths, error) { return defaultPaths(os.Getenv) }
 
 // UnsafeDirError tells that a runtime folder is not safe to use: another
 // user can own it, or change what is in it.

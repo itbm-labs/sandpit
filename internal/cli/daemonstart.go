@@ -176,8 +176,11 @@ func needsDaemon(cmd *cobra.Command) bool {
 		top = top.Parent()
 	}
 	switch top.Name() {
-	case "daemon", "doctor", "version", "help", "completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+	case "daemon", "doctor", "version", "help", "completion", "uninstall", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return false
+	case "reset":
+		all, err := cmd.Flags().GetBool("all")
+		return err != nil || !all
 	case "system":
 		// The SSH client of a remote CLI runs it on the server.
 		return cmd.Name() != "dial-stdio"
@@ -327,6 +330,12 @@ The sandboxes and the agents in them keep running. "sandpit run" and
 
 // stopDaemon stops the local daemon. The sandboxes keep running.
 func (a *app) stopDaemon(ctx context.Context, c *client.Client) error {
+	return a.stopDaemonOf(ctx, c, true)
+}
+
+// stopDaemonOf is stopDaemon. Without viaService, it does not use the service
+// manager, whose daemon can be another one than the daemon of c.
+func (a *app) stopDaemonOf(ctx context.Context, c *client.Client, viaService bool) error {
 	state, _ := probeDaemon(ctx, c, answerWait)
 	// The process of the daemon that answers now. After a stop over the
 	// API, stop waits until this process ends, so that a new daemon can
@@ -336,7 +345,7 @@ func (a *app) stopDaemon(ctx context.Context, c *client.Client) error {
 		apiPID = apiDaemonPID(ctx, c)
 	}
 	triedAPI := false
-	if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && st.Running {
+	if m, st, ok := a.daemonService(ctx, c); ok && viaService && st.Installed && st.Running {
 		// For the Windows start-up entry, Stop is the shutdown call of the
 		// API.
 		triedAPI = !serviceManaged(st.Kind)
