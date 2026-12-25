@@ -505,6 +505,13 @@ func (a *app) taskLogs(ctx context.Context, c *client.Client, task string, n int
 		case err != nil:
 			return &cmdError{msg: "the log is not complete: " + err.Error()}
 		case ended:
+			if offset == 0 {
+				what := "The agent"
+				if check {
+					what = "The check"
+				}
+				a.infof("%s of attempt %d has no output.", what, n)
+			}
 			return nil
 		}
 		select {

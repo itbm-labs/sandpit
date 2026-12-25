@@ -147,6 +147,10 @@ func TestTaskResults(t *testing.T) {
 			t.Errorf("task %q: exit %d, %q, %s", c.args, code, h.stdout, h.stderr)
 		}
 	}
+	h.srv.SetTaskText(1, "check", "")
+	if code := h.run("task", "logs", "--check", "fix", "1"); code != 0 || !strings.Contains(h.stderr.String(), "The check of attempt 1 has no output.") {
+		t.Errorf("logs with no output: exit %d: %q", code, h.stderr)
+	}
 	if code := h.run("task", "logs", "fix", "x"); code == 0 {
 		t.Error("a bad number passed")
 	}
