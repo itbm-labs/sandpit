@@ -501,6 +501,7 @@ export function demoState(now: number): MockState {
         { name: "vz", kind: "microvm" as api.BackendInfoKind, available: false, reason: "vz runs only on macOS" },
       ],
       default_backend: "gvisor",
+      features: ["official-templates", "agent-versions", "base-templates"],
       paths: { daemon_log: "/home/dev/.local/state/sandpit/sandpitd.log", config: "/home/dev/.config/sandpit" },
       preset: "balanced" as api.Preset,
       approvals: { enabled: true, timeout_seconds: 60 },

@@ -215,6 +215,22 @@ test("New sandbox creates a sandbox", async ({ page }) => {
   ]);
 });
 
+test("New sandbox can use another base template", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await page.getByRole("button", { name: "New sandbox" }).click();
+  const dialog = page.getByTestId("new-sandbox");
+  await dialog.getByRole("button", { name: "Select…" }).click();
+  await expect(dialog.getByLabel("Base template")).toHaveValue("");
+  await dialog.getByLabel("Base template").selectOption("docker");
+  await expect(dialog).toContainText("Docker Engine");
+  await page.screenshot({ path: "test-results/screens/new-sandbox.png" });
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await calls(page, "SandboxService.Create")).toEqual([
+    [{ agent: "claude", mode: "direct", start: true, workspace: "/home/dev/src/new-project", template: "docker" }],
+  ]);
+});
+
 test("New sandbox shows the error of the daemon", async ({ page }) => {
   await page.goto("/#/sandboxes");
   await page.getByRole("button", { name: "New sandbox" }).click();

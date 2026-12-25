@@ -42,6 +42,7 @@ import {
   type OpView,
   parseBuildEvent,
   progressOf,
+  pullWarnings,
   saveWarnings,
   shortDigest,
   spaceOf,
@@ -229,7 +230,7 @@ function TemplatesTab() {
       setNote(view.kind === "pull" ? `Pulled ${view.ref}.` : `Saved the sandbox ${view.sandbox} as ${view.ref}.`);
       // A save tells in the warnings of its sandbox what the template
       // does not have, or that the sandbox did not start again.
-      setWarnings(view.kind === "save" ? saveWarnings(done?.sandbox, view.known) : []);
+      setWarnings(view.kind === "save" ? saveWarnings(done?.sandbox, view.known) : pullWarnings(done));
     } catch (err) {
       if (!live.current) {
         return;

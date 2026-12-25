@@ -2,7 +2,7 @@
 // right binding with the right arguments, the progress of a pull and the
 // output of a build show, and template data shows only as text.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { startEvents } from "../../lib/events.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
@@ -108,6 +108,39 @@ describe("Templates screen", () => {
     await waitFor(() => expect(screen.getAllByTestId("template-row").length).toBe(4), { timeout: 3000 });
     expect(screen.queryByTestId("tpl-op")).toBeNull();
     expect(screen.getByTestId("templates-note").textContent).toContain("Pulled ghcr.io/acme/tools:2");
+  });
+
+  it("names the base templates only when the daemon knows them", async () => {
+    renderScreen();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    await waitFor(() => expect(screen.getByTestId("pull-dialog").textContent).toContain("type slim, docker or full"));
+    fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "docker" } });
+    fireEvent.click(within(screen.getByTestId("pull-dialog")).getByRole("button", { name: "Pull" }));
+    await waitFor(() => expect(screen.queryByTestId("pull-dialog")).toBeNull());
+    expect(mockCalls("TemplateService.Pull").map((c) => c.args)).toEqual([["docker"]]);
+
+    delete mockState().info.features;
+    const asked = mockCalls("SystemService.Info").length;
+    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    await waitFor(() => expect(mockCalls("SystemService.Info").length).toBeGreaterThan(asked));
+    await act(async () => undefined);
+    expect(screen.getByTestId("pull-dialog").textContent).toContain("Type a registry reference.");
+    expect(screen.getByTestId("pull-dialog").textContent).not.toContain("slim");
+  });
+
+  it("shows the warnings of a pull", async () => {
+    resetMock("demo", { opDelay: 300 });
+    renderScreen();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "docker" } });
+    fireEvent.click(within(screen.getByTestId("pull-dialog")).getByRole("button", { name: "Pull" }));
+    await screen.findByTestId("tpl-op");
+    mockState().operations.at(-1)!.warnings = ["The registry has no image for docker <img src=x>."];
+    const box = await screen.findByTestId("templates-warnings", {}, { timeout: 3000 });
+    expect(box.textContent).toContain("The registry has no image for docker <img");
+    expect(box.querySelector("img")).toBeNull();
   });
 
   it("refuses a bad template name before the call", async () => {

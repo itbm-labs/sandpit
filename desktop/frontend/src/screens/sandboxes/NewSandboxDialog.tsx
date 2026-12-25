@@ -1,6 +1,7 @@
 // The "New sandbox" dialog. It asks for the agent, the workspace folder,
-// the mode, a name, the backend and the display, and creates the sandbox
-// with SandboxService.Create. The daemon checks every value again.
+// the mode, a name, the base template, the backend and the display, and
+// creates the sandbox with SandboxService.Create. The daemon checks every
+// value again.
 
 import { type FormEvent, useEffect, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -10,7 +11,8 @@ import { DisplaySizes, parseSize } from "../../lib/display.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { type api, AppService, SandboxService, SystemService } from "../../lib/services.ts";
 import { cleanText, hasUnsafe } from "../../lib/text.ts";
-import { Agents, defaultName, Modes } from "./model.ts";
+import { BaseTemplate } from "./BaseTemplate.tsx";
+import { Agents, BaseFull, defaultName, Modes } from "./model.ts";
 
 export interface NewSandboxDialogProps {
   onClose: () => void;
@@ -26,6 +28,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
   const [workspace, setWorkspace] = useState("");
   const [mode, setMode] = useState("direct");
   const [name, setName] = useState("");
+  const [base, setBase] = useState("");
   const [backend, setBackend] = useState("");
   const [display, setDisplay] = useState("");
   const [start, setStart] = useState(true);
@@ -61,6 +64,9 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
     if (name.length > MaxName) {
       return `The name can have at most ${MaxName} characters.`;
     }
+    if (display !== "" && base !== "" && base !== BaseFull) {
+      return "A display needs the base template Full. Select Full or the default base template.";
+    }
     return "";
   })();
 
@@ -86,6 +92,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
       start,
       workspace: needsFolder ? workspace.trim() : undefined,
       name: name.trim() || undefined,
+      template: base || undefined,
       backend: backend || undefined,
       display: parseSize(display) ?? undefined,
     };
@@ -172,6 +179,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
           />
           <span className="help">Leave the name empty to use the default name.</span>
         </div>
+        <BaseTemplate value={base} onChange={setBase} />
         <div className="field">
           <label htmlFor="ns-backend">Backend</label>
           <select id="ns-backend" className="input" value={backend} onChange={(e) => setBackend(e.target.value)}>
@@ -199,7 +207,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
           <input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} />
           Start the sandbox after the create
         </label>
-        {problem && (workspace !== "" || name !== "") ? <p className="muted">{problem}</p> : null}
+        {problem && (workspace !== "" || name !== "" || (display !== "" && base !== "")) ? <p className="muted">{problem}</p> : null}
         <ErrorNote error={error} title="Cannot create the sandbox" />
       </form>
     </Modal>

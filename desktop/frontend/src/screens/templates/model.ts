@@ -340,8 +340,19 @@ export interface OpView {
  * warnings of the sandbox before the save.
  */
 export function saveWarnings(sb: api.Sandbox | null | undefined, known: readonly string[]): string[] {
-  const list = Array.isArray(sb?.warnings) ? sb.warnings : [];
-  return list.filter((w): w is string => typeof w === "string" && w !== "" && !known.includes(w)).slice(0, 20);
+  return warningList(sb?.warnings).filter((w) => !known.includes(w)).slice(0, 20);
+}
+
+/**
+ * pullWarnings returns the warnings of a pull, for example that the registry
+ * does not have the image and the daemon used another one.
+ */
+export function pullWarnings(op: api.Operation | null | undefined): string[] {
+  return warningList(op?.warnings).slice(0, 20);
+}
+
+function warningList(list: unknown): string[] {
+  return Array.isArray(list) ? list.filter((w): w is string => typeof w === "string" && w !== "") : [];
 }
 
 /** progressOf returns the progress text of an operation event, or "". */

@@ -6,8 +6,9 @@ import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Modal } from "../../components/Modal.tsx";
 import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
+import { FeatureBaseTemplates, useFeature } from "../../lib/features.ts";
 import { type api, TemplateService } from "../../lib/services.ts";
-import { MaxRef, OfficialTemplates, refProblem } from "./model.ts";
+import { MaxRef, refProblem } from "./model.ts";
 
 export interface PullDialogProps {
   onClose: () => void;
@@ -17,6 +18,7 @@ export interface PullDialogProps {
 
 export function PullDialog({ onClose, onStarted }: PullDialogProps) {
   const ids = useId();
+  const baseNames = useFeature(FeatureBaseTemplates);
   const [ref, setRef] = useState("");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,7 +68,7 @@ export function PullDialog({ onClose, onStarted }: PullDialogProps) {
             value={ref}
             maxLength={MaxRef}
             onChange={(e) => setRef(e.target.value)}
-            placeholder="ghcr.io/itbm-labs/sandpit-templates/codex:latest"
+            placeholder="registry.example.com/team/tools:1"
             autoComplete="off"
             spellCheck={false}
             data-autofocus
@@ -74,7 +76,14 @@ export function PullDialog({ onClose, onStarted }: PullDialogProps) {
             aria-describedby={`${ids}-help`}
           />
           <p className="help" id={`${ids}-help`}>
-            Type a registry reference. The official agent templates are {OfficialTemplates.join(", ")}.
+            Type a registry reference.
+            {baseNames ? (
+              <>
+                {" "}
+                For a base template of Sandpit, type <code>slim</code>, <code>docker</code> or <code>full</code>. You do not pull the templates of the
+                agents: Sandpit makes them when you make a sandbox.
+              </>
+            ) : null}
           </p>
         </div>
         {problem ? (

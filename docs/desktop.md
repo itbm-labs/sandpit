@@ -166,12 +166,16 @@ To make a sandbox:
 3. Select the workspace mode.
 4. Select the workspace folder.
 5. Optional: type a name.
-6. Optional: select a backend.
-7. Optional: select a screen size in **Display**. The sandbox then gets a
+6. Optional: select a **Base template**: **Slim**, **Docker** or **Full**.
+   Without a selection, the sandbox uses the one in the settings. See
+   [Base templates](templates.md#base-templates).
+7. Optional: select a backend.
+8. Optional: select a screen size in **Display**. The sandbox then gets a
    virtual screen, which you see in the **Display** tab (see
-   [The Display tab](#the-display-tab)). You cannot add or change the
-   display after you make the sandbox.
-8. Select **Create**.
+   [The Display tab](#the-display-tab)). A display needs the base template
+   **Full**, which is the default for a sandbox with a display. You cannot
+   add or change the display after you make the sandbox.
+9. Select **Create**.
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
