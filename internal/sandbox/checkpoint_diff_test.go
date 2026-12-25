@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -232,6 +233,11 @@ func FuzzReadManifest(f *testing.F) {
 
 func TestCheckpointDiff(t *testing.T) {
 	te := newSnapEnv(t)
+	evil := "home/agent/evil\x1b[2J"
+	if goruntime.GOOS == "windows" {
+		// Windows permits only the control characters from U+0080 in a name.
+		evil = "home/agent/evil\u009b[2J"
+	}
 	ws := gitRepo(t, "proj")
 	writeText(t, filepath.Join(ws, "code.txt"), "one\n")
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
@@ -240,7 +246,7 @@ func TestCheckpointDiff(t *testing.T) {
 	te.writeDisk(sb.ID, "tmp/scratch", "one")
 	te.checkpoint(CheckpointRequest{Sandbox: sb.Name, Name: "first"})
 	te.writeDisk(sb.ID, "home/agent/notes", "two")
-	te.writeDisk(sb.ID, "home/agent/evil\x1b[2J", "x")
+	te.writeDisk(sb.ID, evil, "x")
 	te.writeDisk(sb.ID, "tmp/scratch", "two")
 	writeText(t, filepath.Join(ws, "code.txt"), "one\ntwo\n")
 	writeText(t, filepath.Join(ws, "new.txt"), "new\n")
@@ -293,6 +299,10 @@ func TestCheckpointDiff(t *testing.T) {
 	wantCode(t, err, CodeNotFound)
 
 	// The folder of the workspace is gone: the disk still has a comparison.
+	if goruntime.GOOS == "windows" {
+		// Windows does not rename a folder that the Git guard watches.
+		te.mustOp(te.m.Stop(bg, sb.Name, 0))
+	}
 	if err := os.Rename(ws, ws+".moved"); err != nil {
 		t.Fatal(err)
 	}

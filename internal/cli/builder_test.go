@@ -503,7 +503,11 @@ func TestImportImageNotFile(t *testing.T) {
 	if _, err := a.importImage(context.Background(), c, dir, "x:1"); err == nil || !strings.Contains(err.Error(), "is not a file") {
 		t.Errorf("folder: %v", err)
 	}
-	if _, err := a.importImage(context.Background(), c, dir+"/nosuch.tar", "x:1"); err == nil || !strings.Contains(err.Error(), "no such file") {
+	missing := "no such file"
+	if runtime.GOOS == "windows" {
+		missing = "cannot find the file"
+	}
+	if _, err := a.importImage(context.Background(), c, dir+"/nosuch.tar", "x:1"); err == nil || !strings.Contains(err.Error(), missing) {
 		t.Errorf("missing: %v", err)
 	}
 	if n := len(h.srv.RequestsTo("POST", "/v1/templates/import")); n != 0 {

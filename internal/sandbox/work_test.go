@@ -11,8 +11,12 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
+	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -64,6 +68,28 @@ type workGuest struct {
 	d *workDriver
 }
 
+// packLine is the line of workScript with the path of the pack.
+var packLine = regexp.MustCompile(`(?m)^pack .*$`)
+
+// linuxAnswer gives the output of workScript as Git in a sandbox, which is
+// always Linux, writes it. Git for Windows prints C:/x for /c/x.
+func linuxAnswer(out []byte) []byte {
+	if goruntime.GOOS != "windows" {
+		return out
+	}
+	return packLine.ReplaceAllFunc(out, func(line []byte) []byte {
+		return []byte("pack " + guestPath(strings.TrimPrefix(string(line), "pack ")))
+	})
+}
+
+// packFile returns the path on this computer of a path of linuxAnswer.
+func packFile(p string) string {
+	if goruntime.GOOS != "windows" || len(p) < 3 || p[0] != '/' || p[2] != '/' {
+		return p
+	}
+	return p[1:2] + ":" + p[2:]
+}
+
 func (g *workGuest) Serve(req guestproto.Request, st net.Conn) {
 	switch {
 	case req.Op == guestproto.OpExecAttach && strings.HasPrefix(req.ExecID, workExecID):
@@ -74,6 +100,11 @@ func (g *workGuest) Serve(req guestproto.Request, st net.Conn) {
 		argv := slices.Clone(r.Argv)
 		if argv[0] == "sh" {
 			argv[4] = g.d.dir
+		} else {
+			// Windows has the program rm only in the shell of Git.
+			last := len(argv) - 1
+			argv[last] = packFile(argv[last])
+			argv = append([]string{"sh", "-c", `exec "$@"`, "sh"}, argv...)
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
@@ -82,7 +113,7 @@ func (g *workGuest) Serve(req guestproto.Request, st net.Conn) {
 		}
 		out, _ := cmd.CombinedOutput()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true})
-		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, out)
+		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, linuxAnswer(out))
 		code := cmd.ProcessState.ExitCode()
 		g.mu.Lock()
 		g.exited[req.ExecID] = code
@@ -91,7 +122,7 @@ func (g *workGuest) Serve(req guestproto.Request, st net.Conn) {
 		_ = guestproto.WriteTyped(st, guestproto.FrameExit, b)
 	case req.Op == guestproto.OpFilesGet:
 		defer st.Close()
-		data, err := os.ReadFile(req.Path)
+		data, err := os.ReadFile(packFile(req.Path))
 		if err != nil {
 			_ = guestproto.WriteJSON(st, guestproto.Response{Error: "no such file"})
 			return
@@ -527,18 +558,24 @@ func TestBranchNestedRepo(t *testing.T) {
 	te, d := newWorkEnv(t)
 	repo := gitRepo(t, "proj")
 	workBox(te, d, repo)
-	runGitT(t, d.dir, "init", "-q", "tool \"x\"")
-	agentCommit(t, filepath.Join(d.dir, "tool \"x\""), "main.c", "int x;\n", "a tool")
+	// Git writes both names in quotes.
+	tool := "tool \"x\""
+	if goruntime.GOOS == "windows" {
+		// Windows permits no quote in a name.
+		tool = "tool é"
+	}
+	runGitT(t, d.dir, "init", "-q", tool)
+	agentCommit(t, filepath.Join(d.dir, tool), "main.c", "int x;\n", "a tool")
 	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
 	if res.Branch == "" {
 		t.Fatalf("result %+v", res)
 	}
-	onlyWarning(t, res, "only the commit IDs", `"tool \"x\""`)
+	onlyWarning(t, res, "only the commit IDs", strconv.Quote(tool))
 	// The files in it that are not in a commit.
-	writeText(t, filepath.Join(d.dir, "tool \"x\"", "main.c"), "int y;\n")
+	writeText(t, filepath.Join(d.dir, tool, "main.c"), "int y;\n")
 	runGitT(t, d.dir, "add", "-A")
 	res = te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
-	if len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], `the files of "tool \"x\""`) {
+	if len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], "the files of "+strconv.Quote(tool)) {
 		t.Errorf("warnings %q", res.Warnings)
 	}
 }
@@ -582,7 +619,7 @@ func FuzzWorkAnswer(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if !workspace.ValidObjectID(a.commit) || a.files < 0 || len(a.repos) > maxWorkRepos || filepath.Base(a.pack) != "p.pack" || !filepath.IsAbs(a.pack) || filepath.Clean(a.pack) != a.pack {
+		if !workspace.ValidObjectID(a.commit) || a.files < 0 || len(a.repos) > maxWorkRepos || path.Base(a.pack) != "p.pack" || !path.IsAbs(a.pack) || path.Clean(a.pack) != a.pack {
 			t.Errorf("answer %+v", a)
 		}
 	})

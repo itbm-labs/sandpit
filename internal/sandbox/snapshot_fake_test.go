@@ -210,6 +210,7 @@ func (d *snapDriver) ExportSnapshot(ctx context.Context, id, dir string, part ba
 			return err
 		}
 		rel, _ := filepath.Rel(src, p)
+		rel = filepath.ToSlash(rel)
 		if rel == "." || part == backend.SnapshotRoot && (rel == "review" || strings.HasPrefix(rel, "review/")) || slices.ContainsFunc(o.Exclude, func(x string) bool { return within("/"+rel, x) }) {
 			return nil
 		}

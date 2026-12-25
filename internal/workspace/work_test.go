@@ -63,7 +63,7 @@ func TestTreeCommit(t *testing.T) {
 	base := git(t, repo, "rev-parse", "HEAD")
 	// A hook and a filter of the repository must not run.
 	marker := filepath.Join(t.TempDir(), "ran")
-	write(t, filepath.Join(repo, ".git/hooks/reference-transaction"), "#!/bin/sh\ntouch "+marker+"\n")
+	write(t, filepath.Join(repo, ".git/hooks/reference-transaction"), "#!/bin/sh\ntouch "+filepath.ToSlash(marker)+"\n")
 	if err := os.Chmod(filepath.Join(repo, ".git/hooks/reference-transaction"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,12 @@ func TestTreeCommit(t *testing.T) {
 	if got := strings.Split(git(t, repo, "diff-tree", "-r", "--name-status", base, "work"), "\n"); !slices.Equal(got, want) {
 		t.Errorf("changes %q, want %q", got, want)
 	}
-	if got := git(t, repo, "ls-tree", "work", "README", "link"); !strings.HasPrefix(got, "100755") || !strings.Contains(got, "120000") {
+	readme := "100755"
+	if !hostModes {
+		// A file of the base keeps its mode (TestTreeNoHostModes).
+		readme = "100644"
+	}
+	if got := git(t, repo, "ls-tree", "work", "README", "link"); !strings.HasPrefix(got, readme) || !strings.Contains(got, "120000") {
 		t.Errorf("modes %q", got)
 	}
 	if got := git(t, repo, "cat-file", "blob", "work:w.txt"); strings.Contains(got, "\r") {
@@ -129,6 +134,42 @@ func TestTreeCommit(t *testing.T) {
 	log, err := openStore(t, repo).Log(ctx, commit, []string{base}, 10)
 	if err != nil || len(log) != 1 || log[0].Subject != "The work" || log[0].Author != "A b" || log[0].ID != commit || log[0].Time.IsZero() {
 		t.Errorf("log %+v, %v", log, err)
+	}
+}
+
+// On a host with no Unix modes, a new file has the mode of the sandbox, and a
+// file of the base keeps its mode.
+func TestTreeNoHostModes(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	old := hostModes
+	hostModes = false
+	t.Cleanup(func() { hostModes = old })
+	ctx := context.Background()
+	repo := newRepo(t)
+	write(t, filepath.Join(repo, "run.sh"), "old\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "update-index", "--chmod=+x", "run.sh")
+	git(t, repo, "commit", "-q", "-m", "files")
+	// A repository that a Linux host made.
+	git(t, repo, "config", "core.fileMode", "true")
+	base := git(t, repo, "rev-parse", "HEAD")
+	s := scratch(t, repo)
+	tr := newTree(t, s, base)
+	for p, exec := range map[string]bool{"README": true, "run.sh": false, "new/tool": true, "new/text": false} {
+		if err := tr.Write(p, exec, strings.NewReader("new\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit, err := tr.Commit(ctx, Identity{}, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	moveWork(t, s, repo, commit, base)
+	for p, want := range map[string]string{"README": "100644", "run.sh": "100755", "new/tool": "100755", "new/text": "100644"} {
+		if got := git(t, repo, "ls-tree", commit, p); !strings.HasPrefix(got, want) {
+			t.Errorf("mode of %s: %q, want %s", p, got, want)
+		}
 	}
 }
 
@@ -153,7 +194,7 @@ func TestTreeRefuses(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t)
 	marker := filepath.Join(t.TempDir(), "ran")
-	write(t, filepath.Join(home, ".gitconfig"), "[filter \"lfs\"]\n\tclean = touch "+marker+"\n\trequired = true\n")
+	write(t, filepath.Join(home, ".gitconfig"), "[filter \"lfs\"]\n\tclean = touch "+filepath.ToSlash(marker)+"\n\trequired = true\n")
 	base := git(t, repo, "rev-parse", "HEAD")
 	tr := newTree(t, scratch(t, repo), base)
 	if err := tr.Write(".gitattributes", false, strings.NewReader("*.bin filter=lfs\n")); err != nil {
@@ -204,8 +245,8 @@ func TestTreeWorkFiles(t *testing.T) {
 	write(t, filepath.Join(repo, "nested/f"), "f\n")
 	git(t, filepath.Join(repo, "nested"), "add", ".")
 	git(t, filepath.Join(repo, "nested"), "commit", "-q", "-m", "n")
-	git(t, filepath.Join(repo, "nested"), "config", "core.fsmonitor", "touch "+marker)
-	git(t, repo, "config", "core.fsmonitor", "touch "+marker)
+	git(t, filepath.Join(repo, "nested"), "config", "core.fsmonitor", "touch "+filepath.ToSlash(marker))
+	git(t, repo, "config", "core.fsmonitor", "touch "+filepath.ToSlash(marker))
 
 	tr := newTree(t, scratch(t, repo), base)
 	files, repos, err := tr.WorkFiles(ctx, repo, filepath.Join(repo, ".git"), "")
@@ -230,11 +271,12 @@ func TestHasFolder(t *testing.T) {
 	needGit(t)
 	isolateGit(t)
 	repo := newRepo(t)
-	write(t, filepath.Join(repo, "web/*app/a.txt"), "a\n")
 	addSubmodule(t, repo, "lib")
 	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-q", "-m", "files")
-	head := git(t, repo, "rev-parse", "HEAD")
+	// Windows permits no file with this name, so only the index gets it.
+	blob := git(t, repo, "rev-parse", "HEAD:README")
+	git(t, repo, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", "100644,"+blob+",web/*app/a.txt")
+	head := git(t, repo, "commit-tree", "-p", "HEAD", "-m", "files", git(t, repo, "write-tree"))
 	s := openStore(t, repo)
 	for p, want := range map[string]bool{"web": true, "web/*app": true, "web/*": false, "web/*app/a.txt": false, "lib": false, "none": false, "-r": false} {
 		if got, err := s.HasFolder(context.Background(), head, p); err != nil || got != want {
