@@ -104,6 +104,82 @@ func TestAgentNoteNobodyTold(t *testing.T) {
 	waitUntil(t, "the notification of the agent", func() bool { return out.String() == "\x1b]9;box: ready\x1b\\" })
 }
 
+// TestAgentNoteWaitsForDaemon: the daemon tells a wait only when the user is
+// not at the terminal any more. The notification of the agent for the same
+// wait must not come before it.
+func TestAgentNoteWaitsForDaemon(t *testing.T) {
+	const ask = "\x1b]9;Claude needs your permission\a"
+	start := func() (*agentNotes, *lockedBuffer) {
+		n, out := newTestNotes(t, 20*time.Millisecond)
+		n.tells = []string{"waiting-permission", "finished"}
+		n.event(stateEvent(api.AgentStateWorking))
+		return n, out
+	}
+	n, out := start()
+	n.say(t, ask)
+	n.event(stateEvent(api.AgentStateWaitingPermission))
+	time.Sleep(80 * time.Millisecond)
+	n.say(t, ask)
+	time.Sleep(80 * time.Millisecond)
+	if out.String() != "" {
+		t.Fatalf("the terminal got %q before the daemon told the user", out.String())
+	}
+	n.event(notification("waiting-permission", "box waits for your permission", "", "none", true))
+	n.say(t, ask)
+	time.Sleep(80 * time.Millisecond)
+	const told = "\x1b]9;box waits for your permission\x1b\\"
+	if out.String() != told {
+		t.Fatalf("the terminal got %q, want %q", out.String(), told)
+	}
+
+	// The user answered, so the notification is of no use.
+	n, out = start()
+	n.event(stateEvent(api.AgentStateWaitingPermission))
+	n.say(t, ask)
+	time.Sleep(80 * time.Millisecond)
+	n.event(stateEvent(api.AgentStateWorking))
+	time.Sleep(80 * time.Millisecond)
+	n.stop(true)
+	if out.String() != "" {
+		t.Errorf("the terminal got %q after the answer", out.String())
+	}
+
+	// No program showed the notification of the daemon.
+	n, out = start()
+	n.event(stateEvent(api.AgentStateWaitingPermission))
+	n.say(t, ask)
+	time.Sleep(80 * time.Millisecond)
+	n.event(notification("waiting-permission", "box waits for your permission", "", "none", false))
+	if want := "\x1b]9;box: Claude needs your permission\x1b\\"; out.String() != want {
+		t.Errorf("the terminal got %q, want %q", out.String(), want)
+	}
+
+	// The daemon does not tell the end of a task to a user who is at the
+	// terminal. Then the agent can tell it.
+	n, out = start()
+	n.say(t, "\x1b]9;ready\a")
+	n.event(stateEvent(api.AgentStateFinished))
+	waitUntil(t, "the notification of the agent", func() bool { return out.String() == "\x1b]9;box: ready\x1b\\" })
+}
+
+// TestAgentNoteReplay: the first output of an attach has old sequences.
+func TestAgentNoteReplay(t *testing.T) {
+	old := noteReplay
+	t.Cleanup(func() { noteReplay = old })
+	noteReplay = 100 * time.Millisecond
+	n, out := newTestNotes(t, time.Millisecond)
+	n.replay = true
+	time.Sleep(110 * time.Millisecond) // the attach needs some time
+	n.say(t, "old\x1b]9;old\a")
+	n.say(t, "\x1b]9;old too\a")
+	time.Sleep(150 * time.Millisecond)
+	if out.String() != "old" {
+		t.Fatalf("output %q", out.String())
+	}
+	n.say(t, "\x1b]9;new\a")
+	waitUntil(t, "the new notification", func() bool { return out.String() == "old\x1b]9;box: new\x1b\\" })
+}
+
 // TestAgentNoteSafePlace: a notification does not break a sequence or a
 // character of the agent.
 func TestAgentNoteSafePlace(t *testing.T) {
@@ -212,11 +288,14 @@ func FuzzNoteSequence(f *testing.F) {
 // TestAttachNotifications attaches to an agent and checks the path from
 // the events of the daemon to the terminal.
 func TestAttachNotifications(t *testing.T) {
-	old := noteHold
-	noteHold = 300 * time.Millisecond
-	t.Cleanup(func() { noteHold = old })
+	old, oldReplay := noteHold, noteReplay
+	noteHold, noteReplay = 300*time.Millisecond, 0
+	t.Cleanup(func() { noteHold, noteReplay = old, oldReplay })
 	h := newHarness(t)
+	h.srv.Info.Notifications = &api.NotificationInfo{Events: []string{"waiting-input"}}
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+	// The daemon told the user about this wait before the attach.
+	h.srv.SetAgentState("box", api.AgentStatus{State: api.AgentStateWaitingInput, Since: time.Now().Add(-time.Minute)})
 	h.term.isTerm = true
 	h.env["TERM"], h.env["TERM_PROGRAM"] = "xterm-256color", "iTerm.app"
 	pr, pw := io.Pipe()
@@ -238,17 +317,23 @@ func TestAttachNotifications(t *testing.T) {
 	done := make(chan int, 1)
 	go func() { done <- h.run("attach", "box") }()
 	waitUntil(t, "attach reads the events", func() bool { return len(h.srv.RequestsTo("GET", "/v1/events")) == 1 })
+	waitUntil(t, "attach reads the sandbox", func() bool { return len(h.srv.RequestsTo("GET", "/v1/system/info")) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	say <- "\x1b]9;the same wait\a"
+	time.Sleep(500 * time.Millisecond)
 	h.srv.Publish("notification", "box", notification("finished", "box finished", "All tests pass", "none", true).Data)
 	h.srv.Publish("notification", "other", notification("finished", "other finished", "", "none", true).Data)
 	say <- "hello"
 	waitUntil(t, "the notification of the daemon", func() bool { return strings.Contains(h.out(), "\x1b]9;box finished: All tests pass\x1b\\") })
 	h.srv.Publish("agent.state", "box", stateEvent(api.AgentStateWorking).Data)
+	// An event of a new state drops the notifications before it.
+	time.Sleep(200 * time.Millisecond)
 	say <- "\x1b]9;from the agent\a"
 	say <- "bye"
 	waitUntil(t, "the notification of the agent", func() bool { return strings.Contains(h.out(), "\x1b]9;box: from the agent\x1b\\") })
 	end()
 	waitEnd(t, done, 0, h)
-	if o := h.out(); strings.Contains(o, "other") || !strings.Contains(o, "hello") || !strings.Contains(o, "bye") || strings.Contains(o, "]9;from") {
+	if o := h.out(); strings.Contains(o, "other") || strings.Contains(o, "the same wait") || !strings.Contains(o, "hello") || !strings.Contains(o, "bye") || strings.Contains(o, "]9;from") {
 		t.Errorf("output %q", o)
 	}
 	if n := h.srv.NotificationStreams(); n != 0 {

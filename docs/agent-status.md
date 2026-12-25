@@ -168,10 +168,14 @@ OSC 9, OSC 777 or OSC 99. For other terminals it adds the bell. In tmux,
 set the option `allow-passthrough` to `on`. With no such option, tmux
 marks only the window.
 
-Many agents send such a sequence themselves. The CLI holds it for a short
-time. When Sandpit tells you the same thing in another place, the CLI
-drops the sequence. Else it sends the text to your terminal, with the name
-of the sandbox before it and with no control characters.
+Many agents send such a sequence themselves. The CLI holds it for 5
+seconds, or for as long as the agent waits for you. When Sandpit tells you
+the same thing, or when the agent goes on, the CLI drops the sequence. Else
+it sends the text to your terminal, with the name of the sandbox before it
+and with no control characters.
+
+When you attach again, the terminal gets the last output of the agent one
+more time. The CLI drops the old sequences in this output.
 
 ### Select the events and the places
 

@@ -2807,8 +2807,11 @@ The user guide is [Agent status and notifications](../agent-status.md).
 - `agentNotes` in the CLI is between the output of the agent and the
   terminal. It takes the notification sequences of the agent out of the
   output. It drops a sequence when the daemon told the user the same
-  thing. Else it writes it again, with clean text and the name of the
-  sandbox. It writes only between two sequences of the output.
+  thing. While the agent waits, it holds the sequence until the daemon
+  tells the wait. Else it writes it again, with clean text and the name of
+  the sandbox. It writes only between two sequences of the output. It drops
+  the sequences in the first 2 seconds of an attach, because the ring buffer
+  has old ones.
 - The message of the agent can have a part of a conversation. It is in the
   API and in the notifications of the user, but not in the event sinks and
   not in the OCSF records.

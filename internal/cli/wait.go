@@ -427,7 +427,10 @@ func activityRows(t *table, st *api.AgentStatus) {
 	if text == "" {
 		return
 	}
-	if st.Guess {
+	switch {
+	case st.Guess && st.Source == api.AgentStatusSourceHook:
+		text += ", not sure yet"
+	case st.Guess:
 		text += ", a guess from the terminal output"
 	}
 	t.row("Activity:", text)

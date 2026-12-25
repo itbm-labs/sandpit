@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,21 +23,32 @@ import (
 // notification and not two:
 //
 //   - It takes the sequences of the agent out of the output, and holds each
-//     one for a short time.
+//     one for a short time. While the agent waits for the user, it holds the
+//     sequence until the daemon tells the user: the daemon does this when
+//     the user is not at the terminal any more.
 //   - It drops a notification when the daemon told the user about the same
-//     state of the agent. Else it writes the notification again, with clean
-//     text, a limit, and the name of the sandbox. The text comes from the
-//     sandbox, so the user must see that.
+//     state of the agent, or when the agent goes on. Else it writes the
+//     notification again, with clean text, a limit, and the name of the
+//     sandbox. The text comes from the sandbox, so the user must see that.
+//   - It drops the notifications at the start of an attach. The guest sends
+//     the last output of the session again, with its old sequences.
 //   - It writes the notifications that the daemon sends to the terminal
 //     (field terminal of the notification event), in the form that the
 //     terminal of the user knows.
 //
 // BEL and all other output pass as they are.
 
-// noteHold is how long a notification of the agent waits for the
-// notification event of the daemon. The daemon waits a second before it
-// tells the user. The tests change it.
-var noteHold = 2500 * time.Millisecond
+// The tests change these times.
+var (
+	// noteHold is how long a notification of the agent waits for the
+	// notification event of the daemon. The guest agent can need 2.5
+	// seconds to be sure of the end of a task, and the daemon waits one
+	// more second before it tells the user.
+	noteHold = 5 * time.Second
+	// noteReplay is the time after the first output of an attach in which
+	// a notification is an old one.
+	noteReplay = 2 * time.Second
+)
 
 const (
 	// maxAgentNotes is the largest number of notifications of the agent in
@@ -59,9 +71,20 @@ type agentNotes struct {
 	// event of the daemon. timer ends the wait.
 	held  string
 	timer *time.Timer
+	// tells are the states that the daemon tells the user about
+	// (notifications.events in the settings).
+	tells []string
+	// state is the present state of the agent, or "", and since is when it
+	// started on the clock of this host.
+	state string
+	since time.Time
 	// told tells that the daemon told the user about the present state of
-	// the agent.
-	told bool
+	// the agent. nowhere tells that no program showed its notification.
+	told, nowhere bool
+	// replay is set before the first output. The notifications before
+	// replayEnd are old.
+	replay    bool
+	replayEnd time.Time
 	// noEvents tells that no events come, so that a wait has no use.
 	noEvents bool
 	times    []time.Time
@@ -74,7 +97,7 @@ type agentNotes struct {
 // name. It reads the events of the daemon in the background.
 func (a *app) newAgentNotes(ctx context.Context, c *client.Client, name string) *agentNotes {
 	ctx, cancel := context.WithCancel(ctx)
-	n := &agentNotes{out: a.out, getenv: a.d.Getenv, name: name, cancel: cancel}
+	n := &agentNotes{out: a.out, getenv: a.d.Getenv, name: name, cancel: cancel, replay: true}
 	go n.follow(ctx, c)
 	return n
 }
@@ -89,8 +112,11 @@ func (n *agentNotes) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
+	if n.replay {
+		n.replay, n.replayEnd = false, time.Now().Add(noteReplay)
+	}
 	for _, note := range notes {
-		if text := note.Text(); text != "" && !note.Bell && note.State == "" {
+		if text := note.Text(); text != "" && !note.Bell && note.State == "" && !time.Now().Before(n.replayEnd) {
 			n.agentNote(text)
 		}
 	}
@@ -108,13 +134,44 @@ func (n *agentNotes) agentNote(text string) {
 		// the last one is enough.
 		n.held = text
 		if n.timer == nil {
-			n.timer = time.AfterFunc(noteHold, func() {
-				n.mu.Lock()
-				defer n.mu.Unlock()
-				n.release()
-			})
+			n.wait(noteHold)
 		}
 	}
+}
+
+// wait calls due after the time d.
+func (n *agentNotes) wait(d time.Duration) {
+	n.timer = time.AfterFunc(d, func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.due()
+	})
+}
+
+// due ends the wait of a notification of the agent, when the daemon does
+// not tell the user the same thing later.
+func (n *agentNotes) due() {
+	n.timer = nil
+	if n.held == "" {
+		return
+	}
+	if n.daemonTells() {
+		if agentstate.State(n.state).Waiting() {
+			return // event ends the wait
+		}
+		// The daemon tells the end of a task at once, or not at all.
+		if d := noteHold/2 - time.Since(n.since); d > 0 {
+			n.wait(d)
+			return
+		}
+	}
+	n.release()
+}
+
+// daemonTells tells if the daemon can still tell the user about the present
+// state of the agent.
+func (n *agentNotes) daemonTells() bool {
+	return !n.noEvents && !n.told && !n.nowhere && slices.Contains(n.tells, n.state)
 }
 
 // release writes the notification of the agent that waits, when the user
@@ -166,7 +223,7 @@ func (n *agentNotes) stop(release bool) {
 	n.cancel()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if release && !n.stopped {
+	if release && !n.stopped && !n.daemonTells() {
 		n.release()
 	}
 	n.drop()
@@ -178,6 +235,7 @@ func (n *agentNotes) follow(ctx context.Context, c *client.Client) {
 	stream, err := c.Events(ctx, client.EventFilter{Types: []string{"agent.state", "notification"}, Sandbox: n.name})
 	if err == nil {
 		defer stream.Close()
+		n.present(ctx, c)
 		for {
 			var ev api.Event
 			if ev, err = stream.Next(); err != nil {
@@ -192,6 +250,29 @@ func (n *agentNotes) follow(ctx context.Context, c *client.Client) {
 	if !n.stopped {
 		n.release()
 	}
+}
+
+// present gets the present state of the agent, and the states that the
+// daemon tells the user about. With an older daemon, tells stays empty, and
+// a notification of the agent waits only for the time noteHold.
+func (n *agentNotes) present(ctx context.Context, c *client.Client) {
+	var tells []string
+	if info, err := c.SystemInfo(ctx); err == nil && info.Notifications != nil {
+		tells = info.Notifications.Events
+	}
+	sb, err := c.GetSandbox(ctx, n.name)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.tells = tells
+	if err != nil || sb.AgentStatus == nil {
+		return
+	}
+	n.state, n.since = string(sb.AgentStatus.State), sb.AgentStatus.Since
+	if now := time.Now(); n.since.After(now) {
+		n.since = now // the clock of a remote daemon can be fast
+	}
+	// The user knows an older state from the daemon.
+	n.told = n.daemonTells() && time.Since(n.since) > noteHold
 }
 
 // event handles an event of the daemon. The title and the message can hold
@@ -209,8 +290,14 @@ func (n *agentNotes) event(ev api.Event) {
 		// agent that tells the type of its wait later still waits.
 		s, _ := ev.Data["state"].(string)
 		previous, _ := ev.Data["previous"].(string)
-		if s != string(agentstate.Idle) && !(agentstate.State(s).Waiting() && agentstate.State(previous).Waiting()) {
-			n.told = false
+		if s != string(agentstate.Idle) && s != previous && !(agentstate.State(s).Waiting() && agentstate.State(previous).Waiting()) {
+			n.told, n.nowhere = false, false
+		}
+		if slices.Contains(n.tells, n.state) && !slices.Contains(n.tells, s) {
+			n.drop() // the agent does not need the user any more
+		}
+		if s != n.state {
+			n.state, n.since = s, time.Now()
 		}
 	case "notification":
 		event, _ := ev.Data["event"].(string)
@@ -218,9 +305,16 @@ func (n *agentNotes) event(ev api.Event) {
 		message, _ := ev.Data["message"].(string)
 		shownBy, _ := ev.Data["shown_by"].(string)
 		terminal, _ := ev.Data["terminal"].(bool)
-		if agentstate.State(event).Valid() && (terminal || shownBy != string(api.NotificationInfoShownByNone)) {
+		switch {
+		case !agentstate.State(event).Valid():
+		case terminal || shownBy != string(api.NotificationInfoShownByNone):
 			n.told = true
 			n.drop()
+		default:
+			n.nowhere = true
+			if n.timer == nil {
+				n.release()
+			}
 		}
 		if terminal {
 			n.queue = append(n.queue, noteSequence(n.getenv, title, message)...)
