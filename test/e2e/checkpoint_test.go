@@ -171,7 +171,7 @@ func TestCheckpointApply(t *testing.T) {
 
 	// The files that a fork with a folder of its own gets are not in conflict
 	// with the changes of the sandbox.
-	copied := filepath.Join(filepath.Dir(ws), filepath.Base(ws)+"-fork")
+	copied := filepath.Join(NewWorkspace(t), "fork")
 	fork := name + "-fork"
 	t.Cleanup(func() { d.Run(t, "rm", "-f", fork) })
 	d.MustRun(t, "fork", name, fork, "--workspace", copied, "--start")
