@@ -384,6 +384,11 @@ is missing.
 The other editors open the host folder of the sandbox. They cannot open a
 sandbox with no host folder.
 
+The app looks for an editor in `PATH`, and then in the usual install folders.
+On macOS, install the editor in the Applications folder. IntelliJ IDEA and
+GoLand also need their command, `idea` or `goland`, in `/usr/local/bin` or
+`/opt/homebrew/bin`.
+
 To open the host folder in all the editors:
 
 1. Go to **Settings** > **App**.

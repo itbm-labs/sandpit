@@ -25,7 +25,7 @@ type PrefsState struct {
 type EditorInfo struct {
 	// Name is the name of the command.
 	Name string `json:"name"`
-	// Available tells that the command is in PATH.
+	// Available tells that the editor is on this computer.
 	Available bool `json:"available"`
 	// SSH tells that the editor can open a sandbox over SSH, for example
 	// VS Code (code). See prefs.Prefs.EditorRemote.

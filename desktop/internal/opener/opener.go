@@ -46,8 +46,8 @@ import (
 
 // Editors are the editors that the app can run, by the name of their
 // command. The order is the order of the automatic choice: the app uses the
-// first editor of this list that is in PATH. The automatic choice does not
-// use the last two.
+// first editor of this list that is on this computer. The automatic choice
+// does not use the last two.
 var Editors = append(slices.Clone(SSHEditors), "zed", "subl", "idea", "goland")
 
 // autoEditors is the number of editors at the start of Editors that the
@@ -220,8 +220,35 @@ func (o *Opener) folderCommands() [][]string {
 	}
 }
 
+// macPrograms are the usual paths of the programs of Editors that are not in
+// package editor.
+var macPrograms = map[string][]string{
+	"subl":   {"/usr/local/bin/subl", "/opt/homebrew/bin/subl", "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"},
+	"idea":   {"/usr/local/bin/idea", "/opt/homebrew/bin/idea"},
+	"goland": {"/usr/local/bin/goland", "/opt/homebrew/bin/goland"},
+}
+
+// installed finds an editor that is not in PATH in its usual install folder.
+// An app that the user opens from the Finder has only /usr/bin, /bin,
+// /usr/sbin and /sbin in PATH, so there the PATH has no editor.
+func (o *Opener) installed(name string) (string, bool) {
+	if _, ok := editor.Lookup(name); ok {
+		_, p, err := o.finder().Find(name)
+		return p, err == nil
+	}
+	if o.goos() == "darwin" {
+		for _, p := range macPrograms[name] {
+			if fi, err := o.stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+				return p, true
+			}
+		}
+	}
+	return "", false
+}
+
 // program returns the absolute path of a program: an absolute path stays,
-// and a name is found in PATH. On Windows, it refuses a batch file.
+// and a name is found in PATH or in the usual install folder of the editor.
+// On Windows, it refuses a batch file.
 func (o *Opener) program(name string) (string, error) {
 	p := name
 	if !isAbs(name, o.goos()) {
@@ -232,7 +259,10 @@ func (o *Opener) program(name string) (string, error) {
 			}
 		}
 		if err != nil {
-			return "", fmt.Errorf("%s is not in PATH", name)
+			var ok bool
+			if p, ok = o.installed(name); !ok {
+				return "", fmt.Errorf("%s is not in PATH", name)
+			}
 		}
 	}
 	if o.goos() == "windows" {
@@ -254,8 +284,8 @@ func commands(name string) []string {
 	return []string{name}
 }
 
-// Available tells if an editor of Editors is in PATH. It returns false for
-// a name that is not in Editors.
+// Available tells if an editor of Editors is on this computer. It returns
+// false for a name that is not in Editors.
 func (o *Opener) Available(name string) bool {
 	if !slices.Contains(Editors, name) {
 		return false
@@ -310,8 +340,8 @@ func editorBase(p, goos string) string {
 
 // Editor opens folder in an editor. editor is the editor setting (see
 // CheckEditor). With the empty setting, Editor uses the first editor of the
-// automatic choice in PATH, else the file manager of the system. The
-// folder is the one argument of the editor.
+// automatic choice that is on this computer, else the file manager of the
+// system. The folder is the one argument of the editor.
 func (o *Opener) Editor(ctx context.Context, editor, folder string) error {
 	goos := o.goos()
 	if err := checkEditor(editor, goos); err != nil {
@@ -334,7 +364,8 @@ func (o *Opener) Editor(ctx context.Context, editor, folder string) error {
 }
 
 // findEditor returns the program of an editor setting. It returns "" when
-// the setting is empty and no editor of the automatic choice is in PATH.
+// the setting is empty and no editor of the automatic choice is on this
+// computer.
 func (o *Opener) findEditor(editor string) (string, error) {
 	goos := o.goos()
 	if editor == "" {
