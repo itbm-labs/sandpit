@@ -930,7 +930,10 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	if req.AllowSensitiveFolders == nil || !*req.AllowSensitiveFolders {
 		for _, mt := range sb.Mounts {
-			if text, ok := s.SensitiveFolders[mt.Source]; ok {
+			for dir, text := range s.SensitiveFolders {
+				if !sameFolder(dir, mt.Source) {
+					continue
+				}
 				writeAPIError(w, &api.Error{Code: "forbidden", Message: text, Reason: ptr("sensitive_folder"), Hint: ptr("Use a project folder.")})
 				return
 			}
