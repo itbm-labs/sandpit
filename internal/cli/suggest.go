@@ -26,6 +26,7 @@ var otherWords = map[string]string{
 	"save":    "template save",
 	"sh":      "run shell",
 	"suspend": "stop",
+	"top":     "stats",
 	"unpause": "start",
 }
 

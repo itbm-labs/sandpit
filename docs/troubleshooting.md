@@ -14,7 +14,8 @@ $ sandpit doctor
 | --- | --- |
 | Daemon log | `sandpit daemon logs`, or `~/.local/state/sandpit/sandpitd.log` (the older lines are in `sandpitd.log.1` and `sandpitd.log.2`) |
 | Start errors of the daemon | `journalctl --user -u sandpitd` |
-| Helper log of a sandbox | `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log` |
+| Output of the agent of a sandbox | `sandpit logs NAME --source agent` |
+| Helper log of a sandbox | `sandpit logs NAME --source helper` |
 | Policy log | `sandpit policy log`, or `~/.local/state/sandpit/audit.jsonl` |
 | Daemon log on Windows | `sandpit daemon logs`, or `%LOCALAPPDATA%\sandpit\state\sandpitd.log` |
 
@@ -43,7 +44,12 @@ For more detail, start the daemon with debug logs:
    $ sandpit daemon restart
    ```
 
-The logs never contain secret values, header values or request bodies.
+The logs of the daemon and the helper never contain secret values, header
+values or request bodies. The output of the agent is the text of its terminal.
+It has all that the agent shows, and what you type in the session.
+
+`sandpit logs NAME` also works after the sandbox stopped. See
+[Logs](concepts.md#logs).
 
 ## The CLI cannot connect to the daemon
 
@@ -255,7 +261,12 @@ The error is often "operation not permitted" when the sandbox starts.
    $ sandpit inspect NAME
    ```
 
-2. Read the helper log in `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log`.
+2. Read the logs of the sandbox:
+
+   ```console
+   $ sandpit logs NAME
+   ```
+
 3. Read the daemon log.
 4. On the microVM backends, the first start of a template can build its
    base disk. The progress shows "building the base disk". See

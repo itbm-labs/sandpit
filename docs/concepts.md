@@ -208,6 +208,30 @@ does not have these, the sandbox has no CPU, memory or process limits, and
 feature. See
 [A rootless sandbox has no resource limits](troubleshooting.md#a-rootless-sandbox-has-no-resource-limits).
 
+To change the limits of a sandbox that exists, see
+[Change a sandbox](#change-a-sandbox).
+
+### Resource use
+
+`sandpit stats` shows the CPU, memory, disk and network use of the sandboxes
+that run, and measures them again each 2 seconds:
+
+```console
+$ sandpit stats --no-stream
+NAME            STATE     CPU              MEMORY             DISK                NET IN     NET OUT
+claude-my-app   running   12.4% of 4 CPUs  1.2 GiB / 8.0 GiB  3.1 GiB / 64.0 GiB  48.0 MiB   2.1 MiB
+```
+
+- 100% in `CPU` means that the sandbox uses all its CPUs.
+- `NET IN` and `NET OUT` count the data that goes through the gateway: the
+  requests to the internet, DNS and the published ports. They start at 0 when
+  the sandbox starts and when the daemon starts.
+- A `-` is a value that the daemon cannot measure.
+- `--no-stream` shows one table and ends. `--json` gives the numbers for a
+  script.
+
+`sandpit df` shows the disk use of all sandboxes and templates.
+
 ## Backend
 
 The backend gives the isolation boundary.
@@ -313,6 +337,38 @@ in the workspace folder.
   sandbox.
 - `sandpit run`, `sandpit attach` and `sandpit exec` start a sandbox that
   does not run. With `sandpit exec --no-start`, the command fails instead.
+
+### Logs
+
+`sandpit logs NAME` shows the logs of a sandbox without a connection to its
+terminal:
+
+```console
+$ sandpit logs claude-my-app --tail 50
+$ sandpit logs claude-my-app --follow
+```
+
+The logs have two sources:
+
+- `agent` is the output of the agent session. The daemon makes lines of text
+  from the terminal of the session. It removes the colours and the control
+  characters. For a full-screen agent, the logs have the lines that stay on
+  the terminal, and not each picture.
+- `helper` is the log of the helper process of the sandbox. Its lines start
+  with `[helper]`. It helps when a sandbox does not start.
+
+`--source agent` and `--source helper` show only one source. `--follow` waits
+for new lines until the sandbox stops.
+
+The daemon records the logs while the sandbox runs. The logs stay after a stop,
+and `sandpit rm` removes them. For each sandbox, the daemon keeps at most
+12 MiB of the agent and 3 MiB of the helper. It removes the oldest lines first.
+The output of `sandpit exec` and of other sessions is not in the logs.
+
+The logs can hold private data: all that the agent shows, and what you type in
+the session. The files have mode 0600. The output is untrusted data of the
+sandbox. A program in the sandbox can write a line that looks like a line of
+the helper. To be sure, use `--source` or `--format json`.
 
 ## Template
 

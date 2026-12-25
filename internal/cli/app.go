@@ -221,7 +221,7 @@ the credentials on the host.`,
 			root.AddCommand(c)
 		}
 	}
-	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
+	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.logsCmd(), a.statsCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
 	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())

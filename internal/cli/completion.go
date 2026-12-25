@@ -22,6 +22,7 @@ var flagValues = map[string][]string{
 	"mode":    {"direct", "mountless", "clone", "review"},
 	"backend": {"auto", "gvisor", "libkrun", "vz", "openvmm", "microvm"},
 	"restart": {"no", "unless-stopped"},
+	"source":  {"agent", "helper"},
 }
 
 // completeFlags registers the shell completion of the flags of all commands

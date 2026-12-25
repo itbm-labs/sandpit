@@ -202,6 +202,49 @@ Show the details of sandboxes.
 sandpit inspect NAME...
 ```
 
+### sandpit logs
+
+Show the output of the agent and the helper log.
+
+```text
+sandpit logs NAME [flags]
+```
+
+Logs shows the logs of a sandbox. The logs have two sources:
+
+  agent   the output of the agent session, which is also what you see with
+          sandpit attach
+  helper  the log of the helper process, which runs the sandbox on the host.
+          Its lines start with [helper].
+
+The daemon records the logs while the sandbox runs, and keeps them after a
+stop. sandpit rm removes them with the sandbox. For each source, the daemon
+keeps the newest part: 12 MiB of the agent and 3 MiB of the helper.
+
+The logs are text. Logs removes the colours and the control characters, and it
+does not show each picture of a full-screen program: it shows the lines that
+stay on the terminal. The output is untrusted data of the sandbox. It can hold
+text that you typed in the session.
+
+With --format json, each line is one JSON object.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --follow` | Wait for new lines until the sandbox stops. |
+| `--source STRING` | Show only one source: agent or helper. |
+| `-n, --tail N` | Show only the last N lines of each source (0 shows all). |
+| `-t, --timestamps` | Start each line with its time. |
+
+Examples:
+
+```console
+$ sandpit logs claude-my-app
+$ sandpit logs claude-my-app --follow --tail 20
+$ sandpit logs claude-my-app --source helper --timestamps
+```
+
 ### sandpit ls
 
 List sandboxes.
@@ -454,6 +497,43 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-a, --all` | Start all stopped sandboxes. |
+
+### sandpit stats
+
+Show the CPU, memory, disk and network use of sandboxes.
+
+```text
+sandpit stats [NAME...] [flags]
+```
+
+Stats shows the resources that sandboxes use now, and measures them again each
+2 seconds until you stop it with Ctrl+C. With no NAME, it shows all sandboxes
+that run. --no-stream shows one table and ends.
+
+  CPU       the use of CPU, in percent of all CPUs of the sandbox. 100% means
+            that the sandbox uses all its CPUs.
+  MEMORY    the memory that the sandbox uses on the host, and its limit
+  DISK      the size of the disk of the sandbox on the host, and its limit
+  NET IN    the bytes that the sandbox received through the gateway since the
+            start of the sandbox or of the daemon
+  NET OUT   the bytes that the sandbox sent
+
+A - is a value that the daemon cannot measure, for example of a sandbox that
+does not run. With --format json, each table is one JSON array.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-stream` | Show one table and end. |
+
+Examples:
+
+```console
+$ sandpit stats
+$ sandpit stats claude-my-app --no-stream
+$ sandpit stats --no-stream --json
+```
 
 ### sandpit stop
 
