@@ -30,7 +30,7 @@ func (a *app) runCreateOp(ctx context.Context, c *client.Client, req api.Sandbox
 		op, _, err := a.createOnce(ctx, c, req, false)
 		return op, err
 	}
-	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), kits: kits, reject: &req.RejectCapabilities,
+	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), agent: req.Agent, kits: kits, reject: &req.RejectCapabilities,
 		run: func() (*api.Operation, bool, error) { return a.createOnce(ctx, c, req, true) }})
 }
 

@@ -1015,7 +1015,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	fail := s.FailCreate
-	if e := s.kitGrantError(deref(req.Kits)); e != nil {
+	if e := s.kitGrantError(req.Agent, deref(req.Kits)); e != nil {
 		// The daemon removes the sandbox of a create that fails.
 		delete(s.Sandboxes, created.Id)
 		op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {

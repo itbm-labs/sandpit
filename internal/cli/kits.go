@@ -1529,9 +1529,15 @@ recreate shows the new permissions and asks.`,
 				return err
 			}
 			ctx := cmd.Context()
+			agent := ""
+			if len(kits) > 0 {
+				if sb, err := c.GetSandbox(ctx, name); err == nil {
+					agent = sb.Agent
+				}
+			}
 			a.infof("Making sandbox %s again...", clean(name))
 			op, err := a.runKitOp(ctx, c, kitOp{
-				name: name, kits: kits, reject: &req.RejectCapabilities,
+				name: name, agent: agent, kits: kits, reject: &req.RejectCapabilities,
 				run: func() (*api.Operation, bool, error) {
 					op, err := c.RecreateSandbox(ctx, name, req)
 					if err != nil {

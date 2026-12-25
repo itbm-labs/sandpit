@@ -35,6 +35,9 @@ type kitOp struct {
 	// name is the name of the sandbox, or "" when the caller does not know
 	// it.
 	name string
+	// agent is the agent of the sandbox. The grant of mixin kits counts for
+	// one agent only.
+	agent string
 	// kits are the kits of the operation, with their arguments. Without
 	// them, runKitOp cannot store a grant.
 	kits []api.KitRefArgs
@@ -70,7 +73,7 @@ func (a *app) runKitOp(ctx context.Context, c *client.Client, o kitOp) (*api.Ope
 // false when it cannot ask or store: the caller then shows the error of the
 // daemon, which tells the command that stores a grant.
 func (a *app) askKitGrant(ctx context.Context, c *client.Client, o kitOp) (bool, error) {
-	ireq := api.KitInspectRequest{Kits: o.kits, RejectCapabilities: *o.reject}
+	ireq := api.KitInspectRequest{Kits: o.kits, Agent: textPtr(o.agent), RejectCapabilities: *o.reject}
 	ins, err := c.InspectKit(ctx, ireq)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -102,7 +105,7 @@ func (a *app) askKitGrant(ctx context.Context, c *client.Client, o kitOp) (bool,
 		return false, err
 	}
 	all := slices.Concat(deref(*o.reject), reject)
-	req := api.KitGrantRequest{Kits: o.kits}
+	req := api.KitGrantRequest{Kits: o.kits, Agent: textPtr(o.agent)}
 	accept := slices.DeleteFunc(acceptTypes(ins), func(t string) bool { return slices.Contains(reject, t) })
 	req.Accept = &accept
 	if len(all) > 0 {

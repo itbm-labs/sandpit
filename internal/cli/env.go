@@ -330,7 +330,7 @@ func (a *app) runEnvCreate(ctx context.Context, c *client.Client, key string, re
 		}
 		return done, asked, err
 	}
-	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), kits: kits, reject: &req.RejectCapabilities, run: run})
+	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), agent: req.Agent, kits: kits, reject: &req.RejectCapabilities, run: run})
 }
 
 // buildEnvKits builds the kit folders and the Git kits of the creates of the

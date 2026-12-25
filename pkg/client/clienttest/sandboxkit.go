@@ -167,7 +167,7 @@ func (s *Server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.
 		reject = slices.Clone(*req.RejectCapabilities)
 	}
 	name := sb.Name
-	noGrant := s.kitGrantError(deref(req.Kits))
+	noGrant := s.kitGrantError(sb.Agent, deref(req.Kits))
 	op := s.newOp(api.OperationKindSandboxRecreate, sb.Id, func(op *api.Operation) {
 		if noGrant != nil {
 			op.State = api.OperationStateFailed

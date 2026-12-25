@@ -77,6 +77,10 @@ func TestCreateKitGrantQuestion(t *testing.T) {
 	if len(r.Kits) != 1 || r.Kits[0].Args == nil || (*r.Kits[0].Args)["token"] != "s3cret" {
 		t.Errorf("grant kits %+v", r.Kits)
 	}
+	// The grant of mixin kits counts only for the agent of the sandbox.
+	if r.Agent == nil || *r.Agent != "claude" {
+		t.Errorf("grant agent %v", r.Agent)
+	}
 	if r.RejectCapabilities == nil || !slices.Equal(*r.RejectCapabilities, []string{"port@1"}) ||
 		r.Accept == nil || slices.Contains(*r.Accept, "port@1") || !slices.Contains(*r.Accept, "volume@1") {
 		t.Errorf("grant request %+v %+v", r.RejectCapabilities, r.Accept)
