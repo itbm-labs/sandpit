@@ -116,6 +116,11 @@ var launchdLabelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$`)
 // Homebrew, for example Git and the Docker credential helpers.
 const launchdPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+// launchdBackground is the line of the property list of an agent that runs
+// with no graphical session. A path in the list has no < character of its
+// own, so the line is there only for such an agent.
+const launchdBackground = "<key>LimitLoadToSessionType</key><string>Background</string>"
+
 // LaunchdPlist returns the property list of the launchd agent of the
 // daemon. The agent:
 //   - runs daemonPath at load (RunAtLoad), so it starts at login;
@@ -123,10 +128,12 @@ const launchdPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/s
 //     false), but not after a clean stop;
 //   - leaves the processes of the daemon alone when the daemon stops
 //     (AbandonProcessGroup), so that the sandboxes keep running;
-//   - sends the output of the daemon to logDir/sandpitd.log.
+//   - sends the output of the daemon to logDir/sandpitd.log;
+//   - with background, runs with no graphical session (the session type
+//     Background).
 //
 // The paths must be absolute and clean, with no control characters.
-func LaunchdPlist(label, daemonPath, logDir string) ([]byte, error) {
+func LaunchdPlist(label, daemonPath, logDir string, background bool) ([]byte, error) {
 	if !launchdLabelRE.MatchString(label) {
 		return nil, fmt.Errorf("the launchd label %q is not valid", label)
 	}
@@ -159,6 +166,9 @@ func LaunchdPlist(label, daemonPath, logDir string) ([]byte, error) {
 	b.WriteString("\t<true/>\n")
 	key("KeepAlive")
 	b.WriteString("\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n")
+	if background {
+		b.WriteString("\t" + launchdBackground + "\n")
+	}
 	key("AbandonProcessGroup")
 	b.WriteString("\t<true/>\n")
 	key("ExitTimeOut")

@@ -73,7 +73,7 @@ var keyInfo = map[string]struct {
 }{
 	"backend":                         {AppliesNew, "The backend: auto, gvisor, libkrun, vz, microvm, openvmm or a driver plug-in."},
 	"resources.cpus":                  {AppliesNew, "The CPU limit. 0 means half of the host CPUs."},
-	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory."},
+	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory, or a quarter on macOS."},
 	"resources.disk":                  {AppliesNew, "The disk limit."},
 	"approvals.enabled":               {AppliesNow, "Ask you about connections that no rule matches."},
 	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},

@@ -20,22 +20,34 @@ const szomb = 5
 // the name of the program (the first argument). A zombie process is not
 // running.
 func IsHelper(pid int, subcommand, config string) bool {
+	c, ok := helperConfig(pid, subcommand)
+	return ok && c == config
+}
+
+// helperConfig returns the config argument of the running "sandpit-vmm
+// <subcommand> --config <config>" process pid. It returns false when pid is
+// no such process.
+func helperConfig(pid int, subcommand string) (string, bool) {
 	if pid <= 1 {
-		return false
+		return "", false
 	}
 	data, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
-		return false
+		return "", false
 	}
 	args, err := parseProcArgs(data)
-	if err != nil || !matchHelperArgs(args, subcommand, config) {
-		return false
+	if err != nil {
+		return "", false
+	}
+	config, ok := helperArg(args, subcommand)
+	if !ok {
+		return "", false
 	}
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil || int(kp.Proc.P_pid) != pid {
-		return false
+		return "", false
 	}
-	return kp.Proc.P_stat != szomb
+	return config, kp.Proc.P_stat != szomb
 }
 
 // DialUnixNoFollow connects to the Unix socket at p. It refuses a symbolic

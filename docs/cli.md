@@ -4020,6 +4020,9 @@ in 15 seconds, gets a signal: stop finds its process in the PID file of
 the runtime folder. Windows has no signal for this, so there stop ends the
 process (TerminateProcess), but only when its program is sandpitd.exe.
 
+An update can change the default runtime folder. Stop then also finds the
+daemon of the earlier version, which runs with the earlier folder.
+
 ### sandpit df
 
 Show the disk usage of templates, sandboxes and the registry mirror.

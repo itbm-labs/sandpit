@@ -463,6 +463,41 @@ func TestPullRegistryAndMove(t *testing.T) {
 	}
 }
 
+// TestPullIndexDigest pulls a reference with the digest of an image index,
+// the digest that "docker pull" and the registries show for an image with
+// more than one platform.
+func TestPullIndexDigest(t *testing.T) {
+	s, _, _ := openStore(t)
+	host := testRegistry(t)
+	mine := testImage(t, runtime.GOARCH, nil, map[string]string{"mine": "1"})
+	other := testImage(t, "s390x", nil, map[string]string{"other": "1"})
+	idx := mutate.AppendManifests(empty.Index,
+		mutate.IndexAddendum{Add: other, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "s390x"}}},
+		mutate.IndexAddendum{Add: mine, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: runtime.GOARCH}}},
+	)
+	pushIndex(t, host+"/test/multi:1", idx)
+	h, err := idx.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{host + "/test/multi@" + h.String(), host + "/test/multi:1@" + h.String()} {
+		got, err := s.Pull(context.Background(), ref, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", ref, err)
+		}
+		if got.Digest != digestOf(t, mine) {
+			t.Errorf("%s: digest %s, want the image for %s", ref, got.Digest, runtime.GOARCH)
+		}
+		if again, err := s.Get(ref); err != nil || again.ID != got.ID {
+			t.Errorf("Get(%s) = %v, %v", ref, again, err)
+		}
+	}
+	// The digest of another manifest does not pull.
+	if _, err := s.Pull(context.Background(), host+"/test/multi@sha256:"+strings.Repeat("a", 64), nil); err == nil {
+		t.Error("an unknown digest pulls")
+	}
+}
+
 func TestConcurrentPull(t *testing.T) {
 	s, u, _ := openStore(t)
 	u.delay = 200 * time.Millisecond

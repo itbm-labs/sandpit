@@ -343,6 +343,10 @@ func TestFindHostClipboard(t *testing.T) {
 		if got := strings.Join(h.read(mediaText), " "); !strings.HasPrefix(got, c.read) || h.textOnly != c.text {
 			t.Errorf("%s: read %q, text only %v", c.name, got, h.textOnly)
 		}
+		// Only pbcopy and pbpaste need a locale for UTF-8 text.
+		if utf8 := slices.Contains(h.env, "LC_ALL=en_US.UTF-8"); utf8 != (c.goos == "darwin") {
+			t.Errorf("%s: the environment %q", c.name, h.env)
+		}
 		for _, argv := range [][]string{h.read(mediaPNG), h.write(mediaPNG), h.list, h.clear} {
 			if strings.Contains(strings.Join(argv, " "), "hello") {
 				t.Errorf("%s: an argument list has content", c.name)
@@ -405,6 +409,12 @@ func TestHostClipboardPrograms(t *testing.T) {
 	}
 	if _, ok, _ := txt.Read(ctx, mediaText); ok {
 		t.Fatal("empty text of a text clipboard is content")
+	}
+	// The programs get env after the environment of the daemon.
+	t.Setenv("LC_ALL", "C")
+	loc := &hostClipboard{read: func(string) []string { return []string{"sh", "-c", `printf %s "$LC_ALL"`} }, env: []string{"LC_ALL=en_US.UTF-8"}}
+	if data, _, err := loc.Read(ctx, mediaText); err != nil || string(data) != "en_US.UTF-8" {
+		t.Fatalf("the locale of a program: %q %v", data, err)
 	}
 }
 

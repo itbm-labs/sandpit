@@ -376,9 +376,10 @@ func TestKitDockerAuth(t *testing.T) {
 	}
 }
 
-// fakeHostClipboard writes wl-copy and wl-paste programs to a new folder.
-// They keep the clipboard in the files data and type of the folder. It
-// returns the folder.
+// fakeHostClipboard writes wl-copy and wl-paste programs to a new folder,
+// and also pbcopy and pbpaste, which the daemon uses on macOS. Thus the
+// tests never change the real clipboard of the host. The programs keep the
+// clipboard in the files data and type of the folder. It returns the folder.
 func fakeHostClipboard(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -414,7 +415,8 @@ cat "$dir/data"
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for n, s := range map[string]string{"wl-copy": copyProg, "wl-paste": pasteProg} {
+	// pbpaste gets the arguments -Prefer txt, and pasteProg ignores them.
+	for n, s := range map[string]string{"wl-copy": copyProg, "wl-paste": pasteProg, "pbcopy": copyProg, "pbpaste": pasteProg} {
 		if err := os.WriteFile(filepath.Join(bin, n), []byte(s), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -457,7 +459,7 @@ func guestFailsWith(t *testing.T, d *Daemon, sandbox, script, msg string) {
 //   - The filters of the kit: the kit may write text and PNG images, but
 //     may read only text.
 //   - With clipboard_isolated false, the helpers use the clipboard of the
-//     host (fake wl-copy and wl-paste programs).
+//     host (fake programs of fakeHostClipboard).
 //   - The daemon log has no clipboard content.
 func TestKitClipboard(t *testing.T) {
 	host := fakeHostClipboard(t)

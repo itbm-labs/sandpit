@@ -1,0 +1,143 @@
+# One round of the end-to-end tests of the vz backend. e2e-vz.yml calls this
+# workflow, and its comment at the top tells why the tests run in rounds.
+#
+# The job plan makes groups of the tests that have no result yet, from the
+# number of VMs that each test starts (test/vzshard/vms.txt). Each group runs
+# on its own Mac and uploads its results at the end. A Mac that stops
+# uploads nothing, so its tests stay for the next round. The job e2e always
+# has a good result: the last job of e2e-vz.yml reads the results of the
+# tests.
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: E2E (vz), one round
+
+on:
+  workflow_call:
+    inputs:
+      round:
+        description: "The number of the round."
+        required: true
+        type: number
+      runner:
+        description: "The label of a runner of GitHub, or self-hosted."
+        required: true
+        type: string
+      vms:
+        description: "The largest number of VMs that the tests of one Mac start. 0 runs all tests on one Mac."
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-vz-tests
+          path: ${{ runner.temp }}/tests
+      # The first round of a second attempt also reads the results of the
+      # first attempt, so it does not get them.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.round > 1
+        with:
+          pattern: e2e-vz-results-*
+          path: ${{ runner.temp }}/results
+      - name: Make groups of the tests
+        id: plan
+        env:
+          VMS: ${{ inputs.vms }}
+        run: go run ./test/vzshard plan -tests "$RUNNER_TEMP/tests/tests.txt" -results "$RUNNER_TEMP/results" -vms "$VMS" | tee -a "$GITHUB_OUTPUT"
+
+  e2e:
+    name: Tests (${{ inputs.round }}.${{ strategy.job-index }})
+    needs: plan
+    if: needs.plan.outputs.shards != '[]'
+    runs-on: ${{ fromJSON(inputs.runner == 'self-hosted' && '["self-hosted","macOS","ARM64"]' || format('["{0}"]', inputs.runner)) }}
+    # GitHub sees late that a Mac stopped. This limit ends the wait.
+    timeout-minutes: ${{ inputs.runner == 'self-hosted' && 240 || 25 }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      # GitHub runs at most five macOS jobs at a time on the free plan.
+      max-parallel: ${{ inputs.runner == 'self-hosted' && 1 || 5 }}
+      matrix:
+        tests: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      # The daemons make Unix sockets in temporary folders. A socket path
+      # has at most 104 bytes on macOS, and the default TMPDIR is long.
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Some tests build a small program.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-vz-programs
+          path: ${{ runner.temp }}/e2e-vz
+      - name: Unpack the programs
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/e2e-vz"
+          tar -xzf programs.tar.gz
+          bin="$(echo "$PWD"/sandpit/sandpit_*)"
+          codesign --verify --verbose "$bin/sandpit-vmm"
+          echo "SANDPIT_E2E_BIN=$bin" >> "$GITHUB_ENV"
+
+      - name: Run the tests
+        env:
+          # All test sandboxes are microVMs of the vz backend.
+          SANDPIT_E2E_BACKEND: vz
+          # A missing backend fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+          SANDPIT_E2E_SSHD: /usr/sbin/sshd
+          TESTS: ${{ matrix.tests }}
+          # A Mac of GitHub stops after about 17 VMs of Sandpit.
+          VMS: ${{ inputs.runner != 'self-hosted' && 10 || 0 }}
+        run: |
+          "$RUNNER_TEMP/e2e-vz/vzshard" run -bin "$RUNNER_TEMP/e2e-vz/e2e.test" -dir test/e2e -vms "$VMS" -out "$RUNNER_TEMP/results" "$TESTS"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-vz-results-${{ inputs.round }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/results
+          retention-days: 7
+          overwrite: true
+
+      # The helper of a sandbox keeps running when its daemon stops, and it
+      # has a clean environment, so the orphan clean-up of the runner does
+      # not find it. A self-hosted runner keeps its processes and its files
+      # between runs. This step stops each program of this run that still
+      # runs, for example after a job that was cancelled. The VM of a helper
+      # stops with it.
+      - name: Stop the programs of the run
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/results"
+          [ -n "${SANDPIT_E2E_BIN:-}" ] || exit 0
+          for dir in "$SANDPIT_E2E_BIN" "$(cd "$SANDPIT_E2E_BIN" 2>/dev/null && pwd -P)"; do
+            if [ -n "$dir" ]; then
+              pkill -9 -f -- "^$dir/" || true
+            fi
+          done

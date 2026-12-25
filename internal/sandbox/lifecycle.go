@@ -24,6 +24,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // Guest values.
@@ -80,7 +81,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// In clone mode, the first start has the state starting until the
 	// clone is made (finishClone).
 	clone := needsClone(sb)
-	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
+	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(ctx, drv, sb, st) {
 		// The helper runs already: connect to it. The Git guard first
 		// restores the state of its baseline.
 		m.dropDeadRuntime(e)
@@ -364,6 +365,9 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	if ctx.Err() != nil {
 		return asError(ctx.Err(), CodeUnavailable)
 	}
+	if xerr := lockedError(sb.Name, err); xerr != nil {
+		return xerr
+	}
 	hint := "See the logs of the sandbox: sandpit logs " + sb.Name
 	if errors.Is(err, context.DeadlineExceeded) {
 		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
@@ -373,6 +377,16 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 			sb.Name, diskspace.Message, cleanText(err.Error(), maxErrText))
 	}
 	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
+}
+
+// lockedError returns the error for a disk that another process still uses
+// (vmmconf.LockedError), or nil when err is another error.
+func lockedError(name string, err error) *Error {
+	var locked *vmmconf.LockedError
+	if !errors.As(err, &locked) {
+		return nil
+	}
+	return newError(CodeConflict, locked.Hint(), "sandbox %s: %s", name, locked.Error())
 }
 
 // templateForStart finds the template of a sandbox by its digest. When the
@@ -408,8 +422,9 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 // resolved each source to a real path at create time. A guest with a
 // writable mount that holds a source can change the source into a symbolic
 // link, and the bind mount of the next start follows it. The start is
-// refused when a source is not the same real path, or when it is now in a
-// Sandpit folder.
+// refused when a source is not the same real path, when it is now in a
+// Sandpit folder, or when it is now another type of file, for example a
+// named pipe.
 func (m *manager) checkSources(sb *Sandbox) *Error {
 	base := baseMounts(sb)
 	for i, mt := range sb.Mounts {
@@ -428,6 +443,13 @@ func (m *manager) checkSources(sb *Sandbox) *Error {
 		}
 		if xerr := m.checkProtected(real); xerr != nil {
 			xerr.Hint = hint
+			return xerr
+		}
+		// As checkMounts does at a create.
+		if fi, err := os.Lstat(real); err != nil || !fi.IsDir() && !fi.Mode().IsRegular() {
+			return newError(CodeForbidden, hint, "the mount source %s of sandbox %s is not a folder or a regular file any more", mt.Source, sb.Name)
+		}
+		if xerr := checkPrivacy(real); xerr != nil {
 			return xerr
 		}
 	}
@@ -942,6 +964,10 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	m.kitRemoved(e)
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
+			if xerr := lockedError(sb.Name, err); xerr != nil {
+				m.setState(e, StateError, xerr.Message)
+				return nil, xerr
+			}
 			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 		}
 	}

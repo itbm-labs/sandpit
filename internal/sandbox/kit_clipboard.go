@@ -254,6 +254,9 @@ type hostClipboard struct {
 	clear []string
 	// textOnly tells that the programs take text/plain only.
 	textOnly bool
+	// env has variables that the programs get after the environment of the
+	// daemon.
+	env []string
 }
 
 // kitHostClipboard returns the clipboard of the daemon host, or nil when
@@ -282,6 +285,10 @@ func findHostClipboard(getenv func(string) string, look func(string) (string, er
 				read:     func(string) []string { return []string{"pbpaste", "-Prefer", "txt"} },
 				write:    func(string) []string { return []string{"pbcopy"} },
 				textOnly: true,
+				// pbcopy and pbpaste take the encoding of the text from the
+				// locale. A daemon that launchd starts has no locale, and
+				// letters outside ASCII would then change.
+				env: []string{"LC_ALL=en_US.UTF-8"},
 			}
 		}
 	case "windows":
@@ -345,6 +352,9 @@ func (h *hostClipboard) run(ctx context.Context, argv []string, stdin []byte, ou
 	ctx, cancel := context.WithTimeout(ctx, kitClipboardCmdWait)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	if h.env != nil {
+		cmd.Env = append(os.Environ(), h.env...)
+	}
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

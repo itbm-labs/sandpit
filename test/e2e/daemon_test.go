@@ -20,6 +20,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -167,8 +168,12 @@ func newDaemon(name string, opts ...DaemonOption) (*Daemon, error) {
 	if err := d.writeSettings(d.settings); err != nil {
 		return nil, err
 	}
-	if err := prepareSecretStore(d.Paths.SecretsFile()); err != nil {
-		return nil, err
+	// The secrets of the daemon, and the credentials that the CLI keeps for
+	// remote hosts.
+	for _, f := range []string{d.Paths.SecretsFile(), hostcreds.SecretsFile(d.Paths)} {
+		if err := prepareSecretStore(f); err != nil {
+			return nil, err
+		}
 	}
 	return d, nil
 }

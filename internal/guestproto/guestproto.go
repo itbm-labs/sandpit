@@ -41,6 +41,11 @@
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.
+//   - OpClock: the guest compares its clock with Request.Clock, and
+//     corrects a large difference (see clock.go). It answers with one
+//     Response frame.
+//   - OpStats: the guest answers with one Response frame with the CPU time
+//     and the memory that it uses (see stats.go).
 //   - OpAgentFiles: the guest writes the agent files of Request.Files and
 //     answers with one Response frame.
 //   - OpLayerExport: only an export VM serves it (see layer.go). After an
@@ -65,10 +70,10 @@
 //     raw bytes of one RFB (VNC) connection to the VNC server of the
 //     display (see display.go).
 //
-// OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
-// OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpClock,
+// OpStats, OpReviewList, OpReviewGet, OpBrowserAccept, OpAgentFiles,
+// OpLayerExport, OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe,
+// OpDisplayStatus and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -350,6 +355,10 @@ type Request struct {
 	// OpLayerExport request leaves out of the layer.
 	Exclude []string `json:"exclude,omitempty"`
 
+	// Clock is the time of the host of an OpClock request, in nanoseconds
+	// since 1970.
+	Clock int64 `json:"clock,omitempty"`
+
 	// Reverse is the protocol and the guest port of an OpPortReverse
 	// request.
 	Reverse *PortReverse `json:"reverse,omitempty"`
@@ -380,6 +389,9 @@ type Response struct {
 	// boot. Zero means that the guest does not know it. An older guest
 	// agent does not send it. The value is untrusted.
 	CPUNanos int64 `json:"cpu_nanos,omitempty"`
+
+	// Stats is the answer of OpStats.
+	Stats *Stats `json:"stats,omitempty"`
 
 	// Exec status.
 	Running  bool `json:"running,omitempty"`
@@ -524,6 +536,14 @@ type Share struct {
 	Path string `json:"path"`
 	// ReadOnly mounts the share read-only.
 	ReadOnly bool `json:"read_only"`
+	// AgentOwner makes all files of the share belong to the agent user, or
+	// to the image user of an sbx@1 kit (KitConfig.ImageUser).
+	// The virtio-fs server of Virtualization.framework gives no useful
+	// owner: it reports the user of the process that asks. Stage 0 then
+	// mounts the share with the options uid= and gid= of the Sandpit
+	// guest kernel (packaging/guest/patches), and a change of the owner
+	// in the share has no effect.
+	AgentOwner bool `json:"agent_owner,omitempty"`
 }
 
 // Shadow is one shadow folder of a microVM. Stage 0 makes folder

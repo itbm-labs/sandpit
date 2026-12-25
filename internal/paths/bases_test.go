@@ -146,7 +146,7 @@ func TestStandard(t *testing.T) {
 	if err != nil || p.ConfigDir != filepath.Join(dir, "config") || p.RuntimeDir != filepath.Join(dir, "runtime") {
 		t.Fatalf("Default = %+v, %v", p, err)
 	}
-	if got, err := Standard(); err != nil || got != want {
+	if got, err := Standard(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Standard = %+v, %v, want %+v", got, err, want)
 	}
 }

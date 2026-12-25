@@ -137,24 +137,6 @@ func waitExited(ctx context.Context, pid int, d time.Duration) bool {
 	return true
 }
 
-// daemonPID returns the process ID in the PID file of the local daemon, or
-// 0 when the file is missing or bad.
-func (a *app) daemonPID() int {
-	p, err := a.d.Paths()
-	if err != nil {
-		return 0
-	}
-	b, err := a.probes.readFile(p.PIDFile())
-	if err != nil {
-		return 0
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return 0
-	}
-	return pid
-}
-
 // daemonExe is the file name of the daemon.
 func daemonExe() string {
 	if runtime.GOOS == "windows" {
@@ -277,7 +259,10 @@ the service manager. Else stop asks the daemon to stop over the API (POST
 that does not answer, that does not have this call, or that does not end
 in 15 seconds, gets a signal: stop finds its process in the PID file of
 the runtime folder. Windows has no signal for this, so there stop ends the
-process (TerminateProcess), but only when its program is sandpitd.exe.`,
+process (TerminateProcess), but only when its program is sandpitd.exe.
+
+An update can change the default runtime folder. Stop then also finds the
+daemon of the earlier version, which runs with the earlier folder.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()

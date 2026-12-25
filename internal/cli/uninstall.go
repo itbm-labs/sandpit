@@ -191,7 +191,7 @@ func (a *app) planUninstall(ctx context.Context, c *client.Client, dryRun bool) 
 		if l, err := c.ListTemplates(ctx); err == nil {
 			plan.templates = len(l)
 		}
-	} else if ids := liveSandboxes(p); len(ids) > 0 && !dryRun {
+	} else if ids := liveSandboxes(ctx, p); len(ids) > 0 && !dryRun {
 		return nil, &sandpitError{
 			msg:  fmt.Sprintf("there are sandboxes that run (%s), and there is no daemon to stop them", strings.Join(ids, ", ")),
 			hint: "Start the daemon with: sandpit daemon start. Then run the command again.",
@@ -462,8 +462,11 @@ func (a *app) removeBase(dir string, told map[string]bool) {
 	if target != dir {
 		_ = os.Remove(dir)
 	}
-	// The four folders of Windows are in one folder.
-	if up := filepath.Dir(dir); runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(up), "sandpit") {
+	// The four folders of Windows are in one folder, and the runtime folder
+	// of macOS is ~/.sandpit/run.
+	up := filepath.Dir(dir)
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(up), "sandpit") ||
+		filepath.Base(dir) == "run" && filepath.Base(up) == ".sandpit" {
 		_ = os.Remove(up)
 	}
 }
@@ -597,17 +600,34 @@ func sandboxFiles(p paths.Paths) []string {
 	return out
 }
 
-// liveSandboxes returns the IDs of the sandboxes whose helper runs.
-func liveSandboxes(p paths.Paths) []string {
-	entries, _ := os.ReadDir(filepath.Dir(p.SandboxRuntimeDir("x")))
+// liveSandboxes returns the IDs of the sandboxes whose helper runs: its
+// socket answers, or it holds the lock of the data folder. The socket can be
+// in the runtime folder of an earlier version, or in a runtime folder that p
+// does not name.
+func liveSandboxes(ctx context.Context, p paths.Paths) []string {
 	var out []string
-	for _, e := range entries {
-		conn, err := net.DialTimeout("unix", filepath.Join(p.SandboxRuntimeDir(e.Name()), vmmconf.SocketFile), time.Second)
-		if err != nil {
-			continue
+	add := func(id string) {
+		if id = clean(id); !slices.Contains(out, id) {
+			out = append(out, id)
 		}
-		conn.Close()
-		out = append(out, clean(e.Name()))
+	}
+	for _, d := range append([]string{p.SandboxRuntimeDir("x")}, p.EarlierSandboxRuntimeDirs("x")...) {
+		dir := filepath.Dir(d)
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			conn, err := net.DialTimeout("unix", filepath.Join(dir, e.Name(), vmmconf.SocketFile), time.Second)
+			if err != nil {
+				continue
+			}
+			conn.Close()
+			add(e.Name())
+		}
+	}
+	entries, _ := os.ReadDir(p.SandboxesDir())
+	for _, e := range entries {
+		if errors.Is(vmmconf.WaitUnlocked(ctx, p.SandboxDataDir(e.Name()), 0), vmmconf.ErrLocked) {
+			add(e.Name())
+		}
 	}
 	return out
 }

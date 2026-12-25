@@ -41,7 +41,10 @@ func endedBy(sb *Sandbox, st backend.Status) (reason, msg string) {
 		return StopReasonHostMemory, "the host had no free memory, so its kernel stopped the sandbox; close other programs, then start it again with sandpit start " + sb.Name
 	}
 	msg = "the sandbox stopped"
-	if st.Message != "" {
+	switch {
+	case st.Unreachable:
+		msg += ": another program removed its runtime files"
+	case st.Message != "":
 		msg += ": " + cleanText(st.Message, 256)
 	}
 	return "", msg

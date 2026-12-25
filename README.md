@@ -114,8 +114,8 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
 
 The code also has these parts, but the first release will not contain them:
 
-- the vz backend for macOS on Apple silicon. See
-  [macOS](docs/install.md#macos).
+- the vz backend for macOS on Intel Macs and, as a preview, on Apple
+  silicon. See [macOS](docs/install.md#macos).
 - the openvmm backend for Windows, the Windows installer and the winget
   package. See [Windows](docs/install.md#windows).
 - the desktop app for Linux, macOS and Windows. See
@@ -128,7 +128,7 @@ The status of the microVM backends and of the newest features:
 | Feature | Status |
 | --- | --- |
 | MicroVMs: libkrun on Linux | Done. The Linux packages of a release contain the libkrun files. For a build from source, you build them yourself. The backend `auto` selects libkrun when the host has KVM. Only CI boots a microVM in the tests, because a boot needs `/dev/kvm`: see the jobs `kvm-smoke` and `e2e-libkrun`. These jobs run on x86-64 only. For Linux on Arm64, CI only builds the programs and the guest files, and boots no libkrun microVM. See [Prepare the host for the libkrun backend](docs/install.md#prepare-the-host-for-the-libkrun-backend). |
-| MicroVMs: Virtualization.framework on macOS | In the code, not in the releases. The `macos` CI job builds the vz backend and runs its unit tests. Only a self-hosted Mac with Apple silicon can boot it (`e2e-vz.yml`). The releases get macOS files after `e2e-vz.yml` passes once. See [macOS](docs/install.md#macos). |
+| MicroVMs: Virtualization.framework on macOS | In the code, not in the releases. The `macos` CI job builds the vz backend and runs its unit tests. The workflow `e2e-vz.yml` boots microVMs on the Intel macOS runners of GitHub and runs the end-to-end tests there. Apple silicon is a preview: the Apple silicon runners of GitHub cannot boot a microVM, and the tests have not passed on a Mac with Apple silicon yet. The releases get macOS files after `e2e-vz.yml` passes. See [macOS](docs/install.md#macos). |
 | MicroVMs: OpenVMM on Windows | In the code, not in the releases. The `windows` CI job builds the Windows programs on x64 and Arm64 and runs their unit tests. The GitHub runners have no Windows Hypervisor Platform, so only a self-hosted Windows host can boot a microVM (`e2e-openvmm.yml`). The releases get Windows files after these tests pass on a Windows host with the Windows Hypervisor Platform. See [Windows](docs/install.md#windows). |
 | Review mode | Done. `sandpit diff` and `sandpit apply` work on a running sandbox of each backend, and on a stopped gVisor sandbox. Start a stopped microVM sandbox first. See [Review mode](docs/workspaces.md#review-mode). |
 | OAuth logins | Done for Claude Code, Codex and Gemini CLI. See [OAuth logins](docs/credentials.md#oauth-logins). |

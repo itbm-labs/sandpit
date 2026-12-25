@@ -13,6 +13,9 @@ import (
 var (
 	probeKeychainFn = probeKeychain
 	findCryptersFn  = findCrypters
+	// probeWriteFn checks that a keychain that has no secrets of Sandpit
+	// takes a write, before a store without a record selects it.
+	probeWriteFn = probeKeychainWrite
 )
 
 // open implements Open.
@@ -47,6 +50,9 @@ func open(opts Options) (Store, error) {
 	switch idx.recordedBackend() {
 	case BackendKeychain:
 		kerr := probeKeychainFn()
+		if kerr == nil && len(idx.list()) == 0 {
+			kerr = probeWriteFn()
+		}
 		if kerr == nil {
 			return newServiceKeychainStore(opts.Service, idx), nil
 		}
@@ -64,7 +70,7 @@ func open(opts Options) (Store, error) {
 		// A secret file with no index record: keep using it.
 		return openFileStore(opts.FilePath, idx, findCryptersFn())
 	}
-	if err := probeKeychainFn(); err == nil {
+	if probeKeychainFn() == nil && probeWriteFn() == nil {
 		return newServiceKeychainStore(opts.Service, idx), nil
 	}
 	return openFileStore(opts.FilePath, idx, findCryptersFn())

@@ -1237,3 +1237,25 @@ func TestShortText(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultMemory(t *testing.T) {
+	const gib = 1 << 30
+	for _, tt := range []struct {
+		goos       string
+		host, want int64
+	}{
+		{"linux", 512 << 20, 512 << 20},
+		{"linux", 16 * gib, 8 * gib},
+		{"linux", 128 * gib, 32 * gib},
+		{"windows", 8 * gib, 4 * gib},
+		{"darwin", 4 * gib, 2 * gib},
+		{"darwin", 8 * gib, 4 * gib},
+		{"darwin", 16 * gib, 4 * gib},
+		{"darwin", 36 * gib, 9 * gib},
+		{"darwin", 192 * gib, 32 * gib},
+	} {
+		if got := defaultMemory(tt.goos, tt.host); got != tt.want {
+			t.Errorf("%s with %d MiB: %d MiB, want %d MiB", tt.goos, tt.host>>20, got>>20, tt.want>>20)
+		}
+	}
+}

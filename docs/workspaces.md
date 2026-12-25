@@ -530,6 +530,10 @@ The full 5 seconds can thus apply in these conditions:
 - Too many files change at the same time (more than 4096 paths).
 
 The `vz` and `openvmm` backends can also use old data for a short time.
+On the `vz` backend, the kernel can also use the old size of a file. A
+program that reads the file immediately after a host change can thus get
+only a part of the new data. The file watcher usually corrects this in less
+than one second.
 
 A program that has the old file open continues to use the old file, as on
 Linux without a sandbox.
@@ -616,6 +620,11 @@ Thus a write in the workspace by another guest user, or by a process with
 another group ID, gives the error "Operation not permitted". A change of
 the owner to root or to another guest user, for example
 `sudo chown root:root FILE`, gives the error "Invalid argument".
+
+On the vz backend, all files of the workspace belong to your user on the
+host, and to the `agent` user in the sandbox. A change of the owner in the
+sandbox, for example `sudo chown root:root FILE`, gives no error and has no
+effect.
 
 A daemon that runs as root gives the sandbox no user namespace. Root in
 the sandbox then makes files that belong to root on the host, in the

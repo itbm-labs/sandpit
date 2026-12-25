@@ -78,6 +78,9 @@ const (
 	DockerDir     = "docker"
 	ShadowDir     = "shadow"
 	GuestFilesDir = "guest-files"
+	// LockFile is the lock of the running helper (LockData). It has the
+	// PID of the helper.
+	LockFile = "helper.lock"
 )
 
 // ReviewDir is the folder of the review overlay of a gVisor sandbox. In
