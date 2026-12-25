@@ -288,6 +288,131 @@ export interface BrowserApproval {
 }
 
 /**
+ * Budget A limit for the tokens or the money of a sandbox.
+ */
+export interface Budget {
+    /**
+     * Action `alert` sends an alert when 80% and 100% of the budget are used.
+     * `block` also refuses more requests to the model APIs. Without
+     * it, it is `alert`.
+     */
+    "action"?: BudgetAction | null;
+
+    /**
+     * CostUsd The largest estimated cost in US dollars.
+     */
+    "cost_usd"?: number | null;
+
+    /**
+     * Period The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+     */
+    "period"?: BudgetPeriod | null;
+
+    /**
+     * Tokens The largest number of tokens, also those of the cache.
+     */
+    "tokens"?: number | null;
+}
+
+/**
+ * BudgetAction `alert` sends an alert when 80% and 100% of the budget are used.
+ * `block` also refuses more requests to the model APIs. Without
+ * it, it is `alert`.
+ */
+export enum BudgetAction {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetAction.
+     */
+    BudgetActionAlert = "alert",
+    BudgetActionBlock = "block",
+};
+
+/**
+ * BudgetPeriod The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+ */
+export enum BudgetPeriod {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetPeriod.
+     */
+    BudgetPeriodDay = "day",
+    BudgetPeriodMonth = "month",
+    BudgetPeriodTotal = "total",
+};
+
+/**
+ * BudgetStatus defines model for BudgetStatus.
+ */
+export interface BudgetStatus {
+    /**
+     * Blocked True when the daemon refuses more requests of the sandbox to the model APIs.
+     */
+    "blocked": boolean;
+
+    /**
+     * Budget A limit for the tokens or the money of a sandbox.
+     */
+    "budget": Budget;
+
+    /**
+     * Exceeded True when the sandbox used its budget.
+     */
+    "exceeded": boolean;
+
+    /**
+     * Limited True when the budget has a limit.
+     */
+    "limited": boolean;
+
+    /**
+     * Since The start of the period. It is missing for `total`.
+     */
+    "since"?: string | null;
+
+    /**
+     * Source Where the budget comes from.
+     */
+    "source": BudgetStatusSource;
+
+    /**
+     * UnpricedModels The models that `used_cost_usd` does not count, because Sandpit has no price for them.
+     */
+    "unpriced_models": string[] | null;
+
+    /**
+     * Until The time when the budget starts again. It is missing for `total`.
+     */
+    "until"?: string | null;
+    "used_cost_usd": number;
+    "used_tokens": number;
+}
+
+/**
+ * BudgetStatusSource Where the budget comes from.
+ */
+export enum BudgetStatusSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetStatusSource.
+     */
+    BudgetStatusSourceSandbox = "sandbox",
+    BudgetStatusSourceSettings = "settings",
+};
+
+/**
  * ClientAccess How the client of this request is connected, and its scope.
  */
 export interface ClientAccess {
@@ -676,6 +801,26 @@ export enum GetPolicyLogParamsDecision {
     GetPolicyLogParamsDecisionAllow = "allow",
     GetPolicyLogParamsDecisionDeny = "deny",
 };
+
+/**
+ * GetUsageParams defines parameters for GetUsage.
+ */
+export interface GetUsageParams {
+    /**
+     * Since The start of the time, in whole hours. Without it, the answer has all numbers that the daemon keeps.
+     */
+    "since"?: string | null;
+
+    /**
+     * By What one item stands for. Without it, it is `sandbox`.
+     */
+    "by"?: UsageGroup | null;
+
+    /**
+     * Sandbox Count only the sandbox with this ID or name. The sandbox can be removed already.
+     */
+    "sandbox"?: string | null;
+}
 
 /**
  * HostMount A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
@@ -3144,6 +3289,154 @@ export enum TokenScope {
     TokenScopeRead = "read",
     TokenScopeRun = "run",
 };
+
+/**
+ * UsageGroup What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+ */
+export enum UsageGroup {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for UsageGroup.
+     */
+    UsageGroupAgent = "agent",
+    UsageGroupDay = "day",
+    UsageGroupModel = "model",
+    UsageGroupSandbox = "sandbox",
+};
+
+/**
+ * UsageItem The usage of one sandbox, agent, model or day. It has only the names of its group.
+ */
+export interface UsageItem {
+    "agent"?: string | null;
+
+    /**
+     * CostUsd The estimated cost in US dollars. It is missing when no request has a price.
+     */
+    "cost_usd"?: number | null;
+
+    /**
+     * Day The day, for example `2026-01-31`.
+     */
+    "day"?: string | null;
+
+    /**
+     * IncompleteRequests The part of `requests` with no numbers or not the last ones, for example because the agent stopped the answer.
+     */
+    "incomplete_requests": number;
+
+    /**
+     * Model The name that the API gave. It is untrusted, but it has only the characters of a name. It is missing when the API gave none.
+     */
+    "model"?: string | null;
+
+    /**
+     * Provider The provider of the model, for example `anthropic`, or `other` for a host that Sandpit does not know.
+     */
+    "provider"?: string | null;
+
+    /**
+     * Removed True when the sandbox does not exist now.
+     */
+    "removed"?: boolean | null;
+
+    /**
+     * Requests The requests with an answer.
+     */
+    "requests": number;
+
+    /**
+     * Sandbox The name of the sandbox.
+     */
+    "sandbox"?: string | null;
+    "sandbox_id"?: string | null;
+
+    /**
+     * SubscriptionTokens The part of `tokens.total` that a subscription paid. It has no cost.
+     */
+    "subscription_tokens": number;
+
+    /**
+     * Tokens Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`.
+     */
+    "tokens": UsageTokens;
+
+    /**
+     * UnpricedModels The models that `cost_usd` does not count, because Sandpit has no price for them.
+     */
+    "unpriced_models"?: string[] | null;
+}
+
+/**
+ * UsageReport defines model for UsageReport.
+ */
+export interface UsageReport {
+    /**
+     * By What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+     */
+    "by": UsageGroup;
+
+    /**
+     * Items The items with the most tokens first. Days are in the order of the time.
+     */
+    "items": UsageItem[] | null;
+
+    /**
+     * PricesDate The date of the price table of Sandpit, for example `2026-01-31`. It is missing when no cost comes from this table.
+     */
+    "prices_date"?: string | null;
+    "since"?: string | null;
+
+    /**
+     * Total The usage of one sandbox, agent, model or day. It has only the names of its group.
+     */
+    "total": UsageItem;
+    "unread": UsageUnread[] | null;
+}
+
+/**
+ * UsageTokens Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`.
+ */
+export interface UsageTokens {
+    /**
+     * CacheRead The tokens of the prompts from the cache of the provider.
+     */
+    "cache_read": number;
+
+    /**
+     * CacheWrite The tokens of the prompts that went to the cache.
+     */
+    "cache_write": number;
+
+    /**
+     * Input The tokens of the prompts that did not use the cache.
+     */
+    "input": number;
+
+    /**
+     * Output The tokens that the models wrote, with their reasoning.
+     */
+    "output": number;
+
+    /**
+     * Reasoning The part of `output` that is reasoning.
+     */
+    "reasoning": number;
+    "total": number;
+}
+
+/**
+ * UsageUnread A provider whose answers to a sandbox the daemon cannot count.
+ */
+export interface UsageUnread {
+    "provider": string;
+    "sandbox": string;
+    "sandbox_id": string;
+}
 
 /**
  * Volume defines model for Volume.

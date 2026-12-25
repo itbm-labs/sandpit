@@ -7,6 +7,9 @@ export {
     ApprovalKind,
     ApprovalState,
     BackendInfoKind,
+    BudgetAction,
+    BudgetPeriod,
+    BudgetStatusSource,
     ClientAccessTransport,
     DriverPluginState,
     EventSinkFormat,
@@ -45,6 +48,7 @@ export {
     SecretLoginMethod,
     SecretOAuthOrigin,
     TokenScope,
+    UsageGroup,
     VolumeStorage,
     WorkspaceMode
 } from "./models.js";
@@ -56,6 +60,8 @@ export type {
     ApprovalSettings,
     BackendInfo,
     BrowserApproval,
+    Budget,
+    BudgetStatus,
     ClientAccess,
     CloneInfo,
     CustomSecretSpec,
@@ -68,6 +74,7 @@ export type {
     Event,
     EventSink,
     GetPolicyLogParams,
+    GetUsageParams,
     HostMount,
     Kit,
     KitApproval,
@@ -130,5 +137,9 @@ export type {
     TemplateRef,
     TemplateSave,
     Token,
+    UsageItem,
+    UsageReport,
+    UsageTokens,
+    UsageUnread,
     Volume
 } from "./models.js";

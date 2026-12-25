@@ -52,6 +52,8 @@ export interface MockState {
    * sandbox ID. A sandbox with no entry has the state ready.
    */
   displayState: Record<string, { state: "starting" | "failed"; error?: string }>;
+  /** budgets are the budgets of the sandboxes themselves, by sandbox ID (UsageService.SetBudget). */
+  budgets: Record<string, api.Budget>;
   /** displayInput are the key and pointer events that the mock VNC servers got. */
   displayInput: RFBInput;
   /**
@@ -558,6 +560,7 @@ export function demoState(now: number): MockState {
     execs: {},
     displays: {},
     displayState: {},
+    budgets: {},
     displayInput: { keys: [], clicks: [], cutText: 0 },
     update: {
       enabled: true,
