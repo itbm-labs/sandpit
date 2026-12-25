@@ -32,6 +32,14 @@ func TestMountHome(t *testing.T) {
 		}
 	}
 
+	// The user of the host does not change the home folder on Windows, where a
+	// daemon has no UID (hostIDs) and a folder has no owner with a UID.
+	if hostOS == "windows" {
+		if got := te.mi.guestHome(CreateRequest{Workspace: ws}, ModeDirect); got != agentHome {
+			t.Errorf("a workspace on Windows: %s", got)
+		}
+		return
+	}
 	// A root daemon: the agent runs as root for a workspace of root, and as
 	// the agent user with no workspace.
 	te.mi.uid = 0
