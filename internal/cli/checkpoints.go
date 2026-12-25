@@ -627,6 +627,12 @@ func (a *app) cancelCheckpointOp(ctx context.Context, c *client.Client, what, na
 // checkpointErr explains the answer of an older daemon, which has no
 // endpoints for checkpoints and forks. It returns another error as it is.
 func (a *app) checkpointErr(err error) error {
+	return a.oldDaemonErr(err, "no checkpoints and forks")
+}
+
+// oldDaemonErr explains the answer of a daemon that has no endpoint for a
+// call. lacks tells what it does not have. It returns another error as it is.
+func (a *app) oldDaemonErr(err error, lacks string) error {
 	var e *client.Error
 	if !errors.As(err, &e) || e.Status != http.StatusNotFound || !strings.HasPrefix(e.Message, "no API endpoint") {
 		return err
@@ -635,7 +641,7 @@ func (a *app) checkpointErr(err error) error {
 	if a.remote() {
 		hint = "Update Sandpit on the server, then restart its daemon: sandpit daemon stop, then sandpit daemon start"
 	}
-	return &sandpitError{msg: "the daemon is older than this CLI and has no checkpoints and forks", hint: hint}
+	return &sandpitError{msg: "the daemon is older than this CLI and has " + lacks, hint: hint}
 }
 
 // completeCheckpoints completes a sandbox for the first argument, and its
