@@ -28,19 +28,23 @@ or the trust of the folder, because Sandpit answers these questions in the
 sandbox. See
 [First start of an agent](configuration.md#first-start-of-an-agent).
 
+OpenCode installs a package from the npm registry at its first start in a
+sandbox. Its screen can stay empty for some time, mainly on the gVisor
+backend.
+
 ### Give arguments to the agent
 
 The arguments after `--` go to the agent:
 
 ```console
-$ sandpit run claude -- --model opus
+$ sandpit run claude -- --verbose
 ```
 
 - The arguments belong to this run only. The sandbox does not keep them, and
   the next `sandpit run claude` starts the agent with no arguments.
 - When the agent of the sandbox runs already, it cannot get new arguments.
   `sandpit run` tells you so, and asks if it can attach with no arguments.
-  With no terminal, or with `--no-input`, the command fails.
+  With `--no-input`, the command fails.
 - To keep arguments in a sandbox, give them to
   `sandpit create claude -- ARGS`. Each start of the agent in this sandbox
   then uses them, also a start of the desktop app. The arguments of a
@@ -52,7 +56,9 @@ $ sandpit run claude -- --model opus
 
 When the input or the output of `sandpit run` is not a terminal, the agent
 gets no terminal in the sandbox. The output has no control characters of a
-terminal, and the agent reads the input of the command:
+terminal, and the agent reads the input of the command. This run does not
+use the terminal session of the agent, so it also works while the agent runs
+in another terminal:
 
 ```console
 $ sandpit run shell -- -c 'npm test' > test.log

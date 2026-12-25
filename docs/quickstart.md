@@ -253,7 +253,7 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | Start in the background | `sandpit run claude --detach`, then `sandpit attach claude-my-app` |
 | Continue the last conversation | `sandpit run claude --continue` |
 | Give the agent one task with no terminal | `sandpit run claude --prompt "fix the failing test"` |
-| Give arguments to the agent, for this run only | `sandpit run claude -- --model opus` |
+| Give arguments to the agent, for this run only | `sandpit run claude -- --verbose` |
 | Give the sandbox your own instructions, skills and commands | `sandpit run claude --agent-config` |
 | Use another folder | `sandpit run claude ~/src/other-app` |
 | Use no host folder | `sandpit run claude --mode mountless` |

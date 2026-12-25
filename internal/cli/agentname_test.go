@@ -65,15 +65,15 @@ func TestAgentFlagHint(t *testing.T) {
 		args []string
 		want string // "" for no hint about the agent
 	}{
-		{[]string{"run", "claude", "--model", "opus"}, "If --model is a flag of the agent, put it after --: sandpit run claude -- --model opus. Run 'sandpit run --help'."},
-		{[]string{"run", "claude", "--model=opus", "--name", "x"}, "put it after --: sandpit run claude -- --model=opus."},
+		{[]string{"run", "claude", "--model", "fast"}, "If --model is a flag of the agent, put it after --: sandpit run claude -- --model fast. Run 'sandpit run --help'."},
+		{[]string{"run", "claude", "--model=fast", "--name", "x"}, "put it after --: sandpit run claude -- --model=fast."},
 		{[]string{"--no-input", "run", "--verbose", "--name", "x"}, "put it after --: sandpit run -- --verbose."},
 		{[]string{"create", "Codex", "-m", "o 3"}, "If -m is a flag of the agent, put it after --: sandpit create codex -- -m 'o 3'."},
 		// The other words of the command line, and a value that can be a
 		// secret, do not go to the log.
 		{[]string{"run", "claude", "-e", "A=hush1", "--api-key", "hush2"}, "sandpit run claude -- --api-key ...."},
 		{[]string{"run", "claude", "--api-key=hush2"}, "sandpit run claude -- --api-key ...."},
-		{[]string{"ls", "--model", "opus"}, ""},
+		{[]string{"ls", "--model", "fast"}, ""},
 	} {
 		h := newHarness(t)
 		h.mustRun(125, tc.args...)
