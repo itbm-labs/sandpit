@@ -30,6 +30,9 @@ type Deps struct {
 	Stderr io.Writer
 	// Getenv reads an environment variable of the CLI process.
 	Getenv func(string) string
+	// LookupEnv is Getenv that also tells if the variable is set. Nil uses
+	// Getenv, or os.LookupEnv when that is nil too.
+	LookupEnv func(string) (string, bool)
 	// Getwd returns the current folder.
 	Getwd func() (string, error)
 	// NewClient makes an API client for a host value ("" is the local
@@ -109,6 +112,13 @@ func newApp(d Deps) *app {
 	}
 	if d.Stderr == nil {
 		d.Stderr = os.Stderr
+	}
+	switch getenv := d.Getenv; {
+	case d.LookupEnv != nil:
+	case getenv == nil:
+		d.LookupEnv = os.LookupEnv
+	default:
+		d.LookupEnv = func(k string) (string, bool) { v := getenv(k); return v, v != "" }
 	}
 	if d.Getenv == nil {
 		d.Getenv = os.Getenv

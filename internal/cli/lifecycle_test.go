@@ -90,7 +90,7 @@ func TestRunDefaultsAndMountless(t *testing.T) {
 	if code := h.run("run", "claude", "--mount", "src:relative"); code != 125 {
 		t.Fatalf("bad mount: exit %d", code)
 	}
-	if code := h.run("run", "claude", "--env", "NOVALUE"); code != 125 {
+	if code := h.run("run", "claude", "--env", "NO VALUE"); code != 125 {
 		t.Fatalf("bad env: exit %d", code)
 	}
 }

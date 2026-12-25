@@ -342,6 +342,55 @@ After that, you can remove the variable from your shell.
 For the `aws` service, `import-env` reads the three variables of an AWS key
 together. See [Amazon Bedrock](#amazon-bedrock).
 
+## Give a sandbox environment variables
+
+`sandpit run`, `sandpit create` and `sandpit exec` have options for
+variables that are not secret:
+
+| Option | What the sandbox gets |
+| --- | --- |
+| `-e NAME=VALUE` | The variable with this value. |
+| `-e NAME` | The variable with the value that it has in your shell. |
+| `--env-file FILE` | The variables of a file. |
+
+```console
+$ sandpit run claude -e LOG_LEVEL=debug -e CI --env-file dev.env
+```
+
+An env file has the format of `docker run --env-file`:
+
+```text
+# A comment.
+LOG_LEVEL=debug
+REGION
+```
+
+- Each line has `NAME=VALUE`, or only `NAME` to take the value of your shell.
+- The value is the rest of the line as it is. Quotes are a part of the value.
+  The CLI shows a warning for a value with quotes.
+- A value of `-e` wins over a value of a file. A later file wins over an
+  earlier file.
+- When a variable is not set in your shell, the sandbox does not get it, and
+  the CLI shows a warning.
+- The CLI reads the file on your computer, also for a remote host.
+- An env file has at most 1 MiB, and a sandbox has at most 256 variables.
+
+`-e NAME` and `--env-file` never copy a credential. When a name is a variable
+of a [built-in service](#built-in-services) or of a
+[custom secret](#custom-secrets), the command stops:
+
+```text
+Error: ANTHROPIC_API_KEY (from line 2 of dev.env) is a variable of the credential service anthropic, so the sandbox must not get its value
+```
+
+Remove the line, and store the value on the host with `sandpit secret set`.
+Other values of the file go into the sandbox, and each program in the
+sandbox can read them. So do not use a file with the passwords of your
+project.
+
+The variables of `run` and `create` are fixed when the command makes the
+sandbox.
+
 ## OAuth logins
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API key:

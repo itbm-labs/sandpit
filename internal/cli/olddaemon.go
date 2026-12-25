@@ -18,6 +18,10 @@ var newCreateFields = []struct {
 	set           func(api.SandboxCreate) bool
 }{
 	{"ports", "--publish", func(r api.SandboxCreate) bool { return r.Ports != nil }},
+	{"workdir", "--workdir", func(r api.SandboxCreate) bool { return r.Workdir != nil }},
+	{"pull", "--pull", func(r api.SandboxCreate) bool { return r.Pull != nil }},
+	{"allow_network", "--allow-network", func(r api.SandboxCreate) bool { return r.AllowNetwork != nil }},
+	{"deny_network", "--deny-network", func(r api.SandboxCreate) bool { return r.DenyNetwork != nil }},
 }
 
 // oldDaemonErr returns the error of a create. When a daemon of an earlier

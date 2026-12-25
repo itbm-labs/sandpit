@@ -36,8 +36,15 @@ type createFlags struct {
 	worktree string
 	mounts   []string
 	shadows  []string
-	env      []string
-	publish  []string
+	env      envOptions
+	// envSet is the result of env, from buildCreate (checkCopiedEnv).
+	envSet  envSet
+	publish []string
+	workdir string
+	pull    string
+	// The network rules of the sandbox (createrules.go).
+	allowNet []string
+	denyNet  []string
 	detach   bool
 	noStart  bool
 	// The SSH agent forwarding (see sshAgentRequest).
@@ -54,7 +61,7 @@ type createFlags struct {
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -66,8 +73,11 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
-	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
+	f.env.register(fs, "the agent")
+	fs.StringVarP(&f.workdir, "workdir", "w", "", "folder where the agent and the commands start: a path in the workspace, or an absolute path in the sandbox (default: the workspace)")
+	fs.StringVar(&f.pull, "pull", "", "when to pull the template: always, missing or never (default missing)")
 	registerPublish(fs, &f.publish)
+	registerNetworkRules(fs, &f.allowNet, &f.denyNet)
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
@@ -409,17 +419,24 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		sh := append([]string(nil), f.shadows...)
 		req.Shadows = &sh
 	}
-	if len(f.env) > 0 {
-		env := map[string]string{}
-		for _, kv := range f.env {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return req, usagef(cmd, "bad --env %q: use K=V", kv)
-			}
-			env[k] = v
-		}
-		req.Env = &env
+	env, err := a.readEnv(cmd, f.env)
+	if err != nil {
+		return req, err
 	}
+	f.envSet, req.Env = env, env.request()
+	if f.workdir != "" {
+		req.Workdir = &f.workdir
+	}
+	switch p := api.SandboxCreatePull(f.pull); {
+	case f.pull == "":
+	case !p.Valid():
+		return req, usagef(cmd, "unknown --pull %q: use always, missing or never", f.pull)
+	case len(f.kit.kits) > 0:
+		return req, usagef(cmd, "--pull does not work with --kit: the image of the sandbox comes from its workload kit")
+	default:
+		req.Pull = &p
+	}
+	req.AllowNetwork, req.DenyNetwork = listPtr(splitList(f.allowNet)), listPtr(splitList(f.denyNet))
 	ports, err := createPorts(f.publish)
 	if err != nil {
 		return req, err
@@ -896,6 +913,9 @@ terminal closes. Run returns the exit code of the agent.`,
 					}
 					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 				}
+				if err := a.checkCopiedEnv(ctx, c, f.envSet, f.name); err != nil {
+					return err
+				}
 				if sb, err = a.createSandbox(ctx, c, req); err != nil {
 					return oldDaemonErr(err, req)
 				}
@@ -912,6 +932,12 @@ terminal closes. Run returns the exit code of the agent.`,
 					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. To change its kits, run: sandpit recreate %s --kit REF", clean(sb.Name), clean(sb.Name))
 				case changed || kitsChanged:
 					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
+				}
+			}
+			if exists {
+				// Before the start, so that the first connection obeys them.
+				if err := a.addNetworkRules(ctx, c, sb, req); err != nil {
+					return err
 				}
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
@@ -989,6 +1015,9 @@ the sandbox. To change them, use sandpit recreate.`,
 			}
 			c, err := a.client()
 			if err != nil {
+				return err
+			}
+			if err := a.checkCopiedEnv(cmd.Context(), c, f.envSet, f.name); err != nil {
 				return err
 			}
 			sb, err := a.createSandbox(cmd.Context(), c, req)

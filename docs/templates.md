@@ -315,6 +315,29 @@ stays, with its digest as its reference, and the daemon removes it when the
 last sandbox that uses it is removed, or at the next daemon start. A
 template that has a tag stays until you remove it with `sandpit template rm`.
 
+### When a new sandbox pulls its template
+
+`sandpit run` and `sandpit create` pull the template of a new sandbox when
+the host does not have it. To change this, use `--pull`:
+
+| Value | What the daemon does |
+| --- | --- |
+| `missing` | It pulls the template when the host does not have it. This is the default. |
+| `always` | It pulls the template each time. So you get the new image of a tag that moved. When the pull fails, the command fails. |
+| `never` | It does not pull the template. When the host does not have it, the command fails. |
+
+```console
+$ sandpit run claude --template registry.example.com/team/claude-pg:1 --pull always
+```
+
+- The daemon never pulls an official agent template, because the CLI builds
+  it on your computer. With `always`, the sandbox uses the template that the
+  host has. With `never`, the CLI does not build a missing template.
+- A sandbox that exists keeps its template.
+- `--pull` does not work with `--kit`.
+
+### Local images
+
 `sandpit template pull` also accepts a local image:
 
 | Reference | Source |

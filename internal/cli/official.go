@@ -138,6 +138,11 @@ func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.Sand
 			return nil
 		}
 	}
+	if req.Pull != nil && *req.Pull == api.SandboxCreatePullNever {
+		// The daemon tells that the template is not there, and how to
+		// build it.
+		return nil
+	}
 	if sb, err := a.findSandbox(ctx, c, req); err != nil || sb != nil {
 		return nil
 	}

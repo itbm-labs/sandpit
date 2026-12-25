@@ -219,6 +219,23 @@ a running sandbox. The daemon refuses a rule with the opposite decision for
 the same kind, hosts and scope as an existing rule. Remove the old rule
 first.
 
+To add rules when you make a sandbox, use `--allow-network` and
+`--deny-network` of `sandpit run` and `sandpit create`:
+
+```console
+$ sandpit run claude --allow-network api.stripe.com:443 --deny-network telemetry.example.com
+```
+
+- Each host becomes one network rule of that sandbox, as with `--sandbox`.
+  Repeat the option, or separate the hosts with commas.
+- The rules are in place before the sandbox starts, so its first connection
+  obeys them.
+- When a rule is not correct, or when the
+  [organisation policy](#organisation-policy) does not allow it, the command
+  makes no sandbox.
+- For a sandbox that exists, `run` adds the rules that the sandbox does not
+  have.
+
 `sandpit policy rm --sandbox NAME` removes all your rules of one sandbox.
 `sandpit policy reset` removes all your rules, the approval rules and the env
 rules, global and for each sandbox, and sets the `balanced` preset.
