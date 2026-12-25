@@ -31,13 +31,15 @@ const (
 	buildReadAhead int64 = 128 << 20
 )
 
-// buildTarget is the new base disk of a builder VM. Stage 0 makes its file
-// system and mounts it. With a build target, sandpit-init serves only
+// buildTarget is the new disk of a builder VM: a base disk, or a layers disk
+// above a base disk. Stage 0 makes its file system and mounts it. With a build target, sandpit-init serves only
 // hello, health, shutdown and guestproto.OpDiskBuild, and the hello answer
 // lists guestproto.FeatureDiskBuild. A sandbox has no build target, so its
 // hello answer does not list the feature, and it refuses the operation.
 type buildTarget struct {
-	// dir is the root folder of the file system of the disk.
+	// dir is the folder for the files of the layers: the root folder of
+	// the new base disk, or the overlay with the new layers disk above its
+	// base disk.
 	dir string
 	// finish runs after the layers are in dir: it writes the data to the
 	// disk and makes the file system read-only. Nil does nothing.
@@ -80,7 +82,7 @@ func (a *agent) featureList() []string {
 }
 
 // diskBuild handles guestproto.OpDiskBuild. In a builder VM, it unpacks
-// the layers that the daemon sends into the new base disk, with the unpack
+// the layers that the daemon sends into the new disk, with the unpack
 // package of the templates. Thus the parser of the untrusted layers runs
 // in the VM, not on the host. The guestproto package describes the stream.
 // In a sandbox, diskBuild refuses the call.

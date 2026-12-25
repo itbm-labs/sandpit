@@ -10,6 +10,8 @@
 //
 //   - DiskImager: the guest boots from the read-only base disk of the
 //     template (Image.BaseDisk), not from an unpacked root file system.
+//   - DiskStacker: the driver can start a sandbox from a base disk and a
+//     second disk above it (Image.LayersDisk).
 //   - RootfsStacker: the driver can start a sandbox from an unpacked root
 //     file system in several folders (Image.RootfsDirs).
 //   - DeviceDiskLimit: the size of the disk device is the disk limit. The
@@ -22,9 +24,10 @@
 //     one file, so that a move to another host can copy the disk image.
 //
 // The microVM driver (package backend/microvm, the backends libkrun, vz
-// and openvmm) implements DiskImager, DeviceDiskLimit and ChangeExporter
-// (with an export VM). It also implements templates.DiskBuilder: it makes
-// the base disks of the templates. The gVisor driver implements
+// and openvmm) implements DiskImager, DiskStacker, DeviceDiskLimit and
+// ChangeExporter (with an export VM). It also implements
+// templates.DiskBuilder and templates.LayersDiskBuilder: it makes the disks
+// of the templates. The gVisor driver implements RootfsStacker,
 // ChangeExporter and ReviewReader.
 package backend
 
@@ -88,6 +91,11 @@ type Image struct {
 	// file. All sandboxes of the template share it. Only a DiskImager
 	// driver uses it. It is empty for the other drivers.
 	BaseDisk string `json:"base_disk,omitempty"`
+	// LayersDisk is a second read-only disk above BaseDisk, with the
+	// changes of the upper layers of the template. BaseDisk then has only
+	// the lower layers, and other templates share it. Only a DiskStacker
+	// driver gets it. It is empty when BaseDisk has all the layers.
+	LayersDisk string `json:"layers_disk,omitempty"`
 }
 
 // Rootfs returns the folders of the unpacked root file system, the lowest
@@ -209,6 +217,19 @@ type DiskImager interface {
 	// UsesBaseDisk tells that Start needs Image.BaseDisk. A DiskImager
 	// returns true.
 	UsesBaseDisk() bool
+}
+
+// DiskStacker is an optional interface of a DiskImager. A driver that
+// implements it can start a sandbox from two disks of the template:
+// Image.BaseDisk with the lower layers, and Image.LayersDisk with the
+// changes of the others. It also makes the second disk: it implements
+// templates.LayersDiskBuilder. The microVM drivers implement it.
+type DiskStacker interface {
+	// StacksDisks tells if a sandbox with this number of mounts can have
+	// the second disk. A virtual machine can have a limit of devices, and
+	// the disk and each mount are a device. When StacksDisks returns
+	// false, the sandbox needs one disk with all the layers.
+	StacksDisks(mounts int) bool
 }
 
 // RootfsStacker is an optional interface of a Driver. A driver that

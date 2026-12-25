@@ -212,6 +212,8 @@ const (
 	BootModeBuild = "build"
 	// DiskSerialBase is the serial of the read-only base disk.
 	DiskSerialBase = "sandpit-base"
+	// DiskSerialLayers is the serial of the read-only layers disk.
+	DiskSerialLayers = "sandpit-layers"
 	// DiskSerialRW is the serial of the read-write disk.
 	DiskSerialRW = "sandpit-rw"
 )
@@ -467,11 +469,16 @@ type BootConfig struct {
 	// Mode is BootModeSandbox, BootModeBuild or BootModeExport.
 	Mode string `json:"mode"`
 	// BaseSerial is the serial of the read-only base disk, normally
-	// DiskSerialBase.
+	// DiskSerialBase. A builder VM has it only when it makes a layers disk.
 	BaseSerial string `json:"base_serial"`
+	// LayersSerial is the serial of the read-only layers disk, normally
+	// DiskSerialLayers. It has the changes of the layers of the template
+	// that are not on the base disk. Empty means that the base disk has all
+	// the layers. Only a sandbox can have it.
+	LayersSerial string `json:"layers_serial,omitempty"`
 	// RWSerial is the serial of the read-write disk, normally DiskSerialRW.
-	// A builder VM has one disk, the new base disk: RWSerial gives its
-	// serial, and BaseSerial is empty. An export VM also has one disk, the
+	// In a builder VM, it is the new disk: a base disk, or with BaseSerial
+	// the layers disk above that base disk. An export VM has one disk, the
 	// read-write disk of the sandbox.
 	RWSerial string `json:"rw_serial"`
 	// Shares are the virtio-fs shares that stage 0 mounts.

@@ -225,6 +225,18 @@ type DiskBuilder interface {
 	BuildDisk(ctx context.Context, layers []Layer, dst string) error
 }
 
+// LayersDiskBuilder is an optional interface of a DiskBuilder. With it, the
+// templates share the base disk of their lower layers. The microVM drivers
+// implement it.
+type LayersDiskBuilder interface {
+	// BuildLayersDisk writes an ext4 file system into dst with only the
+	// changes of the layers to the files of the disk base. BuildDisk or an
+	// earlier version of it made base, and BuildLayersDisk must not change
+	// it. The rules for dst are those of BuildDisk. A sandbox starts from
+	// both disks (backend.DiskStacker).
+	BuildLayersDisk(ctx context.Context, base string, layers []Layer, dst string) error
+}
+
 // PullOptions select the artefacts that PullWith makes. The zero value
 // makes the unpacked root file system, as Pull does.
 type PullOptions struct {

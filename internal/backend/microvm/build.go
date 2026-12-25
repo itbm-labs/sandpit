@@ -34,6 +34,9 @@ import (
 // receives the layer blobs over vsock (guestproto.OpDiskBuild) and unpacks
 // them. The host thus never parses the tar streams of an image.
 //
+// BuildLayersDisk makes the layers disk of a template in the same way. Its
+// VM has the base disk below it as a second disk, read-only.
+//
 // The work folder of a builder VM is <runtime>/build/<id>. It holds the
 // runtime folder of the helper (run) and the boot share (boot). BuildDisk
 // removes it at the end.
@@ -73,7 +76,23 @@ const copyChunk = 256 << 10
 // the length of dst and does not replace the file. When BuildDisk returns,
 // the helper of the builder VM has ended, so nothing writes to dst any
 // more.
-func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst string) (err error) {
+func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst string) error {
+	return d.buildDisk(ctx, "", layers, dst)
+}
+
+// BuildLayersDisk implements templates.LayersDiskBuilder: it writes an ext4
+// file system with the changes of the layers to the files of base into dst,
+// as BuildDisk does. The VM cannot write to base.
+func (d *driver) BuildLayersDisk(ctx context.Context, base string, layers []templates.Layer, dst string) error {
+	if err := checkBaseDisk(base); err != nil {
+		return err
+	}
+	return d.buildDisk(ctx, base, layers, dst)
+}
+
+// buildDisk makes a base disk, or the layers disk above base when it is not
+// empty.
+func (d *driver) buildDisk(ctx context.Context, base string, layers []templates.Layer, dst string) (err error) {
 	if _, err := checkBuildTarget(dst); err != nil {
 		return err
 	}
@@ -91,6 +110,13 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 		MemoryMiB: builderMemoryMiB,
 		Disks:     []vmspec.Disk{{ID: guestproto.DiskSerialRW, Path: dst}},
 	}
+	bc := &guestproto.BootConfig{Mode: guestproto.BootModeBuild, RWSerial: guestproto.DiskSerialRW}
+	if base != "" {
+		// A guest agent of an earlier release refuses a builder VM with a
+		// base disk, so it never makes a disk with only some of the files.
+		bc.BaseSerial = guestproto.DiskSerialBase
+		vm.Disks = append(vm.Disks, vmspec.Disk{ID: bc.BaseSerial, Path: base, ReadOnly: true})
+	}
 	if err := d.setVMM(vm); err != nil {
 		return err
 	}
@@ -106,7 +132,6 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 	if err := os.Mkdir(run, 0o700); err != nil {
 		return err
 	}
-	bc := &guestproto.BootConfig{Mode: guestproto.BootModeBuild, RWSerial: guestproto.DiskSerialRW}
 	if err := bc.Validate(); err != nil {
 		return err
 	}

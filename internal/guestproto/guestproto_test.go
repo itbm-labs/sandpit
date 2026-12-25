@@ -165,6 +165,9 @@ func TestJSONRoundTrip(t *testing.T) {
 		`"shadows":[{"index":0,"guest_path":"/w/node_modules"}],`+
 		`"net":{"mac":"02:00:00:00:00:01","address":"192.168.127.2/30","gateway":"192.168.127.1","mtu":1500},`+
 		`"docker_dir":"/var/lib/docker"}`)
+	roundTrip(t, BootConfig{Mode: BootModeSandbox, BaseSerial: "a", LayersSerial: "b", RWSerial: "c"},
+		`{"mode":"sandbox","base_serial":"a","layers_serial":"b","rw_serial":"c","shares":null,"shadows":null,`+
+			`"net":{"mac":"","address":"","gateway":"","mtu":0},"docker_dir":""}`)
 	roundTrip(t, BootConfig{Mode: BootModeBuild},
 		`{"mode":"build","base_serial":"","rw_serial":"","shares":null,"shadows":null,`+
 			`"net":{"mac":"","address":"","gateway":"","mtu":0},"docker_dir":""}`)
@@ -303,6 +306,7 @@ func TestWireValues(t *testing.T) {
 		{BootModeSandbox, "sandbox"},
 		{BootModeBuild, "build"},
 		{DiskSerialBase, "sandpit-base"},
+		{DiskSerialLayers, "sandpit-layers"},
 		{DiskSerialRW, "sandpit-rw"},
 		{FSCreate, "create"},
 		{FSWrite, "write"},
