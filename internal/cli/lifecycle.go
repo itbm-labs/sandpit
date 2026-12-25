@@ -828,7 +828,7 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	}
 	isTerm := a.term.StdinIsTerminal()
 	if isTerm {
-		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
+		a.infof("Attached to %s.%s", clean(sb.Name), a.detachHint("to detach"))
 	}
 	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
 	var ex *exitError
@@ -923,6 +923,7 @@ the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. When the daemon restarts, run connects to the agent again.
+To detach with other keys, use --detach-keys or the setting detach_keys.
 Run returns the exit code of the agent.
 
 Press Ctrl-C during the create to cancel it. The daemon then removes the new
@@ -1000,6 +1001,7 @@ sandbox.`,
 	}
 	f.register(cmd.Flags())
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
+	a.addDetachKeys(cmd)
 	return cmd
 }
 
@@ -1088,12 +1090,13 @@ A sandbox that existed before stays.`,
 }
 
 func (a *app) attachCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "attach NAME",
 		Short: "Attach to the agent session of a sandbox",
 		Long: `Attach connects the terminal to the agent session of a sandbox. It starts
 the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps
-running, also when the terminal closes.
+running, also when the terminal closes. To detach with other keys, use
+--detach-keys or the setting detach_keys.
 
 When the daemon restarts, attach connects again for up to 30 seconds.`,
 		Args:              exactArgs(1, "one sandbox NAME"),
@@ -1115,6 +1118,8 @@ When the daemon restarts, attach connects again for up to 30 seconds.`,
 			return err
 		},
 	}
+	a.addDetachKeys(cmd)
+	return cmd
 }
 
 func (a *app) lsCmd() *cobra.Command {

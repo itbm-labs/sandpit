@@ -108,6 +108,9 @@ type app struct {
 	// ctx is the context of a command that uses the daemon (needsDaemon),
 	// else nil. With it, client prepares the local daemon (readyLocal).
 	ctx context.Context
+	// detachSeq are the keys that end an attach, or nil before the first
+	// use (see detachKeys).
+	detachSeq *[]byte
 }
 
 func newApp(d Deps) *app {

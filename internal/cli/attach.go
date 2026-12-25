@@ -25,7 +25,7 @@ type attachOpts struct {
 	tty bool
 	// stdin sends stdin to the session.
 	stdin bool
-	// detachKeys turns on Ctrl-P Ctrl-Q (TTY sessions only).
+	// detachKeys turns on the keys that detach (TTY sessions only).
 	detachKeys bool
 	// closeStdin sends close-stdin at EOF of stdin.
 	closeStdin bool
@@ -51,7 +51,7 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 			opts.Cols, opts.Rows = cols, rows
 		}
 		if o.detachKeys && isTerm && o.stdin {
-			opts.DetachKeys = client.DefaultDetachKeys
+			opts.DetachKeys = a.detachKeys()
 		}
 	}
 	var in *sessionInput

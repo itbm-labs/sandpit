@@ -37,8 +37,9 @@ sandbox that does not run.
 
 With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
 signal to the CLI, for example when the terminal closes, also detaches: the
-command keeps running. Without -t, the CLI sends signals (for example
-Ctrl-C) to the command.`,
+command keeps running. To detach with other keys, use --detach-keys or the
+setting detach_keys. Without -t, the CLI sends signals (for example Ctrl-C)
+to the command.`,
 		Example: `  sandpit exec -it claude-my-app -- bash
   sandpit exec claude-my-app -- git status
   echo data | sandpit exec -i claude-my-app -- wc -c
@@ -119,6 +120,7 @@ Ctrl-C) to the command.`,
 	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "environment variable K=V (repeatable)")
 	cmd.Flags().StringVarP(&workdir, "workdir", "w", "", "working folder in the sandbox")
 	cmd.Flags().StringVarP(&user, "user", "u", "", "user name or UID in the sandbox (default: the agent user)")
+	a.addDetachKeys(cmd)
 	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
 	return cmd
 }

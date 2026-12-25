@@ -129,6 +129,7 @@ var keyInfo = map[string]struct {
 	"credential_helpers.pass_env":     {AppliesNow, "The variables of the daemon that a credential helper gets."},
 	"drivers.plugins":                 {AppliesRestart, "The backend drivers in separate programs."},
 	"updates.check":                   {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
+	"detach_keys":                     {AppliesNow, "The keys that detach a terminal, for example ctrl-a,d. Empty turns them off."},
 }
 
 // hostOnlyKeys are the keys, or the groups of keys, with Key.HostOnly. The

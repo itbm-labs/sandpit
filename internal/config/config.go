@@ -76,6 +76,7 @@
 //	      sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 //	updates:
 //	  check: false            # look for a new version one time each day
+//	detach_keys: ctrl-p,ctrl-q  # empty: off
 //
 // The parts of the daemon read the settings at different times. The doc
 // comment of Live tells when a change of each new key applies.
@@ -101,6 +102,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/detachkeys"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -168,6 +170,10 @@ type Settings struct {
 	Drivers Drivers `yaml:"drivers" json:"drivers"`
 	// Updates configures the hint about new versions of Sandpit.
 	Updates Updates `yaml:"updates" json:"updates"`
+	// DetachKeys are the keys that end an attach and leave the session
+	// running, in the syntax of package detachkeys. Empty turns them off.
+	// Only the CLI uses them, from the file of its own computer.
+	DetachKeys string `yaml:"detach_keys" json:"detach_keys"`
 }
 
 // OAuth configures the OAuth logins of agents. The daemon keeps the
@@ -935,6 +941,7 @@ func Defaults() Settings {
 			Helper:      MCPHelper{Resources: Resources{CPUs: DefaultMCPHelperCPUs, Memory: DefaultMCPHelperMemory}},
 		},
 		CredentialHelpers: CredentialHelpers{Timeout: Duration(DefaultHelperTimeout)},
+		DetachKeys:        detachkeys.Default,
 	}
 }
 
@@ -1072,6 +1079,9 @@ func (s Settings) Validate() error {
 	}
 	if err := s.CredentialHelpers.validate(); err != nil {
 		return err
+	}
+	if _, err := detachkeys.Parse(s.DetachKeys); err != nil {
+		return fmt.Errorf("detach_keys: %w", err)
 	}
 	return s.Drivers.validate()
 }

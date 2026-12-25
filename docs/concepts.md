@@ -410,7 +410,8 @@ in the workspace folder.
 - The session keeps the last 256 KiB of output. When you attach again, you
   see this output first.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
-  detach, press Ctrl-P, then Ctrl-Q.
+  detach, press Ctrl-P, then Ctrl-Q. To use other keys, change the setting
+  `detach_keys` or use `--detach-keys`.
 - When the connection to the daemon closes, for example because the daemon
   restarts, `sandpit run`, `sandpit attach` and `sandpit exec -t` connect to
   the session again. They try for up to 30 seconds. To stop, press Ctrl-C.

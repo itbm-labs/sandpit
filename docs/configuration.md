@@ -226,6 +226,7 @@ drivers:
   plugins: []
 updates:
   check: false
+detach_keys: ctrl-p,ctrl-q
 ```
 
 ### Keys
@@ -299,6 +300,7 @@ updates:
 | `drivers.plugins[].sha256` | none | The SHA-256 digest of the program, as 64 hex digits. The daemon does not start a program with another digest. |
 | `drivers.plugins[].args` | empty | The arguments of the program, at most 64. Errors do not show the arguments. |
 | `updates.check` | `false` | Look for a new version of Sandpit. With `true`, the CLI asks GitHub for the latest release at most one time each day, and tells you in the terminal when there is one. It sends no data about you or your computer. Only the CLI on the computer of the file reads this key. The desktop app has its own key `update_channel`. A change has an effect at once. See [Look for a new version each day](install.md#look-for-a-new-version-each-day). |
+| `detach_keys` | `ctrl-p,ctrl-q` | The keys that detach your terminal from a session, for `run`, `attach`, `exec -t` and the terminal dashboard. The syntax is that of Docker: keys with a comma between them. A key is one character, or `ctrl-` with a letter or one of `@`, `[`, `\`, `]`, `^`, `_`, for example `ctrl-a,d`. An empty value (`""`) turns the keys off. Only the CLI reads this key, from the file of its own computer, also with `--host`. The flag `--detach-keys` changes the keys for one command. A change has an effect at the next command. |
 
 ### Sizes and durations
 
