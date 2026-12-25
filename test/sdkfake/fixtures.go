@@ -30,7 +30,7 @@ const (
 )
 
 // The file of the test data: GET /v1/sandboxes/{id}/files with this path
-// gives a tar stream with one file, for each sandbox.
+// gives a tar stream with one file, for each sandbox that runs.
 const (
 	fixtureFilePath = "/home/sdk/hello.txt"
 	fixtureFileName = "hello.txt"
