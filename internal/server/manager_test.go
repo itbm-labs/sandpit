@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -582,6 +583,9 @@ func TestRealManagerFlow(t *testing.T) {
 	e.expect(http.StatusOK, http.MethodGet, "/v1/system/info", nil, &info)
 	if info.SandboxesTotal != 1 || info.SandboxesRunning != 1 {
 		t.Errorf("info counts %d/%d", info.SandboxesRunning, info.SandboxesTotal)
+	}
+	if !slices.Contains(deref(info.Features), api.FeatureOfficialTemplates) {
+		t.Errorf("info features %v", deref(info.Features))
 	}
 	var df api.DiskUsage
 	e.expect(http.StatusOK, http.MethodGet, "/v1/system/df", nil, &df)
