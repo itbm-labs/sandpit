@@ -1,12 +1,65 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-and libkrun backends, and start the daemon. After you install the files, one
-command does the rest: see [Set up Sandpit](#set-up-sandpit). The releases are for Linux
+and libkrun backends, and start the daemon. On Linux, one command installs
+Sandpit and prepares the computer. See
+[Install with one command](#install-with-one-command). The releases are for Linux
 hosts. The code also has the vz backend for macOS and the openvmm backend
 for Windows. The releases have no macOS or Windows files yet (see
 [macOS](#macos) and [Windows](#windows)). The optional desktop app has its
 own packages (see [Install the desktop app](#install-the-desktop-app)).
+
+## Install with one command
+
+Run this command as your own user, not with `sudo`:
+
+```console
+$ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh
+```
+
+The script does these steps:
+
+1. It finds your system, and stops with a message when Sandpit has no files
+   for it.
+2. It downloads the latest release, and checks the signature and the
+   SHA-256 of the files. See [Verify a release](#verify-a-release).
+3. On Debian, Ubuntu, Fedora and RHEL, it installs the package with `sudo`.
+   It shows the command first. On other systems, it installs the tarball
+   into `~/.local/lib/sandpit`, with no `sudo`.
+4. It offers to start [`sandpit setup`](#set-up-sandpit), which prepares the
+   computer, starts the daemon and helps you to choose an agent.
+
+To update Sandpit, run the same command again.
+
+You can read the script before you run it:
+
+```console
+$ curl -fsSLO https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh
+$ less install.sh
+$ sh install.sh
+```
+
+The script has these options. Give them after `sh -s --`, for example
+`curl -fsSL URL | sh -s -- --dry-run`:
+
+| Option | Use |
+| --- | --- |
+| `--version VERSION` | Installs this version, for example `0.2.0` or `0.3.0-rc.1`. The default is the latest release that is not a pre-release. The script installs an older version only with this option. |
+| `--prefix FOLDER` | Installs the tarball into `FOLDER/lib/sandpit`, and makes links in `FOLDER/bin`. It uses no `sudo` and no package. |
+| `--no-setup` | Does not offer to start `sandpit setup`. |
+| `--skip-signature` | Goes on when your computer has no program that can check the signature. The script still checks the SHA-256 of the files, and it still stops when the signature is wrong. |
+| `--dry-run` | Shows what the script would do, and changes nothing. |
+| `--uninstall` | Removes the programs. Your sandboxes, templates, settings and secrets stay. See [Remove Sandpit](#remove-sandpit). |
+
+- With no terminal, for example in a CI job, the script asks nothing and
+  does not start setup.
+- When you run the script as root on a system with no package, it installs
+  into `/usr/local`.
+- To check the signature, the script needs `ssh-keygen` of OpenSSH 8.1 or
+  later, or `cosign`.
+- For a mirror of the releases, set `SANDPIT_INSTALL_URL`. The address must
+  use `https`, and the mirror must have the paths of the GitHub releases:
+  `latest/download/<file>` and `download/v<version>/<file>`.
 
 ## Requirements
 
@@ -41,6 +94,7 @@ later. These distributions have a glibc that is new enough:
 | Ubuntu | 22.04 and later | `.deb` package or tarball |
 | RHEL, AlmaLinux, Rocky Linux | 9 and later | `.rpm` package or tarball |
 | Fedora | The supported versions | `.rpm` package or tarball |
+| Arch Linux, openSUSE and others | A version with glibc 2.34 or later | Tarball |
 
 The release does not run on distributions with an older glibc, for
 example Debian 11, Ubuntu 20.04 or RHEL 8. It also does not run on
@@ -437,9 +491,11 @@ PowerShell as an administrator, then restart Windows.
 
 ## Install from a package
 
+The [installer script](#install-with-one-command) does these steps for you.
+To do them yourself, use this section.
+
 Sandpit has no apt or dnf repository yet. The packages are files on the
-GitHub releases page, and you install each new version yourself. The
-packages have no package signature: verify the signed `checksums.txt`
+GitHub releases page. The packages have no package signature: verify the signed `checksums.txt`
 before you install a package.
 
 1. Go to the [releases page](https://github.com/itbm-labs/sandpit/releases).
@@ -491,6 +547,9 @@ package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 `libgcc_s.so.1`.
 
 ## Install from the tarball
+
+The [installer script](#install-with-one-command) with the option
+`--prefix ~/.local` does the steps of this section for you.
 
 The tarball has the complete release in one folder. The files need no
 administrator, but the first setup can: see
@@ -1043,11 +1102,29 @@ The app keeps its settings in `<config>/desktop.yaml`. See
 
 ## Verify a release
 
-Each release has `checksums.txt` and a keyless cosign signature of it,
-`checksums.txt.sigstore.json`. The release workflow of the repository makes
-the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+The [installer script](#install-with-one-command) verifies the files that it
+downloads. For files that you download yourself, use this section.
 
-1. Verify the signature of `checksums.txt`:
+Each release has `checksums.txt`, the SHA-256 of each file, and two
+signatures of it. The release workflow of the repository makes the
+signatures. Verify one of them:
+
+- `checksums.txt.sig` is an OpenSSH signature. You need `ssh-keygen` of
+  OpenSSH 8.1 or later, which most computers have. A release has this file
+  only when
+  [allowed_signers](../packaging/release/allowed_signers) has a public key.
+- `checksums.txt.sigstore.json` is a keyless cosign signature. You need
+  [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+
+1. Verify the OpenSSH signature of `checksums.txt`:
+
+   ```console
+   $ curl -fsSLO https://raw.githubusercontent.com/itbm-labs/sandpit/main/packaging/release/allowed_signers
+   $ ssh-keygen -Y verify -f allowed_signers -I sandpit-release -n sandpit-release \
+       -s checksums.txt.sig < checksums.txt
+   ```
+
+   Or verify the cosign signature:
 
    ```console
    $ cosign verify-blob \
@@ -1134,7 +1211,14 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    $ sandpit daemon stop
    ```
 
-5. Remove the packages. The desktop app package needs the `sandpit`
+5. Remove the programs. When you installed Sandpit with the installer
+   script, use the script. Give the same `--prefix` as for the install:
+
+   ```console
+   $ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh -s -- --uninstall
+   ```
+
+   Or remove the packages yourself. The desktop app package needs the `sandpit`
    package, so remove the app first:
 
    ```console
@@ -1172,14 +1256,14 @@ $ sudo make uninstall
 `make uninstall` does not remove `runsc` and `gvisor-bin`. Remove them as
 in step 3 below. Also do step 4 if you installed the AppArmor profile.
 
-For a tarball install, remove the files that you copied:
+For a tarball install, remove the folder and the links:
 
-1. Remove the binaries, the credential helpers and the Git remote helper:
+1. Remove the links and the folder of the release. `sandpit.old` is the
+   version before the last update:
 
    ```console
-   $ rm -f ~/.local/bin/sandpit ~/.local/bin/sandpitd ~/.local/bin/sandpit-vmm \
-       ~/.local/bin/sandpit-init ~/.local/bin/sandpit-credential-* \
-       ~/.local/bin/git-remote-sandpit
+   $ rm -f ~/.local/bin/sandpit ~/.local/bin/git-remote-sandpit
+   $ rm -rf ~/.local/lib/sandpit ~/.local/lib/sandpit.old
    ```
 
 2. If you wrote the systemd user unit yourself, remove it. `sandpit daemon
@@ -1190,8 +1274,8 @@ For a tarball install, remove the files that you copied:
    $ systemctl --user daemon-reload
    ```
 
-3. Remove the files in `/usr/lib/sandpit`: `runsc`, `gvisor-bin` and the
-   files of the libkrun backend. Do this step only when no package of
+3. If you put files into `/usr/lib/sandpit` yourself, for example `runsc`
+   and `gvisor-bin`, remove them. Do this step only when no package of
    Sandpit is installed, because the package owns this folder:
 
    ```console

@@ -142,10 +142,23 @@ The benchmarks of the backends are in
 
 ## Install
 
-You need Linux on x86-64 or Arm64. For the libkrun backend, the host also
-needs `/dev/kvm`. The releases have no files for macOS or Windows yet, and
-no desktop app. See [docs/install.md](docs/install.md) for the full
-requirements.
+On Linux on x86-64 or Arm64, run this command as your own user:
+
+```console
+$ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh
+```
+
+The script downloads the latest release, checks its signature and
+checksums, and installs the package or the tarball. Then it offers to
+prepare your computer (`sandpit setup`): it starts the daemon, looks for
+problems of the host, imports your API keys, and shows the command that
+starts your agent. To see what the script does, add `-s -- --dry-run` after
+`sh`.
+
+For the libkrun backend, the host also needs `/dev/kvm`. The releases have
+no files for macOS or Windows yet, and no desktop app. See
+[docs/install.md](docs/install.md) for the full requirements and for the
+options of the script.
 
 ### From a package
 
@@ -158,15 +171,13 @@ requirements.
    $ sudo dnf install ./sandpit-*.x86_64.rpm     # Fedora
    ```
 
-3. Prepare your computer. This command starts the daemon, looks for
-   problems of the host, offers to import your API keys, and shows the
-   command that starts your agent:
+3. Prepare your computer:
 
    ```console
    $ sandpit setup
    ```
 
-The packages contain gVisor `runsc` and the files of the libkrun backend:
+The packages and the tarball contain gVisor `runsc` and the files of the libkrun backend:
 libkrun, the guest kernel and `mke2fs`.
 
 ### From source

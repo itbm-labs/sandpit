@@ -16,8 +16,16 @@ same.
 
 ## Before you start
 
-1. Install Sandpit. See [Install](install.md).
-2. Prepare your computer:
+1. On Linux, install Sandpit with this command:
+
+   ```console
+   $ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh
+   ```
+
+   For other systems and other ways, see [Install](install.md).
+
+2. The installer offers to prepare your computer. If you said no, run setup
+   yourself:
 
    ```console
    $ sandpit setup
