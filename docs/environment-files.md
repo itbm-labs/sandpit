@@ -187,6 +187,10 @@ sandboxes:
 - A kit folder starts with `./`, `../`, `~/` or `/`. `env up` builds it
   before the create, as `--kit ./kits/lint` does. A relative path starts at
   the folder of the file.
+- A kit in a Git repository needs a full commit, for example
+  `https://github.com/acme/kits#ref=COMMIT&path=lint`. `env up` builds it
+  before the create. When you change the commit, `env up` finds the
+  difference. See [Kits in a Git repository](kits.md#kits-in-a-git-repository).
 - `oci-layout:PATH[:TAG]` names an OCI layout.
 - To make a sandbox from a workload kit, put the workload kit first, and
   give no `template`. See

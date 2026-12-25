@@ -7,6 +7,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -17,7 +18,9 @@ import (
 type Kit struct {
 	// Ref is a registry reference, oci-layout:PATH[:TAG], or a kit folder
 	// that starts with "./", "../", "~/" or "/". A path is relative to the
-	// folder of the file. The CLI builds a kit folder before the create.
+	// folder of the file. It can also be a Git source (package gitsource) with
+	// a full commit. The CLI builds a kit folder and a Git source before the
+	// create.
 	Ref  string            `json:"ref"`
 	Args map[string]string `json:"args,omitempty"`
 }
@@ -61,7 +64,15 @@ func (v *validator) kits(s *Spec, field string) {
 			// The plan makes the path absolute.
 			ref = kits.PrefixLayout + "/" + rest
 		}
-		if !strings.HasPrefix(ref, "~/") {
+		if gitsource.Is(ref) {
+			// The trust question covers the text of the file, so the text must
+			// name the content.
+			if src, err := gitsource.Parse(ref); err != nil {
+				v.add(sub+".ref", "%s", cleanText(err.Error(), 512))
+			} else if !gitsource.IsCommit(src.Ref) {
+				v.add(sub+".ref", "a kit of a Git repository needs a full commit: URL#ref=COMMIT&path=FOLDER")
+			}
+		} else if !strings.HasPrefix(ref, "~/") {
 			if _, err := kits.ParseRef(ref); err != nil {
 				v.add(sub+".ref", "%s", cleanText(err.Error(), 512))
 			}
@@ -133,6 +144,9 @@ func kitDrift(req api.SandboxCreate, sb *api.Sandbox) (file, have string, drift 
 		got = sb.Kit.Refs
 	}
 	same := slices.EqualFunc(want, got, func(w, g string) bool {
+		if src, err := gitsource.Parse(w); gitsource.Is(w) && err == nil {
+			return kits.IsGitBuild(g, src.Ref)
+		}
 		if IsKitFolder(w) {
 			return strings.HasPrefix(g, kits.BuildRepository+"/")
 		}

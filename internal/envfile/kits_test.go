@@ -55,12 +55,36 @@ func TestPlanKits(t *testing.T) {
 	}
 }
 
+const gitCommit = "0123456789abcdef0123456789abcdef01234567"
+
+// TestPlanGitKit checks that a changed commit of a Git kit is a drift.
+func TestPlanGitKit(t *testing.T) {
+	e := newTestEnv(t)
+	url := "https://git.example.com/acme/kits#ref=" + gitCommit + "&path=lint"
+	it := e.plan(t, e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    kits: [\""+url+"\"]\n")).Item("web")
+	if ks := it.Request.Kits; ks == nil || len(*ks) != 1 || (*ks)[0].Ref != url {
+		t.Fatalf("request %+v", it.Request)
+	}
+	if !hasText(it.Sensitive, "which the create builds") {
+		t.Errorf("sensitive items %q", it.Sensitive)
+	}
+	for tag, n := range map[string]int{"0123456789ab-ffff": 0, "1123456789ab-ffff": 1, "0123456789ab": 1} {
+		sb := &api.Sandbox{Name: "web-dev", Agent: "claude", Mode: api.Direct, Workspace: &e.dir,
+			Kit: &api.SandboxKitSummary{Refs: []string{"sandpit.invalid/kit/lint:" + tag}, AgentBase: ptr(true)}}
+		if d := drift(it.Request, it.Spec, sb); len(d) != n {
+			t.Errorf("%s: drift %+v, want %d", tag, d, n)
+		}
+	}
+}
+
 func TestParseKitErrors(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{"kits: [\"Not Valid!\"]", "kits[0].ref"},
 		{"kits: [{args: {a: b}}]", "kits[0].ref"},
 		{"kits: [{ref: acme/kit:1, arg: b}]", "arg"},
 		{"kits: [null]", "must be a kit reference"},
+		{"kits: [\"https://git.example.com/acme/kits#main\"]", "needs a full commit"},
+		{"kits: [\"https://git.example.com/acme/kits#ref=" + gitCommit + "&path=../x\"]", "kits[0].ref"},
 		{"reject_capabilities: [volume@1]", "needs kits"},
 		{"kits: [acme/kit:1]\n    reject_capabilities: [\"NOT A TYPE\"]", "reject_capabilities"},
 	} {

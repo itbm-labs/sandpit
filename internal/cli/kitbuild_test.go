@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 
+	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -583,6 +585,57 @@ func TestKitFolderInCreate(t *testing.T) {
 		if n := builderSandboxes(h) - creates; n != 0 {
 			t.Errorf("%q made %d builder sandboxes before the checks", tc.args, n)
 		}
+	}
+}
+
+// A Git source in --kit and in kit build gives a kit whose reference has the
+// commit. The Git data of the repository does not change the kit.
+func TestGitKit(t *testing.T) {
+	h := newHarness(t)
+	_, dir := kitBuildSetup(t, h)
+	commit, fetches := strings.Repeat("a", 40), 0
+	old := fetchGit
+	t.Cleanup(func() { fetchGit = old })
+	var repos []string
+	fetchGit = func(_ context.Context, src gitsource.Source, repo string) (string, string, error) {
+		fetches++
+		repos = append(repos, repo)
+		folder := filepath.Join(repo, filepath.FromSlash(src.Path))
+		if err := os.CopyFS(folder, os.DirFS(dir)); err != nil {
+			return "", "", err
+		}
+		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+			return "", "", err
+		}
+		return commit, folder, os.WriteFile(filepath.Join(repo, ".git", "index"), []byte(fmt.Sprint(fetches)), 0o600)
+	}
+	key := strings.TrimPrefix(defaultKitRef(t, dir, "hello.yaml", "hello", map[string]string{"greeting": "there"}), "sandpit.invalid/kit/hello:")
+	ref := "sandpit.invalid/kit/hello:aaaaaaaaaaaa-" + key
+	h.srv.AddKit(api.Kit{Ref: ref})
+	h.mustRun(0, "create", "shell", "--name", "k1", "--no-start", "--kit", "https://git.example.com/acme/hello.git#v1,greeting=there")
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Kits == nil || (*req.Kits)[0].Ref != ref {
+		t.Fatalf("kits %+v, want %s", req.Kits, ref)
+	}
+	if !strings.Contains(h.errs(), "from the commit "+commit) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !kits.IsGitBuild(ref, commit) || kits.IsGitBuild(ref, strings.Repeat("b", 40)) {
+		t.Errorf("IsGitBuild(%s) is not correct", ref)
+	}
+	// The second build of the same commit uses the first one.
+	h.mustRun(0, "kit", "build", "--arg", "greeting=there", "https://git.example.com/acme/kits#ref=v1&path=tools/hello")
+	if fetches != 2 || !strings.Contains(h.errs(), "of an earlier build") {
+		t.Errorf("%d fetches, stderr = %q", fetches, h.errs())
+	}
+	for _, r := range repos {
+		if _, err := os.Stat(filepath.Dir(r)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stays: %v", r, err)
+		}
+	}
+	if code := h.run("kit", "build", "https://user:pw@git.example.com/x"); code == 0 || strings.Contains(h.errs(), "pw") {
+		t.Errorf("a URL with a password: exit %d, %q", code, h.errs())
 	}
 }
 

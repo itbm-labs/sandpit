@@ -263,12 +263,34 @@ the layout find the kit by the name. For example, give the folder and the
 name to `kit-tck validate --layout OUT NAME` (see
 [Conformance](#conformance)). You can also copy the folder to another host.
 
-You can give a kit folder to `--kit` of `run`, `create` and `recreate`,
-and to `kit inspect` and `kit grant`. A value that starts with `.`, `/` or
-`~/` is a kit folder. The command builds the folder first. The build
+You can give a kit folder or a Git URL to `--kit` of `run`, `create` and
+`recreate`, and to `kit inspect` and `kit grant`. A value that starts with
+`.`, `/` or `~/` is a kit folder. The command builds the folder first. The build
 arguments go to the build. The other arguments go to the daemon with the
 reference of the build. Two commands never build the same folder at the
 same time: the second command waits, and then uses the first build.
+
+### Kits in a Git repository
+
+Give the URL of the repository in the place of the folder:
+
+```sh
+sandpit run claude --kit "https://github.com/acme/kits#ref=COMMIT&path=lint"
+sandpit kit build git@github.com:acme/lint-kit.git
+```
+
+- The URL starts with `https://` or `ssh://`, or it has the form
+  `git@HOST:PATH`. After `#`, give a ref, or `ref=REF&path=FOLDER`. A ref is
+  a branch, a tag or a full commit. With no ref, the kit comes from the
+  default branch.
+- The CLI gets the commit with the `git` program of your computer, so your
+  Git logins work. It uses no hook, no submodule and no Git LFS file. Then
+  it builds the folder in a builder sandbox, as each other kit folder.
+- The CLI shows the full commit. The reference of the kit is
+  `sandpit.invalid/kit/NAME:COMMIT-HASH`, with the first 12 characters of the
+  commit.
+- A branch or a tag can move to other content. A full commit always gives the
+  same content. In `sandpit.yaml`, a Git kit needs a full commit.
 
 ## Permissions: grants and approvals
 
@@ -980,7 +1002,7 @@ An import refuses a bundle whose template is a kit.
 | Command | What it does |
 | --- | --- |
 | `sandpit kit pull REF` | Pulls a kit into the kit store. |
-| `sandpit kit build DIR` | Builds a kit from a kit folder in a builder sandbox, and puts it in the kit store. |
+| `sandpit kit build DIR\|URL` | Builds a kit from a kit folder or a Git repository in a builder sandbox, and puts it in the kit store. |
 | `sandpit kit ls` | Lists the kits in the kit store. |
 | `sandpit kit inspect REF...` | Shows the capabilities and the permissions of kits. |
 | `sandpit kit rm REF\|ID...` | Removes kits that no sandbox uses. |

@@ -23,6 +23,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
@@ -728,7 +729,7 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 		for _, k := range *req.Kits {
 			// The daemon asks for the permissions of the kit at the create.
 			text := "adds the kit " + quote(k.Ref, 1024)
-			if IsKitFolder(k.Ref) {
+			if IsKitFolder(k.Ref) || gitsource.Is(k.Ref) {
 				text += ", which the create builds"
 			}
 			out = append(out, text)

@@ -78,10 +78,10 @@ var kitOptionFlags = []string{
 // register adds the kit flags to fs. With recreate, the help tells what
 // a recreate keeps when a flag is not given.
 func (f *kitFlags) register(fs *pflag.FlagSet, recreate bool) {
-	kitHelp := "kit REF[,NAME=VALUE...] with its arguments (repeatable). Mixin kits add to the agent. A workload kit comes first and replaces the agent. A kit folder ./DIR builds first"
+	kitHelp := "kit REF[,NAME=VALUE...] with its arguments (repeatable). Mixin kits add to the agent. A workload kit comes first and replaces the agent. A kit folder ./DIR or a Git URL builds first"
 	rejectHelp := "optional capability type of the kits to turn off, for example volume@1 (repeatable)"
 	if recreate {
-		kitHelp = "new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first"
+		kitHelp = "new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR or a Git URL builds first"
 		rejectHelp = "optional capability type of the kits to turn off, for example volume@1 (repeatable; the default keeps the types that the sandbox turned off; --reject-capability '' turns them all on again)"
 	}
 	fs.StringArrayVar(&f.kits, "kit", nil, kitHelp)
@@ -269,7 +269,7 @@ func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.Kit
 		if err != nil {
 			return nil, usagef(cmd, "bad %s value %d: %v. Use REF[,NAME=VALUE...]", what, i+1, err)
 		}
-		if !isFolderKit(k.Ref) {
+		if !needsKitBuild(k.Ref) {
 			if k.Ref, err = a.layoutRef(k.Ref); err != nil {
 				return nil, err
 			}
@@ -277,7 +277,7 @@ func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.Kit
 		out = append(out, k)
 	}
 	for i, k := range out {
-		if !isFolderKit(k.Ref) {
+		if !needsKitBuild(k.Ref) {
 			continue
 		}
 		built, err := a.folderKit(cmd, k)
@@ -895,7 +895,7 @@ the permissions that you accept for a set of kits. Without a grant, a
 create asks for a kit approval.
 
 A kit folder on this computer (a reference that starts with ".", "/" or
-"~/") builds first: see sandpit kit build.
+"~/") or a Git URL builds first: see sandpit kit build.
 
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.`
@@ -1048,7 +1048,8 @@ func (a *app) kitInspectCmd() *cobra.Command {
 		Short: "Show the capabilities and the permissions of kits",
 		Long: `Inspect composes kits as a create does, and shows the result. It makes
 no sandbox and no grant. Give the workload kit first, then the mixin kits.
-With mixin kits only, --agent names the agent that they add to. Give the arguments of a kit after its reference, for example
+With mixin kits only, --agent names the agent that they add to. Give the
+arguments of a kit after its reference, for example
 ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
 layouts on the daemon host. A kit folder on this computer (./DIR) builds
 first and goes into the kit store, as with sandpit kit build.

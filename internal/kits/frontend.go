@@ -503,6 +503,23 @@ func BuildRef(stem, key string) string {
 	return BuildRepository + "/" + refName(stem) + ":" + key
 }
 
+// GitBuildRef returns the default reference of the build of a kit from a Git
+// repository: BuildRef with the first 12 characters of commit and "-" before the
+// key.
+func GitBuildRef(stem, commit, key string) string {
+	name, tag, _ := strings.Cut(BuildRef(stem, key), ":")
+	return name + ":" + gitTagStart(commit) + tag
+}
+
+// IsGitBuild tells if ref is a GitBuildRef of commit.
+func IsGitBuild(ref, commit string) bool {
+	rest, ok := strings.CutPrefix(ref, BuildRepository+"/")
+	_, tag, _ := strings.Cut(rest, ":")
+	return ok && len(commit) >= 12 && strings.HasPrefix(tag, gitTagStart(commit))
+}
+
+func gitTagStart(commit string) string { return commit[:min(12, len(commit))] + "-" }
+
 // refName makes a path component of a registry reference from s: lower
 // case, with each run of other characters replaced by "-". It returns
 // "kit" when nothing is left.

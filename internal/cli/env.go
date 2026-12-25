@@ -271,7 +271,7 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	return err
 }
 
-// buildEnvKits builds the kit folders of the creates of the plan, and puts
+// buildEnvKits builds the kit folders and the Git kits of the creates of the plan, and puts
 // the references of the new kits in the requests. It runs after the user
 // trusted the file, because a build runs the code of the kit in a builder
 // sandbox.
@@ -282,7 +282,7 @@ func (a *app) buildEnvKits(cmd *cobra.Command, plan *envfile.Plan, recreate bool
 		}
 		refs := *it.Request.Kits
 		for i, k := range refs {
-			if !isFolderKit(k.Ref) {
+			if !needsKitBuild(k.Ref) {
 				continue
 			}
 			built, err := a.folderKit(cmd, k)

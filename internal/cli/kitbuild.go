@@ -95,8 +95,10 @@ const kitSetStorage = "native"
 type kitBuildOpts struct {
 	// dir is the kit folder or the descriptor file, as the user gave it.
 	dir string
+	// commit is the commit of a Git source, or "" (kitgit.go).
+	commit string
 	// tag is the reference of the kit, or "" for the default reference
-	// (kits.BuildRef).
+	// (kitTag).
 	tag string
 	// args are the build arguments, by the names of the kit arguments.
 	args map[string]string
@@ -125,12 +127,19 @@ func (a *app) kitBuildCmd() *cobra.Command {
 	var o kitBuildOpts
 	var argList []string
 	cmd := &cobra.Command{
-		Use:   "build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR",
+		Use:   "build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR|URL",
 		Short: "Build a kit from a kit folder",
 		Long: `Build builds a kit image from the kit folder DIR, so that the host needs no
 Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
 folder, build uses NAME.yaml, where NAME is the name of the folder. If that
 file does not exist, build uses the only descriptor in the folder.
+
+For a kit in a Git repository, give a URL: https://HOST/PATH#REF or
+https://HOST/PATH#ref=REF&path=FOLDER (also with ssh://, or git@HOST:PATH).
+REF is a branch, a tag or a full commit. Build gets the commit with the git
+program and your logins, and runs nothing of the repository on this
+computer. Only a full commit always gives the same kit. The reference of
+the kit is then sandpit.invalid/kit/NAME:COMMIT-HASH.
 
 Build makes a builder sandbox from the base template, copies DIR into it
 and runs docker buildx build with the kit frontend of the Kit
@@ -159,20 +168,26 @@ org.opencontainers.image.ref.name names the kit with the reference of -t, or
 with the default reference. Tools that read the layout find the kit by this
 name, for example kit-tck validate --layout OUT NAME.
 
-You can also give a kit folder to --kit of run, create and recreate, and
-to kit inspect and kit grant. The command then builds the folder first.`,
+You can also give a kit folder or a Git URL to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the kit first.`,
 		Example: `  sandpit kit build ./hello
   sandpit kit build -t my-kit:1 --arg greeting=there ./hello
   sandpit kit build --layout ./out ./team
+  sandpit kit build "https://github.com/acme/kits#ref=v1&path=lint"
   sandpit run shell --kit ./hello,greeting=there`,
-		Args: exactArgs(1, "one kit folder DIR"),
+		Args: exactArgs(1, "one kit folder DIR or one Git URL"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o.dir = args[0]
 			parsed, err := parseKitBuildArgs(cmd, argList)
 			if err != nil {
 				return err
 			}
 			o.args = parsed
+			from, err := a.openKitFolder(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			defer from.clean()
+			o.dir, o.commit = from.dir, from.commit
 			res, err := a.buildKit(cmd, o)
 			if err != nil {
 				return err
@@ -288,7 +303,7 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 	key := kits.BuildKey(digest, src.File, o.args)
 	tag := o.tag
 	if tag == "" {
-		tag = kits.BuildRef(src.Stem, key)
+		tag = kitTag(src.Stem, key, o.commit)
 	}
 	ref, err := kitBuildRef(tag)
 	if err != nil {
@@ -724,17 +739,18 @@ func setKitLayoutName(raw []byte, name kitLayoutName) ([]byte, error) {
 	return json.Marshal(idx)
 }
 
-// folderKit builds the kit folder of a --kit value, and returns the
+// folderKit builds the kit folder or the Git source of a --kit value, and returns the
 // value for the daemon: the reference of the kit, and the arguments that
 // are not build arguments. The build arguments of the folder go to the
 // build.
 func (a *app) folderKit(cmd *cobra.Command, k api.KitRefArgs) (api.KitRefArgs, error) {
-	o := kitBuildOpts{dir: k.Ref, args: map[string]string{}}
-	dir, err := a.hostPath(k.Ref)
+	from, err := a.openKitFolder(cmd.Context(), k.Ref)
 	if err != nil {
 		return k, err
 	}
-	src, err := kits.OpenFolder(dir)
+	defer from.clean()
+	o := kitBuildOpts{dir: from.dir, commit: from.commit, args: map[string]string{}}
+	src, err := kits.OpenFolder(from.dir)
 	if err != nil {
 		return k, &cmdError{msg: err.Error(), hint: "Give a kit folder with a kit descriptor, or a kit reference."}
 	}

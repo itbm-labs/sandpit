@@ -168,8 +168,8 @@ func CheckRef(ref string) error {
 	return nil
 }
 
-// isCommit tells if ref is a full commit hash.
-func isCommit(ref string) bool {
+// IsCommit tells if ref is a full commit hash.
+func IsCommit(ref string) bool {
 	return (len(ref) == 40 || len(ref) == 64) && strings.Trim(ref, "0123456789abcdef") == ""
 }
 
@@ -209,7 +209,7 @@ func fetch(ctx context.Context, src Source, dir string, protocols []string) (com
 		ref = "HEAD"
 	}
 	_, err = g.run(ctx, fetchTimeout, "fetch", "-q", "--no-tags", "--depth=1", "--no-write-commit-graph", "--", src.URL, ref)
-	if err != nil && isCommit(ref) && ctx.Err() == nil {
+	if err != nil && IsCommit(ref) && ctx.Err() == nil {
 		// Some servers give only the commits at the end of a branch or a tag.
 		_, err = g.run(ctx, fetchTimeout, "fetch", "-q", "--no-write-commit-graph", "--", src.URL, "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*")
 	}
@@ -217,7 +217,7 @@ func fetch(ctx context.Context, src Source, dir string, protocols []string) (com
 		return "", "", fmt.Errorf("cannot get %s from %s: %w", refText(src.Ref), src.URL, err)
 	}
 	what := "FETCH_HEAD"
-	if isCommit(ref) {
+	if IsCommit(ref) {
 		what = ref
 	}
 	out, err := g.run(ctx, gitTimeout, "rev-parse", "--verify", "--end-of-options", what+"^{commit}")
@@ -225,7 +225,7 @@ func fetch(ctx context.Context, src Source, dir string, protocols []string) (com
 		return "", "", fmt.Errorf("%s has no commit %s", src.URL, refText(src.Ref))
 	}
 	commit = strings.TrimSpace(out)
-	if !isCommit(commit) || isCommit(ref) && commit != ref {
+	if !IsCommit(commit) || IsCommit(ref) && commit != ref {
 		return "", "", fmt.Errorf("%s gave another commit than %s", src.URL, refText(src.Ref))
 	}
 	if _, err := g.run(ctx, fetchTimeout, "checkout", "-q", "--detach", "--force", commit); err != nil {
