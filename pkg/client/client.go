@@ -146,6 +146,13 @@ const (
 	// ReasonDisplayOff comes with the code conflict: the sandbox has no
 	// display. The display is fixed at create.
 	ReasonDisplayOff = "display_off"
+	// ReasonSensitiveFolder comes with the code forbidden: the workspace
+	// or a mount is the home folder of the user, holds it, or has keys or
+	// logins. A create with allow_sensitive_folders accepts it.
+	ReasonSensitiveFolder = "sensitive_folder"
+	// ReasonAgentRunning comes with the code conflict: the agent session
+	// runs already, so a request cannot give it arguments.
+	ReasonAgentRunning = "agent_running"
 )
 
 // ErrUnreachable is the error that an UnreachableError matches with
