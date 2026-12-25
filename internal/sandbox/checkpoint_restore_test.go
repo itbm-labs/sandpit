@@ -1,0 +1,485 @@
+package sandbox
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/review"
+)
+
+func TestCheckpointRestore(t *testing.T) {
+	te := newSnapEnv(t)
+	ws := gitRepo(t, "proj")
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	te.snapGuest(sb.ID)
+	te.mustOp(te.m.Start(bg, sb.Name))
+	te.writeDisk(sb.ID, "notes", "old")
+	writeText(t, filepath.Join(ws, "code.txt"), "old")
+	cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name, Name: "good"})
+
+	te.writeDisk(sb.ID, "notes", "new")
+	te.writeDisk(sb.ID, "more", "new")
+	writeText(t, filepath.Join(ws, "code.txt"), "new")
+	writeText(t, filepath.Join(ws, "more.txt"), "new")
+	head := runGitT(t, ws, "rev-parse", "HEAD")
+
+	starts := te.drv.startCount(sb.ID)
+	o := te.restore(sb.Name, "good")
+	if o.Kind != OpCheckpointRestore || o.Checkpoint == nil || o.Checkpoint.Reason != CheckpointRestore {
+		t.Fatalf("operation = %+v", o)
+	}
+	if te.readDisk(sb.ID, "notes") != "old" || te.readDisk(sb.ID, "more") != "" {
+		t.Error("the disk does not have the state of the checkpoint")
+	}
+	if readOr(filepath.Join(ws, "code.txt")) != "old" || readOr(filepath.Join(ws, "more.txt")) != "" {
+		t.Error("the workspace does not have the state of the checkpoint")
+	}
+	if got := te.get(sb.Name); got.State != StateRunning || got.Error != "" || te.drv.startCount(sb.ID) != starts+1 {
+		t.Errorf("the sandbox did not start again: %+v", got)
+	}
+	if runGitT(t, ws, "rev-parse", "HEAD") != head {
+		t.Error("the commit of the user changed")
+	}
+	te.noLeftovers(sb.ID)
+	l := te.checkpoints(sb.Name)
+	if len(l) != 2 || l[0].ID != cp.ID || l[1].ID != o.Checkpoint.ID || l[1].Disk == nil || l[1].Disk.Bytes != 6 || l[1].Workspace == nil {
+		t.Fatalf("checkpoints = %+v", l)
+	}
+
+	// The state of before the restore is a checkpoint too.
+	te.restore(sb.Name, o.Checkpoint.ID)
+	if te.readDisk(sb.ID, "notes") != "new" || te.readDisk(sb.ID, "more") != "new" ||
+		readOr(filepath.Join(ws, "code.txt")) != "new" || readOr(filepath.Join(ws, "more.txt")) != "new" {
+		t.Error("the restore of the safety checkpoint does not go back")
+	}
+
+	// One part. A restore of the workspace does not stop the sandbox.
+	starts = te.drv.startCount(sb.ID)
+	te.restore(sb.Name, "good", CheckpointWorkspace)
+	if te.readDisk(sb.ID, "notes") != "new" || readOr(filepath.Join(ws, "code.txt")) != "old" || te.drv.startCount(sb.ID) != starts {
+		t.Error("a restore of the workspace changed the disk or stopped the sandbox")
+	}
+	te.restore(sb.Name, CheckpointLatest, CheckpointWorkspace)
+	te.restore(sb.Name, "good", CheckpointDisk)
+	if te.readDisk(sb.ID, "notes") != "old" || readOr(filepath.Join(ws, "code.txt")) != "new" {
+		t.Error("a restore of the disk changed the workspace")
+	}
+	te.noLeftovers(sb.ID)
+}
+
+func TestCheckpointRestoreRequests(t *testing.T) {
+	te := newSnapEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "proj")})
+	te.checkpoint(CheckpointRequest{Sandbox: sb.Name, Name: "ws", Parts: []CheckpointPart{CheckpointWorkspace}})
+	te.checkpoint(CheckpointRequest{Sandbox: sb.Name, Name: "disk", Parts: []CheckpointPart{CheckpointDisk}})
+	for _, tc := range []struct {
+		req  RestoreRequest
+		code string
+		text string
+	}{
+		{RestoreRequest{Sandbox: sb.Name, Checkpoint: "none\x1b[2J"}, CodeNotFound, "no checkpoint"},
+		{RestoreRequest{Sandbox: sb.Name}, CodeInvalid, "no checkpoint name"},
+		{RestoreRequest{Sandbox: sb.Name, Checkpoint: "ws", Parts: []CheckpointPart{CheckpointDisk}}, CodeInvalid, "does not have the disk"},
+		{RestoreRequest{Sandbox: sb.Name, Checkpoint: "disk", Parts: []CheckpointPart{CheckpointWorkspace}}, CodeInvalid, "does not have the workspace"},
+		{RestoreRequest{Sandbox: sb.Name, Checkpoint: "disk", Parts: []CheckpointPart{"x"}}, CodeInvalid, "unknown checkpoint part"},
+	} {
+		_, err := te.m.RestoreCheckpoint(bg, tc.req)
+		if e := wantCode(t, err, tc.code); !strings.Contains(e.Message, tc.text) || strings.Contains(e.Message, "\x1b") {
+			t.Errorf("%+v: message %q", tc.req, e.Message)
+		}
+	}
+	// The sandbox got another template after the checkpoint.
+	te.mi.mu.Lock()
+	te.mi.byID[sb.ID].sb.Template.Digest = "sha256:" + strings.Repeat("0", 64)
+	te.mi.mu.Unlock()
+	_, err := te.m.RestoreCheckpoint(bg, RestoreRequest{Sandbox: sb.Name, Checkpoint: "disk"})
+	if e := wantCode(t, err, CodeConflict); !strings.Contains(e.Message, "template") {
+		t.Errorf("message = %q", e.Message)
+	}
+	_, err = te.m.Fork(bg, ForkRequest{Sandbox: sb.Name, Checkpoint: "disk"})
+	wantCode(t, err, CodeConflict)
+	_, err = te.m.DiffCheckpoint(bg, CheckpointDiffRequest{Sandbox: sb.Name, From: "disk"})
+	wantCode(t, err, CodeConflict)
+}
+
+// TestCheckpointRestoreFails checks the errors of a restore: each one leaves
+// the sandbox as it was, and the next try works.
+func TestCheckpointRestoreFails(t *testing.T) {
+	te := newSnapEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "proj")})
+	te.snapGuest(sb.ID)
+	te.writeDisk(sb.ID, "notes", "old")
+	cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	te.writeDisk(sb.ID, "notes", "new")
+	te.mustOp(te.m.Start(bg, sb.Name))
+	restore := func(code string) *Error {
+		t.Helper()
+		op, err := te.m.RestoreCheckpoint(bg, RestoreRequest{Sandbox: sb.Name, Checkpoint: cp.ID})
+		return te.failedOp(op, err, code)
+	}
+
+	te.mi.diskFree = func(string) (int64, error) { return 5, nil }
+	restore(CodeUnavailable)
+	te.snapSpace()
+	if te.get(sb.Name).State != StateRunning || te.readDisk(sb.ID, "notes") != "new" || len(te.checkpoints(sb.Name)) != 1 {
+		t.Error("a restore with no disk space changed the sandbox")
+	}
+	te.noLeftovers(sb.ID)
+
+	// The disk moves half: the sandbox has no usable disk, and the next
+	// start completes the restore.
+	te.snap.set(func() { te.snap.placeErrs = 2 })
+	if e := restore(CodeInternal); strings.Contains(e.Message, "\x1b") || !strings.Contains(e.Hint, "sandpit start") {
+		t.Errorf("error = %q, hint = %q", e.Message, e.Hint)
+	}
+	if got := te.get(sb.Name); got.State != StateError || got.Error == "" {
+		t.Errorf("sandbox = %+v", got)
+	}
+	// Nothing reads the disk in this state, and no removal takes the
+	// checkpoint away.
+	if _, err := te.m.DiffCheckpoint(bg, CheckpointDiffRequest{Sandbox: sb.Name, From: cp.ID}); err == nil {
+		t.Error("a comparison reads a half disk")
+	}
+	_, err := te.m.RemoveCheckpoint(bg, sb.Name, cp.ID)
+	wantCode(t, err, CodeConflict)
+	te.failedOp(orErr(te.m.Start(bg, sb.Name))(t), nil, CodeInternal)
+	te.mustOp(te.m.Start(bg, sb.Name))
+	if te.readDisk(sb.ID, "notes") != "old" {
+		t.Error("the start did not complete the restore")
+	}
+	l := te.checkpoints(sb.Name)
+	if len(l) != 2 || l[1].Reason != CheckpointRestore || l[1].Disk == nil {
+		t.Fatalf("checkpoints = %+v", l)
+	}
+	te.noLeftovers(sb.ID)
+	te.restore(sb.Name, l[1].ID, CheckpointDisk)
+	if te.readDisk(sb.ID, "notes") != "new" {
+		t.Error("the safety checkpoint does not have the disk of before")
+	}
+}
+
+// orErr returns an operation that started, for failedOp.
+func orErr(op *Operation, err error) func(t *testing.T) *Operation {
+	return func(t *testing.T) *Operation {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return op
+	}
+}
+
+// crashAt runs f, and then gives a new manager the files that the sandboxes,
+// their checkpoints and the folders more had at the step step: the state
+// after a stop of the daemon at that step.
+func (te *testEnv) crashAt(step string, more []string, f func()) {
+	te.t.Helper()
+	dirs := append([]string{te.paths.SandboxesDir(), te.paths.CheckpointsDir()}, more...)
+	saved := te.t.TempDir()
+	name := func(i int) string { return filepath.Join(saved, string(rune('a'+i))) }
+	var once sync.Once
+	reached := false
+	te.mi.cpHook = func(s string) {
+		if s != step {
+			return
+		}
+		once.Do(func() {
+			reached = true
+			for i, d := range dirs {
+				if _, err := os.Lstat(d); err == nil {
+					copyAll(te.t, d, name(i))
+				}
+			}
+		})
+	}
+	f()
+	if err := te.m.Close(); err != nil {
+		te.t.Fatal(err)
+	}
+	if !reached {
+		te.t.Fatalf("no step %s", step)
+	}
+	for i, d := range dirs {
+		if err := os.RemoveAll(d); err != nil {
+			te.t.Fatal(err)
+		}
+		if _, err := os.Lstat(name(i)); err == nil {
+			copyAll(te.t, name(i), d)
+		}
+	}
+	te.open(te.options())
+	te.snapSpace()
+}
+
+// copyAll copies a folder with its times to the new folder dst.
+func copyAll(t *testing.T, src, dst string) {
+	if out, err := exec.Command("cp", "-Rp", src, dst).CombinedOutput(); err != nil {
+		t.Errorf("cp: %v: %s", err, out)
+	}
+}
+
+func TestCheckpointCreateCrash(t *testing.T) {
+	for _, step := range []string{"checkpoint-workspace", "checkpoint-disk", "checkpoint-record"} {
+		t.Run(step, func(t *testing.T) {
+			te := newSnapEnv(t)
+			ws := workspaceDir(t, "proj")
+			writeText(t, filepath.Join(ws, "code.txt"), "one")
+			sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+			te.writeDisk(sb.ID, "notes", "one")
+			first := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+			te.crashAt(step, []string{ws}, func() { te.checkpoint(CheckpointRequest{Sandbox: sb.Name}) })
+			if l := te.checkpoints(sb.Name); len(l) != 1 || l[0].ID != first.ID {
+				t.Errorf("checkpoints = %+v", l)
+			}
+			te.noLeftovers(sb.ID)
+			if te.readDisk(sb.ID, "notes") != "one" || te.get(sb.Name).State != StateStopped {
+				t.Error("the sandbox changed")
+			}
+			te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+		})
+	}
+}
+
+func TestCheckpointRestoreCrash(t *testing.T) {
+	for _, tc := range []struct {
+		step string
+		done bool // the next daemon completes the restore of the disk
+	}{
+		{"restore-staged", false},
+		{"restore-before", false},
+		{"restore-journal", true},
+		{"restore-placed", true},
+		{"restore-state", true},
+		{"restore-safety", true},
+		{"restore-workspace", true},
+	} {
+		for _, both := range []bool{true, false} {
+			name := tc.step + "/disk"
+			if both {
+				name = tc.step + "/both"
+			} else if tc.step == "restore-workspace" {
+				continue
+			}
+			t.Run(name, func(t *testing.T) {
+				te := newSnapEnv(t)
+				ws := workspaceDir(t, "proj")
+				code := filepath.Join(ws, "code.txt")
+				writeText(t, code, "old")
+				sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+				te.writeDisk(sb.ID, "notes", "old")
+				cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+				te.writeDisk(sb.ID, "notes", "new")
+				writeText(t, code, "new")
+				parts := []CheckpointPart{CheckpointDisk}
+				if both {
+					parts = append(parts, CheckpointWorkspace)
+				}
+				te.crashAt(tc.step, []string{ws}, func() { te.restore(sb.Name, cp.ID, parts...) })
+				te.noLeftovers(sb.ID)
+				got, l := te.get(sb.Name), te.checkpoints(sb.Name)
+				if !tc.done {
+					if te.readDisk(sb.ID, "notes") != "new" || readOr(code) != "new" || len(l) != 1 || got.Error != "" || got.State != StateStopped {
+						t.Fatalf("the restore changed the sandbox before its journal: %+v, checkpoints %+v", got, l)
+					}
+					te.restore(sb.Name, cp.ID, parts...)
+				} else {
+					if te.readDisk(sb.ID, "notes") != "old" || len(l) != 2 || l[1].Reason != CheckpointRestore || l[1].Disk == nil {
+						t.Fatalf("the daemon did not complete the restore: checkpoints %+v", l)
+					}
+					again := "sandpit checkpoint restore " + sb.Name + " " + cp.ID + " --only workspace"
+					if hint := strings.Contains(got.Error, again) && strings.Contains(got.Error, l[1].ID); hint != both {
+						t.Errorf("the error of the sandbox = %q", got.Error)
+					}
+					if both {
+						te.restore(sb.Name, cp.ID, CheckpointWorkspace)
+						if e := te.get(sb.Name).Error; e != "" {
+							t.Errorf("the error stays after the restore: %q", e)
+						}
+					}
+				}
+				want := "new"
+				if both {
+					want = "old"
+				}
+				if te.readDisk(sb.ID, "notes") != "old" || readOr(code) != want {
+					t.Errorf("disk %q, workspace %q", te.readDisk(sb.ID, "notes"), readOr(code))
+				}
+				te.mustOp(te.m.Start(bg, sb.Name))
+				// The state of before is still there.
+				l = te.checkpoints(sb.Name)
+				i := slices.IndexFunc(l, func(c *Checkpoint) bool { return c.Reason == CheckpointRestore })
+				te.stopped(sb.Name)
+				te.restore(sb.Name, l[i].ID)
+				if te.readDisk(sb.ID, "notes") != "new" || readOr(code) != "new" {
+					t.Errorf("the safety checkpoint gives disk %q, workspace %q", te.readDisk(sb.ID, "notes"), readOr(code))
+				}
+			})
+		}
+	}
+}
+
+func TestCheckpointRestoreCancel(t *testing.T) {
+	te := newSnapEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "proj")})
+	te.writeDisk(sb.ID, "notes", "old")
+	cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	te.writeDisk(sb.ID, "notes", "new")
+	// A cancel after the journal has no effect: the restore runs to its end.
+	for step, want := range map[string]string{"restore-staged": "new", "restore-journal": "old"} {
+		started, release := make(chan struct{}), make(chan struct{})
+		te.mi.cpHook = func(s string) {
+			if s == step {
+				close(started)
+				<-release
+			}
+		}
+		op, err := te.m.RestoreCheckpoint(bg, RestoreRequest{Sandbox: sb.Name, Checkpoint: cp.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-started
+		if _, err := te.m.CancelOperation(op.ID); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		o := te.wait(op)
+		if (o.State == OpSucceeded) != (want == "old") || te.readDisk(sb.ID, "notes") != want {
+			t.Errorf("%s: operation %s, disk %q", step, o.State, te.readDisk(sb.ID, "notes"))
+		}
+		te.noLeftovers(sb.ID)
+		te.writeDisk(sb.ID, "notes", "new")
+	}
+}
+
+func TestCheckpointClone(t *testing.T) {
+	allowTempClones(t)
+	te := newSnapEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: gitRepo(t, "proj"), Mode: ModeClone})
+	ready := func(v bool) {
+		te.mi.mu.Lock()
+		defer te.mi.mu.Unlock()
+		te.mi.byID[sb.ID].sb.Clone.Ready = v
+	}
+	fresh := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	if fresh.Workspace != nil {
+		t.Errorf("the checkpoint of a clone has a workspace: %+v", fresh)
+	}
+	ready(true)
+	cloned := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	// The next start must clone again after a restore of a disk with no
+	// clone.
+	te.restore(sb.Name, fresh.ID)
+	if te.get(sb.Name).Clone.Ready {
+		t.Error("the clone is ready after the restore of a disk with no clone")
+	}
+	te.restore(sb.Name, cloned.ID)
+	if !te.get(sb.Name).Clone.Ready {
+		t.Error("the clone is not ready after the restore of a disk with a clone")
+	}
+	te.reopen()
+	if !te.get(sb.Name).Clone.Ready {
+		t.Error("the state file does not have the clone")
+	}
+}
+
+func TestCheckpointReview(t *testing.T) {
+	te := newSnapEnv(t)
+	sb, ws, u := reviewBox(te, "proj", guestproto.FeaturePortForward, guestproto.FeatureDiskFreeze, guestproto.FeatureReview)
+	u.file("a.txt", "hello\nworld\n")
+	u.file("c.txt", "new\n")
+	before := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	if before.Workspace == nil || before.Disk == nil {
+		t.Fatalf("checkpoint = %+v", before)
+	}
+
+	// The daemon makes a checkpoint of the workspace before an apply.
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"a.txt"}})
+	if err != nil || res.Applied != 1 {
+		t.Fatalf("apply = %+v, %v", res, err)
+	}
+	l := te.checkpoints(sb.Name)
+	if len(l) != 2 || l[1].ID != res.Checkpoint || l[1].Reason != CheckpointApply || l[1].Disk != nil || l[1].Workspace == nil {
+		t.Fatalf("checkpoints = %+v", l)
+	}
+	// Not before a dry run and a discard, and not for an apply that changes
+	// nothing.
+	for _, req := range []review.ApplyRequest{
+		{Paths: []string{"c.txt"}, DryRun: true}, {Paths: []string{"c.txt"}, Discard: true}, {Paths: []string{"a.txt"}},
+	} {
+		res, err := te.m.Apply(bg, sb.Name, req)
+		if req.Paths[0] == "c.txt" && (err != nil || res.Checkpoint != "") {
+			t.Errorf("%+v: result %+v, %v", req, res, err)
+		} else if req.Paths[0] == "a.txt" && err == nil {
+			t.Errorf("an apply of no change = %+v", res)
+		}
+		if n := len(te.checkpoints(sb.Name)); n != 2 {
+			t.Errorf("%+v: %d checkpoints", req, n)
+		}
+	}
+
+	// The restore undoes the apply on the host, and the change waits again.
+	pending := func() []string {
+		t.Helper()
+		d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changePaths(d)
+	}
+	if p := pending(); len(p) != 0 {
+		t.Fatalf("changes after the apply = %v", p)
+	}
+	te.restore(sb.Name, l[1].ID)
+	if s := readText(t, filepath.Join(ws, "a.txt")); s != "hello\n" {
+		t.Errorf("a.txt = %q", s)
+	}
+	if p := pending(); !slices.Equal(p, []string{"a.txt"}) {
+		t.Errorf("changes after the undo = %v", p)
+	}
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil || findChange(d, "a.txt").Conflict != "" {
+		t.Errorf("the change is in conflict: %+v, %v", d, err)
+	}
+
+	// A restore of a checkpoint with the two parts restores only the disk,
+	// and the records of that time come back.
+	writeText(t, filepath.Join(ws, "mine.txt"), "mine")
+	te.restore(sb.Name, before.ID)
+	if readOr(filepath.Join(ws, "mine.txt")) != "mine" {
+		t.Error("the restore changed the workspace of the user")
+	}
+	if st := te.reviewRecords(sb.ID); len(st.Discarded) != 0 || len(st.Applied) != 0 {
+		t.Errorf("records = %+v", st)
+	}
+
+	te.setSettings(func(s *config.Settings) { off := false; s.Checkpoints.BeforeApply = &off })
+	n := len(te.checkpoints(sb.Name))
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"a.txt"}})
+	if err != nil || res.Applied != 1 || res.Checkpoint != "" || len(te.checkpoints(sb.Name)) != n {
+		t.Errorf("an apply with the setting off = %+v, %v", res, err)
+	}
+}
+
+func TestCheckpointShadows(t *testing.T) {
+	te := newSnapEnv(t)
+	ws := workspaceDir(t, "proj")
+	writeText(t, filepath.Join(ws, "code.txt"), "one")
+	writeText(t, filepath.Join(ws, "node_modules", "x.js"), "host")
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws, Shadows: []string{"node_modules"}})
+	cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	if cp.Workspace.Files != 1 {
+		t.Errorf("the copy has %d files, want no file of a shadow folder", cp.Workspace.Files)
+	}
+	writeText(t, filepath.Join(ws, "node_modules", "x.js"), "changed")
+	te.restore(sb.Name, cp.ID)
+	if s := readText(t, filepath.Join(ws, "node_modules", "x.js")); s != "changed" {
+		t.Errorf("the restore changed a shadow folder on the host: %q", s)
+	}
+}
