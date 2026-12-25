@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeDockerd records its environment, its arguments and fd 3, accepts the
 // waiting connection with a small Go-free trick (it only checks that fd 3
 // is a socket), and runs until it gets SIGTERM.
 const fakeDockerd = `#!/bin/sh
+trap 'echo stopped >> "$FAKE_OUT"; exit 0' TERM
 {
   echo "pid=$$"
   echo "listen_pid=$LISTEN_PID"
@@ -29,7 +31,6 @@ const fakeDockerd = `#!/bin/sh
   echo "path=$PATH"
 } > "$FAKE_OUT.tmp"
 mv "$FAKE_OUT.tmp" "$FAKE_OUT"
-trap 'echo stopped >> "$FAKE_OUT"; exit 0' TERM
 while :; do sleep 0.05; done
 `
 
@@ -74,22 +75,20 @@ func startDockerGuest(t *testing.T, cfg guestproto.Config, setup func(root sysRo
 	return &dockerTest{testGuest: g, out: out}
 }
 
-// waitSocket waits until the boot steps have made the Docker socket.
+// waitSocket waits until the boot steps have made the Docker socket. The
+// file comes before its mode and before listen, so the log line tells that
+// the socket is ready.
 func (g *dockerTest) waitSocket() {
 	g.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		fi, err := os.Stat(g.opts.dockerSock)
-		if err == nil {
-			if fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm() != 0o660 {
-				g.t.Fatalf("bad socket mode %v", fi.Mode())
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			g.t.Fatalf("no Docker socket; log:\n%s", g.log.String())
-		}
-		time.Sleep(20 * time.Millisecond)
+	waittest.Until(g.t, "the guest makes the Docker socket", func() bool {
+		return strings.Contains(g.log.String(), "dockerd starts on the first use")
+	})
+	fi, err := os.Stat(g.opts.dockerSock)
+	if err != nil {
+		g.t.Fatalf("no Docker socket: %v; log:\n%s", err, g.log.String())
+	}
+	if fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm() != 0o660 {
+		g.t.Fatalf("bad socket mode %v", fi.Mode())
 	}
 }
 

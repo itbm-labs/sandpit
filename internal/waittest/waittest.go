@@ -8,8 +8,9 @@
 //   - testing/synctest, for code with no network, no files and no other
 //     processes. It also makes each time limit exact.
 //   - Until, for a condition that the test can read.
-//   - Blocked, for a condition that only the stacks of the goroutines
-//     show: N callers wait in a function.
+//   - Blocked and Gone, for a condition that only the stacks of the
+//     goroutines show: N callers wait in a function, or a function has
+//     returned everywhere.
 //
 // Only tests import this package.
 package waittest
@@ -65,6 +66,15 @@ func Blocked(t testing.TB, n int, fn string) {
 	}
 }
 
+// Gone waits until no goroutine runs the function fn. See Blocked for the
+// names.
+func Gone(t testing.TB, fn string) {
+	t.Helper()
+	if !until(Limit, func() bool { return !running(stacks(), fn) }) {
+		t.Fatalf("a goroutine still runs %s after %v:\n%s", fn, Limit, stacks())
+	}
+}
+
 // stacks returns the stacks of all goroutines.
 func stacks() string {
 	for size := 1 << 20; ; size *= 2 {
@@ -81,18 +91,22 @@ func blocked(stacks, fn string) int {
 	n := 0
 	for g := range strings.SplitSeq(stacks, "\n\n") {
 		head, calls, ok := strings.Cut(g, "\n")
-		if !ok || !waits(head) {
-			continue
-		}
-		for line := range strings.SplitSeq(calls, "\n") {
-			// "path/pkg.Func(0x1, ...)". The line after it has the file.
-			if i := strings.Index(line, fn+"("); i == 0 || i > 0 && line[i-1] == '/' {
-				n++
-				break
-			}
+		if ok && waits(head) && running(calls, fn) {
+			n++
 		}
 	}
 	return n
+}
+
+// running tells if fn is on one of the stacks.
+func running(stacks, fn string) bool {
+	for line := range strings.SplitSeq(stacks, "\n") {
+		// "path/pkg.Func(0x1, ...)". The line after it has the file.
+		if i := strings.Index(line, fn+"("); i == 0 || i > 0 && line[i-1] == '/' {
+			return true
+		}
+	}
+	return false
 }
 
 // waits tells if the first line of a stack, for example

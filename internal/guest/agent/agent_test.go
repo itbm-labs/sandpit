@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // testWriter sends the log of the agent to the test log.
@@ -653,7 +654,7 @@ func TestExecDetachKeepsRunning(t *testing.T) {
 	a.send(guestproto.FrameStdin, []byte("one\n"))
 	a.waitFor("one")
 	a.st.Close() // detach
-	time.Sleep(100 * time.Millisecond)
+	waittest.Gone(t, "agent.(*execManager).attach")
 	if st := g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: "d"}); !st.Running {
 		t.Fatal("the exec stopped at detach")
 	}

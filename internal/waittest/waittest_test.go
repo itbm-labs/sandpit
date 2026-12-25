@@ -58,9 +58,15 @@ func TestBlocked(t *testing.T) {
 			t.Errorf("%d goroutines wait in %s, want %d", got, fn, want)
 		}
 	}
+	if !running(s, "waittest.spin") || running(s, "waittest.(*holder).rec") {
+		t.Error("running does not find the functions on the stacks")
+	}
 	close(stop)
+	Gone(t, "waittest.spin")
 	close(h.ch)
 	h.mu.Unlock()
+	Gone(t, "waittest.(*holder).receive")
+	Gone(t, "waittest.(*holder).lock")
 	wg.Wait()
 	if got := blocked(stacks(), "waittest.(*holder).receive"); got != 0 {
 		t.Errorf("%d goroutines wait after the end", got)
