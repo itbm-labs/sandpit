@@ -76,6 +76,7 @@ export type {
     KitRetainedVolume,
     KitWidening,
     MirrorInfo,
+    ModelServer,
     Mount,
     NetworkRecord,
     Operation,

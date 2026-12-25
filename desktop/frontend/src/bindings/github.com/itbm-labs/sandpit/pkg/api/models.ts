@@ -959,6 +959,40 @@ export interface MirrorInfo {
 }
 
 /**
+ * ModelServer A model server for an agent: a server on the daemon host, for example
+ * Ollama, a server on the network, or OpenRouter.
+ */
+export interface ModelServer {
+    /**
+     * BaseUrl The URL of the server, as a program on the daemon host uses it,
+     * for example `http://localhost:11434`. In a create, an empty value
+     * selects the usual address of the provider.
+     */
+    "base_url"?: string | null;
+
+    /**
+     * ContextWindow The context window of the model in tokens. In a create, 0 selects
+     * the value that the server tells. Not set in a sandbox when the
+     * daemon does not know it.
+     */
+    "context_window"?: number | null;
+
+    /**
+     * Name The name of the model on the server. In a create, an empty value
+     * selects the only model of a local server.
+     */
+    "name"?: string | null;
+
+    /**
+     * Provider The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+     * `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+     * create, an empty value selects the provider of the setting
+     * `agent_models`, and `none` selects the model service of the agent.
+     */
+    "provider"?: string | null;
+}
+
+/**
  * Mount defines model for Mount.
  */
 export interface Mount {
@@ -2166,6 +2200,11 @@ export interface Sandbox {
      */
     "agent_changed"?: boolean | null;
     "agent_session"?: AgentSession | null;
+
+    /**
+     * Ask True when the agent session keeps the permission prompts of the agent.
+     */
+    "ask"?: boolean | null;
     "backend": string;
 
     /**
@@ -2252,6 +2291,11 @@ export interface Sandbox {
     "mode": WorkspaceMode;
 
     /**
+     * Model The model server of the agent. Not set when the agent uses its own model service.
+     */
+    "model"?: ModelServer | null;
+
+    /**
      * Mounts The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
      */
     "mounts": Mount[] | null;
@@ -2305,6 +2349,14 @@ export interface SandboxCreate {
      */
     "agent": string;
     "agent_args"?: string[] | null;
+
+    /**
+     * Ask Keep the permission prompts of the agent in its agent session.
+     * With no `ask`, a new sandbox gets the value of the setting
+     * `agent_ask`, and a sandbox that exists keeps its value. A create
+     * that uses a stopped sandbox changes the value.
+     */
+    "ask"?: boolean | null;
 
     /**
      * Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -2378,6 +2430,17 @@ export interface SandboxCreate {
      * does not fail.
      */
     "mode"?: WorkspaceMode | null;
+
+    /**
+     * Model The model server that the agent uses, in the place of its own
+     * model service. It is fixed at create. With no `model`, the
+     * setting `agent_models` applies. The provider `none` selects the
+     * model service of the agent. The daemon asks the server for its
+     * models, and the create fails when the server does not answer or
+     * does not have the model. A server that is not OpenRouter with
+     * its usual URL needs a token with the scope `admin`.
+     */
+    "model"?: ModelServer | null;
     "mounts"?: Mount[] | null;
 
     /**
