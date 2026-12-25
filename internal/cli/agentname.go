@@ -91,6 +91,26 @@ func quoted(s string) string { return "\"" + truncate(oneLine(s), 64) + "\"" }
 // secretFlag matches the name of a flag whose value can be a secret.
 var secretFlag = regexp.MustCompile(`(?i)key|token|secret|pass|auth|credential`)
 
+// nearFlagHint returns a question with the flags of cmd that an unknown long
+// flag probably means, or "".
+func nearFlagHint(cmd *cobra.Command, err error) string {
+	var unknown *pflag.NotExistError
+	if !errors.As(err, &unknown) || unknown.GetSpecifiedShortnames() != "" {
+		return ""
+	}
+	var names []string
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if !f.Hidden {
+			names = append(names, f.Name)
+		}
+	})
+	found := nearest.Matches(unknown.GetSpecifiedName(), names)
+	if len(found) == 0 {
+		return ""
+	}
+	return "Did you mean --" + strings.Join(found, " or --") + "?"
+}
+
 // agentFlagHint returns the hint for a flag that run or create does not have.
 // Such a flag is often a flag of the agent, which must come after "--". The
 // hint shows only that flag: other words of the command line can hold

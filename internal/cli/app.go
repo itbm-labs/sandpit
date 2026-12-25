@@ -278,7 +278,7 @@ the credentials on the host.`,
 	root.SetOut(a.out)
 	root.SetErr(a.errOut)
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return &usageError{msg: err.Error(), cmd: cmd.CommandPath(), hint: a.agentFlagHint(cmd, err)}
+		return &usageError{msg: err.Error(), cmd: cmd.CommandPath(), hint: strings.TrimSpace(nearFlagHint(cmd, err) + " " + a.agentFlagHint(cmd, err))}
 	})
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
