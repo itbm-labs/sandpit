@@ -20,8 +20,10 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/internal/workspace"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // alertsOf returns the alerts in the events that ch has now, or gets until
@@ -719,6 +721,34 @@ func TestPullErrorHints(t *testing.T) {
 		err := pullError(tc.ref, fmt.Errorf("get the manifest: %w", &transport.Error{StatusCode: tc.status}))
 		if err.Code != tc.code || !strings.Contains(err.Message, tc.msg) || !strings.Contains(err.Hint, tc.hint) {
 			t.Errorf("%s, status %d: %+v", tc.ref, tc.status, err)
+		}
+	}
+}
+
+// With mirror.upstreams, the hint names the registry that the daemon asked
+// and the setting that selects it: a pull of the public name cannot help.
+func TestPullErrorUpstreamHints(t *testing.T) {
+	const key = "mirror.upstreams.docker.io"
+	for _, tc := range []struct {
+		status int
+		code   string
+		hint   string
+	}{
+		{404, CodeNotFound, "Put the image into mirror.example.com"},
+		{401, CodeForbidden, "docker login mirror.example.com"},
+		{500, CodeUnavailable, "can connect to mirror.example.com"},
+	} {
+		cause := fmt.Errorf("pull: %w", &templates.UpstreamError{Registry: "docker.io", Target: "mirror.example.com", Err: &transport.Error{StatusCode: tc.status}})
+		tp, _ := officialtemplates.Lookup("claude-code")
+		for what, err := range map[string]error{
+			"template": pullError("docker.io/library/debian:13", cause),
+			"base":     officialError(tp, "docker.io/itbm/sandpit-base:1", cause),
+			"kit":      kitError(cause, CodeUnavailable, "docker.io/acme/kit:1"),
+		} {
+			var xerr *Error
+			if !errors.As(err, &xerr) || xerr.Code != tc.code || !strings.Contains(xerr.Hint, tc.hint) || !strings.Contains(xerr.Hint, key) {
+				t.Errorf("%s, status %d: %+v", what, tc.status, err)
+			}
 		}
 	}
 }

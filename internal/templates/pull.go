@@ -160,11 +160,12 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
 	}
 	place := placeText(src.ref, to)
+	from := src.ref
 	src.ref = to
 	emit("pulling " + src.norm + place)
 	img, err := src.image(ropts...)
 	if err != nil {
-		return nil, fmt.Errorf("pull %s%s: %w", src.norm, place, err)
+		return nil, fmt.Errorf("pull %s%s: %w", src.norm, place, upstreamError(from, to, err))
 	}
 	h, err := img.Digest()
 	if err != nil {

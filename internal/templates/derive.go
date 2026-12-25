@@ -286,10 +286,11 @@ func (s *store) deriveBase(ctx context.Context, src source, refresh bool, emit f
 		return fail(err)
 	}
 	place = placeText(src.ref, to)
+	from := src.ref
 	src.ref = to
 	img, err := src.image(opts...)
 	if err != nil {
-		return fail(err)
+		return fail(upstreamError(from, to, err))
 	}
 	b := &deriveBase{img: img, release: stop}
 	if b.digest, err = img.Digest(); err != nil {

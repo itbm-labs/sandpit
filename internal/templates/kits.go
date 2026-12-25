@@ -713,6 +713,7 @@ func (s *store) fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored,
 	if err != nil {
 		return nil, &kits.Error{Reason: kits.ReasonInvalid, Message: fmt.Sprintf("the kit reference %q is not valid", r.Raw)}
 	}
+	from := nref
 	nref, opts, err := s.place(ctx, nref)
 	if err != nil {
 		return nil, err
@@ -724,6 +725,9 @@ func (s *store) fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored,
 	}
 	desc, err := remote.Get(nref, opts...)
 	if err != nil {
+		if place := placeText(from, nref); place != "" {
+			return nil, fmt.Errorf("get the kit%s: %w", place, upstreamError(from, nref, err))
+		}
 		return nil, err
 	}
 	if len(desc.Manifest) > kits.MaxManifestBytes {

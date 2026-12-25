@@ -306,6 +306,10 @@ func kitError(err error, fallback, ref string) error {
 		pullHint = "Pull the kit first: sandpit kit pull " + cleanText(ref, 256)
 		checkHint = "Check the reference and the network, then try: sandpit kit pull " + cleanText(ref, 256)
 	}
+	loginHint := "Log in to the registry with the Docker credential helper of the host, then try again."
+	if up := upstreamHint(err); up != "" {
+		checkHint, loginHint = up, up
+	}
 	var te *transport.Error
 	var ke *kits.Error
 	switch {
@@ -314,8 +318,7 @@ func kitError(err error, fallback, ref string) error {
 	case errors.As(err, &te) && te.StatusCode == 404, errors.Is(err, fs.ErrNotExist):
 		return &Error{Code: CodeNotFound, Message: msg, Hint: checkHint}
 	case errors.As(err, &te) && (te.StatusCode == 401 || te.StatusCode == 403):
-		return &Error{Code: CodeForbidden, Message: msg,
-			Hint: "Log in to the registry with the Docker credential helper of the host, then try again."}
+		return &Error{Code: CodeForbidden, Message: msg, Hint: loginHint}
 	case errors.As(err, &te):
 		return &Error{Code: CodeUnavailable, Message: msg, Hint: checkHint}
 	case errors.As(err, &ke) && ke.Reason != "":

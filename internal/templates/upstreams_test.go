@@ -3,6 +3,7 @@ package templates
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
 	"github.com/itbm-labs/sandpit/internal/registrymap"
 )
@@ -48,6 +50,21 @@ func TestPullUpstreams(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "docker.io/library/app:none") || !strings.Contains(err.Error(), "mirror.upstreams") {
 		t.Errorf("an image that the target does not have: %v", err)
 	}
+	// The error names the two registries for the hint of the caller.
+	checkUpstream := func(what string, err error) {
+		t.Helper()
+		var ue *UpstreamError
+		var te *transport.Error
+		if !errors.As(err, &ue) || ue.Registry != "docker.io" || ue.Target != strings.TrimPrefix(srv.URL, "https://") || !errors.As(err, &te) {
+			t.Errorf("%s: %+v, %v", what, ue, err)
+		}
+	}
+	checkUpstream("pull", err)
+	_, err = s.PullKit(context.Background(), "app:none", nil)
+	checkUpstream("kit", err)
+	none, _ := agentLayer(t, "docker.io/test/none:1", "sandpit.invalid/none:abc", "none")
+	_, err = s.Derive(context.Background(), none, nil)
+	checkUpstream("base image", err)
 	// The base image of an official agent template comes from the target too.
 	push(t, strings.TrimPrefix(plain.URL, "http://")+"/hub/test/base:1", testImage(t, runtime.GOARCH, nil, map[string]string{"etc/base": "base"}))
 	o, _ := agentLayer(t, "docker.io/test/base:1", "sandpit.invalid/one:abc", "one")

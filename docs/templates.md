@@ -1321,7 +1321,8 @@ $ sandpit policy allow network mirror.example.com
 - For the pulls in a sandbox, the policy of the sandbox must allow your
   registry. The third command adds the rule for all sandboxes, also for the
   builder sandbox. A rule for the public registry is then not necessary.
-- When your registry does not have an image, the error names your registry.
+- When your registry does not have an image, the error names your registry,
+  and the hint names the entry of the setting that selects it.
   Docker Engine then tries the public registry itself, when the policy of the
   sandbox allows it.
 - A sandbox with the mirror off does not use the setting for Docker Engine.
