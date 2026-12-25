@@ -1,8 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Ask a question
-    url: https://github.com/itbm-labs/sandpit/discussions
-    about: Ask for help, share an idea or show what you made.
   - name: Report a security vulnerability
     url: https://github.com/itbm-labs/sandpit/security/advisories/new
     about: Do not open a public issue for a vulnerability. Use private vulnerability reporting. See SECURITY.md.

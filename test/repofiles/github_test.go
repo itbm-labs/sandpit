@@ -19,6 +19,7 @@ import (
 type issueForm struct {
 	Name        string   `yaml:"name"`
 	Description string   `yaml:"description"`
+	Title       string   `yaml:"title"`
 	Labels      []string `yaml:"labels"`
 	Body        []struct {
 		Type       string `yaml:"type"`
@@ -152,6 +153,54 @@ func TestBugReportFields(t *testing.T) {
 	for _, b := range []string{"libkrun", "gvisor", "vz", "openvmm"} {
 		if !slices.Contains(options["backend"], b) {
 			t.Errorf("the field backend has no option for %s", b)
+		}
+	}
+}
+
+// newIssueURL is the start of a link that opens an issue form.
+const newIssueURL = "https://github.com/itbm-labs/sandpit/issues/new?template="
+
+// TestIssueFormLinks checks that each link to an issue form names a form
+// that exists. GitHub shows the list of the forms for a wrong name, with no
+// error.
+func TestIssueFormLinks(t *testing.T) {
+	n := 0
+	walk(t, func(p string) {
+		for _, l := range links(read(t, p)) {
+			name, ok := strings.CutPrefix(l, newIssueURL)
+			if !ok {
+				continue
+			}
+			n++
+			name, _, _ = strings.Cut(name, "&")
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(issueForms), name)); err != nil {
+				t.Errorf("%s: the link %s names no form in %s", p, l, issueForms)
+			}
+		}
+	}, ".md", ".yml")
+	if n == 0 {
+		t.Error("found no link to an issue form")
+	}
+}
+
+// TestPrivateReportWithoutTheForm checks the way for a person who cannot
+// open the private report form of GitHub. The issue is public, so its form
+// has only one box and no field for a text. Blank issues are off, so the
+// pages must link this form.
+func TestPrivateReportWithoutTheForm(t *testing.T) {
+	const name = "private_report.yml"
+	var inputs []string
+	for _, b := range readForm(t, name).Body {
+		if b.Type != "markdown" {
+			inputs = append(inputs, b.Type)
+		}
+	}
+	if !slices.Equal(inputs, []string{"checkboxes"}) {
+		t.Errorf("%s has the fields %v, want only one checkboxes field", name, inputs)
+	}
+	for _, p := range []string{"SECURITY.md", "CODE_OF_CONDUCT.md"} {
+		if !slices.Contains(links(read(t, p)), newIssueURL+name) {
+			t.Errorf("%s has no link to the form %s", p, name)
 		}
 	}
 }

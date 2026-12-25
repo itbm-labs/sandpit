@@ -14,9 +14,9 @@ This page tells you where to find an answer and where to ask a question.
 
 | You have | Go to |
 | --- | --- |
-| A question, an idea or something to show | [Discussions](https://github.com/itbm-labs/sandpit/discussions) |
+| A question | [Question](https://github.com/itbm-labs/sandpit/issues/new?template=question.yml) |
 | A bug | [Bug report](https://github.com/itbm-labs/sandpit/issues/new?template=bug_report.yml) |
-| A feature that you miss | [Feature request](https://github.com/itbm-labs/sandpit/issues/new?template=feature_request.yml) |
+| An idea, or a feature that you miss | [Feature request](https://github.com/itbm-labs/sandpit/issues/new?template=feature_request.yml) |
 | A security problem | [SECURITY.md](SECURITY.md). Do not write about it in public. |
 
 Give the version, the backend and the output of `sandpit doctor`. Remove

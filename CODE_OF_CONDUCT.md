@@ -62,9 +62,17 @@ an appointed representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement with a
 [private report on GitHub][report]. Write "Code of Conduct" in the title.
-Only the maintainers can see the report. You can also contact one of the
-[maintainers][maintainers] on GitHub. All complaints will be reviewed and
-investigated promptly and fairly.
+Only the [maintainers][maintainers] can see the report. All complaints will
+be reviewed and investigated promptly and fairly.
+
+If GitHub does not show you the form, [ask for a private report][ask]. This
+request is a public issue, so do not write what happened or who did it. A
+maintainer then opens a private page with you. A comment that names a
+maintainer on GitHub is also public.
+
+If your report is about a maintainer, or if you do not want to write to
+this project, [report the comment or the account to GitHub][github]. GitHub
+keeps this report private and examines it itself.
 
 All community leaders are obligated to respect the privacy and security of
 the reporter of any incident.
@@ -136,4 +144,6 @@ at [https://www.contributor-covenant.org/translations][translations].
 [FAQ]: https://www.contributor-covenant.org/faq
 [translations]: https://www.contributor-covenant.org/translations
 [report]: https://github.com/itbm-labs/sandpit/security/advisories/new
+[ask]: https://github.com/itbm-labs/sandpit/issues/new?template=private_report.yml
+[github]: https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam
 [maintainers]: MAINTAINERS.md

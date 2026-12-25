@@ -21,9 +21,11 @@ discussion.
    - what an attacker can do with it.
 3. Do not put real secrets, API keys or tokens in the report.
 
-If GitHub does not show you the form, open an issue that says only that you
-have a security report. Do not give details in the issue. A maintainer then
-opens a private advisory with you.
+If GitHub does not show you the form,
+[ask for a private report](https://github.com/itbm-labs/sandpit/issues/new?template=private_report.yml).
+This request is a public issue, so it has no field for details. A
+maintainer opens a private advisory with you, and you write your report
+there.
 
 ## What you can expect
 
