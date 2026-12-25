@@ -21,12 +21,28 @@ func TestDraft(t *testing.T) {
 	}{
 		{"empty", nil, []string{"# setup:", "#     - api.example.com"}, nil},
 		{"node", map[string]string{"package.json": `{"packageManager": "pnpm@9.1.0"}`, "yarn.lock": ""},
-			[]string{"shadows: [node_modules]", "- pnpm install --frozen-lockfile", "#     - registry.npmjs.org"}, []string{"Node.js (pnpm)"}},
+			[]string{"shadows: [node_modules, .pnpm-store]", "- npm install -g pnpm@9.1.0\n      - pnpm install --frozen-lockfile", "#     - registry.npmjs.org"}, []string{"Node.js (pnpm)"}},
 		{"npm with no lock", map[string]string{"package.json": `{}`}, []string{"- npm install"}, []string{"Node.js (npm)"}},
+		{"bad package manager version", map[string]string{"package.json": `{"packageManager": "pnpm@9; touch /x"}`},
+			[]string{"- npm install -g pnpm\n"}, []string{"Node.js (pnpm)"}},
+		{"yarn 1", map[string]string{"package.json": `{}`, "yarn.lock": ""},
+			[]string{"- npm install -g yarn\n      - yarn install --frozen-lockfile"}, []string{"Node.js (yarn)"}},
+		{"yarn 4", map[string]string{"package.json": `{"packageManager": "yarn@4.5.0+sha512.ab"}`},
+			[]string{"- npm install -g @yarnpkg/cli-dist@4.5.0\n      - yarn install --immutable"}, []string{"Node.js (yarn)"}},
+		{"yarn with its settings file", map[string]string{"package.json": `{}`, "yarn.lock": "", ".yarnrc.yml": ""},
+			[]string{"- npm install -g @yarnpkg/cli-dist\n"}, []string{"Node.js (yarn)"}},
+		{"bun", map[string]string{"package.json": `{}`, "bun.lock": ""},
+			[]string{"- npm install -g bun\n      - bun install --frozen-lockfile"}, []string{"Node.js (bun)"}},
+		{"poetry", map[string]string{"pyproject.toml": "", "poetry.lock": ""},
+			[]string{"shadows: [.venv]", "- uv tool install poetry\n      - uv tool run poetry install"}, []string{"Python (Poetry)"}},
+		{"languages of the full template", map[string]string{"Cargo.toml": "", "Gemfile": ""},
+			[]string{"tools for Rust, Ruby.", "template: full", "- cargo fetch", "- bundle install"}, []string{"Rust (Cargo)", "Ruby (Bundler)"}},
+		{"java", map[string]string{"pom.xml": ""}, []string{"template: full"}, []string{"Java (Maven)"}},
 		{"compose", map[string]string{
 			"go.mod":       "module x\n",
 			"compose.yaml": "services:\n  web:\n    ports: [\"127.0.0.1:8080:80\", 5432]\n  db:\n    ports: [{published: \"5432\", target: 5432}]\n",
-		}, []string{"template: docker", "# compose.yaml (db, web).", `- "8080:8080"`, `- "5432:5432"`, "- go mod download"}, []string{"Go"}},
+		}, []string{"template: full", "# compose.yaml (db, web).", `- "8080:8080"`, `- "5432:5432"`, "- go mod download"}, []string{"Go"}},
+		{"compose only", map[string]string{"compose.yaml": "services: {db: {}}\n"}, []string{"template: docker", "# compose.yaml (db)."}, nil},
 		{"line break", map[string]string{".devcontainer/a\nagent: x/devcontainer.json": `{"image": "x"}`},
 			[]string{"has .devcontainer/a agent: x/devcontainer.json."}, nil},
 		{"dev container", map[string]string{".devcontainer/devcontainer.json": `{"image": "x"}`, "uv.lock": ""},
@@ -75,6 +91,18 @@ func TestDraft(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An agent of the user has its own template, and a base template does not have
+// the agent.
+func TestDraftUserAgent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if text := string(Look(dir).Draft("my-agent")); strings.Contains(text, "template:") {
+		t.Errorf("a template for an agent of the user:\n%s", text)
 	}
 }
 

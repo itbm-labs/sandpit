@@ -38,7 +38,11 @@ The file cannot do these things:
 2. Write `sandpit.yaml`. `sandpit init` writes a first file with comments:
    it looks at the languages, the package managers, the compose file and the
    `devcontainer.json` file of the project. It does not open the network: the
-   hosts of the package managers are comments. Then change the file:
+   hosts of the package managers are comments. For Go, PHP, Ruby, Java and
+   Rust, it selects the [base template](templates.md#base-templates) `full`,
+   because the default template does not have these languages. For pnpm, Yarn,
+   Bun and Poetry, the first setup line installs the package manager. Then
+   change the file:
 
    ```yaml
    # yaml-language-server: $schema=https://raw.githubusercontent.com/itbm-labs/sandpit/main/internal/envfile/sandpit.schema.json
