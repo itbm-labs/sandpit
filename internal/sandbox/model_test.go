@@ -27,6 +27,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/modelserver/modeltest"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -182,6 +183,39 @@ func TestModelServerFiles(t *testing.T) {
 	te.mustOp(te.m.Start(bg, sb.ID))
 	if g := te.drv.spec(sb.ID).Guest; len(g.TOMLKeys) != 1 {
 		t.Errorf("second start: %+v", g.TOMLKeys)
+	}
+}
+
+// A sandbox with kits keeps the rules and the variables of its agent, so the
+// model server works for it too.
+func TestModelServerKit(t *testing.T) {
+	te := newTestEnv(t, withKitGrants)
+	ref := writeProbeKitLayout(t, false)
+	if _, err := te.m.PutKitGrant(bg, KitGrantRequest{Kits: []kits.RefArgs{{Ref: ref}}}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newModels(t, "coder:30b")
+	sb := te.create(CreateRequest{Agent: "codex", Name: "kitmodel", Kits: []kits.RefArgs{{Ref: ref}},
+		Env: map[string]string{"GREETING": "hello"}, Model: &ModelRequest{Provider: "ollama", BaseURL: srv.URL}})
+	if sb.Kit == nil || sb.Model == nil || sb.Model.Name != "coder:30b" {
+		t.Fatalf("kit %+v, model %+v", sb.Kit, sb.Model)
+	}
+	te.setKitGuest(sb.ID, nil)
+	te.mustOp(te.m.Start(bg, sb.ID))
+	if g := te.drv.spec(sb.ID).Guest; g.Kit == nil || len(g.TOMLKeys) != 1 {
+		t.Errorf("guest kit %+v, keys %+v", g.Kit, g.TOMLKeys)
+	}
+	port := uint16(srv.Port())
+	if got := te.decide(sb.Name, netconf.HostName, port, netconf.HostServicesIP, "POST", "/v1/responses"); got != policy.Allow {
+		t.Errorf("the model server: %s", got)
+	}
+	if got := te.decide(sb.Name, netconf.HostName, port, netconf.HostServicesIP, "DELETE", "/api/delete"); got != policy.Deny {
+		t.Errorf("another call of the server: %s", got)
+	}
+	// The start command comes from the kit, so the prompts cannot change.
+	xerr := wantCode(t, second(te.m.Create(bg, CreateRequest{Agent: "codex", Name: "kitask", Kits: []kits.RefArgs{{Ref: ref}}, Ask: new(true)})), CodeInvalid)
+	if !strings.Contains(xerr.Message, "workload kit") {
+		t.Errorf("error %+v", xerr)
 	}
 }
 

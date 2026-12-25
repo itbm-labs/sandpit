@@ -276,6 +276,9 @@ value, give it with `--context-window`.
 - A [template that you save](templates.md#save-a-sandbox-as-a-template) from
   a sandbox does not have the model server. A new sandbox with the template
   uses your settings and options.
+- In a sandbox with [kits](kits.md), the options apply to the agent that you
+  name. The program of the kit must read the variables or the files of this
+  agent.
 - `sandpit move` keeps the model server. See
   [What moves](remote.md#what-moves).
 - In a client of the [API](api.md), a token with the scope `run` can use the
