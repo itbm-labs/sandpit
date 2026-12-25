@@ -442,7 +442,10 @@ the runsc state in the same way.
         runsc processes through pidfds that it opened before the jail.
       - `sandpit-vmm` is a cgo build, so the jail uses libpsx to apply the
         changes on all threads. Landlock thus also allows to read the
-        folder `/proc/<pid>/task`: libpsx lists the threads there.
+        folder `/proc/<pid>/task`: libpsx lists the threads there. The
+        helper holds that folder open until the jail is complete. Else the
+        kernel can drop it from its cache, and the Landlock rule does not
+        hold for the new inode of the folder.
    5. Exits when runsc exits, and removes the runsc state.
 6. After the start, the manager opens the sessions with the helper and the
    guest (see "Sessions with the helper and the guest"). Then it opens the
