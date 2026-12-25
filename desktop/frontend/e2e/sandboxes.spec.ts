@@ -232,8 +232,8 @@ test("New sandbox can use another base template", async ({ page }) => {
   await page.screenshot({ path: "test-results/screens/new-sandbox.png" });
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toHaveCount(0);
-  expect(await calls(page, "SandboxService.Create")).toEqual([
-    [{ agent: "claude", mode: "direct", start: true, workspace: "/home/dev/src/new-project", template: "docker" }],
+  expect(await calls(page, "JobService.CreateSandbox")).toEqual([
+    [{ agent: "claude", mode: "direct", start: true, workspace: "/home/dev/src/new-project", template: "docker" }, ""],
   ]);
 });
 
@@ -276,7 +276,12 @@ test("the filter, the headers and the boxes work together", async ({ page }) => 
   expect((await calls(page, "SandboxService.Stop")).length).toBe(2);
   await page.getByTestId("bulk-remove").click();
   const dialog = page.getByTestId("confirm-dialog");
-  await expect(dialog.locator("li")).toHaveText(["claude-sandpit", "codex-webapp (review mode)", "gemini-docs"]);
+  // The clone has work that is not on the host, so the question tells it.
+  await expect(dialog.locator("li")).toHaveText([
+    "claude-sandpit",
+    "codex-webapp (review mode)",
+    "gemini-docsThe clone has 1 file that is not committed. This work is lost.",
+  ]);
   await dialog.getByRole("button", { name: "Remove 3 sandboxes" }).click();
   await expect(page.getByTestId("sandboxes-empty")).toContainText("No sandbox matches the filter.");
   await page.getByRole("button", { name: "Clear the filter" }).click();

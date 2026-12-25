@@ -50,7 +50,9 @@ test("the guide takes a new user to the terminal of the first sandbox", async ({
   await row.getByRole("link", { name: "claude-new-project" }).click();
   await expect(page.getByTestId("job-detail")).toContainText("downloading the files of the agent");
   await hold(page, "");
-  await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+\/terminal$/);
+  // The sandbox exists before the build ends, so the page of the sandbox
+  // shows the job, and then its first tab, the terminal.
+  await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+(\/terminal)?$/);
   await expect(page.getByTestId("terminal-status")).toHaveText("Connected to the agent session.");
 });
 
