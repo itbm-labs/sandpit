@@ -461,6 +461,7 @@ code.
 | `internal/termlog` | `FuzzRecorder` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |
+| `internal/tui` | `FuzzReadPatch` |
 | `internal/update` | `FuzzParseChecksums`, `FuzzParseVersion`, `FuzzUnpack`, `FuzzVerifySignature` |
 | `internal/userns` | `FuzzFreeRange`, `FuzzParseSubIDs` |
 | `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |

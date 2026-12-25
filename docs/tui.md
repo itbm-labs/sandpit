@@ -2,7 +2,8 @@
 
 This page explains how to use `sandpit tui`, the dashboard in the terminal.
 It tells you what each tab shows and which keys work. It also tells you how
-to attach to a sandbox, set secrets, pull templates and correct problems.
+to create a sandbox, attach to it, apply its changes, publish its ports, set
+secrets, pull templates and correct problems.
 For all the options of the command, see [sandpit tui](cli.md#sandpit-tui).
 
 ## Start the dashboard
@@ -113,6 +114,8 @@ tells why.
 
 | Key | What it does |
 | --- | --- |
+| `n` | Create a sandbox. See [Create a sandbox](#create-a-sandbox). |
+| `C` | Cancel the create that runs. |
 | `Enter` | Show the details of the selected sandbox. |
 | `a` | Attach to the agent session of the selected sandbox. |
 | `t` | Open a login shell in the selected sandbox. |
@@ -121,15 +124,52 @@ tells why.
 | `S` | Stop the selected sandbox. |
 | `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. |
 
+### Create a sandbox
+
+1. In the Sandboxes tab, press `n`.
+2. Fill in the fields of the form. Press `Enter` to go to the next field.
+3. In the last field, press `Enter` to create the sandbox.
+4. When the dashboard asks if it attaches to the sandbox, press `y` or `n`.
+
+The form has these fields:
+
+| Field | What to type |
+| --- | --- |
+| Agent | The name of an agent. `Left` and `Right` select one. |
+| Folder | The folder that the agent works in. The form starts with the folder in which you started the dashboard. With a remote daemon, type an absolute path on the server, or leave the field empty for a sandbox with no folder. |
+| Mode | `direct`, `clone`, `review` or `mountless`. `Left` and `Right` select one. With `mountless`, the dashboard does not use the folder. See [Workspace](concepts.md#workspace). |
+| Name | The name of the sandbox. Leave it empty for a name from the agent and the folder. |
+| Template | An image reference. Leave it empty for the template of the agent. |
+
+The dashboard does the same checks as `sandpit run`, and the new sandbox has
+the same defaults. For the other options, for example mounts and kits, use
+`sandpit run` or `sandpit create`.
+
+Above the list, the tab shows the progress of the create. You can use the
+dashboard while it runs. The dashboard creates one sandbox at a time. If you
+type something or look at another tab at the end of the create, the
+dashboard does not ask. The info line then shows the result.
+
+- If the agent has a sandbox for the folder already, the dashboard creates no
+  second sandbox. It offers to attach to the first one.
+- If the create fails, the form opens again with your answers and the error.
+- To cancel the create, press `C`. The daemon then removes the new sandbox.
+- If you quit the dashboard, the daemon continues the create.
+
 ### The details of a sandbox
 
-The details of a sandbox have three parts:
+The details of a sandbox have these parts:
 
 - Info: the settings and the state of the sandbox. The keys `a`, `t`, `s`
   and `S` work as in the Sandboxes tab.
 - Network: the network log of the sandbox. The keys of the Network tab work
   here.
-- Ports: the published ports of the sandbox.
+- Ports: the published ports of the sandbox. See
+  [Publish a port](#publish-a-port).
+- Changes: the changes of a sandbox in review mode. See
+  [Examine and apply changes](#examine-and-apply-changes).
+- MCP: the MCP servers of the sandbox. See
+  [Look at the MCP servers](#look-at-the-mcp-servers).
 
 `Left` and `Right`, or `h` and `l`, go to the previous or the next part.
 `Esc` closes the details.
@@ -140,7 +180,8 @@ The details of a sandbox have three parts:
 2. Press `a` to attach to the agent session. To open a login shell, press
    `t`.
 3. Use the session.
-4. To go back to the dashboard, press `Ctrl-P Ctrl-Q`.
+4. To go back to the dashboard, press `Ctrl-P Ctrl-Q`. To use other keys,
+   change [`detach_keys`](configuration.md#keys).
 
 The session keeps running after you go back. If the sandbox is stopped,
 the dashboard starts it first. A shell also ends when you exit it.
@@ -148,6 +189,71 @@ the dashboard starts it first. A shell also ends when you exit it.
 If an end signal, for example `SIGINT` or `SIGTERM`, stops an attach, the
 dashboard also stops. The exit code of the command is the exit code of
 that signal.
+
+### Publish a port
+
+1. In the details of the sandbox, go to the Ports part.
+2. Press `p`.
+3. Type the host port and the guest port, for example `8080:3000`. One
+   number is the same port on both sides.
+4. Press `Enter`.
+
+The host port listens on `127.0.0.1`, so only programs on the computer of
+the daemon can connect. To use another address, put it first, for example
+`192.168.1.5:8080:3000`. The dashboard then tells you that other computers
+can connect, and asks first.
+
+To remove a published port, select it and press `x`. The dashboard asks
+first.
+
+### Examine and apply changes
+
+The Changes part lists the changes of a sandbox in
+[review mode](quickstart.md#review-the-changes-before-they-reach-your-files). The column `NOTE` shows a mark for a
+change that needs your attention:
+
+| Mark | What it means |
+| --- | --- |
+| `conflict` | The file on the host also changed. |
+| `refused` | Sandpit never applies this change. |
+| `check` | The change can run code on the host, or it needs a check for another reason. |
+
+Under the list, the part tells the reason for the selected change.
+
+| Key | What it does |
+| --- | --- |
+| `Enter` | Show the patch of the selected change. |
+| `Space` | Select the change for `a` and `d`, or cancel the selection. |
+| `*` | Select all the changes, or none. |
+| `a` | Apply the selected changes to the host. |
+| `d` | Discard the selected changes. |
+
+With no selection, `a` and `d` work on the change with the cursor. A folder
+selects all the changes in it. The dashboard asks before it applies or
+discards. For a conflict, the question names the file, and `y` writes over
+the version of the host.
+
+The dashboard applies only the changes that you saw. If a file changed after
+the dashboard read the list, the daemon writes nothing. Press `r` to read the
+list again.
+
+In the patch, the keys that move the selection scroll the text. `Left` and
+`Right` scroll to the side. The dashboard shows at most 20 000 lines or 2 MiB
+of a patch. To see a longer patch, use `sandpit diff`.
+
+For a sandbox in another mode, the part shows the command that gets or shows
+its changes.
+
+### Look at the MCP servers
+
+The MCP part lists the MCP servers that the sandbox can use, with their
+state, the number of their tools and their last result. Under the list, the
+part shows the error of the selected server. When a server waits for an
+approval or a login, the part shows the command. Copy it and run it in
+another terminal, because the approval shows what the server can do.
+
+To connect to the servers and check them, press `Enter`. This takes up to 30
+seconds.
 
 ### Open a sandbox in an editor
 
@@ -354,6 +460,9 @@ The dashboard shows text from sandboxes, from templates and from the
 daemon. It escapes control characters, bidirectional controls and bad
 UTF-8 in this text. So, a sandbox cannot change the terminal or hide
 text.
+
+The dashboard shows the paths and the patches of the Changes part in the
+same way. A path with special characters is in quotes, as in `sandpit diff`.
 
 The dashboard does not keep the value of a secret:
 

@@ -1,6 +1,6 @@
  [1 Sandboxes]  2 Approvals   3 Network   4 Secrets   5 Templates   6 System  > claude-app     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  [Info]  Network   Ports 
+  [Info]  Network   Ports   Changes   MCP 
   Name        claude-app
   ID          id-claude-app
   State       running

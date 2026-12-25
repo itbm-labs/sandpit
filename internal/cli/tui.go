@@ -14,6 +14,7 @@ import (
 	"github.com/muesli/cancelreader"
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/detachkeys"
 	"github.com/itbm-labs/sandpit/internal/editor"
 	"github.com/itbm-labs/sandpit/internal/tui"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -45,6 +46,9 @@ The events of the daemon update the dashboard live. Each list keeps at most
 
 Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
+  - n: create a sandbox. A form asks for the agent, the folder, the mode,
+    the name and the template. The tab shows the progress, and then offers
+    to attach. C cancels the create.
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
   - t: open a shell in the selected sandbox.
@@ -54,12 +58,22 @@ Keys in the Sandboxes tab:
   - S: stop the selected sandbox.
   - x: remove the selected sandbox. The dashboard asks first.
 
-The details of a sandbox have three parts: Info, Network and Ports. Left
-and Right, or h and l, go to the previous or the next part. In the Info
-part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
-shows the network log of the sandbox, and has the keys of the Network tab.
-Esc closes the details. With --sandbox, the dashboard shows the details of
-that sandbox first.
+The details of a sandbox have these parts: Info, Network, Ports, Changes
+and MCP. Left and Right, or h and l, go to the previous or the next part.
+In the Info part, the keys a, t, s and S work as in the Sandboxes tab. The
+Network part shows the network log of the sandbox, and has the keys of the
+Network tab. In the Ports part, p publishes a port and x removes one. Esc
+closes the details. With --sandbox, the dashboard shows the details of that
+sandbox first.
+
+The Changes part lists the changes of a sandbox in review mode:
+  - Enter: show the patch of the selected change.
+  - Space: select the change for apply and discard. * selects all or none.
+  - a: apply the selected changes to the host. The dashboard asks first.
+  - d: discard the selected changes. The dashboard asks first.
+The MCP part lists the MCP servers with their state and their last error,
+and shows the command that approves or logs in to a server. Enter connects
+to the servers and checks them.
 
 Keys in the Approvals tab:
   - Enter or o: allow the selected request once.
@@ -102,7 +116,7 @@ press r. Up and Down, or k and j, scroll the text.
 
 An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
 to go back to the dashboard. The session keeps running. A stopped sandbox
-starts first.
+starts first. The setting detach_keys changes these keys.
 
 The key e gives the terminal to sandpit editor open for a short time. It
 can ask to add the Include line to ~/.ssh/config. It waits for Enter after
@@ -163,12 +177,14 @@ dashboard with no colours.`,
 			// the dashboard, for the exit code.
 			ended := make(chan os.Signal, 1)
 			err = tui.Run(cmd.Context(), tui.Options{
-				Client:  c,
-				Stdin:   a.stdin,
-				Stdout:  a.out,
-				Getenv:  a.d.Getenv,
-				Sandbox: sandbox,
-				Refresh: refresh,
+				Client:     c,
+				Stdin:      a.stdin,
+				Stdout:     a.out,
+				Getenv:     a.d.Getenv,
+				Sandbox:    sandbox,
+				Refresh:    refresh,
+				Create:     a.tuiCreate(c),
+				DetachKeys: detachkeys.Text(a.detachKeys()),
 				Attach: func(ctx context.Context, name string, shell bool) error {
 					return a.tuiAttach(ctx, c, name, shell, ended)
 				},
@@ -297,9 +313,9 @@ func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, she
 	}
 	defer in.stop(tuiInputWait)
 	if shell {
-		a.infof("Opened a shell in %s. Exit the shell, or press Ctrl-P Ctrl-Q, to go back to the dashboard.", clean(sb.Name))
+		a.infof("Opened a shell in %s. Exit the shell to go back to the dashboard.%s", clean(sb.Name), a.detachHint("to go back while it runs"))
 	} else {
-		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to go back to the dashboard.", clean(sb.Name))
+		a.infof("Attached to %s.%s", clean(sb.Name), a.detachHint("to go back to the dashboard"))
 	}
 	// The dashboard shows the result. The message of a detach tells how to
 	// attach again from the shell, so it does not go to the terminal.
