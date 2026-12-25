@@ -328,13 +328,16 @@ it. `sandpit rm` does not ask about them.
 | `-n`, `--dry-run` | Shows what apply would do. Apply writes nothing. |
 | `-f`, `--force` | Does not ask for a confirmation. Without a terminal, or with `--no-input`, an apply of all changes needs `-f`. |
 | `-i`, `--interactive` | Asks about each change: `y` applies it, `n` skips it, `d` shows its patch and `q` stops. |
+| `--merge` | Merges the text files that the host and the sandbox changed. See [Conflicts with the host](#conflicts-with-the-host). |
+| `--conflict-markers` | Merges as `--merge`, and writes conflict markers where both changed the same lines. |
+| `--skip-conflicts` | Leaves out the changes that are in conflict with the host, and applies the others. |
 | `--overwrite` | Applies also the changes that are in conflict with the host. |
 | `--ignored` | Selects also the changes of the paths that `.gitignore` ignores. |
 | `--discard` | Discards the selected changes, and does not copy them. See [Discard changes](#discard-changes). |
 
 Apply shows one line for each change, for example
 `applied   write    src/main.go`. It exits with code 1 when a change is
-refused or in conflict with the host.
+refused or in conflict with the host, and when it writes conflict markers.
 
 When apply asks about the changes, it sends the digests of the changes
 that it showed. The `d` answer of `--interactive` sends the same digests
@@ -402,8 +405,10 @@ sandbox writes the path again.
 | the host has a new file at this path | The host had no entry at this path, or apply removed it. |
 | the host removed the file after the sandbox read it | The base is gone. |
 | the host file changed at about the same time, so Sandpit cannot tell if the sandbox read the new version | The sandbox and the host changed the path between two looks of the daemon, or while no daemon ran. |
+| the host file has changes of the last merge that the sandbox file does not have | The sandbox changed its file again after an apply with `--merge`. Use `--merge` again. |
 
-The last reason can show a conflict where there is none. Examine the patch.
+The reason "at about the same time" can show a conflict where there is none.
+Examine the patch.
 When the sandbox version has your host change, add `--overwrite`.
 
 A sandbox of an earlier version of Sandpit has no bases. The daemon records
@@ -418,17 +423,39 @@ When a selected change is in conflict, apply writes nothing. To continue:
    $ sandpit diff claude-my-app README.md
    ```
 
-2. Apply the other changes, by their PATHs:
+2. Merge the text files that the host and the sandbox changed:
 
    ```console
-   $ sandpit apply claude-my-app src/
+   $ sandpit apply claude-my-app --merge
    ```
 
-3. To write the sandbox version over the host version, add `--overwrite`:
+   The merge starts from the base and has the rules of `git merge-file`. A
+   change of only one side goes into the host file. When both sides changed
+   the same lines, or lines next to each other, the file stays in conflict.
 
-   ```console
-   $ sandpit apply claude-my-app README.md --overwrite
-   ```
+3. For a file that stays in conflict, use one of these options:
+
+   - `--conflict-markers` writes both versions into the host file, between
+     the lines `<<<<<<< host` and `>>>>>>> sandbox`. Correct the file on the
+     host.
+   - `--overwrite` writes the sandbox version over the host version.
+   - `--skip-conflicts` leaves the file out, and applies the other changes.
+
+To see the result first, add `--dry-run`. `--overwrite` does not work with the
+other options.
+
+Apply can merge a file only in these conditions:
+
+- The host and the sandbox have a text file at the path, of at most 4 MiB
+  and 500000 lines each.
+- The daemon has the content of the base. It keeps the content of text files
+  of at most 1 MiB, and at most 128 MiB for one sandbox. Without the base,
+  only `--conflict-markers` helps. Each difference is then a conflict.
+
+After a merge, the sandbox still has its own version of the file until its
+next start. The diff does not show the file while the sandbox does not
+change it. When the sandbox changes the file again, the change is in
+conflict. The next `--merge` puts it into the host file.
 
 The patch always shows the real host content. On the `libkrun`, `vz` and
 `openvmm` backends, the list of the upper layer comes from the sandbox. A

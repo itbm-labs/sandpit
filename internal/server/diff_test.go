@@ -406,6 +406,7 @@ func TestReviewApply(t *testing.T) {
 			{Path: "a.go", Action: review.ActionWrite, Status: review.StatusPlanned},
 			{Path: "out", Action: review.ActionSymlink, Status: review.StatusRefused, Reason: "the link points out of the workspace"},
 			{Path: "x", Action: review.ActionDelete, Status: review.StatusConflict, Reason: "the host entry is not the entry of the diff that you saw"},
+			{Path: "y", Action: review.ActionMerge, Status: review.StatusPlanned, Reason: "markers", MergeConflicts: 2},
 		},
 		DryRun: true, Applied: 1, Refused: 1, Conflicts: 1,
 		Git:     review.GitChanges{Changes: 4, Commits: 2, Stash: true},
@@ -433,6 +434,7 @@ func TestReviewApply(t *testing.T) {
 			{Path: "a.go", Action: api.ReviewApplyItemActionWrite, Status: api.ReviewApplyItemStatusPlanned},
 			{Path: "out", Action: api.ReviewApplyItemActionSymlink, Status: api.ReviewApplyItemStatusRefused, Reason: ptr("the link points out of the workspace")},
 			{Path: "x", Action: api.ReviewApplyItemActionDelete, Status: api.ReviewApplyItemStatusConflict, Reason: ptr("the host entry is not the entry of the diff that you saw")},
+			{Path: "y", Action: api.ReviewApplyItemActionMerge, Status: api.ReviewApplyItemStatusPlanned, Reason: ptr("markers"), MergeConflicts: ptr(2)},
 		},
 		DryRun: true, Applied: 1, Refused: 1, Conflicts: 1,
 		Git:     &api.ReviewGitChanges{Changes: 4, Commits: 2, Stash: true},
@@ -441,6 +443,12 @@ func TestReviewApply(t *testing.T) {
 	if !reflect.DeepEqual(res, wantRes) {
 		t.Errorf("result %+v, want %+v", res, wantRes)
 	}
+
+	h.expect(http.StatusOK, "POST", "/v1/sandboxes/box/apply", map[string]any{"merge": true, "conflict_markers": true, "skip_conflicts": true}, nil)
+	if got, want := m.review.applies[1], (review.ApplyRequest{Merge: true, ConflictMarkers: true, SkipConflicts: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("Apply request %+v, want %+v", got, want)
+	}
+	m.review.applies = m.review.applies[:1]
 
 	// An empty body object applies all changes. A result with no items
 	// has an empty list.

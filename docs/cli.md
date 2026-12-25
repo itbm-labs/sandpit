@@ -426,8 +426,16 @@ copies all changes. It then shows the number of changes and asks first.
 
 Apply writes nothing when a change is in conflict with the host, for
 example when the host file changed after the sandbox read it. Examine the
-change with sandpit diff. Then use --overwrite to write over the host
-version.
+change with sandpit diff. Then use one of these options:
+
+  - --merge puts the changes of the host and of the sandbox together in each
+    text file, as git merge-file does. When both changed the same lines, the
+    file stays in conflict.
+  - --conflict-markers does the same, and also writes a file in which both
+    changed the same lines. The file then has both versions between conflict
+    markers. Correct the file on the host.
+  - --skip-conflicts copies only the other changes.
+  - --overwrite writes the sandbox version over the host version.
 
 Apply never copies these changes, and shows them as refused: a symbolic link
 that points out of the workspace, a device or a FIFO, and a name that is not
@@ -447,18 +455,22 @@ patch and q stops. Apply then copies only the changes that you accepted.
 Apply copies a change of a folder only when you accept all the changes in
 the folder.
 
-Apply exits with code 1 when a change is refused or in conflict.
+Apply exits with code 1 when a change is refused or in conflict, and when it
+writes conflict markers.
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--conflict-markers` | Merge as --merge, and write conflict markers where both changed the same lines. |
 | `--discard` | Discard the selected changes, and do not copy them. |
 | `-n, --dry-run` | Show what apply would do, and write nothing. |
 | `-f, --force` | Do not ask for a confirmation. |
 | `--ignored` | Select also the changes of the paths that .gitignore ignores. |
 | `-i, --interactive` | Ask about each change. |
+| `--merge` | Merge the text files that the host and the sandbox changed. |
 | `--overwrite` | Copy also the changes that are in conflict with the host. |
+| `--skip-conflicts` | Leave out the changes that are in conflict with the host. |
 
 Examples:
 
@@ -466,6 +478,7 @@ Examples:
 $ sandpit apply claude-my-app
 $ sandpit apply claude-my-app src/main.go docs/
 $ sandpit apply claude-my-app --dry-run
+$ sandpit apply claude-my-app --merge
 $ sandpit apply claude-my-app README.md --overwrite
 $ sandpit apply claude-my-app build/ --discard
 $ sandpit apply claude-my-app -i

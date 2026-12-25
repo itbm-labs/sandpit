@@ -735,7 +735,7 @@ packages in `desktop/` are in the desktop module. To fuzz one of them, run
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzDeviceAnswer`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
 | `internal/overlay` | `FuzzOverlayWalk`, `FuzzWriteLayer` |
 | `internal/portfwd` | `FuzzParseSpec` |
-| `internal/review` | `FuzzApplyRequest`, `FuzzBinaryPatch`, `FuzzCommitParents`, `FuzzCompare`, `FuzzIgnore`, `FuzzIndexPaths`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzRecord`, `FuzzUnified` |
+| `internal/review` | `FuzzApplyRequest`, `FuzzBinaryPatch`, `FuzzCommitParents`, `FuzzCompare`, `FuzzIgnore`, `FuzzIndexPaths`, `FuzzMergeText`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzRecord`, `FuzzUnified` |
 | `internal/sandbox` | `FuzzLabelKey`, `FuzzReadBrowserOpen`, `FuzzReviewState`, `FuzzSaveExcludes` |
 | `internal/secrets` | `FuzzChunkHeader` |
 | `internal/service` | `FuzzSystemdUnit` |

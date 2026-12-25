@@ -197,3 +197,19 @@ func TestReviewHiddenChanges(t *testing.T) {
 		t.Errorf("applies = %+v", a)
 	}
 }
+
+func TestReviewMerge(t *testing.T) {
+	h := reviewHarness(t, Options{})
+	h.fake.SetReview("rv", api.ReviewDiff{Changes: []api.ReviewChange{
+		{Path: "a.txt", Kind: "modified", Conflict: ptr("the host file changed after the sandbox read it")},
+		{Path: "b.bin", Kind: "modified", Conflict: ptr("the host file changed after the sandbox read it"), Binary: ptr(true)},
+	}}, reviewPatch)
+	var out reviewApplyOut
+	h.call("review_apply", map[string]any{"name": "rv", "merge": true, "skip_conflicts": true}, &out)
+	if out.Applied != 1 || out.Conflicts != 1 || len(out.Items) != 2 || out.Items[0].Action != "merge" || out.Items[0].Status != "applied" || out.Items[1].Status != "conflict" {
+		t.Errorf("apply = %+v", out)
+	}
+	if a := h.fake.ReviewApplies("rv"); len(a) != 1 || !deref(a[0].Merge) || !deref(a[0].SkipConflicts) || a[0].ConflictMarkers != nil || a[0].Overwrite != nil {
+		t.Errorf("applies = %+v", a)
+	}
+}

@@ -507,7 +507,7 @@ paths:
         changes in `.git` folders and of ignored paths, as `GET
         /v1/sandboxes/{id}/diff` does. When a change is
         in conflict with the host, the daemon writes nothing, unless
-        `overwrite` is true.
+        `overwrite`, `merge` or `skip_conflicts` is true.
 
         The answer is 200 also when changes are refused or in conflict. The
         status of each item tells the result. The largest request body is
@@ -3430,7 +3430,27 @@ components:
         overwrite:
           type: boolean
           default: false
-          description: Apply also the changes that are in conflict with the host.
+          description: Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
+        merge:
+          type: boolean
+          default: false
+          description: |
+            Merge the text files that the host and the sandbox changed, as
+            `git merge-file` does. The merge starts from the version of the
+            file that the sandbox started from. When both sides changed the
+            same lines, or the daemon does not have that version, the change
+            stays in conflict.
+        conflict_markers:
+          type: boolean
+          default: false
+          description: |
+            Write also the merged files that have changes to the same lines.
+            Such a file has both versions between conflict markers. It needs
+            `merge`.
+        skip_conflicts:
+          type: boolean
+          default: false
+          description: Leave out the changes that are in conflict, and the changes that need them, and apply the others.
         ignored:
           type: boolean
           default: false
@@ -3446,14 +3466,16 @@ components:
         path: {type: string}
         action:
           type: string
-          enum: [write, delete, mkdir, symlink, chmod, discard]
-          x-enum-varnames: [ReviewApplyItemActionWrite, ReviewApplyItemActionDelete, ReviewApplyItemActionMkdir, ReviewApplyItemActionSymlink, ReviewApplyItemActionChmod, ReviewApplyItemActionDiscard]
+          description: "`merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it."
+          enum: [write, merge, delete, mkdir, symlink, chmod, discard]
+          x-enum-varnames: [ReviewApplyItemActionWrite, ReviewApplyItemActionMerge, ReviewApplyItemActionDelete, ReviewApplyItemActionMkdir, ReviewApplyItemActionSymlink, ReviewApplyItemActionChmod, ReviewApplyItemActionDiscard]
         status:
           type: string
-          description: "`planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict."
+          description: "`planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict."
           enum: [applied, planned, skipped, refused, conflict]
           x-enum-varnames: [ReviewApplyItemStatusApplied, ReviewApplyItemStatusPlanned, ReviewApplyItemStatusSkipped, ReviewApplyItemStatusRefused, ReviewApplyItemStatusConflict]
-        reason: {type: string, description: "Why the change is refused, in conflict or skipped."}
+        reason: {type: string, description: "Why the change is refused, in conflict or skipped. For an applied change, it can hold a note."}
+        merge_conflicts: {type: integer, minimum: 0, description: "The number of conflicts with markers in the merged file. Set only when the file has conflict markers."}
     ReviewApplyResult:
       type: object
       required: [items, dry_run, applied, refused, conflicts]

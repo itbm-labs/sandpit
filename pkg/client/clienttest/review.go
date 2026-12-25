@@ -48,7 +48,10 @@ import (
 //   - POST apply plans each selected change as the daemon does: refused
 //     changes are refused, conflicts and expect digests that are not the
 //     digests of the change block all writes unless overwrite is true,
-//     and dry_run plans only. An apply or a discard that is not a dry run
+//     and dry_run plans only. With merge, a change in conflict that is not
+//     binary is a merge. When its conflict text has the words "same lines",
+//     the merge needs conflict_markers, and has one conflict. With
+//     skip_conflicts, the other changes are done. An apply or a discard that is not a dry run
 //     and that is not blocked removes the done changes from the diff,
 //     sets Sandbox.review (pending and applied_at), and sends a review
 //     event. A path that selects no change gives 400 invalid_argument.
@@ -72,6 +75,10 @@ const (
 const (
 	reasonSkipped      = "another change is in conflict, so apply writes nothing"
 	reasonOverwrite    = "overwrite of a conflict: "
+	reasonMerged       = "the host version has the changes of the host and of the sandbox"
+	reasonMarkers      = "the file has 1 conflict with conflict markers; correct the file on the host"
+	noMergeBinary      = "; no merge: the file is not a text file"
+	noMergeLines       = "; no merge: the host and the sandbox changed the same lines (1 conflict)"
 	conflictNewChanged = "the sandbox entry is not the entry of the diff that you saw"
 	conflictOldChanged = "the host entry is not the entry of the diff that you saw"
 	conflictGone       = "the change is not in the diff now"
@@ -563,7 +570,11 @@ func planApply(name string, d api.ReviewDiff, paths []string, expect []api.Revie
 	discard := req.Discard != nil && *req.Discard
 	dryRun := req.DryRun != nil && *req.DryRun
 	overwrite := req.Overwrite != nil && *req.Overwrite
+	merge, markers, skip := deref(req.Merge), deref(req.ConflictMarkers), deref(req.SkipConflicts)
 	res := api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: dryRun}
+	if discard && (merge || markers || skip) || overwrite && (merge || skip) || markers && !merge {
+		return res, nil, &applyError{"the apply request is not valid: the options for conflicts do not work together", ""}
+	}
 	if len(paths) == 0 && d.Truncated != nil && *d.Truncated {
 		return res, nil, &applyError{"the list of changes is not complete, so apply needs the paths of the changes", "Name the paths to apply."}
 	}
@@ -607,6 +618,19 @@ func planApply(name string, d api.ReviewDiff, paths []string, expect []api.Revie
 		case oldChanged:
 			it.Status, it.Reason = api.ReviewApplyItemStatusConflict, ptr(conflictOldChanged)
 		}
+		if merge && it.Status == api.ReviewApplyItemStatusConflict && !it.hard {
+			sameLines := strings.Contains(*it.Reason, "same lines")
+			switch {
+			case deref(c.Binary):
+				it.Reason = ptr(*it.Reason + noMergeBinary)
+			case sameLines && !markers:
+				it.Reason = ptr(*it.Reason + noMergeLines)
+			case sameLines:
+				it.Action, it.Status, it.Reason, it.MergeConflicts = api.ReviewApplyItemActionMerge, api.ReviewApplyItemStatusPlanned, ptr(reasonMarkers), ptr(1)
+			default:
+				it.Action, it.Status, it.Reason = api.ReviewApplyItemActionMerge, api.ReviewApplyItemStatusPlanned, ptr(reasonMerged)
+			}
+		}
 		items = append(items, it)
 	}
 	for _, p := range paths {
@@ -640,7 +664,8 @@ func planApply(name string, d api.ReviewDiff, paths []string, expect []api.Revie
 		switch {
 		case it.Status == api.ReviewApplyItemStatusConflict && overwrite && !it.hard:
 			it.Status, it.Reason = api.ReviewApplyItemStatusPlanned, ptr(reasonOverwrite+deref(it.Reason))
-		case it.Status == api.ReviewApplyItemStatusPlanned && blocked && !overwrite:
+		case it.Status == api.ReviewApplyItemStatusPlanned && blocked && !overwrite && !skip:
+			it.MergeConflicts = nil
 			it.Status, it.Reason = api.ReviewApplyItemStatusSkipped, ptr(reasonSkipped)
 		}
 		if it.Status == api.ReviewApplyItemStatusPlanned && !dryRun {

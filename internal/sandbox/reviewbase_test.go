@@ -327,3 +327,69 @@ func TestReviewBaseStateFile(t *testing.T) {
 		t.Errorf("an old file: %+v, %v", st, err)
 	}
 }
+
+// An apply with merge puts the changes of the host and of the agent together,
+// also when another daemon runs than the one that saved the base. The next
+// change of the agent merges with the merged file, and the next start gives the
+// merged file to the sandbox.
+func TestReviewMerge(t *testing.T) {
+	te := newTestEnv(t, withReviewReader)
+	sb, ws, u := reviewBox(te, "proj")
+	host := filepath.Join(ws, "m.txt")
+	writeText(t, host, "1\n2\n3\n4\n")
+	te.scanNow(sb.ID)
+	settleHost()
+	u.file("m.txt", "1\n2\n3\nG\n")
+	u.file("b.txt", "agent\n")
+	te.waitBase(sb.ID, "m.txt")
+	settleHost()
+	writeText(t, host, "H\n2\n3\n4\n")
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	te.open(te.options())
+
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil || res.Conflicts != 1 || res.Applied != 0 {
+		t.Fatalf("apply %+v, %v", res, err)
+	}
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Merge: true})
+	if err != nil || res.Conflicts != 0 || res.Applied != 2 || readText(t, host) != "H\n2\n3\nG\n" {
+		t.Fatalf("merge %+v, %v, file %q", res, err, readText(t, host))
+	}
+	if r := te.get(sb.Name).Review; r.Pending != 0 {
+		t.Errorf("pending %d", r.Pending)
+	}
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil || len(d.Changes) != 0 {
+		t.Errorf("changes after the merge %v, %v", changePaths(d), err)
+	}
+	// The agent goes on from its own version.
+	u.file("m.txt", "1\n2\nG3\nG\n")
+	if c := te.oneChange(sb.Name, "m.txt"); c.Conflict == "" {
+		t.Error("the change after a merge is not in conflict")
+	}
+	if res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Merge: true}); err != nil || res.Applied != 1 || readText(t, host) != "H\n2\nG3\nG\n" {
+		t.Errorf("second merge %+v, %v, file %q", res, err, readText(t, host))
+	}
+	dir := filepath.Join(te.paths.SandboxDataDir(sb.ID), reviewBaseDir)
+	want := map[string]bool{hexSum("1\n2\nG3\nG\n"): true, hexSum("agent\n"): true}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if !want[f.Name()] {
+			t.Errorf("a saved file that nobody uses: %s", f.Name())
+		}
+		delete(want, f.Name())
+	}
+	if len(want) != 0 {
+		t.Errorf("the store does not have %v", want)
+	}
+	te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+	te.mustOp(te.m.Start(bg, sb.Name))
+	if u.has("m.txt") {
+		t.Error("the start did not remove the sandbox version")
+	}
+}

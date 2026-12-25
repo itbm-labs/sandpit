@@ -14,6 +14,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The changes of the review sandbox of the tests. The patch has guest
@@ -774,12 +775,12 @@ func TestApplyConflict(t *testing.T) {
 	if strings.Contains(h.errs(), "[y/N]") {
 		t.Errorf("apply asked: %q", h.errs())
 	}
-	if !strings.Contains(h.out(), "conflict  write    README.md (the host file changed after the sandbox read it; use --overwrite)\n") ||
+	if !strings.Contains(h.out(), "conflict  write    README.md (the host file changed after the sandbox read it; use --merge or --overwrite)\n") ||
 		!strings.Contains(h.out(), "skipped   write    bin/tool (another change is in conflict, so apply writes nothing)\n") {
 		t.Errorf("stdout = %q", h.out())
 	}
 	if !strings.Contains(h.errs(), "Error: 1 change is in conflict with the host, so apply wrote nothing") ||
-		!strings.Contains(h.errs(), "Hint: Examine the changes with: sandpit diff box. To write over the host versions, add --overwrite.") {
+		!strings.Contains(h.errs(), "Hint: Examine the changes with: sandpit diff box. To put the changes of the host and of the sandbox together in the text files, add --merge. To apply only the other changes, add --skip-conflicts. To write over the host versions, add --overwrite.") {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	// -f sends a real apply, and the daemon writes nothing.
@@ -796,6 +797,101 @@ func TestApplyConflict(t *testing.T) {
 	}
 	if !strings.Contains(h.out(), "applied   write    README.md (overwrite of a conflict: the host file changed after the sandbox read it)") {
 		t.Errorf("stdout = %q", h.out())
+	}
+}
+
+// TestApplyMerge checks --merge, --conflict-markers and --skip-conflicts: the
+// request, the question, the output and the exit code.
+func TestApplyMerge(t *testing.T) {
+	h, ws := newReviewHarness(t)
+	h.term.isTerm = true
+	reset := func(edit func(chs []api.ReviewChange)) {
+		chs := reviewChanges()
+		chs[0].Conflict = ptr("the host file changed after the sandbox read it")
+		if edit != nil {
+			edit(chs)
+		}
+		setChanges(h, chs...)
+	}
+
+	// All conflicts have a merge: a dry run, the question, the apply.
+	reset(nil)
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "apply", "box", "--merge")
+	if !strings.Contains(h.errs(), "Apply 5 changes to "+ws+" (1 merged with the host version)? [y/N] ") ||
+		!strings.Contains(h.errs(), "Applied 5 changes to "+ws+" (1 merged with the host version).") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !strings.Contains(h.out(), "applied   merge    README.md (the host version has the changes of the host and of the sandbox)\n") {
+		t.Errorf("stdout = %q", h.out())
+	}
+	applies := h.srv.ReviewApplies("box")
+	if len(applies) != 2 || applies[0].DryRun == nil || applies[1].DryRun != nil {
+		t.Fatalf("applies = %+v", applies)
+	}
+	for _, req := range applies {
+		if req.Merge == nil || !*req.Merge || req.ConflictMarkers != nil || req.SkipConflicts != nil || req.Expect == nil {
+			t.Errorf("request = %+v", req)
+		}
+	}
+	reset(nil)
+	h.mustRun(1, "apply", "box", "--no-input", "--conflict-markers", "--skip-conflicts", "--ignored")
+	if want := "Hint: Run: sandpit apply box --ignored --conflict-markers --skip-conflicts -f"; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+
+	// The same lines: the merge fails, and nothing is written.
+	sameLines := func(chs []api.ReviewChange) { chs[0].Conflict = ptr("both changed the same lines") }
+	reset(sameLines)
+	h.mustRun(1, "apply", "box", "--merge")
+	if strings.Contains(h.errs(), "[y/N]") || !strings.Contains(h.errs(), "Error: 1 change is in conflict with the host, so apply wrote nothing") ||
+		!strings.Contains(h.errs(), "To write the files with both versions between conflict markers, add --conflict-markers. To apply only the other changes, add --skip-conflicts.") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !strings.Contains(h.out(), "changed the same lines (1 conflict); use --conflict-markers or --overwrite)\n") {
+		t.Errorf("stdout = %q", h.out())
+	}
+
+	// --skip-conflicts applies the others, and the exit code tells the rest.
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(1, "apply", "box", "--merge", "--skip-conflicts")
+	if !strings.Contains(h.errs(), "Apply 4 changes to "+ws+" (apply leaves out 1 change in conflict)? [y/N] ") ||
+		!strings.Contains(h.errs(), "Applied 4 changes to "+ws+".") ||
+		!strings.Contains(h.errs(), "Error: 1 change is in conflict with the host, and apply left it out") ||
+		strings.Contains(h.errs(), "add --skip-conflicts") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !strings.Contains(h.out(), "conflict  write    README.md") || !strings.Contains(h.out(), "applied   write    bin/tool\n") {
+		t.Errorf("stdout = %q", h.out())
+	}
+
+	// Conflict markers: the exit code and the hint tell the files to correct.
+	h.mustRun(1, "apply", "box", "--conflict-markers", "--dry-run")
+	if !strings.Contains(h.errs(), "Error: 1 file would get conflict markers") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(1, "apply", "box", "--conflict-markers", "-f")
+	if req := lastApply(t, h); req.Merge == nil || !*req.Merge || req.ConflictMarkers == nil || !*req.ConflictMarkers {
+		t.Errorf("request = %+v", req)
+	}
+	if !strings.Contains(h.errs(), "Applied 1 change to the workspace of sandbox box (1 merged with the host version, 1 with conflict markers).") ||
+		!strings.Contains(h.errs(), "Error: 1 file has conflict markers") ||
+		!strings.Contains(h.errs(), "Hint: Correct on the host: README.md. Each conflict starts with a line <<<<<<< host.") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+// TestApplyOldDaemon checks the error of a daemon that does not know an
+// option.
+func TestApplyOldDaemon(t *testing.T) {
+	err := oldDaemonError(&client.Error{Code: client.CodeInvalid, Message: `bad JSON body: unknown field "merge"`})
+	var ce *cmdError
+	if !errors.As(err, &ce) || !strings.Contains(ce.msg, "the daemon is older than this command") || !strings.Contains(ce.hint, "sandpit daemon stop") {
+		t.Errorf("error %#v", err)
+	}
+	other := &client.Error{Code: client.CodeInvalid, Message: "no change matches the path"}
+	if err := oldDaemonError(other); err != error(other) {
+		t.Errorf("error %#v", err)
 	}
 }
 
@@ -833,6 +929,15 @@ func TestApplyRefused(t *testing.T) {
 func TestApplyDiscard(t *testing.T) {
 	h, _ := newReviewHarness(t)
 	h.mustRun(125, "apply", "box", "--discard", "--overwrite")
+	for _, args := range [][]string{
+		{"--discard", "--merge"}, {"--discard", "--conflict-markers"}, {"--discard", "--skip-conflicts"},
+		{"--overwrite", "--merge"}, {"--overwrite", "--conflict-markers"}, {"--overwrite", "--skip-conflicts"},
+	} {
+		h.mustRun(125, append([]string{"apply", "box"}, args...)...)
+		if !strings.Contains(h.errs(), "Run 'sandpit apply --help'") {
+			t.Errorf("%v: stderr = %q", args, h.errs())
+		}
+	}
 	h.mustRun(1, "apply", "box", "--discard")
 	if !strings.Contains(h.errs(), "Hint: Run: sandpit apply box --discard -f") {
 		t.Errorf("stderr = %q", h.errs())

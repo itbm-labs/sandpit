@@ -319,6 +319,18 @@ func (m *manager) readBase(id, sum string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(m.paths.SandboxDataDir(id), reviewBaseDir, sum))
 }
 
+// baseLoader returns the function that reads the host files that baseSaver
+// kept for the sandbox sb.
+func (m *manager) baseLoader(sb *Sandbox) review.LoadFunc {
+	return func(sum string) ([]byte, bool) {
+		data, err := m.readBase(sb.ID, sum)
+		if err != nil {
+			m.log.Info("cannot read the host version of a file of a sandbox in review mode for a merge", "sandbox", sb.Name, "err", err)
+		}
+		return data, err == nil
+	}
+}
+
 // dropBase removes the saved host files that old uses and st does not.
 func (m *manager) dropBase(id string, old, st *review.State) {
 	if old == nil || old.Rev() == st.Rev() {

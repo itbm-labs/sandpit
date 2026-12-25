@@ -91,6 +91,9 @@ type applyFlags struct {
 	discard     bool
 	interactive bool
 	ignored     bool
+	merge       bool
+	markers     bool
+	skip        bool
 }
 
 func (a *app) diffCmd() *cobra.Command {
@@ -175,8 +178,16 @@ copies all changes. It then shows the number of changes and asks first.
 
 Apply writes nothing when a change is in conflict with the host, for
 example when the host file changed after the sandbox read it. Examine the
-change with sandpit diff. Then use --overwrite to write over the host
-version.
+change with sandpit diff. Then use one of these options:
+
+  - --merge puts the changes of the host and of the sandbox together in each
+    text file, as git merge-file does. When both changed the same lines, the
+    file stays in conflict.
+  - --conflict-markers does the same, and also writes a file in which both
+    changed the same lines. The file then has both versions between conflict
+    markers. Correct the file on the host.
+  - --skip-conflicts copies only the other changes.
+  - --overwrite writes the sandbox version over the host version.
 
 Apply never copies these changes, and shows them as refused: a symbolic link
 that points out of the workspace, a device or a FIFO, and a name that is not
@@ -196,10 +207,12 @@ patch and q stops. Apply then copies only the changes that you accepted.
 Apply copies a change of a folder only when you accept all the changes in
 the folder.
 
-Apply exits with code 1 when a change is refused or in conflict.`,
+Apply exits with code 1 when a change is refused or in conflict, and when it
+writes conflict markers.`,
 		Example: `  sandpit apply claude-my-app
   sandpit apply claude-my-app src/main.go docs/
   sandpit apply claude-my-app --dry-run
+  sandpit apply claude-my-app --merge
   sandpit apply claude-my-app README.md --overwrite
   sandpit apply claude-my-app build/ --discard
   sandpit apply claude-my-app -i`,
@@ -212,6 +225,9 @@ Apply exits with code 1 when a change is refused or in conflict.`,
 	fs := cmd.Flags()
 	fs.BoolVarP(&o.dryRun, "dry-run", "n", false, "show what apply would do, and write nothing")
 	fs.BoolVarP(&o.force, "force", "f", false, "do not ask for a confirmation")
+	fs.BoolVar(&o.merge, "merge", false, "merge the text files that the host and the sandbox changed")
+	fs.BoolVar(&o.markers, "conflict-markers", false, "merge as --merge, and write conflict markers where both changed the same lines")
+	fs.BoolVar(&o.skip, "skip-conflicts", false, "leave out the changes that are in conflict with the host")
 	fs.BoolVar(&o.overwrite, "overwrite", false, "copy also the changes that are in conflict with the host")
 	fs.BoolVar(&o.discard, "discard", false, "discard the selected changes, and do not copy them")
 	fs.BoolVar(&o.ignored, "ignored", false, "select also the changes of the paths that .gitignore ignores")
@@ -802,8 +818,16 @@ func (p *patchWriter) lineColor(line []byte) string {
 }
 
 func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyFlags) error {
-	if o.discard && o.overwrite {
+	if o.markers {
+		o.merge = true
+	}
+	switch {
+	case o.discard && o.overwrite:
 		return usagef(cmd, "--overwrite does not work with --discard")
+	case o.discard && (o.merge || o.skip):
+		return usagef(cmd, "--merge, --conflict-markers and --skip-conflicts do not work with --discard, because a discard has no conflicts")
+	case o.overwrite && (o.merge || o.skip):
+		return usagef(cmd, "--overwrite does not work with --merge, --conflict-markers or --skip-conflicts")
 	}
 	paths, err := a.reviewPaths(cmd, args)
 	if err != nil {
@@ -832,6 +856,15 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	}
 	if o.ignored {
 		req.Ignored = ptr(true)
+	}
+	if o.merge {
+		req.Merge = ptr(true)
+	}
+	if o.markers {
+		req.ConflictMarkers = ptr(true)
+	}
+	if o.skip {
+		req.SkipConflicts = ptr(true)
 	}
 	ask := !o.force && !o.dryRun && len(paths) == 0
 	if !o.interactive && !ask {
@@ -890,31 +923,34 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 		return a.doApply(ctx, c, name, d.Workspace, req, o)
 	}
 	a.setSeen(&req, d.Changes, paths)
-	refused, conflicts := 0, 0
+	n := applyCounts{}
 	for _, ch := range d.Changes {
 		switch {
 		case str(ch.Refused) != "":
-			refused++
+			n.refused++
+			continue
 		case str(ch.Conflict) != "":
-			conflicts++
+			n.conflicts++
 		}
+		n.apply++
 	}
-	if !o.discard && !o.overwrite && conflicts > 0 {
-		// The daemon writes nothing when a change is in conflict, so
-		// there is nothing to ask. A dry run shows the conflicts, and it
-		// cannot write when the conflicts went away after the diff.
+	if !o.discard && !o.overwrite && n.conflicts > 0 {
+		// The daemon writes nothing when a change is in conflict and has no
+		// merge, so there is nothing to ask. A dry run shows the conflicts
+		// and the merges, and it cannot write when the conflicts went away
+		// after the diff.
 		dry := req
 		dry.DryRun = ptr(true)
 		res, err := c.ApplySandboxChanges(ctx, name, dry)
 		if err != nil {
-			return err
+			return oldDaemonError(err)
 		}
-		if res.Conflicts > 0 {
+		if res.Conflicts > 0 && !o.skip || res.Applied == 0 {
 			return a.applyResult(res, name, d.Workspace, o)
 		}
-		// The conflicts went away after the diff. Ask as usual.
+		n = countApply(res)
 	}
-	if q, ok := applyQuestion(d, name, refused, o); ok {
+	if q, ok := applyQuestion(d, name, n, o); ok {
 		if err := a.confirm(q, retryApply(name, o)); err != nil {
 			return err
 		}
@@ -922,20 +958,57 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	return a.doApply(ctx, c, name, d.Workspace, req, o)
 }
 
+// applyCounts are the numbers of changes for the question and for the summary
+// of apply.
+type applyCounts struct {
+	// apply is the number of changes that apply writes, and merged and
+	// markers count those with a merge and with conflict markers.
+	apply, merged, markers int
+	refused, conflicts     int
+}
+
+// countApply counts the items of a result.
+func countApply(res *api.ReviewApplyResult) applyCounts {
+	n := applyCounts{apply: res.Applied, refused: res.Refused, conflicts: res.Conflicts}
+	for _, it := range res.Items {
+		if it.Action != api.ReviewApplyItemActionMerge || it.Status != api.ReviewApplyItemStatusApplied && it.Status != api.ReviewApplyItemStatusPlanned {
+			continue
+		}
+		if n.merged++; derefInt(it.MergeConflicts) > 0 {
+			n.markers++
+		}
+	}
+	return n
+}
+
+// mergedText tells the number of merges, for the end of a sentence, or
+// returns "".
+func (n applyCounts) mergedText() string {
+	switch {
+	case n.merged == 0:
+		return ""
+	case n.markers == 0:
+		return fmt.Sprintf(" (%d merged with the host version)", n.merged)
+	}
+	return fmt.Sprintf(" (%d merged with the host version, %d with conflict markers)", n.merged, n.markers)
+}
+
 // applyQuestion returns the question that apply asks before it applies or
 // discards all the changes of d. It returns false when there is nothing
 // to ask, because apply refuses all the changes.
-func applyQuestion(d *api.ReviewDiff, name string, refused int, o *applyFlags) (string, bool) {
+func applyQuestion(d *api.ReviewDiff, name string, n applyCounts, o *applyFlags) (string, bool) {
 	if o.discard {
 		return fmt.Sprintf("Discard %s of sandbox %s? The host workspace does not change.", plural(len(d.Changes), "change"), clean(name)), true
 	}
-	n := len(d.Changes) - refused
-	if n <= 0 {
+	if n.apply <= 0 {
 		return "", false
 	}
-	q := fmt.Sprintf("Apply %s to %s", plural(n, "change"), clean(d.Workspace))
-	if refused > 0 {
-		q += fmt.Sprintf(" (apply refuses %s more)", plural(refused, "change"))
+	q := fmt.Sprintf("Apply %s to %s", plural(n.apply, "change"), clean(d.Workspace)) + n.mergedText()
+	if n.refused > 0 {
+		q += fmt.Sprintf(" (apply refuses %s more)", plural(n.refused, "change"))
+	}
+	if o.skip && n.conflicts > 0 {
+		q += fmt.Sprintf(" (apply leaves out %s in conflict)", plural(n.conflicts, "change"))
 	}
 	return q + "?", true
 }
@@ -952,6 +1025,15 @@ func retryApply(name string, o *applyFlags) string {
 	}
 	if o.ignored {
 		s += " --ignored"
+	}
+	switch {
+	case o.markers:
+		s += " --conflict-markers"
+	case o.merge:
+		s += " --merge"
+	}
+	if o.skip {
+		s += " --skip-conflicts"
 	}
 	return s + " -f"
 }
@@ -1152,8 +1234,21 @@ func oldDaemonError(err error) error {
 	}
 }
 
+// conflictOptions names the options that can still apply a change in
+// conflict.
+func (o *applyFlags) conflictOptions() string {
+	switch {
+	case !o.merge:
+		return "--merge or --overwrite"
+	case !o.markers:
+		return "--conflict-markers or --overwrite"
+	}
+	return "--overwrite"
+}
+
 // applyResult shows the result of an apply. It returns an error (exit code
-// 1) when a change is refused or in conflict.
+// 1) when a change is refused or in conflict, or when a file has conflict
+// markers.
 func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o *applyFlags) error {
 	switch {
 	case a.jsonOut():
@@ -1173,7 +1268,7 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 				if reason != "" {
 					reason += "; "
 				}
-				reason += "use --overwrite"
+				reason += "use " + o.conflictOptions()
 			}
 			line := fmt.Sprintf("%-9s %-8s %s", oneLine(string(it.Status)), oneLine(string(it.Action)), review.QuotePath(it.Path))
 			if reason != "" {
@@ -1194,12 +1289,45 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 		} else {
 			// The dry run of runApply for a conflict is not a dry run of
 			// the user, so the text uses o.dryRun.
-			done := "apply wrote nothing"
-			if o.dryRun {
-				done = "apply writes nothing"
+			done := "so apply wrote nothing"
+			switch {
+			case o.skip && o.dryRun:
+				done = "and apply leaves " + itThem(res.Conflicts) + " out"
+			case o.skip:
+				done = "and apply left " + itThem(res.Conflicts) + " out"
+			case o.dryRun:
+				done = "so apply writes nothing"
 			}
-			msgs = append(msgs, fmt.Sprintf("%s in conflict with the host, so %s", isAre(res.Conflicts), done))
-			hints = append(hints, fmt.Sprintf("Examine the changes with: sandpit diff %s. To write over the host versions, add --overwrite.", name))
+			msgs = append(msgs, fmt.Sprintf("%s in conflict with the host, %s", isAre(res.Conflicts), done))
+			hint := fmt.Sprintf("Examine the changes with: sandpit diff %s.", name)
+			switch {
+			case !o.merge:
+				hint += " To put the changes of the host and of the sandbox together in the text files, add --merge."
+			case !o.markers:
+				hint += " To write the files with both versions between conflict markers, add --conflict-markers."
+			}
+			if !o.skip {
+				hint += " To apply only the other changes, add --skip-conflicts."
+			}
+			hints = append(hints, hint+" To write over the host versions, add --overwrite.")
+		}
+	}
+	if marked := markedFiles(res); len(marked) > 0 {
+		has := "have"
+		if len(marked) == 1 {
+			has = "has"
+		}
+		more := ""
+		if n := len(marked) - 5; n > 0 {
+			more = fmt.Sprintf(" and %d more", n)
+		}
+		files := strings.Join(marked[:min(len(marked), 5)], ", ") + more
+		if res.DryRun {
+			msgs = append(msgs, fmt.Sprintf("%s would get conflict markers", plural(len(marked), "file")))
+			hints = append(hints, "The host and the sandbox changed the same lines of "+files+".")
+		} else {
+			msgs = append(msgs, fmt.Sprintf("%s %s conflict markers", plural(len(marked), "file"), has))
+			hints = append(hints, "Correct on the host: "+files+". Each conflict starts with a line <<<<<<< host.")
 		}
 	}
 	if res.Refused > 0 {
@@ -1210,6 +1338,18 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 		return &cmdError{msg: strings.Join(msgs, "; "), hint: strings.Join(hints, " ")}
 	}
 	return nil
+}
+
+// markedFiles returns the files that have conflict markers after the apply, or
+// that would get them, in the form for the terminal.
+func markedFiles(res *api.ReviewApplyResult) []string {
+	var out []string
+	for _, it := range res.Items {
+		if derefInt(it.MergeConflicts) > 0 && (it.Status == api.ReviewApplyItemStatusApplied || it.Status == api.ReviewApplyItemStatusPlanned) {
+			out = append(out, review.QuotePath(it.Path))
+		}
+	}
+	return out
 }
 
 // applySummary prints the summary line of an apply to stderr.
@@ -1226,11 +1366,11 @@ func (a *app) applySummary(res *api.ReviewApplyResult, name, workspace string, o
 	case res.DryRun && o.discard:
 		a.infof("Dry run: apply would discard %s. It changed nothing.", n)
 	case res.DryRun:
-		a.infof("Dry run: apply would write %s to %s. It wrote nothing.", n, where)
+		a.infof("Dry run: apply would write %s to %s%s. It wrote nothing.", n, where, countApply(res).mergedText())
 	case o.discard:
 		a.infof("Discarded %s. The next start of sandbox %s removes them from the sandbox.", n, clean(name))
 	default:
-		a.infof("Applied %s to %s.", n, where)
+		a.infof("Applied %s to %s%s.", n, where, countApply(res).mergedText())
 	}
 }
 

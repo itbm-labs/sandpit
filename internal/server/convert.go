@@ -194,6 +194,8 @@ func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
 			Action: api.ReviewApplyItemAction(it.Action),
 			Status: api.ReviewApplyItemStatus(it.Status),
 			Reason: ptrIf(it.Reason),
+
+			MergeConflicts: ptrIf(it.MergeConflicts),
 		})
 	}
 	return out

@@ -527,17 +527,27 @@ $ curl --unix-socket "$SOCK" -X POST \
   breaks the connection. Do not use a patch that you could not read to
   the end.
 - `POST /v1/sandboxes/{id}/apply` takes `paths` (empty means all changes,
-  at most 100000), `discard`, `dry_run`, `overwrite`, `ignored` and
-  `expect`. Its
+  at most 100000), `discard`, `dry_run`, `overwrite`, `merge`,
+  `conflict_markers`, `skip_conflicts`, `ignored` and `expect`. Its
   request body can have at most 8 MiB. The body of the other JSON requests
   can have at most 1 MiB.
 - The answer of an apply is `200` also when changes are refused or in
-  conflict. Each item has `path`, `action` (`write`, `delete`, `mkdir`,
-  `symlink`, `chmod` or `discard`), `status` (`applied`, `planned`,
+  conflict. Each item has `path`, `action` (`write`, `merge`, `delete`,
+  `mkdir`, `symlink`, `chmod` or `discard`), `status` (`applied`, `planned`,
   `skipped`, `refused` or `conflict`) and `reason`. The answer also has
   the counts `applied`, `refused` and `conflicts`.
-- With no `overwrite`, one change in conflict stops the apply: the daemon
-  writes nothing, and the other items have the status `skipped`.
+- One change in conflict stops the apply: the daemon writes nothing, and the
+  other items have the status `skipped`. These options change this rule:
+  - `overwrite` writes the sandbox version over the host version.
+  - `merge` merges the text files that the host and the sandbox changed. Such
+    an item has the action `merge`. A file with changes to the same lines
+    stays in conflict.
+  - `conflict_markers`, with `merge`, writes also such a file, with conflict
+    markers. The item then has the number of conflicts in `merge_conflicts`.
+  - `skip_conflicts` leaves out only the changes in conflict and the changes
+    that need them.
+  `overwrite` does not work with `merge` and `skip_conflicts`. See [Conflicts
+  with the host](workspaces.md#conflicts-with-the-host).
 - `dry_run` checks the changes and writes nothing. The items then have the
   status `planned`.
 - One apply writes at most 64 GiB of file data.

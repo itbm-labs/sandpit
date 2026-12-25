@@ -228,7 +228,12 @@ func applyRequest(b api.ReviewApply) review.ApplyRequest {
 		Discard:   deref(b.Discard),
 		DryRun:    deref(b.DryRun),
 		Overwrite: deref(b.Overwrite),
-		Ignored:   deref(b.Ignored),
+
+		Merge:           deref(b.Merge),
+		ConflictMarkers: deref(b.ConflictMarkers),
+		SkipConflicts:   deref(b.SkipConflicts),
+
+		Ignored: deref(b.Ignored),
 	}
 	req.Expect = expectList(b.Expect)
 	return req

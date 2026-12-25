@@ -1256,6 +1256,16 @@ and package `review` compares it with the host workspace.
   renames the file over the target. Apply never writes through a symbolic
   link. When the daemon runs as root, the new entries get the owner of the
   workspace folder.
+- A merge (`merge` in the request) is a part of phase 1. For each text file
+  in conflict, apply reads the host file and the sandbox file, and
+  `mergeText` (`internal/review/merge3.go`) merges them from the content of
+  the base record. It is Go code with the rules of `git merge-file`, so it
+  needs no Git on the host. A limit of work stops a slow diff of guest data:
+  the merge then only finds more conflicts. Phase 2 writes the merged file as
+  the other files, when the host file is still the file of phase 1.
+- `skip_conflicts` leaves out each change in conflict. A removed folder that
+  keeps an entry, and an entry in a folder that apply does not make, get the
+  status `skipped` too.
 - A discard records the selected upper entries, and copies nothing.
 
 ### The base records
@@ -1291,6 +1301,11 @@ file with a new file and a rename makes a new upper file each time.
 - The content of a text file of at most 1 MiB goes to the folder
   `review-base` in the data folder, under its SHA-256: at most 128 MiB for
   one sandbox. The merge of an apply needs it.
+- After a merge, the host file (`Base.Digest`) has more than the sandbox file.
+  The record then has the digest of that sandbox file in `Base.Guest`. While
+  both files stay the same, there is no change. A new version of the sandbox
+  is always in conflict, and its merge starts from the content of
+  `Base.Guest`.
 - A state file of an earlier version has no records. The first scan then
   uses the create time of the sandbox as `ScannedAt`.
 

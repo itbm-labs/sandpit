@@ -41,6 +41,17 @@ type ApplyRequest struct {
 	// Overwrite applies also the changes that are in conflict with the
 	// host.
 	Overwrite bool `json:"overwrite,omitempty"`
+	// Merge merges the text files that the host and the sandbox changed, as
+	// "git merge-file" does. A file with changes to the same lines stays in
+	// conflict.
+	Merge bool `json:"merge,omitempty"`
+	// ConflictMarkers writes also the merged files with changes to the same
+	// lines: such a file has both versions, between conflict markers. It
+	// needs Merge.
+	ConflictMarkers bool `json:"conflict_markers,omitempty"`
+	// SkipConflicts leaves out the changes in conflict, and applies the
+	// others.
+	SkipConflicts bool `json:"skip_conflicts,omitempty"`
 	// Ignored selects also the changes of ignored paths. The caller gives it
 	// to Compare (CompareOptions.Ignored).
 	Ignored bool `json:"ignored,omitempty"`
@@ -71,6 +82,9 @@ type ApplyOptions struct {
 	// Save keeps the content of the written text files, which are the new
 	// base records. Nil means that Apply saves no content.
 	Save SaveFunc
+	// Load gives the content that Save kept, for ApplyRequest.Merge. Nil
+	// means that Apply knows no base.
+	Load LoadFunc
 }
 
 // ApplyItem is the result of one change of an Apply call.
@@ -86,6 +100,9 @@ type ApplyItem struct {
 	// Reason tells why the change is refused, in conflict or skipped. For
 	// an applied change, it can hold a note.
 	Reason string `json:"reason,omitempty"`
+	// MergeConflicts is the number of conflicts with markers in the merged
+	// file (ApplyRequest.ConflictMarkers).
+	MergeConflicts int `json:"merge_conflicts,omitempty"`
 }
 
 // ApplyResult is the result of Apply.
@@ -112,6 +129,9 @@ type ApplyResult struct {
 const (
 	// ActionWrite writes a file.
 	ActionWrite = "write"
+	// ActionMerge writes a file with the changes of the host and of the
+	// sandbox.
+	ActionMerge = "merge"
 	// ActionDelete removes a host entry.
 	ActionDelete = "delete"
 	// ActionMkdir makes a folder.
@@ -170,6 +190,8 @@ var (
 // The reasons of the items. They quote paths with quote.
 const (
 	reasonSkipped        = "another change is in conflict, so apply writes nothing"
+	reasonSkippedKeeps   = "the folder keeps %s, whose change is in conflict"
+	reasonSkippedParent  = "the change of the parent folder %s is in conflict"
 	reasonStopped        = "an error stopped the apply before this change"
 	reasonFailed         = "an error stopped the apply at this change"
 	reasonOverwrite      = "overwrite of a conflict: "
@@ -212,7 +234,9 @@ var errItemChanged = errors.New("the sandbox changed a file during the apply")
 //   - each Expect path passes guestproto.CleanReviewPath, and is in Expect
 //     only one time;
 //   - each digest is empty, DigestAbsent, "dir", "other" or "sha256:"
-//     with 64 lower-case hex digits.
+//     with 64 lower-case hex digits;
+//   - Discard has no option for conflicts, Overwrite does not come with Merge
+//     or SkipConflicts, and ConflictMarkers comes with Merge.
 //
 // The errors wrap ErrInvalidRequest.
 func CheckApplyRequest(req ApplyRequest) error {
@@ -230,6 +254,14 @@ func CheckApplyRequest(req ApplyRequest) error {
 		if _, err := guestproto.CleanReviewPath(p); err != nil {
 			return fmt.Errorf("%w: path %d: %w", ErrInvalidRequest, i, err)
 		}
+	}
+	switch {
+	case req.Discard && (req.Merge || req.ConflictMarkers || req.SkipConflicts):
+		return fmt.Errorf("%w: a discard has no conflicts to merge or to skip", ErrInvalidRequest)
+	case req.Overwrite && (req.Merge || req.SkipConflicts):
+		return fmt.Errorf("%w: overwrite does not work with merge or with skip_conflicts", ErrInvalidRequest)
+	case req.ConflictMarkers && !req.Merge:
+		return fmt.Errorf("%w: conflict_markers needs merge", ErrInvalidRequest)
 	}
 	seen := make(map[string]bool, len(req.Expect))
 	for i, e := range req.Expect {
@@ -327,6 +359,8 @@ func validDigest(s string) bool {
 //     req.Overwrite is false, Apply writes nothing: all other items are
 //     skipped. req.Overwrite applies a conflict with the host, but never a
 //     sandbox entry that is not the entry of Expect.NewDigest.
+//     req.Merge merges the text files in conflict. req.SkipConflicts leaves
+//     out only the changes in conflict, and the changes that need them.
 //   - A change in a new folder needs the change that makes the folder, so
 //     Apply adds that change.
 //   - Each parent of a written path must be a real folder on the host,
@@ -392,6 +426,7 @@ func Apply(ctx context.Context, d *Diff, root *os.Root, f Fetcher, req ApplyRequ
 		d:        d,
 		root:     root,
 		f:        f,
+		load:     o.Load,
 		req:      req,
 		st:       o.State,
 		maxBytes: o.MaxBytes,
@@ -444,6 +479,8 @@ type item struct {
 	// ApplyOptions.Save kept its content.
 	sum   string
 	saved bool
+	// merged is the merge of the host file and the sandbox file, or nil.
+	merged *merged
 	// host is the host entry at the path at the end of phase 1, for a
 	// change of a host entry that is not a folder. Phase 2 compares it
 	// with the host entry then, to find a host change during the apply.
@@ -461,9 +498,23 @@ func (it *item) refuse(reason string) {
 	it.status, it.reason, it.hard = StatusRefused, reason, false
 }
 
-// conflict marks the item as in conflict, unless it is refused.
+// out tells that Apply does not do the item, for a reason that is final.
+func (it *item) out() bool { return it.status == StatusRefused || it.status == StatusSkipped }
+
+// blockedBy marks the item as skipped or refused, because it needs the item
+// of the path q, which Apply does not do. A change in conflict only gives a
+// skipped item (ApplyRequest.SkipConflicts).
+func (it *item) blockedBy(q *item, skipped, refused string) {
+	if q.status == StatusConflict || q.status == StatusSkipped {
+		it.status, it.reason, it.hard = StatusSkipped, fmt.Sprintf(skipped, quote(q.path)), false
+		return
+	}
+	it.refuse(fmt.Sprintf(refused, quote(q.path)))
+}
+
+// conflict marks the item as in conflict, unless it is refused or skipped.
 func (it *item) conflict(reason string, hard bool) {
-	if it.status == StatusRefused {
+	if it.out() {
 		return
 	}
 	if it.status == StatusConflict && it.hard && !hard {
@@ -474,8 +525,8 @@ func (it *item) conflict(reason string, hard bool) {
 
 // doable tells if Apply can do the item: it is planned, or in a conflict
 // that Overwrite applies.
-func (it *item) doable() bool {
-	return it.status == StatusPlanned || it.status == StatusConflict && !it.hard
+func (a *applier) doable(it *item) bool {
+	return it.status == StatusPlanned || it.status == StatusConflict && !it.hard && !a.req.SkipConflicts
 }
 
 // writes tells if the item makes or changes an entry at its path.
@@ -494,6 +545,7 @@ type applier struct {
 	d        *Diff
 	root     *os.Root
 	f        Fetcher
+	load     LoadFunc
 	req      ApplyRequest
 	st       *State
 	maxBytes int64
@@ -637,6 +689,11 @@ func (a *applier) plan() error {
 		a.byPath[e.Path] = it
 	}
 	if !a.req.Discard {
+		if a.req.Merge {
+			if err := a.merge(); err != nil {
+				return err
+			}
+		}
 		if err := a.addParents(); err != nil {
 			return err
 		}
@@ -652,6 +709,9 @@ func (a *applier) plan() error {
 	a.finish()
 	var total int64
 	for _, it := range a.items {
+		if it.status == StatusPlanned && it.merged != nil {
+			total += int64(len(it.merged.data))
+		}
 		if it.status == StatusPlanned && it.c != nil && it.c.New != nil && it.c.New.Type == TypeFile &&
 			(it.action == ActionWrite || it.action == ActionChmod) {
 			total += it.c.New.Size
@@ -672,7 +732,7 @@ func (a *applier) plan() error {
 // stays the same.
 func (a *applier) stampHost() error {
 	for _, it := range a.items {
-		if it.status != StatusPlanned || it.c == nil || it.c.Old == nil || it.c.Old.Type == TypeDir {
+		if it.status != StatusPlanned || it.c == nil || it.c.Old == nil || it.c.Old.Type == TypeDir || it.host != nil {
 			continue
 		}
 		fi, err := a.h.lstat(it.path)
@@ -810,7 +870,7 @@ func (a *applier) keepReason(src string) string {
 // host.
 func (a *applier) addParents() error {
 	for _, it := range slices.Clone(a.items) {
-		if !it.writes() || it.status == StatusRefused {
+		if !it.writes() || it.out() {
 			continue
 		}
 		for q := parentPath(it.path); q != ""; q = parentPath(q) {
@@ -909,7 +969,7 @@ func (a *applier) madeByApply(q string) (*item, bool) {
 // not a real folder and Apply does not make it.
 func (a *applier) checkParents() error {
 	for _, it := range a.items {
-		if !it.writes() || it.status == StatusRefused {
+		if !it.writes() || it.out() {
 			continue
 		}
 		for q := parentPath(it.path); q != ""; q = parentPath(q) {
@@ -946,7 +1006,7 @@ func (a *applier) checkNames() error {
 	stopped := func() int {
 		n := 0
 		for _, it := range a.items {
-			if it.status == StatusRefused {
+			if it.out() {
 				n++
 			}
 			if it.keeps {
@@ -983,7 +1043,7 @@ func (a *applier) checkNames() error {
 func (a *applier) checkCase() error {
 	groups := map[string][]*item{}
 	for _, it := range a.items {
-		if it.writes() && it.status != StatusRefused {
+		if it.writes() && !it.out() {
 			k := foldKey(it.path)
 			groups[k] = append(groups[k], it)
 		}
@@ -1015,7 +1075,7 @@ func (a *applier) checkCase() error {
 	for changed := true; changed; {
 		changed = false
 		for _, it := range a.items {
-			if it.status == StatusRefused {
+			if it.out() {
 				continue
 			}
 			var reason string
@@ -1054,7 +1114,7 @@ func (a *applier) caseHost(it *item) (string, error) {
 	}
 	for _, n := range same {
 		q := joinPath(parent, n)
-		if r, ok := a.byPath[q]; ok && r.deletes() && r.doable() && !r.keeps {
+		if r, ok := a.byPath[q]; ok && r.deletes() && a.doable(r) && !r.keeps {
 			continue
 		}
 		return fmt.Sprintf(refusedCaseHost, quote(q)), nil
@@ -1069,7 +1129,7 @@ func (a *applier) caseUpper(it *item, same []string) string {
 		if q == it.path {
 			continue
 		}
-		if w, ok := a.byPath[q]; ok && w.writes() && w.doable() {
+		if w, ok := a.byPath[q]; ok && w.writes() && a.doable(w) {
 			continue
 		}
 		return fmt.Sprintf(refusedCaseUpper, quote(q))
@@ -1134,7 +1194,7 @@ func sameName(x, y string) bool {
 func (a *applier) checkFolders() error {
 	var dirs []*item
 	for _, it := range a.items {
-		if it.c != nil && removesDir(it.c) && it.status != StatusRefused {
+		if it.c != nil && removesDir(it.c) && !it.out() {
 			dirs = append(dirs, it)
 		}
 	}
@@ -1161,12 +1221,12 @@ func (a *applier) checkFolders() error {
 			q := joinPath(it.path, n)
 			ci, ok := a.byPath[q]
 			if ok && ci.deletes() {
-				if ci.doable() {
+				if a.doable(ci) {
 					// A folder that stays also keeps its parent folder.
 					it.keeps = it.keeps || ci.keeps
 					continue
 				}
-				it.refuse(fmt.Sprintf(refusedKeeps, quote(q)))
+				it.blockedBy(ci, reasonSkippedKeeps, refusedKeeps)
 				break
 			}
 			if _, known := a.changeAt[q]; known || ok {
@@ -1186,12 +1246,12 @@ func (a *applier) checkMkdirs() {
 	order := slices.Clone(a.items)
 	slices.SortFunc(order, func(x, y *item) int { return -deeperFirst(x.path, y.path) })
 	for _, it := range order {
-		if !it.writes() || it.status == StatusRefused {
+		if !it.writes() || it.out() {
 			continue
 		}
 		for q := parentPath(it.path); q != ""; q = parentPath(q) {
-			if p, ok := a.madeByApply(q); ok && !p.doable() {
-				it.refuse(fmt.Sprintf(refusedParent, quote(q)))
+			if p, ok := a.madeByApply(q); ok && !a.doable(p) {
+				it.blockedBy(p, reasonSkippedParent, refusedParent)
 				break
 			}
 		}
@@ -1203,7 +1263,7 @@ func (a *applier) checkMkdirs() {
 func (a *applier) dropAuto() {
 	need := map[string]bool{}
 	for _, it := range a.items {
-		if it.auto || !it.doable() {
+		if it.auto || !a.doable(it) {
 			continue
 		}
 		for q := parentPath(it.path); q != "" && !need[q]; q = parentPath(q) {
@@ -1228,8 +1288,8 @@ func deeperFirst(x, y string) int {
 	return strings.Compare(x, y)
 }
 
-// finish applies Overwrite, and skips all items when a change is in
-// conflict and Overwrite is false.
+// finish applies Overwrite. When a change is in conflict, and Overwrite and
+// SkipConflicts are false, it skips all items.
 func (a *applier) finish() {
 	blocked := false
 	for _, it := range a.items {
@@ -1241,9 +1301,9 @@ func (a *applier) finish() {
 		switch {
 		case it.status == StatusConflict && a.req.Overwrite && !it.hard:
 			it.status, it.reason = StatusPlanned, reasonOverwrite+it.reason
-		case it.status == StatusPlanned && blocked && !a.req.Overwrite:
+		case it.status == StatusPlanned && blocked && !a.req.Overwrite && !a.req.SkipConflicts:
 			it.status, it.reason = StatusSkipped, reasonSkipped
-		case it.status == StatusPlanned && !a.req.Discard && it.c != nil && slices.Contains(it.c.Notes, NoteHostEdited):
+		case it.status == StatusPlanned && !a.req.Discard && it.c != nil && it.merged == nil && slices.Contains(it.c.Notes, NoteHostEdited):
 			it.reason = reasonHostEdited
 		}
 	}
@@ -1253,7 +1313,11 @@ func (a *applier) finish() {
 func (a *applier) result() *ApplyResult {
 	res := &ApplyResult{DryRun: a.req.DryRun, Items: make([]ApplyItem, 0, len(a.items)), Git: a.d.Git, Ignored: a.d.Ignored}
 	for _, it := range a.items {
-		res.Items = append(res.Items, ApplyItem{Path: it.path, Action: it.action, Status: it.status, Reason: it.reason})
+		ai := ApplyItem{Path: it.path, Action: it.action, Status: it.status, Reason: it.reason}
+		if it.merged != nil && (it.status == StatusApplied || it.status == StatusPlanned) {
+			ai.MergeConflicts = it.merged.conflicts
+		}
+		res.Items = append(res.Items, ai)
 		switch it.status {
 		case StatusApplied, StatusPlanned:
 			res.Applied++
@@ -1326,6 +1390,12 @@ func (a *applier) run() error {
 	// files.
 	var files []*item
 	for _, it := range planned(func(it *item) bool { return it.c.New != nil && it.c.New.Type == TypeFile }) {
+		if it.merged != nil {
+			if err := a.step(it, a.writeMerged); err != nil {
+				return err
+			}
+			continue
+		}
 		if it.action == ActionChmod {
 			rewrite := false
 			if err := a.step(it, func(it *item) error {
@@ -1729,61 +1799,13 @@ func (a *applier) checkTarget(it *item, r *os.Root, name string, fi fs.FileInfo)
 	return sameHost(it, fi, a.req.Overwrite)
 }
 
-// writeFiles writes the files of the items (step 4), in batches of at most
-// guestproto.MaxReviewGetPaths files. When the sandbox changes a file
-// during the apply, the item is in conflict, and writeFiles gets the
-// remaining files again.
+// writeFiles writes the files of the items (step 4).
 func (a *applier) writeFiles(files []*item) error {
-	if len(files) > 0 && a.f == nil {
-		err := errors.New("the apply needs the content of sandbox files, but there is no fetcher")
-		a.stop(files[0])
-		return err
+	at, err := a.eachFile(files, a.maxBytes, a.writeFile)
+	if err != nil {
+		a.stop(at)
 	}
-	for len(files) > 0 {
-		batch := files[:min(len(files), guestproto.MaxReviewGetPaths)]
-		want := make([]guestproto.ReviewEntry, len(batch))
-		paths := make([]string, len(batch))
-		for i, it := range batch {
-			want[i] = *it.c.entry
-			paths[i] = it.path
-		}
-		if err := a.ctx.Err(); err != nil {
-			a.stop(batch[0])
-			return err
-		}
-		rc, err := a.f.Fetch(a.ctx, paths)
-		if err != nil {
-			err = cleanErr("get the files of the sandbox", err)
-			a.stop(batch[0])
-			return err
-		}
-		pos := 0
-		err = readGuestTar(a.ctx, rc, want, a.maxBytes, func(e *guestproto.ReviewEntry, data io.Reader) error {
-			it := batch[pos]
-			pos++
-			return a.writeFile(it, data)
-		})
-		rc.Close()
-		switch {
-		case err == nil:
-			files = files[len(batch):]
-		case errors.Is(err, errItemChanged):
-			files = files[pos:]
-		case errors.Is(err, errChanged) && pos < len(batch):
-			// The tar header of the next file is not the header of the
-			// list.
-			a.changed(batch[pos], conflictGuestDuring)
-			files = files[pos+1:]
-		default:
-			at := batch[min(pos, len(batch)-1)]
-			if pos > 0 && batch[pos-1].status == StatusPlanned {
-				at = batch[pos-1]
-			}
-			a.stop(at)
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 // writeFile writes one file from the tar stream to a temporary name, checks
@@ -1815,7 +1837,11 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 	}
 	h := sha256.New()
 	var text bytes.Buffer
-	if a.keep != nil && it.c.New.Size <= MaxBaseFileBytes {
+	keep, mode := a.keep != nil && it.c.New.Size <= MaxBaseFileBytes, a.fileMode(it.c)
+	if it.merged != nil {
+		keep, mode = false, it.merged.mode
+	}
+	if keep {
 		data = io.TeeReader(data, &text)
 	}
 	readErr, err := copyTo(a.ctx, f, h, data)
@@ -1823,7 +1849,7 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 		err = hostError("write", it.path, err)
 	}
 	if readErr == nil && err == nil {
-		if e := f.Chmod(a.fileMode(it.c)); e != nil {
+		if e := f.Chmod(mode); e != nil {
 			err = hostError("change the mode of", it.path, e)
 		}
 	}
@@ -1852,7 +1878,7 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 		return err
 	}
 	it.sum = hex.EncodeToString(h.Sum(nil))
-	if a.keep != nil && it.c.New.Size <= MaxBaseFileBytes {
+	if keep {
 		it.saved = a.keep.content(it.sum, text.Bytes())
 	}
 	a.done(it)
@@ -1988,7 +2014,8 @@ func (a *applier) recordApply(it *item) {
 }
 
 // recordBase makes the version that apply wrote the base of the path of the
-// item. The host and the sandbox have the same version now.
+// item. The host and the sandbox have the same version now, but not after a
+// merge (recordMerge).
 func (a *applier) recordBase(it *item) {
 	c := it.c
 	old, own, _ := a.st.base(c.Path)
@@ -2007,6 +2034,9 @@ func (a *applier) recordBase(it *item) {
 		}
 		b.Made = n.Type == TypeDir && (makesDir(c) || old.made())
 		b.Hides = n.Type == TypeDir && c.entry.Opaque
+		if it.merged != nil {
+			a.recordMerge(it, &b)
+		}
 	}
 	if a.st.Base == nil {
 		a.st.Base = map[string]Base{}

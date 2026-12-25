@@ -134,8 +134,8 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 // mode to the host workspace, or discards them (req.Discard). The answer
 // tells the status of each change. A refused change or a change in
 // conflict with the host is not an error: see the Refused and Conflicts
-// counts. When any change is in conflict and req.Overwrite is false, the
-// daemon writes nothing.
+// counts. When any change is in conflict, the daemon writes nothing, unless
+// req.Overwrite, req.Merge or req.SkipConflicts is true.
 func (c *Client) ApplySandboxChanges(ctx context.Context, sandbox string, req api.ReviewApply) (*api.ReviewApplyResult, error) {
 	return withRetry(ctx, func(key string) (*api.ReviewApplyResult, error) {
 		resp, err := c.api.ApplySandboxChangesWithResponse(ctx, sandbox, &api.ApplySandboxChangesParams{IdempotencyKey: &key}, req)

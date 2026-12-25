@@ -68,6 +68,17 @@ type Base struct {
 	// Saved tells that the content of the file is in the store of the
 	// caller, under the SHA-256 of Digest. A three-way merge needs it.
 	Saved bool `json:"saved,omitempty"`
+	// Guest is the digest of the sandbox file that the last merge took into
+	// the host file. The host file (Digest) then has changes that the sandbox
+	// file does not have, and the next merge starts from the sandbox file. It
+	// is empty when the sandbox started from the host file.
+	Guest string `json:"guest,omitempty"`
+	// GuestMode and GuestSize are the mode and the size of the file of Guest.
+	GuestMode uint32 `json:"guest_mode,omitempty"`
+	GuestSize int64  `json:"guest_size,omitempty"`
+	// GuestSaved tells that the content of Guest is in the store of the
+	// caller.
+	GuestSaved bool `json:"guest_saved,omitempty"`
 }
 
 // Limits of the base records.
@@ -373,6 +384,9 @@ func (k *keeper) content(sum string, data []byte) bool {
 			if b.Saved {
 				k.used += b.Size
 			}
+			if b.GuestSaved {
+				k.used += b.GuestSize
+			}
 		}
 	}
 	if k.used+int64(len(data)) > MaxBaseBytes || !k.save(sum, data) {
@@ -422,19 +436,14 @@ func (s *State) Contents() map[string]bool {
 		return out
 	}
 	for _, b := range s.Base {
-		if sum, ok := b.savedSum(); ok {
+		if sum, ok := strings.CutPrefix(b.Digest, "sha256:"); ok && b.Saved {
+			out[sum] = true
+		}
+		if sum, ok := strings.CutPrefix(b.Guest, "sha256:"); ok && b.GuestSaved {
 			out[sum] = true
 		}
 	}
 	return out
-}
-
-// savedSum gives the hex SHA-256 of the saved content of the record.
-func (b Base) savedSum() (string, bool) {
-	if !b.Saved {
-		return "", false
-	}
-	return strings.CutPrefix(b.Digest, "sha256:")
 }
 
 // CheckBase checks a base record from a state file.
@@ -444,10 +453,10 @@ func CheckBase(b Base) error {
 	default:
 		return errors.New("the type is not valid")
 	}
-	if !validDigest(b.Digest) {
+	if !validDigest(b.Digest) || !validDigest(b.Guest) {
 		return errors.New("the digest is not valid")
 	}
-	if b.Size < 0 {
+	if b.Size < 0 || b.GuestSize < 0 {
 		return errors.New("the size is negative")
 	}
 	return nil
@@ -525,6 +534,8 @@ func (s *State) conflict(p string, host fs.FileInfo, old, new *Side) (reason str
 		return changed, true
 	case hostModes && new != nil && old.Type != TypeSymlink && b.Mode != UnixMode(old.Mode) && old.Mode != new.Mode:
 		return changed, true
+	case b.Guest != "":
+		return conflictMerged, true
 	}
 	return "", true
 }
@@ -546,7 +557,7 @@ func (b Base) sameContent(host fs.FileInfo, old *Side) bool {
 func (b Base) converge(host fs.FileInfo, old *Side, at time.Time) (Base, bool) {
 	n := Base{Digest: sideDigest(old), After: nanos(at), Hides: b.Hides}
 	if old != nil {
-		if !b.Changed && b.Type == old.Type && b.Mode == UnixMode(old.Mode) && b.sameContent(host, old) {
+		if !b.Changed && b.Guest == "" && b.Type == old.Type && b.Mode == UnixMode(old.Mode) && b.sameContent(host, old) {
 			return b, false
 		}
 		n.Type, n.Mode, n.Size = old.Type, UnixMode(old.Mode), old.Size

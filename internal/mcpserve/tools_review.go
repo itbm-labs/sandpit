@@ -37,7 +37,7 @@ func init() {
 		addTool(s, m, &mcp.Tool{
 			Name: "review_apply",
 			Description: "Copy the changes of a sandbox in review mode to the host workspace, or discard them. " +
-				"When a change is in conflict with the host, the call writes nothing. " +
+				"When a change is in conflict with the host, the call writes nothing, unless merge or skip_conflicts helps. " +
 				"The call leaves out the changes in .git folders, and the changes of ignored paths unless ignored is true. " +
 				"Give the digests of review_diff in expect to apply only the content that you saw. Use dry_run to see the plan first.",
 			Annotations: changes("Apply changes", true, false),
@@ -211,12 +211,14 @@ type reviewApplyIn struct {
 	Discard bool           `json:"discard,omitempty" jsonschema:"Discard the selected changes, and do not apply them."`
 	DryRun  bool           `json:"dry_run,omitempty" jsonschema:"Tell what the call would do, and write nothing."`
 	Ignored bool           `json:"ignored,omitempty" jsonschema:"Select also the changes of the paths that .gitignore ignores."`
+	Merge   bool           `json:"merge,omitempty" jsonschema:"Merge the text files that the host and the sandbox changed. A file with changes to the same lines stays in conflict."`
+	Skip    bool           `json:"skip_conflicts,omitempty" jsonschema:"Leave out the changes that are in conflict, and apply the others."`
 	Expect  []reviewExpect `json:"expect,omitempty" jsonschema:"The path and the digests of each change that you saw in review_diff. With expect, the call writes nothing when a selected change is not exactly a change of the list."`
 }
 
 type reviewItem struct {
 	Path   string `json:"path"`
-	Action string `json:"action" jsonschema:"write, mkdir, symlink, delete, chmod or discard."`
+	Action string `json:"action" jsonschema:"write, merge, mkdir, symlink, delete, chmod or discard."`
 	Status string `json:"status" jsonschema:"applied, planned, refused, conflict or skipped."`
 	Reason string `json:"reason,omitempty"`
 }
@@ -252,6 +254,12 @@ func (s *Server) reviewApply(ctx context.Context, in reviewApplyIn) (reviewApply
 	}
 	if in.Ignored {
 		req.Ignored = ptr(true)
+	}
+	if in.Merge {
+		req.Merge = ptr(true)
+	}
+	if in.Skip {
+		req.SkipConflicts = ptr(true)
 	}
 	if len(in.Expect) > 0 {
 		ex := make([]api.ReviewExpect, 0, len(in.Expect))

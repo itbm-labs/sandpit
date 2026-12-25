@@ -1238,6 +1238,7 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 		State: st,
 		Now:   func() time.Time { return time.Now().UTC() },
 		Save:  m.baseSaver(sb),
+		Load:  m.baseLoader(sb),
 	})
 	// After an error, st still has the records of the items that Apply
 	// did.

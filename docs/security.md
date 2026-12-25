@@ -320,8 +320,8 @@ only when you apply a change. See [Review mode](workspaces.md#review-mode).
   sandbox. The daemon treats them as untrusted data.
 - The upper layer is read-only in the sandbox, at
   `/run/sandpit-review/upper`. Only root in the sandbox can read it.
-- For a stopped sandbox on the `gvisor` backend, the helper program
-  `sandpit-vmm` reads the upper layer on the host. It never follows a
+- On the `gvisor` backend, the helper program `sandpit-vmm` reads the upper
+  layer on the host, also while the sandbox runs. It never follows a
   symbolic link.
 - Apply never copies a symbolic link with an absolute target or a target
   out of the workspace, a FIFO, a socket or a device file. It refuses a
@@ -356,8 +356,10 @@ Risks that stay:
 - Apply does not check the content of a file. A change to a build script
   or to a file with the note `host-code` can run code on the host when you
   build. Examine these changes before you apply them.
-- The conflict check uses times from the sandbox. A wrong time can hide a
-  conflict. The patch always shows the real host content.
+- The conflict check compares the host with a record that the daemon made. It
+  uses no time from the sandbox. On a microVM backend, the list of the
+  changes comes from the sandbox, so a false list can hide a conflict. The
+  patch always shows the real host content.
 
 ## Text from a sandbox
 

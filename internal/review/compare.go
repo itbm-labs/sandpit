@@ -98,6 +98,7 @@ const (
 	conflictHostChanged = "the host file changed after the sandbox read it"
 	conflictHostNew     = "the host has a new file at this path"
 	conflictAfterApply  = "the host file changed after the last apply"
+	conflictMerged      = "the host file has changes of the last merge that the sandbox file does not have"
 	conflictHostGone    = "the host removed the file after the sandbox read it"
 	conflictHostMaybe   = "the host file changed at about the same time, so Sandpit cannot tell if the sandbox read the new version"
 )
@@ -477,6 +478,10 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 		if old, err = c.hostSide(p, fi, read); err != nil {
 			return err
 		}
+	}
+	if old != nil && c.state != nil && c.state.Base[p].taken(old, newSide) {
+		c.hide(p)
+		return nil
 	}
 	base := pending{c: Change{Path: p, Old: old, New: newSide, entry: e, src: p}, host: fi, since: e.Since, info: in, class: cl, hidden: hidden}
 	switch {
