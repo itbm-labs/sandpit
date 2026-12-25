@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -613,6 +614,13 @@ func TestDaemonStopStartupEntry(t *testing.T) {
 // answers code to the call; with 202 it then stops answering.
 func shutdownServer(t *testing.T, sock string, code int) *atomic.Int32 {
 	t.Helper()
+	return shutdownServerPID(t, sock, code, 0)
+}
+
+// shutdownServerPID is shutdownServer for a daemon that gives its process ID
+// pid. With 0 it does not have the call.
+func shutdownServerPID(t *testing.T, sock string, code, pid int) *atomic.Int32 {
+	t.Helper()
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -624,6 +632,12 @@ func shutdownServer(t *testing.T, sock string, code int) *atomic.Int32 {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+	if pid > 0 {
+		mux.HandleFunc("GET /v1/system/info", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"version":"0.1.0","pid":%d}`, pid)
+		})
+	}
 	mux.HandleFunc("POST /v1/system/shutdown", func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
@@ -666,37 +680,50 @@ func TestDaemonStopShutdownAPI(t *testing.T) {
 }
 
 // TestDaemonStopWaitsForProcess checks that a stop over the API ends only
-// after the process of the PID file ends. A daemon closes the API first,
-// and a new daemon can start only after the old process ends.
+// after the process of the daemon ends. A daemon closes the API first, and a
+// new daemon can start only after the old process ends. The process ID comes
+// from the PID file. A daemon that started with a full disk has an empty PID
+// file, so the ID comes from the API.
 func TestDaemonStopWaitsForProcess(t *testing.T) {
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
 		t.Skip("no sleep program")
 	}
-	h := newHarness(t)
-	sock := noSocket(t, h)
-	p := newFakeHost(t).probes(t)
-	p.readFile = os.ReadFile
-	h.probes = p
-	// The process of the "daemon" ends some time after the API stops.
-	cmd := exec.Command(sleep, "1")
-	if err := cmd.Start(); err != nil {
-		t.Skip(err)
-	}
-	waited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(waited) }()
-	t.Cleanup(func() { _ = cmd.Process.Kill(); <-waited })
-	if err := os.WriteFile(h.paths.PIDFile(), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	calls := shutdownServer(t, sock, http.StatusAccepted)
-	h.mustRun(0, "daemon", "stop")
-	if !strings.Contains(h.errs(), "The daemon is stopped.") || calls.Load() != 1 {
-		t.Errorf("stop: %q, %d shutdown calls", h.errs(), calls.Load())
-	}
-	// The CLI checks the process in the same way.
-	if processAlive(cmd.Process.Pid) {
-		t.Error("stop ended before the process of the daemon ended")
+	for _, tc := range []struct {
+		name  string
+		inAPI bool
+	}{{"PID file", false}, {"empty PID file", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			sock := noSocket(t, h)
+			p := newFakeHost(t).probes(t)
+			p.readFile = os.ReadFile
+			h.probes = p
+			// The process of the "daemon" ends some time after the API stops.
+			cmd := exec.Command(sleep, "1")
+			if err := cmd.Start(); err != nil {
+				t.Skip(err)
+			}
+			waited := make(chan struct{})
+			go func() { _ = cmd.Wait(); close(waited) }()
+			t.Cleanup(func() { _ = cmd.Process.Kill(); <-waited })
+			pidFile, apiPID := strconv.Itoa(cmd.Process.Pid)+"\n", 0
+			if tc.inAPI {
+				pidFile, apiPID = "", cmd.Process.Pid
+			}
+			if err := os.WriteFile(h.paths.PIDFile(), []byte(pidFile), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			calls := shutdownServerPID(t, sock, http.StatusAccepted, apiPID)
+			h.mustRun(0, "daemon", "stop")
+			if !strings.Contains(h.errs(), "The daemon is stopped.") || calls.Load() != 1 {
+				t.Errorf("stop: %q, %d shutdown calls", h.errs(), calls.Load())
+			}
+			// The CLI checks the process in the same way.
+			if processAlive(cmd.Process.Pid) {
+				t.Error("stop ended before the process of the daemon ended")
+			}
+		})
 	}
 }
 
