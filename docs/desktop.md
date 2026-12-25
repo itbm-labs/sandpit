@@ -221,6 +221,8 @@ The card of each agent shows one of these marks:
 You do not have to prepare an agent. After you select **Create**, the app
 downloads and builds the template, and then makes the sandbox. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
+For the size of the download and the free disk that the build needs, see
+[The first run of an agent](install.md#the-first-run-of-an-agent).
 
 #### The progress of a new sandbox
 
