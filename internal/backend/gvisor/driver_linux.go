@@ -24,7 +24,6 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
-	"github.com/itbm-labs/sandpit/internal/overlay"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
@@ -51,6 +50,8 @@ type driver struct {
 	settings func() config.Settings
 	log      *slog.Logger
 	scopes   *userScopes
+	// newPlan is userns.NewPlan. Tests change it.
+	newPlan func() (userns.Plan, error)
 
 	mu       sync.Mutex
 	locks    map[string]*sync.Mutex
@@ -70,7 +71,7 @@ func newDriver(opts Options) (backend.Driver, error) {
 	if opts.Paths.DataDir == "" || opts.Paths.RuntimeDir == "" {
 		return nil, errors.New("gvisor: the data and runtime folders are not set")
 	}
-	d := &driver{opts: opts, locks: map[string]*sync.Mutex{}, children: map[string]*child{}, scopes: newUserScopes()}
+	d := &driver{opts: opts, locks: map[string]*sync.Mutex{}, children: map[string]*child{}, scopes: newUserScopes(), newPlan: userns.NewPlan}
 	d.settings = opts.Settings
 	if d.settings == nil {
 		d.settings = config.Defaults
@@ -946,24 +947,7 @@ func (d *driver) exportChanges(ctx context.Context, id string, o backend.ExportO
 	case !fi.IsDir():
 		return backend.ExportStats{}, fmt.Errorf("the disk of sandbox %s is not a folder", id)
 	}
-	lo := overlay.LayerOptions{
-		Exclude:    o.Exclude,
-		MapOwner:   plan.HostToGuest,
-		UserXattr:  plan.Rootless,
-		MaxBytes:   o.MaxBytes,
-		MaxEntries: o.MaxEntries,
-	}
-	var st overlay.LayerStats
-	if plan.Rootless {
-		st, err = d.exportWithVMM(ctx, plan, upper, lo, w)
-	} else {
-		st, err = overlay.WriteLayer(ctx, upper, lo, w)
-	}
-	out := backend.ExportStats{Entries: st.Entries, Bytes: st.Bytes}
-	for _, p := range st.Skipped {
-		out.Skipped = append(out.Skipped, "/"+p)
-	}
-	return out, err
+	return d.exportUpper(ctx, upper, o, w, plan)
 }
 
 func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) error {
