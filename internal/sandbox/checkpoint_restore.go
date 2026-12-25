@@ -405,11 +405,14 @@ func (r *restore) locked(ctx context.Context) error {
 		return newError(CodeInternal, "", "cannot remove the journal of the restore: %s", cleanText(err.Error(), maxErrText))
 	}
 	journal = false
-	m.update(e, func(s *Sandbox) {
-		if werr == nil && r.ws && strings.HasPrefix(s.Error, restoreStopped) {
-			s.Error = ""
-		}
-	})
+	if werr == nil && r.ws {
+		m.update(e, func(s *Sandbox) {
+			if isRestoreNote(s.Error) {
+				s.Error = ""
+			}
+			s.Warnings = slices.DeleteFunc(s.Warnings, isRestoreNote)
+		})
+	}
 	m.log.Info("checkpoint restored", "sandbox", sb.Name, "checkpoint", r.id, "disk", r.disk, "workspace", r.ws, "safety", safety.Checkpoint.ID)
 	m.pruneCheckpoints(e, sb)
 	return werr
@@ -661,20 +664,41 @@ func (m *manager) resumeRestore(ctx context.Context, e *entry) error {
 	return nil
 }
 
+// isRestoreNote tells if s is a text of restoreNote.
+func isRestoreNote(s string) bool { return strings.HasPrefix(s, restoreStopped) }
+
+// restoreNote tells that the workspace can have files of two states, and
+// names the commands that complete the restore or go back.
+func restoreNote(sb *Sandbox, j *restoreJournal) string {
+	return fmt.Sprintf("%s To complete the restore: %s. To go back: sandpit checkpoint restore %s %s",
+		restoreStopped, workspaceRestoreCommand(sb, j), sb.Name, j.Safety.Checkpoint.ID)
+}
+
 // finishRestoreBefore runs resumeRestore before the start of a sandbox. The
-// caller holds the operation lock.
+// start clears the error of the sandbox, so the text of restoreNote becomes a
+// warning. It stays until a restore of the workspace ends. The caller holds
+// the operation lock.
 func (m *manager) finishRestoreBefore(ctx context.Context, e *entry) error {
-	m.mu.Lock()
-	id := e.sb.ID
-	m.mu.Unlock()
-	if _, err := os.Lstat(filepath.Join(m.paths.SandboxCheckpointsDir(id), journalName)); err != nil {
-		return nil //nolint:nilerr // No journal: no restore to complete.
+	sb, _ := m.snapshot(e)
+	note := sb.Error
+	if j, err := readJournal(m.paths.SandboxCheckpointsDir(sb.ID)); !errors.Is(err, fs.ErrNotExist) {
+		if err := lockCheckpoints(ctx, e); err != nil {
+			return asError(err, CodeUnavailable)
+		}
+		defer unlockCheckpoints(e)
+		if err := m.resumeRestore(ctx, e); err != nil {
+			return err
+		}
+		if err == nil && j.Workspace {
+			note = restoreNote(sb, j)
+		}
 	}
-	if err := lockCheckpoints(ctx, e); err != nil {
-		return asError(err, CodeUnavailable)
+	if isRestoreNote(note) {
+		m.update(e, func(s *Sandbox) {
+			s.Warnings = append(slices.DeleteFunc(s.Warnings, isRestoreNote), note)
+		})
 	}
-	defer unlockCheckpoints(e)
-	return m.resumeRestore(ctx, e)
+	return nil
 }
 
 // recoverRestore completes a restore that the last daemon did not finish.
@@ -700,10 +724,8 @@ func (m *manager) recoverRestore(ctx context.Context, e *entry, running bool) st
 		m.log.Warn("cannot complete the restore of a checkpoint; the next start tries again", "sandbox", sb.Name, "err", asError(err, CodeInternal).Message)
 		return "The restore of a checkpoint did not finish: " + asError(err, CodeInternal).Message
 	}
-	msg := fmt.Sprintf("%s To complete the restore: %s. To go back: sandpit checkpoint restore %s %s",
-		restoreStopped, workspaceRestoreCommand(sb, j), sb.Name, j.Safety.Checkpoint.ID)
 	m.log.Warn("the last daemon stopped during the restore of a workspace", "sandbox", sb.Name, "checkpoint", j.Checkpoint, "safety", j.Safety.Checkpoint.ID)
-	return msg
+	return restoreNote(sb, j)
 }
 
 // checkRestoring refuses a sandbox whose disk can have files of two states,

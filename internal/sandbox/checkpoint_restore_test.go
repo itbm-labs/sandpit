@@ -300,9 +300,15 @@ func TestCheckpointRestoreCrash(t *testing.T) {
 						t.Errorf("the error of the sandbox = %q", got.Error)
 					}
 					if both {
+						// A start clears the error, but not the commands.
+						te.mustOp(te.m.Start(bg, sb.Name))
+						if s := te.get(sb.Name); s.Error != "" || !slices.Contains(s.Warnings, got.Error) {
+							t.Errorf("after a start: error %q, warnings %q", s.Error, s.Warnings)
+						}
+						te.stopped(sb.Name)
 						te.restore(sb.Name, cp.ID, CheckpointWorkspace)
-						if e := te.get(sb.Name).Error; e != "" {
-							t.Errorf("the error stays after the restore: %q", e)
+						if s := te.get(sb.Name); s.Error != "" || slices.ContainsFunc(s.Warnings, isRestoreNote) {
+							t.Errorf("after the restore: error %q, warnings %q", s.Error, s.Warnings)
 						}
 					}
 				}
