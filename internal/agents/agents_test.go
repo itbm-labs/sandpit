@@ -72,6 +72,7 @@ func TestBuiltin(t *testing.T) {
 		OAuth:           &OAuth{Service: "anthropic", Files: claudeFiles},
 		PermissionFlags: []string{"--dangerously-skip-permissions"},
 		MCP:             claudeMCP,
+		Model:           claudeModel,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -116,6 +117,8 @@ func TestBuiltin(t *testing.T) {
 		Phase:           2,
 		PermissionFlags: []string{"--yolo"},
 		MCP:             copilotMCP,
+		Model:           copilotModel,
+		Ask:             &AskAdapter{Unset: []string{"COPILOT_ALLOW_ALL"}},
 		available:       true,
 	}
 	if !sameAgent(copilot, wantCopilot) {
@@ -137,6 +140,8 @@ func TestBuiltin(t *testing.T) {
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
 		MCP:       opencodeMCP,
+		Model:     opencodeModel,
+		Ask:       &AskAdapter{Env: []string{"OPENCODE_PERMISSION=" + opencodeAsk}},
 		available: true,
 	}
 	if !sameAgent(opencode, wantOpencode) {
@@ -238,6 +243,8 @@ func TestBuiltin(t *testing.T) {
 			Rules:    providerRules,
 			Env:      map[string]string{"GOOSE_MODE": "auto", "GOOSE_DISABLE_KEYRING": "1", "GOOSE_TELEMETRY_OFF": "1"},
 			MCP:      gooseMCP,
+			Model:    gooseModel,
+			Ask:      &AskAdapter{Env: []string{"GOOSE_MODE=approve"}},
 		},
 		{
 			Name:            "grok",
@@ -258,6 +265,8 @@ func TestBuiltin(t *testing.T) {
 			Env:             map[string]string{"PI_SKIP_VERSION_CHECK": "1"},
 			PermissionFlags: []string{"--approve"},
 			MCP:             piMCP,
+			Model:           piModel,
+			Ask:             &AskAdapter{None: true},
 		},
 	} {
 		got, _ := Lookup(w.Name)
@@ -308,16 +317,26 @@ func TestBuiltin(t *testing.T) {
 
 // sameAgent tells if two adapters are equal. reflect.DeepEqual is false
 // for two func values that are not nil, so the OAuth adapters compare by
-// their service and by the address of their Files function, and the MCP
-// adapters by their files.
+// their service and by the address of their Files function, the MCP
+// adapters by their files, and the model adapters by their settings.
 func sameAgent(a, b Agent) bool {
 	oa, ob := a.OAuth, b.OAuth
 	ma, mb := a.MCPFiles("http://mcp.test:1/mcp", "t"), b.MCPFiles("http://mcp.test:1/mcp", "t")
 	if (a.MCP == nil) != (b.MCP == nil) || !reflect.DeepEqual(ma, mb) {
 		return false
 	}
+	server := ModelServer{Name: "m", URL: "http://model.test/v1", Key: "k", Context: 65536}
+	sa, _ := a.ModelSettings(server)
+	sb, _ := b.ModelSettings(server)
+	if (a.Model == nil) != (b.Model == nil) || !reflect.DeepEqual(sa, sb) {
+		return false
+	}
+	if a.Model != nil && (a.Model.API != b.Model.API || !reflect.DeepEqual(a.Model.StatePaths, b.Model.StatePaths)) {
+		return false
+	}
 	a.OAuth, b.OAuth = nil, nil
 	a.MCP, b.MCP = nil, nil
+	a.Model, b.Model = nil, nil
 	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
 		return false
 	}

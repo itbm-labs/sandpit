@@ -94,6 +94,12 @@ type Agent struct {
 	// PromptPermissionFlags are the flags in Prompt, when they are not the
 	// same as PermissionFlags.
 	PromptPermissionFlags []string `json:"prompt_permission_flags,omitempty"`
+	// Ask tells how the start command keeps the permission prompts of the
+	// agent, or nil. See WithAsk.
+	Ask *AskAdapter `json:"-"`
+	// Model is the model adapter, or nil when the agent cannot use another
+	// model server. See ModelSettings.
+	Model *ModelAdapter `json:"-"`
 
 	// available is true when this version of Sandpit supports the agent.
 	// Only the built-in table and New set it.

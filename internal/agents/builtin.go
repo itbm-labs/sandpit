@@ -105,6 +105,7 @@ var builtins = []Agent{
 		Phase: 1,
 		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:   claudeMCP,
+		Model: claudeModel,
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
@@ -131,6 +132,7 @@ var builtins = []Agent{
 		Phase: 1,
 		OAuth: &OAuth{Service: "openai", Files: codexFiles},
 		MCP:   codexMCP,
+		Model: codexModel,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths:      []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
@@ -193,8 +195,11 @@ var builtins = []Agent{
 			"COPILOT_AUTO_UPDATE":        "false",
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
-		Phase:           2,
-		MCP:             copilotMCP,
+		Phase: 2,
+		MCP:   copilotMCP,
+		Model: copilotModel,
+		// COPILOT_ALLOW_ALL has the same effect as --yolo.
+		Ask:             &AskAdapter{Unset: []string{"COPILOT_ALLOW_ALL"}},
 		PermissionFlags: []string{"--yolo"},
 		available:       true,
 	},
@@ -220,6 +225,8 @@ var builtins = []Agent{
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
 		MCP:       opencodeMCP,
+		Model:     opencodeModel,
+		Ask:       &AskAdapter{Env: []string{"OPENCODE_PERMISSION=" + opencodeAsk}},
 		available: true,
 	},
 	{
@@ -404,6 +411,8 @@ var builtins = []Agent{
 		},
 		Phase: 4,
 		MCP:   gooseMCP,
+		Model: gooseModel,
+		Ask:   &AskAdapter{Env: []string{"GOOSE_MODE=approve"}},
 		// The sessions, the logs and the secrets of Goose.
 		StatePaths: []string{"~/.local/share/goose/sessions", "~/.local/state/goose", "~/.config/goose/secrets.yaml"},
 		available:  true,
@@ -457,6 +466,8 @@ var builtins = []Agent{
 		Env:   map[string]string{"PI_SKIP_VERSION_CHECK": "1"},
 		Phase: 4,
 		MCP:   piMCP,
+		Model: piModel,
+		Ask:   &AskAdapter{None: true},
 		// The sessions, the login of the user and the logins and the log of
 		// the MCP servers.
 		StatePaths:      []string{"~/.pi/agent/sessions", "~/.pi/agent/auth.json", "~/.pi/agent/mcp-auth.json", "~/.pi/agent/mcp.log"},
@@ -509,6 +520,8 @@ func (a Agent) clone() Agent {
 		mc := *a.MCP
 		a.MCP = &mc
 	}
+	a.Ask = a.Ask.clone()
+	a.Model = a.Model.clone()
 	return a
 }
 
