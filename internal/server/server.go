@@ -27,6 +27,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -58,7 +59,10 @@ type Options struct {
 	Drivers   map[string]backend.Driver
 	// DefaultBackend returns the backend that a new sandbox gets.
 	DefaultBackend func() string
-	Logger         *slog.Logger
+	// CheckBackend checks a backend of Drivers now, and keeps the result
+	// for the next create. Nil means the check of the driver.
+	CheckBackend func(ctx context.Context, name string) backend.Check
+	Logger       *slog.Logger
 	// CustomSecrets holds the definitions of the custom secrets. The
 	// gateway and the sandbox manager must use the same store. With nil,
 	// the API refuses to make a custom secret.

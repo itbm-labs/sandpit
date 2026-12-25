@@ -581,6 +581,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Paths:          p,
 		Drivers:        d.drivers,
 		DefaultBackend: defaultBackend(d.manager),
+		CheckBackend:   d.manager.CheckBackend,
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,

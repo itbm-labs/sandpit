@@ -126,7 +126,7 @@ func TestSetupProxy(t *testing.T) {
 		if code := s.run(args...); code != 1 {
 			t.Errorf("exit %d", code)
 		}
-		s.has("test: The daemon does not know the certificates in "+certs+" (SSL_CERT_FILE) of your shell.")
+		s.has("test: The daemon does not know the certificates in " + certs + " (SSL_CERT_FILE) of your shell.")
 		// Another error keeps its hint.
 		s.svc.srv.Lock()
 		s.svc.srv.FailCreate.Message = "cannot pull the template alpine:3.22: 500"

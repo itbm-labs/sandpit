@@ -1172,16 +1172,35 @@ func hostIDs(goos string) (uid, gid int) {
 	return os.Getuid(), os.Getgid()
 }
 
-// checkDriver returns the cached availability check of a driver. The check
-// of a backend can be slow, so the manager keeps a result: 10 minutes when
-// the backend works, 15 seconds when it does not.
+// checkState is the last availability check of a driver. The check of a
+// backend can be slow, so the manager keeps a result: 10 minutes when the
+// backend works, 15 seconds when it does not.
 type checkState struct {
-	res  backend.Check
-	at   time.Time
-	busy chan struct{}
+	res backend.Check
+	// began and at are the times of the start and of the end of the check.
+	began, at time.Time
+	busy      chan struct{}
 }
 
+// CheckBackend checks the backend with the name name for the system
+// information, and does not use an old result. A create uses the new result
+// too, so that it agrees with the system information.
+func (m *Manager) CheckBackend(ctx context.Context, name string) backend.Check {
+	d := m.impl.drivers[name]
+	if d == nil {
+		return backend.Check{Name: name, Reason: "the daemon does not have this backend"}
+	}
+	return m.impl.checkSince(ctx, d, time.Now())
+}
+
+// checkDriver returns the cached availability check of a driver.
 func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Check {
+	return m.checkSince(ctx, d, time.Time{})
+}
+
+// checkSince returns a check of a driver that began at since or later. With
+// the zero time, it returns the cached check while that is not too old.
+func (m *manager) checkSince(ctx context.Context, d backend.Driver, since time.Time) backend.Check {
 	name := d.Name()
 	for {
 		m.checkMu.Lock()
@@ -1195,7 +1214,11 @@ func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Che
 			if cs.res.Available {
 				ttl = 10 * time.Minute
 			}
-			if !cs.at.IsZero() && time.Since(cs.at) < ttl {
+			good := time.Since(cs.at) < ttl
+			if !since.IsZero() {
+				good = !cs.began.Before(since)
+			}
+			if !cs.at.IsZero() && good {
 				res := cs.res
 				m.checkMu.Unlock()
 				return res
@@ -1203,13 +1226,14 @@ func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Che
 			busy := make(chan struct{})
 			cs.busy = busy
 			m.checkMu.Unlock()
+			began := time.Now()
 			res := d.Check(ctx)
 			if res.Name == "" {
 				res.Name = name
 			}
 			m.checkMu.Lock()
 			if ctx.Err() == nil {
-				cs.res, cs.at = res, time.Now()
+				cs.res, cs.began, cs.at = res, began, time.Now()
 			}
 			cs.busy = nil
 			close(busy)
