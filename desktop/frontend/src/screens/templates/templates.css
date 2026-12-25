@@ -105,6 +105,7 @@
   margin-bottom: 8px;
 }
 
+.tpl-output-head h2,
 .tpl-output-head h3 {
   font-size: 14px;
   margin: 0;
@@ -168,4 +169,45 @@
 .tpl-tabs .tab[aria-current="page"] {
   color: var(--text);
   border-bottom-color: var(--accent);
+}
+
+/* The official agent templates in the dialog "Add a template". */
+
+.tpl-official h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.tpl-official .help {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tpl-official ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.tpl-official ul:empty {
+  display: none;
+}
+
+.tpl-official li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tpl-official li:last-child {
+  border-bottom: 0;
+}
+
+.tpl-official-name {
+  flex: 1;
+  min-width: 0;
 }

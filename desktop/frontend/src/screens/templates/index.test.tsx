@@ -5,6 +5,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { startEvents } from "../../lib/events.ts";
+import { startJobs } from "../../lib/jobs.ts";
+import { JobService } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import { emit } from "../../mock/runtime.ts";
@@ -78,44 +80,104 @@ describe("Templates screen", () => {
   });
 
   it("pulls a template and shows its progress", async () => {
-    resetMock("demo", { opDelay: 600 });
+    resetMock("demo", { opDelay: 0 });
+    mockState().jobHold = "download";
     startEvents();
+    startJobs();
     renderScreen();
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     const dialog = screen.getByTestId("pull-dialog");
+    expect((within(dialog).getByTestId("pull-ref") as HTMLInputElement).placeholder).toBe("ghcr.io/itbm-labs/sandpit/base:1");
     const pull = within(dialog).getByRole("button", { name: "Pull" }) as HTMLButtonElement;
     expect(pull.disabled).toBe(true);
     fireEvent.change(within(dialog).getByTestId("pull-ref"), { target: { value: "  ghcr.io/acme/tools:2 " } });
     fireEvent.click(pull);
     await waitFor(() => expect(screen.queryByTestId("pull-dialog")).toBeNull());
-    expect(mockCalls("TemplateService.Pull").map((c) => c.args)).toEqual([["ghcr.io/acme/tools:2"]]);
-    const op = screen.getByTestId("tpl-op");
-    expect(op.dataset.kind).toBe("pull");
-    await waitFor(() => expect(within(op).getByTestId("tpl-op-progress").textContent).toBe("downloading layer 2 of 3"));
-    const opID = mockCalls("SandboxService.Wait")[0]?.args[0];
-    expect(opID).toMatch(/^op-/);
+    expect(mockCalls("JobService.PullTemplate").map((c) => c.args)).toEqual([["ghcr.io/acme/tools:2"]]);
+    const row = screen.getByTestId("tpl-job");
+    expect(row.dataset.kind).toBe("pull");
+    await waitFor(() => expect(within(row).getByTestId("tpl-job-progress").textContent).toBe("731 MiB of 1.43 GiB (50 %)"));
+    expect(within(row).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+    mockState().jobHold = "";
     await waitFor(() => expect(screen.getAllByTestId("template-row").length).toBe(4), { timeout: 3000 });
-    expect(screen.queryByTestId("tpl-op")).toBeNull();
-    expect(screen.getByTestId("templates-note").textContent).toContain("Pulled ghcr.io/acme/tools:2");
+    expect(screen.queryByTestId("tpl-job")).toBeNull();
+  });
+
+  it("cancels a pull", async () => {
+    mockState().jobHold = "download";
+    startJobs();
+    renderScreen();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
+    fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "ghcr.io/acme/tools:2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pull" }));
+    const row = await screen.findByTestId("tpl-job");
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel the job for ghcr.io/acme/tools:2" }));
+    await waitFor(() => expect(screen.queryByTestId("tpl-job")).toBeNull());
+    expect(mockCalls("JobService.Cancel")).toHaveLength(1);
+    expect(screen.getAllByTestId("template-row").length).toBe(3);
+  });
+
+  it("lists the official agent templates and builds one", async () => {
+    mockState().jobHold = "build";
+    startJobs();
+    renderScreen();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
+    const ready = await screen.findByTestId("official-codex");
+    expect(ready.textContent).toContain("Ready");
+    expect(within(ready).getByRole("button", { name: "Build again the template of Codex CLI" })).toBeTruthy();
+    const kiro = screen.getByTestId("official-kiro");
+    expect(kiro.textContent).toContain("Not built");
+    fireEvent.click(within(kiro).getByRole("button", { name: "Build the template of Kiro CLI" }));
+    await waitFor(() => expect(kiro.textContent).toContain("Building"));
+    expect(mockCalls("JobService.BuildTemplate").map((c) => c.args)).toEqual([["kiro"]]);
+    expect(within(kiro).getByRole("link", { name: "Show the job for Kiro CLI" }).getAttribute("href")).toMatch(/^#\/templates\/jobs\/job-/);
+    mockState().jobHold = "";
+    // The dialog and the list follow the end of the job.
+    await waitFor(() => expect(kiro.textContent).toContain("Ready"));
+    expect(screen.getAllByTestId("template-row").length).toBe(4);
+  });
+
+  it("keeps a failed build in the list, and builds it again", async () => {
+    mockState().jobError = { phase: "build", code: "internal", message: "step 3 failed", hint: "" };
+    startJobs();
+    renderScreen();
+    await loaded();
+    await JobService.BuildTemplate("gemini");
+    const row = await screen.findByTestId("tpl-job");
+    await waitFor(() => expect(row.dataset.state).toBe("failed"));
+    expect(row.textContent).toContain("step 3 failed");
+    fireEvent.click(within(row).getByRole("button", { name: "Try gemini again" }));
+    await waitFor(() => expect(screen.getAllByTestId("template-row").length).toBe(4));
+    expect(screen.queryByTestId("tpl-job")).toBeNull();
+  });
+
+  it("shows the first template action when there are no templates", async () => {
+    resetMock("empty", { opDelay: 0 });
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("templates-empty").textContent).toContain("There are no templates."));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template now" }));
+    expect(screen.getByTestId("pull-dialog")).toBeTruthy();
   });
 
   it("refuses a bad template name before the call", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     const dialog = screen.getByTestId("pull-dialog");
     fireEvent.change(within(dialog).getByTestId("pull-ref"), { target: { value: "bad name" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Pull" }));
     expect(within(dialog).getByRole("alert").textContent).toContain("spaces");
-    expect(mockCalls("TemplateService.Pull").length).toBe(0);
+    expect(mockCalls("JobService.PullTemplate").length).toBe(0);
   });
 
   it("shows the error of a pull that cannot start", async () => {
     renderScreen();
     await loaded();
     mockState().daemonUp = false;
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     const dialog = screen.getByTestId("pull-dialog");
     fireEvent.change(within(dialog).getByTestId("pull-ref"), { target: { value: "ghcr.io/acme/tools:2" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Pull" }));
