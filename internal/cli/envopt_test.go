@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -112,7 +113,7 @@ func TestCreateEnvOptions(t *testing.T) {
 	n := len(h.srv.Requests)
 	h.mustRun(125, "create", "shell", h.workspace("two"), "-e", "=secret")
 	h.mustRun(125, "create", "shell", h.workspace("two"), "--env-file", file+".nope")
-	if !strings.Contains(h.errs(), "Error: cannot read the env file "+file+".nope: no such file") {
+	if !strings.Contains(h.errs(), "Error: cannot read the env file "+file+".nope: "+syscall.ENOENT.Error()) {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	if len(h.srv.Requests) != n {
