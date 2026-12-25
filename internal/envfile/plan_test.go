@@ -522,6 +522,41 @@ sandboxes:
 	}
 }
 
+func TestPlanGroups(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, `version: 1
+sandboxes:
+  web:
+    agent: claude
+    name: web-dev
+    network:
+      groups: [playwright, rust, rust]
+`)
+	it := e.plan(t, f).Item("web")
+	if len(it.AddRules) != 2 || it.AddRules[0].Kind != api.Group || !slices.Equal(strs(it.AddRules[0].Groups), []string{"playwright"}) || it.AddRules[0].Hosts == nil || len(it.AddRules[0].Hosts) != 0 {
+		t.Fatalf("add rules %+v", it.AddRules)
+	}
+	// The user sees what the group opens.
+	if !hasText(it.Sensitive, `network rule: allow group "playwright" (`) || !hasText(it.Sensitive, "cdn.playwright.dev") {
+		t.Errorf("Sensitive %q", it.Sensitive)
+	}
+	e.srv.AddSandbox(api.Sandbox{Name: "web-dev", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		State: api.SandboxStateRunning, Labels: labels(f, "web")})
+	group := func(name string) api.PolicyRule {
+		// The daemon gives the hosts of the group. They can change with a
+		// new version of the daemon.
+		return api.PolicyRule{Id: "r-" + name, Decision: api.RuleDecisionAllow, Kind: api.Group, Groups: &[]string{name}, Hosts: []string{"old.example"},
+			Sandbox: ptr("web-dev"), Source: api.PolicyRuleSourceEnv}
+	}
+	e.srv.Lock()
+	e.srv.Rules = []api.PolicyRule{group("rust"), group("go")}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	if len(it.AddRules) != 1 || strs(it.AddRules[0].Groups)[0] != "playwright" || len(it.RemoveRules) != 1 || it.RemoveRules[0].Id != "r-go" {
+		t.Errorf("add %+v remove %+v", it.AddRules, it.RemoveRules)
+	}
+}
+
 func TestPlanCustomServiceName(t *testing.T) {
 	e := newTestEnv(t)
 	e.srv.Lock()

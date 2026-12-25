@@ -507,8 +507,10 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		changed = true
 	}
 	for _, r := range live.AddRules {
-		a.out.Progress(s.Key, "Adding the env rule: "+ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
-		if _, err := a.c.CreatePolicyRule(ctx, r); err != nil {
+		a.out.Progress(s.Key, "Adding the env rule: "+createRuleText(r))
+		if _, err := a.c.CreatePolicyRule(ctx, r); client.IsNoGroups(err) {
+			return changed, fmt.Errorf("the daemon does not have groups of hosts, because it is older than this CLI; update the daemon, or write the hosts of the group %s in network.allow (sandpit policy groups shows them)", strings.Join(strs(r.Groups), ", "))
+		} else if err != nil {
 			return changed, err
 		}
 		changed = true

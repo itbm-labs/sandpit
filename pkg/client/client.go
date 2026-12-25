@@ -215,6 +215,15 @@ func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 // the daemon does not have.
 func IsNotImplemented(err error) bool { return hasCode(err, CodeNotImplemented) }
 
+// IsNoGroups tells if err is the answer of a daemon that has no groups of
+// hosts to a new rule with the kind group. Such a daemon is older than this
+// client.
+func IsNoGroups(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == CodeInvalid &&
+		(strings.Contains(e.Message, `unknown field "groups"`) || strings.HasPrefix(e.Message, "kind must be network or http, not"))
+}
+
 // IsUnauthenticated tells if err is an API error with the code
 // unauthenticated (HTTP 401): the request needs a valid token.
 func IsUnauthenticated(err error) bool { return hasCode(err, CodeUnauthenticated) }

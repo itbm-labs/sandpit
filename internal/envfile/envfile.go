@@ -267,6 +267,9 @@ type Network struct {
 	Allow []string   `json:"allow,omitempty"`
 	Deny  []string   `json:"deny,omitempty"`
 	HTTP  []HTTPRule `json:"http,omitempty"`
+	// Groups are the names of groups of hosts, for example "playwright".
+	// Each one becomes one group rule.
+	Groups []string `json:"groups,omitempty"`
 }
 
 // HTTPRule is an HTTP rule of an entry.

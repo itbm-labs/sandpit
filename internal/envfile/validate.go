@@ -470,6 +470,29 @@ func (v *validator) hosts(field string, hosts []string) {
 	}
 }
 
+// loopback refuses the hosts of an allow rule that no rule can open, as the
+// daemon does.
+func (v *validator) loopback(field string, hosts []string) {
+	for i, h := range hosts {
+		if err := policy.CheckLoopbackHost(h); err != nil {
+			v.add(index(field, i), "%s", cleanText(err.Error(), 256))
+		}
+	}
+}
+
+// groups checks the names of groups of hosts.
+func (v *validator) groups(field string, names []string) {
+	for i, n := range names {
+		sub := index(field, i)
+		if !v.text(sub, n, maxShortText, false) {
+			continue
+		}
+		if err := policy.CheckGroups([]string{n}); err != nil {
+			v.add(sub, "%s", cleanText(err.Error(), 256))
+		}
+	}
+}
+
 // hostsKey returns the canonical hosts of a rule, as the daemon compares
 // them: the sorted canonical patterns with no duplicates. ok is false when
 // a host is not a valid pattern.
@@ -552,12 +575,14 @@ func rulePathError(p string) string {
 
 func (v *validator) network(s *Spec, field string) {
 	n := s.Network
-	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP); total > MaxRules {
+	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP) + len(n.Groups); total > MaxRules {
 		v.add(field, "the entry has %d network rules; the limit is %d", total, MaxRules)
 		return
 	}
 	v.hosts(field+".allow", n.Allow)
+	v.loopback(field+".allow", n.Allow)
 	v.hosts(field+".deny", n.Deny)
+	v.groups(field+".groups", n.Groups)
 	v.ruleConflicts(n, field)
 	for i, r := range n.HTTP {
 		sub := index(field+".http", i)
@@ -571,6 +596,9 @@ func (v *validator) network(s *Spec, field string) {
 			v.add(sub+".hosts", "an HTTP rule can have at most %d hosts", maxHTTPHosts)
 		default:
 			v.hosts(sub+".hosts", r.Hosts)
+			if r.Decision != "deny" {
+				v.loopback(sub+".hosts", r.Hosts)
+			}
 		}
 		if len(r.Methods) > maxMethods {
 			v.add(sub+".methods", "an HTTP rule can have at most %d methods", maxMethods)

@@ -260,10 +260,10 @@ func (it *Item) Changes() []Change {
 		add(false, "drift: %s", d)
 	}
 	for _, r := range it.RemoveRules {
-		add(false, "remove the env rule %s: %s", cleanText(r.Id, 64), ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
+		add(false, "remove the env rule %s: %s", cleanText(r.Id, 64), ruleText(string(r.Decision), string(r.Kind), ruleNames(r.Hosts, r.Groups), strs(r.Methods), strs(r.Paths)))
 	}
 	for _, r := range it.AddRules {
-		add(true, "add the env rule: %s", ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
+		add(true, "add the env rule: %s", createRuleText(r))
 	}
 	for _, p := range it.RemovePorts {
 		add(false, "remove the published port %s", portText(p))
@@ -713,6 +713,9 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 	for _, h := range s.Network.Allow {
 		out = append(out, "network rule: allow "+quote(h, 256))
 	}
+	for _, name := range s.Network.Groups {
+		out = append(out, "network rule: allow group "+groupText(name))
+	}
 	for _, h := range s.Network.Deny {
 		out = append(out, "network rule: deny "+quote(h, 256))
 	}
@@ -1066,8 +1069,8 @@ func sizeText(n int64) string {
 }
 
 // desiredRules returns the env rules of an entry for the sandbox name:
-// one network rule for each allow and deny host, and one HTTP rule for
-// each http item.
+// one network rule for each allow and deny host, one group rule for each
+// group, and one HTTP rule for each http item.
 func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 	src := api.PolicyRuleCreateSourceEnv
 	rule := func(decision api.RuleDecision, kind api.RuleKind, hosts, methods, paths []string) api.PolicyRuleCreate {
@@ -1089,7 +1092,7 @@ func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 		// The daemon keeps one rule for two rules with the same
 		// canonical form, so a second one would be added again at each
 		// Apply.
-		k := ruleKey(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths))
+		k := ruleKey(string(r.Decision), string(r.Kind), ruleNames(r.Hosts, r.Groups), strs(r.Methods), strs(r.Paths))
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, r)
@@ -1097,6 +1100,11 @@ func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 	}
 	for _, h := range s.Network.Allow {
 		add(rule(api.RuleDecisionAllow, api.Network, []string{h}, nil, nil))
+	}
+	for _, name := range s.Network.Groups {
+		r := rule(api.RuleDecisionAllow, api.Group, []string{}, nil, nil)
+		r.Groups = &[]string{name}
+		add(r)
 	}
 	for _, h := range s.Network.Deny {
 		add(rule(api.RuleDecisionDeny, api.Network, []string{h}, nil, nil))
@@ -1154,10 +1162,10 @@ func diffRules(want []api.PolicyRuleCreate, have []api.PolicyRule) (add []api.Po
 	used := make([]bool, len(have))
 	keys := make([]string, len(have))
 	for i, h := range have {
-		keys[i] = ruleKey(string(h.Decision), string(h.Kind), h.Hosts, strs(h.Methods), strs(h.Paths))
+		keys[i] = ruleKey(string(h.Decision), string(h.Kind), ruleNames(h.Hosts, h.Groups), strs(h.Methods), strs(h.Paths))
 	}
 	for _, w := range want {
-		k := ruleKey(string(w.Decision), string(w.Kind), w.Hosts, strs(w.Methods), strs(w.Paths))
+		k := ruleKey(string(w.Decision), string(w.Kind), ruleNames(w.Hosts, w.Groups), strs(w.Methods), strs(w.Paths))
 		found := false
 		for i := range have {
 			if !used[i] && keys[i] == k {
@@ -1175,6 +1183,35 @@ func diffRules(want []api.PolicyRuleCreate, have []api.PolicyRule) (add []api.Po
 		}
 	}
 	return add, remove
+}
+
+// ruleNames returns the names of the groups of a group rule, and the hosts of
+// another rule. The hosts of a group are in the daemon: they can change with
+// a new version, and the rule stays the same.
+func ruleNames(hosts []string, groups *[]string) []string {
+	if g := strs(groups); len(g) > 0 {
+		return g
+	}
+	return hosts
+}
+
+// createRuleText returns a rule that Apply adds as text for the user.
+func createRuleText(r api.PolicyRuleCreate) string {
+	return ruleText(string(r.Decision), string(r.Kind), ruleNames(r.Hosts, r.Groups), strs(r.Methods), strs(r.Paths))
+}
+
+// groupText returns the name of a group of hosts and its hosts, for a user
+// who decides about the rule.
+func groupText(name string) string {
+	g, ok := policy.GroupByName(name)
+	if !ok {
+		return quote(name, 64)
+	}
+	hosts := slices.Clone(g.Hosts)
+	for _, d := range g.Downloads {
+		hosts = append(hosts, "some downloads of "+d.Host)
+	}
+	return quote(name, 64) + " (" + strings.Join(hosts, ", ") + ")"
 }
 
 // ruleText returns a rule as text for the user, for example

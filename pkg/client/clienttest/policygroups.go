@@ -45,6 +45,8 @@ func (s *Server) checkRuleKind(c api.PolicyRuleCreate) (hosts []string, e *api.E
 	}
 	groups := deref(c.Groups)
 	switch {
+	case c.Groups != nil && s.NoGroups:
+		return bad("bad JSON body: unknown field \"groups\"")
 	case c.Kind == api.Group && s.NoGroups:
 		return bad("kind must be network or http, not %q", c.Kind)
 	case c.Kind != api.Group && len(c.Hosts) == 0:
