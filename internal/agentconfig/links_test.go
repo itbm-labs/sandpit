@@ -23,9 +23,7 @@ func replace(t *testing.T, p, target string) {
 	if err := os.RemoveAll(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, p); err != nil {
-		t.Fatal(err)
-	}
+	makeLinks(t, map[string]string{p: target})
 }
 
 // dotfiles makes a home folder with the usual links of a tool for dotfiles,
@@ -91,9 +89,15 @@ func TestStageSandboxLinks(t *testing.T) {
 		for _, known := range []bool{true, false} {
 			t.Run(tt.name, func(t *testing.T) {
 				home := dotfiles(t)
+				links := map[string]string{}
 				for rel, target := range tt.links {
-					replace(t, filepath.Join(home, "work/dotfiles", rel), strings.ReplaceAll(target, "HOME", home))
+					p := filepath.Join(home, "work/dotfiles", rel)
+					if err := os.RemoveAll(p); err != nil {
+						t.Fatal(err)
+					}
+					links[p] = strings.ReplaceAll(target, "HOME", home)
 				}
+				makeLinks(t, links)
 				var shared []string
 				if known {
 					shared = []string{filepath.Join(home, "work/dotfiles")}
@@ -195,7 +199,7 @@ func TestResolve(t *testing.T) {
 		"home/.claude/CLAUDE.md":  "-> ROOT/home/work/CLAUDE.md",
 		"home/.claude/loop.md":    "-> loop.md",
 		"home/.claude/none.md":    "-> none",
-		"home/.claude/up.md":      "-> ../../../../../../../../../.." + root + "/data/work/CLAUDE.md",
+		"home/.claude/up.md":      "-> ../../../../../../../../../.." + root[len(filepath.VolumeName(root)):] + "/data/work/CLAUDE.md",
 		"home/.claude/second.md":  "-> ../far/second.md",
 		"home/far/second.md":      "-> ../work/CLAUDE.md",
 		"home/.claude/inside.md":  "-> ../far/inside.md",
