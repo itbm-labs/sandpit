@@ -533,7 +533,7 @@ func (g *guard) checkSome(set map[*dirGuard]bool, last bool) {
 func (g *guard) discover(walk bool) []*dirGuard {
 	var added []*dirGuard
 	if walk && len(g.roots) > 0 {
-		w := &walker{roots: g.roots, skip: g.skip}
+		w := newWalker(g.roots, g.skip)
 		for _, p := range w.walk() {
 			if d := g.addDir(p, 0); d != nil {
 				added = append(added, d)

@@ -14,6 +14,15 @@ import (
 // a repository.
 const worktreesSuffix = ".worktrees"
 
+// maxWorktreeDirs and maxWorktreeEntries limit the search for Git repositories
+// before the removal of a worktree. They are larger than the limits of the
+// guard (maxSearchDirs), because the search runs one time and dependency folders
+// have many files.
+const (
+	maxWorktreeDirs    = 1000000
+	maxWorktreeEntries = 10000000
+)
+
 // ErrNoCommits tells that a repository has no commits.
 var ErrNoCommits = errors.New("the repository has no commits")
 
@@ -324,6 +333,12 @@ type WorktreeStatus struct {
 	// Files are the files that are not committed, with the Git repositories
 	// in the worktree. Ignored files are not in the list.
 	Files []string
+	// Repos are the Git repositories in ignored folders that can have commits
+	// that are nowhere else. Unsearched tells that the worktree has too many
+	// folders to find all of them. InspectWorktree looks for them only when
+	// Files is empty.
+	Repos      []string
+	Unsearched bool
 	// Commits is the number of commits that no ref of the repository has
 	// after the removal.
 	Commits int
@@ -367,6 +382,11 @@ func InspectWorktree(ctx context.Context, p, dropBranch string) (*WorktreeStatus
 	if s.Files, err = t.status(ctx); err != nil {
 		return nil, err
 	}
+	if len(s.Files) == 0 {
+		if s.Repos, s.Unsearched, err = nestedRepos(ctx, info.RealPath); err != nil {
+			return nil, err
+		}
+	}
 	head, err := headCommit(ctx, info.RealPath)
 	if err != nil {
 		return nil, err
@@ -409,6 +429,65 @@ func InspectWorktree(ctx context.Context, p, dropBranch string) (*WorktreeStatus
 	defer store.Close()
 	s.Commits, err = store.CountCommits(ctx, tips, Objects(refs))
 	return s, err
+}
+
+// nestedRepos returns the Git repositories in the worktree top that can have
+// commits that are nowhere else, as paths relative to top. more tells that the
+// worktree has too many folders for a complete search.
+func nestedRepos(ctx context.Context, top string) (repos []string, more bool, err error) {
+	rs := openRoots([]string{top})
+	defer closeRoots(rs)
+	w := newWalker(rs, nil)
+	w.maxDirs, w.maxEntries, w.done = maxWorktreeDirs, maxWorktreeEntries, ctx.Done()
+	dirs, complete := findGitDirs(w, nil)
+	for _, dir := range dirs {
+		// A repository that git cannot read can have commits too.
+		if work, err := ownCommits(ctx, dir); err == nil && !work {
+			continue
+		}
+		if rel, ok := relIn(top, dir); ok {
+			repos = append(repos, strings.TrimSuffix(rel, "/.git"))
+		}
+	}
+	slices.Sort(repos)
+	return repos, !complete, ctx.Err()
+}
+
+// ownCommits tells if the Git repository with the Git directory dir has commits
+// that its remotes do not have. A tag does not tell where it comes from: it
+// counts only in a repository that has no branch of a remote. An agent can write
+// the repository: the commands run as for the host repository in
+// clonefetch.go.
+func ownCommits(ctx context.Context, dir string) (bool, error) {
+	refs, err := Refs(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	var own, tags, remote []Ref
+	for _, r := range refs {
+		switch {
+		case r.Symbolic:
+		case strings.HasPrefix(r.Name, "refs/remotes/"):
+			remote = append(remote, r)
+		case strings.HasPrefix(r.Name, "refs/tags/"):
+			tags = append(tags, r)
+		default:
+			own = append(own, r)
+		}
+	}
+	if len(remote) == 0 {
+		own = append(own, tags...)
+	}
+	if len(own) == 0 {
+		return false, nil
+	}
+	store, err := OpenObjects(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	defer store.Close()
+	n, err := store.CountCommits(ctx, Objects(own), Objects(remote))
+	return n > 0, err
 }
 
 // samePath tells if two paths name the same folder.

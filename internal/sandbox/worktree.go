@@ -113,6 +113,11 @@ func (m *manager) checkWorktreeRemove(ctx context.Context, sb *Sandbox) (*worksp
 			"the worktree %s has %s: %s", s.Path, cloneinfo.Lost(0, len(s.Files), 0), fileList(s.Files))
 	case s.Submodules:
 		return nil, newError(CodeConflict, only+". "+force, "the worktree %s has submodules, and their repositories can have commits that are nowhere else", s.Path)
+	case len(s.Repos) > 0:
+		return nil, newError(CodeConflict, "Push the commits of these repositories, or move them. "+only+". "+force,
+			"the worktree %s has ignored folders with Git repositories that can have commits that are nowhere else: %s", s.Path, fileList(s.Repos))
+	case s.Unsearched:
+		return nil, newError(CodeConflict, only+". "+force, "the worktree %s has too many folders to look for Git repositories with commits that are nowhere else", s.Path)
 	case s.Commits > 0:
 		branch := s.Branch
 		if s.Branch == "" {

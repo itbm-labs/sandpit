@@ -1234,6 +1234,8 @@ removes nothing:
 - The branch, or the HEAD of the worktree, has a commit that no other branch
   or tag has.
 - The worktree is locked, or it has submodules.
+- A folder that `.gitignore` ignores is a Git repository with commits that no
+  remote of it has. The message names the folder.
 - Another sandbox uses the folder.
 
 The files that `.gitignore` ignores, such as `node_modules`, are deleted with

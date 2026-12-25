@@ -255,6 +255,93 @@ func TestInspectAndRemoveWorktree(t *testing.T) {
 	}
 }
 
+// TestInspectWorktreeRepos checks the Git repositories in the ignored folders of
+// a worktree.
+func TestInspectWorktreeRepos(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	ctx := context.Background()
+	repo := newRepo(t)
+	write(t, filepath.Join(repo, ".gitignore"), "deps/\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "ignore")
+	wt := makeWorktree(t, repo, WorktreeOptions{Branch: "a"})
+	want := func(repos ...string) {
+		t.Helper()
+		s, err := InspectWorktree(ctx, wt.Path, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(s.Repos, repos) || s.Unsearched || len(s.Files) != 0 {
+			t.Errorf("repositories %q, want %q; %+v", s.Repos, repos, s)
+		}
+	}
+	commit := func(dir, name string) {
+		t.Helper()
+		write(t, filepath.Join(dir, name), name)
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-q", "-m", name)
+	}
+	want()
+	// A clone with the commits of its remote, and a repository with no commit.
+	clone := filepath.Join(wt.Path, "deps", "clone")
+	git(t, repo, "tag", "v1")
+	git(t, repo, "clone", "-q", repo, clone)
+	git(t, wt.Path, "init", "-q", "deps/empty")
+	want()
+	// A commit, also when a tag has it, a detached HEAD and a stash entry.
+	commit(clone, "one")
+	want("deps/clone")
+	git(t, clone, "tag", "mine")
+	want("deps/clone")
+	git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/pushed")
+	want()
+	git(t, clone, "switch", "-q", "--detach")
+	commit(clone, "two")
+	want("deps/clone")
+	git(t, clone, "switch", "-q", "-")
+	git(t, clone, "reflog", "expire", "--expire=now", "--all")
+	want()
+	write(t, filepath.Join(clone, "one"), "changed")
+	git(t, clone, "stash")
+	want("deps/clone")
+	git(t, clone, "stash", "drop")
+	want()
+	// A repository with no remote, a bare one, and one that git cannot read.
+	own := filepath.Join(wt.Path, "deps", "a", "own")
+	git(t, wt.Path, "init", "-q", own)
+	commit(own, "one")
+	git(t, repo, "init", "-q", "--bare", filepath.Join(wt.Path, "deps", "bare.git"))
+	git(t, own, "push", "-q", filepath.Join(wt.Path, "deps", "bare.git"), "HEAD:refs/heads/x")
+	bad := filepath.Join(wt.Path, "deps", "bad")
+	git(t, wt.Path, "init", "-q", bad)
+	write(t, filepath.Join(bad, ".git", "config"), "[core\n")
+	want("deps/a/own", "deps/bad", "deps/bare.git")
+
+	// A command of the configuration must not run.
+	marker := filepath.Join(t.TempDir(), "ran")
+	git(t, own, "config", "core.fsmonitor", "touch "+marker)
+	git(t, own, "config", "core.pager", "touch "+marker)
+	want("deps/a/own", "deps/bad", "deps/bare.git")
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a command of the nested repository ran")
+	}
+
+	// The end of the context, and the bound.
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, err := nestedRepos(done, wt.Path); err == nil {
+		t.Error("no error after the end of the context")
+	}
+	rs := openRoots([]string{wt.Path})
+	defer closeRoots(rs)
+	w := newWalker(rs, nil)
+	w.maxDirs = 2
+	if _, complete := findGitDirs(w, nil); complete {
+		t.Error("the search is complete above its bound")
+	}
+}
+
 // A branch that another work tree uses stays, and so does a branch that got a
 // commit after the check.
 func TestRemoveWorktreeKeepsBranch(t *testing.T) {

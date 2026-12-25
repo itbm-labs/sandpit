@@ -119,6 +119,16 @@ func TestRemoveWithWorktree(t *testing.T) {
 	other := te.create(CreateRequest{Agent: "claude", Workspace: sb.Workspace})
 	refused("another sandbox", "is also a folder of "+other.Name)
 	te.mustOp(te.m.Remove(bg, other.Name, false))
+	put(t, sb.Workspace, ".gitignore", "deps/\n")
+	runGitT(t, sb.Workspace, "add", ".gitignore")
+	runGitT(t, sb.Workspace, "commit", "-q", "-m", "ignore")
+	own := filepath.Join(sb.Workspace, "deps", "own")
+	runGitT(t, sb.Workspace, "init", "-q", own)
+	commit(t, own, "work")
+	refused("a repository in an ignored folder", "has ignored folders with Git repositories that can have commits that are nowhere else: deps/own")
+	if err := os.RemoveAll(own); err != nil {
+		t.Fatal(err)
+	}
 	runGitT(t, repo, "merge", "-q", "feat/y")
 	op := te.mustOp(te.m.RemoveWithWorktree(bg, sb.Name, false))
 	if op.Sandbox != nil && len(op.Sandbox.Warnings) > 0 {

@@ -125,6 +125,12 @@ func OpenGitDir(dir string, roots []string) (*os.Root, error) {
 func FindGitDirs(known, roots, skip []string) (dirs []string, complete bool) {
 	rs := openRoots(roots)
 	defer closeRoots(rs)
+	return findGitDirs(newWalker(rs, cleanPaths(skip)), known)
+}
+
+// findGitDirs is FindGitDirs with the walker w.
+func findGitDirs(w *walker, known []string) (dirs []string, complete bool) {
+	rs := w.roots
 	have := map[string]bool{}
 	for _, d := range known {
 		if real, err := realpath.Eval(d); err == nil {
@@ -132,7 +138,6 @@ func FindGitDirs(known, roots, skip []string) (dirs []string, complete bool) {
 		}
 		have[filepath.Clean(d)] = true
 	}
-	w := &walker{roots: rs, skip: cleanPaths(skip)}
 	cands := w.walk()
 	queue := slices.Clone(known)
 	add := func(p string) {
@@ -244,11 +249,22 @@ func hasHead(root *os.Root, rel string) bool {
 
 // walker walks the roots for Git directories.
 type walker struct {
-	roots    []searchRoot
-	skip     []string
+	roots []searchRoot
+	skip  []string
+	// maxDirs and maxEntries are the bounds, and an end of done stops the walk
+	// too. done can be nil.
+	maxDirs    int
+	maxEntries int
+	done       <-chan struct{}
+
 	dirs     int
 	entries  int
 	complete bool
+}
+
+// newWalker returns a walker with the bounds of the guard.
+func newWalker(roots []searchRoot, skip []string) *walker {
+	return &walker{roots: roots, skip: skip, maxDirs: maxSearchDirs, maxEntries: maxSearchEntries}
 }
 
 // walk returns the candidate Git directories in the roots, as absolute
@@ -272,12 +288,18 @@ func (w *walker) walkRoot(r searchRoot) []string {
 	for len(stack) > 0 {
 		rel := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if w.dirs >= maxSearchDirs || w.entries >= maxSearchEntries {
+		select {
+		case <-w.done:
+			w.complete = false
+			return out
+		default:
+		}
+		if w.dirs >= w.maxDirs || w.entries >= w.maxEntries {
 			w.complete = false
 			return out
 		}
 		w.dirs++
-		left := maxSearchEntries - w.entries
+		left := w.maxEntries - w.entries
 		ents := readDirIn(r.root, rel, left+1)
 		if len(ents) > left {
 			w.complete = false
