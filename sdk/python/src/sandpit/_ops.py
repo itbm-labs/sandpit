@@ -102,6 +102,15 @@ from ._generated.api.system import put_event_sink_credential as _put_event_sink_
 from ._generated.api.system import remove_package_cache as _remove_package_cache
 from ._generated.api.system import shutdown_daemon as _shutdown_daemon
 from ._generated.api.system import update_daemon_settings as _update_daemon_settings
+from ._generated.api.tasks import create_sandbox_branch as _create_sandbox_branch
+from ._generated.api.tasks import create_task as _create_task
+from ._generated.api.tasks import delete_task as _delete_task
+from ._generated.api.tasks import get_task as _get_task
+from ._generated.api.tasks import get_task_diff as _get_task_diff
+from ._generated.api.tasks import get_task_log as _get_task_log
+from ._generated.api.tasks import list_tasks as _list_tasks
+from ._generated.api.tasks import pick_task_attempt as _pick_task_attempt
+from ._generated.api.tasks import stop_task as _stop_task
 from ._generated.api.templates import delete_template as _delete_template
 from ._generated.api.templates import import_template as _import_template
 from ._generated.api.templates import list_templates as _list_templates
@@ -167,6 +176,8 @@ from ._generated.models import (
     ReviewExpect,
     ReviewPatch,
     Sandbox,
+    SandboxBranch,
+    SandboxBranchCreate,
     SandboxBundleManifest,
     SandboxCreate,
     SandboxDisplay,
@@ -188,6 +199,10 @@ from ._generated.models import (
     ShutdownResult,
     SSHEndpoint,
     SystemInfo,
+    Task,
+    TaskCreate,
+    TaskList,
+    TaskPick,
     Template,
     TemplatePull,
     TemplateSave,
@@ -456,6 +471,51 @@ def diff_checkpoint(
 def fork_sandbox(sandbox: str, req: SandboxFork | Mapping[str, Any] | None, key: str) -> Call[Operation]:
     kw = _fork_sandbox._get_kwargs(sandbox, body=model(SandboxFork, req or {}), **_key(key))
     return _json(kw, 202, Operation.from_dict)
+
+
+# Tasks and branches.
+
+
+def create_branch(sandbox: str, req: SandboxBranchCreate | Mapping[str, Any] | None, key: str) -> Call[Operation]:
+    kw = _create_sandbox_branch._get_kwargs(sandbox, body=model(SandboxBranchCreate, req or {}), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
+def list_tasks() -> Call[list[Task]]:
+    return _json(_list_tasks._get_kwargs(), 200, _items(TaskList.from_dict))
+
+
+def get_task(task: str) -> Call[Task]:
+    return _json(_get_task._get_kwargs(task), 200, Task.from_dict)
+
+
+def create_task(req: TaskCreate | Mapping[str, Any], key: str) -> Call[Task]:
+    return _json(_create_task._get_kwargs(body=model(TaskCreate, req), **_key(key)), 201, Task.from_dict)
+
+
+def stop_task(task: str, attempt: int | None, key: str) -> Call[Task]:
+    return _json(_stop_task._get_kwargs(task, attempt=_u(attempt), **_key(key)), 200, Task.from_dict)
+
+
+def remove_task(task: str, force: bool) -> Call[None]:
+    return _empty(_delete_task._get_kwargs(task, force=force or UNSET))
+
+
+def pick_task_attempt(
+    task: str, attempt: int, req: TaskPick | Mapping[str, Any] | None, key: str
+) -> Call[SandboxBranch]:
+    kw = _pick_task_attempt._get_kwargs(task, attempt, body=model(TaskPick, req or {}), **_key(key))
+    return _json(kw, 200, SandboxBranch.from_dict)
+
+
+def task_log(task: str, attempt: int, check: bool, offset: int) -> dict[str, Any]:
+    """Return the arguments of the stream request of task_log."""
+    return _get_task_log._get_kwargs(task, attempt, check=check or UNSET, offset=offset or UNSET)
+
+
+def task_diff(task: str, attempt: int, to: int | None) -> dict[str, Any]:
+    """Return the arguments of the stream request of task_diff."""
+    return _get_task_diff._get_kwargs(task, attempt, to=_u(to))
 
 
 # Long operations.

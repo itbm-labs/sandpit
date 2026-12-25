@@ -164,6 +164,8 @@ from .review_totals import ReviewTotals
 from .rule_decision import RuleDecision
 from .rule_kind import RuleKind
 from .sandbox import Sandbox
+from .sandbox_branch import SandboxBranch
+from .sandbox_branch_create import SandboxBranchCreate
 from .sandbox_bundle_manifest import SandboxBundleManifest
 from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
 from .sandbox_caches import SandboxCaches
@@ -186,6 +188,7 @@ from .sandbox_mcp import SandboxMcp
 from .sandbox_recreate import SandboxRecreate
 from .sandbox_state import SandboxState
 from .sandbox_usage import SandboxUsage
+from .sandbox_work import SandboxWork
 from .secret import Secret
 from .secret_helper import SecretHelper
 from .secret_helper_key import SecretHelperKey
@@ -211,6 +214,14 @@ from .system_info import SystemInfo
 from .system_info_paths import SystemInfoPaths
 from .system_mcp_info import SystemMcpInfo
 from .system_org_policy_info import SystemOrgPolicyInfo
+from .task import Task
+from .task_attempt import TaskAttempt
+from .task_check import TaskCheck
+from .task_create import TaskCreate
+from .task_list import TaskList
+from .task_pick import TaskPick
+from .task_result import TaskResult
+from .task_state import TaskState
 from .template import Template
 from .template_labels import TemplateLabels
 from .template_pull import TemplatePull
@@ -227,6 +238,7 @@ from .token_scope import TokenScope
 from .volume import Volume
 from .volume_list import VolumeList
 from .volume_storage import VolumeStorage
+from .work_commit import WorkCommit
 from .workspace_mode import WorkspaceMode
 
 __all__ = (
@@ -394,6 +406,8 @@ __all__ = (
     "RuleDecision",
     "RuleKind",
     "Sandbox",
+    "SandboxBranch",
+    "SandboxBranchCreate",
     "SandboxBundleManifest",
     "SandboxBundleManifestFormat",
     "SandboxCaches",
@@ -416,6 +430,7 @@ __all__ = (
     "SandboxRecreate",
     "SandboxState",
     "SandboxUsage",
+    "SandboxWork",
     "Secret",
     "SecretHelper",
     "SecretHelperKey",
@@ -441,6 +456,14 @@ __all__ = (
     "SystemInfoPaths",
     "SystemMcpInfo",
     "SystemOrgPolicyInfo",
+    "Task",
+    "TaskAttempt",
+    "TaskCheck",
+    "TaskCreate",
+    "TaskList",
+    "TaskPick",
+    "TaskResult",
+    "TaskState",
     "Template",
     "TemplateLabels",
     "TemplatePull",
@@ -457,5 +480,6 @@ __all__ = (
     "Volume",
     "VolumeList",
     "VolumeStorage",
+    "WorkCommit",
     "WorkspaceMode",
 )

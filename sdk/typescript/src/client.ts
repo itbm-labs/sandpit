@@ -59,6 +59,8 @@ import type {
   ReviewExpect,
   ReviewPatch,
   Sandbox,
+  SandboxBranch,
+  SandboxBranchCreate,
   SandboxBundleManifest,
   SandboxCreate,
   SandboxDisplay,
@@ -76,6 +78,9 @@ import type {
   Service,
   SSHEndpoint,
   SystemInfo,
+  Task,
+  TaskCreate,
+  TaskPick,
   Template,
   TemplateSave,
   TLSClientBundle,
@@ -342,6 +347,14 @@ export interface ImportTemplateOptions extends CallOptions {
   format: Query<"importTemplate">["format"];
   /** The reference of the new template, for example "my-template:1". The default is the name in the stream. */
   tag?: string;
+}
+
+/** The options of taskLog. */
+export interface TaskLogOptions extends CallOptions {
+  /** Get the output of the check command, and not the one of the agent. */
+  check?: boolean;
+  /** Leave out this number of bytes from the start. To follow a log, give the number of bytes that you have. */
+  offset?: number;
 }
 
 /** The query of policyLogOCSF. */
@@ -1067,6 +1080,120 @@ export class Sandpit {
         }),
       ),
     );
+  }
+
+  // Tasks and branches. A task key is the name or the ID of a task, and an
+  // attempt is a number from 1.
+
+  /**
+   * createBranch starts the operation that makes a Git branch of the host
+   * repository from the work of a sandbox. After wait, the field branch of
+   * the operation is the result. Its branch is empty when the sandbox has no
+   * work.
+   */
+  async createBranch(sandbox: string, req: SandboxBranchCreate = {}, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/branch", {
+          params: { path: { id: sandbox }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /** listTasks lists the tasks, the newest first. */
+  async listTasks(o: CallOptions = {}): Promise<Task[]> {
+    return (await this.#json(200, this.api.GET("/v1/tasks", { signal: o.signal }))).items;
+  }
+
+  /** getTask gets a task with its attempts. */
+  async getTask(task: string, o: CallOptions = {}): Promise<Task> {
+    return this.#json(200, this.api.GET("/v1/tasks/{task}", { params: { path: { task } }, signal: o.signal }));
+  }
+
+  /**
+   * createTask runs a prompt in more than one sandbox, in the background.
+   * There is no operation: read the task again until active is false.
+   */
+  async createTask(req: TaskCreate, o: IdempotentCallOptions = {}): Promise<Task> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        201,
+        this.api.POST("/v1/tasks", { params: { header: { "Idempotency-Key": key } }, body: req, signal: o.signal }),
+      ),
+    );
+  }
+
+  /** stopTask stops all the attempts of a task that did not end, or only one attempt. */
+  async stopTask(task: string, o: IdempotentCallOptions & { attempt?: number } = {}): Promise<Task> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/tasks/{task}/stop", {
+          params: { path: { task }, query: { attempt: o.attempt }, header: { "Idempotency-Key": key } },
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * removeTask removes a task, its results and its sandboxes. A task with an
+   * attempt that did not end needs force.
+   */
+  async removeTask(task: string, o: CallOptions & { force?: boolean } = {}): Promise<void> {
+    return this.#empty(
+      this.api.DELETE("/v1/tasks/{task}", { params: { path: { task }, query: { force: o.force || undefined } }, signal: o.signal }),
+    );
+  }
+
+  /** pickTaskAttempt makes a Git branch of the host repository from the result of an attempt. */
+  async pickTaskAttempt(task: string, attempt: number, req: TaskPick = {}, o: IdempotentCallOptions = {}): Promise<SandboxBranch> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/tasks/{task}/attempts/{attempt}/pick", {
+          params: { path: { task, attempt }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * taskLog returns the output of the agent of an attempt, or of its check
+   * command. The output comes from the sandbox: escape the control
+   * characters before you show it on a terminal. Cancel the stream if you do
+   * not read it to the end.
+   */
+  async taskLog(task: string, attempt: number, o: TaskLogOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const q = new URLSearchParams();
+    if (o.check) {
+      q.set("check", "true");
+    }
+    if (o.offset) {
+      q.set("offset", String(o.offset));
+    }
+    return okStream(await this.fetch(withQuery(`${attemptPath(task, attempt)}/log`, q), { signal: o.signal }), o.signal);
+  }
+
+  /**
+   * taskDiff returns the changes of an attempt as a patch in the format of
+   * git diff, or the changes from its result to the result of the attempt
+   * to. The patch comes from the sandbox: escape the control characters
+   * before you show it on a terminal. Cancel the stream if you do not read
+   * it to the end.
+   */
+  async taskDiff(task: string, attempt: number, o: CallOptions & { to?: number } = {}): Promise<ReadableStream<Uint8Array>> {
+    const q = new URLSearchParams();
+    if (o.to !== undefined) {
+      q.set("to", String(o.to));
+    }
+    return okStream(await this.fetch(withQuery(`${attemptPath(task, attempt)}/diff`, q), { signal: o.signal }), o.signal);
   }
 
   /** getOperation gets a long operation. */
@@ -1846,6 +1973,11 @@ class CheckedRequest extends UndiciRequest {
     }
     super(input, init);
   }
+}
+
+/** attemptPath returns the path of an attempt of a task. */
+function attemptPath(task: string, attempt: number): string {
+  return `/v1/tasks/${encodeURIComponent(task)}/attempts/${encodeURIComponent(String(attempt))}`;
 }
 
 // urlPath returns the path and the query of an absolute URL, with no

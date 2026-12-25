@@ -368,6 +368,12 @@ export type SSHSignRequest = components["schemas"]["SSHSignRequest"];
 /** The schema Sandbox of the API. */
 export type Sandbox = components["schemas"]["Sandbox"];
 
+/** The schema SandboxBranch of the API. */
+export type SandboxBranch = components["schemas"]["SandboxBranch"];
+
+/** The schema SandboxBranchCreate of the API. */
+export type SandboxBranchCreate = components["schemas"]["SandboxBranchCreate"];
+
 /** The schema SandboxBundleManifest of the API. */
 export type SandboxBundleManifest = components["schemas"]["SandboxBundleManifest"];
 
@@ -409,6 +415,9 @@ export type SandboxState = components["schemas"]["SandboxState"];
 
 /** The schema SandboxUsage of the API. */
 export type SandboxUsage = components["schemas"]["SandboxUsage"];
+
+/** The schema SandboxWork of the API. */
+export type SandboxWork = components["schemas"]["SandboxWork"];
 
 /** The schema Secret of the API. */
 export type Secret = components["schemas"]["Secret"];
@@ -464,6 +473,30 @@ export type TLSClientBundle = components["schemas"]["TLSClientBundle"];
 /** The schema TLSClientCreate of the API. */
 export type TLSClientCreate = components["schemas"]["TLSClientCreate"];
 
+/** The schema Task of the API. */
+export type Task = components["schemas"]["Task"];
+
+/** The schema TaskAttempt of the API. */
+export type TaskAttempt = components["schemas"]["TaskAttempt"];
+
+/** The schema TaskCheck of the API. */
+export type TaskCheck = components["schemas"]["TaskCheck"];
+
+/** The schema TaskCreate of the API. */
+export type TaskCreate = components["schemas"]["TaskCreate"];
+
+/** The schema TaskList of the API. */
+export type TaskList = components["schemas"]["TaskList"];
+
+/** The schema TaskPick of the API. */
+export type TaskPick = components["schemas"]["TaskPick"];
+
+/** The schema TaskResult of the API. */
+export type TaskResult = components["schemas"]["TaskResult"];
+
+/** The schema TaskState of the API. */
+export type TaskState = components["schemas"]["TaskState"];
+
 /** The schema Template of the API. */
 export type Template = components["schemas"]["Template"];
 
@@ -499,6 +532,9 @@ export type VolumeList = components["schemas"]["VolumeList"];
 
 /** The schema VolumeStorage of the API. */
 export type VolumeStorage = components["schemas"]["VolumeStorage"];
+
+/** The schema WorkCommit of the API. */
+export type WorkCommit = components["schemas"]["WorkCommit"];
 
 /** The schema WorkspaceMode of the API. */
 export type WorkspaceMode = components["schemas"]["WorkspaceMode"];

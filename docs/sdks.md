@@ -211,6 +211,55 @@ sp.wait(sp.restore_checkpoint("sdk-demo", "before").id)
 sp.wait(sp.fork_sandbox("sdk-demo", {"name": "sdk-try", "start": True}).id)
 ```
 
+## Tasks and branches
+
+A task runs one prompt in more than one sandbox. See
+[Parallel agents and pull requests](parallel-agents.md).
+
+These programs start a task with two agents, wait for the end, and make a
+branch from the first attempt whose check passed.
+
+TypeScript:
+
+```ts
+let task = await sp.createTask({
+  prompt: "Fix the login test",
+  agents: ["claude", "codex"],
+  check: "npm test",
+  sandbox: { agent: "claude", workspace: "/home/me/src/my-app", mode: "clone" },
+});
+while (task.active) {
+  await new Promise((done) => setTimeout(done, 5000));
+  task = await sp.getTask(task.id);
+}
+const best = task.attempts.find((a) => a.check?.passed);
+if (best) {
+  console.log((await sp.pickTaskAttempt(task.id, best.number)).branch);
+}
+```
+
+Python:
+
+```python
+task = sp.create_task(
+    {
+        "prompt": "Fix the login test",
+        "agents": ["claude", "codex"],
+        "check": "npm test",
+        "sandbox": {"agent": "claude", "workspace": "/home/me/src/my-app", "mode": "clone"},
+    }
+)
+while task.active:
+    time.sleep(5)
+    task = sp.get_task(task.id)
+best = next((a for a in task.attempts if a.check and a.check.passed), None)
+if best:
+    print(sp.pick_task_attempt(task.id, best.number).branch)
+```
+
+`createBranch` and `create_branch` make a branch from the work of any
+sandbox. No call pushes a branch to a remote repository.
+
 ## Text and files from a sandbox
 
 Some data comes from the guest, for example the output of a command, the

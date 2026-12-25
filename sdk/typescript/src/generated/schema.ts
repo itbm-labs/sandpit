@@ -475,6 +475,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{id}/branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a branch of the host repository from the work of a sandbox.
+         * @description Makes a branch with the commits of the sandbox, and with one more
+         *     commit for the files that are not in a commit. In `clone` mode, the
+         *     commits come from the clone. In `review` mode, the commit has the
+         *     changes that wait for a review. In `direct` mode, the branch starts
+         *     from the branch of the work tree.
+         *
+         *     No hook and no command of the repository runs. The daemon never
+         *     changes a branch that a work tree has checked out, and it moves a
+         *     branch only forward: else the operation fails with `conflict`.
+         *     Nothing goes to a remote repository.
+         *
+         *     The operation has the kind `sandbox.branch`, and its `branch` is the
+         *     result. It can be cancelled. A stopped sandbox in `clone` mode starts
+         *     for the operation, with no agent, and stops again.
+         */
+        post: operations["createSandboxBranch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sandboxes/{id}/ports": {
         parameters: {
             query?: never;
@@ -524,6 +560,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the tasks. */
+        get: operations["listTasks"];
+        put?: never;
+        /**
+         * Run a prompt in more than one sandbox.
+         * @description Runs the prompt with each agent, `count` times, in the background.
+         *     Each attempt has a sandbox of its own in `clone` or `review` mode, so
+         *     the files on the host do not change. All attempts start from the
+         *     commit that `HEAD` of the repository names now.
+         *
+         *     The setting `tasks.parallel` limits the attempts of all tasks that
+         *     run at the same time. The others wait. The daemon keeps the log and
+         *     the result of each attempt until you remove the task.
+         */
+        post: operations["createTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{task}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+            };
+            cookie?: never;
+        };
+        /** Get one task. */
+        get: operations["getTask"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a task, its results and its sandboxes.
+         * @description The branches that `pickTaskAttempt` made stay. A task with an attempt
+         *     that did not end gives `conflict`, unless `force` is true.
+         */
+        delete: operations["deleteTask"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{task}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop the attempts of a task. */
+        post: operations["stopTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{task}/attempts/{attempt}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+                /** @description The number of the attempt. The first one has the number 1. */
+                attempt: components["parameters"]["TaskAttemptNumber"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the log of an attempt.
+         * @description Gives the output of the agent up to now. To follow the log, ask again
+         *     with the number of bytes that you have as `offset`. The text comes
+         *     from the sandbox, so it is untrusted data. On a terminal, do not show
+         *     its control characters.
+         */
+        get: operations["getTaskLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{task}/attempts/{attempt}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+                /** @description The number of the attempt. The first one has the number 1. */
+                attempt: components["parameters"]["TaskAttemptNumber"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the changes of an attempt as a patch.
+         * @description Gives the changes from the base commit of the task to the result of
+         *     the attempt in the format of `git diff --binary`. With `to`, it gives
+         *     the changes from the result of this attempt to the result of another
+         *     one. The patch comes from the sandbox, so it is untrusted data.
+         */
+        get: operations["getTaskDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{task}/attempts/{attempt}/pick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+                /** @description The number of the attempt. The first one has the number 1. */
+                attempt: components["parameters"]["TaskAttemptNumber"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a branch of the host repository from the result of an attempt.
+         * @description The rules are the rules of `createSandboxBranch`. The sandbox does
+         *     not have to run, and it can be gone.
+         */
+        post: operations["pickTaskAttempt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/operations/{id}": {
         parameters: {
             query?: never;
@@ -546,8 +737,8 @@ export interface paths {
          * @description Cancels an operation that has not ended. These kinds can be
          *     cancelled: `secret.login`, `template.save`, `template.import`,
          *     `sandbox.import`, `kit.pull`, `mcp.login`, `checkpoint.create`,
-         *     `checkpoint.restore` and `sandbox.fork`. The operation then ends in
-         *     the state `failed`, with the error code `conflict` and the message
+         *     `checkpoint.restore`, `sandbox.fork` and `sandbox.branch`. The
+         *     operation then ends in the state `failed`, with the error code `conflict` and the message
          *     "the operation was cancelled". An operation of another kind,
          *     or an operation that has ended, gives `conflict`. To cancel a
          *     `secret.login` or an `mcp.login` operation, a token needs the scope
@@ -2443,7 +2634,7 @@ export interface components {
         Operation: {
             id: string;
             /** @enum {string} */
-            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "checkpoint.create" | "checkpoint.restore" | "sandbox.fork";
+            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "checkpoint.create" | "checkpoint.restore" | "sandbox.fork" | "sandbox.branch";
             /**
              * @description Sandbox ID, template reference or kit reference. For
              *     `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
@@ -2463,6 +2654,8 @@ export interface components {
              *     `checkpoint.restore`.
              */
             checkpoint?: components["schemas"]["Checkpoint"];
+            /** @description The result of a `sandbox.branch`. */
+            branch?: components["schemas"]["SandboxBranch"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -3091,6 +3284,179 @@ export interface components {
             name: string;
             /** @description The ID of the checkpoint. Not set for the state at the time of the fork. */
             checkpoint?: string;
+        };
+        SandboxBranchCreate: {
+            /**
+             * @description The name of the branch. The default is `sandpit/<name>`. For a
+             *     sandbox in `direct` mode in a linked Git worktree, the default is
+             *     the branch of the worktree.
+             */
+            branch?: string;
+            /**
+             * @description Leave out the files that are not in a commit. Not for `review` mode.
+             * @default false
+             */
+            committed?: boolean;
+            /** @description The message for the commit with the files that are not in a commit. */
+            message?: string;
+        };
+        /** @description A commit from a sandbox. The texts are untrusted. */
+        WorkCommit: {
+            id: string;
+            /** @description The name of the author. */
+            author: string;
+            /** Format: date-time */
+            time: string;
+            /** @description The first line of the message. */
+            subject: string;
+        };
+        /** @description The work of a sandbox as commits. */
+        SandboxWork: {
+            /** @description The folder of the host repository. */
+            repository: string;
+            /** @description The commit that the work starts from. */
+            base: string;
+            /** @description The newest commit of the work. It is the same as `base` when there is no work. */
+            commit: string;
+            /** @description The number of commits after `base`. */
+            commit_count: number;
+            /** @description The newest commits, at most 100. */
+            commits: components["schemas"]["WorkCommit"][];
+            /** @description The number of files that were not in a commit. */
+            uncommitted: number;
+            /** @description Messages for the user, for example about files that a CI service runs. The paths in them are untrusted. */
+            warnings: string[];
+        };
+        SandboxBranch: {
+            /** @description The name of the branch. Empty when there is no work. */
+            branch: string;
+            /** @description True when the branch is new. */
+            created: boolean;
+            /** @description True when the branch moved forward. */
+            moved: boolean;
+            work: components["schemas"]["SandboxWork"];
+        };
+        /**
+         * @description The state of an attempt. `saving` gets the result, and `checking`
+         *     runs the check command. The last three states are final.
+         * @enum {string}
+         */
+        TaskState: "queued" | "starting" | "running" | "saving" | "checking" | "succeeded" | "failed" | "stopped";
+        TaskCreate: {
+            /** @description The work for the agents. It must not start with `-`. */
+            prompt: string;
+            /**
+             * @description The name of the task: lower case letters, digits and hyphens. The
+             *     default comes from the prompt. The sandboxes have the names
+             *     `<name>-1`, `<name>-2` and so on.
+             */
+            name?: string;
+            /**
+             * @description The settings of the sandboxes. `workspace` is in the Git
+             *     repository. `mode` is `clone` (the default) or `review`. The
+             *     daemon ignores `name` and `start`. A task cannot use kits and
+             *     `worktree`.
+             */
+            sandbox: components["schemas"]["SandboxCreate"];
+            /** @description The agents. The default is the agent of `sandbox`. */
+            agents?: string[];
+            /**
+             * @description The number of attempts for each agent. A task has at most 16 attempts.
+             * @default 1
+             */
+            count?: number;
+            /**
+             * @description A shell command that runs in the sandbox after the agent, for
+             *     example `make test`. Its exit code is in the result.
+             */
+            check?: string;
+            /** @description The largest number of attempts of this task that run at the same time. */
+            parallel?: number;
+            /**
+             * @description The time limit of the agent in seconds. The check command has the same limit.
+             * @default 7200
+             */
+            timeout_s?: number;
+            /**
+             * @description Do not stop the sandboxes after the end.
+             * @default false
+             */
+            keep_running?: boolean;
+        };
+        TaskCheck: {
+            /** @description True for the exit code 0. */
+            passed: boolean;
+            /** @description Not set when the command did not end. */
+            exit_code?: number;
+            /** Format: int64 */
+            duration_ms: number;
+            error?: string;
+        };
+        TaskResult: {
+            work: components["schemas"]["SandboxWork"];
+            /** @description The number of changed files. */
+            files: number;
+            lines_added: number;
+            lines_deleted: number;
+        };
+        TaskAttempt: {
+            number: number;
+            agent: string;
+            /** @description The name of the sandbox. */
+            sandbox: string;
+            /** @description The ID of the sandbox. Not set before the sandbox exists. */
+            sandbox_id?: string;
+            state: components["schemas"]["TaskState"];
+            /** @description The exit code of the agent. */
+            exit_code?: number;
+            /** @description Why the attempt failed. */
+            error?: string;
+            hint?: string;
+            /**
+             * Format: date-time
+             * @description The start of the agent.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description The end of the agent.
+             */
+            ended_at?: string;
+            /**
+             * Format: date-time
+             * @description The end of the attempt.
+             */
+            finished_at?: string;
+            result?: components["schemas"]["TaskResult"];
+            check?: components["schemas"]["TaskCheck"];
+            /** @description The branch that a pick made last. */
+            branch?: string;
+        };
+        Task: {
+            id: string;
+            name: string;
+            prompt: string;
+            /** @description The folder of the host repository. */
+            repository: string;
+            /** @description The commit that the attempts start from. */
+            base: string;
+            mode: components["schemas"]["WorkspaceMode"];
+            /** @description The check command. */
+            check?: string;
+            parallel?: number;
+            timeout_s?: number;
+            /** @description True while an attempt did not end. */
+            active: boolean;
+            /** Format: date-time */
+            created_at: string;
+            attempts: components["schemas"]["TaskAttempt"][];
+        };
+        TaskList: {
+            items: components["schemas"]["Task"][];
+        };
+        TaskPick: {
+            /** @description The name of the branch. The default is `sandpit/<sandbox name>`. */
+            branch?: string;
         };
         SandboxUsage: {
             id: string;
@@ -4352,6 +4718,10 @@ export interface components {
         SandboxID: string;
         /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
         CheckpointID: string;
+        /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+        TaskID: string;
+        /** @description The number of the attempt. The first one has the number 1. */
+        TaskAttemptNumber: number;
         /**
          * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
          *     repeated key returns the first response again (the API description
@@ -5046,6 +5416,41 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    createSandboxBranch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxBranchCreate"];
+            };
+        };
+        responses: {
+            /** @description The operation that makes the branch. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listPorts: {
         parameters: {
             query?: never;
@@ -5184,6 +5589,239 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tasks, the newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTask: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskCreate"];
+            };
+        };
+        responses: {
+            /** @description The task. Its attempts are queued. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTask: {
+        parameters: {
+            query?: {
+                /** @description First stop the attempts that did not end. */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    stopTask: {
+        parameters: {
+            query?: {
+                /** @description Stop only this attempt. The default is all attempts that did not end. */
+                attempt?: number;
+            };
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task after the stop. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTaskLog: {
+        parameters: {
+            query?: {
+                /** @description Give the output of the check command. */
+                check?: boolean;
+                /** @description The number of bytes to leave out at the start. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+                /** @description The number of the attempt. The first one has the number 1. */
+                attempt: components["parameters"]["TaskAttemptNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The log. It is empty when the command did not start. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain; charset=utf-8": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTaskDiff: {
+        parameters: {
+            query?: {
+                /** @description The number of the other attempt. */
+                to?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+                /** @description The number of the attempt. The first one has the number 1. */
+                attempt: components["parameters"]["TaskAttemptNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The patch. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/x-diff; charset=utf-8": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pickTaskAttempt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The ID or the name of a task, or the first 4 or more characters of its ID. */
+                task: components["parameters"]["TaskID"];
+                /** @description The number of the attempt. The first one has the number 1. */
+                attempt: components["parameters"]["TaskAttemptNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskPick"];
+            };
+        };
+        responses: {
+            /** @description The branch. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxBranch"];
                 };
             };
             default: components["responses"]["Error"];

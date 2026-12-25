@@ -6,6 +6,7 @@ class OperationKind(StrEnum):
     CHECKPOINT_RESTORE = "checkpoint.restore"
     KIT_PULL = "kit.pull"
     MCP_LOGIN = "mcp.login"
+    SANDBOX_BRANCH = "sandbox.branch"
     SANDBOX_CREATE = "sandbox.create"
     SANDBOX_FORK = "sandbox.fork"
     SANDBOX_IMPORT = "sandbox.import"

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.checkpoint import Checkpoint
     from ..models.error import Error
     from ..models.sandbox import Sandbox
+    from ..models.sandbox_branch import SandboxBranch
     from ..models.secret_login import SecretLogin
     from ..models.template import Template
 
@@ -41,6 +42,7 @@ class Operation:
         login (SecretLogin | Unset): An OAuth login on the host. No field has a token.
         checkpoint (Checkpoint | Unset): A copy of the state of a sandbox. A part that the checkpoint does not have is
             not set.
+        branch (SandboxBranch | Unset):
         finished_at (datetime.datetime | None | Unset):
     """
 
@@ -55,6 +57,7 @@ class Operation:
     template: Template | Unset = UNSET
     login: SecretLogin | Unset = UNSET
     checkpoint: Checkpoint | Unset = UNSET
+    branch: SandboxBranch | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -91,6 +94,10 @@ class Operation:
         if not isinstance(self.checkpoint, Unset):
             checkpoint = self.checkpoint.to_dict()
 
+        branch: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.branch, Unset):
+            branch = self.branch.to_dict()
+
         finished_at: None | str | Unset
         if isinstance(self.finished_at, Unset):
             finished_at = UNSET
@@ -123,6 +130,8 @@ class Operation:
             field_dict["login"] = login
         if checkpoint is not UNSET:
             field_dict["checkpoint"] = checkpoint
+        if branch is not UNSET:
+            field_dict["branch"] = branch
         if finished_at is not UNSET:
             field_dict["finished_at"] = finished_at
 
@@ -133,6 +142,7 @@ class Operation:
         from ..models.checkpoint import Checkpoint  # noqa: PLC0415
         from ..models.error import Error  # noqa: PLC0415
         from ..models.sandbox import Sandbox  # noqa: PLC0415
+        from ..models.sandbox_branch import SandboxBranch  # noqa: PLC0415
         from ..models.secret_login import SecretLogin  # noqa: PLC0415
         from ..models.template import Template  # noqa: PLC0415
 
@@ -184,6 +194,13 @@ class Operation:
         else:
             checkpoint = Checkpoint.from_dict(_checkpoint)
 
+        _branch = d.pop("branch", UNSET)
+        branch: SandboxBranch | Unset
+        if isinstance(_branch, Unset):
+            branch = UNSET
+        else:
+            branch = SandboxBranch.from_dict(_branch)
+
         def _parse_finished_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -213,6 +230,7 @@ class Operation:
             template=template,
             login=login,
             checkpoint=checkpoint,
+            branch=branch,
             finished_at=finished_at,
         )
 

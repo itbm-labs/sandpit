@@ -71,6 +71,8 @@ from ._generated.models import (
     ReviewDiff,
     ReviewExpect,
     Sandbox,
+    SandboxBranch,
+    SandboxBranchCreate,
     SandboxBundleManifest,
     SandboxCreate,
     SandboxDisplay,
@@ -88,6 +90,9 @@ from ._generated.models import (
     Service,
     SSHEndpoint,
     SystemInfo,
+    Task,
+    TaskCreate,
+    TaskPick,
     Template,
     TemplateSave,
     TLSClientBundle,
@@ -1122,6 +1127,80 @@ class Client(_Common):
         """
         return self._retry(lambda key: _ops.fork_sandbox(sandbox, req, key), idempotency_key)
 
+    # Tasks and branches. task is the name or the ID of a task, and attempt is
+    # a number from 1.
+
+    def create_branch(
+        self,
+        sandbox: str,
+        req: SandboxBranchCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a Git branch from the work of a sandbox.
+
+        The branch is in the host repository. After wait, the field branch of
+        the operation is the result. Its branch is empty when the sandbox has
+        no work.
+        """
+        return self._retry(lambda key: _ops.create_branch(sandbox, req, key), idempotency_key)
+
+    def list_tasks(self) -> list[Task]:
+        """List the tasks, the newest first."""
+        return self._execute(_ops.list_tasks())
+
+    def get_task(self, task: str) -> Task:
+        """Get a task with its attempts."""
+        return self._execute(_ops.get_task(task))
+
+    def create_task(self, req: TaskCreate | Mapping[str, Any], *, idempotency_key: str | None = None) -> Task:
+        """Run a prompt in more than one sandbox, in the background.
+
+        There is no operation: read the task again until active is false.
+        """
+        return self._retry(lambda key: _ops.create_task(req, key), idempotency_key)
+
+    def stop_task(self, task: str, *, attempt: int | None = None, idempotency_key: str | None = None) -> Task:
+        """Stop all the attempts of a task that did not end, or only one attempt."""
+        return self._retry(lambda key: _ops.stop_task(task, attempt, key), idempotency_key)
+
+    def remove_task(self, task: str, *, force: bool = False) -> None:
+        """Remove a task, its results and its sandboxes.
+
+        A task with an attempt that did not end needs force.
+        """
+        self._execute(_ops.remove_task(task, force))
+
+    def pick_task_attempt(
+        self,
+        task: str,
+        attempt: int,
+        req: TaskPick | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SandboxBranch:
+        """Make a Git branch of the host repository from the result of an attempt."""
+        return self._retry(lambda key: _ops.pick_task_attempt(task, attempt, req, key), idempotency_key)
+
+    def task_log(self, task: str, attempt: int, *, check: bool = False, offset: int = 0) -> ByteStream:
+        """Return the output of the agent of an attempt, or of its check command.
+
+        offset leaves out this number of bytes from the start. The output
+        comes from the sandbox: escape the control characters before you show
+        it on a terminal. Close the stream at the end.
+        """
+        return self._open_stream(_ops.task_log(task, attempt, check, offset))
+
+    def task_diff(self, task: str, attempt: int, *, to: int | None = None) -> ByteStream:
+        """Return the changes of an attempt as a patch in the format of git diff.
+
+        With to, the patch goes from the result of the attempt to the result
+        of the attempt to. The patch comes from the sandbox: escape the
+        control characters before you show it on a terminal. Close the stream
+        at the end.
+        """
+        return self._open_stream(_ops.task_diff(task, attempt, to))
+
     # Long operations.
 
     def get_operation(self, id: str) -> Operation:
@@ -1947,6 +2026,80 @@ class AsyncClient(_Common):
         sandbox of the operation is the new sandbox.
         """
         return await self._retry(lambda key: _ops.fork_sandbox(sandbox, req, key), idempotency_key)
+
+    # Tasks and branches. task is the name or the ID of a task, and attempt is
+    # a number from 1.
+
+    async def create_branch(
+        self,
+        sandbox: str,
+        req: SandboxBranchCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a Git branch from the work of a sandbox.
+
+        The branch is in the host repository. After wait, the field branch of
+        the operation is the result. Its branch is empty when the sandbox has
+        no work.
+        """
+        return await self._retry(lambda key: _ops.create_branch(sandbox, req, key), idempotency_key)
+
+    async def list_tasks(self) -> list[Task]:
+        """List the tasks, the newest first."""
+        return await self._execute(_ops.list_tasks())
+
+    async def get_task(self, task: str) -> Task:
+        """Get a task with its attempts."""
+        return await self._execute(_ops.get_task(task))
+
+    async def create_task(self, req: TaskCreate | Mapping[str, Any], *, idempotency_key: str | None = None) -> Task:
+        """Run a prompt in more than one sandbox, in the background.
+
+        There is no operation: read the task again until active is false.
+        """
+        return await self._retry(lambda key: _ops.create_task(req, key), idempotency_key)
+
+    async def stop_task(self, task: str, *, attempt: int | None = None, idempotency_key: str | None = None) -> Task:
+        """Stop all the attempts of a task that did not end, or only one attempt."""
+        return await self._retry(lambda key: _ops.stop_task(task, attempt, key), idempotency_key)
+
+    async def remove_task(self, task: str, *, force: bool = False) -> None:
+        """Remove a task, its results and its sandboxes.
+
+        A task with an attempt that did not end needs force.
+        """
+        await self._execute(_ops.remove_task(task, force))
+
+    async def pick_task_attempt(
+        self,
+        task: str,
+        attempt: int,
+        req: TaskPick | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SandboxBranch:
+        """Make a Git branch of the host repository from the result of an attempt."""
+        return await self._retry(lambda key: _ops.pick_task_attempt(task, attempt, req, key), idempotency_key)
+
+    async def task_log(self, task: str, attempt: int, *, check: bool = False, offset: int = 0) -> AsyncByteStream:
+        """Return the output of the agent of an attempt, or of its check command.
+
+        offset leaves out this number of bytes from the start. The output
+        comes from the sandbox: escape the control characters before you show
+        it on a terminal. Close the stream at the end.
+        """
+        return await self._open_stream(_ops.task_log(task, attempt, check, offset))
+
+    async def task_diff(self, task: str, attempt: int, *, to: int | None = None) -> AsyncByteStream:
+        """Return the changes of an attempt as a patch in the format of git diff.
+
+        With to, the patch goes from the result of the attempt to the result
+        of the attempt to. The patch comes from the sandbox: escape the
+        control characters before you show it on a terminal. Close the stream
+        at the end.
+        """
+        return await self._open_stream(_ops.task_diff(task, attempt, to))
 
     async def get_operation(self, id: str) -> Operation:
         """Get a long operation."""
