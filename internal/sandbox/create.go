@@ -697,6 +697,10 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 	}
 	sb, _ = m.snapshot(e)
+	if p.start && p.move != nil {
+		// The import did not ask the model server.
+		m.warnModel(ctx, sb)
+	}
 	return sb, nil, nil
 }
 
@@ -724,9 +728,7 @@ func (m *manager) runReuse(ctx context.Context, e *entry, def *agentdef.Definiti
 		sb.Warnings = append(sb.Warnings, w)
 	}
 	if start {
-		if w := m.modelWarning(ctx, sb); w != "" {
-			sb.Warnings = append(sb.Warnings, w)
-		}
+		m.warnModel(ctx, sb)
 	}
 	return sb, nil, nil
 }

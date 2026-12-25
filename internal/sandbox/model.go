@@ -746,6 +746,14 @@ func (m *manager) refreshModel(ctx context.Context, e *entry) bool {
 	return true
 }
 
+// warnModel adds modelWarning to the sandbox in the answer of a start. The
+// state of the sandbox does not get it, because the server can start later.
+func (m *manager) warnModel(ctx context.Context, sb *Sandbox) {
+	if w := m.modelWarning(ctx, sb); w != "" {
+		sb.Warnings = append(sb.Warnings, w)
+	}
+}
+
 // modelWarning asks the model server of a sandbox that exists for its models,
 // and tells when the agent cannot work, or returns "". It asks only a server
 // on this computer or on the local network.

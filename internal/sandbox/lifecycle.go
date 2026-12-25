@@ -49,6 +49,9 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 		sb, _ := m.snapshot(e)
 		// The answer shows the ports that failed to open.
 		sb.PortStatus = m.portStatus(e)
+		if err == nil {
+			m.warnModel(ctx, sb)
+		}
 		return sb, nil, err
 	})
 }

@@ -297,6 +297,13 @@ func TestModelServerReuse(t *testing.T) {
 	}) {
 		t.Errorf("warnings %q", op.Sandbox.Warnings)
 	}
+	te.mustOp(te.m.Stop(bg, sb.ID, 0))
+	if w := te.mustOp(te.m.Start(bg, sb.ID)).Sandbox.Warnings; !slices.ContainsFunc(w, func(w string) bool { return strings.Contains(w, "does not answer") }) {
+		t.Errorf("warnings of a start: %q", w)
+	}
+	if w := te.get(sb.ID).Warnings; len(w) != 0 {
+		t.Errorf("the state has the warnings %q", w)
+	}
 	// The settings change only new sandboxes.
 	te.setSettings(func(s *config.Settings) { s.AgentModels = nil })
 	if got := te.get(sb.ID); got.Model == nil || got.Model.Name != "coder:30b" {

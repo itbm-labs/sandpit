@@ -1301,6 +1301,9 @@ sandpit attach NAME to connect to it.`,
 					fmt.Fprintln(a.out, clean(name))
 				}
 				a.warnFailedPorts(op.Sandbox)
+				if op.Sandbox != nil {
+					a.warnModel(cmd.Context(), c, op.Sandbox)
+				}
 				return nil
 			})
 			if a.jsonOut() {

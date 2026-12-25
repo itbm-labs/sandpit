@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,9 +27,12 @@ func TestMoveModel(t *testing.T) {
 		Model: &ModelRequest{Provider: "ollama", BaseURL: srv.URL}})
 	srv.Close()
 
-	plan, _, _ := moveSandbox(t, src, dst, "mover", ImportOptions{Start: true})
+	plan, _, op := moveSandbox(t, src, dst, "mover", ImportOptions{Start: true})
 	if !hasWarning(plan, "coder:30b of Ollama at "+sb.Model.BaseURL) || !hasWarning(plan, "ollama pull coder:30b") {
 		t.Errorf("warnings %q", plan.Warnings)
+	}
+	if w := op.Sandbox.Warnings; !slices.ContainsFunc(w, func(w string) bool { return strings.HasPrefix(w, "Ollama does not answer") }) {
+		t.Errorf("warnings of the import: %q", w)
 	}
 	got := dst.get("mover")
 	if !reflect.DeepEqual(got.Model, sb.Model) || !got.Ask {

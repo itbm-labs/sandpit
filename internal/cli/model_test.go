@@ -82,6 +82,9 @@ func TestRunModelExisting(t *testing.T) {
 	h.srv.Unlock()
 	h.mustRun(0, "run", "claude", ws, "-d")
 	hasAll(t, "stderr", h.errs(), "Ollama does not answer at http://localhost:11434", "ollama serve")
+	h.mustRun(0, "stop", "claude-app")
+	h.mustRun(0, "start", "claude-app")
+	hasAll(t, "stderr", h.errs(), "Ollama does not answer at http://localhost:11434")
 }
 
 func TestRunModelOldDaemon(t *testing.T) {
