@@ -950,7 +950,13 @@ func (a *app) oauthLogin(parent context.Context, path, service string, o loginOp
 		return err
 	}
 	if a.jsonOut() {
-		return a.printJSONLine(final)
+		if err := a.printJSONLine(final); err != nil {
+			return err
+		}
+		// The JSON of the operation has no store, so the warning goes to
+		// stderr here too.
+		a.loginStoreWarning(ctx, c)
+		return nil
 	}
 	msg := fmt.Sprintf("Secret %s is set for %s with an OAuth login", service, scopeName(scope))
 	if l := final.Login; l != nil && str(l.AccountEmail) != "" {
@@ -959,6 +965,7 @@ func (a *app) oauthLogin(parent context.Context, path, service string, o loginOp
 	if _, err := fmt.Fprintln(a.out, clean(msg)+"."); err != nil {
 		return err
 	}
+	a.loginStoreWarning(ctx, c)
 	a.infof("The tokens stay on the host. Running sandboxes that use the login get its agent files now. Other sandboxes get them at their next start.")
 	if l := final.Login; l != nil && l.Sandboxes != nil {
 		a.tellSandboxes(ctx, c, *l.Sandboxes)

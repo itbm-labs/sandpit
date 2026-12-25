@@ -40,7 +40,8 @@ import (
 //
 // The result of a hook goes to the daemon. The guest log gets only the
 // phase, the number of the hook, its exit code and its duration: never its
-// command, its environment or its output.
+// command, its environment or its output. The number starts at 1 and counts
+// all the hooks of the phase, as in the error of the daemon.
 
 // Time limits of the hooks.
 const (
@@ -396,7 +397,7 @@ func (a *agent) runKitHook(phase string, i int, h guestproto.KitHook, def time.D
 	res := guestproto.KitHookResult{Name: kitHookName(h)}
 	limit := kitHookLimit(h, def, deadline, time.Now())
 	if limit <= 0 {
-		a.log.printf("kit %s hook %d: no time is left for the hook", phase, i)
+		a.log.printf("kit %s hook %d: no time is left for the hook", phase, i+1)
 		res.Exit = kitTimeoutExit
 		res.Output = []byte("sandpit-init: no time is left for the hook\n")
 		return res
@@ -404,7 +405,7 @@ func (a *agent) runKitHook(phase string, i int, h guestproto.KitHook, def time.D
 	start := time.Now()
 	p, err := a.startKitHook(h, guestproto.MaxKitHookOutput)
 	if err != nil {
-		a.log.printf("kit %s hook %d: cannot start: %v", phase, i, err)
+		a.log.printf("kit %s hook %d: cannot start: %v", phase, i+1, err)
 		res.Exit = kitNoStartExit
 		res.Output = cleanHookOutput([]byte("sandpit-init: "+err.Error()+"\n"), guestproto.MaxKitHookOutput)
 		return res
@@ -413,11 +414,11 @@ func (a *agent) runKitHook(phase string, i int, h guestproto.KitHook, def time.D
 	out := p.out.bytes()
 	if timedOut {
 		out = append(out, fmt.Sprintf("\nsandpit-init: the hook did not end in %s\n", limit.Round(time.Second))...)
-		a.log.printf("kit %s hook %d: stopped at the time limit of %s", phase, i, limit.Round(time.Second))
+		a.log.printf("kit %s hook %d: stopped at the time limit of %s", phase, i+1, limit.Round(time.Second))
 	}
 	res.Exit = code
 	res.Output = cleanHookOutput(out, guestproto.MaxKitHookOutput)
-	a.log.printf("kit %s hook %d: exit code %d after %s", phase, i, code, time.Since(start).Round(time.Millisecond))
+	a.log.printf("kit %s hook %d: exit code %d after %s", phase, i+1, code, time.Since(start).Round(time.Millisecond))
 	return res
 }
 
@@ -429,7 +430,7 @@ func (a *agent) startBackgroundHook(i int, h guestproto.KitHook) error {
 	if err != nil {
 		return err
 	}
-	a.log.printf("kit startup hook %d: started in the background, pid %d", i, p.pid)
+	a.log.printf("kit startup hook %d: started in the background, pid %d", i+1, p.pid)
 	go func() {
 		defer recoverLog(a.log, "background hook")
 		var code int
@@ -437,13 +438,13 @@ func (a *agent) startBackgroundHook(i int, h guestproto.KitHook) error {
 			var timedOut bool
 			code, timedOut = p.wait(a.reaper, time.Duration(h.TimeoutSec)*time.Second)
 			if timedOut {
-				a.log.printf("kit startup hook %d: stopped at its time limit", i)
+				a.log.printf("kit startup hook %d: stopped at its time limit", i+1)
 			}
 		} else {
 			code = <-p.exited
 			p.drain()
 		}
-		a.log.printf("kit startup hook %d (background): exit code %d", i, code)
+		a.log.printf("kit startup hook %d (background): exit code %d", i+1, code)
 	}()
 	return nil
 }

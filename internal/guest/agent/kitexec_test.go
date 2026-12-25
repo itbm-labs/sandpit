@@ -245,8 +245,11 @@ func TestKitInstallOnce(t *testing.T) {
 	_ = os.Remove(m3)
 	g = startGuest(t, guestproto.Config{Kit: &guestproto.KitConfig{Install: hooks}}, nil)
 	resp = g.kitCall(guestproto.OpKitInstall)
-	if resp.OK || len(resp.Kit) != 2 || resp.Kit[1].Exit != 4 || !strings.Contains(resp.Error, "install hook 1") {
+	if resp.OK || len(resp.Kit) != 2 || resp.Kit[1].Exit != 4 || !strings.Contains(resp.Error, "install hook 2 ended") {
 		t.Fatalf("kit.install with a failing hook = %+v", resp)
+	}
+	if log := g.log.String(); !strings.Contains(log, "kit install hook 1: exit code 0 after") || !strings.Contains(log, "kit install hook 2: exit code 4 after") {
+		t.Errorf("guest log %q", log)
 	}
 	if _, err := os.Stat(m3); err == nil {
 		t.Error("a hook after the failing hook ran")

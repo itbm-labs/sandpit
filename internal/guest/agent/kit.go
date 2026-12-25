@@ -199,7 +199,7 @@ func (a *agent) runKitInstall(req guestproto.Request) guestproto.Response {
 		results = append(results, r)
 		if r.Exit != 0 {
 			return guestproto.Response{
-				Error: fmt.Sprintf("install hook %d ended with the exit code %d", i, r.Exit),
+				Error: fmt.Sprintf("install hook %d ended with the exit code %d", i+1, r.Exit),
 				Kit:   fitKitResults(results),
 			}
 		}
@@ -252,9 +252,9 @@ func (a *agent) runKitStart(req guestproto.Request) guestproto.Response {
 	for i, h := range kc.Startup {
 		if h.Background {
 			if err := a.startBackgroundHook(i, h); err != nil {
-				a.log.printf("kit startup hook %d: cannot start: %v", i, err)
+				a.log.printf("kit startup hook %d: cannot start: %v", i+1, err)
 				return guestproto.Response{
-					Error: fmt.Sprintf("startup hook %d could not start in the background", i),
+					Error: fmt.Sprintf("startup hook %d could not start in the background", i+1),
 					Kit:   fitKitResults(results),
 				}
 			}
@@ -264,7 +264,7 @@ func (a *agent) runKitStart(req guestproto.Request) guestproto.Response {
 		results = append(results, r)
 		if r.Exit != 0 {
 			return guestproto.Response{
-				Error: fmt.Sprintf("startup hook %d ended with the exit code %d", i, r.Exit),
+				Error: fmt.Sprintf("startup hook %d ended with the exit code %d", i+1, r.Exit),
 				Kit:   fitKitResults(results),
 			}
 		}

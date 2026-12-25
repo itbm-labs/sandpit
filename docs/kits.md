@@ -613,8 +613,20 @@ event has the phase (`install` or `runtime`), the step and the state
 (`started`, `done` or `failed`).
 
 A step that fails stops the sandbox, which gets the `error` state. The
-error gives the kit, the number of the hook and its exit code. It never
-gives the output of the hook. Start the sandbox again, or recreate it.
+error gives the kit, the phase (install or startup), the number of the hook
+and its exit code. The number counts all the hooks of the phase, also the
+hooks of the other kits and the background hooks. When a background hook
+cannot start, the error gives only the step `kit.start`, and the log of the
+guest agent has the number of the hook. The error never gives the output of
+the hook, because it can have credentials. To find the cause:
+
+- `sandpit logs NAME --source helper` shows the lines of the guest agent. A
+  line such as `kit install hook 2: stopped at the time limit of 30m0s` tells
+  if the hook started, how long it ran and if it stopped at its time limit.
+- To see the output of the hook, run its command with `sandpit exec` in a
+  sandbox without the kit.
+
+Then start the sandbox again, or recreate it.
 
 The guest agent runs the hooks and writes the kit files. A guest agent
 that does not have a feature of the kits stops the start with the reason
@@ -701,7 +713,8 @@ host:
   startup hook 10 minutes. A hook that the guest stops at its time limit
   has the exit code 124. A hook that cannot start has the exit code 127.
 - The guest keeps the last 256 KiB of the output of a hook. The daemon
-  shows only the kit, the number and the exit code of a hook that fails.
+  shows only the kit, the phase, the number and the exit code of a hook that
+  fails.
 - A kit file with no mode gets the mode 0600. A new folder gets the mode
   0700. A file with `overwrite: false` stays when it exists.
 - Sandpit refuses a kit file with the setuid, setgid or sticky bit, and a
@@ -1550,4 +1563,4 @@ default is `kvm@1`.
 | `org_locked` | The organisation policy does not allow the kit or the type. Ask your administrator, or use other kits. |
 | The kit state of the sandbox is missing or not valid. | Recreate the sandbox and give its kits with their arguments again. |
 | The image of the kits of the sandbox is not on the host. | Recreate the sandbox. |
-| A kit step failed. | Read the error: it gives the kit, the number of the hook and its exit code. To see the output of the hook, run its command with `sandpit exec` in a sandbox without the kit. Correct the kit or its arguments, then start the sandbox again or recreate it. |
+| A kit step failed. | Read the error: it gives the kit, the phase, the number of the hook and its exit code. To see if the hook started and if it stopped at its time limit, run `sandpit logs NAME --source helper`. To see the output of the hook, run its command with `sandpit exec` in a sandbox without the kit. Correct the kit or its arguments, then start the sandbox again or recreate it. |

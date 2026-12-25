@@ -4854,8 +4854,8 @@ the same rule:
   error have at most the token ID. No error of `tokens`, `remotetls` or
   `hostcreds` has a token value, a private key or a client bundle.
 - Kits: no log, event or error has an argument value, a hook output or a
-  credential value. An error gives the kit reference, the number of the
-  hook and its exit code.
+  credential value. An error gives the kit reference, the phase and the
+  number of the hook, and its exit code.
 - MCP: the broker and `sandpit mcp serve` never log a request body, a
   result body, a tool argument or a header value.
 - Credential helpers: the daemon never logs the standard output of a

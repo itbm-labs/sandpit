@@ -28,8 +28,8 @@ import (
 //   - A hook gets only its declared variables and the baseline variables
 //     PATH, HOME and HOSTNAME, from the image and the sandbox.
 //   - A hook has a time limit. The guest keeps the last 256 KiB of its
-//     output for its result. The daemon gives the kit, the number and the
-//     exit code of a hook that fails, never its output.
+//     output for its result. The daemon gives the kit, the phase, the number
+//     and the exit code of a hook that fails, never its output.
 //
 // The agent session of Sandpit is a TTY session, so it runs the
 // interactive launch of the Kit Specification: the Entrypoint of the image
