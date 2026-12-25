@@ -73,6 +73,11 @@ failed and the cause is not in Sandpit, run the failed jobs of that workflow
 again. Then run the failed job of the release again. You do not need a new
 tag.
 
+GoReleaser uploads the files to a draft of the release, and publishes the
+draft at the end. So users never see a release with missing files. When the
+job **GoReleaser** fails before the end, use **Re-run failed jobs**. The new
+run makes a new draft. Then delete the old draft on the releases page.
+
 ## The jobs of the release workflow
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
@@ -182,7 +187,7 @@ so the repository has no npm or PyPI token. Before you turn them on, make
 the GitHub environments `npm` and `pypi`. Then add a trusted publisher on
 npmjs.com and on PyPI. [docs/sdks.md](../sdks.md#publish-the-packages)
 gives the steps. npmjs.com adds a trusted publisher only to a package that
-exists, so the first version of the npm package may need a publish by hand.
+exists, so the first version of the npm package needs a publish by hand.
 
 ## The files of a release
 
