@@ -160,13 +160,12 @@ func (a *app) kitOptions(cmd *cobra.Command, f *kitFlags) (*api.KitOptions, erro
 	return &o, nil
 }
 
-// buildKits adds the kit flags of run and create to req: the kits with
+// parseKits adds the kit flags of run and create to req: the kits with
 // their arguments, the types to turn off and the kit options. The types
 // to turn off and the kit options need at least one --kit. The template
 // works only with mixin kits: the daemon refuses it for a workload kit.
-func (a *app) buildKits(cmd *cobra.Command, f *createFlags, req *api.SandboxCreate) error {
-	// The checks of the flags come first: a kit folder in --kit builds,
-	// and that takes long.
+// buildKitFolders then builds the kit folders of req.
+func (a *app) parseKits(cmd *cobra.Command, f *createFlags, req *api.SandboxCreate) error {
 	reject := rejectList(f.kit.reject)
 	opts, err := a.kitOptions(cmd, &f.kit)
 	if err != nil {
@@ -178,7 +177,7 @@ func (a *app) buildKits(cmd *cobra.Command, f *createFlags, req *api.SandboxCrea
 		}
 		return nil
 	}
-	refs, err := a.kitRefs(cmd, f.kit.kits, "--kit")
+	refs, err := a.parseKitRefs(cmd, f.kit.kits, "--kit")
 	if err != nil {
 		return err
 	}
@@ -266,6 +265,16 @@ func parseKitArg(s string) (api.KitRefArgs, error) {
 // values before it builds a folder, so that a bad value does not come
 // after a long build.
 func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.KitRefArgs, error) {
+	out, err := a.parseKitRefs(cmd, list, what)
+	if err != nil {
+		return nil, err
+	}
+	return out, a.buildKitFolders(cmd, out)
+}
+
+// parseKitRefs is kitRefs without the build: a kit folder and a Git source
+// stay as they are.
+func (a *app) parseKitRefs(cmd *cobra.Command, list []string, what string) ([]api.KitRefArgs, error) {
 	out := make([]api.KitRefArgs, 0, len(list))
 	for i, s := range list {
 		k, err := parseKitArg(s)
@@ -279,17 +288,23 @@ func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.Kit
 		}
 		out = append(out, k)
 	}
-	for i, k := range out {
+	return out, nil
+}
+
+// buildKitFolders builds the kit folders and the Git sources of refs, and
+// puts the references of the kits in their places.
+func (a *app) buildKitFolders(cmd *cobra.Command, refs []api.KitRefArgs) error {
+	for i, k := range refs {
 		if !needsKitBuild(k.Ref) {
 			continue
 		}
 		built, err := a.folderKit(cmd, k)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		out[i] = built
+		refs[i] = built
 	}
-	return out, nil
+	return nil
 }
 
 // layoutRef makes the path of an OCI layout reference absolute, and keeps

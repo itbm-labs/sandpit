@@ -22,6 +22,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -578,6 +579,31 @@ func TestKitFolderInCreate(t *testing.T) {
 			t.Errorf("%q: exit %d, stderr %q, want %q", tc.args, code, h.errs(), tc.want)
 		}
 		if n := builderSandboxes(h) - creates; n != 0 {
+			t.Errorf("%q made %d builder sandboxes before the checks", tc.args, n)
+		}
+	}
+}
+
+// Run and create tell what stops them before they build a kit folder.
+func TestCheapChecksBeforeKitBuild(t *testing.T) {
+	h := newHarness(t)
+	h.srv.Info.Version = version.Version
+	_, dir := kitBuildSetup(t, h)
+	h.srv.AddKit(api.Kit{Ref: defaultKitRef(t, dir, "hello.yaml", "hello", nil)})
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"run", "--name", "x1", "--kit", "./hello"}, "no sandbox exists for "},
+		{[]string{"run", "--kit", "./hello"}, "sandpit run shell --kit REF"},
+		{[]string{"run", "no-such-agent", "--kit", "./hello"}, "unknown agent"},
+		{[]string{"create", "no-such-agent", "--kit", "./hello"}, "unknown agent"},
+		{[]string{"create", "shell", "--kit", "./hello", "--display=big"}, "bad --display"},
+	} {
+		if code := h.run(tc.args...); code != exitSandpit || !strings.Contains(h.errs(), tc.want) {
+			t.Errorf("%q: exit %d, stderr %q, want %q", tc.args, code, h.errs(), tc.want)
+		}
+		if n := builderSandboxes(h); n != 0 {
 			t.Errorf("%q made %d builder sandboxes before the checks", tc.args, n)
 		}
 	}

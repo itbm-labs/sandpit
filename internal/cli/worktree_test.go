@@ -17,11 +17,11 @@ func TestHostFileFlags(t *testing.T) {
 	var got api.SandboxCreate
 	h.srv.OnCreate = func(req api.SandboxCreate, _ *api.Sandbox) { got = req }
 	repo := t.TempDir()
-	h.mustRun(0, "create", "shell", repo, "--name", "a", "--mode", "clone", "--include", ".env", "--include", "conf/*.local", "--include-uncommitted", "--no-origin")
+	h.mustRun(0, "create", "shell", repo, "--name", "a1", "--mode", "clone", "--include", ".env", "--include", "conf/*.local", "--include-uncommitted", "--no-origin")
 	if !slices.Equal(deref(got.Include), []string{".env", "conf/*.local"}) || !isTrue(got.IncludeUncommitted) || got.CloneOrigin == nil || *got.CloneOrigin || got.WorktreeFrom != nil {
 		t.Errorf("clone request %+v", got)
 	}
-	h.mustRun(0, "create", "shell", repo, "--name", "b", "--worktree", "feat/a", "--from", "v1")
+	h.mustRun(0, "create", "shell", repo, "--name", "b1", "--worktree", "feat/a", "--from", "v1")
 	if str(got.Worktree) != "feat/a" || str(got.WorktreeFrom) != "v1" || got.Include != nil || got.IncludeUncommitted != nil || got.CloneOrigin != nil {
 		t.Errorf("worktree request %+v", got)
 	}
@@ -34,7 +34,7 @@ func TestHostFileFlags(t *testing.T) {
 		{[]string{"--include-uncommitted", "--mode", "review"}, "--include-uncommitted needs --mode clone or --worktree BRANCH"},
 		{[]string{"--no-origin", "--worktree", "x"}, "--no-origin needs --mode clone"},
 	} {
-		h.mustRun(125, append([]string{"create", "shell", repo, "--name", "c"}, tc.args...)...)
+		h.mustRun(125, append([]string{"create", "shell", repo, "--name", "c1"}, tc.args...)...)
 		if !strings.Contains(h.errs(), tc.want) {
 			t.Errorf("%v: stderr %q", tc.args, h.errs())
 		}
@@ -48,13 +48,13 @@ func TestCreateNotes(t *testing.T) {
 		sb.CopiedFiles = &api.CopiedFiles{Count: 3, Names: []string{".env", "a\x1b[2J"}}
 		sb.SharedWith = &[]string{"one"}
 	}
-	h.mustRun(0, "create", "shell", repo, "--name", "a")
+	h.mustRun(0, "create", "shell", repo, "--name", "a1")
 	want := "Sandbox one also writes to the folder " + repo + ". For parallel agents, give each sandbox its own copy: use --mode clone or --worktree BRANCH."
 	if !strings.Contains(h.errs(), want) || !strings.Contains(h.errs(), "Sandpit copied 3 host files into the worktree: .env, a") || !strings.Contains(h.errs(), " and 1 more.") {
 		t.Errorf("stderr %q", h.errs())
 	}
 	noControl(t, "create", h.errs())
-	h.mustRun(0, "inspect", "a")
+	h.mustRun(0, "inspect", "a1")
 	if !strings.Contains(h.out(), "Shared with:") || !strings.Contains(h.out(), "one (writes to the same folder)") || !strings.Contains(h.out(), "3 host files: .env") {
 		t.Errorf("inspect %q", h.out())
 	}
