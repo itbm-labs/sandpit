@@ -124,6 +124,20 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
           <Untrusted value={(sb.shared_with ?? []).join(", ")} max={Limits.message} /> <span className="muted">(the same folder)</span>
         </Detail>
       ) : null}
+      {(sb.guard?.open ?? 0) > 0 ? (
+        <Detail label="Alerts" testId="sandbox-alerts">
+          <ul className="plain-list">
+            {(sb.guard?.alerts ?? []).slice(0, 5).map((a) => (
+              <li key={a.id}>
+                <Untrusted value={a.message} max={Limits.message} />
+              </li>
+            ))}
+          </ul>
+          <span className="muted">
+            {sb.guard?.open} open. To see and undo the changes, run: <code>sandpit guard ls</code>
+          </span>
+        </Detail>
+      ) : null}
       {sb.workdir ? (
         <Detail label="Start folder">
           <Untrusted value={sb.workdir} max={Limits.path} className="mono" />

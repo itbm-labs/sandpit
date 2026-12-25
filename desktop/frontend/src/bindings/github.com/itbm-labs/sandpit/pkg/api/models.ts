@@ -693,6 +693,114 @@ export enum GetPolicyLogParamsDecision {
 };
 
 /**
+ * GuardAlert An alert of a workspace guard. The names of files come from the
+ * sandbox, so they are untrusted. No field has a value of the Git
+ * config.
+ */
+export interface GuardAlert {
+    /**
+     * Action What Sandpit did: `removed` (it removed a new file or value),
+     * `restored` (it wrote the earlier file or value again), `moved` (it
+     * moved the file to `moved_to`), `found` (the change is still
+     * there), `failed` (it could not verify the file) or `replaced` (you
+     * restored an alert, and this is the file that was there).
+     */
+    "action": string;
+
+    /**
+     * Command The command that undoes the action of Sandpit or that removes the change, for example `sandpit guard restore g-1a2b3c4d`.
+     */
+    "command"?: string | null;
+
+    /**
+     * Copy The path of the copy on the host. Not set for a symbolic link and for a file that was not there.
+     */
+    "copy"?: string | null;
+
+    /**
+     * Count How often the same change came.
+     */
+    "count": number;
+    "first_at": string;
+
+    /**
+     * Id The ID of the alert, for example `g-1a2b3c4d`.
+     */
+    "id": string;
+
+    /**
+     * Key The key in the Git config.
+     */
+    "key"?: string | null;
+
+    /**
+     * Kind The kind of the alert, as in the `alert` event:
+     * `git-hook-restored`, `git-config` or `host-file`. A later version
+     * can have more.
+     */
+    "kind": string;
+    "last_at": string;
+
+    /**
+     * Message What happened.
+     */
+    "message": string;
+
+    /**
+     * MovedTo The path where Sandpit moved the file because it could not make a copy.
+     */
+    "moved_to"?: string | null;
+
+    /**
+     * Parts The parts of the file that changed, for example `scripts.postinstall`.
+     */
+    "parts"?: string[] | null;
+
+    /**
+     * Path The path of the file on the host.
+     */
+    "path"?: string | null;
+
+    /**
+     * Restorable True when Sandpit has a copy that a restore can write.
+     */
+    "restorable": boolean;
+
+    /**
+     * Sandbox The name of the sandbox. The sandbox can be removed.
+     */
+    "sandbox": string;
+    "sandbox_id": string;
+
+    /**
+     * State `open`, `accepted` or `restored`.
+     */
+    "state": string;
+
+    /**
+     * Writer Who wrote the file: `sandbox` or `host`. Not set when Sandpit does
+     * not know it. A file of the agent has your user ID, as a file of
+     * your own programs.
+     */
+    "writer"?: string | null;
+}
+
+/**
+ * GuardInfo The open alerts of the workspace guards for this sandbox. Not set when there is none.
+ */
+export interface GuardInfo {
+    /**
+     * Alerts The newest open alerts, at most 20, the newest first.
+     */
+    "alerts": GuardAlert[] | null;
+
+    /**
+     * Open The number of the open alerts.
+     */
+    "open": number;
+}
+
+/**
  * HostMount A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
  */
 export interface HostMount {
@@ -2427,6 +2535,11 @@ export interface Sandbox {
      */
     "display"?: DisplaySize | null;
     "error"?: string | null;
+
+    /**
+     * Guard The open alerts of the workspace guards for this sandbox. Not set when there is none.
+     */
+    "guard"?: GuardInfo | null;
 
     /**
      * Helper Set only for a helper sandbox that the daemon made to run a local MCP server.

@@ -67,6 +67,8 @@ export type {
     Event,
     EventSink,
     GetPolicyLogParams,
+    GuardAlert,
+    GuardInfo,
     HostMount,
     Kit,
     KitApproval,

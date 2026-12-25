@@ -46,9 +46,30 @@ describe("Settings tab", () => {
     }
     sb.worktree = { branch: probes.img, new_branch: false, repository: "/home/dev/src/main" };
     sb.shared_with = ["one", "two"];
+    const now = new Date().toISOString();
+    sb.guard = {
+      open: 7,
+      alerts: [
+        {
+          id: "g-1a2b3c4d",
+          sandbox_id: sb.id,
+          sandbox: sb.name,
+          kind: "git-hook-restored",
+          action: "removed",
+          message: "Removed the hook " + probes.img,
+          state: "open",
+          restorable: true,
+          first_at: now,
+          last_at: now,
+          count: 1,
+        },
+      ],
+    };
     const { container } = renderTab("sb-c4e512");
     expect(screen.getByTestId("sandbox-clone-work").textContent).toContain("2 commits, 1 file");
     expect(screen.getByTestId("sandbox-shared").textContent).toContain("one, two");
+    expect(screen.getByTestId("sandbox-alerts").textContent).toContain("Removed the hook " + probes.img);
+    expect(screen.getByTestId("sandbox-alerts").textContent).toContain("7 open");
     const details = screen.getByTestId("sandbox-details").textContent;
     expect(details).toContain("https://github.com/acme/docs.git");
     expect(details).toContain("/home/dev/src/main");
