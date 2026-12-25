@@ -69,8 +69,9 @@ type VM struct {
 	// its root file system at boot, for example the guest-files folder of
 	// the sandbox. The VMM always shows it read-only.
 	BootDir string `json:"boot_dir"`
-	// Disks are the raw disk images: the read-only base disk and the
-	// read-write disk of a sandbox, or the one disk of a builder VM.
+	// Disks are the raw disk images: the read-only base disk, the
+	// read-only layers disk (optional) and the read-write disk of a
+	// sandbox, or the disks of a builder VM.
 	Disks []vmspec.Disk `json:"disks,omitempty"`
 	// Shares are the host folders that the guest mounts with virtio-fs.
 	Shares []vmspec.Share `json:"shares,omitempty"`
