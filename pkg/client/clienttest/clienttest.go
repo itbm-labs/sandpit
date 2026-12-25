@@ -130,6 +130,10 @@ type Server struct {
 	// NoDryRun makes the fake a daemon that does not know the parameter
 	// dry_run of a secret PUT.
 	NoDryRun bool
+	// OldSecrets makes the fake a daemon that is older than the accounts, the
+	// check of a secret, the change of a definition with its value kept, and
+	// custom secrets with more hosts or other places.
+	OldSecrets bool
 	// Services are the built-in services.
 	Services []api.Service
 	// Approvals are the approvals that wait.
@@ -1139,6 +1143,44 @@ const customPrefix = "sandpit-cs-"
 // daemon.
 const minCustomValue = 8
 
+// oldSecretBody writes the error of an old daemon (OldSecrets) for a secret
+// PUT that it does not know. It returns false when the old daemon knows it.
+func (s *Server) oldSecretBody(w http.ResponseWriter, scope string, v api.SecretValue) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.OldSecrets {
+		return false
+	}
+	field := ""
+	switch {
+	case v.KeepValue != nil:
+		field = "keep_value"
+	case v.Custom != nil && v.Custom.Hosts != nil:
+		field = "hosts"
+	case v.Custom != nil && v.Custom.Places != nil:
+		field = "places"
+	}
+	switch {
+	case field != "":
+		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", field), "")
+	case v.Value == "":
+		return false // The common check of the value.
+	default:
+		return s.oldSecretScope(w, scope)
+	}
+	return true
+}
+
+// oldSecretScope writes the error of an old daemon (OldSecrets) for the scope
+// of an account.
+func (s *Server) oldSecretScope(w http.ResponseWriter, scope string) bool {
+	if !s.OldSecrets || !strings.HasPrefix(scope, "account_") {
+		return false
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no sandbox %q: the scope must be global or the name of a sandbox", scope), "")
+	return true
+}
+
 // PutSecret implements api.ServerInterface. A body with a custom definition
 // makes or replaces the definition. A body with no definition sets the
 // secret of a service, or changes only the value of a custom secret whose
@@ -1147,7 +1189,10 @@ const minCustomValue = 8
 func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string, params api.PutSecretParams) {
 	var v api.SecretValue
 	err := json.NewDecoder(r.Body).Decode(&v)
-	dryRun := params.DryRun != nil && *params.DryRun && !s.NoDryRun
+	if s.oldSecretBody(w, scope, v) {
+		return
+	}
+	dryRun := params.DryRun != nil && *params.DryRun && !s.NoDryRun && !s.OldSecrets
 	keep := v.KeepValue != nil && *v.KeepValue && v.Custom != nil
 	if err != nil || v.Value == "" && !dryRun && !keep {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "value is required and must not be empty", "")
@@ -1258,9 +1303,13 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 
 // VerifySecret implements api.ServerInterface. It answers with the entry of
 // Verifications, or 501 when there is none.
-func (s *Server) VerifySecret(w http.ResponseWriter, _ *http.Request, scope, name string) {
+func (s *Server) VerifySecret(w http.ResponseWriter, r *http.Request, scope, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.OldSecrets {
+		writeError(w, http.StatusNotFound, "not_found", "no API endpoint "+r.Method+" "+r.URL.Path, "The API paths start with /v1. See api/openapi.yaml.")
+		return
+	}
 	k := scope + "/" + name
 	if _, ok := s.Secrets[k]; !ok {
 		notFound(w, "secret", k)
@@ -1339,6 +1388,9 @@ func checkCustom(name, value string, spec api.CustomSecretSpec, service bool) (a
 func (s *Server) DeleteSecret(w http.ResponseWriter, _ *http.Request, scope, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.oldSecretScope(w, scope) {
+		return
+	}
 	k := scope + "/" + name
 	_, def := s.CustomSecrets[k]
 	if _, ok := s.Secrets[k]; !ok && !def {

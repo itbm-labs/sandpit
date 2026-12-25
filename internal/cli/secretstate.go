@@ -56,11 +56,15 @@ func scopeOption(scope string) string { return secrets.ScopeFlag(scope) }
 
 // checkSecret asks the daemon if it can set the secret, so that the user
 // does not type a value for nothing. spec is the definition of a custom
-// secret, or nil. A daemon that does not know this check gives no error.
+// secret, or nil. A daemon that does not know this check gives no error, but
+// it also has no accounts.
 func (a *app) checkSecret(ctx context.Context, c *client.Client, scope, name string, spec *api.CustomSecretSpec) error {
 	err := c.CheckSecret(ctx, scope, name, spec)
 	var ae *client.Error
 	if errors.As(err, &ae) && ae.Code == client.CodeInvalid && strings.HasPrefix(ae.Message, "value is required") {
+		if _, ok := secrets.ScopeAccount(scope); ok {
+			return &sandpitError{msg: "the daemon has no accounts for secrets, because it is older than this CLI", hint: oldDaemonHint}
+		}
 		return nil
 	}
 	return err

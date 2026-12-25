@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -103,6 +102,9 @@ func (a *app) reloadDaemon(ctx context.Context, c *client.Client) (*api.ReloadRe
 	return res, err
 }
 
+// restartCommands are the commands that restart the daemon.
+const restartCommands = "sandpit daemon stop, then sandpit daemon start"
+
 // restartText tells how to restart the daemon of c. A restart keeps the
 // sandboxes.
 func (a *app) restartText(c *client.Client) string {
@@ -110,7 +112,7 @@ func (a *app) restartText(c *client.Client) string {
 	if c.Remote() {
 		where = " on the host of the daemon"
 	}
-	return fmt.Sprintf("sandpit daemon stop, then sandpit daemon start%s. The sandboxes keep running.", where)
+	return restartCommands + where + ". The sandboxes keep running."
 }
 
 // reloadNotes prints the errors, the keys that need a restart and the

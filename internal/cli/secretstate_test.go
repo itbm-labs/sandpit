@@ -44,6 +44,46 @@ func TestSecretSetChecksFirst(t *testing.T) {
 	}
 }
 
+// TestSecretOldDaemon checks the commands with a daemon that is older than
+// this CLI. The error tells what to do, and the user types no value for
+// nothing.
+func TestSecretOldDaemon(t *testing.T) {
+	const value = "sk-ant-test-0123456789"
+	h := newHarness(t)
+	h.srv.Lock()
+	h.srv.OldSecrets = true
+	h.srv.Unlock()
+	h.term.isTerm = true
+	h.term.password = value + "\n"
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"set", "anthropic", "--account", "work"}, "the daemon has no accounts for secrets"},
+		{[]string{"rm", "anthropic", "--account", "work"}, `no sandbox "account_work"`},
+		{[]string{"set-custom", "tok", "--host", "a.example", "--host", "b.example"}, `unknown field "hosts"`},
+		{[]string{"set-custom", "tok", "--host", "a.example", "--in", "header,body"}, `unknown field "places"`},
+		{[]string{"set-custom", "tok", "--host", "a.example", "--keep-value"}, `unknown field "keep_value"`},
+		{[]string{"verify", "anthropic"}, "no API endpoint POST /v1/secrets/global/anthropic/verify"},
+	} {
+		code := h.run(append([]string{"secret"}, tt.args...)...)
+		errs := h.errs()
+		if code != 125 || !strings.Contains(errs, tt.want) || !strings.Contains(errs, "older than this CLI") ||
+			!strings.Contains(errs, "Hint: On the computer of the daemon, update Sandpit if necessary. Then restart the daemon: sandpit daemon stop, then sandpit daemon start.") {
+			t.Errorf("%v: exit %d, %q", tt.args, code, errs)
+		}
+		if strings.Contains(errs, "Value for") || strings.Contains(errs, "The API paths") {
+			t.Errorf("%v: %q", tt.args, errs)
+		}
+	}
+	// The commands of the old version work.
+	h.mustRun(0, "secret", "set", "anthropic")
+	h.mustRun(0, "secret", "set-custom", "tok", "--host", "a.example")
+	if got := secretValue(h, "global/anthropic"); got != value {
+		t.Errorf("stored %q", got)
+	}
+}
+
 // TestSecretWarnings checks the warnings of the daemon for a value, and
 // --verify.
 func TestSecretWarnings(t *testing.T) {

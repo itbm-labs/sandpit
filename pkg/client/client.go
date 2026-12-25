@@ -215,6 +215,25 @@ func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 // the daemon does not have.
 func IsNotImplemented(err error) bool { return hasCode(err, CodeNotImplemented) }
 
+// IsOldDaemon tells if err is the answer of a daemon that does not know the
+// endpoint, a field or the scope of the call, because the daemon is older
+// than this client.
+func IsOldDaemon(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Code {
+	case CodeNotFound:
+		// A sandbox name has no "_", so only an older daemon takes the scope
+		// of an account for the name of a sandbox.
+		return strings.HasPrefix(e.Message, "no API endpoint ") || strings.HasPrefix(e.Message, `no sandbox "account_`)
+	case CodeInvalid:
+		return e.Status == http.StatusMethodNotAllowed || strings.HasPrefix(e.Message, `bad JSON body: unknown field "`)
+	}
+	return false
+}
+
 // IsNoGroups tells if err is the answer of a daemon that has no groups of
 // hosts to a new rule with the kind group. Such a daemon is older than this
 // client.

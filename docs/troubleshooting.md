@@ -99,6 +99,19 @@ folder, for example the systemd service of another session. Use that daemon:
 set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as the error says.
 Or stop it first. Two daemons on the same sandboxes would damage them.
 
+## The daemon is older than the CLI
+
+After an update of Sandpit, the old daemon runs until you restart it. A new
+command or a new option then gives an error that says that the daemon is older
+than this CLI. Restart the daemon. The sandboxes keep running.
+
+```console
+$ sandpit daemon stop
+$ sandpit daemon start
+```
+
+For a daemon on another computer, update Sandpit on that computer first.
+
 ## The sandboxes stop when I log out
 
 systemd stops your user services when your last session ends. Enable

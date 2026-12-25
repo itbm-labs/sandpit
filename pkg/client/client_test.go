@@ -1585,3 +1585,29 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+func TestIsOldDaemon(t *testing.T) {
+	for _, tt := range []struct {
+		status    int
+		code, msg string
+		want      bool
+	}{
+		{404, CodeNotFound, "no API endpoint POST /v1/secrets/global/github/verify", true},
+		{405, CodeInvalid, "method POST is not allowed for /v1/policy/groups", true},
+		{400, CodeInvalid, `bad JSON body: unknown field "hosts"`, true},
+		{404, CodeNotFound, `no sandbox "account_work": the scope must be global or the name of a sandbox`, true},
+		{404, CodeNotFound, `no sandbox "account-work": the scope must be global or the name of a sandbox`, false},
+		{404, CodeNotFound, `secret "global/github" not found`, false},
+		{400, CodeInvalid, "value is required and must not be empty", false},
+		{400, CodeInvalid, `kit.yaml has an unknown field "hosts"`, false},
+		{500, "internal", `bad JSON body: unknown field "hosts"`, false},
+	} {
+		err := fmt.Errorf("call: %w", &Error{Status: tt.status, Code: tt.code, Message: tt.msg})
+		if got := IsOldDaemon(err); got != tt.want {
+			t.Errorf("%d %s %q: %v, want %v", tt.status, tt.code, tt.msg, got, tt.want)
+		}
+	}
+	if IsOldDaemon(nil) || IsOldDaemon(errors.New("no API endpoint GET /x")) {
+		t.Error("an error that is not of the daemon")
+	}
+}
