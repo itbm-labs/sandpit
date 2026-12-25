@@ -110,8 +110,8 @@ type runtime struct {
 	// workspace of a sandbox in review mode.
 	hostEvents  chan struct{}
 	hostWatched atomic.Bool
-	// hostSync keeps the results of the host versions that the reviewLoop
-	// sent to the guest agent (reviewsync.go).
+	// hostSync keeps the results of the host versions that the daemon sent
+	// to the guest agent (reviewsync.go).
 	hostSync hostSync
 
 	// stopping is true from the start of a stop of the sandbox (doStop).
@@ -804,7 +804,7 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 	}
 	// The sandbox cannot start again above its limit, so this is the last
 	// time that its commits can be fetched.
-	m.cloneAtStop(m.ctx, e, cloneDiskStopTimeout, nil)
+	m.checkAtStop(m.ctx, e, diskStopTimeout, cloneDiskStopTimeout, nil)
 	if err := m.doStop(m.ctx, e, diskStopTimeout); err != nil {
 		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
 		return

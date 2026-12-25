@@ -377,6 +377,8 @@ func TestReviewMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	te.open(te.options())
+	// The agent has the files open, so the sandbox keeps its versions.
+	u.set(func(u *fakeUpper) { u.syncResult = guestproto.SyncBusy })
 
 	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
 	if err != nil || res.Conflicts != 1 || res.Applied != 0 {

@@ -673,6 +673,13 @@ Kits, the SSH endpoint and the display add six more optional calls:
 | `display.status` | `display` | The state of the virtual display (`DisplayStatus`). |
 | `display.connect` | `display` | One RFB connection to the VNC server of the guest. |
 
+The stop of a sandbox in clone mode or in review mode adds one more optional
+call:
+
+| Call | Feature | Use |
+| --- | --- | --- |
+| `quiesce` | `quiesce` | Ends all processes and keeps the guest agent (see [The check at a stop](#the-check-at-a-stop)). |
+
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
 `kit-git-identity`, `kit-ssh-agent`, `kit-open-url`, `kit-docker-auth`,
@@ -1350,6 +1357,25 @@ Sandpit does not set `protocol.sandpit.allow`. Git then allows the
 `.gitmodules` URL cannot use it. The Git guard reports `remote.<name>.vcs`
 as a dangerous config key, because it selects a remote helper.
 
+## The check at a stop
+
+In clone mode and in review mode, the work of the agent is only on the sandbox
+disk until the user takes it. Before each stop and before a forced remove, the
+manager counts this work (`internal/sandbox/stopcheck.go`):
+
+1. The state changes to `stopping`, and the manager sends `quiesce` with the
+   timeout of the stop. The guest agent sends SIGTERM to all processes, waits,
+   and then sends SIGKILL. After that, it starts only the scripts of the daemon
+   whose exec ID starts with `sandpit-clone-`.
+2. The manager checks the clone, or lists the upper layer. No process can make
+   a commit or write a file after this count.
+3. The manager stops the guest.
+
+The count is not the last word in these cases: the guest agent is older and has
+no `quiesce`, a process did not end, the count did not work, or the stop has the
+timeout 0. Then `clone.unchecked` or `review.unchecked` stays true, and a remove
+asks also when it knows no lost work. A start sets the field to true.
+
 ## Worktrees
 
 `workspace.CreateWorktree` makes the worktree of `--worktree` in
@@ -1513,6 +1539,9 @@ file with a new file and a rename makes a new upper file each time.
   host file event gives a scan after 100 milliseconds. A diff, a patch, an
   apply and a stop also record their list first. The daemon makes one more
   scan of each running sandbox when it stops, for at most 2 seconds.
+- An apply writes the host files into a running sandbox (`review.sync`). Then
+  a list of before does not agree with the upper layer. A diff waits for these
+  writes, and makes its list again when they changed the sandbox after the list.
 - `State.ScannedAt` is the start of the last complete scan. When a new path
   shows and its host entry changed after that time, nobody knows the order
   of the two changes. The record then has `Changed`, and the change is in

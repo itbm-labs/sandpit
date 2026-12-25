@@ -57,6 +57,8 @@ type fakeUpper struct {
 	synced     []guestproto.ReviewSync
 	batches    []int
 	syncResult string
+	// onGet, when it is not nil, runs before each get. It has the lock.
+	onGet func(u *fakeUpper)
 }
 
 func newFakeUpper() *fakeUpper {
@@ -189,6 +191,9 @@ func (u *fakeUpper) write(w io.Writer, rest []guestproto.ReviewEntry) error {
 func (u *fakeUpper) writeTar(w io.Writer, paths []string) error {
 	u.mu.Lock()
 	u.gets = append(u.gets, slices.Clone(paths))
+	if u.onGet != nil {
+		u.onGet(u)
+	}
 	u.mu.Unlock()
 	tw := tar.NewWriter(w)
 	for _, p := range paths {
@@ -381,7 +386,7 @@ func withReviewReader(te *testEnv, o *Options) {
 	o.Drivers = map[string]backend.Driver{"gvisor": te.rr}
 }
 
-var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview, guestproto.FeatureReviewScan, guestproto.FeatureReviewSync}
+var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview, guestproto.FeatureReviewScan, guestproto.FeatureReviewSync, guestproto.FeatureQuiesce}
 
 // oldReviewFeatures are the features of a guest agent that cannot scan with
 // no SHA-256, and has no list of its start.
@@ -1656,8 +1661,8 @@ func TestReviewRemoveWaitsForStateWrite(t *testing.T) {
 	}
 }
 
-// A diff does not wait for the review lock that an apply holds, and an old
-// diff does not change the state after an apply.
+// A diff waits only a short time for the review lock that an apply holds, and an
+// old diff does not change the state after an apply.
 func TestReviewObserveSkips(t *testing.T) {
 	te := newTestEnv(t)
 	sb, _, u := reviewBox(te, "proj")
@@ -1695,11 +1700,17 @@ func TestReviewObserveSkips(t *testing.T) {
 		t.Fatalf("records %+v", after)
 	}
 	// The diff of an empty list would drop the record.
-	te.mi.observeReview(e, &review.Diff{}, base)
+	r := &reviewRun{m: te.mi, e: e, base: base}
+	if r.observeReview(bg, &review.Diff{}, true) {
+		t.Error("an old diff tells that it stored its number")
+	}
 	if te.reviewRecords(sb.ID) != after {
 		t.Fatal("an old diff changed the state after an apply")
 	}
-	te.mi.observeReview(e, &review.Diff{}, after)
+	r.base = after
+	if !r.observeReview(bg, &review.Diff{}, true) {
+		t.Error("a new diff did not store its number")
+	}
 	if st := te.reviewRecords(sb.ID); len(st.Applied) != 0 {
 		t.Fatalf("records %+v", st)
 	}

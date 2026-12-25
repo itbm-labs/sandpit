@@ -30,7 +30,7 @@ import (
 const (
 	// cloneDiffExecID starts the IDs of the guest execs of a diff (see
 	// cloneProbeExecID).
-	cloneDiffExecID = "sandpit-clone-diff-"
+	cloneDiffExecID = guestproto.QuietExecPrefix + "diff-"
 	// cloneDiffFile starts the names of the output files in the Git folder of
 	// the clone.
 	cloneDiffFile = "sandpit-diff-"

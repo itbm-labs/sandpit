@@ -429,6 +429,9 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// quiesce, when it is not nil, runs in each OpQuiesce call, and tells if
+	// all processes ended. The calls need guestproto.FeatureQuiesce in features.
+	quiesce func() bool
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -505,7 +508,7 @@ const refusedGuestPort = 1
 
 func newFakeGuest() *fakeGuest {
 	g := &fakeGuest{
-		features: []string{guestproto.FeaturePortForward},
+		features: []string{guestproto.FeaturePortForward, guestproto.FeatureQuiesce},
 		browser:  &fakeBrowser{frames: make(chan []byte, 64), results: make(chan browserAnswer, 64)},
 		upper:    newFakeUpper(),
 	}
@@ -728,6 +731,15 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		reverse(req, st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
+	case guestproto.OpQuiesce:
+		g.mu.Lock()
+		supported, end := slices.Contains(g.features, guestproto.FeatureQuiesce), g.quiesce
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: end != nil && !end()})
 	case guestproto.OpShutdown:
 		g.mu.Lock()
 		g.shutdowns++

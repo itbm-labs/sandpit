@@ -73,6 +73,14 @@ const (
 	reviewEventWait = 100 * time.Millisecond
 	// reviewLockWait limits the wait of a diff for the review lock.
 	reviewLockWait = 2 * time.Second
+	// reviewSyncWait limits the round of host versions of a compare
+	// (reviewRun.settle).
+	reviewSyncWait = 5 * time.Second
+	// reviewLists is the largest number of lists of one compare, and
+	// reviewTries the number of tries of a diff or a patch when the sandbox
+	// changes a file between the list and the read of the file.
+	reviewLists = 3
+	reviewTries = 2
 	// reviewLastWait limits the last scans before the daemon stops.
 	reviewLastWait = 2 * time.Second
 )
@@ -226,19 +234,43 @@ func (rt *runtime) reviewScan(ctx context.Context, send bool) (scanResult, error
 // started at the time started, and returns the review state for a compare.
 // While another call holds the review lock for a long time, record does not
 // keep the new records.
-func (r *reviewRun) record(ctx context.Context, entries []guestproto.ReviewEntry, truncated bool, started time.Time) (*review.State, error) {
+//
+// The sandbox can take host versions of applied files after the list, for
+// example the result of a merge directly after an apply. The files of the list
+// are then not the files of the sandbox. old tells that, and the caller needs a
+// new list. rounds is hostSync.rounds before the list.
+func (r *reviewRun) record(ctx context.Context, entries []guestproto.ReviewEntry, truncated bool, started time.Time, rounds uint64) (st *review.State, old bool, err error) {
 	if !r.locked {
 		lctx, cancel := context.WithTimeout(ctx, reviewLockWait)
 		defer cancel()
 		if err := lockReview(lctx, r.e); err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, false, ctx.Err()
 			}
-			return r.newRecords(ctx, r.m.reviewState(r.e), entries, truncated, started, nil)
+			r.busy = true
+			st, err := r.newRecords(ctx, r.m.reviewState(r.e), entries, truncated, started, nil)
+			return st, r.synced(rounds), err
 		}
 		defer unlockReview(r.e)
 	}
-	return r.recordLocked(ctx, entries, truncated, started)
+	r.busy = false
+	if st, err = r.recordLocked(ctx, entries, truncated, started); err != nil {
+		return st, false, err
+	}
+	if r.rt != nil && !truncated && !r.synced(rounds) {
+		// The reviewLoop would send these versions soon, during the rest of
+		// the diff.
+		sctx, cancel := context.WithTimeout(ctx, reviewSyncWait)
+		defer cancel()
+		r.syncHostLogged(sctx, r.rt, entries)
+	}
+	return st, r.synced(rounds), nil
+}
+
+// synced tells if the sandbox took host versions after hostSync.rounds was
+// rounds.
+func (r *reviewRun) synced(rounds uint64) bool {
+	return r.rt != nil && r.rt.hostSync.rounds.Load() != rounds
 }
 
 // recordLocked is record for a caller that holds the review lock.
@@ -306,6 +338,8 @@ func (m *manager) reviewStarted(ctx context.Context, e *entry, began time.Time) 
 		st = &review.State{}
 	}
 	st.Boot = began.UTC()
+	// The sandbox can write files now.
+	st.Unchecked = true
 	m.updateReview(e, old, st)
 }
 

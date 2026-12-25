@@ -195,11 +195,21 @@ func (m *manager) reviewPrune(sb *Sandbox) []guestproto.ReviewPrune {
 // reviewRemoveWarning returns the warning of a remove of a sandbox in
 // review mode with changes that were not applied at the last check, or "".
 func reviewRemoveWarning(sb *Sandbox) string {
-	if sb.Mode != ModeReview || sb.Review == nil || sb.Review.Pending <= 0 {
+	r := sb.Review
+	if sb.Mode != ModeReview || r == nil {
 		return ""
 	}
-	return fmt.Sprintf("At the last check, sandbox %s had %s in review mode that you did not apply. The remove deleted them with the sandbox disk.",
-		sb.Name, countChanges(sb.Review.Pending))
+	switch {
+	case r.Unchecked && r.Pending > 0:
+		return fmt.Sprintf("At the last check, sandbox %s had %s in review mode that you did not apply, and it can have more: Sandpit could not check it before the remove. The remove deleted them with the sandbox disk.",
+			sb.Name, countChanges(r.Pending))
+	case r.Unchecked:
+		return fmt.Sprintf("Sandpit could not count the changes of sandbox %s in review mode before the remove. Changes that you did not apply went with the sandbox disk.", sb.Name)
+	case r.Pending > 0:
+		return fmt.Sprintf("At the last check, sandbox %s had %s in review mode that you did not apply. The remove deleted them with the sandbox disk.",
+			sb.Name, countChanges(r.Pending))
+	}
+	return ""
 }
 
 // countChanges returns "1 change" or "N changes".
@@ -260,7 +270,7 @@ func reviewSummary(st *review.State) *review.State {
 	if st == nil {
 		return &review.State{}
 	}
-	return &review.State{Pending: st.Pending, CheckedAt: st.CheckedAt, AppliedAt: st.AppliedAt}
+	return &review.State{Pending: st.Pending, CheckedAt: st.CheckedAt, AppliedAt: st.AppliedAt, Unchecked: st.Unchecked}
 }
 
 // loadReview reads the review state file of a loaded sandbox in review
@@ -277,6 +287,14 @@ func (m *manager) loadReview(e *entry) {
 				"sandbox", sb.Name, "err", err)
 		}
 		st = reviewSummary(sb.Review)
+	}
+	if sb.State == StateRunning || sb.State == StateStopping {
+		// The sandbox wrote files after the last check. An older daemon does not
+		// tell it in the file.
+		if st == nil {
+			st = &review.State{}
+		}
+		st.Unchecked = true
 	}
 	e.review = st
 	sb.Review = reviewSummary(st)
@@ -415,7 +433,7 @@ func sameSummary(a, b *review.State) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Pending == b.Pending && a.CheckedAt.Equal(b.CheckedAt) && a.AppliedAt.Equal(b.AppliedAt)
+	return a.Pending == b.Pending && a.CheckedAt.Equal(b.CheckedAt) && a.AppliedAt.Equal(b.AppliedAt) && a.Unchecked == b.Unchecked
 }
 
 // sameReview tells if the state b, a changed copy of a, is still the same,
@@ -427,30 +445,47 @@ func sameReview(a, b *review.State) bool {
 	return sameSummary(a, b) && a.Boot.Equal(b.Boot) && a.Rev() == b.Rev()
 }
 
-// observeReview updates the review state of e after a Compare that gave d
-// (review.State.Observe). base is the review state that the Compare used.
-// The update is not part of the result of a diff, so observeReview does
-// not wait for the review lock: while an apply holds the lock, the apply
-// updates the state itself. When an apply or a discard changed the state
-// after the Compare started, d does not show what it did, so
-// observeReview does nothing.
-func (m *manager) observeReview(e *entry, d *review.Diff, base *review.State) {
-	select {
-	case e.reviewLock <- struct{}{}:
-	default:
-		return
+// observeReview updates the review state after the last compare of r, which
+// gave d (review.State.Observe). last tells that the sandbox writes no more
+// files, so the number of changes stays correct (review.State.Unchecked). It
+// waits for the review lock until ctx ends, and tells if it stored the number.
+//
+// When an apply or a discard changed the state after the compare started, d does
+// not show what it did, so observeReview does nothing.
+func (r *reviewRun) observeReview(ctx context.Context, d *review.Diff, last bool) bool {
+	m, e := r.m, r.e
+	if lockReview(ctx, e) != nil {
+		return false
 	}
 	defer unlockReview(e)
 	old := m.reviewState(e)
-	if !appliedAt(old).Equal(appliedAt(base)) {
-		return
+	if !appliedAt(old).Equal(appliedAt(r.base)) {
+		return false
 	}
 	st := old.Clone()
 	if st == nil {
 		st = &review.State{}
 	}
 	st.Observe(d, time.Now().UTC())
+	if !last {
+		st.Unchecked = true
+	}
 	m.updateReview(e, old, st)
+	return true
+}
+
+// observeDiff is observeReview for a diff or a patch. The update is not part of
+// the result, so it waits only a short time for the review lock, for example
+// for the end of a scan. It does not wait when the compare waited in vain: while
+// an apply holds the lock, the apply updates the state itself.
+func (r *reviewRun) observeDiff(ctx context.Context, d *review.Diff) {
+	wait := reviewLockWait
+	if r.busy {
+		wait = time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	r.observeReview(ctx, d, r.rt == nil)
 }
 
 // appliedAt returns the time of the last apply or discard of st, or the
@@ -742,8 +777,12 @@ type reviewRun struct {
 	root *os.Root
 	src  reviewSource
 	skip []string
+	// rt is the runtime of a running sandbox, or nil.
+	rt *runtime
 	// base is the review state that the last compare used.
 	base *review.State
+	// busy tells that the last compare did not get the review lock.
+	busy bool
 	// locked tells that the caller holds the review lock.
 	locked bool
 	// unlock releases the operation lock that openReview took for a
@@ -794,21 +833,26 @@ func (m *manager) openReview(ctx context.Context, e *entry, locked, running bool
 		if xerr != nil {
 			return fail(xerr)
 		}
-		if sb.State == StateRunning && rt != nil {
+		if (sb.State == StateRunning || sb.State == StateStopping && locked) && rt != nil {
 			// The run reads the upper layer while the sandbox runs, so it
-			// needs no lock.
+			// needs no lock. The checks of a stop read it before the guest
+			// stops (checkAtStop).
 			if unlock != nil {
 				unlock()
 				unlock = nil
 			}
+			var src reviewSource
 			if lr, ok := m.drivers[sb.Backend].(backend.LiveReviewReader); ok {
-				return m.newReviewRun(e, sb, mt, &readerReview{r: lr, id: sb.ID}, nil)
+				src = &readerReview{r: lr, id: sb.ID}
+			} else if src, xerr = guestSource(ctx, rt, sb.Name); xerr != nil {
+				return nil, xerr
 			}
-			src, xerr := guestSource(ctx, rt, sb.Name)
+			r, xerr := m.newReviewRun(e, sb, mt, src, nil)
 			if xerr != nil {
 				return nil, xerr
 			}
-			return m.newReviewRun(e, sb, mt, src, nil)
+			r.rt = rt
+			return r, nil
 		}
 		switch {
 		case running:
@@ -978,16 +1022,25 @@ type compareOptions struct {
 }
 
 // compare lists the upper layer, updates the base records with the list
-// (reviewRun.record), and compares it with the host workspace. compare keeps
-// the review state that it used in r.base.
+// (reviewRun.record), and compares it with the host workspace. When the
+// sandbox takes host versions after the list, compare makes a new list. It
+// keeps the review state that it used in r.base.
 func (r *reviewRun) compare(ctx context.Context, o compareOptions) (*review.Diff, *Error) {
-	started := time.Now().UTC()
-	entries, truncated, err := r.src.list(ctx)
-	if err != nil {
-		return nil, r.fail(ctx, "list the changes", err)
-	}
-	if r.base, err = r.record(ctx, entries, truncated, started); err != nil {
-		return nil, r.fail(ctx, "read the host files", err)
+	var entries []guestproto.ReviewEntry
+	var truncated bool
+	for i, old := 0, true; old && i < reviewLists; i++ {
+		rounds := uint64(0)
+		if r.rt != nil {
+			rounds = r.rt.hostSync.rounds.Load()
+		}
+		started := time.Now().UTC()
+		var err error
+		if entries, truncated, err = r.src.list(ctx); err != nil {
+			return nil, r.fail(ctx, "list the changes", err)
+		}
+		if r.base, old, err = r.record(ctx, entries, truncated, started, rounds); err != nil {
+			return nil, r.fail(ctx, "read the host files", err)
+		}
 	}
 	repo, closeRepo := r.hostRepo()
 	defer closeRepo()
@@ -1101,20 +1154,26 @@ func (m *manager) diff(ctx context.Context, key string, o DiffOptions) (*review.
 		return nil, xerr
 	}
 	defer r.close()
-	d, xerr := r.compare(ctx, compareOptions{paths: paths, git: o.Git, ignored: o.Ignored})
-	if xerr != nil {
-		return nil, xerr
-	}
-	m.observeReview(e, d, r.base)
-	if err := review.CountCommits(ctx, d, r.src); err != nil {
-		return nil, r.fail(ctx, "count the commits", err)
-	}
-	if o.Stat {
-		if err := review.Stat(ctx, d, r.root, r.src, review.PatchOptions{}); err != nil {
+	for try := 1; ; try++ {
+		d, xerr := r.compare(ctx, compareOptions{paths: paths, git: o.Git, ignored: o.Ignored})
+		if xerr != nil {
+			return nil, xerr
+		}
+		r.observeDiff(ctx, d)
+		if err := review.CountCommits(ctx, d, r.src); err != nil {
+			return nil, r.fail(ctx, "count the commits", err)
+		}
+		if !o.Stat {
+			return d, nil
+		}
+		err := review.Stat(ctx, d, r.root, r.src, review.PatchOptions{})
+		if err == nil {
+			return d, nil
+		}
+		if try == reviewTries || !errors.Is(err, review.ErrChanged) {
 			return nil, r.fail(ctx, "count the changed lines", err)
 		}
 	}
-	return d, nil
 }
 
 func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.ReadCloser, error) {
@@ -1140,27 +1199,42 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 	if err := review.CheckApplyRequest(review.ApplyRequest{Expect: o.Expect}); err != nil {
 		return nil, reviewError(sb.Name, "check the changes", err)
 	}
+	for try := 1; ; try++ {
+		body, changed, xerr := m.patchOnce(ctx, e, paths, o)
+		switch {
+		case xerr == nil:
+			return body, nil
+		case try == reviewTries || !changed:
+			return nil, xerr
+		}
+	}
+}
+
+// patchOnce makes the patch of patch. changed tells that it failed because the
+// sandbox changed a file after the list.
+func (m *manager) patchOnce(ctx context.Context, e *entry, paths []string, o PatchOptions) (body io.ReadCloser, changed bool, xerr *Error) {
 	r, xerr := m.openReview(ctx, e, false, false)
 	if xerr != nil {
-		return nil, xerr
+		return nil, false, xerr
 	}
 	d, xerr := r.compare(ctx, compareOptions{paths: paths, git: o.Git, ignored: o.Ignored})
 	if xerr != nil {
 		r.close()
-		return nil, xerr
+		return nil, false, xerr
 	}
-	m.observeReview(e, d, r.base)
+	r.observeDiff(ctx, d)
 	// The patch reads the guest again. With the digests that the client
 	// saw, the patch shows only those changes: the tar stream must match
 	// the SHA-256 of the list, and the list must match the digests. An
 	// apply with the same digests then writes the content of the patch.
 	if err := review.CheckSeen(d, o.Expect); err != nil {
 		r.close()
-		return nil, reviewError(sb.Name, "check the changes", err)
+		return nil, false, reviewError(r.sb.Name, "check the changes", err)
 	}
 	po := review.PatchOptions{Context: o.Context, Binary: o.Binary, SHA256: r.gitSHA256()}
 	pctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
+	retry := false
 	ps := &pipeStream{PipeReader: pr, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(ps.done)
@@ -1169,21 +1243,23 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		defer r.close()
 		var err error
 		if werr := review.WritePatch(pctx, pw, d, r.root, r.src, po); werr != nil {
+			retry = errors.Is(werr, review.ErrChanged)
 			err = r.fail(pctx, "write the patch", werr)
 		}
 		pw.CloseWithError(err)
 	}()
 	var head bytes.Buffer
 	if _, err := head.ReadFrom(io.LimitReader(pr, patchBuffer)); err != nil {
+		// The writer sets retry before its end.
 		ps.Close()
-		return nil, asError(err, CodeInternal)
+		return nil, retry, asError(err, CodeInternal)
 	}
 	if head.Len() < patchBuffer {
 		// The whole patch is in head.
 		ps.Close()
-		return io.NopCloser(&head), nil
+		return io.NopCloser(&head), false, nil
 	}
-	return &patchStream{Reader: io.MultiReader(&head, pr), ps: ps}, nil
+	return &patchStream{Reader: io.MultiReader(&head, pr), ps: ps}, false, nil
 }
 
 // patchStream is a patch that is larger than patchBuffer: the first part,
@@ -1244,6 +1320,9 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 	}
 	now := time.Now().UTC()
 	st.Observe(d, now)
+	if r.rt != nil {
+		st.Unchecked = true
+	}
 	res, err := review.Apply(ctx, d, r.root, r.src, req, review.ApplyOptions{
 		State: st,
 		Now:   func() time.Time { return time.Now().UTC() },
@@ -1285,28 +1364,48 @@ func (m *manager) publishReview(name string, discard bool, res *review.ApplyResu
 	m.bus.Publish(events.Event{Type: events.TypeReview, Sandbox: name, Data: ev})
 }
 
-// reviewAtStop updates the summary of the review state of a running
-// sandbox in review mode before a stop, so that inspect and remove show
-// the number of changes while the sandbox is stopped. It lists the changes
-// one time, for at most reviewStopTimeout, and gives up on an error. The
-// caller holds the operation lock of e.
-func (m *manager) reviewAtStop(ctx context.Context, e *entry) {
+// reviewAtStop updates the summary of the review state of a sandbox in review
+// mode before a stop (checkAtStop), so that inspect and remove show the number
+// of changes while the sandbox is stopped. It lists the changes for at most
+// reviewStopTimeout, and gives up on an error: the state then stays Unchecked.
+// last tells that no process of the sandbox runs.
+func (m *manager) reviewAtStop(ctx context.Context, e *entry, last bool) {
 	sb, _ := m.snapshot(e)
-	if sb.Mode != ModeReview || sb.State != StateRunning {
-		return
-	}
-	cctx, cancel := context.WithTimeout(ctx, reviewStopTimeout)
+	ctx, cancel := context.WithTimeout(ctx, reviewStopTimeout)
 	defer cancel()
-	r, xerr := m.openReview(cctx, e, true, true)
+	r, xerr := m.openReview(ctx, e, true, true)
 	if xerr != nil {
 		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
 		return
 	}
 	defer r.close()
-	d, xerr := r.compare(cctx, compareOptions{})
+	d, xerr := r.compare(ctx, compareOptions{})
 	if xerr != nil {
 		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
 		return
 	}
-	m.observeReview(e, d, r.base)
+	// The caller holds the operation lock, so no apply changes the state in the
+	// meantime. Only a long scan can hold the review lock.
+	if !r.observeReview(ctx, d, last) {
+		m.log.Info("cannot keep the number of the review changes of a sandbox before its stop", "sandbox", sb.Name)
+	}
+}
+
+// reviewWrites notes that the sandbox e in review mode can write files again
+// after the last check of its changes.
+func (m *manager) reviewWrites(e *entry) {
+	ctx, cancel := context.WithTimeout(m.ctx, reviewStopTimeout)
+	defer cancel()
+	sb, _ := m.snapshot(e)
+	if sb.Mode != ModeReview || lockReview(ctx, e) != nil {
+		return
+	}
+	defer unlockReview(e)
+	old := m.reviewState(e)
+	st := old.Clone()
+	if st == nil {
+		st = &review.State{}
+	}
+	st.Unchecked = true
+	m.updateReview(e, old, st)
 }

@@ -68,8 +68,8 @@ const (
 	// cloneProbeExecID and cloneBundleExecID start the IDs of the guest
 	// execs of a check. The ID ends with 8 hex digits, so the exec API
 	// cannot give it (see cloneExecID).
-	cloneProbeExecID  = "sandpit-clone-probe-"
-	cloneBundleExecID = "sandpit-clone-bundle-"
+	cloneProbeExecID  = guestproto.QuietExecPrefix + "probe-"
+	cloneBundleExecID = guestproto.QuietExecPrefix + "bundle-"
 	// cloneBundleFile is the bundle in the Git folder of the clone.
 	cloneBundleFile = "sandpit-fetch.bundle"
 	// detachedBranch is the name of the branch that the fetch makes for the
@@ -160,25 +160,18 @@ func (m *manager) cloneStarted(e *entry) {
 	}
 }
 
-// cloneAtStop checks the clone of a running sandbox in clone mode before a
-// stop or a forced remove, for at most timeout, and gives up on an error:
-// the clone state then stays unknown. The caller holds the operation lock
-// of e. progress can be nil.
-func (m *manager) cloneAtStop(ctx context.Context, e *entry, timeout time.Duration, progress func(string)) {
-	sb, _ := m.snapshot(e)
-	m.mu.Lock()
-	rt := e.rt
-	m.mu.Unlock()
-	if sb.Clone == nil || !sb.Clone.Ready || sb.State != StateRunning || rt == nil {
-		return
-	}
+// cloneAtStop checks the clone of a sandbox in clone mode before a stop or a
+// forced remove (checkAtStop), for at most timeout, and gives up on an error:
+// the clone state then stays unknown. last tells that no process of the sandbox
+// runs. progress can be nil.
+func (m *manager) cloneAtStop(ctx context.Context, e *entry, rt *runtime, timeout time.Duration, last bool, progress func(string)) {
 	if progress != nil {
 		progress("getting the commits of the sandbox")
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if xerr := m.checkClone(cctx, e, rt, true); xerr != nil {
-		m.log.Warn("cannot check the clone of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
+	if xerr := m.checkClone(cctx, e, rt, last); xerr != nil {
+		m.log.Warn("cannot check the clone of a sandbox before its stop", "sandbox", rt.name, "err", xerr.Message)
 	}
 }
 
@@ -192,13 +185,21 @@ func (m *manager) checkCloneNow(ctx context.Context, key string) (*Sandbox, erro
 	if sb.Mode != ModeClone || sb.Clone == nil {
 		return nil, errInvalid("", "sandbox %s is not in clone mode", sb.Name)
 	}
-	if sb.State == StateRunning && sb.Clone.Ready {
+	cctx, cancel := context.WithTimeout(ctx, cloneCheckTimeout)
+	defer cancel()
+	switch {
+	case sb.State == StateStopping:
+		// The stop checks the clone (checkAtStop). A session that ended because
+		// of the stop asks for the result.
+		if err := lockEntry(cctx, e); err != nil {
+			return nil, asError(err, CodeUnavailable)
+		}
+		unlockEntry(e)
+	case sb.State == StateRunning && sb.Clone.Ready:
 		rt, xerr := m.guestRuntime(e)
 		if xerr != nil {
 			return nil, xerr
 		}
-		cctx, cancel := context.WithTimeout(ctx, cloneCheckTimeout)
-		defer cancel()
 		if xerr := m.checkClone(cctx, e, rt, false); xerr != nil {
 			return nil, xerr
 		}
@@ -208,8 +209,9 @@ func (m *manager) checkCloneNow(ctx context.Context, key string) (*Sandbox, erro
 
 // checkClone counts the commits and the files of the clone of e that are
 // only on the sandbox disk, and stores the numbers. With clone.auto_fetch,
-// it first fetches the commits into the host repository. last tells that
-// the sandbox stops after the check, so its numbers stay correct.
+// it first fetches the commits into the host repository. last tells that no
+// process of the sandbox runs and that the sandbox stops after the check, so its
+// numbers stay correct.
 func (m *manager) checkClone(ctx context.Context, e *entry, rt *runtime, last bool) *Error {
 	select {
 	case e.cloneLock <- struct{}{}:

@@ -622,8 +622,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		}
 		if timeout > 0 {
 			// A stop with a timeout of 0 kills the guest at once.
-			m.reviewAtStop(ctx, e)
-			m.cloneAtStop(ctx, e, cloneStopTimeout, m.progress(opID, sb.Name))
+			m.checkAtStop(ctx, e, timeout, cloneStopTimeout, m.progress(opID, sb.Name))
 		}
 		err := m.doStop(ctx, e, timeout)
 		sb, _ := m.snapshot(e)
@@ -691,6 +690,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 			// It still runs: connect to it again.
 			m.setState(e, StateRunning, "")
 			m.cloneStarted(e)
+			m.reviewWrites(e)
 			m.startRuntime(e, nil)
 			return xerr
 		}
@@ -820,6 +820,11 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
 			"sandbox %s is running", sb.Name)
 	}
+	if running {
+		// For the warnings of the remove.
+		m.checkAtStop(ctx, e, removeStopTimeout, cloneRemoveTimeout, nil)
+		sb, _ = m.snapshot(e)
+	}
 	// No change of the review state may write its file while the folders
 	// of the sandbox go (reviewmode.go). Only a short step of a diff can
 	// hold the lock, because the remove holds the operation lock.
@@ -827,10 +832,6 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, asError(err, CodeUnavailable)
 	}
 	defer unlockReview(e)
-	if running {
-		m.cloneAtStop(ctx, e, cloneRemoveTimeout, nil)
-		sb, _ = m.snapshot(e)
-	}
 	// The processes of a helper sandbox end because the host removes it,
 	// and the helpers of a sandbox go with it (mcphelper.go).
 	m.markHelperStop(e)

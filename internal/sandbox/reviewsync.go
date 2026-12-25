@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -22,6 +23,8 @@ import (
 // the host versions of these files to the guest agent
 // (guestproto.OpReviewSync). The guest agent writes a file only when the
 // sandbox did not change it after the apply, and when no process writes it.
+// A compare also does this step before it uses its list (reviewRun.record), so
+// that a diff directly after an apply shows the result.
 //
 // An older guest agent does not know the operation. The sandbox then sees the
 // host versions after its next start.
@@ -44,10 +47,12 @@ const (
 	hostSyncLoad = 4
 )
 
-// hostSync keeps the results of the host versions of a runtime. Only the
-// reviewLoop uses it.
+// hostSync keeps the results of the host versions of a runtime. The review
+// lock protects it, but not rounds.
 type hostSync struct {
-	seen map[string]hostSyncSeen
+	// rounds is the number of rounds that changed files of the sandbox.
+	rounds atomic.Uint64
+	seen   map[string]hostSyncSeen
 	// failed tells that the last round had an error.
 	failed bool
 	// next is the earliest time of the next round.
@@ -153,6 +158,7 @@ func (r *reviewRun) syncHost(ctx context.Context, rt *runtime, entries []guestpr
 		}
 	})
 	if done > 0 {
+		rt.hostSync.rounds.Add(1)
 		r.m.updateReview(r.e, old, st)
 		r.m.log.Debug("a sandbox in review mode has the host versions of applied files", "sandbox", r.sb.Name, "files", done)
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -19,7 +20,7 @@ import (
 const (
 	// cloneOriginExecID starts the IDs of the guest execs that set origin
 	// (see cloneProbeExecID).
-	cloneOriginExecID = "sandpit-clone-origin-"
+	cloneOriginExecID = guestproto.QuietExecPrefix + "origin-"
 	// cloneOriginTimeout limits the change of the clone.
 	cloneOriginTimeout = 2 * time.Minute
 )

@@ -410,7 +410,7 @@ func (m *manager) reviewChanges(ctx context.Context, e *entry, locked bool) int 
 	if xerr != nil {
 		return last
 	}
-	m.observeReview(e, d, r.base)
+	r.observeDiff(ctx, d)
 	n := len(d.Changes)
 	if d.Truncated && n == 0 {
 		n = 1

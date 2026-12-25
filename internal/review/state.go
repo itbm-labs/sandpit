@@ -44,6 +44,9 @@ type State struct {
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	// AppliedAt is the time of the last apply or discard.
 	AppliedAt time.Time `json:"applied_at,omitzero"`
+	// Unchecked tells that the sandbox could write files after the last check,
+	// so Pending can be too small. The caller sets it at a start.
+	Unchecked bool `json:"unchecked,omitempty"`
 
 	// rev counts the changes of the records (see Rev).
 	rev uint64
@@ -203,7 +206,8 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 //     entry is the new Base.
 //   - When the diff has all paths (no CompareOptions.Paths), it sets
 //     Pending to the number of changes and CheckedAt to at. The Git data and
-//     the ignored paths do not count, also when the diff shows them.
+//     the ignored paths do not count, also when the diff shows them. It also
+//     clears Unchecked: while the sandbox runs, the caller must set it again.
 func (s *State) Observe(d *Diff, at time.Time) {
 	if s == nil || d == nil {
 		return
@@ -221,6 +225,7 @@ func (s *State) Observe(d *Diff, at time.Time) {
 	if !d.filtered {
 		s.Pending = d.pending
 		s.CheckedAt = at
+		s.Unchecked = false
 	}
 }
 

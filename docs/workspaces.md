@@ -268,7 +268,9 @@ $ sandpit rm claude-my-app
 Sandbox claude-my-app has 1 file that is not committed. Remove the sandbox and lose this work? [y/N]
 ```
 
-- The numbers come from the check at the last stop. When Sandpit could not
+- The numbers come from the check at the last stop. The stop first ends the
+  processes in the sandbox, so the check also finds a commit that a process
+  makes when it ends. When Sandpit could not
   check the clone, for example because the host lost power, the question
   tells you. Start and stop the sandbox to check the clone.
 - `sandpit rm -f` does not ask. For a running sandbox, it first gets the
@@ -667,11 +669,12 @@ file again, the base is the host version of that time.
   $ sandpit start claude-my-app
   ```
 
-`sandpit stop` counts the changes before it stops the sandbox, for at most
-10 seconds. A stop with `-t 0` does not count them. `sandpit inspect` shows
-the count of the last check, for example
+`sandpit stop` first ends the processes in the sandbox. Then it counts the
+changes, for at most 10 seconds. A stop with `-t 0` does not count them.
+`sandpit inspect` shows the count of the last check, for example
 `Review: 3 changes not applied (checked 10:42)`. A diff, an apply and a
-stop are checks.
+stop are checks. When the count can be too small, `sandpit inspect` shows
+`there can be more now`.
 
 When a `sandpit run` session of a sandbox in review mode ends, the command
 shows the number of changes. It also shows the commands to see and apply
@@ -680,9 +683,10 @@ them.
 #### Remove a sandbox in review mode
 
 The changes that you did not apply are lost with the sandbox disk.
-`sandpit rm` asks first when the last check found such changes. `sandpit rm
--f` does not ask. The question of `sandpit prune` gives the number of
-changes that the stopped sandboxes lose.
+`sandpit rm` asks first when the last check found such changes, and when
+Sandpit could not count them at the stop. To see the changes, run
+`sandpit diff <name>`. `sandpit rm -f` does not ask. The question of
+`sandpit prune` gives the number of changes that the stopped sandboxes lose.
 
 #### Limits of review mode
 

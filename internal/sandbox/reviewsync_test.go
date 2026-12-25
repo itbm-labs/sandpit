@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +95,91 @@ func TestReviewHostVersions(t *testing.T) {
 				t.Errorf("the start did not remove the applied files: %+v", u.list())
 			}
 		})
+	}
+}
+
+// Directly after an apply with a merge, the sandbox still has its own version of
+// the file, and the reviewLoop writes the result into the sandbox at the same
+// time as a diff reads it. The diff shows the result, and no error and no stale
+// change.
+func TestReviewDiffAfterMerge(t *testing.T) {
+	for name, opt := range map[string]func(*testEnv, *Options){"guest": withReviewReader, "host": withLiveReader} {
+		t.Run(name, func(t *testing.T) {
+			te := newTestEnv(t, opt)
+			sb, ws, u := reviewBox(te, "proj")
+			file := filepath.Join(ws, "a.txt")
+			writeText(t, file, "1\n2\n3\n")
+			settleHost()
+			te.scanNow(sb.ID)
+			for i := range 4 {
+				agent, host := readText(t, file)+fmt.Sprintf("agent %d\n", i), fmt.Sprintf("host %d\n", i)+readText(t, file)
+				u.file("a.txt", agent)
+				te.scanNow(sb.ID)
+				settleHost()
+				writeText(t, file, host)
+				if res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Merge: true}); err != nil || res.Applied != 1 || res.Conflicts != 0 {
+					t.Fatalf("apply %d: %+v, %v", i, res, err)
+				}
+				switch i % 2 {
+				case 0:
+					for _, o := range []DiffOptions{{Stat: true}, {}} {
+						if d, err := te.m.Diff(bg, sb.Name, o); err != nil {
+							t.Fatalf("diff %d with %+v after the apply: %v", i, o, err)
+						} else if len(d.Changes) != 0 {
+							t.Fatalf("diff %d with %+v after the apply: %v", i, o, changePaths(d))
+						}
+					}
+				case 1:
+					if p := readPatch(t, te, sb.Name, PatchOptions{}); p != "" {
+						t.Fatalf("patch %d after the apply: %q", i, p)
+					}
+				}
+				if want := readText(t, file); u.text("a.txt") != want {
+					t.Fatalf("the sandbox has %q, want %q", u.text("a.txt"), want)
+				}
+			}
+			// The merge is no edit of the user.
+			u.file("a.txt", readText(t, file)+"last\n")
+			if c := te.oneChange(sb.Name, "a.txt"); c.Conflict != "" || len(c.Notes) != 0 {
+				t.Errorf("the next change: %+v", c)
+			}
+		})
+	}
+}
+
+// The sandbox changes a file between the list and the read of the file. The diff
+// and the patch try again.
+func TestReviewDiffFileChanges(t *testing.T) {
+	te := newTestEnv(t)
+	sb, _, u := reviewBox(te, "proj")
+	u.file("a.txt", "one\n")
+	te.waitBase(sb.ID, "a.txt")
+	change := func(times int) {
+		u.set(func(u *fakeUpper) {
+			u.onGet = func(u *fakeUpper) {
+				if times--; times >= 0 {
+					u.data["a.txt"] = fmt.Appendf(nil, "%d\n", times)
+					e := u.entries["a.txt"]
+					e.SHA256, e.Size = hexSum(string(u.data["a.txt"])), int64(len(u.data["a.txt"]))
+					u.entries["a.txt"] = e
+				}
+			}
+		})
+	}
+	change(1)
+	if d, err := te.m.Diff(bg, sb.Name, DiffOptions{Stat: true}); err != nil || len(d.Changes) != 1 || d.Changes[0].LinesAdded != 1 {
+		t.Errorf("a diff while the file changes one time: %+v, %v", d, err)
+	}
+	change(1)
+	if p := readPatch(t, te, sb.Name, PatchOptions{}); !strings.Contains(p, "+0") {
+		t.Errorf("a patch while the file changes one time: %q", p)
+	}
+	change(100)
+	if _, err := te.m.Diff(bg, sb.Name, DiffOptions{Stat: true}); err == nil || !strings.Contains(err.Error(), "the sandbox changed the file") {
+		t.Errorf("a diff while the file changes all the time: %v", err)
+	}
+	if _, err := te.m.Patch(bg, sb.Name, PatchOptions{}); err == nil || !strings.Contains(err.Error(), "the sandbox changed the file") {
+		t.Errorf("a patch while the file changes all the time: %v", err)
 	}
 }
 
