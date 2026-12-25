@@ -478,11 +478,9 @@ func (r *upgradeRun) daemon(ctx context.Context, back bool) error {
 		return &sandpitError{msg: "cannot put the old version back: " + rerr.Error(), hint: hint}
 	}
 	r.res.Version = old
-	// A daemon that started too late must not stay.
-	if healthy(ctx, c) {
-		if err := runSub(ctx, a.daemonStopCmd()); err != nil {
-			return err
-		}
+	// The new daemon can still be on its way, for example on a slow computer.
+	if err := runSub(ctx, a.daemonStopCmd()); err != nil {
+		return err
 	}
 	if err := runSub(ctx, a.daemonStartCmd()); err != nil {
 		return err

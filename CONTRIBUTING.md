@@ -1328,6 +1328,12 @@ each POSIX shell.
 - The workflow `installer.yml` runs `shellcheck`, the containers and the
   tests on macOS when a file of the installer changes.
 
+`sandpit upgrade` (`internal/update`) does the same update in Go. Both use the
+same names of the release files, the same folder for the old version and the
+same test for a release folder. When you change one of them, change the other
+too. The tests of `internal/update` and `internal/cli` use the made-up
+releases of `internal/update/updatetest`.
+
 The base template in `templates/base` goes to `ghcr.io/itbm-labs/sandpit`. CI
 builds it again each week and signs it with cosign. CI builds the agent templates
 only to check their Dockerfiles. The Sandpit binaries embed the agent
