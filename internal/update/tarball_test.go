@@ -4,6 +4,7 @@ package update
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -17,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -429,18 +431,39 @@ func TestCheckTarball(t *testing.T) {
 	check(t, dir, "0.1.0", "")
 }
 
-// TestRunningProgram checks that a program that runs stays good after two
-// updates, which remove its folder. The sandboxes need this.
-func TestRunningProgram(t *testing.T) {
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip("this computer has no sleep")
+// runningArg makes the test program the program of TestRunningProgram.
+const runningArg = "running-program"
+
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == runningArg {
+		// Each line that comes back shows that the program still runs.
+		_, err := io.Copy(os.Stdout, os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			syscall.Exit(1)
+		}
+		// syscall.Exit, because os.Exit of a test program with coverage
+		// writes a warning.
+		syscall.Exit(0)
 	}
+	os.Exit(m.Run())
+}
+
+// TestRunningProgram checks that a program that runs stays good after two
+// updates, which remove its folder. The sandboxes need this. The program is a
+// copy of this test program. A copy of a system tool is not sure to run: for
+// example, the sleep of Ubuntu 26.04 is one program with all tools, which
+// takes the tool from its file name.
+func TestRunningProgram(t *testing.T) {
 	s := newServer(t)
 	s.Add(t, "0.2.0")
 	s.Add(t, "0.3.0")
 	dir := updatetest.Install(t, "0.1.0")
-	data, err := os.ReadFile(sleep)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,23 +471,40 @@ func TestRunningProgram(t *testing.T) {
 	if err := os.WriteFile(program, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(program, "60")
-	cmd.Args[0] = "sleep"
-	if err := cmd.Start(); err != nil {
-		t.Skipf("a copy of sleep does not run here: %v", err)
+	cmd := exec.Command(program, runningArg)
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
-	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
 	defer cmd.Process.Kill()
+	out := bufio.NewReader(stdout)
+	echo := func(text string) {
+		t.Helper()
+		if _, err := io.WriteString(in, text+"\n"); err != nil {
+			t.Fatalf("%s: the program does not read: %v", text, err)
+		}
+		if got, err := out.ReadString('\n'); err != nil || got != text+"\n" {
+			t.Fatalf("%s: the program gives %q, %v", text, got, err)
+		}
+	}
+	echo("before the updates")
 	for _, v := range []string{"0.2.0", "0.3.0"} {
 		if err := s.updater(t).InstallTarball(t.Context(), dir, mustVersion(t, v)); err != nil {
 			t.Fatal(err)
 		}
+		echo("after the update to " + v)
 	}
-	select {
-	case err := <-ended:
+	in.Close()
+	if err := cmd.Wait(); err != nil {
 		t.Errorf("the program ended: %v", err)
-	default:
 	}
 }
 

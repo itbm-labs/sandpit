@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -187,9 +188,11 @@ func checkMerge(t *testing.T, base, host, guest []byte) {
 	// The diff gives the new text again.
 	in := interner{}
 	x, y := in.split(base), in.split(guest)
+	d := differ{places: make([]place, len(in.text))}
+	d.reset()
 	var out []int
 	pos, end := 0, 0
-	for i, c := range lineDiff(x, y) {
+	for i, c := range d.lineDiff(x, y) {
 		if i > 0 && c.a0 <= end {
 			t.Fatalf("two changes touch at the line %d", c.a0)
 		}
@@ -215,6 +218,56 @@ func TestMergeRules(t *testing.T) {
 	}
 	for range 20 {
 		checkMerge(t, text(3000), text(3000), text(3000))
+	}
+}
+
+// The diff of texts with less than maxDiffEdits edits is the smallest one, also
+// when most lines have another order or are in the text many times.
+func TestLineDiffSmallest(t *testing.T) {
+	rnd := rand.New(rand.NewSource(3))
+	for i := range 300 {
+		// Few numbers give many equal lines, and many numbers give few.
+		numbers := 1 + rnd.Intn(1+i*3)
+		a, b := make([]int, rnd.Intn(250)), make([]int, rnd.Intn(250))
+		for i := range a {
+			a[i] = rnd.Intn(numbers)
+		}
+		for i := range b {
+			b[i] = rnd.Intn(numbers)
+		}
+		if i%3 == 0 {
+			// The same lines in another order.
+			a = rnd.Perm(200)
+			b = slices.Clone(a)
+			for range rnd.Intn(100) {
+				x, y := rnd.Intn(200), rnd.Intn(200)
+				b[x], b[y] = b[y], b[x]
+			}
+		}
+		// keep[y] is the length of the longest common list of the lines of a
+		// before x, and of the lines of b before y.
+		keep := make([]int, len(b)+1)
+		for _, l := range a {
+			before := 0
+			for y, m := range b {
+				old := keep[y+1]
+				if l == m {
+					keep[y+1] = before + 1
+				} else {
+					keep[y+1] = max(old, keep[y])
+				}
+				before = old
+			}
+		}
+		d := differ{places: make([]place, 1000)}
+		d.reset()
+		edits := 0
+		for _, c := range d.lineDiff(a, b) {
+			edits += c.a1 - c.a0 + c.b1 - c.b0
+		}
+		if want := len(a) + len(b) - 2*keep[len(b)]; edits != want {
+			t.Fatalf("%d edits, want %d\na %v\nb %v", edits, want, a, b)
+		}
 	}
 }
 

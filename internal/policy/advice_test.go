@@ -107,7 +107,7 @@ func TestRuleWarnings(t *testing.T) {
 		{"a deny rule of the template", network("sb", "tpl.example"), []string{"comes from the template"}},
 		{"a wildcard", network("", "*.blocked.example"), []string{"denies *.blocked.example, and"}},
 		{"a wildcard that is only denied in part", network("", "**.blocked.example"), nil},
-		{"a loopback address", network("", "127.0.0.1:8080"), []string{"address of the sandbox itself", "host.sandpit.internal:8080"}},
+		{"a loopback address", network("", "127.0.0.1:8080"), []string{"opens 127.0.0.1:8080 on the host, for example for an MCP server", "reaches the sandbox itself", "allow host.sandpit.internal:8080"}},
 		{"http with no connection", http("", "api.unknown.example"),
 			[]string{"No rule allows connections to api.unknown.example", "sandpit policy allow network api.unknown.example"}},
 		{"http in a sandbox", http("sb", "api.unknown.example:8443"),

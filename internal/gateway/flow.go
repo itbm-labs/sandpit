@@ -298,7 +298,7 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 	if u.dec.Action != policy.Allow || !u.byName() {
 		return nil
 	}
-	if canIntercept && f.needsIntercept(u.host, u.port, u.dec) {
+	if canIntercept && f.needsIntercept(u.host, u.ip, u.port, u.dec) {
 		return nil
 	}
 	addrs, err := f.g.checkedAddrs(f.ctx, f.sb, u)
@@ -318,13 +318,17 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 // needsIntercept tells if the gateway must decrypt TLS for the host: for a
 // credential binding, for a registry login of docker-auth@1, for HTTP rules
 // or for a host that takes only the credentials of the gateway
-// (credentials.only_injected).
-func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool {
+// (credentials.only_injected). ip is the destination when the guest gives no
+// host name. Only HTTP rules and the binding of a custom secret can be for an
+// address.
+func (f *flow) needsIntercept(host string, ip netip.Addr, port uint16, d policy.Decision) bool {
 	if d.HTTPRules {
 		return true
 	}
+	inj := f.g.opts.Injector
 	if host == "" {
-		return false
+		return ip.IsValid() && inj != nil && f.creds != nil &&
+			inj.Bound(f.creds, net.JoinHostPort(addrString(ip), strconv.Itoa(int(port))))
 	}
 	if f.g.opts.Policy.Intercept(f.sb.Name, host, port) {
 		return true
@@ -333,7 +337,7 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 	if credentials.DockerAuthFor(f.sb.ID).Intercepts(host, port) {
 		return true
 	}
-	inj, hp := f.g.opts.Injector, net.JoinHostPort(host, strconv.Itoa(int(port)))
+	hp := net.JoinHostPort(host, strconv.Itoa(int(port)))
 	return inj != nil && (inj.HostKeys(hp) != credentials.KeysAny || f.creds != nil && inj.Bound(f.creds, hp))
 }
 

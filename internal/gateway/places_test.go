@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"crypto/tls"
 	"io"
+	"log"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -114,5 +117,75 @@ func TestCustomSecretHosts(t *testing.T) {
 	}
 	if !strings.Contains(body, "only into HTTPS requests to the\nhosts of the secret. \"sandpit secret ls\" shows the hosts.") || strings.Contains(body, "one host") {
 		t.Errorf("the page:\n%s", body)
+	}
+}
+
+// TestCustomSecretAddress checks a custom secret for an IP address: the
+// gateway decrypts the connection with a certificate for the address, in the
+// tunnel of the proxy and on the transparent path, and writes the value. It
+// leaves another port of the address alone, and it checks the certificate of
+// the server.
+func TestCustomSecretAddress(t *testing.T) {
+	const real, ip, other = "real-value-of-tok", "34.100.0.90", "34.100.0.91"
+	cs, err := credentials.OpenCustomStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cs.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "tok", Hosts: []string{ip + ":8443", other}, Prefix: credentials.DefaultCustomPrefix}); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, "default: deny-all\nrules:\n  - allow: network\n    id: main\n    hosts: [\"34.100.0.0/24\"]\n", func(h *harness, o *Options) {
+		o.Injector = credentials.NewInjectorWith(h.store, cs)
+	})
+	if err := h.store.Set(secrets.ScopeGlobal, "tok", []byte(real)); err != nil {
+		t.Fatal(err)
+	}
+	h.sb.Creds.EnsureCustom(cs)
+	p := h.sb.Creds.EnvWith(h.store, cs)["TOK"]
+	seen := make(chan string, 10)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen <- r.Header.Get("X-Tok") }))
+	cfg, err := h.upCA.ServerConfig(ip, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A client of an address sends no server name, and crypto/tls then takes
+	// the first certificate.
+	cert, err := cfg.GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{*cert}}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	for _, addr := range []string{ip + ":8443", ip + ":443", other + ":443"} {
+		h.route(addr, srv.Listener.Addr().String())
+	}
+	for name, c := range map[string]*http.Client{"proxy": h.proxyClient(), "transparent": h.client(true)} {
+		t.Run(name, func(t *testing.T) {
+			resp, body := get(t, c, "GET", "https://"+ip+":8443/", nil, map[string]string{"X-Tok": p})
+			if resp.StatusCode != 200 || !signedBy(resp, h.gwRoots) {
+				t.Fatalf("%d %q, decrypted: %v", resp.StatusCode, body, signedBy(resp, h.gwRoots))
+			}
+			if got := <-seen; got != real {
+				t.Errorf("the server got %q, want the value", got)
+			}
+			// The secret is not for this port.
+			resp, body = get(t, c, "GET", "https://"+ip+"/", nil, map[string]string{"X-Tok": p})
+			if resp.StatusCode != 200 || signedBy(resp, h.gwRoots) {
+				t.Fatalf("another port: %d %q, decrypted: %v", resp.StatusCode, body, signedBy(resp, h.gwRoots))
+			}
+			if got := <-seen; got != p {
+				t.Errorf("another port: the server got %q, want the placeholder", got)
+			}
+			// The certificate of the server is for another address.
+			resp, body = get(t, c, "GET", "https://"+other+"/", nil, map[string]string{"X-Tok": p})
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Errorf("a wrong certificate: %d %q", resp.StatusCode, body)
+			}
+			if len(seen) > 0 {
+				t.Errorf("a wrong certificate: the server got %q", <-seen)
+			}
+		})
 	}
 }

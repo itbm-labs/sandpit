@@ -113,10 +113,11 @@ An agent can start such a build through an MCP server that you run on the Mac:
    $ sandpit policy allow network 127.0.0.1:9123 --sandbox claude-my-app
    ```
 
-   The command warns that `127.0.0.1` is an address of the sandbox itself. For
-   the gateway of Sandpit, it is the address of your Mac. The rule opens this
-   port for the MCP gateway, and also for each program in the sandbox that
-   asks the network proxy for it.
+   The command shows a warning: a program in the sandbox that connects to
+   `127.0.0.1` reaches the sandbox itself. For the MCP gateway of Sandpit, it
+   is the address of your Mac, so the rule is correct here. The rule also
+   opens this port for each program in the sandbox that asks the network proxy
+   for it.
 
 3. Add the server for this sandbox, and show the agent only the tools that it
    needs:

@@ -26,10 +26,15 @@ const (
 	maxDiffEdits = 1000
 	// maxDiffWork limits the steps of one lineDiff, and maxMyersWork those of
 	// one part of the texts. maxAnchorWork limits the lines that lineDiff
-	// compares to cut the texts.
+	// compares to cut the texts. The diffs of all regions that both sides
+	// changed have these limits together.
 	maxDiffWork   = 100_000_000
 	maxMyersWork  = 20_000_000
 	maxAnchorWork = 20_000_000
+	// smallDiff is the number of lines of a part of the texts that lineDiff
+	// gives to the algorithm of Myers at once. For a larger part, it first
+	// looks for the lines that each text has one time.
+	smallDiff = 64
 	// conflictJoin is the largest number of equal lines between two conflicts
 	// that become one conflict, as in Git.
 	conflictJoin = 3
@@ -56,7 +61,13 @@ func mergeText(base, host, guest []byte, known, markers bool) ([]byte, int) {
 	in := interner{}
 	b, h, g := in.split(base), in.split(host), in.split(guest)
 	m := merger{in: &in, host: h, guest: g, last: -1}
-	hs, gs := lineDiff(b, h), lineDiff(b, g)
+	d := differ{places: make([]place, len(in.text))}
+	d.reset()
+	hs := d.lineDiff(b, h)
+	d.reset()
+	gs := d.lineDiff(b, g)
+	d.reset()
+	m.differ = &d
 	pos := 0 // the next line of base
 	offH, offG := 0, 0
 	for len(hs) > 0 || len(gs) > 0 {
@@ -129,6 +140,7 @@ func (in *interner) split(data []byte) []int {
 // merger collects the parts of the result of mergeText.
 type merger struct {
 	in          *interner
+	differ      *differ
 	host, guest []int
 	parts       []mergePart
 	// last is the index of the last conflict in parts, when only equal lines
@@ -162,7 +174,7 @@ func (m *merger) change(lines []int) {
 // the conflicts, but not a few lines between two conflicts.
 func (m *merger) both(h0, h1, g0, g1 int) {
 	pos := h0
-	for _, c := range lineDiff(m.host[h0:h1], m.guest[g0:g1]) {
+	for _, c := range m.differ.lineDiff(m.host[h0:h1], m.guest[g0:g1]) {
 		m.common(m.host[pos : h0+c.a0])
 		pos = h0 + c.a1
 		n := mergePart{conflict: true, h0: h0 + c.a0, h1: h0 + c.a1, g0: g0 + c.b0, g1: g0 + c.b1}
@@ -230,10 +242,30 @@ func (m *merger) eol() string {
 	return "\n"
 }
 
+// differ compares texts as lists of line numbers of an interner. It marks the
+// deleted lines of a and the added lines of b.
+type differ struct {
+	a, b       []int
+	dels, adds []bool
+	// work and anchorWork are the rest of maxDiffWork and maxAnchorWork.
+	work, anchorWork int
+	// places has an entry for each number of the interner. All entries are
+	// empty between two calls of cut.
+	places []place
+	// trace is the memory of myers.
+	trace []int32
+}
+
+// place tells how many times a and b have a line, and where they have it last.
+type place struct{ na, nb, ia, ib int32 }
+
+// reset gives the next diffs the complete limits of work.
+func (d *differ) reset() { d.work, d.anchorWork = maxDiffWork, maxAnchorWork }
+
 // lineDiff gives the changes from the lines a to the lines b, in order. There
 // is at least one equal line between two changes.
-func lineDiff(a, b []int) []lineChange {
-	d := differ{a: a, b: b, dels: make([]bool, len(a)), adds: make([]bool, len(b)), work: maxDiffWork, anchorWork: maxAnchorWork}
+func (d *differ) lineDiff(a, b []int) []lineChange {
+	d.a, d.b, d.dels, d.adds = a, b, make([]bool, len(a)), make([]bool, len(b))
 	d.run(0, len(a), 0, len(b))
 	var out []lineChange
 	for i, j := 0, 0; i < len(a) || j < len(b); {
@@ -255,15 +287,6 @@ func lineDiff(a, b []int) []lineChange {
 	return out
 }
 
-// differ is the state of one lineDiff: it marks the deleted lines of a and
-// the added lines of b.
-type differ struct {
-	a, b       []int
-	dels, adds []bool
-	// work and anchorWork are the rest of maxDiffWork and maxAnchorWork.
-	work, anchorWork int
-}
-
 // run compares the lines a0 to a1 of a with the lines b0 to b1 of b.
 func (d *differ) run(a0, a1, b0, b1 int) {
 	for a0 < a1 && b0 < b1 && d.a[a0] == d.b[b0] {
@@ -273,21 +296,47 @@ func (d *differ) run(a0, a1, b0, b1 int) {
 		a1, b1 = a1-1, b1-1
 	}
 	if a0 < a1 && b0 < b1 {
-		if d.myers(a0, a1, b0, b1) {
-			return
-		}
-		if d.anchorWork -= a1 - a0 + b1 - b0; d.anchorWork >= 0 {
-			if anchors := uniquePairs(d.a[a0:a1], d.b[b0:b1]); len(anchors) > 0 {
-				i, j := a0, b0
-				for _, p := range anchors {
-					d.run(i, a0+p.x, j, b0+p.y)
-					i, j = a0+p.x+1, b0+p.y+1
-				}
-				d.run(i, a1, j, b1)
-				return
+		lines := a1 - a0 + b1 - b0
+		c, known := lineCut{}, false
+		cut := func() {
+			if d.anchorWork -= lines; d.anchorWork >= 0 {
+				c, known = d.cut(a0, a1, b0, b1), true
 			}
 		}
+		if lines > smallDiff {
+			// This costs much less than myers for texts with few equal
+			// lines, or with many lines in another order.
+			cut()
+		}
+		if known && c.exact {
+			i, j := a0, b0
+			for _, p := range append(c.pairs, pair{a1 - a0, b1 - b0}) {
+				d.mark(i, a0+p.x, j, b0+p.y)
+				i, j = a0+p.x+1, b0+p.y+1
+			}
+			return
+		}
+		if c.edits <= maxDiffEdits && d.myers(a0, a1, b0, b1) {
+			return
+		}
+		if !known {
+			cut()
+		}
+		if len(c.pairs) > 0 {
+			i, j := a0, b0
+			for _, p := range c.pairs {
+				d.run(i, a0+p.x, j, b0+p.y)
+				i, j = a0+p.x+1, b0+p.y+1
+			}
+			d.run(i, a1, j, b1)
+			return
+		}
 	}
+	d.mark(a0, a1, b0, b1)
+}
+
+// mark marks the lines a0 to a1 as deleted, and b0 to b1 as added.
+func (d *differ) mark(a0, a1, b0, b1 int) {
 	for i := a0; i < a1; i++ {
 		d.dels[i] = true
 	}
@@ -301,81 +350,88 @@ func (d *differ) run(a0, a1, b0, b1 int) {
 // It marks them, or gives false when they are more than maxDiffEdits or when
 // the work is too much.
 func (d *differ) myers(a0, a1, b0, b1 int) bool {
-	n, m := a1-a0, b1-b0
+	a, b := d.a[a0:a1], d.b[b0:b1]
 	budget := min(d.work, maxMyersWork)
 	d.work -= budget
 	defer func() { d.work += max(budget, 0) }()
-	limit := min(n+m, maxDiffEdits)
-	// v[k+limit+1] is the largest x on the diagonal k = x - y.
-	v := make([]int, 2*limit+3)
-	var trace [][]int
+	limit := min(len(a)+len(b), maxDiffEdits)
+	// The row e of the trace has e+1 numbers: the largest x that e edits
+	// reach on the diagonals k = x - y from -e to e, in steps of 2. So the
+	// diagonals k-1 and k+1 of the number i are i-1 and i in the row before.
+	d.trace = d.trace[:0]
+	var last []int32
 	for e := 0; e <= limit; e++ {
 		if budget -= 2*e + 1; budget < 0 {
 			return false
 		}
-		// Keep the part of v that the steps with e edits can read.
-		trace = append(trace, slices.Clone(v[limit+1-e:limit+2+e]))
-		for k := -e; k <= e; k += 2 {
-			at := k + limit + 1
+		start := len(d.trace)
+		d.trace = slices.Grow(d.trace, e+1)[:start+e+1]
+		row := d.trace[start:]
+		for i := range row {
 			x := 0
-			if e > 0 {
-				if k == -e || k != e && v[at-1] < v[at+1] {
-					x = v[at+1]
-				} else {
-					x = v[at-1] + 1
-				}
+			switch {
+			case e == 0:
+			case i == 0 || i < e && last[i-1] < last[i]:
+				x = int(last[i])
+			default:
+				x = int(last[i-1]) + 1
 			}
-			y := x - k
+			y := x + e - 2*i
 			from := x
-			for x < n && y < m && d.a[a0+x] == d.b[b0+y] {
+			for x < len(a) && y < len(b) && a[x] == b[y] {
 				x, y = x+1, y+1
 			}
 			budget -= x - from
-			v[at] = x
-			if x >= n && y >= m {
-				d.back(trace, a0, b0, n, m)
+			row[i] = int32(x)
+			if x >= len(a) && y >= len(b) {
+				d.back(e, i, a0, b0)
 				return true
 			}
 		}
+		last = row
 	}
 	return false
 }
 
-// back follows the steps of myers from the end, and marks the lines. The slice
-// trace[e] has the largest x of the diagonals -e to e before the steps with e
-// edits.
-func (d *differ) back(trace [][]int, a0, b0, x, y int) {
-	for e := len(trace) - 1; e > 0; e-- {
-		v, k := trace[e], x-y
-		prev := k - 1
-		if k == -e || k != e && v[k-1+e] < v[k+1+e] {
-			prev = k + 1
-		}
-		px := v[prev+e]
-		if prev < k {
-			// A deletion: px to px+1.
-			d.dels[a0+px] = true
+// back follows the steps of myers from the number i of the row e, the end, and
+// marks the lines.
+func (d *differ) back(e, i, a0, b0 int) {
+	for ; e > 0; e-- {
+		row := d.trace[(e-1)*e/2:]
+		if i == 0 || i < e && row[i-1] < row[i] {
+			// An added line: the diagonal k+1, so the number i.
+			d.adds[b0+int(row[i])+e-1-2*i] = true
 		} else {
-			d.adds[b0+px-prev] = true
+			i--
+			d.dels[a0+int(row[i])] = true
 		}
-		x, y = px, px-prev
 	}
 }
 
-// uniquePairs gives the longest list of pairs of equal lines that a and b
-// have one time each, in the order of both.
-func uniquePairs(a, b []int) []pair {
-	type place struct{ na, nb, ia, ib int }
-	places := map[int]place{}
+// lineCut is a result of cut.
+type lineCut struct {
+	// pairs is the longest list of pairs of equal lines that both texts have
+	// one time each, in the order of both.
+	pairs []pair
+	// edits is a number of added and deleted lines: each diff has this
+	// number or more.
+	edits int
+	// exact tells that the texts have no other equal lines. So the smallest
+	// diff keeps the lines of pairs, and no other line.
+	exact bool
+}
+
+// cut looks for the lines that the lines a0 to a1 of a and b0 to b1 of b have
+// one time each.
+func (d *differ) cut(a0, a1, b0, b1 int) lineCut {
+	a, b := d.a[a0:a1], d.b[b0:b1]
 	for i, l := range a {
-		p := places[l]
-		p.na, p.ia = p.na+1, i
-		places[l] = p
+		p := &d.places[l]
+		p.na, p.ia = p.na+1, int32(i)
 	}
 	for j, l := range b {
-		p := places[l]
-		p.nb, p.ib = p.nb+1, j
-		places[l] = p
+		p := &d.places[l]
+		p.nb, p.ib = p.nb+1, int32(j)
 	}
 	// The longest increasing subsequence of the places in b, in the order
 	// of a.
@@ -383,12 +439,13 @@ func uniquePairs(a, b []int) []pair {
 	var ends []int // ends[n] is the index in all of the best end of a list with n+1 pairs
 	var prev []int
 	for i, l := range a {
-		p := places[l]
+		p := d.places[l]
 		if p.na != 1 || p.nb != 1 {
 			continue
 		}
-		n, _ := slices.BinarySearchFunc(ends, p.ib, func(e, y int) int { return all[e].y - y })
-		all = append(all, pair{i, p.ib})
+		y := int(p.ib)
+		n, _ := slices.BinarySearchFunc(ends, y, func(e, y int) int { return all[e].y - y })
+		all = append(all, pair{i, y})
 		if n > 0 {
 			prev = append(prev, ends[n-1])
 		} else {
@@ -400,11 +457,24 @@ func uniquePairs(a, b []int) []pair {
 			ends[n] = len(all) - 1
 		}
 	}
-	out := make([]pair, len(ends))
+	// No diff keeps more lines than the longest list and all other lines
+	// that both have.
+	other := 0
+	for _, l := range a {
+		p := &d.places[l]
+		if p.na != 1 || p.nb != 1 {
+			other += int(min(p.na, p.nb))
+		}
+		*p = place{}
+	}
+	for _, l := range b {
+		d.places[l] = place{}
+	}
+	out := make([]pair, len(ends), len(ends)+1)
 	if len(ends) > 0 {
 		for i, e := len(ends)-1, ends[len(ends)-1]; i >= 0; i, e = i-1, prev[e] {
 			out[i] = all[e]
 		}
 	}
-	return out
+	return lineCut{pairs: out, edits: len(a) + len(b) - 2*(len(ends)+other), exact: other == 0}
 }

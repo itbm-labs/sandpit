@@ -87,7 +87,9 @@ func (e *Engine) RuleWarnings(r Rule) []string {
 			continue
 		}
 		if c.Kind == KindNetwork && p.IsIP() && p.Prefix.Addr().IsLoopback() {
-			add("%s is an address of the sandbox itself. For a service on the host, allow %s, and use this name in the sandbox.", p.Raw, hostServiceExample(p.Port))
+			// The gateway and its MCP servers use the address on the host.
+			// Most programs connect to it with no proxy (NO_PROXY).
+			add("The rule opens %s on the host, for example for an MCP server. But a program in the sandbox that connects to this address reaches the sandbox itself. For such a program, allow %s, and use this name in the sandbox.", p.Raw, hostServiceExample(p.Port))
 		}
 		if c.Kind == KindHTTP && !st.mayReach(r.Sandbox, p) && !e.impl.approvalsOn(st) {
 			add("No rule allows connections to %s, so this http rule has no effect. To allow the connections, run: sandpit policy allow network %s%s", p.Raw, shellPattern(p.Raw), scope)

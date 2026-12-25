@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // lookupFunc is a Resolver that gives the number of the call, from 1.
@@ -35,8 +38,9 @@ func waitAnswer(ctx context.Context, d time.Duration) ([]netip.Addr, error) {
 	}
 }
 
-// One lost DNS packet does not fail a lookup, a slow DNS server still gets
-// five seconds, and an answer is never asked for again.
+// Two lost DNS packets do not fail a lookup, a slow DNS server still gets
+// five seconds for a connection, and an answer is never asked for again. A
+// DNS query of the guest has less time (dnsAnswerTimeout).
 func TestLookupHostRetry(t *testing.T) {
 	const never = time.Hour
 	notFound := &net.DNSError{Err: "no such host", Name: "example.com", IsNotFound: true}
@@ -45,26 +49,39 @@ func TestLookupHostRetry(t *testing.T) {
 		f    func(ctx context.Context, call int) ([]netip.Addr, error)
 		// cancel is the time at which the caller gives up, or zero.
 		cancel time.Duration
-		calls  int
-		took   time.Duration
-		ok     bool
+		// limit is the time that the caller gives, or zero.
+		limit time.Duration
+		calls int
+		took  time.Duration
+		ok    bool
 	}{
-		{name: "answer", calls: 1, took: time.Second, ok: true,
-			f: func(ctx context.Context, _ int) ([]netip.Addr, error) { return waitAnswer(ctx, time.Second) }},
-		{name: "lost packet", calls: 2, took: 2*time.Second + 10*time.Millisecond, ok: true,
+		{name: "answer", calls: 1, took: 900 * time.Millisecond, ok: true,
+			f: func(ctx context.Context, _ int) ([]netip.Addr, error) { return waitAnswer(ctx, 900*time.Millisecond) }},
+		{name: "lost packet", calls: 2, took: time.Second + 10*time.Millisecond, ok: true, limit: dnsAnswerTimeout,
 			f: func(ctx context.Context, call int) ([]netip.Addr, error) {
 				if call == 1 {
 					return waitAnswer(ctx, never)
 				}
 				return waitAnswer(ctx, 10*time.Millisecond)
 			}},
-		{name: "slow server", calls: 2, took: 6900 * time.Millisecond, ok: true,
+		{name: "two lost packets", calls: 3, took: 2*time.Second + 10*time.Millisecond, ok: true, limit: dnsAnswerTimeout,
+			f: func(ctx context.Context, call int) ([]netip.Addr, error) {
+				if call <= 2 {
+					return waitAnswer(ctx, never)
+				}
+				return waitAnswer(ctx, 10*time.Millisecond)
+			}},
+		{name: "slow server", calls: 3, took: 6900 * time.Millisecond, ok: true,
 			f: func(ctx context.Context, _ int) ([]netip.Addr, error) { return waitAnswer(ctx, 4900*time.Millisecond) }},
-		{name: "no server", calls: 2, took: 7 * time.Second,
+		{name: "no server", calls: 3, took: 7 * time.Second,
 			f: func(ctx context.Context, _ int) ([]netip.Addr, error) { return waitAnswer(ctx, never) }},
+		{name: "no server for a DNS query", calls: 3, took: 4 * time.Second, limit: dnsAnswerTimeout,
+			f: func(ctx context.Context, _ int) ([]netip.Addr, error) { return waitAnswer(ctx, never) }},
+		{name: "little time", calls: 1, took: 1900 * time.Millisecond, ok: true, limit: 2 * time.Second,
+			f: func(ctx context.Context, _ int) ([]netip.Addr, error) { return waitAnswer(ctx, 1900*time.Millisecond) }},
 		{name: "no such host", calls: 1,
 			f: func(context.Context, int) ([]netip.Addr, error) { return nil, notFound }},
-		{name: "caller gives up", calls: 1, took: time.Second, cancel: time.Second,
+		{name: "caller gives up", calls: 1, took: 500 * time.Millisecond, cancel: 500 * time.Millisecond,
 			f: func(ctx context.Context, _ int) ([]netip.Addr, error) { return waitAnswer(ctx, never) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -73,6 +90,10 @@ func TestLookupHostRetry(t *testing.T) {
 				g := &gw{res: res}
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
+				if c.limit > 0 {
+					ctx, cancel = context.WithTimeout(ctx, c.limit)
+					defer cancel()
+				}
 				if c.cancel > 0 {
 					time.AfterFunc(c.cancel, cancel)
 				}
@@ -94,14 +115,107 @@ func TestLookupHostRetry(t *testing.T) {
 			})
 		})
 	}
-	if lookupTimeout >= dnsTimeout {
-		t.Errorf("lookupTimeout %v is not shorter than dnsTimeout %v", lookupTimeout, dnsTimeout)
+}
+
+// slowHook is a decision hook that allows each name after a time.
+type slowHook time.Duration
+
+func (h slowHook) Name() string { return "slow" }
+
+func (h slowHook) Decide(ctx context.Context, _ policy.Request) (policy.Action, error) {
+	select {
+	case <-time.After(time.Duration(h)):
+		return policy.Allow, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }
 
-// The second try sends a new query, also with the resolver of Go, which
-// joins lookups of the same name that run at the same time. The DNS server
-// of the test loses each query that comes before the second try.
+// The resolver of the guest gives up after 5 seconds. So the gateway answers
+// before, also when the packets of the host get lost, or when no DNS server
+// answers. A decision hook uses a part of the same time.
+func TestDNSAnswerTime(t *testing.T) {
+	const guestTimeout = 5 * time.Second
+	h := newHarness(t, "default: deny-all\nrules:\n  - allow: network\n    id: main\n    hosts: [\"allowed.example\"]\n", withHooks(slowHook(1500*time.Millisecond)))
+	st := h.gw.impl.state(h.sb.ID)
+	for _, c := range []struct {
+		name, host string
+		qtype      uint16
+		lost       int // the number of lookups with no answer
+		rcode      int
+		most       time.Duration
+	}{
+		{"two lost packets", "allowed.example", dns.TypeA, 2, dns.RcodeSuccess, 2100 * time.Millisecond},
+		{"no server", "allowed.example", dns.TypeA, 100, dns.RcodeServerFailure, 4 * time.Second},
+		{"no server, TXT", "allowed.example", dns.TypeTXT, 100, dns.RcodeServerFailure, 4 * time.Second},
+		{"hook and a lost packet", "hooked.example", dns.TypeA, 1, dns.RcodeSuccess, 2600 * time.Millisecond},
+		{"hook and no server", "hooked.example", dns.TypeA, 100, dns.RcodeServerFailure, 4 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h.gw.impl.res = &lostResolver{lookupFunc{f: func(ctx context.Context, call int) ([]netip.Addr, error) {
+					if call <= c.lost {
+						return waitAnswer(ctx, time.Hour)
+					}
+					return []netip.Addr{netipMust(ipAllowed)}, nil
+				}}}
+				guest, conn := net.Pipe()
+				defer guest.Close()
+				start := time.Now()
+				go func() {
+					defer conn.Close()
+					h.gw.impl.handleDNS(t.Context(), h.sb, st, helperproto.StreamHeader{Transport: "udp"}, conn)
+				}()
+				q, err := question(c.host, c.qtype).Pack()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := helperproto.WriteFrame(guest, q); err != nil {
+					t.Fatal(err)
+				}
+				var ans dns.Msg
+				b, err := helperproto.ReadFrame(guest)
+				if err != nil || ans.Unpack(b) != nil {
+					t.Fatalf("no answer after %v: %v", time.Since(start), err)
+				}
+				took := time.Since(start)
+				if ans.Rcode != c.rcode || (len(ans.Answer) == 1) != (c.rcode == dns.RcodeSuccess) {
+					t.Errorf("answer %v", &ans)
+				}
+				if took > c.most || took > guestTimeout-500*time.Millisecond {
+					t.Errorf("the answer took %v, want at most %v", took, c.most)
+				}
+			})
+		})
+	}
+}
+
+// lostResolver is a RecordResolver whose DNS packets get lost.
+type lostResolver struct{ lookupFunc }
+
+func (l *lostResolver) LookupTXT(ctx context.Context, _ string) ([]string, error) {
+	_, err := l.LookupNetIP(ctx, "", "")
+	return nil, err
+}
+
+func (l *lostResolver) LookupCNAME(ctx context.Context, _ string) (string, error) {
+	_, err := l.LookupNetIP(ctx, "", "")
+	return "", err
+}
+
+func (l *lostResolver) LookupMX(ctx context.Context, _ string) ([]*net.MX, error) {
+	_, err := l.LookupNetIP(ctx, "", "")
+	return nil, err
+}
+
+func (l *lostResolver) LookupSRV(ctx context.Context, _, _, _ string) (string, []*net.SRV, error) {
+	_, err := l.LookupNetIP(ctx, "", "")
+	return "", nil, err
+}
+
+// Each try sends a new query, also with the resolver of Go, which joins
+// lookups of the same name that run at the same time. The DNS server of the
+// test loses each query that comes before the third try.
 func TestLookupHostNetResolver(t *testing.T) {
 	old := lookupRetry
 	lookupRetry = 200 * time.Millisecond
@@ -120,7 +234,7 @@ func TestLookupHostNetResolver(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if tries.Load() < 2 {
+			if tries.Load() < 3 {
 				continue
 			}
 			var req, resp dns.Msg
