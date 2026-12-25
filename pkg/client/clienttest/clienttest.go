@@ -846,7 +846,7 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 			op.Progress = ptr(fmt.Sprintf("step %d", s.opSeen[id]))
 			if (op.Kind == api.OperationKindTemplatePull || s.opPulls[id]) && !s.NoDownload {
 				// The last poll has the whole download.
-				op.Progress = ptr("downloading the layers")
+				op.Progress = ptr("downloading layer 2/2 (32 B)")
 				op.Download = &api.Download{DoneBytes: pullBytes * int64(s.opSeen[id]) / int64(s.OpPolls), TotalBytes: pullBytes}
 			}
 		}

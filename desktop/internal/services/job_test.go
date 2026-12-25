@@ -186,6 +186,9 @@ func TestJobFirstSandbox(t *testing.T) {
 		if ev.TotalBytes > 0 && ev.Phase == PhaseDownload && ev.DoneBytes <= ev.TotalBytes {
 			bytes = max(bytes, ev.DoneBytes)
 		}
+		if ev.TotalBytes > 0 && ev.Detail != "" {
+			t.Errorf("the bytes of all layers have the text %q", ev.Detail)
+		}
 	}
 	if bytes == 0 {
 		t.Error("no event shows the bytes of the download")

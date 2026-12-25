@@ -775,6 +775,11 @@ func (s *jobs) showOperation(j *job, op *api.Operation) {
 		if d := op.Download; d != nil && d.TotalBytes > 0 {
 			i.TotalBytes = d.TotalBytes
 			i.DoneBytes = min(max(d.DoneBytes, 0), d.TotalBytes)
+			// The daemon names the layer that started last. Beside the
+			// bytes of all layers, its size only confuses.
+			if strings.HasPrefix(i.Detail, "downloading layer ") {
+				i.Detail = ""
+			}
 		}
 		if op.Kind != api.OperationKindSandboxCreate {
 			return
