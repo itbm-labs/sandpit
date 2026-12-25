@@ -545,7 +545,7 @@ func TestTemplateBuildOfficialOldDaemon(t *testing.T) {
 			h.srv.Info.Features = nil
 			h.srv.Info.Version = "0.0.9"
 			h.srv.Unlock()
-			mustRun(1, "template", "build", "--official", "kiro")
+			mustRun(125, "template", "build", "--official", "kiro")
 			if !strings.Contains(h.errs(), "the daemon has version 0.0.9, which cannot make the official templates") || !strings.Contains(h.errs(), tc.hint) {
 				t.Errorf("stderr = %q", h.errs())
 			}

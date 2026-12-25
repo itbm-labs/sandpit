@@ -77,9 +77,9 @@ func (a *app) cancelOp(ctx context.Context, c *client.Client, opID string, t can
 		a.infof("The %s completed before the cancel.", t.what)
 		return final, nil
 	case isCancelled(final):
-		return final, &cmdError{msg: "the " + t.what + " was cancelled", hint: t.done}
+		return final, &stopError{code: exitInterrupted, msg: "the " + t.what + " was cancelled", hint: t.done}
 	case !ended(final):
-		return final, &cmdError{msg: "the daemon did not stop the " + t.what + " yet: " + oneLine(apiMessage(err)), hint: t.goesOn}
+		return final, &stopError{code: exitInterrupted, msg: "the daemon did not stop the " + t.what + " yet: " + oneLine(apiMessage(err)), hint: t.goesOn}
 	}
 	return final, err
 }

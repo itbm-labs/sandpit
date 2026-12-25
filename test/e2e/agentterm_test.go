@@ -73,7 +73,7 @@ const (
 // agents-latest.yml run the test with the smoke test, also on the newest
 // version of each agent.
 func TestAgentSmokeTerminal(t *testing.T) {
-	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
+	m, err := parseTemplateRefs(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
 	if err != nil {
 		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
 	}

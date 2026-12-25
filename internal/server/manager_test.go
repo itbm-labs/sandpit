@@ -584,8 +584,12 @@ func TestRealManagerFlow(t *testing.T) {
 	if info.SandboxesTotal != 1 || info.SandboxesRunning != 1 {
 		t.Errorf("info counts %d/%d", info.SandboxesRunning, info.SandboxesTotal)
 	}
-	if !slices.Contains(deref(info.Features), api.FeatureOfficialTemplates) || !slices.Contains(deref(info.Features), api.FeatureAgentVersions) {
-		t.Errorf("info features %v", deref(info.Features))
+	features := []string{
+		api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
+		api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
+	}
+	if got := deref(info.Features); !slices.Equal(got, features) {
+		t.Errorf("info features %v, want %v", got, features)
 	}
 	var df api.DiskUsage
 	e.expect(http.StatusOK, http.MethodGet, "/v1/system/df", nil, &df)

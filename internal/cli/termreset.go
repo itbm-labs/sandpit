@@ -69,6 +69,25 @@ func (m *modeWriter) reset(running bool) {
 	_, _ = m.w.Write(undo)
 }
 
+// restart makes the terminal ready for a new connection to the same session
+// (reattach). The guest agent sends the modes and the last output of the
+// session again, so the modes go back first: some of them, for example those
+// of the keyboard, are a stack. The clear of the screen is for a program on
+// the main screen. Another program goes back to its own screen.
+func (m *modeWriter) restart() {
+	m.lock <- struct{}{}
+	defer func() { <-m.lock }()
+	if m.ended {
+		return
+	}
+	undo := m.modes.Undo()
+	if !m.modes.Alternate() {
+		undo = append(undo, clearScreen...)
+	}
+	m.modes = termmode.Tracker{}
+	_, _ = m.w.Write(undo)
+}
+
 // end drops the output from now on, and writes nothing. It is for a
 // terminal that is gone.
 func (m *modeWriter) end() {

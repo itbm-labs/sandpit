@@ -118,8 +118,8 @@ func TestCpStarts(t *testing.T) {
 	}{
 		{[]string{"cp", "--no-start", "box:/out", "dest"}, 125, api.SandboxStateStopped},
 		{[]string{"cp", "--no-start", "-", "box:/tmp"}, 125, api.SandboxStateStopped},
-		{[]string{"cp", "nothere", "box:/tmp"}, 1, api.SandboxStateStopped},
-		{[]string{"cp", "box:/out", "missing/x"}, 1, api.SandboxStateStopped},
+		{[]string{"cp", "nothere", "box:/tmp"}, 125, api.SandboxStateStopped},
+		{[]string{"cp", "box:/out", "missing/x"}, 125, api.SandboxStateStopped},
 		{[]string{"cp", "box:/out", "dest"}, 0, api.SandboxStateRunning},
 		{[]string{"cp", "a.txt", "box:/tmp"}, 0, api.SandboxStateRunning},
 		{[]string{"cp", "-", "box:/tmp"}, 0, api.SandboxStateRunning},

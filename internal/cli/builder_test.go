@@ -177,9 +177,9 @@ func TestBuilderDiskSpace(t *testing.T) {
 		builders  int
 		want, not string
 	}{
-		"no space before the build": {free: func(int64) int64 { return archiveMargin - 1 }, code: 1,
+		"no space before the build": {free: func(int64) int64 { return archiveMargin - 1 }, code: 125,
 			want: ": 256.0 MiB free, 256.0 MiB needed\nHint: Free some disk space, then run the command again."},
-		"no space for the archive": {free: func(n int64) int64 { return archiveMargin + n - 1 }, code: 1, builders: 1,
+		"no space for the archive": {free: func(n int64) int64 { return archiveMargin + n - 1 }, code: 125, builders: 1,
 			want: "Error: not enough free disk space for the image archive of the build in "},
 		"exact": {free: func(n int64) int64 { return archiveMargin + n }, builders: 1,
 			want: "Warning: "},

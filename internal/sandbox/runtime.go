@@ -232,7 +232,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{}}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 5
+	n := 6 // helperLoop, logLoop, fsLoop, readyLoop, and the two calls at the end
 	rt.guard = guard
 	if guard != nil {
 		n++

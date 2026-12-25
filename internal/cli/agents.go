@@ -327,7 +327,7 @@ var updateTexts = cancelTexts{
 
 // errUpdateCancelled is the error of an agent update that Ctrl-C
 // cancelled.
-var errUpdateCancelled = &cmdError{msg: "the agent update was cancelled", hint: updateTexts.done}
+var errUpdateCancelled = &stopError{code: exitInterrupted, msg: "the agent update was cancelled", hint: updateTexts.done}
 
 // updateAgents is agent update. With no names, it updates each agent that
 // the user has: one with a template on the host, or with a version in the

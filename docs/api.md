@@ -535,8 +535,8 @@ $ curl --unix-socket "$SOCK" -X PATCH \
 ```
 
 The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
-`remove_mounts`, `add_shadows`, `remove_shadows`, `restart_policy`,
-`idle_timeout_seconds` and `auto_remove`.
+`remove_mounts`, `allow_sensitive_folders`, `add_shadows`, `remove_shadows`,
+`restart_policy`, `idle_timeout_seconds` and `auto_remove`.
 
 - `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at once. The
   other settings apply at the next start. While the sandbox runs, `pending`
@@ -544,7 +544,9 @@ The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
 - The disk limit of a microVM can only grow: a smaller `disk_bytes` gives
   `400 invalid_argument`.
 - `add_mounts` replaces the extra mount with the same `destination`.
-  `remove_mounts` lists guest paths. Neither can change the workspace.
+  `remove_mounts` lists guest paths. Neither can change the workspace. A
+  folder in `add_mounts` that is a home folder, or that has keys or logins,
+  needs `allow_sensitive_folders` and the `admin` scope, as at a create.
 - The mounts and the shadow folders of a sandbox with kits cannot change.
 
 ### The sandbox object
@@ -818,7 +820,7 @@ names in `features` of `GET /v1/system/info` before you use them:
 | Feature | Fields |
 | --- | --- |
 | `agent-run` | `agent_args`, `resume`, `prompt` and `headless` of an exec, and `start_agent` of a create and a start |
-| `sensitive-folders` | `allow_sensitive_folders` |
+| `sensitive-folders` | `allow_sensitive_folders` of a create and an update |
 | `agent-config` | `agent_config` of a create |
 
 ### Attach

@@ -121,3 +121,29 @@ func TestHomeHoldsSandpit(t *testing.T) {
 		t.Errorf("error = %+v", xerr)
 	}
 }
+
+// An update with a new mount has the same check as a create.
+func TestUpdateSensitiveMount(t *testing.T) {
+	ctx := context.Background()
+	home := testHome(t)
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: filepath.Join(home, "code", "app")})
+	req := UpdateRequest{AddMounts: []backend.Mount{{Source: filepath.Join(home, ".ssh"), Destination: "~/keys", ReadOnly: true}}}
+	_, err := te.m.Update(ctx, sb.ID, req)
+	if xerr := wantCode(t, err, CodeForbidden); xerr.Reason != ReasonSensitiveFolder || !strings.Contains(xerr.Message, "~/.ssh (SSH keys)") {
+		t.Errorf("error = %+v", xerr)
+	}
+	req.AllowSensitive = true
+	got, err := te.m.Update(ctx, sb.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, guest, _, _ := te.mi.agentIdentity(sb)
+	if n := len(got.Mounts); n != 2 || got.Mounts[1].Destination != guest+"/keys" {
+		t.Errorf("mounts = %+v", got.Mounts)
+	}
+	// The same path removes it.
+	if got, err = te.m.Update(ctx, sb.ID, UpdateRequest{RemoveMounts: []string{"~/keys"}}); err != nil || len(got.Mounts) != 1 {
+		t.Errorf("remove: %+v, %v", got, err)
+	}
+}

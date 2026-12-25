@@ -91,7 +91,8 @@ func createOption(f string) string {
 
 // cancelCreate cancels the create op on the daemon after Ctrl-C, and waits
 // for its end. ctx is at its end. The error tells what happened to the
-// sandbox. name is the name in the request, or "".
+// sandbox, and it has the exit code of the signal when the daemon cancelled
+// the create. name is the name in the request, or "".
 func (a *app) cancelCreate(ctx context.Context, c *client.Client, op *api.Operation, name string) error {
 	ctx = context.WithoutCancel(ctx)
 	cctx, cancel := context.WithTimeout(ctx, createCancelTimeout)
@@ -127,12 +128,14 @@ func (a *app) cancelCreate(ctx context.Context, c *client.Client, op *api.Operat
 	final, err := c.Wait(wctx, op.Id)
 	switch {
 	case err == nil:
-		return &cmdError{
+		return &stopError{
+			code: exitInterrupted,
 			msg:  fmt.Sprintf("the create of sandbox %s completed before the cancel", name),
 			hint: "If you do not need the sandbox, remove it with: sandpit rm -f " + name,
 		}
 	case wctx.Err() != nil:
-		return &cmdError{
+		return &stopError{
+			code: exitInterrupted,
 			msg:  fmt.Sprintf("the create of sandbox %s was cancelled", name),
 			hint: "The daemon still removes the sandbox. Look for it with: sandpit ls",
 		}
@@ -148,7 +151,7 @@ func (a *app) cancelCreate(ctx context.Context, c *client.Client, op *api.Operat
 		if e := str(sb.Error); e != "" {
 			msg += ": " + oneLine(e)
 		}
-		return &cmdError{msg: msg, hint: "If you do not need the sandbox, remove it with: sandpit rm -f " + name}
+		return &stopError{code: exitInterrupted, msg: msg, hint: "If you do not need the sandbox, remove it with: sandpit rm -f " + name}
 	}
-	return &cmdError{msg: fmt.Sprintf("the create was cancelled, and sandbox %s was removed", name)}
+	return &stopError{code: exitInterrupted, msg: fmt.Sprintf("the create was cancelled, and sandbox %s was removed", name)}
 }

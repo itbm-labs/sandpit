@@ -133,10 +133,10 @@ func TestAgentUpdateCheck(t *testing.T) {
 	h.srv.Unlock()
 	h.mustRun(0, "agent", "update", "--check")
 	hasTexts(t, "stderr", h.errs(), "Warning: cannot get the newest version of codex:\\nno route\n", "Newer versions: claude 2.2.0.")
-	h.mustRun(1, "agent", "update", "--check", "codex")
+	h.mustRun(125, "agent", "update", "--check", "codex")
 	hasTexts(t, "stderr", h.errs(), "Error: Sandpit could not get the newest versions\n", "Hint: Check the network")
 
-	h.mustRun(1, "agent", "update", "--check", "nope")
+	h.mustRun(125, "agent", "update", "--check", "nope")
 	hasTexts(t, "stderr", h.errs(), `Error: unknown agent "nope"`, "Use one of these names: claude, codex, shell")
 	if got := h.updates(); len(got) != 0 {
 		t.Errorf("a check starts updates: %+v", got)
@@ -209,7 +209,7 @@ func TestAgentUpdate(t *testing.T) {
 func TestAgentUpdateAll(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AgentNewest = map[string]string{"claude": "2.2.0", "codex": "0.101.0"}
-	h.mustRun(1, "agent", "update")
+	h.mustRun(125, "agent", "update")
 	hasTexts(t, "stderr", h.errs(), "Error: no agent has a template on the host", "Hint: Name the agent, for example: sandpit agent update claude\n")
 
 	h.setAgent("claude", func(a *api.AgentInfo) { a.TemplateReady = true })
@@ -243,7 +243,7 @@ func TestAgentUpdateErrors(t *testing.T) {
 		h.mustRun(125, append([]string{"agent", "update"}, tt.args...)...)
 		hasTexts(t, "stderr", h.errs(), tt.want)
 	}
-	h.mustRun(1, "agent", "update", "claude", "nope")
+	h.mustRun(125, "agent", "update", "claude", "nope")
 	hasTexts(t, "stderr", h.errs(), `Error: unknown agent "nope"`)
 	h.mustRun(125, "agent", "update", "shell")
 	hasTexts(t, "stderr", h.errs(), "Error: the agent shell has no version")
@@ -290,7 +290,7 @@ func TestAgentOldDaemon(t *testing.T) {
 			h.srv.Info.Features = &[]string{api.FeatureOfficialTemplates}
 			h.srv.Unlock()
 			for _, args := range [][]string{{"ls"}, {"update"}, {"update", "claude"}, {"update", "--check"}} {
-				mustRun(1, append([]string{"agent"}, args...)...)
+				mustRun(125, append([]string{"agent"}, args...)...)
 				hasTexts(t, "stderr", h.errs(), "Error: the daemon does not know the versions of the agents, because it is older than this CLI\n", tc.hint)
 			}
 		})
@@ -318,7 +318,7 @@ func TestAgentUpdateCancel(t *testing.T) {
 			waitUntil(t, "the wait for the update", func() bool { return running() != "" })
 			id := running()
 			waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-			if code := <-done; code != 1 {
+			if code := <-done; code != exitInterrupted {
 				t.Errorf("exit %d", code)
 			}
 			hasTexts(t, "stderr", h.errs(), "Error: the agent update was cancelled\n", "sandpit agent ls")

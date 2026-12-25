@@ -66,7 +66,7 @@ func TestCreateCancel(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			h := newHarness(t)
 			code, id := h.interrupt(api.OperationKindSandboxCreate, args...)
-			if code != 1 || cancels(h, id) != 1 || h.sandboxCount() != 0 {
+			if code != exitInterrupted || cancels(h, id) != 1 || h.sandboxCount() != 0 {
 				t.Errorf("exit %d, %d cancels, %d sandboxes", code, cancels(h, id), h.sandboxCount())
 			}
 			hasTexts(t, "stderr", h.errs(), "Cancelling the create of sandbox box.", "Error: the create was cancelled, and sandbox box was removed\n")
@@ -87,7 +87,7 @@ func TestCreateKitApprovalCancel(t *testing.T) {
 	go func() { done <- h.run("create", "claude", "--name", "box", "--kit", "acme/kit:1") }()
 	waitUntil(t, "the question", func() bool { return strings.Contains(h.errs(), "[y/a/N] ") })
 	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-	if code := <-done; code != 1 || h.sandboxCount() != 0 {
+	if code := <-done; code != exitInterrupted || h.sandboxCount() != 0 {
 		t.Errorf("exit %d, %d sandboxes", code, h.sandboxCount())
 	}
 	hasTexts(t, "stderr", h.errs(), "Error: the create was cancelled, and sandbox box was removed\n")
@@ -112,7 +112,7 @@ func TestTemplatePullCancel(t *testing.T) {
 		h.srv.Lock()
 		n := len(h.srv.Templates)
 		h.srv.Unlock()
-		if code != 1 || cancels(h, id) != 1 || n != 0 {
+		if code != exitInterrupted || cancels(h, id) != 1 || n != 0 {
 			t.Errorf("%q: exit %d, %d cancels, %d templates", tc.args, code, cancels(h, id), n)
 		}
 		hasTexts(t, "stderr", h.errs(), "Error: "+tc.want+"\n")

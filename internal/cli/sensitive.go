@@ -50,7 +50,7 @@ func (a *app) knownDaemon(ctx context.Context, c *client.Client) (*api.SystemInf
 // allowSensitive asks for the sensitive folders of a create request on this
 // computer. When the user accepts them, or gave the flag, the request tells
 // it to the daemon. The flag does not help for a folder that the daemon never
-// accepts, so the error for it comes here, before a login and a build.
+// accepts, so the error for it comes here, before a login.
 func (a *app) allowSensitive(ctx context.Context, c *client.Client, req *api.SandboxCreate) error {
 	ws := ""
 	if req.Workspace != nil && req.Worktree == nil && (req.Mode == nil || *req.Mode != api.Mountless) {

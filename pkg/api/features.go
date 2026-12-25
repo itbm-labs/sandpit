@@ -19,9 +19,9 @@ const (
 	// agent_args, resume, prompt and headless of ExecCreate, and
 	// start_agent of a create and a start.
 	FeatureAgentRun = "agent-run"
-	// FeatureSensitiveFolders tells that the daemon refuses a create with
-	// the home folder or a folder with keys, and that a create has
-	// allow_sensitive_folders.
+	// FeatureSensitiveFolders tells that the daemon refuses a create and a
+	// new mount of an update with the home folder or a folder with keys, and
+	// that both have allow_sensitive_folders.
 	FeatureSensitiveFolders = "sensitive-folders"
 	// FeatureAgentConfig tells that the daemon can share the configuration
 	// files of the user for an agent (agent_config).

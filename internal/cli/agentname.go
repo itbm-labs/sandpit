@@ -41,8 +41,8 @@ func agentName(word string) string {
 }
 
 // checkAgent refuses an agent that does not exist, before the CLI asks for a
-// login or builds a template. A daemon of another version can know more
-// agents, so it decides itself.
+// login. A daemon of another version can know more agents, so it decides
+// itself.
 func (a *app) checkAgent(ctx context.Context, c *client.Client, cmd *cobra.Command, agent string) error {
 	if _, ok := agents.Lookup(agent); ok {
 		return nil

@@ -489,7 +489,10 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	} else {
 		info.Uid = ptr(os.Getuid())
 	}
-	info.Features = ptr([]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates})
+	info.Features = ptr([]string{
+		api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
+		api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
+	})
 	info.ApiAddress = ptr(apiAddress(p.Socket()))
 	info.DefaultBackend = <-defBackend
 	if s.mgr != nil {
@@ -501,7 +504,6 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)
 	s.fillSystemInfoOrg(&info)
-	info.Features = ptr([]string{api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig})
 	writeJSON(w, http.StatusOK, info)
 }
 

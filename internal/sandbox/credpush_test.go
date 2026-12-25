@@ -31,6 +31,7 @@ func startAgent(te *testEnv, agent, name string, features ...string) *Sandbox {
 	}
 	sb := te.create(CreateRequest{Agent: agent, Workspace: workspaceDir(te.t, name)})
 	te.drv.guest(sb.ID).setForward(features, nil)
+	te.drv.guest(sb.ID).keepAgent()
 	te.mustOp(te.m.Start(bg, sb.Name))
 	return te.get(sb.Name)
 }

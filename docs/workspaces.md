@@ -522,7 +522,7 @@ $ sandpit run claude --mode mountless
 
 With no terminal, or with `--no-input`, the command stops. To accept the
 folder with no question, add `--allow-sensitive-folders` to `sandpit run`,
-`sandpit create`, `sandpit env up` or `sandpit move`.
+`sandpit create`, `sandpit update`, `sandpit env up` or `sandpit move`.
 
 A sandbox must never see the folders of Sandpit. So you cannot use a folder
 that holds one of them, also not with `--allow-sensitive-folders`. Your home
@@ -540,8 +540,9 @@ The settings are in `~/.config/sandpit`, so `~/.config` has the same limit.
 The daemon does the same check for each client. The desktop app asks in a
 dialog of its own. A request to the API gets `403 forbidden` with
 the reason `sensitive_folder`, and `allow_sensitive_folders` accepts the
-folder. The check is only for a new sandbox. A sandbox that you made with
-an earlier version keeps its folders.
+folder. The check is only for a new sandbox, and for a folder that
+`sandpit update --mount` adds. A sandbox that you made with an earlier version
+keeps its folders.
 
 The check knows only the usual places. Look at the files of a folder
 before you give it to an agent.

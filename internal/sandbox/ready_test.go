@@ -140,7 +140,7 @@ func TestGuestNotReady(t *testing.T) {
 		t.Helper()
 		e := wantCode(t, err, CodeUnavailable)
 		want := `sandbox box is not ready after 200ms: the guest is still at the step "prepare the`
-		if !strings.HasPrefix(e.Message, want) || strings.ContainsRune(e.Message, 0x1b) || !strings.Contains(e.Hint, "vmm.log") {
+		if !strings.HasPrefix(e.Message, want) || strings.ContainsRune(e.Message, 0x1b) || !strings.Contains(e.Hint, "sandpit logs box") {
 			t.Errorf("%s: %q, hint %q", what, e.Message, e.Hint)
 		}
 	}

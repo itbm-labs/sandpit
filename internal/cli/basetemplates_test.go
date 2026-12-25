@@ -31,7 +31,7 @@ func TestBaseTemplateOldDaemon(t *testing.T) {
 			h.srv.Info.Features = &[]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions}
 			h.srv.Info.Version = "0.0.9"
 			h.srv.Unlock()
-			h.mustRun(1, args...)
+			h.mustRun(125, args...)
 			if !strings.Contains(h.errs(), "Error: the daemon has version 0.0.9, which does not know the base template docker of this CLI (version ") ||
 				!strings.Contains(h.errs(), "sandpit daemon restart") {
 				t.Errorf("stderr = %q", h.errs())

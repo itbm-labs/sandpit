@@ -473,9 +473,6 @@ sandbox of the folder that has these kits.
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
-To cancel the create of a new sandbox, press Ctrl-C. The daemon then removes
-the sandbox.
-
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. When the daemon restarts, run connects to the agent again.
 Run returns the exit code of the agent.
@@ -643,6 +640,9 @@ the sandbox again. --rm-mount and --rm-shadow remove a mount and a shadow
 folder. The data of a shadow folder stays on the disk of the sandbox, and it
 comes back when you add the folder again.
 
+A mount of your home folder or of a folder with keys needs your answer, as in
+sandpit run. To accept it with no question, add --allow-sensitive-folders.
+
 Update cannot change the agent, the workspace, the mode, the template or the
 backend. Make a new sandbox to change them. To change the kits of a sandbox,
 use sandpit recreate.
@@ -653,6 +653,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a --mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--cpus N` | Number of CPUs. |
 | `--disk STRING` | Disk limit, for example 64GiB; the disk of a microVM can only grow. |
 | `-e, --env STRING` | Environment variable K=V to set for the agent (repeatable). |
@@ -2480,8 +2481,7 @@ Prune frees the disk space of templates. It removes:
   - with --all, also each other template that no sandbox uses
 
 It asks first when it removes templates. The next sandbox that needs a removed
-template pulls it again. An official agent template that you remove is built
-again, and this can take some minutes.
+template downloads it again.
 
 Prune does not remove kits. See sandpit kit rm.
 

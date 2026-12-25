@@ -148,3 +148,23 @@ func TestEnvUpSensitiveFolder(t *testing.T) {
 	}
 	h.mustRun(0, "env", "up", "--yes", "--allow-sensitive-folders")
 }
+
+// update asks for a sensitive folder too.
+func TestUpdateSensitiveFolder(t *testing.T) {
+	h, home, project := sensitiveHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", Workspace: &project, Mounts: []api.Mount{{Source: project, Destination: project}}})
+	mount := filepath.Join(home, ".ssh") + ":~/.ssh:ro"
+	h.mustRun(125, "update", "box", "--mount", mount)
+	if !strings.Contains(h.errs(), "~/.ssh (SSH keys)") || !strings.Contains(h.errs(), "--allow-sensitive-folders") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if n := len(h.srv.RequestsTo("PATCH", "/v1/sandboxes/box")); n != 0 {
+		t.Fatalf("%d update requests", n)
+	}
+	h.mustRun(0, "update", "box", "--mount", mount, "--allow-sensitive-folders")
+	var req api.SandboxUpdate
+	h.body("PATCH", "/v1/sandboxes/box", &req)
+	if req.AllowSensitiveFolders == nil || !*req.AllowSensitiveFolders {
+		t.Errorf("request = %+v", req)
+	}
+}

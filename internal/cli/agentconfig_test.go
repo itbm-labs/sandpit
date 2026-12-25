@@ -128,7 +128,7 @@ func TestAgentConfigFlag(t *testing.T) {
 	// A daemon of an earlier version.
 	h.srv.Info.Features = &[]string{api.FeatureAgentRun}
 	h.mustRun(125, "create", "claude", h.workspace("x"), "--name", "x-1", "--agent-config")
-	if !strings.Contains(h.errs(), "earlier version and cannot share your configuration") {
+	if !strings.Contains(h.errs(), "older than this CLI and cannot share your configuration") {
 		t.Errorf("stderr = %s", h.errs())
 	}
 	h.mustRun(0, "create", "claude", h.workspace("x"), "--name", "x-2", "--agent-config=false")

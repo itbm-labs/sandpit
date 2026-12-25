@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"io"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +23,14 @@ func (g *fakeGuest) setConversation(can, found bool) {
 		g.features = append(g.features, guestproto.FeatureAgentConversation)
 	}
 	g.conversation = found
+}
+
+// keepAgent keeps the agent session of the fake guest until endAgent. Without
+// it, the session ends at the first attach, also at the one of the logs.
+func (g *fakeGuest) keepAgent() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.attach = func(_ guestproto.Request, st net.Conn) { _, _ = io.Copy(io.Discard, st) }
 }
 
 // endAgent ends the agent session of the fake guest.
@@ -55,6 +65,7 @@ func TestAgentRunArgs(t *testing.T) {
 		t.Errorf("the command of the boot config is %q", got)
 	}
 	g := te.drv.guest(sb.ID)
+	g.keepAgent()
 	run := func(req ExecRequest) *Exec {
 		t.Helper()
 		req.Agent = true

@@ -57,7 +57,7 @@ func TestPruneFilter(t *testing.T) {
 	}
 
 	// The command of the hint has the filters.
-	h.mustRun(exitFailed, "prune", "--filter", "until=7d", "--no-input")
+	h.mustRun(exitSandpit, "prune", "--filter", "until=7d", "--no-input")
 	if !strings.Contains(h.errs(), "Run: sandpit prune -f --filter until=7d") {
 		t.Errorf("hint: %q", h.errs())
 	}
@@ -110,7 +110,7 @@ func TestTemplatePrune(t *testing.T) {
 	if !strings.Contains(h.errs(), "There is nothing to remove.") {
 		t.Errorf("nothing left: %q", h.errs())
 	}
-	h.mustRun(exitFailed, "template", "prune", "-a")
+	h.mustRun(exitSandpit, "template", "prune", "-a")
 	if !strings.Contains(h.errs(), "Run: sandpit template prune -f --all") {
 		t.Errorf("hint: %q", h.errs())
 	}

@@ -332,7 +332,7 @@ func TestRunKeptArgs(t *testing.T) {
 		t.Errorf("stderr %q", h.errs())
 	}
 	h.mustRun(0, "create", "codex", "--", "--model", "y")
-	if !strings.Contains(h.errs(), "sandbox codex-app exists and keeps its own agent arguments. For the arguments of one run, use: sandpit run codex -- ARGS") {
+	if !strings.Contains(h.errs(), "sandbox codex-app exists, so these options have no effect: the agent arguments. For the arguments of one run, use: sandpit run --name codex-app codex -- ARGS") {
 		t.Errorf("stderr %q", h.errs())
 	}
 	if strings.Contains(h.out(), "--model") {
@@ -357,7 +357,7 @@ func TestRunOldDaemon(t *testing.T) {
 	}
 	for _, args := range [][]string{{"run", "claude", "--prompt", "x"}, {"run", "claude", "--continue"}, {"run", "claude", "--", "--model", "x"}} {
 		h.mustRun(125, args...)
-		if !strings.Contains(h.errs(), "the daemon is of an earlier version") || !strings.Contains(h.errs(), "sandpit daemon stop") {
+		if !strings.Contains(h.errs(), "the daemon is older than this CLI") || !strings.Contains(h.errs(), "sandpit daemon restart") {
 			t.Errorf("%q: stderr %q", args, h.errs())
 		}
 	}
