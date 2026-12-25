@@ -59,6 +59,8 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) (*PruneResult, error)
 // LeftoverBytes returns the size of the blobs that no template uses. ok is
 // false while a pull runs, because the blobs can be of the pull.
 func (s *Store) LeftoverBytes() (n int64, ok bool) {
+	s.impl.leftoverMu.Lock()
+	defer s.impl.leftoverMu.Unlock()
 	if !s.impl.blobMu.TryLock() {
 		return 0, false
 	}
@@ -247,6 +249,8 @@ func (s *store) lockBlobs(ctx context.Context) error {
 // leftoverAge. It runs when the store opens and after a pull that stopped,
 // and plans the next run for the blobs that stay.
 func (s *store) sweep() {
+	s.leftoverMu.Lock()
+	defer s.leftoverMu.Unlock()
 	wait := time.Duration(0)
 	if s.blobMu.TryLock() {
 		now := time.Now()

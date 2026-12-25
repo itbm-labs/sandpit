@@ -657,6 +657,7 @@ func (m *manager) stopAfterClone(ctx context.Context, e *entry, rt *runtime) {
 	}
 	clear(e.execs)
 	m.mu.Unlock()
+	m.logBook(e).endRun()
 	m.consumeBaseline(sb.ID, rt)
 }
 

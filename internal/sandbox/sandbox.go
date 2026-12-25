@@ -435,9 +435,10 @@ type Sandbox struct {
 	// (repair.go).
 	Repair Repair `json:"repair,omitempty"`
 	// StartAgain tells that the manager stopped the running sandbox for an
-	// operation that starts it again at its end: a template save or a
-	// recreate. When the daemon stops during the operation, the next
-	// daemon starts the sandbox (startAgain). A start and a stop clear it.
+	// operation that starts it again at its end: a template save, a
+	// recreate or a restart. When the daemon stops during the operation,
+	// the next daemon starts the sandbox (startAgain). A start and a stop
+	// clear it.
 	StartAgain bool `json:"start_again,omitempty"`
 
 	Resources backend.Resources    `json:"resources"`

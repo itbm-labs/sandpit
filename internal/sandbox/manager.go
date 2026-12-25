@@ -579,8 +579,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		switch {
 		case sb.State == StateStopping:
 			// The guest can shut down already. resumeStop finishes the
-			// stop.
-			state = StateStopping
+			// stop, and the sandbox keeps the reason of the stop.
+			state, msg, reason = StateStopping, sb.Error, sb.StopReason
 		case needsClone(sb) || m.kitUnfinished(e, sb):
 			// resumeStart finishes the start.
 			state = StateStarting
@@ -749,6 +749,7 @@ func (m *manager) stopNoKits(e *entry, drv backend.Driver, sb *Sandbox, cause *E
 		if err := drv.Stop(cctx, sb.ID, 0); err != nil {
 			m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", err)
 		}
+		m.logBook(e).endRun()
 		m.kitStopped(e)
 		if m.ctx.Err() == nil {
 			m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, cause.Message, time.Time{} })
@@ -832,7 +833,7 @@ func (m *manager) removeOrphans(ids []string) {
 // removeOrphanRootfs removes the root file systems in the template store
 // that no template names and that no sandbox uses.
 func (m *manager) removeOrphanRootfs() {
-	if m.tpl == nil {
+	if m.tpl == nil || m.unknownTemplate() != "" {
 		return
 	}
 	n, err := m.tpl.RemoveOrphans(m.ctx, m.digestInUse)
@@ -844,8 +845,8 @@ func (m *manager) removeOrphanRootfs() {
 	}
 }
 
-// close stops the background work and the sessions. It does not stop the
-// sandboxes.
+// close stops the background work and the sessions, and saves the last use of
+// the sandboxes that run. It does not stop the sandboxes.
 func (m *manager) close() error {
 	m.mu.Lock()
 	if m.closed {
@@ -879,6 +880,9 @@ func (m *manager) close() error {
 		rt.stop(0)
 	}
 	m.rtWG.Wait()
+	for _, rt := range rts {
+		rt.saveUse()
+	}
 	return nil
 }
 

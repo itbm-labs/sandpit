@@ -362,6 +362,7 @@ func TestAdapterAgents(t *testing.T) {
 }
 
 func TestValidationErrors(t *testing.T) {
+	setHostMemory(t, 64<<30)
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
 	file := filepath.Join(ws, "file")

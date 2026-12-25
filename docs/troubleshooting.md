@@ -371,9 +371,9 @@ names each such sandbox. `sandpit inspect NAME` shows the line `Repair`.
 | `the daemon stopped before the remove finished`, or a remove failed | Correct the cause in the message, if there is one. Then run `sandpit rm -f NAME`. |
 | `the daemon cannot read the state file of the sandbox` | See the next section. |
 
-After a stop in the middle of `sandpit template save --stop` or
-`sandpit recreate`, the daemon starts the sandbox again at its next start,
-because the sandbox ran before.
+After a stop in the middle of `sandpit template save --stop`,
+`sandpit recreate` or `sandpit restart`, the daemon starts the sandbox again
+at its next start, because the sandbox ran before.
 
 ### The state file cannot be read
 
@@ -381,7 +381,9 @@ The daemon keeps the state of a sandbox in the file
 `~/.local/share/sandpit/sandboxes/ID/sandbox.json`. When the daemon cannot
 read the file, `sandpit ls` shows the sandbox in the state `error`, with
 its ID when the name is not known. The daemon does not change the file. If
-the sandbox runs, it keeps running with no network.
+the sandbox runs, it keeps running with no network. `sandpit template prune`
+does not work in the meantime, because the daemon does not know which
+template the sandbox uses.
 
 - When the message says that a newer version of Sandpit wrote the file,
   install that version again.

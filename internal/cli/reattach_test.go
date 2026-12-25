@@ -152,7 +152,10 @@ func TestAttachStopWait(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("the attach did not end")
 			}
-			if !strings.Contains(h.errs(), "Attach again with: sandpit attach box") {
+			// A closed terminal gets no text. On Windows, its signal is
+			// SIGTERM.
+			gone := tc.sig != nil && tc.sig == sigHup
+			if strings.Contains(h.errs(), "Attach again with: sandpit attach box") == gone {
 				t.Errorf("stderr = %q", h.errs())
 			}
 		})
