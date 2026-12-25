@@ -829,7 +829,7 @@ func (s *HelperStore) SetHelper(ref HelperRef) (Entry, error) {
 	k := key{ref.Scope, ref.Name}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	ref.UpdatedAt = s.now().UTC().Truncate(time.Microsecond) // As store.changeTime.
+	ref.UpdatedAt = changeTime(s.now)
 	if err := s.refs.Put(ref); err != nil {
 		return Entry{}, err
 	}
