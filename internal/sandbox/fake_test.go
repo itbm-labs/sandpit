@@ -31,9 +31,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/policy"
-	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -92,6 +94,8 @@ type harness struct {
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
+	// giveBack is Deps.GiveBack.
+	giveBack func(ctx context.Context, paths []string, o ownership.Options) (ownership.Report, error)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -143,7 +147,8 @@ func (h *harness) deps() Deps {
 			defer h.mu.Unlock()
 			delete(h.notif, c)
 		},
-		Paths: func() (paths.Paths, error) { return h.paths, nil },
+		Paths:    func() (paths.Paths, error) { return h.paths, nil },
+		GiveBack: h.giveBack,
 	}
 }
 

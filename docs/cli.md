@@ -694,6 +694,43 @@ $ sandpit exec claude-my-app -- git status
 $ echo data | sandpit exec -i claude-my-app -- wc -c
 ```
 
+### sandpit fix-ownership
+
+Give files that root made in a sandbox back to you.
+
+```text
+sandpit fix-ownership [PATH...] [flags]
+```
+
+Fix-ownership makes you the owner of files that you cannot change or delete,
+because a sandbox made them as root or as another user. This happens on Linux
+with the gVisor backend, when the daemon does not run as root. Without PATH,
+it looks at the current folder and all folders in it.
+
+Sandpit does this by itself for the files of root when a sandbox stops. Use the
+command for the files of other users, for example of a database that ran in a
+container in the sandbox, and for files of an older version of Sandpit. It
+works also when the sandbox is gone, and needs no daemon.
+
+Rootless Podman and rootless Docker on the host use the same user IDs. A
+container that still uses a file can fail when the file gets another owner. So
+the command asks first when there are files of other users than root. It never
+follows a symbolic link, and does not enter another mount.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show the files, and change nothing. |
+| `-y, --yes` | Take also the files of other users than root, and do not ask. |
+
+Examples:
+
+```console
+$ sandpit fix-ownership --dry-run
+$ sandpit fix-ownership ~/src/my-app/data
+```
+
 ### sandpit guard
 
 See and undo changes that can run code on the host.

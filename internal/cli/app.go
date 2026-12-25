@@ -15,6 +15,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/editor"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/version"
@@ -62,6 +63,9 @@ type Deps struct {
 	// EditorRunner runs the editors of sandpit editor. Nil:
 	// editor.ExecRunner, which runs the programs of this computer.
 	EditorRunner editor.Runner
+	// GiveBack gives the files of subordinate IDs back to the user, for
+	// sandpit fix-ownership. Nil runs sandpit-vmm (package ownership).
+	GiveBack func(ctx context.Context, paths []string, o ownership.Options) (ownership.Report, error)
 }
 
 // Terminal controls the terminal.
@@ -139,6 +143,9 @@ func newApp(d Deps) *app {
 	if d.Paths == nil {
 		d.Paths = paths.Default
 	}
+	if d.GiveBack == nil {
+		d.GiveBack = giveBackFiles
+	}
 	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
 }
 
@@ -209,7 +216,7 @@ the credentials on the host.`,
 		}
 	}
 	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.startCmd(), a.stopCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
-	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd(), a.guardCmd())
+	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd(), a.guardCmd(), a.fixOwnershipCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.templateCmd(), a.kitCmd())
