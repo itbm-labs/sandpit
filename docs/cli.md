@@ -6326,7 +6326,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--backend STRING` | Backend of the sandboxes of --isolation (the default is the backend of new sandboxes). |
-| `--bundle STRING` | Write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets. |
+| `--bundle STRING` | Write the diagnostics for a bug report to this new .tar.gz file, with no secrets. |
 | `--format STRING` | Output format: table, json, or markdown for a bug report. The default is `table`. |
 | `--isolation` | Start two small sandboxes, and check that the first one cannot reach this computer, the other sandbox, blocked hosts and secrets. |
 
