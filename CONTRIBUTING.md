@@ -594,6 +594,7 @@ These are the fuzz targets of the features in the table:
 | `internal/sshagent` | `FuzzBoundedSign`, `FuzzKnownHosts` |
 | `internal/templates` | `FuzzKitManifest` |
 | `internal/templates/layoutstage` | `FuzzStageLayout` |
+| `internal/termenv` | `FuzzParse` |
 | `internal/termmode` | `FuzzTracker` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |

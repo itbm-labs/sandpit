@@ -202,7 +202,7 @@ func TestTemplateBuildFails(t *testing.T) {
 	}
 
 	code = h.run("template", "build", "--keep", "app")
-	if code != 1 || !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") {
+	if code != 1 || !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") || strings.Contains(h.errs(), "Use --keep") {
 		t.Errorf("--keep: exit %d, stderr %q", code, h.errs())
 	}
 	h.srv.Lock()

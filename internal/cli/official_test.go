@@ -226,6 +226,26 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	}
 }
 
+// run and create have no --keep, so the hint of a failed build gives the
+// command that has it.
+func TestFirstUseFails(t *testing.T) {
+	h := newHarness(t)
+	base := officialtemplates.DefaultBaseImage()
+	b, _ := firstUse(t, h, base, mustOfficialRef(t, "claude-code", base))
+	b.code = 1
+	h.wd = h.workspace("proj")
+	code := h.run("run", "claude", "-d")
+	want := "Hint: Look at the build output above. To keep the builder sandbox and look for the cause, run: sandpit template build --official claude-code --keep\n"
+	if code != 1 || !strings.Contains(h.errs(), want) {
+		t.Errorf("exit %d, stderr %q", code, h.errs())
+	}
+	// The command of the hint works.
+	h.run("template", "build", "--official", "claude-code", "--keep")
+	if !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") {
+		t.Errorf("stderr %q", h.errs())
+	}
+}
+
 // run builds the template too.
 func TestFirstUseRun(t *testing.T) {
 	h := newHarness(t)

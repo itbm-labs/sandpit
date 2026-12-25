@@ -490,6 +490,29 @@ The `kiro` template needs `prod.download.cli.kiro.dev:443`, which the
 `balanced` preset does not allow. See
 [Network hosts of the build](templates.md#network-hosts-of-the-build).
 
+If the build fails for another reason, run the command again. The CLI
+removes the builder sandbox of a failed build. To keep it and look for the
+cause:
+
+1. Build the template with `--keep`:
+
+   ```console
+   $ sandpit template build --official claude-code --keep
+   ```
+
+2. Open a shell in the builder sandbox. The output of the build shows its
+   name.
+
+   ```console
+   $ sandpit exec -it sandpit-build-85520e -- bash
+   ```
+
+3. Remove the builder sandbox:
+
+   ```console
+   $ sandpit rm -f sandpit-build-85520e
+   ```
+
 To build a template again, for example after an update of the base
 template:
 

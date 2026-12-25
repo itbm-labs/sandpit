@@ -81,6 +81,15 @@ type startError struct {
 func (e *startError) Error() string { return e.err.Error() }
 func (e *startError) Unwrap() error { return e.err }
 
+// hintError replaces the hint of err.
+type hintError struct {
+	err  error
+	hint string
+}
+
+func (e *hintError) Error() string { return e.err.Error() }
+func (e *hintError) Unwrap() error { return e.err }
+
 // startErr returns a *startError when err tells that the guest cannot start
 // the command of an exec. It returns other errors as they are.
 func startErr(err error) error {
@@ -143,6 +152,7 @@ func (a *app) report(err error) int {
 func classify(err error) (code int, msg, hint string) {
 	var (
 		ex  *exitError
+		he  *hintError
 		st  *startError
 		ua  *unavailableError
 		ue  *usageError
@@ -159,6 +169,9 @@ func classify(err error) (code int, msg, hint string) {
 			code = exitFailed
 		}
 		return code, "", ""
+	case errors.As(err, &he):
+		code, msg, _ := classify(he.err)
+		return code, strings.Replace(err.Error(), he.Error(), msg, 1), he.hint
 	case errors.As(err, &st):
 		_, msg, hint := classify(st.err)
 		return st.code, msg, hint

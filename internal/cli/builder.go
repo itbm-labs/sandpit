@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
@@ -52,6 +53,10 @@ type buildJob struct {
 	// normalised form.
 	tag, want string
 	keep      bool
+	// keepCmd is the command that makes the same build and keeps the
+	// builder sandbox, for a command that has no --keep of its own. Empty
+	// means: the same command with --keep.
+	keepCmd string
 	// prepare copies the inputs into the running builder sandbox name and
 	// returns the build command. The command must write the image with
 	// the tag to builderImage with docker save. sb is the builder
@@ -74,9 +79,32 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// keepHint tells how to keep the builder sandbox of a build that failed. It
+// is empty when the build keeps it.
+func (j buildJob) keepHint() string {
+	switch {
+	case j.keep:
+		return ""
+	case j.keepCmd != "":
+		return " To keep the builder sandbox and look for the cause, run: " + j.keepCmd
+	}
+	return " Use --keep to keep the builder sandbox and look for the cause."
+}
+
+// goneBuilderError is the error of a build after the CLI removed the
+// builder sandbox name. An error of the daemon can have a hint such as
+// "sandpit inspect NAME", which cannot work any more, so a hint with the
+// name becomes a hint for the build.
+func (j buildJob) goneBuilderError(err error, name string) error {
+	if _, _, hint := classify(err); !strings.Contains(hint, name) {
+		return err
+	}
+	return &hintError{err: err, hint: "Run the command again." + j.keepHint()}
+}
+
 // runBuildJob composes API calls: a builder sandbox, copy-in, exec,
 // copy-out and a template import. It returns the operation of the import.
-func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*api.Operation, error) {
+func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ *api.Operation, err error) {
 	// 1. The builder sandbox.
 	name := "sandpit-build-" + randomHex(3)
 	mode := api.Mountless
@@ -87,10 +115,11 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 	if err != nil {
 		return nil, err
 	}
-	cleanup := func() {
+	// cleanup returns true when the builder sandbox is gone.
+	cleanup := func() bool {
 		if j.keep {
 			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
-			return
+			return false
 		}
 		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer ccancel()
@@ -100,9 +129,15 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 		}
 		if err != nil && !client.IsNotFound(err) {
 			a.warnf("cannot remove the builder sandbox %s: %s. Remove it with: sandpit rm -f %s", name, apiMessage(err), name)
+			return false
 		}
+		return true
 	}
-	defer cleanup()
+	defer func() {
+		if cleanup() && err != nil {
+			err = j.goneBuilderError(err, name)
+		}
+	}()
 	op, err = a.waitOp(ctx, c, op.Id, "builder")
 	if err != nil {
 		return nil, err
@@ -126,7 +161,7 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 			if tool == "" {
 				tool = "docker build"
 			}
-			return nil, &cmdError{msg: fmt.Sprintf("%s failed with exit code %d", tool, ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
+			return nil, &cmdError{msg: fmt.Sprintf("%s failed with exit code %d", tool, ex.code), hint: "Look at the build output above." + j.keepHint()}
 		}
 		return nil, err
 	}

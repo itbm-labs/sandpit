@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -203,6 +204,65 @@ func TestBuilderImportFails(t *testing.T) {
 		t.Errorf("the builder sandbox stays")
 	}
 	wantEmpty(t, tmp)
+}
+
+// The hint of a failed build does not name the builder sandbox that the CLI
+// removed. With --keep, or when the CLI cannot remove the sandbox, the hint
+// of the daemon is still correct.
+func TestBuilderHint(t *testing.T) {
+	const daemonHint = "Check the sandbox: sandpit inspect "
+	for _, tc := range []struct {
+		name string
+		job  buildJob
+		// hint makes the hint of the daemon from the name of the builder.
+		hint func(name string) string
+		// lost makes the sandbox stay: its remove fails.
+		lost bool
+		want string
+	}{
+		{name: "the same command", hint: func(n string) string { return daemonHint + n },
+			want: "Run the command again. Use --keep to keep the builder sandbox and look for the cause."},
+		{name: "a command with no --keep", job: buildJob{keepCmd: "sandpit template build --official codex --keep"},
+			hint: func(n string) string { return daemonHint + n },
+			want: "Run the command again. To keep the builder sandbox and look for the cause, run: sandpit template build --official codex --keep"},
+		{name: "keep", job: buildJob{keep: true}, hint: func(n string) string { return daemonHint + n }, want: daemonHint + "NAME"},
+		{name: "the remove fails", hint: func(n string) string { return daemonHint + n }, lost: true, want: daemonHint + "NAME"},
+		{name: "another hint", hint: func(string) string { return "Free some disk space." }, want: "Free some disk space."},
+		{name: "no hint", hint: func(string) string { return "" }, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			buildSetup(t, h)
+			c, err := client.New(h.srv.Host(), client.WithPollInterval(2*time.Millisecond, 10*time.Millisecond))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := newApp(h.deps())
+			var name string
+			job := tc.job
+			job.base, job.tag = defaultBaseTemplate, "my-tools:1"
+			job.prepare = func(_ context.Context, _ *client.Client, n string, _ *api.Sandbox) ([]string, error) {
+				name = n
+				if tc.lost {
+					h.srv.Close()
+				}
+				return nil, fmt.Errorf("prepare the builder: %w", &client.Error{Status: 500, Code: client.CodeInternal,
+					Message: "cannot reach the guest agent of sandbox " + n, Hint: tc.hint(n)})
+			}
+			_, err = a.runBuildJob(context.Background(), c, job)
+			if err == nil || name == "" {
+				t.Fatalf("error %v, builder %q", err, name)
+			}
+			// A command can add its own text.
+			code, msg, hint := classify(fmt.Errorf("the first use: %w", err))
+			if code != exitSandpit || msg != "the first use: prepare the builder: cannot reach the guest agent of sandbox "+name {
+				t.Errorf("exit %d, message %q", code, msg)
+			}
+			if want := strings.ReplaceAll(tc.want, "NAME", name); hint != want {
+				t.Errorf("hint %q, want %q", hint, want)
+			}
+		})
+	}
 }
 
 // When the wait ends (Ctrl-C), importStream cancels the import on the

@@ -356,6 +356,9 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 		tag:  tag,
 		want: want,
 		keep: keep,
+		// The first use of an agent also comes here, and run and create
+		// have no --keep.
+		keepCmd: "sandpit template build --official " + tp.Name + " --keep",
 		prepare: func(ctx context.Context, c *client.Client, name string, sb *api.Sandbox) ([]string, error) {
 			if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work"}, false); err != nil {
 				return nil, fmt.Errorf("prepare the builder: %w", err)
