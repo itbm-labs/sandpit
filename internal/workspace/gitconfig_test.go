@@ -249,3 +249,17 @@ func TestGitSHA256(t *testing.T) {
 		}
 	}
 }
+
+func TestGitIgnoreCase(t *testing.T) {
+	for cfg, want := range map[string]bool{
+		"":                                      false,
+		"[core]\n\tignorecase = true\n":         true,
+		"[core]\n\tignoreCase\n":                true,
+		"[core]\nignorecase=1\nignorecase=no\n": false,
+		"[other]\nignorecase = true\n":          false,
+	} {
+		if got := GitIgnoreCase([]byte(cfg)); got != want {
+			t.Errorf("GitIgnoreCase(%q) = %v, want %v", cfg, got, want)
+		}
+	}
+}

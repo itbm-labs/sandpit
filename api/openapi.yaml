@@ -383,6 +383,12 @@ paths:
         not a change. The paths, link targets and line counts come from the
         guest, so they are untrusted data. Show them only as escaped text.
 
+        Two kinds of changes are not in `changes`. `git` counts the changes
+        in the `.git` folders, which are private to the sandbox. `ignored`
+        counts the changes of the paths that `.gitignore` ignores. To get
+        them in `changes`, use the parameters `git` and `ignored`, or give
+        a `path` that is in a `.git` folder or that is ignored.
+
         The sandbox must be in `review` mode (else `invalid_argument`).
         A stopped gVisor sandbox works. A stopped microVM sandbox gives
         `conflict`: start it first.
@@ -400,6 +406,8 @@ paths:
           in: query
           description: Count the added and deleted lines of each text file.
           schema: {type: boolean, default: false}
+        - $ref: "#/components/parameters/ReviewGit"
+        - $ref: "#/components/parameters/ReviewIgnored"
       responses:
         "200":
           description: The changes.
@@ -447,6 +455,8 @@ paths:
             ... differ` line for a binary file, and `git apply` refuses the
             patch. A file that is larger than 64 MiB always gets this line.
           schema: {type: boolean, default: false}
+        - $ref: "#/components/parameters/ReviewGit"
+        - $ref: "#/components/parameters/ReviewIgnored"
       responses:
         "200":
           description: The patch, as UTF-8 text.
@@ -493,7 +503,9 @@ paths:
         Copies the selected changes from the sandbox to the host workspace,
         or discards them (`discard`). The daemon first checks each change.
         It never applies a refused change, for example a symbolic link that
-        points out of the workspace, or a path in `.git`. When a change is
+        points out of the workspace, or a path in `.git`. It leaves out the
+        changes in `.git` folders and of ignored paths, as `GET
+        /v1/sandboxes/{id}/diff` does. When a change is
         in conflict with the host, the daemon writes nothing, unless
         `overwrite` is true.
 
@@ -2322,6 +2334,18 @@ components:
       required: true
       description: Sandbox ID or name.
       schema: {type: string}
+    ReviewGit:
+      name: git
+      in: query
+      description: |
+        Also show the changes in the `.git` folders. The daemon never applies
+        them, so each of them is refused, and a patch does not have them.
+      schema: {type: boolean, default: false}
+    ReviewIgnored:
+      name: ignored
+      in: query
+      description: Also show the changes of the paths that `.gitignore` ignores.
+      schema: {type: boolean, default: false}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -3310,9 +3334,41 @@ components:
           type: integer
           minimum: 0
           description: The number of sandbox entries that are the same as the host entry, and so are not changes.
+        git: {$ref: "#/components/schemas/ReviewGitChanges"}
+        ignored: {$ref: "#/components/schemas/ReviewIgnoredChanges"}
         warnings:
           type: array
           items: {type: string}
+    ReviewGitChanges:
+      type: object
+      description: |
+        The changes in the `.git` folders of the sandbox that are not in the
+        list. They are private to the sandbox, because the daemon never
+        applies them. The counts come from the guest, so they are untrusted.
+      required: [changes, commits, commits_unknown, stash]
+      properties:
+        changes: {type: integer, minimum: 0, description: The number of changes in `.git` folders.}
+        commits: {type: integer, minimum: 0, description: The number of commits of the branches and of `HEAD` of the sandbox that the host does not have.}
+        commits_unknown: {type: boolean, description: "True when the sandbox can have more commits than `commits`, for example in a pack file."}
+        stash: {type: boolean, description: True when the sandbox has a new Git stash.}
+    ReviewIgnoredChanges:
+      type: object
+      description: The changes of the paths that `.gitignore` ignores and that are not in the list.
+      required: [changes, paths, more_paths]
+      properties:
+        changes: {type: integer, minimum: 0, description: The number of changes.}
+        paths:
+          type: array
+          maxItems: 10
+          description: The ignored paths with the most changes, for example `node_modules`. They come from the guest, so they are untrusted.
+          items: {$ref: "#/components/schemas/ReviewIgnoredPath"}
+        more_paths: {type: integer, minimum: 0, description: The number of ignored paths that are not in `paths`.}
+    ReviewIgnoredPath:
+      type: object
+      required: [path, changes]
+      properties:
+        path: {type: string, description: The path of an ignored folder or file.}
+        changes: {type: integer, minimum: 0, description: The number of changes at the path.}
     ReviewExpect:
       type: object
       description: The digests of a change that the client saw. When they are not the digests of the change now, the change is a conflict.
@@ -3339,6 +3395,14 @@ components:
           type: boolean
           default: false
           description: Put the content of the binary files in the patch, as `git diff --binary` does.
+        git:
+          type: boolean
+          default: false
+          description: Also show the changes in the `.git` folders. The patch then has no part for them, because the daemon never applies them.
+        ignored:
+          type: boolean
+          default: false
+          description: Also show the changes of the paths that `.gitignore` ignores.
         expect:
           type: array
           maxItems: 100000
@@ -3367,6 +3431,10 @@ components:
           type: boolean
           default: false
           description: Apply also the changes that are in conflict with the host.
+        ignored:
+          type: boolean
+          default: false
+          description: Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
         expect:
           type: array
           maxItems: 100000
@@ -3397,6 +3465,8 @@ components:
         applied: {type: integer, minimum: 0}
         refused: {type: integer, minimum: 0}
         conflicts: {type: integer, minimum: 0}
+        git: {$ref: "#/components/schemas/ReviewGitChanges"}
+        ignored: {$ref: "#/components/schemas/ReviewIgnoredChanges"}
     ReviewInfo:
       type: object
       readOnly: true
@@ -3406,7 +3476,7 @@ components:
         pending:
           type: integer
           minimum: 0
-          description: The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
+          description: The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
         checked_at: {type: string, format: date-time, description: The time of the last check of the changes.}
         applied_at: {type: string, format: date-time, description: The time of the last apply or discard.}
     SecretLoginMethod:

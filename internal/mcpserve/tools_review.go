@@ -28,7 +28,8 @@ func init() {
 			Name: "review_diff",
 			Description: "List the changes of a sandbox in review mode: the files that the sandbox changed and the host does not have yet. " +
 				"With patch, the result also has the changes as a patch in the format of git diff, at most 1 MiB. " +
-				"The patch needs the run scope.",
+				"The patch needs the run scope. " +
+				"The changes in .git folders and of the paths that .gitignore ignores are not in the list: git and ignored count them.",
 			Annotations: readOnly("Review changes"),
 		}, s.reviewDiff)
 	})
@@ -37,6 +38,7 @@ func init() {
 			Name: "review_apply",
 			Description: "Copy the changes of a sandbox in review mode to the host workspace, or discard them. " +
 				"When a change is in conflict with the host, the call writes nothing. " +
+				"The call leaves out the changes in .git folders, and the changes of ignored paths unless ignored is true. " +
 				"Give the digests of review_diff in expect to apply only the content that you saw. Use dry_run to see the plan first.",
 			Annotations: changes("Apply changes", true, false),
 		}, s.reviewApply)
@@ -49,6 +51,8 @@ type reviewDiffIn struct {
 	Stat    bool     `json:"stat,omitempty" jsonschema:"Count the added and the deleted lines of each text file."`
 	Patch   bool     `json:"patch,omitempty" jsonschema:"Also return the changes as a patch, at most 1 MiB. This needs the run scope."`
 	Context int      `json:"context,omitempty" jsonschema:"The number of context lines in the patch, from 0 to 100. The default is 3."`
+	Git     bool     `json:"git,omitempty" jsonschema:"List also the changes in .git folders. The daemon never applies them."`
+	Ignored bool     `json:"ignored,omitempty" jsonschema:"List also the changes of the paths that .gitignore ignores, for example node_modules."`
 }
 
 type reviewChange struct {
@@ -76,6 +80,36 @@ type reviewTotals struct {
 	LinesDeleted int `json:"lines_deleted"`
 }
 
+type reviewGit struct {
+	Changes        int  `json:"changes"`
+	Commits        int  `json:"commits" jsonschema:"The number of commits that the host does not have."`
+	CommitsUnknown bool `json:"commits_unknown,omitempty" jsonschema:"True when the sandbox can have more commits than commits."`
+	Stash          bool `json:"stash,omitempty" jsonschema:"True when the sandbox has a new Git stash."`
+}
+
+type reviewIgnored struct {
+	Changes   int      `json:"changes"`
+	Paths     []string `json:"paths" jsonschema:"The ignored paths with the most changes."`
+	MorePaths int      `json:"more_paths,omitempty" jsonschema:"The number of ignored paths that are not in paths."`
+}
+
+// hiddenChanges converts the counts of the changes that are not in the
+// list. It gives nil for no changes, and for an older daemon.
+func hiddenChanges(g *api.ReviewGitChanges, ig *api.ReviewIgnoredChanges) (*reviewGit, *reviewIgnored) {
+	var git *reviewGit
+	if g != nil && g.Changes > 0 {
+		git = &reviewGit{Changes: g.Changes, Commits: g.Commits, CommitsUnknown: g.CommitsUnknown, Stash: g.Stash}
+	}
+	var ignored *reviewIgnored
+	if ig != nil && ig.Changes > 0 {
+		ignored = &reviewIgnored{Changes: ig.Changes, Paths: []string{}, MorePaths: ig.MorePaths}
+		for _, p := range ig.Paths {
+			ignored.Paths = append(ignored.Paths, cleanText(p.Path, 4096))
+		}
+	}
+	return git, ignored
+}
+
 type reviewDiffOut struct {
 	Sandbox        string         `json:"sandbox"`
 	Workspace      string         `json:"workspace"`
@@ -83,6 +117,8 @@ type reviewDiffOut struct {
 	Changes        []reviewChange `json:"changes"`
 	Truncated      bool           `json:"truncated,omitempty" jsonschema:"True when the sandbox has more changes than the daemon lists. Give paths to see the others."`
 	OmittedChanges int            `json:"omitted_changes,omitempty" jsonschema:"The number of listed changes that the result does not have, because it has at most 500."`
+	Git            *reviewGit     `json:"git,omitempty" jsonschema:"The changes in .git folders that are not in changes. The Git data is private to the sandbox."`
+	Ignored        *reviewIgnored `json:"ignored,omitempty" jsonschema:"The changes of ignored paths that are not in changes."`
 	Warnings       []string       `json:"warnings,omitempty"`
 	Patch          string         `json:"patch,omitempty"`
 	PatchTruncated bool           `json:"patch_truncated,omitempty" jsonschema:"True when the patch is larger than 1 MiB, so the result has only its start."`
@@ -103,7 +139,7 @@ func (s *Server) reviewDiff(ctx context.Context, in reviewDiffIn) (reviewDiffOut
 	if in.Patch && scopeRank(s.scope) < scopeRank(ScopeRun) {
 		return reviewDiffOut{}, toolError("patch needs the run scope, and this server has the %s scope: leave patch false", s.scope)
 	}
-	d, err := s.c.SandboxDiff(ctx, in.Name, &client.DiffOptions{Paths: in.Paths, Stat: in.Stat})
+	d, err := s.c.SandboxDiff(ctx, in.Name, &client.DiffOptions{Paths: in.Paths, Stat: in.Stat, Git: in.Git, Ignored: in.Ignored})
 	if err != nil {
 		return reviewDiffOut{}, err
 	}
@@ -119,6 +155,7 @@ func (s *Server) reviewDiff(ctx context.Context, in reviewDiffIn) (reviewDiffOut
 		Truncated: deref(d.Truncated),
 		Warnings:  cleanList(deref(d.Warnings), 2048),
 	}
+	out.Git, out.Ignored = hiddenChanges(d.Git, d.Ignored)
 	for _, c := range d.Changes {
 		if len(out.Changes) == maxChanges {
 			out.OmittedChanges = len(d.Changes) - maxChanges
@@ -140,7 +177,7 @@ func (s *Server) reviewDiff(ctx context.Context, in reviewDiffIn) (reviewDiffOut
 	if !in.Patch {
 		return out, nil
 	}
-	opts := &client.PatchOptions{Paths: in.Paths}
+	opts := &client.PatchOptions{Paths: in.Paths, Ignored: in.Ignored}
 	if in.Context > 0 {
 		opts.Context = ptr(in.Context)
 	}
@@ -173,6 +210,7 @@ type reviewApplyIn struct {
 	Paths   []string       `json:"paths,omitempty" jsonschema:"Apply only the changes at these paths or in these folders, relative to the workspace. Empty applies all changes."`
 	Discard bool           `json:"discard,omitempty" jsonschema:"Discard the selected changes, and do not apply them."`
 	DryRun  bool           `json:"dry_run,omitempty" jsonschema:"Tell what the call would do, and write nothing."`
+	Ignored bool           `json:"ignored,omitempty" jsonschema:"Select also the changes of the paths that .gitignore ignores."`
 	Expect  []reviewExpect `json:"expect,omitempty" jsonschema:"The path and the digests of each change that you saw in review_diff. With expect, the call writes nothing when a selected change is not exactly a change of the list."`
 }
 
@@ -190,6 +228,9 @@ type reviewApplyOut struct {
 	DryRun       bool         `json:"dry_run"`
 	Items        []reviewItem `json:"items"`
 	OmittedItems int          `json:"omitted_items,omitempty" jsonschema:"The number of items that the result does not have, because it has at most 500."`
+
+	Git     *reviewGit     `json:"git,omitempty" jsonschema:"The changes in .git folders, which the call left out."`
+	Ignored *reviewIgnored `json:"ignored,omitempty" jsonschema:"The changes of ignored paths, which the call left out."`
 }
 
 func (s *Server) reviewApply(ctx context.Context, in reviewApplyIn) (reviewApplyOut, error) {
@@ -208,6 +249,9 @@ func (s *Server) reviewApply(ctx context.Context, in reviewApplyIn) (reviewApply
 	}
 	if in.DryRun {
 		req.DryRun = ptr(true)
+	}
+	if in.Ignored {
+		req.Ignored = ptr(true)
 	}
 	if len(in.Expect) > 0 {
 		ex := make([]api.ReviewExpect, 0, len(in.Expect))
@@ -228,6 +272,7 @@ func (s *Server) reviewApply(ctx context.Context, in reviewApplyIn) (reviewApply
 		return reviewApplyOut{}, err
 	}
 	out := reviewApplyOut{Applied: res.Applied, Conflicts: res.Conflicts, Refused: res.Refused, DryRun: res.DryRun, Items: []reviewItem{}}
+	out.Git, out.Ignored = hiddenChanges(res.Git, res.Ignored)
 	for _, it := range res.Items {
 		if len(out.Items) == maxChanges {
 			out.OmittedItems = len(res.Items) - maxChanges

@@ -898,6 +898,9 @@ type DiffOptions struct {
 	// Stat also counts the added and deleted lines of each change
 	// (review.Stat). This reads the content of the changed files.
 	Stat bool
+	// Git and Ignored also give the changes in the .git folders and in the
+	// ignored paths (review.CompareOptions).
+	Git, Ignored bool
 }
 
 // PatchOptions are the options of Patch.
@@ -910,6 +913,8 @@ type PatchOptions struct {
 	// Binary puts the content of the binary files in the patch
 	// (review.PatchOptions.Binary).
 	Binary bool
+	// Git and Ignored select the changes, as in DiffOptions.
+	Git, Ignored bool
 	// Expect holds the digests of the changes that the client saw, in the
 	// form of review.ApplyRequest.Expect. With expect items, Patch first
 	// checks that the changes are exactly these changes

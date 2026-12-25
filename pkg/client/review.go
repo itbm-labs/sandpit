@@ -22,6 +22,12 @@ type DiffOptions struct {
 	Paths []string
 	// Stat counts the added and deleted lines of each text file.
 	Stat bool
+	// Git and Ignored also list the changes in the .git folders and the
+	// changes of the paths that .gitignore ignores. Without them, the
+	// ReviewDiff only counts these changes (Git and Ignored). An older
+	// daemon always lists them, and its ReviewDiff has no Git and no
+	// Ignored.
+	Git, Ignored bool
 }
 
 // PatchOptions select the changes that SandboxPatch writes.
@@ -36,6 +42,9 @@ type PatchOptions struct {
 	// "git apply" can apply them. An older daemon ignores it: the patch then
 	// has a "Binary files ... differ" line for each binary file.
 	Binary bool
+	// Git and Ignored select the changes, as for DiffOptions. Give the
+	// options of the diff that you took Expect from.
+	Git, Ignored bool
 	// Expect holds the digests of the changes that you saw, from the
 	// ReviewDiff of SandboxDiff. With items, the call uses POST, and the
 	// daemon gives a conflict when the changes of the patch are not
@@ -55,10 +64,8 @@ func (c *Client) SandboxDiff(ctx context.Context, sandbox string, opts *DiffOpti
 			p := slices.Clone(opts.Paths)
 			params.Path = &p
 		}
-		if opts.Stat {
-			stat := true
-			params.Stat = &stat
-		}
+		params.Stat = ptrIfTrue(opts.Stat)
+		params.Git, params.Ignored = ptrIfTrue(opts.Git), ptrIfTrue(opts.Ignored)
 	}
 	resp, err := c.api.GetSandboxDiffWithResponse(ctx, sandbox, params)
 	if err != nil {
@@ -94,10 +101,8 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 			n := *opts.Context
 			body.Context = &n
 		}
-		if opts.Binary {
-			b := true
-			body.Binary = &b
-		}
+		body.Binary = ptrIfTrue(opts.Binary)
+		body.Git, body.Ignored = ptrIfTrue(opts.Git), ptrIfTrue(opts.Ignored)
 		resp, err = c.api.PostSandboxPatch(ctx, sandbox, body)
 	} else {
 		params := &api.GetSandboxPatchParams{}
@@ -110,10 +115,8 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 				n := *opts.Context
 				params.Context = &n
 			}
-			if opts.Binary {
-				b := true
-				params.Binary = &b
-			}
+			params.Binary = ptrIfTrue(opts.Binary)
+			params.Git, params.Ignored = ptrIfTrue(opts.Git), ptrIfTrue(opts.Ignored)
 		}
 		resp, err = c.api.GetSandboxPatch(ctx, sandbox, params)
 	}

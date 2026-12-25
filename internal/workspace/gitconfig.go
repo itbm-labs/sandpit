@@ -377,6 +377,19 @@ func isBool(v string) bool {
 	return true
 }
 
+// GitIgnoreCase tells if config, the content of a Git configuration file,
+// sets core.ignoreCase: the patterns of .gitignore then ignore case. config
+// is untrusted.
+func GitIgnoreCase(config []byte) bool {
+	v := ""
+	for _, e := range parseGitConfig(config) {
+		if e.key == "core.ignorecase" {
+			v = gitBool(e)
+		}
+	}
+	return v == "true"
+}
+
 // GitSHA256 tells if config, the content of a Git configuration file, sets
 // SHA-256 as the hash of the object IDs of the repository. config is
 // untrusted.

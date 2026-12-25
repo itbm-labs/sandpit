@@ -403,7 +403,9 @@ func (m *manager) reviewChanges(ctx context.Context, e *entry, locked bool) int 
 		return last
 	}
 	defer r.close()
-	d, xerr := r.compare(ctx, nil)
+	// The Git data and the ignored files of the sandbox move with its disk, so
+	// they do not count.
+	d, xerr := r.compare(ctx, compareOptions{})
 	if xerr != nil {
 		return last
 	}

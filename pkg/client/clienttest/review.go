@@ -36,6 +36,9 @@ import (
 //     400 invalid_argument, as for patch and apply. Without stat, the changes have no line
 //     counts. A diff of all changes sets Sandbox.review (pending and
 //     checked_at).
+//   - ReviewDiff.Git and Ignored of SetReview are the counts of the diff and
+//     of the result of apply. The parameter git or ignored makes them 0: the
+//     fake has no list of these changes.
 //   - GET diff/patch gives the sections of the patch whose "diff --git"
 //     line names a selected path, or all of the patch with no paths.
 //     POST diff/patch takes the paths and the context in the body. With
@@ -281,6 +284,7 @@ func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.S
 		out.Workspace = *sb.Workspace
 	}
 	out.Totals = reviewTotals(out.Changes)
+	out.Git, out.Ignored = hiddenChanges(out, params.Git, params.Ignored)
 	if len(paths) == 0 {
 		info := reviewInfo(sb)
 		info.Pending = len(out.Changes)
@@ -288,6 +292,19 @@ func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.S
 		sb.Review = &info
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// hiddenChanges gives the counts of the changes that are not in the list of
+// d: those of SetReview, or 0 when the request shows these changes.
+func hiddenChanges(d api.ReviewDiff, showGit, showIgnored *bool) (*api.ReviewGitChanges, *api.ReviewIgnoredChanges) {
+	g, ig := d.Git, d.Ignored
+	if g == nil || showGit != nil && *showGit {
+		g = &api.ReviewGitChanges{}
+	}
+	if ig == nil || showIgnored != nil && *showIgnored {
+		ig = &api.ReviewIgnoredChanges{Paths: []api.ReviewIgnoredPath{}}
+	}
+	return g, ig
 }
 
 // GetSandboxPatch implements api.ServerInterface.
@@ -506,6 +523,7 @@ func (s *Server) ApplySandboxChanges(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusBadRequest, "invalid_argument", ae.msg, ae.hint)
 		return
 	}
+	res.Git, res.Ignored = hiddenChanges(rd.diff, nil, req.Ignored)
 	rd.applies = append(rd.applies, copyApply(req))
 	dryRun := req.DryRun != nil && *req.DryRun
 	discard := req.Discard != nil && *req.Discard

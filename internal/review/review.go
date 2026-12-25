@@ -40,6 +40,22 @@
 // path, so this rule can miss a conflict. Only a caller that keeps no base
 // records gets it. The patch always shows the real host content.
 //
+// # Git data and ignored paths
+//
+// Two kinds of changes are not in Diff.Changes, and Compare only counts them:
+//
+//   - The changes in a .git folder (Diff.Git). They are private to the
+//     sandbox, because apply never copies them. CountCommits counts the
+//     commits of the sandbox.
+//   - The changes of the paths that .gitignore ignores (Diff.Ignored), for
+//     example the packages of a package manager. The rules are those of Git:
+//     a path that the host repository tracks is not ignored. The .gitignore
+//     files of the sandbox count when the sandbox changed them.
+//
+// CompareOptions.Git and CompareOptions.Ignored put them in Diff.Changes. So
+// does a path of CompareOptions.Paths that is in a .git folder or that is
+// ignored. Apply copies only the changes in Diff.Changes.
+//
 // # Refused changes
 //
 // Apply never copies a refused change to the host. Compare refuses:
@@ -240,6 +256,9 @@ type Change struct {
 	// src is the path of the upper entry that makes the change: Path, or
 	// the parent folder of a removed host entry.
 	src string
+	// extra tells that the change is in a .git folder or ignored, so
+	// State.Pending does not count it.
+	extra bool
 }
 
 // Diff is the result of Compare.
@@ -256,6 +275,12 @@ type Diff struct {
 	Hidden int
 	// Discarded is the number of changes that State.Discarded hides.
 	Discarded int
+	// Git tells what the .git folders of the sandbox have. Changes counts
+	// only the changes that are not in Changes of the Diff.
+	Git GitChanges
+	// Ignored counts the changes of the paths that .gitignore ignores and
+	// that are not in Changes.
+	Ignored IgnoredChanges
 	// Warnings holds messages for the user. They quote paths in an
 	// escaped form.
 	Warnings []string
@@ -267,8 +292,32 @@ type Diff struct {
 	converged map[string]converged
 	// filtered tells that CompareOptions.Paths was not empty.
 	filtered bool
+	// partial tells that Git or Ignored counts a change that is not in
+	// Changes.
+	partial bool
+	// pending is the number of changes that are not in a .git folder and that
+	// .gitignore does not ignore.
+	pending int
 	// listTruncated is CompareOptions.Truncated.
 	listTruncated bool
+}
+
+// IgnoredChanges counts the changes of ignored paths.
+type IgnoredChanges struct {
+	// Changes is the number of changes.
+	Changes int `json:"changes"`
+	// Paths holds the top ignored paths with the most changes, for example
+	// "node_modules". They come from the guest, so they are untrusted.
+	// MorePaths is the number of the other ones.
+	Paths     []IgnoredPath `json:"paths,omitempty"`
+	MorePaths int           `json:"more_paths,omitempty"`
+}
+
+// IgnoredPath is an ignored folder or file with the number of the changes in
+// it.
+type IgnoredPath struct {
+	Path    string `json:"path"`
+	Changes int    `json:"changes"`
 }
 
 // Totals counts the changes of a Diff.

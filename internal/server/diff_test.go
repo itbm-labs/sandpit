@@ -147,8 +147,8 @@ func TestReviewDiff(t *testing.T) {
 	m.review.diff = sampleDiff()
 
 	var d api.ReviewDiff
-	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/diff?path=a.go&path=%2Fhome%2Fu%2Fproj%2Fdocs&stat=true", nil, &d)
-	if want := (sandbox.DiffOptions{Paths: []string{"a.go", "/home/u/proj/docs"}, Stat: true}); !reflect.DeepEqual(m.review.diffs[0], want) {
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/diff?path=a.go&path=%2Fhome%2Fu%2Fproj%2Fdocs&stat=true&git=true&ignored=true", nil, &d)
+	if want := (sandbox.DiffOptions{Paths: []string{"a.go", "/home/u/proj/docs"}, Stat: true, Git: true, Ignored: true}); !reflect.DeepEqual(m.review.diffs[0], want) {
 		t.Errorf("Diff options %+v, want %+v", m.review.diffs[0], want)
 	}
 	if d.Sandbox != "box" || d.Workspace != "/home/u/proj" || len(d.Changes) != 5 {
@@ -274,8 +274,8 @@ func TestReviewPatch(t *testing.T) {
 			t.Errorf("header %s %q, want %q", k, got, v)
 		}
 	}
-	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/diff/patch?binary=true", nil, nil)
-	want := []sandbox.PatchOptions{{Paths: []string{"a.go"}, Context: 0}, {Context: review.DefaultContext, Binary: true}}
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/diff/patch?binary=true&git=true&ignored=true", nil, nil)
+	want := []sandbox.PatchOptions{{Paths: []string{"a.go"}, Context: 0}, {Context: review.DefaultContext, Binary: true, Git: true, Ignored: true}}
 	if !reflect.DeepEqual(m.review.patches, want) {
 		t.Errorf("Patch options %+v, want %+v", m.review.patches, want)
 	}
@@ -299,6 +299,8 @@ func TestReviewPatchPost(t *testing.T) {
 		"paths":   []string{"a.go"},
 		"context": 1,
 		"binary":  true,
+		"git":     true,
+		"ignored": true,
 		"expect":  []map[string]any{{"path": "a.go", "old_digest": "absent", "new_digest": "sha256:" + strings.Repeat("ab", 32)}},
 	}
 	resp, got := h.do("POST", "/v1/sandboxes/box/diff/patch", body)
@@ -310,7 +312,7 @@ func TestReviewPatchPost(t *testing.T) {
 	}
 	h.expect(http.StatusOK, "POST", "/v1/sandboxes/box/diff/patch", map[string]any{}, nil)
 	want := []sandbox.PatchOptions{
-		{Paths: []string{"a.go"}, Context: 1, Binary: true, Expect: []review.Expect{{Path: "a.go", OldDigest: "absent", NewDigest: "sha256:" + strings.Repeat("ab", 32)}}},
+		{Paths: []string{"a.go"}, Context: 1, Binary: true, Git: true, Ignored: true, Expect: []review.Expect{{Path: "a.go", OldDigest: "absent", NewDigest: "sha256:" + strings.Repeat("ab", 32)}}},
 		{Context: review.DefaultContext},
 	}
 	if !reflect.DeepEqual(m.review.patches, want) {
@@ -406,18 +408,21 @@ func TestReviewApply(t *testing.T) {
 			{Path: "x", Action: review.ActionDelete, Status: review.StatusConflict, Reason: "the host entry is not the entry of the diff that you saw"},
 		},
 		DryRun: true, Applied: 1, Refused: 1, Conflicts: 1,
+		Git:     review.GitChanges{Changes: 4, Commits: 2, Stash: true},
+		Ignored: review.IgnoredChanges{Changes: 3, Paths: []review.IgnoredPath{{Path: "dist", Changes: 2}}, MorePaths: 1},
 	}
 	sum := "sha256:" + strings.Repeat("0f", 32)
 	body := map[string]any{
 		"paths":     []string{"a.go", "out/"},
 		"dry_run":   true,
 		"overwrite": true,
+		"ignored":   true,
 		"expect":    []map[string]any{{"path": "a.go", "old_digest": "absent", "new_digest": sum}, {"path": "x"}},
 	}
 	var res api.ReviewApplyResult
 	h.expect(http.StatusOK, "POST", "/v1/sandboxes/box/apply", body, &res)
 	wantReq := review.ApplyRequest{
-		Paths: []string{"a.go", "out/"}, DryRun: true, Overwrite: true,
+		Paths: []string{"a.go", "out/"}, DryRun: true, Overwrite: true, Ignored: true,
 		Expect: []review.Expect{{Path: "a.go", OldDigest: "absent", NewDigest: sum}, {Path: "x"}},
 	}
 	if !reflect.DeepEqual(m.review.applies[0], wantReq) {
@@ -430,6 +435,8 @@ func TestReviewApply(t *testing.T) {
 			{Path: "x", Action: api.ReviewApplyItemActionDelete, Status: api.ReviewApplyItemStatusConflict, Reason: ptr("the host entry is not the entry of the diff that you saw")},
 		},
 		DryRun: true, Applied: 1, Refused: 1, Conflicts: 1,
+		Git:     &api.ReviewGitChanges{Changes: 4, Commits: 2, Stash: true},
+		Ignored: &api.ReviewIgnoredChanges{Changes: 3, Paths: []api.ReviewIgnoredPath{{Path: "dist", Changes: 2}}, MorePaths: 1},
 	}
 	if !reflect.DeepEqual(res, wantRes) {
 		t.Errorf("result %+v, want %+v", res, wantRes)
@@ -634,14 +641,14 @@ func TestReviewSDK(t *testing.T) {
 	c := serveUnix(t, h)
 	ctx := context.Background()
 
-	d, err := c.SandboxDiff(ctx, "box", &client.DiffOptions{Paths: []string{"a.go", "docs/"}, Stat: true})
+	d, err := c.SandboxDiff(ctx, "box", &client.DiffOptions{Paths: []string{"a.go", "docs/"}, Stat: true, Git: true, Ignored: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if d.Sandbox != "box" || len(d.Changes) != 5 || d.Totals.LinesAdded != 3 {
 		t.Errorf("diff %+v", d)
 	}
-	if want := (sandbox.DiffOptions{Paths: []string{"a.go", "docs/"}, Stat: true}); !reflect.DeepEqual(m.review.diffs[0], want) {
+	if want := (sandbox.DiffOptions{Paths: []string{"a.go", "docs/"}, Stat: true, Git: true, Ignored: true}); !reflect.DeepEqual(m.review.diffs[0], want) {
 		t.Errorf("Diff options %+v, want %+v", m.review.diffs[0], want)
 	}
 	if _, err := c.SandboxDiff(ctx, "box", nil); err != nil {
@@ -649,7 +656,7 @@ func TestReviewSDK(t *testing.T) {
 	}
 
 	n := 7
-	rc, err := c.SandboxPatch(ctx, "box", &client.PatchOptions{Paths: []string{"a.go"}, Context: &n, Binary: true})
+	rc, err := c.SandboxPatch(ctx, "box", &client.PatchOptions{Paths: []string{"a.go"}, Context: &n, Binary: true, Git: true, Ignored: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +665,7 @@ func TestReviewSDK(t *testing.T) {
 	if err != nil || !bytes.Equal(got, m.review.patch) {
 		t.Errorf("patch %q, %v", got, err)
 	}
-	if want := (sandbox.PatchOptions{Paths: []string{"a.go"}, Context: 7, Binary: true}); !reflect.DeepEqual(m.review.patches[0], want) {
+	if want := (sandbox.PatchOptions{Paths: []string{"a.go"}, Context: 7, Binary: true, Git: true, Ignored: true}); !reflect.DeepEqual(m.review.patches[0], want) {
 		t.Errorf("Patch options %+v, want %+v", m.review.patches[0], want)
 	}
 
@@ -913,13 +920,20 @@ func TestReviewRealManager(t *testing.T) {
 		t.Errorf("mod.txt %+v", mod)
 	case out == nil || out.Refused == nil || deref(out.New.Link) != "../../etc/passwd":
 		t.Errorf("out %+v", out)
-	case git == nil || git.Refused == nil:
-		t.Errorf(".git/config %+v", git)
+	case git != nil || d.Git == nil || d.Git.Changes != 2 || d.Git.Commits != 0:
+		t.Errorf(".git/config %+v, Git %+v", git, d.Git)
+	case d.Ignored == nil || d.Ignored.Changes != 0 || d.Ignored.Paths == nil:
+		t.Errorf("ignored %+v", d.Ignored)
 	case findChange(d, "keep.txt") != nil || findChange(d, "host-only.txt") != nil:
 		t.Errorf("diff has files that did not change: %+v", d.Changes)
 	}
 	if t.Failed() {
 		t.FailNow()
+	}
+	var withGit api.ReviewDiff
+	e.expect(http.StatusOK, http.MethodGet, "/v1/sandboxes/"+name+"/diff?git=true", nil, &withGit)
+	if git := findChange(withGit, ".git/config"); git == nil || git.Refused == nil || withGit.Git.Changes != 0 {
+		t.Errorf(".git/config %+v, Git %+v", git, withGit.Git)
 	}
 
 	// The patch.

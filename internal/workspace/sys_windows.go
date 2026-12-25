@@ -10,6 +10,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// noBlock is 0, because an open of a file on Windows does not wait (see
+// openNoBlock).
+const noBlock = 0
+
 // openNoBlock opens a file to read. Windows has no FIFOs in the file
 // system, so the open does not wait.
 func openNoBlock(name string) (*os.File, error) { return os.Open(name) }

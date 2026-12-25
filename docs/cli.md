@@ -430,9 +430,13 @@ change with sandpit diff. Then use --overwrite to write over the host
 version.
 
 Apply never copies these changes, and shows them as refused: a symbolic link
-that points out of the workspace, a device or a FIFO, a name that is not
-valid UTF-8, and a path in a .git folder. To get Git commits out of a
-sandbox, use clone mode.
+that points out of the workspace, a device or a FIFO, and a name that is not
+valid UTF-8.
+
+Apply leaves out the changes in .git folders. The Git data of the sandbox is
+private to it. To get Git commits out of a sandbox, use clone mode. Apply
+also leaves out the changes of the paths that .gitignore ignores, for
+example node_modules. To copy them, use --ignored, or give the PATH.
 
 With --discard, apply removes the selected changes from the diff, and does
 not copy them. The next start of the sandbox removes them from the sandbox,
@@ -452,6 +456,7 @@ Options:
 | `--discard` | Discard the selected changes, and do not copy them. |
 | `-n, --dry-run` | Show what apply would do, and write nothing. |
 | `-f, --force` | Do not ask for a confirmation. |
+| `--ignored` | Select also the changes of the paths that .gitignore ignores. |
 | `-i, --interactive` | Ask about each change. |
 | `--overwrite` | Copy also the changes that are in conflict with the host. |
 
@@ -543,6 +548,16 @@ The other outputs:
     host, x refused) and the path.
   - --format json: the list of changes, with the digests that apply uses.
 
+Two kinds of changes are not in the output. Diff shows a line on stderr that
+tells how many there are:
+
+  - The changes in .git folders. The Git data of the sandbox is private to
+    it, because apply never copies it. To list these changes, use --git with
+    --name-status, --name-only, --stat or --format json. To get the commits
+    of an agent, use clone mode.
+  - The changes of the paths that .gitignore ignores, for example
+    node_modules. To see them, use --ignored, or give the PATH.
+
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
 get a warning on stderr.
@@ -556,6 +571,8 @@ Options:
 | --- | --- |
 | `--binary` | Put the content of the binary files in the patch, for git apply. |
 | `--color STRING` | Colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb). The default is `auto`. |
+| `--git` | List also the changes in .git folders. |
+| `--ignored` | Show also the changes of the paths that .gitignore ignores. |
 | `--name-only` | Show only the paths of the changes (the same as -q). |
 | `--name-status` | Show the kind, a conflict mark and the path of each change. |
 | `--stat` | Show the number of changed lines of each file, and a summary line. |

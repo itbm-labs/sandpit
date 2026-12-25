@@ -77,7 +77,9 @@ func (s *server) GetSandboxDiff(w http.ResponseWriter, r *http.Request, id api.S
 		return
 	}
 	stat := deref(params.Stat)
-	d, err := m.Diff(r.Context(), id, sandbox.DiffOptions{Paths: deref(params.Path), Stat: stat})
+	d, err := m.Diff(r.Context(), id, sandbox.DiffOptions{
+		Paths: deref(params.Path), Stat: stat, Git: deref(params.Git), Ignored: deref(params.Ignored),
+	})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -92,7 +94,9 @@ func (s *server) GetSandboxDiff(w http.ResponseWriter, r *http.Request, id api.S
 // status is sent, the server breaks the connection, so that the client
 // does not take a cut patch for a complete one.
 func (s *server) GetSandboxPatch(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.GetSandboxPatchParams) {
-	s.writePatch(w, r, id, params.Context, sandbox.PatchOptions{Paths: deref(params.Path), Binary: deref(params.Binary)})
+	s.writePatch(w, r, id, params.Context, sandbox.PatchOptions{
+		Paths: deref(params.Path), Binary: deref(params.Binary), Git: deref(params.Git), Ignored: deref(params.Ignored),
+	})
 }
 
 // PostSandboxPatch implements api.ServerInterface. It is GetSandboxPatch
@@ -106,7 +110,8 @@ func (s *server) PostSandboxPatch(w http.ResponseWriter, r *http.Request, id api
 		return
 	}
 	s.writePatch(w, r, id, body.Context, sandbox.PatchOptions{
-		Paths: deref(body.Paths), Binary: deref(body.Binary), Expect: expectList(body.Expect),
+		Paths: deref(body.Paths), Binary: deref(body.Binary), Git: deref(body.Git), Ignored: deref(body.Ignored),
+		Expect: expectList(body.Expect),
 	})
 }
 
@@ -223,6 +228,7 @@ func applyRequest(b api.ReviewApply) review.ApplyRequest {
 		Discard:   deref(b.Discard),
 		DryRun:    deref(b.DryRun),
 		Overwrite: deref(b.Overwrite),
+		Ignored:   deref(b.Ignored),
 	}
 	req.Expect = expectList(b.Expect)
 	return req

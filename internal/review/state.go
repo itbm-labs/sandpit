@@ -34,7 +34,8 @@ type State struct {
 	// (guestproto.OpReviewBoot). The start pruned the upper layer, so the
 	// records of the pruned paths must go before the next Compare.
 	Boot time.Time `json:"boot,omitzero"`
-	// Pending is the number of changes at the last check.
+	// Pending is the number of changes at the last check, with no Git data
+	// and no ignored paths.
 	Pending int `json:"pending"`
 	// CheckedAt is the time of the last check of the changes.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
@@ -198,7 +199,8 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 //   - When the host and the sandbox have the same entry at a path now, that
 //     entry is the new Base.
 //   - When the diff has all paths (no CompareOptions.Paths), it sets
-//     Pending to the number of changes and CheckedAt to at.
+//     Pending to the number of changes and CheckedAt to at. The Git data and
+//     the ignored paths do not count, also when the diff shows them.
 func (s *State) Observe(d *Diff, at time.Time) {
 	if s == nil || d == nil {
 		return
@@ -214,7 +216,7 @@ func (s *State) Observe(d *Diff, at time.Time) {
 		}
 	}
 	if !d.filtered {
-		s.Pending = len(d.Changes)
+		s.Pending = d.pending
 		s.CheckedAt = at
 	}
 }

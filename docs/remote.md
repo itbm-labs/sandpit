@@ -390,7 +390,8 @@ name.
 
 A sandbox in review mode with changes that you did not apply cannot move.
 Apply or discard the changes on the source first (see `sandpit diff` and
-`sandpit apply`).
+`sandpit apply`). The Git data and the ignored files of the sandbox do not
+stop a move. They move with the disk of the sandbox.
 
 The extra mounts keep their host paths, and each one must exist on the
 target. `--drop-mounts` leaves them out.

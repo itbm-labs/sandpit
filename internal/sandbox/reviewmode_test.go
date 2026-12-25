@@ -3,18 +3,22 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"compress/zlib"
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -619,10 +623,112 @@ func TestReviewPatchBinary(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(ws, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeText(t, filepath.Join(ws, ".git", "HEAD"), "ref: refs/heads/main\n")
 	writeText(t, filepath.Join(ws, ".git", "config"), "[extensions]\n\tobjectFormat = sha256\n")
 	p = readPatch(t, te, sb.Name, PatchOptions{Binary: true})
 	if !strings.Contains(p, "\nindex "+strings.Repeat("0", 64)+"..") {
 		t.Errorf("patch:\n%s", p)
+	}
+}
+
+// TestReviewGitPrivate checks that the changes in the .git folder of the
+// sandbox do not count, and that the diff tells the number of commits.
+func TestReviewGitPrivate(t *testing.T) {
+	te := newTestEnv(t)
+	sb, ws, u := reviewBox(te, "proj")
+	body := "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a> 0 +0000\ncommitter A <a> 0 +0000\n\nwork\n"
+	body = "commit " + strconv.Itoa(len(body)) + "\x00" + body
+	id := fmt.Sprintf("%x", sha1.Sum([]byte(body)))
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	_, _ = io.WriteString(zw, body)
+	_ = zw.Close()
+	u.file(".git/objects/"+id[:2]+"/"+id[2:], z.String())
+	u.file(".git/refs/heads/main", id+"\n")
+
+	// Only the Git data changed: no change waits, and apply has no work.
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Changes) != 0 || d.Git.Commits != 1 || d.Git.CommitsUnknown || d.Git.Changes == 0 {
+		t.Fatalf("changes %v, Git %+v", changePaths(d), d.Git)
+	}
+	if r := te.get(sb.Name).Review; r == nil || r.Pending != 0 {
+		t.Errorf("review summary %+v", r)
+	}
+	u.file("a.txt", "hello\nworld\n")
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || res.Refused != 0 || len(res.Items) != 1 || res.Git.Commits != 1 {
+		t.Errorf("apply %+v", res)
+	}
+	if _, err := os.Lstat(filepath.Join(ws, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("apply wrote the Git data: %v", err)
+	}
+	// With the option, the diff has the entries, and each is refused.
+	d, err = te.m.Diff(bg, sb.Name, DiffOptions{Git: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := findChange(d, ".git/refs/heads/main"); c.Refused == "" {
+		t.Errorf("change %+v", c)
+	}
+	if r := te.get(sb.Name).Review; r.Pending != 0 {
+		t.Errorf("pending %d", r.Pending)
+	}
+}
+
+// TestReviewIgnored checks that the changes of ignored paths are only a
+// count, and that a request can select them.
+func TestReviewIgnored(t *testing.T) {
+	te := newTestEnv(t)
+	sb, ws, u := reviewBox(te, "proj")
+	writeText(t, filepath.Join(ws, ".gitignore"), "node_modules/\n")
+	u.file("a.txt", "hello\nworld\n")
+	u.file("node_modules/p/index.js", "x\n")
+	u.file("node_modules/q.js", "y\n")
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{Stat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"a.txt"}) || d.Ignored.Changes == 0 ||
+		len(d.Ignored.Paths) != 1 || d.Ignored.Paths[0].Path != "node_modules" {
+		t.Fatalf("changes %v, ignored %+v", got, d.Ignored)
+	}
+	if r := te.get(sb.Name).Review; r.Pending != 1 {
+		t.Errorf("pending %d", r.Pending)
+	}
+	if p := readPatch(t, te, sb.Name, PatchOptions{}); strings.Contains(p, "node_modules") || !strings.Contains(p, "+world") {
+		t.Errorf("patch:\n%s", p)
+	}
+	if p := readPatch(t, te, sb.Name, PatchOptions{Ignored: true}); !strings.Contains(p, "node_modules/p/index.js") {
+		t.Errorf("patch:\n%s", p)
+	}
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || res.Ignored.Changes != d.Ignored.Changes {
+		t.Errorf("apply %+v", res)
+	}
+	if _, err := os.Lstat(filepath.Join(ws, "node_modules")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("apply wrote an ignored path: %v", err)
+	}
+	// A path that names an ignored file selects it.
+	if res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"node_modules/q.js"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, filepath.Join(ws, "node_modules", "q.js")); got != "y\n" {
+		t.Errorf("q.js %q, result %+v", got, res)
+	}
+	if res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Ignored: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, filepath.Join(ws, "node_modules", "p", "index.js")); got != "x\n" || res.Ignored.Changes != 0 {
+		t.Errorf("index.js %q, result %+v", got, res)
 	}
 }
 

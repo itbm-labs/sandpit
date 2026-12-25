@@ -41,6 +41,9 @@ type ApplyRequest struct {
 	// Overwrite applies also the changes that are in conflict with the
 	// host.
 	Overwrite bool `json:"overwrite,omitempty"`
+	// Ignored selects also the changes of ignored paths. The caller gives it
+	// to Compare (CompareOptions.Ignored).
+	Ignored bool `json:"ignored,omitempty"`
 	// Expect holds the digests of the changes that the client saw, one
 	// item for each path at most.
 	Expect []Expect `json:"expect,omitempty"`
@@ -99,6 +102,10 @@ type ApplyResult struct {
 	Refused int `json:"refused"`
 	// Conflicts is the number of items with StatusConflict.
 	Conflicts int `json:"conflicts"`
+	// Git and Ignored count the changes that Compare left out of the diff,
+	// so Apply did not look at them (Diff.Git and Diff.Ignored).
+	Git     GitChanges     `json:"git,omitzero"`
+	Ignored IgnoredChanges `json:"ignored,omitzero"`
 }
 
 // The actions of an ApplyItem.
@@ -166,6 +173,7 @@ const (
 	reasonStopped        = "an error stopped the apply before this change"
 	reasonFailed         = "an error stopped the apply at this change"
 	reasonOverwrite      = "overwrite of a conflict: "
+	reasonHostEdited     = "the host changed the file while the sandbox ran, before the sandbox wrote it; check that the sandbox version has the change of the host"
 	noteRemoved          = "; apply removed the old host entry before this"
 	conflictNewChanged   = "the sandbox entry is not the entry of the diff that you saw"
 	conflictOldChanged   = "the host entry is not the entry of the diff that you saw"
@@ -815,7 +823,7 @@ func (a *applier) addParents() error {
 				}
 				continue
 			}
-			if !a.d.filtered {
+			if !a.d.filtered && !a.d.partial {
 				continue
 			}
 			pc, err := a.parentChange(q)
@@ -1235,13 +1243,15 @@ func (a *applier) finish() {
 			it.status, it.reason = StatusPlanned, reasonOverwrite+it.reason
 		case it.status == StatusPlanned && blocked && !a.req.Overwrite:
 			it.status, it.reason = StatusSkipped, reasonSkipped
+		case it.status == StatusPlanned && !a.req.Discard && it.c != nil && slices.Contains(it.c.Notes, NoteHostEdited):
+			it.reason = reasonHostEdited
 		}
 	}
 }
 
 // result gives the ApplyResult.
 func (a *applier) result() *ApplyResult {
-	res := &ApplyResult{DryRun: a.req.DryRun, Items: make([]ApplyItem, 0, len(a.items))}
+	res := &ApplyResult{DryRun: a.req.DryRun, Items: make([]ApplyItem, 0, len(a.items)), Git: a.d.Git, Ignored: a.d.Ignored}
 	for _, it := range a.items {
 		res.Items = append(res.Items, ApplyItem{Path: it.path, Action: it.action, Status: it.status, Reason: it.reason})
 		switch it.status {
@@ -2025,20 +2035,23 @@ func (a *applier) updateState() {
 	if a.st == nil {
 		return
 	}
-	n := 0
+	n, done := 0, false
 	for _, it := range a.items {
 		if it.status == StatusApplied && it.c != nil && !it.synth {
-			n++
+			done = true
+			if !it.c.extra {
+				n++
+			}
 		}
 	}
-	if n == 0 {
+	if !done {
 		return
 	}
 	a.st.AppliedAt = a.now
 	if a.d.filtered {
 		a.st.Pending = max(0, a.st.Pending-n)
 	} else {
-		a.st.Pending = max(0, len(a.d.Changes)-n)
+		a.st.Pending = max(0, a.d.pending-n)
 	}
 }
 

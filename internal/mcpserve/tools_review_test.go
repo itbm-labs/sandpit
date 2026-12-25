@@ -154,3 +154,46 @@ func TestReviewDiscard(t *testing.T) {
 		t.Errorf("applies = %+v", applies)
 	}
 }
+
+// TestReviewHiddenChanges checks the counts of the changes that are not in
+// the list, and the arguments that show them.
+func TestReviewHiddenChanges(t *testing.T) {
+	h := reviewHarness(t, Options{})
+	var out reviewDiffOut
+	h.call("review_diff", map[string]any{"name": "rv"}, &out)
+	if out.Git != nil || out.Ignored != nil {
+		t.Errorf("counts of no changes: %+v, %+v", out.Git, out.Ignored)
+	}
+	h.fake.SetReview("rv", api.ReviewDiff{
+		Changes: []api.ReviewChange{{Path: "a.txt", Kind: "added"}},
+		Git:     &api.ReviewGitChanges{Changes: 9, Commits: 2, CommitsUnknown: true, Stash: true},
+		Ignored: &api.ReviewIgnoredChanges{Changes: 7, Paths: []api.ReviewIgnoredPath{{Path: "out\u202e", Changes: 6}}, MorePaths: 1},
+	}, reviewPatch)
+	h.call("review_diff", map[string]any{"name": "rv"}, &out)
+	if out.Git == nil || *out.Git != (reviewGit{Changes: 9, Commits: 2, CommitsUnknown: true, Stash: true}) {
+		t.Errorf("git = %+v", out.Git)
+	}
+	if ig := out.Ignored; ig == nil || ig.Changes != 7 || ig.MorePaths != 1 || len(ig.Paths) != 1 ||
+		!strings.HasPrefix(ig.Paths[0], "out") || strings.ContainsRune(ig.Paths[0], '\u202e') {
+		t.Errorf("ignored = %+v", out.Ignored)
+	}
+	h.call("review_diff", map[string]any{"name": "rv", "git": true, "ignored": true, "patch": true}, &out)
+	if n := len(h.fake.RequestsTo("GET", "/v1/sandboxes/rv/diff")); n != 3 {
+		t.Fatalf("%d diff requests", n)
+	}
+	if q := h.fake.RequestsTo("GET", "/v1/sandboxes/rv/diff")[2].Query; !strings.Contains(q, "git=true") || !strings.Contains(q, "ignored=true") {
+		t.Errorf("diff query %q", q)
+	}
+	if r := h.fake.RequestsTo("GET", "/v1/sandboxes/rv/diff/patch"); len(r) != 1 || !strings.Contains(r[0].Query, "ignored=true") {
+		t.Errorf("patch requests %+v", r)
+	}
+	var res reviewApplyOut
+	h.call("review_apply", map[string]any{"name": "rv", "dry_run": true}, &res)
+	if res.Git == nil || res.Git.Commits != 2 || res.Ignored == nil || res.Ignored.Changes != 7 {
+		t.Errorf("apply = %+v", res)
+	}
+	h.call("review_apply", map[string]any{"name": "rv", "dry_run": true, "ignored": true}, &res)
+	if a := h.fake.ReviewApplies("rv"); len(a) != 2 || a[0].Ignored != nil || !deref(a[1].Ignored) {
+		t.Errorf("applies = %+v", a)
+	}
+}

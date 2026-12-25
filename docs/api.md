@@ -467,8 +467,8 @@ workspace changes only when you apply the changes. See
 
 | Task | Request |
 | --- | --- |
-| List the changes | `GET /v1/sandboxes/{id}/diff` (filters: `path`; and `stat`) |
-| Get the changes as a patch | `GET /v1/sandboxes/{id}/diff/patch` (filters: `path`; and `context`) |
+| List the changes | `GET /v1/sandboxes/{id}/diff` (filters: `path`, `git` and `ignored`; and `stat`) |
+| Get the changes as a patch | `GET /v1/sandboxes/{id}/diff/patch` (filters: `path` and `ignored`; and `context` and `binary`) |
 | Get the patch of the changes that you saw | `POST /v1/sandboxes/{id}/diff/patch` |
 | Apply or discard changes | `POST /v1/sandboxes/{id}/apply` |
 
@@ -496,7 +496,16 @@ $ curl --unix-socket "$SOCK" -X POST \
 - `path` selects the changes at a path, or in a folder. A path is relative
   to the workspace, or absolute in the workspace. Repeat the parameter for
   more paths. With no `path`, the request selects all changes.
-- The diff has `changes`, `totals`, `truncated`, `hidden` and `warnings`.
+- The changes in `.git` folders and of the paths that `.gitignore` ignores
+  are not in `changes`. The diff and the answer of an apply count them in
+  `git` and `ignored`. `git` also has `commits`, the number of commits that
+  the host does not have. With `git=true` or `ignored=true`, or with a `path`
+  that is in a `.git` folder or that is ignored, the changes are in
+  `changes`. See [Git data and ignored
+  paths](workspaces.md#git-data-and-ignored-paths). An older daemon has no
+  `git` and no `ignored` in its answers, and lists all changes.
+- The diff has `changes`, `totals`, `truncated`, `hidden`, `git`, `ignored`
+  and `warnings`.
   Each change has `path`, `kind` (`added`, `modified`, `deleted` or
   `type_changed`), `old` (the host entry), `new` (the sandbox entry),
   `binary`, `conflict`, `refused`, `notes`, `old_digest` and `new_digest`.
@@ -504,8 +513,8 @@ $ curl --unix-socket "$SOCK" -X POST \
 - A digest is `sha256:<hex>`, of the content of a file or of the target
   of a symbolic link. It is `dir` for a folder, `other` for another type of
   entry, and `absent` when the entry does not exist.
-- The notes are `mode`, `executable`, `setuid-dropped`, `host-code` and
-  `large`. Examine a change with notes before you apply it.
+- The notes are `mode`, `executable`, `setuid-dropped`, `host-code`,
+  `host-edited` and `large`. Examine a change with notes before you apply it.
 - The paths, the link targets and the patch come from the guest. They are
   untrusted data. Show them only as escaped text.
 - The patch has the format of `git diff`, with the content type
@@ -518,7 +527,8 @@ $ curl --unix-socket "$SOCK" -X POST \
   breaks the connection. Do not use a patch that you could not read to
   the end.
 - `POST /v1/sandboxes/{id}/apply` takes `paths` (empty means all changes,
-  at most 100000), `discard`, `dry_run`, `overwrite` and `expect`. Its
+  at most 100000), `discard`, `dry_run`, `overwrite`, `ignored` and
+  `expect`. Its
   request body can have at most 8 MiB. The body of the other JSON requests
   can have at most 1 MiB.
 - The answer of an apply is `200` also when changes are refused or in

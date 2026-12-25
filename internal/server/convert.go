@@ -102,6 +102,9 @@ func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.Review
 	if d == nil {
 		return out
 	}
+	// These fields are always set, so that a client can tell this daemon
+	// from an older one, which has all the changes in the list.
+	out.Git, out.Ignored = apiGitChanges(d.Git), apiIgnoredChanges(d.Ignored)
 	for i := range d.Changes {
 		out.Changes = append(out.Changes, apiReviewChange(&d.Changes[i], stat))
 	}
@@ -120,6 +123,18 @@ func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.Review
 	out.Truncated = ptrIf(d.Truncated)
 	out.Hidden = ptrIf(max(d.Hidden, 0))
 	out.Warnings = slicePtr(d.Warnings)
+	return out
+}
+
+func apiGitChanges(g review.GitChanges) *api.ReviewGitChanges {
+	return &api.ReviewGitChanges{Changes: g.Changes, Commits: g.Commits, CommitsUnknown: g.CommitsUnknown, Stash: g.Stash}
+}
+
+func apiIgnoredChanges(c review.IgnoredChanges) *api.ReviewIgnoredChanges {
+	out := &api.ReviewIgnoredChanges{Changes: c.Changes, Paths: make([]api.ReviewIgnoredPath, 0, len(c.Paths)), MorePaths: c.MorePaths}
+	for _, p := range c.Paths {
+		out.Paths = append(out.Paths, api.ReviewIgnoredPath{Path: p.Path, Changes: p.Changes})
+	}
 	return out
 }
 
@@ -170,6 +185,8 @@ func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
 		Applied:   res.Applied,
 		Refused:   res.Refused,
 		Conflicts: res.Conflicts,
+		Git:       apiGitChanges(res.Git),
+		Ignored:   apiIgnoredChanges(res.Ignored),
 	}
 	for _, it := range res.Items {
 		out.Items = append(out.Items, api.ReviewApplyItem{

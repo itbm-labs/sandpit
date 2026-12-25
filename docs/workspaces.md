@@ -168,7 +168,8 @@ $ sandpit run claude --mode review --shadow node_modules
   The create refuses an extra folder that the sandbox can write, because
   only `sandpit apply` writes to the host.
 - `--shadow` and `--worktree` work. Put dependency and build folders in
-  [shadow folders](#shadow-folders), so that they do not show in the diff.
+  [shadow folders](#shadow-folders), so that the dependencies of the host and
+  of the sandbox stay apart.
 - The sandbox cannot write the Git files of the host, so Sandpit does not
   watch them (see [Protected Git paths](#protected-git-paths)). Apply
   never writes a path in `.git`.
@@ -193,7 +194,9 @@ workspace.
 
 A change is an entry of the sandbox that is not the same as the host entry
 now. A file that the sandbox copied with no change is not a change. The
-removal of a host folder is a removal of each entry in it.
+removal of a host folder is a removal of each entry in it. The changes in
+`.git` folders and of ignored paths are not in the list (see [Git data and
+ignored paths](#git-data-and-ignored-paths)).
 
 1. Show the changes as a patch:
 
@@ -225,6 +228,8 @@ changes in it.
 | `--name-status` | A letter for the kind of each change (`A` added, `M` modified, `D` deleted, `T` type changed), a mark (`!` in conflict with the host, `x` refused) and the path. |
 | `--format json` | The list of changes, with their digests and notes. |
 | `--binary` | The patch, with the content of the binary files. |
+| `--ignored` | Also the changes of the paths that `.gitignore` ignores. |
+| `--git` | Also the changes in `.git` folders. Use it with `--stat`, `--name-only`, `--name-status` or `--format json`. |
 | `-U N` | The patch with N lines of context, from 0 to 100. The default is 3. |
 | `--color auto\|always\|never` | Colour for the patch and the `--stat` output. `auto` gives colour only on a terminal, when `NO_COLOR` is empty and `TERM` is not `dumb`. |
 
@@ -258,6 +263,46 @@ with care before you apply it:
 | `host-edited` | The host changed the file while the sandbox ran, before the sandbox wrote it. See [Conflicts with the host](#conflicts-with-the-host). |
 | `large` | The file is larger than 8 MiB. The patch shows it as a binary file, with no lines. |
 
+#### Git data and ignored paths
+
+Two kinds of changes are not in the list. They also do not count in the
+questions, in the exit code and in the number of changes that
+`sandpit inspect`, `sandpit stop` and `sandpit rm` use. `sandpit diff` and
+`sandpit apply` show one line on stderr for each kind.
+
+- **The changes in `.git` folders.** The Git data of the sandbox is private
+  to it. An agent can commit, make branches and change the index, and apply
+  never copies these changes. The line tells how many commits the sandbox
+  has that the host does not have:
+
+  ```text
+  Sandbox claude-my-app has 2 commits in its private .git folder. Apply never copies Git data. To get the commits of an agent, use clone mode.
+  ```
+
+  To list the entries, use `sandpit diff NAME --git --name-status`. The line
+  shows "at least" when the sandbox has a commit that the daemon cannot
+  count, for example in a pack file after `git gc` or `git fetch`.
+
+- **The changes of ignored paths**, for example `node_modules` after `npm
+  install`. The line tells the number of changes and the paths with the most
+  changes:
+
+  ```text
+  8208 changes in ignored paths (node_modules, dist and 3 more) are not in the list. Add --ignored to see them.
+  ```
+
+  To select these changes, add `--ignored` to `sandpit diff` or
+  `sandpit apply`. Or give the PATH, for example `sandpit apply NAME dist`.
+
+The daemon uses the rules of Git to find the ignored paths. It reads each
+`.gitignore` file in the workspace and `.git/info/exclude` of the host. A
+`.gitignore` file that the sandbox changed counts as the sandbox has it. A
+file that the host repository tracks is never ignored. The daemon does not
+read your personal ignore file (`core.excludesFile`).
+
+If you remove the sandbox, the commits and the ignored files are lost with
+it. `sandpit rm` does not ask about them.
+
 #### Apply the changes
 
 1. Examine the changes:
@@ -284,6 +329,7 @@ with care before you apply it:
 | `-f`, `--force` | Does not ask for a confirmation. Without a terminal, or with `--no-input`, an apply of all changes needs `-f`. |
 | `-i`, `--interactive` | Asks about each change: `y` applies it, `n` skips it, `d` shows its patch and `q` stops. |
 | `--overwrite` | Applies also the changes that are in conflict with the host. |
+| `--ignored` | Selects also the changes of the paths that `.gitignore` ignores. |
 | `--discard` | Discards the selected changes, and does not copy them. See [Discard changes](#discard-changes). |
 
 Apply shows one line for each change, for example
@@ -331,7 +377,8 @@ each refused change. Apply refuses:
 - a FIFO, a socket or a device file,
 - a name that is not valid UTF-8 or that has a backslash,
 - each path with a `.git` name, so that apply never writes Git metadata,
-  hooks or configuration,
+  hooks or configuration. Only `sandpit diff --git`, or a PATH in a `.git`
+  folder, shows such a change,
 - an entry that the overlay keeps in another place (an overlay redirect).
 
 To remove a refused change from the diff, discard it.
@@ -476,7 +523,8 @@ changes that the stopped sandboxes lose.
   To correct this, stop the sandbox and start it again.
 - The sandbox can have only read-only extra folders.
 - Apply never writes a path in `.git`. Commits that the agent makes in the
-  sandbox stay in the sandbox. To get the commits of the agent, use
+  sandbox stay in the sandbox (see [Git data and ignored
+  paths](#git-data-and-ignored-paths)). To get the commits of the agent, use
   [clone mode](#clone-mode). Or apply the changes, then commit on the host.
 - For a [linked worktree](#linked-worktrees), the sandbox can read the main
   Git directory, so `git status` and `git diff` work. `git commit` fails.

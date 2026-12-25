@@ -44,7 +44,7 @@ func applyOpts(st *State) ApplyOptions {
 // runApply runs Compare and Apply. It fails the test on an error.
 func runApply(t *testing.T, h *host, u *upper, req ApplyRequest, st *State) (*ApplyResult, *Diff) {
 	t.Helper()
-	d := compare(t, h, u, CompareOptions{State: st})
+	d := compare(t, h, u, CompareOptions{State: st, Git: true, Fetch: &fetcher{u: u}})
 	res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, req, applyOpts(st))
 	if err != nil {
 		t.Fatalf("Apply: %v", err)

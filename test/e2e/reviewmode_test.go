@@ -285,26 +285,25 @@ mkfifo pipe
 
 	// The diff in JSON.
 	want := map[string]reviewChange{
-		"abs-link":                 {api.ReviewChangeKindAdded, true},
-		"added.txt":                {api.ReviewChangeKindAdded, false},
-		"edit.txt":                 {api.ReviewChangeKindModified, false},
-		"esc.txt":                  {api.ReviewChangeKindAdded, false},
-		"gone.txt":                 {api.ReviewChangeKindDeleted, false},
-		"in-link":                  {api.ReviewChangeKindAdded, false},
-		"newdir":                   {api.ReviewChangeKindAdded, false},
-		"newdir/x.txt":             {api.ReviewChangeKindAdded, false},
-		"newsub":                   {api.ReviewChangeKindAdded, false},
-		"newsub/deep.txt":          {api.ReviewChangeKindAdded, false},
-		"olddir":                   {api.ReviewChangeKindDeleted, false},
-		"olddir/x.txt":             {api.ReviewChangeKindDeleted, false},
-		"rel-link":                 {api.ReviewChangeKindAdded, true},
-		"rootfile":                 {api.ReviewChangeKindAdded, false},
-		"run.sh":                   {api.ReviewChangeKindModified, false},
-		"tree/a.txt":               {api.ReviewChangeKindDeleted, false},
-		"tree/c.txt":               {api.ReviewChangeKindAdded, false},
-		"tree/sub":                 {api.ReviewChangeKindDeleted, false},
-		"tree/sub/b.txt":           {api.ReviewChangeKindDeleted, false},
-		".git/hooks/post-checkout": {api.ReviewChangeKindAdded, true},
+		"abs-link":        {api.ReviewChangeKindAdded, true},
+		"added.txt":       {api.ReviewChangeKindAdded, false},
+		"edit.txt":        {api.ReviewChangeKindModified, false},
+		"esc.txt":         {api.ReviewChangeKindAdded, false},
+		"gone.txt":        {api.ReviewChangeKindDeleted, false},
+		"in-link":         {api.ReviewChangeKindAdded, false},
+		"newdir":          {api.ReviewChangeKindAdded, false},
+		"newdir/x.txt":    {api.ReviewChangeKindAdded, false},
+		"newsub":          {api.ReviewChangeKindAdded, false},
+		"newsub/deep.txt": {api.ReviewChangeKindAdded, false},
+		"olddir":          {api.ReviewChangeKindDeleted, false},
+		"olddir/x.txt":    {api.ReviewChangeKindDeleted, false},
+		"rel-link":        {api.ReviewChangeKindAdded, true},
+		"rootfile":        {api.ReviewChangeKindAdded, false},
+		"run.sh":          {api.ReviewChangeKindModified, false},
+		"tree/a.txt":      {api.ReviewChangeKindDeleted, false},
+		"tree/c.txt":      {api.ReviewChangeKindAdded, false},
+		"tree/sub":        {api.ReviewChangeKindDeleted, false},
+		"tree/sub/b.txt":  {api.ReviewChangeKindDeleted, false},
 	}
 	df := d.reviewDiff(t, name, "--stat")
 	if df.Workspace != ws {
@@ -355,8 +354,16 @@ mkfifo pipe
 	if ch := got["rel-link"]; !strings.Contains(str(ch.Refused), "out of the workspace") {
 		t.Errorf("the reason of rel-link: %q", str(ch.Refused))
 	}
-	if ch := got[".git/hooks/post-checkout"]; !strings.Contains(str(ch.Refused), ".git") {
-		t.Errorf("the reason of the hook: %q", str(ch.Refused))
+	// The .git folder is private to the sandbox: only --git lists its
+	// entries, and apply refuses them.
+	if df.Git == nil || df.Git.Changes == 0 || df.Git.Commits != 0 {
+		t.Errorf("the counts of the Git data: %+v", df.Git)
+	}
+	const hook = ".git/hooks/post-checkout"
+	withGit := d.reviewDiff(t, name, "--git")
+	i := slices.IndexFunc(withGit.Changes, func(ch api.ReviewChange) bool { return ch.Path == hook })
+	if i < 0 || withGit.Changes[i].Kind != api.ReviewChangeKindAdded || !strings.Contains(str(withGit.Changes[i].Refused), ".git") {
+		t.Errorf("the diff with --git has not the hook as refused: %+v", withGit.Changes)
 	}
 	if df.Totals.Refused != len(refusedPaths) {
 		t.Errorf("the totals count %d refused changes, want %d", df.Totals.Refused, len(refusedPaths))
@@ -368,7 +375,7 @@ mkfifo pipe
 	samePaths(t, "diff --name-only", d.nameOnly(t, name), allPaths)
 	samePaths(t, "diff -q", strings.Fields(d.MustRun(t, "-q", "diff", name).Stdout), allPaths)
 	ns := d.MustRun(t, "diff", name, "--name-status")
-	for _, line := range []string{"M  edit.txt", "A  added.txt", "D  gone.txt", "Ax abs-link", "Ax rel-link", "Ax .git/hooks/post-checkout"} {
+	for _, line := range []string{"M  edit.txt", "A  added.txt", "D  gone.txt", "Ax abs-link", "Ax rel-link"} {
 		if !slices.Contains(strings.Split(ns.Stdout, "\n"), line) {
 			t.Errorf("no line %q in the output of diff --name-status:\n%s", line, ns.Stdout)
 		}

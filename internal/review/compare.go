@@ -52,6 +52,18 @@ type CompareOptions struct {
 	// file that the host changed after it gets NoteHostEdited. The zero time
 	// gives no such note.
 	Started time.Time
+	// Git puts the changes in the .git folders in Diff.Changes. Without it,
+	// Diff.Git only counts them, unless a path of Paths is in a .git folder.
+	Git bool
+	// Ignored puts the changes of the paths that .gitignore ignores in
+	// Diff.Changes. Without it, Diff.Ignored only counts them, unless a path
+	// of Paths is ignored.
+	Ignored bool
+	// Fetch reads the .gitignore files of the sandbox. With nil, Compare
+	// uses only the .gitignore files of the host.
+	Fetch Fetcher
+	// Repo is the host Git repository of the workspace, or nil.
+	Repo *GitRepo
 }
 
 // hostModes tells that the host keeps Unix permission bits. Windows does
@@ -73,6 +85,9 @@ const readDirBatch = 1024
 // maxReadDir is the largest number of names that Compare reads from one host
 // folder. It is a variable for the tests.
 var maxReadDir = guestproto.MaxReviewEntries
+
+// maxIgnoredPaths is the largest number of paths in Diff.Ignored.
+const maxIgnoredPaths = 10
 
 // maxLinkHops is the largest number of symbolic links that the check of a
 // link target follows.
@@ -120,8 +135,8 @@ const (
 // hashes host files with SHA-256, at most MaxHostHashBytes for one call.
 // It does not change the host, the entries or o.State.
 //
-// The package doc tells which changes are in conflict, and which are
-// refused.
+// The package doc tells which changes are in conflict, which are refused, and
+// which ones Compare only counts.
 func Compare(ctx context.Context, entries []guestproto.ReviewEntry, o CompareOptions) (*Diff, error) {
 	if o.Root == nil {
 		return nil, errors.New("compare needs the host workspace")
@@ -162,6 +177,12 @@ func Compare(ctx context.Context, entries []guestproto.ReviewEntry, o CompareOpt
 	}
 	sorted, err := c.load(entries)
 	if err != nil {
+		return nil, err
+	}
+	if c.ign, err = newIgnorer(c, o.Repo, o.Fetch); err != nil {
+		return nil, err
+	}
+	if err := c.loadShown(o.Git, o.Ignored); err != nil {
 		return nil, err
 	}
 	for i, e := range sorted {
@@ -225,7 +246,25 @@ type pending struct {
 	since int64
 	// info is the entryInfo of that upper entry.
 	info entryInfo
+	// class is the class of the path. hidden tells that the diff only counts
+	// the change. An entry in a folder that the sandbox removed has the
+	// class of that folder, because apply removes the folder only with all
+	// its entries.
+	class  class
+	hidden bool
 }
+
+// class tells how Compare treats a path.
+type class int
+
+const (
+	// classNormal is a path that the diff shows.
+	classNormal class = iota
+	// classGit is a path in a .git folder.
+	classGit
+	// classIgnored is a path that .gitignore ignores.
+	classIgnored
+)
 
 // comparer is the state of one Compare call.
 type comparer struct {
@@ -236,6 +275,13 @@ type comparer struct {
 	maxWalk int
 	skew    time.Duration
 	started time.Time
+	ign     *ignorer
+	// showGit and showIgnored hold the paths where the diff shows the
+	// changes of classGit and of classIgnored. "" is all paths.
+	showGit, showIgnored []string
+	// ignoredTop counts the hidden changes of classIgnored by the top
+	// ignored path.
+	ignoredTop map[string]int
 
 	ents map[string]*guestproto.ReviewEntry
 	info map[string]entryInfo
@@ -342,6 +388,51 @@ func (c *comparer) add(p pending) {
 	c.pending = append(c.pending, p)
 }
 
+// loadShown sets c.showGit and c.showIgnored: a path of CompareOptions.Paths
+// that is in a .git folder or that is ignored shows the changes at it.
+func (c *comparer) loadShown(git, ignored bool) error {
+	if git {
+		c.showGit = []string{""}
+	}
+	if ignored {
+		c.showIgnored = []string{""}
+	}
+	for _, p := range c.paths {
+		if gitInternal(p) {
+			c.showGit = append(c.showGit, p)
+			continue
+		}
+		e := c.ents[p]
+		dir := e != nil && e.Type == guestproto.ReviewDirectory
+		if !dir && !windowsNames {
+			fi, err := c.h.lstat(p)
+			if err != nil {
+				return err
+			}
+			dir = fi != nil && fi.IsDir()
+		}
+		if c.ign.excluded(p, dir) {
+			c.showIgnored = append(c.showIgnored, p)
+		}
+	}
+	return nil
+}
+
+// classify gives the class of the path p, and tells if the diff only counts
+// a change at p. isDir tells if p is a folder.
+func (c *comparer) classify(p string, isDir bool) (cl class, hidden bool) {
+	var shown []string
+	switch {
+	case gitInternal(p):
+		cl, shown = classGit, c.showGit
+	case c.ign.ignored(p, isDir):
+		cl, shown = classIgnored, c.showIgnored
+	default:
+		return classNormal, false
+	}
+	return cl, !slices.ContainsFunc(shown, func(s string) bool { return s == "" || under(p, s) })
+}
+
 // entry compares one upper entry with the host.
 func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 	in := c.info[e.Path]
@@ -357,7 +448,8 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 		if e.Type == guestproto.ReviewWhiteout {
 			kind = KindDeleted
 		}
-		c.add(pending{c: Change{Path: p, Kind: kind, New: newSide, entry: e, src: p}, since: e.Since, info: in})
+		cl, hidden := c.classify(p, e.Type == guestproto.ReviewDirectory)
+		c.add(pending{c: Change{Path: p, Kind: kind, New: newSide, entry: e, src: p}, since: e.Since, info: in, class: cl, hidden: hidden})
 		return nil
 	}
 	if in.badName {
@@ -368,20 +460,25 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 			c.hide(p)
 			return nil
 		}
-		c.add(pending{c: Change{Path: p, Kind: KindAdded, New: newSide, entry: e, src: p}, since: e.Since, info: in})
+		cl, hidden := c.classify(p, e.Type == guestproto.ReviewDirectory)
+		c.add(pending{c: Change{Path: p, Kind: KindAdded, New: newSide, entry: e, src: p}, since: e.Since, info: in, class: cl, hidden: hidden})
 		return nil
 	}
 	fi, err := c.h.lstat(p)
 	if err != nil {
 		return err
 	}
+	cl, hidden := c.classify(p, e.Type == guestproto.ReviewDirectory || e.Type == guestproto.ReviewWhiteout && fi != nil && fi.IsDir())
 	var old *Side
 	if fi != nil {
-		if old, err = c.hostSide(p, fi); err != nil {
+		// Do not read a host file only to count its change, when its size
+		// tells that it is not the same.
+		read := !hidden || e.Type == guestproto.ReviewFile && fi.Mode().IsRegular() && fi.Size() == e.Size
+		if old, err = c.hostSide(p, fi, read); err != nil {
 			return err
 		}
 	}
-	base := pending{c: Change{Path: p, Old: old, New: newSide, entry: e, src: p}, host: fi, since: e.Since, info: in}
+	base := pending{c: Change{Path: p, Old: old, New: newSide, entry: e, src: p}, host: fi, since: e.Since, info: in, class: cl, hidden: hidden}
 	switch {
 	case e.Type == guestproto.ReviewWhiteout:
 		if old == nil {
@@ -391,7 +488,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 		base.c.Kind = KindDeleted
 		c.add(base)
 		if old.Type == TypeDir && !in.inRedirect {
-			return c.deleteTree(p, p, e.Since, in)
+			return c.deleteTree(p, removal{src: p, since: e.Since, info: in, class: cl, hidden: hidden})
 		}
 		return nil
 	case old == nil:
@@ -401,7 +498,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 		base.c.Kind = KindTypeChanged
 		c.add(base)
 		if old.Type == TypeDir && !in.inRedirect {
-			return c.deleteTree(p, p, e.Since, in)
+			return c.deleteTree(p, removal{src: p, since: e.Since, info: in, class: cl, hidden: hidden})
 		}
 		return nil
 	case sameSide(old, newSide):
@@ -412,7 +509,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 	}
 	if e.Type == guestproto.ReviewDirectory && in.hideLower && !in.inRedirect && !e.Redirect &&
 		old != nil && old.Type == TypeDir {
-		return c.deleteChildren(p, e.Since, in)
+		return c.deleteChildren(p, removal{src: p, since: e.Since, info: in})
 	}
 	return nil
 }
@@ -459,10 +556,21 @@ func sameSide(old, new *Side) bool {
 	return false
 }
 
+// removal is what the removed host entries under a folder have from the upper
+// entry src that removes them. class and hidden are for a removed folder with
+// all its entries (see pending).
+type removal struct {
+	src    string
+	since  int64
+	info   entryInfo
+	class  class
+	hidden bool
+}
+
 // deleteChildren adds a deletion for each host entry under the folder dir
 // that the upper layer does not have. The upper folder dir hides these
-// entries.
-func (c *comparer) deleteChildren(dir string, since int64, in entryInfo) error {
+// entries. Each of them has its own class.
+func (c *comparer) deleteChildren(dir string, r removal) error {
 	names, err := c.readDir(dir)
 	if err != nil {
 		return err
@@ -472,7 +580,7 @@ func (c *comparer) deleteChildren(dir string, since int64, in entryInfo) error {
 		if _, ok := c.ents[q]; ok {
 			continue
 		}
-		if err := c.deleteOne(q, dir, since, in); err != nil {
+		if err := c.deleteOne(q, r, true); err != nil {
 			return err
 		}
 	}
@@ -480,14 +588,13 @@ func (c *comparer) deleteChildren(dir string, since int64, in entryInfo) error {
 }
 
 // deleteTree adds a deletion for each host entry under the host folder dir.
-// src is the upper entry that removes them.
-func (c *comparer) deleteTree(dir, src string, since int64, in entryInfo) error {
+func (c *comparer) deleteTree(dir string, r removal) error {
 	names, err := c.readDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, name := range names {
-		if err := c.deleteOne(joinPath(dir, name), src, since, in); err != nil {
+		if err := c.deleteOne(joinPath(dir, name), r, false); err != nil {
 			return err
 		}
 	}
@@ -517,8 +624,9 @@ func (c *comparer) readDir(dir string) ([]string, error) {
 }
 
 // deleteOne adds a deletion for the host entry q, and for each host entry
-// under it.
-func (c *comparer) deleteOne(q, src string, since int64, in entryInfo) error {
+// under it. top tells that q is the top of what the sandbox removed, so its
+// class counts for the entries under it.
+func (c *comparer) deleteOne(q string, r removal, top bool) error {
 	if c.isSkip(q) || !c.relevant(q) {
 		return nil
 	}
@@ -546,17 +654,20 @@ func (c *comparer) deleteOne(q, src string, since int64, in entryInfo) error {
 		// The sandbox never saw the entry, so it did not remove it. An
 		// entry under it can come from an apply.
 		if fi.IsDir() {
-			return c.deleteTree(q, src, since, in)
+			return c.deleteTree(q, r)
 		}
 		return nil
 	}
-	old, err := c.hostSide(q, fi)
+	if top {
+		r.class, r.hidden = c.classify(q, fi.IsDir())
+	}
+	old, err := c.hostSide(q, fi, !r.hidden)
 	if err != nil {
 		return err
 	}
-	c.add(pending{c: Change{Path: q, Kind: KindDeleted, Old: old, src: src}, host: fi, since: since, info: in})
+	c.add(pending{c: Change{Path: q, Kind: KindDeleted, Old: old, src: r.src}, host: fi, since: r.since, info: r.info, class: r.class, hidden: r.hidden})
 	if fi.IsDir() {
-		return c.deleteTree(q, src, since, in)
+		return c.deleteTree(q, r)
 	}
 	return nil
 }
@@ -569,13 +680,16 @@ func joinPath(dir, name string) string {
 	return dir + "/" + name
 }
 
-// hostSide gives the side of the host entry p with the information fi. It
-// hashes a file while the hash budget lasts.
-func (c *comparer) hostSide(p string, fi fs.FileInfo) (*Side, error) {
+// hostSide gives the side of the host entry p with the information fi. With
+// read, it hashes a file while the hash budget lasts.
+func (c *comparer) hostSide(p string, fi fs.FileInfo, read bool) (*Side, error) {
 	m := fi.Mode()
 	switch {
 	case m.IsRegular():
 		s := &Side{Type: TypeFile, Mode: modeBits(m), Size: fi.Size()}
+		if !read {
+			return s, nil
+		}
 		sum, err := c.h.hash(p, fi)
 		if errors.Is(err, fs.ErrPermission) {
 			if len(c.unreadable) < maxWarnings {
@@ -614,6 +728,15 @@ func (c *comparer) finish() *Diff {
 			d.Discarded++
 			continue
 		}
+		if p.class == classNormal {
+			d.pending++
+		} else {
+			ch.extra = true
+		}
+		if p.hidden {
+			c.count(p)
+			continue
+		}
 		ch.OldDigest = sideDigest(ch.Old)
 		ch.NewDigest = sideDigest(ch.New)
 		ch.Refused = c.refusal(p)
@@ -631,6 +754,8 @@ func (c *comparer) finish() *Diff {
 	slices.SortStableFunc(d.Changes, func(a, b Change) int {
 		return strings.Compare(pathKey(a.Path), pathKey(b.Path))
 	})
+	c.finishIgnored()
+	d.Warnings = append(d.Warnings, c.ign.warn...)
 	if d.listTruncated {
 		d.Truncated = true
 		d.Warnings = append(d.Warnings, fmt.Sprintf("The sandbox has more than %d entries, so the list of changes is not complete. Name the paths to see the other changes.", guestproto.MaxReviewEntries))
@@ -655,6 +780,37 @@ func (c *comparer) finish() *Diff {
 		d.Warnings = append(d.Warnings, fmt.Sprintf("The daemon cannot read the host folder %s, so the diff does not show the removal of the entries in it.", q))
 	}
 	return d
+}
+
+// count counts a hidden change.
+func (c *comparer) count(p *pending) {
+	c.d.partial = true
+	if p.class == classGit {
+		c.d.Git.Changes++
+		return
+	}
+	c.d.Ignored.Changes++
+	if c.ignoredTop == nil {
+		c.ignoredTop = map[string]int{}
+	}
+	c.ignoredTop[c.ign.top(p.c.Path)]++
+}
+
+// finishIgnored sets Diff.Ignored.Paths: the paths with the most changes.
+func (c *comparer) finishIgnored() {
+	ig := &c.d.Ignored
+	for p, n := range c.ignoredTop {
+		ig.Paths = append(ig.Paths, IgnoredPath{Path: p, Changes: n})
+	}
+	slices.SortFunc(ig.Paths, func(a, b IgnoredPath) int {
+		if a.Changes != b.Changes {
+			return b.Changes - a.Changes
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	if n := len(ig.Paths) - maxIgnoredPaths; n > 0 {
+		ig.Paths, ig.MorePaths = ig.Paths[:maxIgnoredPaths:maxIgnoredPaths], n
+	}
 }
 
 // discarded tells if State.Discarded hides the change ch: it has a record
@@ -809,6 +965,14 @@ func gitPath(p string) bool {
 		}
 	}
 	return false
+}
+
+// gitInternal tells if a name of p is ".git". Git keeps its own data there:
+// the diff counts these changes, and does not show them. A name that only
+// looks like ".git" to a host is not Git data (see gitPath), so the diff
+// shows it as a refused change.
+func gitInternal(p string) bool {
+	return strings.Contains("/"+p+"/", "/"+GitDir+"/")
 }
 
 // gitName tells if one name is a name of a Git folder (see gitPath).
@@ -1319,14 +1483,6 @@ func (h *hostFS) hash(p string, fi fs.FileInfo) (string, error) {
 		return "", nil
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
-}
-
-// ReadHost reads the file p of the host workspace root, at most max bytes.
-// It gives nil and false when the file does not exist, is larger than max or
-// is not a regular file, or when the daemon cannot read it. It follows no
-// symbolic link.
-func ReadHost(ctx context.Context, root *os.Root, p string, max int64) ([]byte, bool, error) {
-	return newHostFS(ctx, root).readHost(p, max)
 }
 
 // readHost reads the host file p, at most max bytes. It gives the content,

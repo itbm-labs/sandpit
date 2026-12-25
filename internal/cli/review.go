@@ -9,6 +9,7 @@ import (
 	"io"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,8 @@ type diffFlags struct {
 	nameOnly   bool
 	nameStatus bool
 	binary     bool
+	git        bool
+	ignored    bool
 	unified    int
 	color      string
 }
@@ -87,6 +90,7 @@ type applyFlags struct {
 	overwrite   bool
 	discard     bool
 	interactive bool
+	ignored     bool
 }
 
 func (a *app) diffCmd() *cobra.Command {
@@ -121,6 +125,16 @@ The other outputs:
     host, x refused) and the path.
   - --format json: the list of changes, with the digests that apply uses.
 
+Two kinds of changes are not in the output. Diff shows a line on stderr that
+tells how many there are:
+
+  - The changes in .git folders. The Git data of the sandbox is private to
+    it, because apply never copies it. To list these changes, use --git with
+    --name-status, --name-only, --stat or --format json. To get the commits
+    of an agent, use clone mode.
+  - The changes of the paths that .gitignore ignores, for example
+    node_modules. To see them, use --ignored, or give the PATH.
+
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
 get a warning on stderr.
@@ -141,6 +155,8 @@ stopped sandbox.`,
 	fs.BoolVar(&o.stat, "stat", false, "show the number of changed lines of each file, and a summary line")
 	fs.BoolVar(&o.nameOnly, "name-only", false, "show only the paths of the changes (the same as -q)")
 	fs.BoolVar(&o.nameStatus, "name-status", false, "show the kind, a conflict mark and the path of each change")
+	fs.BoolVar(&o.git, "git", false, "list also the changes in .git folders")
+	fs.BoolVar(&o.ignored, "ignored", false, "show also the changes of the paths that .gitignore ignores")
 	fs.BoolVar(&o.binary, "binary", false, "put the content of the binary files in the patch, for git apply")
 	fs.IntVarP(&o.unified, "unified", "U", 3, "number of context lines in the patch, from 0 to 100")
 	fs.StringVar(&o.color, "color", "auto", "colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb)")
@@ -163,9 +179,13 @@ change with sandpit diff. Then use --overwrite to write over the host
 version.
 
 Apply never copies these changes, and shows them as refused: a symbolic link
-that points out of the workspace, a device or a FIFO, a name that is not
-valid UTF-8, and a path in a .git folder. To get Git commits out of a
-sandbox, use clone mode.
+that points out of the workspace, a device or a FIFO, and a name that is not
+valid UTF-8.
+
+Apply leaves out the changes in .git folders. The Git data of the sandbox is
+private to it. To get Git commits out of a sandbox, use clone mode. Apply
+also leaves out the changes of the paths that .gitignore ignores, for
+example node_modules. To copy them, use --ignored, or give the PATH.
 
 With --discard, apply removes the selected changes from the diff, and does
 not copy them. The next start of the sandbox removes them from the sandbox,
@@ -194,6 +214,7 @@ Apply exits with code 1 when a change is refused or in conflict.`,
 	fs.BoolVarP(&o.force, "force", "f", false, "do not ask for a confirmation")
 	fs.BoolVar(&o.overwrite, "overwrite", false, "copy also the changes that are in conflict with the host")
 	fs.BoolVar(&o.discard, "discard", false, "discard the selected changes, and do not copy them")
+	fs.BoolVar(&o.ignored, "ignored", false, "select also the changes of the paths that .gitignore ignores")
 	fs.BoolVarP(&o.interactive, "interactive", "i", false, "ask about each change")
 	return cmd
 }
@@ -264,6 +285,9 @@ func (a *app) diffForm(cmd *cobra.Command, o *diffFlags) (diffForm, error) {
 	case n == 0 && a.quiet:
 		form = formNameOnly
 	}
+	if o.git && form == formPatch {
+		return 0, usagef(cmd, "--git lists changes that a patch does not have, so use it with --name-status, --name-only, --stat or --format json")
+	}
 	if o.binary && form != formPatch {
 		return 0, usagef(cmd, "--binary works only with the patch output")
 	}
@@ -297,7 +321,7 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		return err
 	}
 	ctx := cmd.Context()
-	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths, Stat: o.stat})
+	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths, Stat: o.stat, Git: o.git, Ignored: o.ignored})
 	if err != nil {
 		return err
 	}
@@ -305,6 +329,7 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		return a.printJSON(d)
 	}
 	a.reviewWarnings(d)
+	defer a.hiddenNotice(d.Git, d.Ignored, name, "Add --ignored to see them.")
 	color := a.useColor(o.color)
 	switch form {
 	case formNameOnly:
@@ -328,7 +353,7 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		a.infof("Sandbox %s has no changes.", clean(name))
 		return nil
 	}
-	po := &client.PatchOptions{Paths: paths, Binary: o.binary}
+	po := &client.PatchOptions{Paths: paths, Binary: o.binary, Ignored: o.ignored}
 	if flagChanged(cmd.Flags(), "unified") {
 		po.Context = &o.unified
 	}
@@ -449,12 +474,90 @@ func (a *app) reviewWarnings(d *api.ReviewDiff) {
 	}
 	for _, ch := range d.Changes {
 		switch {
+		case inGitDir(ch.Path):
+			// Only --git and a PATH in a .git folder list this change, and
+			// apply refuses each of them.
 		case str(ch.Refused) != "":
 			a.warnf("apply refuses %s: %s", review.QuotePath(ch.Path), oneLine(*ch.Refused))
 		case str(ch.Conflict) != "":
 			a.warnf("%s is in conflict with the host: %s", review.QuotePath(ch.Path), oneLine(*ch.Conflict))
 		}
 	}
+	a.hostEditedWarning(d)
+}
+
+// hostEditedWarning tells which files the host changed while the sandbox
+// ran, before the sandbox wrote them (review.NoteHostEdited). There is no
+// conflict, but the sandbox version can be from before the change of the
+// host.
+func (a *app) hostEditedWarning(d *api.ReviewDiff) {
+	var files []string
+	for _, ch := range d.Changes {
+		if slices.Contains(strs(ch.Notes), review.NoteHostEdited) {
+			files = append(files, review.QuotePath(ch.Path))
+		}
+	}
+	if len(files) == 0 {
+		return
+	}
+	more := ""
+	if n := len(files) - 5; n > 0 {
+		files, more = files[:5], fmt.Sprintf(" and %d more", n)
+	}
+	a.warnf("the host changed %s%s while the sandbox ran, before the sandbox wrote the file. Check in the patch that the sandbox version has the change of the host.", strings.Join(files, ", "), more)
+}
+
+// inGitDir tells if a name of the path p is ".git".
+func inGitDir(p string) bool {
+	return slices.Contains(strings.Split(p, "/"), review.GitDir)
+}
+
+// hiddenNotice tells what the sandbox has that is not in the list of
+// changes: the commits in its .git folder, and the changes of ignored paths.
+// hint tells how to get the changes of the ignored paths. An older daemon
+// gives no counts, because it lists all changes.
+func (a *app) hiddenNotice(git *api.ReviewGitChanges, ignored *api.ReviewIgnoredChanges, name, hint string) {
+	if git != nil {
+		var has []string
+		switch {
+		case git.Commits > 0 && git.CommitsUnknown:
+			has = append(has, "at least "+plural(git.Commits, "commit"))
+		case git.Commits > 0:
+			has = append(has, plural(git.Commits, "commit"))
+		case git.CommitsUnknown:
+			has = append(has, "new Git data")
+		}
+		if git.Stash {
+			has = append(has, "a Git stash")
+		}
+		if len(has) > 0 {
+			a.infof("Sandbox %s has %s in its private .git folder. Apply never copies Git data. To get the commits of an agent, use clone mode.",
+				clean(name), strings.Join(has, " and "))
+		}
+	}
+	if ignored == nil || ignored.Changes <= 0 {
+		return
+	}
+	var paths []string
+	for i, p := range ignored.Paths {
+		if i == 3 {
+			break
+		}
+		paths = append(paths, review.QuotePath(p.Path))
+	}
+	in := strings.Join(paths, ", ")
+	if n := len(ignored.Paths) + ignored.MorePaths - len(paths); n > 0 {
+		in += fmt.Sprintf(" and %d more", n)
+	}
+	a.infof("%s in ignored paths (%s) %s not in the list. %s", plural(ignored.Changes, "change"), in, isOrAre(ignored.Changes), hint)
+}
+
+// isOrAre returns "is" for 1, else "are".
+func isOrAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
 }
 
 // kindLetter returns the letter of the kind of a change, as in git diff
@@ -727,6 +830,9 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	if o.discard {
 		req.Discard = ptr(true)
 	}
+	if o.ignored {
+		req.Ignored = ptr(true)
+	}
 	ask := !o.force && !o.dryRun && len(paths) == 0
 	if !o.interactive && !ask {
 		if len(paths) > 0 {
@@ -739,9 +845,14 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	// changes that the user accepted, with their digests: apply then
 	// writes no other change, and the daemon gives a conflict when the
 	// sandbox or the host entry changed after the question.
-	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths})
+	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths, Ignored: o.ignored})
 	if err != nil {
 		return err
+	}
+	if d.Ignored == nil {
+		// An older daemon lists the changes of the ignored paths, and does
+		// not know the field.
+		req.Ignored = nil
 	}
 	for _, w := range strs(d.Warnings) {
 		a.warnf("%s", oneLine(w))
@@ -749,9 +860,13 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	if len(d.Changes) == 0 {
 		a.infof("Sandbox %s has no changes.", clean(name))
 		if a.jsonOut() {
-			return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun})
+			return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun, Git: d.Git, Ignored: d.Ignored})
 		}
+		a.hiddenNotice(d.Git, d.Ignored, name, o.ignoredHint())
 		return nil
+	}
+	if !o.discard {
+		a.hostEditedWarning(d)
 	}
 	if d.Truncated != nil && *d.Truncated && len(paths) == 0 {
 		return &cmdError{
@@ -767,7 +882,7 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 		if len(accepted) == 0 {
 			a.infof("You accepted no changes. Apply wrote nothing.")
 			if a.jsonOut() {
-				return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun})
+				return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun, Git: d.Git, Ignored: d.Ignored})
 			}
 			return nil
 		}
@@ -835,7 +950,18 @@ func retryApply(name string, o *applyFlags) string {
 	if o.discard {
 		s += " --discard"
 	}
+	if o.ignored {
+		s += " --ignored"
+	}
 	return s + " -f"
+}
+
+// ignoredHint tells how to select the changes of the ignored paths.
+func (o *applyFlags) ignoredHint() string {
+	if o.discard {
+		return "Add --ignored to discard them too."
+	}
+	return "Add --ignored to apply them too."
 }
 
 // setSeen sets the paths and the expect digests of req to the changes that
@@ -965,7 +1091,7 @@ func (a *app) chooseChanges(ctx context.Context, c *client.Client, name string, 
 				// The patch reads the sandbox again. The digests of the
 				// diff tie it to the apply: the daemon shows only these
 				// changes, and the apply writes only these changes.
-				po := &client.PatchOptions{Paths: []string{ch.Path}, Expect: seenUnder(d.Changes, ch.Path)}
+				po := &client.PatchOptions{Paths: []string{ch.Path}, Ignored: o.ignored && d.Ignored != nil, Expect: seenUnder(d.Changes, ch.Path)}
 				if err := a.showPatch(ctx, c, name, po, a.useColor("auto")); err != nil {
 					return nil, err
 				}
@@ -1008,9 +1134,22 @@ func (a *app) chooseChanges(ctx context.Context, c *client.Client, name string, 
 func (a *app) doApply(ctx context.Context, c *client.Client, name, workspace string, req api.ReviewApply, o *applyFlags) error {
 	res, err := c.ApplySandboxChanges(ctx, name, req)
 	if err != nil {
-		return err
+		return oldDaemonError(err)
 	}
 	return a.applyResult(res, name, workspace, o)
+}
+
+// oldDaemonError gives a clear error when the daemon does not know a field of
+// the request, because it is older than this command.
+func oldDaemonError(err error) error {
+	var ce *client.Error
+	if !errors.As(err, &ce) || ce.Code != client.CodeInvalid || !strings.Contains(ce.Message, "bad JSON body: unknown field") {
+		return err
+	}
+	return &cmdError{
+		msg:  "the daemon is older than this command, and does not know an option of it (" + oneLine(ce.Message) + ")",
+		hint: "Stop the daemon and start it again, so that it has the version of this command: sandpit daemon stop, then sandpit daemon start",
+	}
 }
 
 // applyResult shows the result of an apply. It returns an error (exit code
@@ -1045,6 +1184,7 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 	}
 	if !a.jsonOut() {
 		a.applySummary(res, name, workspace, o)
+		a.hiddenNotice(res.Git, res.Ignored, name, o.ignoredHint())
 	}
 	var msgs, hints []string
 	if res.Conflicts > 0 {

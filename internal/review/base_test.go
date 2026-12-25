@@ -365,7 +365,16 @@ func TestBaseHostEditedNote(t *testing.T) {
 			t.Errorf("%s: the notes %q, conflict %q", p, c.Notes, c.Conflict)
 		}
 	}
-	runApply(t, h, u, ApplyRequest{}, w.st)
+	// Apply tells it too.
+	for _, dry := range []bool{true, false} {
+		res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{DryRun: dry}, ApplyOptions{State: w.st})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Items) != 2 || res.Applied != 2 || res.Items[0].Reason != "" || res.Items[1].Reason != reasonHostEdited {
+			t.Errorf("dry run %v: %+v", dry, res)
+		}
+	}
 	u = newUpper().file("before", "g2\n", 0o644).file("while", "g2\n", 0o644)
 	d = compare(t, h, u, CompareOptions{State: w.st, Started: started})
 	if c := byPath(d)["while"]; slices.Contains(c.Notes, NoteHostEdited) {

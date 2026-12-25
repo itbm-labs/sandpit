@@ -1224,6 +1224,16 @@ and package `review` compares it with the host workspace.
   gives a `Diff`. An upper entry that is the same as the host entry is not
   a change (`Diff.Hidden`). A change is in conflict when the host entry is
   not the base record of the path (see [The base records](#the-base-records)).
+- Compare only counts the changes in `.git` folders (`Diff.Git`) and of
+  ignored paths (`Diff.Ignored`), unless the request asks for them. So a
+  patch, an apply, the pending count and a move leave them out. The rules of
+  the ignored paths are in `internal/review/ignore.go`. They are those of
+  Git, with no Git command: a `.gitignore` file of the sandbox is guest
+  data, so the match has a limit of tests, and the daemon reads each file
+  with a limit of size. The host index tells the tracked files
+  (`internal/review/gitread.go`). `CountCommits` reads the loose commit
+  objects of the upper layer, and follows the parents from the branches and
+  `HEAD` of the sandbox to a commit that is not in the upper layer.
 - Compare refuses a symbolic link that points out of the workspace, an
   entry that is not a file, a folder or a link, an entry with an overlay
   redirect or metacopy attribute, a name that is not valid UTF-8, a name

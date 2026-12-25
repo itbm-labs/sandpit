@@ -407,7 +407,7 @@ func TestCompareRefusals(t *testing.T) {
 			}
 			u := newUpper()
 			tt.upper(u)
-			d := compare(t, h, u, CompareOptions{})
+			d := compare(t, h, u, CompareOptions{Git: true})
 			checkChanges(t, d, tt.want)
 		})
 	}

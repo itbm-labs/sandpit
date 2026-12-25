@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -403,6 +405,8 @@ func TestDiffUsage(t *testing.T) {
 		{"diff", "box", "--stat", "-U", "1"},
 		{"diff", "box", "--stat", "--binary"},
 		{"diff", "box", "--format", "json", "--binary"},
+		{"diff", "box", "--git"},
+		{"diff", "box", "--git", "--binary"},
 		{"diff", "box", "--format", "json", "-U", "1"},
 		{"diff", "box", "-U", "101"},
 		{"diff", "box", "-U", "-1"},
@@ -446,6 +450,138 @@ func TestDiffNoChangesAndErrors(t *testing.T) {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	h.mustRun(125, "diff", "nope")
+}
+
+// setHidden gives box the changes and the counts of the changes that are
+// not in the list.
+func setHidden(h *harness, git *api.ReviewGitChanges, ignored *api.ReviewIgnoredChanges, changes ...api.ReviewChange) {
+	h.srv.SetReview("box", api.ReviewDiff{Changes: changes, Git: git, Ignored: ignored}, reviewPatch)
+}
+
+// TestReviewHiddenNotice checks the lines that tell the commits of the
+// sandbox and the changes of the ignored paths.
+func TestReviewHiddenNotice(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	const useClone = " in its private .git folder. Apply never copies Git data. To get the commits of an agent, use clone mode.\n"
+	paths := []api.ReviewIgnoredPath{{Path: "node_modules", Changes: 8000}, {Path: "di\x1bst", Changes: 200}, {Path: "out", Changes: 7}, {Path: "tmp", Changes: 1}}
+	for _, tc := range []struct {
+		name    string
+		git     *api.ReviewGitChanges
+		ignored *api.ReviewIgnoredChanges
+		want    string
+	}{
+		{"nothing", &api.ReviewGitChanges{Changes: 3}, &api.ReviewIgnoredChanges{}, ""},
+		{"one commit", &api.ReviewGitChanges{Changes: 3, Commits: 1}, nil, "Sandbox box has 1 commit" + useClone},
+		{"unknown commits and a stash", &api.ReviewGitChanges{Commits: 2, CommitsUnknown: true, Stash: true}, nil,
+			"Sandbox box has at least 2 commits and a Git stash" + useClone},
+		{"new Git data", &api.ReviewGitChanges{CommitsUnknown: true}, nil, "Sandbox box has new Git data" + useClone},
+		{"ignored", nil, &api.ReviewIgnoredChanges{Changes: 8210, Paths: paths, MorePaths: 2},
+			"8210 changes in ignored paths (node_modules, \"di\\033st\", out and 3 more) are not in the list. Add --ignored to "},
+		{"one ignored", nil, &api.ReviewIgnoredChanges{Changes: 1, Paths: paths[3:]}, "1 change in ignored paths (tmp) is not in the list. Add --ignored to "},
+	} {
+		for _, changes := range [][]api.ReviewChange{nil, reviewChanges()} {
+			setHidden(h, tc.git, tc.ignored, changes...)
+			verb := map[string]string{"diff": "see them.\n", "apply": "apply them too.\n", "discard": "discard them too.\n"}
+			for name, args := range map[string][]string{
+				"diff": {"diff", "box"}, "apply": {"apply", "box", "--dry-run"}, "discard": {"apply", "box", "--discard", "--dry-run"},
+			} {
+				h.mustRun(0, args...)
+				want := tc.want
+				if strings.HasSuffix(want, "--ignored to ") {
+					want += verb[name]
+				}
+				if got := h.errs(); !strings.Contains(got, want) || want == "" && strings.Contains(got, ".git") {
+					t.Errorf("%s, %q with %d changes: stderr %q, want %q", tc.name, args, len(changes), got, want)
+				}
+				if strings.Contains(h.out(), "private .git") {
+					t.Errorf("%s, %q: stdout %q", tc.name, args, h.out())
+				}
+			}
+			// The JSON output has the counts, and stderr has no line.
+			h.mustRun(0, "diff", "box", "--format", "json")
+			if h.errs() != "" && tc.want != "" && strings.Contains(h.errs(), strings.TrimSuffix(tc.want, "\n")) {
+				t.Errorf("%s: stderr of JSON %q", tc.name, h.errs())
+			}
+			var d api.ReviewDiff
+			if err := json.Unmarshal([]byte(h.out()), &d); err != nil || d.Git == nil || d.Ignored == nil {
+				t.Errorf("%s: JSON %s, %v", tc.name, h.out(), err)
+			}
+		}
+	}
+}
+
+// TestReviewGitAndIgnoredFlags checks the parameters that --git and
+// --ignored send.
+func TestReviewGitAndIgnoredFlags(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	const diffPath, patchPath = "/v1/sandboxes/box/diff", "/v1/sandboxes/box/diff/patch"
+	gitChange := api.ReviewChange{Path: ".git/config", Kind: api.ReviewChangeKindAdded, New: fileSide(3), Refused: ptr("Sandpit does not write in .git folders")}
+	setChanges(h, append(reviewChanges(), gitChange)...)
+	h.mustRun(0, "diff", "box", "--name-only", "--git")
+	if q := queryOf(t, h, "GET", diffPath); q.Get("git") != "true" || q.Has("ignored") {
+		t.Errorf("query %v", q)
+	}
+	// The refusal of a path in a .git folder is no news.
+	if !strings.Contains(h.out(), ".git/config\n") || strings.Contains(h.errs(), ".git/config") {
+		t.Errorf("stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "diff", "box", "--ignored")
+	if q := queryOf(t, h, "GET", diffPath); q.Get("ignored") != "true" || q.Has("git") {
+		t.Errorf("query %v", q)
+	}
+	if q := queryOf(t, h, "GET", patchPath); q.Get("ignored") != "true" {
+		t.Errorf("patch query %v", q)
+	}
+	setChanges(h, reviewChanges()[0])
+	h.mustRun(0, "apply", "box", "--ignored", "-f")
+	if q := queryOf(t, h, "GET", diffPath); q.Get("ignored") != "true" {
+		t.Errorf("query %v", q)
+	}
+	if req := lastApply(t, h); req.Ignored == nil || !*req.Ignored {
+		t.Errorf("apply request %+v", req)
+	}
+	// Without the flag, the request has no field that an older daemon does
+	// not know.
+	setChanges(h, reviewChanges()[0])
+	h.mustRun(0, "apply", "box", "-f")
+	if req := lastApply(t, h); req.Ignored != nil {
+		t.Errorf("apply request %+v", req)
+	}
+}
+
+// TestReviewHostEdited checks the warning for a file that the host changed
+// before the sandbox wrote it.
+func TestReviewHostEdited(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	chs := make([]api.ReviewChange, 7)
+	for i := range chs {
+		chs[i] = reviewChanges()[0]
+		chs[i].Path = fmt.Sprintf("f%d.go", i)
+		chs[i].Notes = &[]string{review.NoteHostEdited}
+	}
+	setChanges(h, chs[:1]...)
+	const text = " while the sandbox ran, before the sandbox wrote the file. Check in the patch that the sandbox version has the change of the host.\n"
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(0, "diff", "box", "--name-only")
+	if want := "Warning: the host changed f0.go" + text; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q, want %q", h.errs(), want)
+	}
+	// Apply tells it before the question.
+	h.run("apply", "box")
+	if i, j := strings.Index(h.errs(), "Warning: the host changed f0.go"+text), strings.Index(h.errs(), "Apply 1 change to"); i < 0 || j < i {
+		t.Errorf("stderr of apply %q", h.errs())
+	}
+	h.stdin = strings.NewReader("n\n")
+	h.run("apply", "box", "--discard")
+	if strings.Contains(h.errs(), "the host changed") || !strings.Contains(h.errs(), "Discard 1 change") {
+		t.Errorf("stderr of a discard %q", h.errs())
+	}
+	setChanges(h, chs...)
+	h.mustRun(0, "diff", "box", "--stat")
+	if want := "Warning: the host changed f0.go, f1.go, f2.go, f3.go, f4.go and 2 more" + text; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q, want %q", h.errs(), want)
+	}
 }
 
 // TestDiffTruncatedAndWarnings checks the warnings of the daemon and of a

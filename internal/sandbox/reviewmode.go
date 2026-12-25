@@ -45,9 +45,10 @@ const (
 	// patchBuffer is the part of a patch that Patch reads before it
 	// returns, so that an error in this part comes before the body.
 	patchBuffer = 4 << 20
-	// reviewGitConfig is the largest size of the Git configuration of the
-	// host workspace that gitSHA256 reads.
-	reviewGitConfig = 1 << 20
+	// reviewGitIndex and reviewGitExclude are the largest sizes of the index
+	// and of info/exclude of the host repository that a diff reads.
+	reviewGitIndex   = 256 << 20
+	reviewGitExclude = 1 << 20
 	// reviewGetBudget is the largest JSON size of the paths of one
 	// guestproto.OpReviewGet request. The request is one frame of at most
 	// guestproto.MaxFrame bytes, and its other fields are short.
@@ -964,11 +965,18 @@ func reviewPaths(mt backend.Mount, in []string) ([]string, *Error) {
 	return out, nil
 }
 
+// compareOptions select what reviewRun.compare shows.
+type compareOptions struct {
+	// paths are paths of reviewPaths.
+	paths []string
+	// git and ignored are review.CompareOptions.Git and Ignored.
+	git, ignored bool
+}
+
 // compare lists the upper layer, updates the base records with the list
-// (reviewRun.record), and compares it with the host workspace. paths are
-// paths of reviewPaths. compare keeps the review state that it used in
-// r.base.
-func (r *reviewRun) compare(ctx context.Context, paths []string) (*review.Diff, *Error) {
+// (reviewRun.record), and compares it with the host workspace. compare keeps
+// the review state that it used in r.base.
+func (r *reviewRun) compare(ctx context.Context, o compareOptions) (*review.Diff, *Error) {
 	started := time.Now().UTC()
 	entries, truncated, err := r.src.list(ctx)
 	if err != nil {
@@ -977,18 +985,54 @@ func (r *reviewRun) compare(ctx context.Context, paths []string) (*review.Diff, 
 	if r.base, err = r.record(ctx, entries, truncated, started); err != nil {
 		return nil, r.fail(ctx, "read the host files", err)
 	}
+	repo, closeRepo := r.hostRepo()
+	defer closeRepo()
 	d, err := review.Compare(ctx, entries, review.CompareOptions{
 		Root:      r.root,
 		State:     r.base,
 		Skip:      r.skip,
-		Paths:     paths,
+		Paths:     o.paths,
 		Truncated: truncated,
 		Started:   r.sb.StartedAt,
+		Git:       o.git,
+		Ignored:   o.ignored,
+		Fetch:     r.src,
+		Repo:      repo,
 	})
 	if err != nil {
 		return nil, r.fail(ctx, "compare the changes", err)
 	}
 	return d, nil
+}
+
+// hostRepo opens the Git repository of the host workspace for a compare. The
+// caller calls the function after the compare. When the workspace is not the
+// top folder of a repository, or the daemon cannot read it, the compare uses
+// only the .gitignore files.
+func (r *reviewRun) hostRepo() (*review.GitRepo, func()) {
+	repo, err := workspace.OpenRepo(r.root, r.root.Name())
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			r.m.log.Debug("cannot open the Git repository of a workspace", "sandbox", r.sb.Name, "err", cleanText(err.Error(), maxErrText))
+		}
+		return nil, func() {}
+	}
+	g := &review.GitRepo{Index: func() ([]byte, error) { return repo.Index(reviewGitIndex) }}
+	if b, err := repo.Config(); err == nil {
+		g.SHA256, g.IgnoreCase = workspace.GitSHA256(b), workspace.GitIgnoreCase(b)
+	}
+	if b, err := repo.Exclude(reviewGitExclude); err == nil {
+		g.Exclude = b
+	}
+	return g, repo.Close
+}
+
+// gitSHA256 tells if the Git repository of the host workspace has SHA-256
+// object IDs. "git apply" needs the IDs of the repository for a binary file.
+func (r *reviewRun) gitSHA256() bool {
+	g, done := r.hostRepo()
+	defer done()
+	return g != nil && g.SHA256
 }
 
 // fail maps an error of the step what of the run.
@@ -1050,11 +1094,14 @@ func (m *manager) diff(ctx context.Context, key string, o DiffOptions) (*review.
 		return nil, xerr
 	}
 	defer r.close()
-	d, xerr := r.compare(ctx, paths)
+	d, xerr := r.compare(ctx, compareOptions{paths: paths, git: o.Git, ignored: o.Ignored})
 	if xerr != nil {
 		return nil, xerr
 	}
 	m.observeReview(e, d, r.base)
+	if err := review.CountCommits(ctx, d, r.src); err != nil {
+		return nil, r.fail(ctx, "count the commits", err)
+	}
 	if o.Stat {
 		if err := review.Stat(ctx, d, r.root, r.src, review.PatchOptions{}); err != nil {
 			return nil, r.fail(ctx, "count the changed lines", err)
@@ -1087,7 +1134,7 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 	if xerr != nil {
 		return nil, xerr
 	}
-	d, xerr := r.compare(ctx, paths)
+	d, xerr := r.compare(ctx, compareOptions{paths: paths, git: o.Git, ignored: o.Ignored})
 	if xerr != nil {
 		r.close()
 		return nil, xerr
@@ -1101,7 +1148,7 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		r.close()
 		return nil, reviewError(sb.Name, "check the changes", err)
 	}
-	po := review.PatchOptions{Context: o.Context, Binary: o.Binary, SHA256: r.gitSHA256(ctx)}
+	po := review.PatchOptions{Context: o.Context, Binary: o.Binary, SHA256: r.gitSHA256()}
 	pctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
 	ps := &pipeStream{PipeReader: pr, cancel: cancel, done: make(chan struct{})}
@@ -1127,15 +1174,6 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		return io.NopCloser(&head), nil
 	}
 	return &patchStream{Reader: io.MultiReader(&head, pr), ps: ps}, nil
-}
-
-// gitSHA256 tells if the Git repository of the host workspace has SHA-256
-// object IDs. "git apply" needs the IDs of the repository for a binary file.
-// A workspace that is not the top folder of a repository, or is a worktree,
-// gives false.
-func (r *reviewRun) gitSHA256(ctx context.Context) bool {
-	b, ok, err := review.ReadHost(ctx, r.root, ".git/config", reviewGitConfig)
-	return err == nil && ok && workspace.GitSHA256(b)
 }
 
 // patchStream is a patch that is larger than patchBuffer: the first part,
@@ -1182,9 +1220,12 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 	r.locked = true
 	// Apply needs a diff with no paths or with exactly the paths of the
 	// request.
-	d, xerr := r.compare(ctx, req.Paths)
+	d, xerr := r.compare(ctx, compareOptions{paths: req.Paths, ignored: req.Ignored})
 	if xerr != nil {
 		return nil, xerr
+	}
+	if err := review.CountCommits(ctx, d, r.src); err != nil {
+		return nil, r.fail(ctx, "count the commits", err)
 	}
 	old := m.reviewState(e)
 	st := old.Clone()
@@ -1247,7 +1288,7 @@ func (m *manager) reviewAtStop(ctx context.Context, e *entry) {
 		return
 	}
 	defer r.close()
-	d, xerr := r.compare(cctx, nil)
+	d, xerr := r.compare(cctx, compareOptions{})
 	if xerr != nil {
 		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
 		return

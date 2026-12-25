@@ -7,6 +7,9 @@ import (
 	"os"
 )
 
+// noBlock is 0: this system has no such flag.
+const noBlock = 0
+
 func openNoBlock(name string) (*os.File, error) { return os.Open(name) }
 
 func linkCount(fs.FileInfo) uint64           { return 1 }
