@@ -167,15 +167,15 @@ func (s *store) Set(scope, name string, value []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 
-	// credentials.Rejections compares this time with the time at which the
-	// gateway read a value, so keep more than the milliseconds.
-	at := s.now().UTC().Truncate(time.Microsecond)
 	// Drop the cache entry first, so that no reader sees the old value
 	// after the backend has the new one.
 	s.invalidate(k)
-	if err := s.be.set(k, v, at); err != nil {
+	if err := s.be.set(k, v, s.changeTime()); err != nil {
 		return fmt.Errorf("store secret %s: %w", k, err)
 	}
+	// Until now, a reader got the old value. A keychain that asks the user
+	// can need some time.
+	at := s.changeTime()
 	s.cmu.Lock()
 	s.gen++
 	s.cache[k] = cached{value: v, at: s.now()}
@@ -185,6 +185,13 @@ func (s *store) Set(scope, name string, value []byte) error {
 		return fmt.Errorf("secret %s is stored, but the index update failed: %w", k, err)
 	}
 	return nil
+}
+
+// changeTime returns the time for Entry.UpdatedAt. credentials.Rejections
+// compares it with the time at which the gateway read a value, so it has
+// more than the milliseconds.
+func (s *store) changeTime() time.Time {
+	return s.now().UTC().Truncate(time.Microsecond)
 }
 
 func (s *store) Delete(scope, name string) error {
