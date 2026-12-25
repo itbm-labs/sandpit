@@ -1315,6 +1315,58 @@ func TestApplyAgainAfterStop(t *testing.T) {
 	}
 }
 
+// modeFetcher records the modes of the host folders when Apply gets the files.
+type modeFetcher struct {
+	fetcher
+	h     *host
+	modes map[string]fs.FileMode
+}
+
+func (f *modeFetcher) Fetch(ctx context.Context, paths []string) (io.ReadCloser, error) {
+	for p := range f.modes {
+		fi, err := os.Lstat(filepath.Join(f.h.dir, p))
+		if err != nil {
+			return nil, err
+		}
+		f.modes[p] = fi.Mode()
+	}
+	return f.fetcher.Fetch(ctx, paths)
+}
+
+// Apply can write in its new folders. They keep the setgid bit until they have
+// their files, so the files get the group of the project.
+func TestApplyNewFolderModeWhileWriting(t *testing.T) {
+	needUnix(t)
+	h := newHost(t).file("a", "a\n", 0o644)
+	if err := os.Chmod(h.dir, 0o755|fs.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	// Linux gives the bit to a new folder, and macOS does not.
+	if err := os.Mkdir(filepath.Join(h.dir, "probe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(filepath.Join(h.dir, "probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gid := fi.Mode() & fs.ModeSetgid
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(h.dir, "w"), 0o700) })
+	u := newUpper().dir("d", 0o755).file("d/f", "f\n", 0o644).dir("w", 0o300).file("w/f", "f\n", 0o644)
+	f := &modeFetcher{fetcher: fetcher{u: u}, h: h, modes: map[string]fs.FileMode{"d": 0, "w": 0}}
+	d := compare(t, h, u, CompareOptions{})
+	res, err := Apply(context.Background(), d, h.root, f, ApplyRequest{}, applyOpts(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkItems(t, res, map[string]string{"d": "mkdir applied", "d/f": "write applied", "w": "mkdir applied", "w/f": "write applied"})
+	if f.modes["d"] != fs.ModeDir|gid|0o755 || f.modes["w"] != fs.ModeDir|gid|0o700 {
+		t.Errorf("modes at the write: %v", f.modes)
+	}
+	if h.mode("d") != 0o755 || h.mode("w") != 0o300 {
+		t.Errorf("modes %04o %04o", h.mode("d"), h.mode("w"))
+	}
+}
+
 func TestApplyFolderModeOrder(t *testing.T) {
 	needUnix(t)
 	h := newHost(t).file("ro/a", "a\n", 0o644).mkdir("ro", 0o555).file("w/a", "a\n", 0o644)

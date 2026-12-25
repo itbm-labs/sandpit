@@ -1401,24 +1401,32 @@ func (a *applier) run() error {
 			return err
 		}
 	}
-	// Set the mode of each folder whose new mode lets its owner write in
-	// it, shallowest first. Then step 4 can write in a folder that the
-	// sandbox made writable. A new folder that has its mode is also no
+	// Set the mode of each host folder whose new mode lets its owner
+	// write in it, shallowest first. Then step 4 can write in a folder
+	// that the sandbox made writable. A new folder that has its mode is no
 	// conflict for the next apply when this one stops in step 4, for
 	// example because the disk is full or the daemon ends. The other
 	// folders get their mode in step 5.
 	var early []*item
 	for _, it := range a.items {
-		if it.c == nil || it.c.New == nil || it.c.New.Type != TypeDir || it.c.New.Mode&0o300 != 0o300 {
+		if it.c == nil || it.c.New == nil || it.c.New.Type != TypeDir {
 			continue
 		}
-		if it.status == StatusPlanned && it.action == ActionChmod || it.status == StatusApplied && it.action == ActionMkdir {
+		mode := it.c.New.Mode
+		if it.status == StatusPlanned && it.action == ActionChmod && mode&0o300 == 0o300 ||
+			it.status == StatusApplied && it.action == ActionMkdir && mode&0o700 == 0o700 {
 			early = append(early, it)
 		}
 	}
 	slices.SortFunc(early, func(x, y *item) int { return -deeperFirst(x.path, y.path) })
 	for _, it := range early {
-		if err := a.step(it, a.dirMode); err != nil {
+		var keep fs.FileMode
+		if it.action == ActionMkdir {
+			// The files of step 4 get the group of a new folder in a
+			// folder with the setgid bit.
+			keep = fs.ModeSetgid
+		}
+		if err := a.step(it, func(it *item) error { return a.dirMode(it, keep) }); err != nil {
 			return err
 		}
 	}
@@ -1464,7 +1472,7 @@ func (a *applier) run() error {
 	}
 	slices.SortFunc(dirModes, func(x, y *item) int { return deeperFirst(x.path, y.path) })
 	for _, it := range dirModes {
-		if err := a.step(it, a.dirMode); err != nil {
+		if err := a.step(it, func(it *item) error { return a.dirMode(it, 0) }); err != nil {
 			return err
 		}
 	}
@@ -1670,12 +1678,12 @@ func hasName(r *os.Root, name string) bool {
 	}
 }
 
-// mkdir makes the folder of the item (step 3). The folder gets its mode after
-// step 3 or in step 5. On a host that ignores case, a folder with another name is not the
-// folder of the item: the item is then in conflict. That folder is new, or
-// step 2 could not remove it because it got a new entry. The files of the
-// item go into it, so that the host does not lose the files that step 1
-// removed.
+// mkdir makes the folder of the item (step 3). The folder gets its mode
+// before step 4 or in step 5. On a host that ignores case, a folder with
+// another name is not the folder of the item: the item is then in conflict.
+// That folder is new, or step 2 could not remove it because it got a new
+// entry. The files of the item go into it, so that the host does not lose the
+// files that step 1 removed.
 func (a *applier) mkdir(it *item) error {
 	r, name, fi, ok, err := a.lstatParent(it)
 	if err != nil || !ok {
@@ -1706,10 +1714,11 @@ func (a *applier) mkdir(it *item) error {
 	return nil
 }
 
-// dirMode sets the mode of a folder of the item (step 3 or step 5). A
-// change of only the mode of a folder is applied here. A folder that step 3
-// made is already applied, so a host change does not change its status.
-func (a *applier) dirMode(it *item) error {
+// dirMode sets the mode of a folder of the item (before step 4 or in step 5).
+// The folder keeps its bits of keep. A change of only the mode of a folder is
+// applied here. A folder that step 3 made is already applied, so a host change
+// does not change its status.
+func (a *applier) dirMode(it *item, keep fs.FileMode) error {
 	planned := it.status == StatusPlanned
 	if !hostModes {
 		if planned {
@@ -1752,7 +1761,7 @@ func (a *applier) dirMode(it *item) error {
 		}
 		return nil
 	}
-	if err := f.Chmod(it.c.New.Mode.Perm()); err != nil {
+	if err := f.Chmod(it.c.New.Mode.Perm() | cur.Mode()&keep); err != nil {
 		return hostError("change the mode of", it.path, err)
 	}
 	if planned {
