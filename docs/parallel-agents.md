@@ -302,9 +302,15 @@ contributor. See also [Security model](security.md#tasks-and-pull-requests).
 
 - A result has at most 1 GiB of new Git objects. A commit from review mode or
   direct mode has at most 2 GiB of changed files.
-- Files in submodules are not in a result. A warning names them.
-- Git LFS and other filters of a repository do not run. A file with such a
-  filter gives an error in review mode and direct mode. Use clone mode.
+- The files of submodules and of other Git repositories in the workspace are
+  not in a result. For a new commit in one of them, a result has only the ID
+  of the commit. A warning names these folders. Push their commits to their own
+  remotes, or copy the files with [`sandpit cp`](cli.md#sandpit-cp).
+- Git LFS and other filters of a repository do not run on the host. In review
+  mode and direct mode, a file with such a filter gives an error, so make the
+  commit yourself. In clone mode, a result has only the pointer files of Git
+  LFS, and their content stays in the sandbox. A warning names these files. Copy
+  them with `sandpit cp` before you remove the sandbox.
 - The kits and the worktrees of `sandpit run` do not work in a task.
 - The desktop app does not show the tasks.
 

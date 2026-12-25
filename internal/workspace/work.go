@@ -222,8 +222,8 @@ type Tree struct {
 	root *os.Root
 	env  []string
 	args []string
-	// links are the paths of the submodules of the base.
-	links map[string]bool
+	// links are the submodules of the base: the commit for each path.
+	links map[string]string
 
 	add, del []string
 }
@@ -235,7 +235,7 @@ func (s *ObjectStore) NewTree(ctx context.Context, base string) (*Tree, error) {
 	if !ValidObjectID(base) {
 		return nil, errors.New("bad object ID")
 	}
-	t := &Tree{s: s, base: base, dir: filepath.Join(s.priv, "tree"), links: map[string]bool{}}
+	t := &Tree{s: s, base: base, dir: filepath.Join(s.priv, "tree"), links: map[string]string{}}
 	if err := os.Mkdir(t.dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -284,9 +284,9 @@ func (t *Tree) setup(ctx context.Context) error {
 		if !ok {
 			return errors.New("git ls-files gave a bad record")
 		}
-		switch mode, _, _ := strings.Cut(meta, " "); {
+		switch mode, rest, _ := strings.Cut(meta, " "); {
 		case mode == "160000":
-			t.links[p] = true
+			t.links[p], _, _ = strings.Cut(rest, " ")
 		case mode != "120000" && isRuleFile(p):
 			rules.WriteString(p + "\x00")
 		}
@@ -332,7 +332,7 @@ func IsRuleFile(p string) bool { return isRuleFile(p) }
 // commit cannot have these files.
 func (t *Tree) InSubmodule(p string) bool {
 	for ; p != "." && p != "/" && p != ""; p = path.Dir(p) {
-		if t.links[p] {
+		if t.links[p] != "" {
 			return true
 		}
 	}
@@ -543,7 +543,7 @@ type WorkFile struct {
 // not the same as in the base of t, new files included, but not the ignored
 // files. sub selects a folder of the work tree, or is empty for all files.
 // It returns the folders with other Git repositories too, which the list
-// does not have.
+// does not have. It does not look into submodules (ChangedRepos).
 func (t *Tree) WorkFiles(ctx context.Context, top, gitDir, sub string) (files []WorkFile, repos []string, err error) {
 	// A copy of the index of the user has the times of the files, so that
 	// Git does not read each file. git status writes a new index file, so

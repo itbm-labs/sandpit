@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -354,16 +355,140 @@ func TestBranchOfDirect(t *testing.T) {
 	}
 }
 
+// withSubmodule adds a submodule in the folder "sub" to repo, in a commit.
+func withSubmodule(t *testing.T, repo string) {
+	t.Helper()
+	lib := gitRepo(t, "lib")
+	runGitT(t, repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "sub")
+	runGitT(t, repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "submodule")
+}
+
+// onlyWarning checks that the result has one warning, with all the texts.
+func onlyWarning(t *testing.T, res *BranchResult, texts ...string) {
+	t.Helper()
+	if len(res.Warnings) != 1 {
+		t.Errorf("warnings %q, want one with %q", res.Warnings, texts)
+		return
+	}
+	for _, s := range texts {
+		if !strings.Contains(res.Warnings[0], s) {
+			t.Errorf("warning %q does not have %q", res.Warnings[0], s)
+		}
+	}
+}
+
+// The files of a submodule are not in a branch. The user must know, also when
+// there is no other work.
+func TestBranchSubmoduleDirect(t *testing.T) {
+	te := newTestEnv(t)
+	repo := gitRepo(t, "proj")
+	withSubmodule(t, repo)
+	te.create(CreateRequest{Agent: "claude", Workspace: repo, Name: "dir"})
+	if res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "dir"})).Branch; res.Branch != "" || len(res.Warnings) != 0 {
+		t.Fatalf("no work: %+v", res)
+	}
+	writeText(t, filepath.Join(repo, "sub/a.txt"), "changed\n")
+	for _, committed := range []bool{false, true} {
+		res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "dir", WorkRequest: WorkRequest{Committed: committed}})).Branch
+		if res.Branch != "" {
+			t.Errorf("result %+v", res)
+		}
+		onlyWarning(t, res, "does not have the changes", `"sub"`, "Commit and push")
+	}
+	writeText(t, filepath.Join(repo, "b.txt"), "new\n")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "dir"})).Branch
+	if res.Branch == "" || res.Uncommitted != 1 {
+		t.Errorf("result %+v", res)
+	}
+	onlyWarning(t, res, `"sub"`)
+}
+
+func TestBranchSubmoduleClone(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "proj")
+	withSubmodule(t, repo)
+	workBox(te, d, repo)
+	runGitT(t, d.dir, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init")
+	if res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch; res.Branch != "" || len(res.Warnings) != 0 {
+		t.Fatalf("no work: %+v", res)
+	}
+	sub := filepath.Join(d.dir, "sub")
+	writeText(t, filepath.Join(sub, "new.c"), "n\n")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if res.Branch != "" || res.Uncommitted != 0 {
+		t.Errorf("result %+v", res)
+	}
+	onlyWarning(t, res, "does not have the files", `"sub"`, "sandpit cp cl:PATH DIR")
+
+	// The branch gets the ID of a new commit, but not its files.
+	agentCommit(t, sub, "a.txt", "changed\n", "fix the library")
+	res = te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if res.Branch == "" || res.CommitCount != 1 {
+		t.Errorf("result %+v", res)
+	}
+	onlyWarning(t, res, "only the commit IDs", `"sub"`)
+}
+
+func TestBranchNestedRepo(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "proj")
+	workBox(te, d, repo)
+	runGitT(t, d.dir, "init", "-q", "tool \"x\"")
+	agentCommit(t, filepath.Join(d.dir, "tool \"x\""), "main.c", "int x;\n", "a tool")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if res.Branch == "" {
+		t.Fatalf("result %+v", res)
+	}
+	onlyWarning(t, res, "only the commit IDs", `"tool \"x\""`)
+	// The files in it that are not in a commit.
+	writeText(t, filepath.Join(d.dir, "tool \"x\"", "main.c"), "int y;\n")
+	runGitT(t, d.dir, "add", "-A")
+	res = te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], `the files of "tool \"x\""`) {
+		t.Errorf("warnings %q", res.Warnings)
+	}
+}
+
+func TestBranchLFS(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "proj")
+	workBox(te, d, repo)
+	// The clean filter of Git LFS makes this file from the content.
+	oid := strings.Repeat("ab", 32)
+	agentCommit(t, d.dir, "big.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:"+oid+"\nsize 12345\n", "add a file of Git LFS")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if res.Branch == "" {
+		t.Fatalf("result %+v", res)
+	}
+	onlyWarning(t, res, "only the Git LFS pointers", `"big.bin"`)
+	writeText(t, filepath.Join(repo, ".git/lfs/objects/ab/ab", oid), "content")
+	res = te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	onlyWarning(t, res, "git lfs push", `"big.bin"`)
+}
+
+func TestWorkAnswerRepos(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	out := "repo plain\nrepo \"tab\\there \\303\\251\"\nrepo \"bad\n" + strings.Repeat("repo x\n", 50) + "work " + id + "\nfiles 0\npack /w/.git/p.pack\n"
+	a, err := parseWorkAnswer([]byte(out), "p.pack")
+	if err != nil || len(a.repos) != maxWorkRepos || !slices.Equal(a.repos[:4], []string{"plain", "tab\there é", `"bad`, "x"}) {
+		t.Errorf("answer %q, %v", a.repos, err)
+	}
+	if !strings.Contains(workScript, fmt.Sprintf("head -n %d\n", maxWorkRepos)) {
+		t.Error("the script and the reader have different limits")
+	}
+}
+
 func FuzzWorkAnswer(f *testing.F) {
 	id := strings.Repeat("a", 40)
 	f.Add([]byte("warning: x\nwork " + id + "\nfiles 3\npack /w/.git/p.pack\nbranch main\n"))
+	f.Add([]byte("repo \"a\\tb\"\nrepo c\nwork " + id + "\nfiles 0\npack /w/.git/p.pack\n"))
 	f.Add([]byte("work " + id + "\nfiles -1\npack ../p.pack\n"))
 	f.Fuzz(func(t *testing.T, out []byte) {
 		a, err := parseWorkAnswer(out, "p.pack")
 		if err != nil {
 			return
 		}
-		if !workspace.ValidObjectID(a.commit) || a.files < 0 || filepath.Base(a.pack) != "p.pack" || !filepath.IsAbs(a.pack) || filepath.Clean(a.pack) != a.pack {
+		if !workspace.ValidObjectID(a.commit) || a.files < 0 || len(a.repos) > maxWorkRepos || filepath.Base(a.pack) != "p.pack" || !filepath.IsAbs(a.pack) || filepath.Clean(a.pack) != a.pack {
 			t.Errorf("answer %+v", a)
 		}
 	})

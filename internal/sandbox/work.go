@@ -41,6 +41,10 @@ import (
 //   - Direct mode: HEAD of the host repository, and one commit with the files
 //     that are not in a commit.
 //
+// A commit cannot have the files of submodules and of other repositories in
+// the workspace, and it has only a pointer to the content of a file of Git
+// LFS. Work.Warnings names them, also when there is no other work.
+//
 // MakeBranch then adds the objects to the host repository and makes or moves
 // a branch. It never changes a branch that a work tree has checked out, and
 // it moves a branch only forward.
@@ -72,6 +76,8 @@ const (
 	workBranchesFile = "branches.json"
 	// maxWorkBranches is the largest number of branches in that file.
 	maxWorkBranches = 200
+	// maxWorkRepos is the largest number of submodules that workScript names.
+	maxWorkRepos = 20
 )
 
 // WorkRequest selects the work of a sandbox.
@@ -475,6 +481,19 @@ func (r *workRun) describe(ctx context.Context) error {
 		return err
 	}
 	w.Warnings = append(w.Warnings, w.Diff.Warnings...)
+	out, err := r.store.Outside(ctx, w.Base, w.Commit)
+	if err != nil {
+		return err
+	}
+	if len(out.Repos) > 0 {
+		w.Warnings = append(w.Warnings, "The branch has only the commit IDs of "+namePaths(out.Repos)+", and not the files, because these folders are submodules or other Git repositories. Push these commits to their own remotes.")
+	}
+	if len(out.LFSMissing) > 0 {
+		w.Warnings = append(w.Warnings, "The branch has only the Git LFS pointers of "+namePaths(out.LFSMissing)+". The repository does not have the content. Copy these files from the sandbox with sandpit cp, and commit them again.")
+	}
+	if len(out.LFS) > 0 {
+		w.Warnings = append(w.Warnings, "The content of "+namePaths(out.LFS)+" is in Git LFS, and Sandpit does not push it. Before you push the branch, run: git lfs push REMOTE BRANCH")
+	}
 	var ci []string
 	for _, c := range w.Diff.Changes {
 		if review.RunsInCI(c.Path) && c.New != nil {
@@ -506,7 +525,9 @@ func namePaths(paths []string) string {
 // workScript gives the work of the clone $1. It writes the pack to the file
 // $2 of the Git folder. $3 is "all" to add the files that are not in a commit
 // as a commit with the message $4. The refs of the remote $5 are commits that
-// the host has. The exit codes from 90 to 95 tell which step failed.
+// the host has. The exit codes from 90 to 95 tell which step failed. The lines
+// "repo" name the submodules with files that are not in a commit, at most
+// maxWorkRepos.
 const workScript = `cd "$1" || exit 90
 g() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 dir=$(g rev-parse --absolute-git-dir) || exit 91
@@ -527,6 +548,10 @@ if [ "$files" -gt 0 ] && [ "$3" = all ]; then
     work=$(printf '%s\n' "$4" | g commit-tree "$tree" -p "$head") || exit 94
   fi
 fi
+g -c core.quotePath=true status --porcelain=v2 --no-renames --ignore-submodules=none |
+  while read -r kind x sub x x x x x name; do
+    case "$kind $sub" in "1 S"*M*|"1 S"*U) printf 'repo %s\n' "$name" ;; esac
+  done | head -n 20
 { echo "$work"; g for-each-ref --format='^%(objectname)' "refs/remotes/$5"; } |
   g pack-objects --revs --thin --stdout --delta-base-offset -q >"$dir/$2" || exit 95
 printf 'work %s\nfiles %s\npack %s\nbranch %s\n' "$work" $files "$dir/$2" "$branch"
@@ -537,6 +562,8 @@ type workAnswer struct {
 	commit string
 	files  int
 	pack   string
+	// repos are the submodules with files that are not in a commit.
+	repos []string
 }
 
 // parseWorkAnswer reads the last lines of the output of workScript, which is
@@ -558,6 +585,15 @@ func parseWorkAnswer(out []byte, name string) (workAnswer, error) {
 			a.files = int(n)
 		case "pack":
 			a.pack = v
+		case "repo":
+			if len(a.repos) < maxWorkRepos {
+				// Git puts a path with special characters in quotes.
+				if p, err := strconv.Unquote(v); err == nil {
+					v = p
+				}
+				a.repos = append(a.repos, v)
+			}
+			continue
 		default:
 			// The messages of git come before the answer.
 			continue
@@ -664,6 +700,9 @@ func (m *manager) cloneWork(ctx context.Context, e *entry, sb *Sandbox, r *workR
 			"the branch of sandbox %s has no commit in common with the repository %s", sb.Name, cleanText(r.work.Repository, 400))
 	}
 	r.work.Base, r.work.Commit, r.work.Uncommitted = base, a.commit, a.files
+	if len(a.repos) > 0 {
+		r.work.Warnings = append(r.work.Warnings, "The branch does not have the files of "+namePaths(a.repos)+" that are not in a commit, because submodules have their own commits. Copy these files with: sandpit cp "+sb.Name+":PATH DIR")
+	}
 	if committed && a.files > 0 {
 		r.work.Warnings = append(r.work.Warnings, countWorkFiles(a.files, "The clone has 1 file that is not in a commit. The branch does not have it.",
 			"The clone has %d files that are not in a commit. The branch does not have them."))
@@ -912,6 +951,13 @@ func (m *manager) directFiles(ctx context.Context, r *workRun, tree *workspace.T
 	}
 	if len(repos) > 0 {
 		r.work.Warnings = append(r.work.Warnings, "The branch does not have "+namePaths(repos)+", because these folders are other Git repositories.")
+	}
+	subs, err := tree.ChangedRepos(ctx, repo, sub)
+	if err != nil {
+		return errWork(ctx, "compare the submodules", repo, err)
+	}
+	if len(subs) > 0 {
+		r.work.Warnings = append(r.work.Warnings, "The branch does not have the changes in "+namePaths(subs)+", because submodules have their own commits. Commit and push the changes in these folders.")
 	}
 	r.work.Uncommitted = len(list)
 	if committed {
