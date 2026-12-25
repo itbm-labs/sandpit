@@ -386,6 +386,47 @@ func staticProgram(t testing.TB, name string) string {
 	return bin
 }
 
+// The programs that hostProgram built in this run.
+var hostPrograms struct {
+	mu    sync.Mutex
+	built map[string]string
+}
+
+// hostProgram returns a build of the program in testdata/NAME that runs on
+// the host. On Linux, the static build of staticProgram runs on the host
+// too. On another system, hostProgram builds the program with the go
+// command, one time for each run. It skips the test when there is no go
+// command.
+func hostProgram(t testing.TB, name string) string {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		return staticProgram(t, name)
+	}
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skipf("the test builds the program testdata/%s for the host and needs the go command", name)
+	}
+	hostPrograms.mu.Lock()
+	defer hostPrograms.mu.Unlock()
+	if bin, ok := hostPrograms.built[name]; ok {
+		return bin
+	}
+	dir := filepath.Join(suite.tmp, "programs-host")
+	mkdir(t, dir)
+	bin := filepath.Join(dir, name)
+	build := exec.Command(goTool, "build", "-trimpath", "-o", bin, ".")
+	build.Dir = filepath.Join(packageDir(), "testdata", name)
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the test program testdata/%s for the host: %v\n%s", name, err, out)
+	}
+	if hostPrograms.built == nil {
+		hostPrograms.built = map[string]string{}
+	}
+	hostPrograms.built[name] = bin
+	return bin
+}
+
 // packageDir returns the folder of the source files of this package. The
 // go command runs the tests in that folder. A test binary that runs in
 // another folder finds it from the path of this file.
