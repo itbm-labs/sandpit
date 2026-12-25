@@ -9,8 +9,6 @@
 # you can correct the code or the test (see "Unit tests on Windows and macOS" in
 # docs/dev/testing.md).
 
-internal/backend/gvisor/runscpath TestFind # runsc is a Linux program: the test looks for its execute bit.
-
 internal/backend/plugin TestCheckAddr TestCheckEndpoint TestCheckPlugin TestMemCalls # Unix paths, which are not absolute on Windows.
 internal/backend/plugin TestSpecToPlugin # Unix paths, which are not absolute on Windows.
 
