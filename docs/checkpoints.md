@@ -211,6 +211,11 @@ The changes then wait for a review again, and `sandpit diff` shows them. In
 the desktop app, select **Undo the apply** after an apply in the **Changes**
 tab.
 
+A new start of the sandbox after an apply removes the applied changes from the
+disk of the sandbox, because the host has them. A restore after this start
+undoes the apply on the host, but `sandpit diff` does not show the changes. To
+get them back, restore the checkpoint that the restore prints.
+
 This checkpoint also has the files that the apply changes and that Git
 ignores, for example `.env`. So the restore brings them back too. When the
 checkpoint cannot have one of them, for example a file of more than 256 MiB,

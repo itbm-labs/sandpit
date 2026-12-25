@@ -53,8 +53,8 @@ has the exit codes.
 | `sandbox ... exists, so these options have no effect:` | This is a warning. `sandpit run` used the sandbox that exists, with its old options. | Use the command of the message, or make a new sandbox with `--name`. |
 | `workspace ... is not a folder` | The path is a file, or it does not exist. | Correct the path. The first argument after the agent is the workspace. |
 | `sandbox ... did not start in` | The sandbox was not ready in time. | Start it again. See [The sandbox does not start](troubleshooting.md#the-sandbox-does-not-start). |
-| `the workspace ... of sandbox ... does not exist any more` | Someone moved or deleted the folder on the host. | Put the folder back, or remove the sandbox and make it again. |
-| `the mount source ... of sandbox ... does not exist any more` | A folder of `--mount` is not on the host now. | Put it back, or remove the mount with the command of the hint. |
+| `the workspace ... of sandbox ... does not exist any more` | Someone moved or deleted the folder on the host. | Put the folder back. A remove of the sandbox deletes the work that is only in it. When you do not need this work, remove the sandbox and make it again. |
+| `the mount source ... of sandbox ... does not exist any more` | The workspace or a folder of `--mount` is not on the host now. | Put the folder back. Or remove a folder of `--mount` with the command of the hint. |
 | `the sandbox needed more than ..., so the kernel of the host stopped it` | The sandbox used all its memory, and it stopped. Its disk stays. | Run `sandpit update NAME --memory 8GiB`, then start it. See [A sandbox stops at its memory limit](troubleshooting.md#a-sandbox-stops-at-its-memory-limit). |
 | `the host had no free memory, so its kernel stopped the sandbox` | The sandbox was below its limit, but the host was not. | Close other programs or stop other sandboxes. Then start the sandbox again. |
 | `executable file not found in $PATH` | The image has no such program. The exit code is 127. | Install the program in the sandbox, or use a template that has it. See [Templates](templates.md). |

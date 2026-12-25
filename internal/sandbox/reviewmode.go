@@ -935,7 +935,7 @@ func (m *manager) newReviewRun(e *entry, sb *Sandbox, mt backend.Mount, src revi
 // workspace that is not the same real path as at create, or that is now in
 // a Sandpit folder.
 func (m *manager) openWorkspace(sb *Sandbox, mt backend.Mount) (*os.Root, *Error) {
-	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again."
+	hint := folderBackHint(sb.Name) + "."
 	real, err := realpath.Eval(mt.Source)
 	if err != nil {
 		return nil, newError(CodeConflict, hint, "the workspace %s of sandbox %s does not exist any more", mt.Source, sb.Name)

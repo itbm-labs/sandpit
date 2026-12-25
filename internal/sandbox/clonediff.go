@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -163,6 +165,9 @@ func (r *cloneDiffRun) tips(ctx context.Context) ([]string, *Error) {
 func (r *cloneDiffRun) fail(ctx context.Context, err error) *Error {
 	if ctx.Err() != nil {
 		return asError(ctx.Err(), CodeUnavailable)
+	}
+	if _, serr := os.Stat(r.sb.Clone.Source); errors.Is(serr, fs.ErrNotExist) {
+		return newError(CodeConflict, folderBackHint(r.sb.Name)+".", "the workspace %s of sandbox %s does not exist any more", r.sb.Clone.Source, r.sb.Name)
 	}
 	return reviewError(r.sb.Name, "read the changes", err)
 }

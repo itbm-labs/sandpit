@@ -102,6 +102,23 @@ func (s *ObjectStore) TreeOf(ctx context.Context, commit string) (string, error)
 	return s.oneID(ctx, nil, s.env, "", "rev-parse", "--verify", "--quiet", commit+"^{tree}")
 }
 
+// CommitTime returns the time when a commit was made, from its committer line.
+func (s *ObjectStore) CommitTime(ctx context.Context, commit string) (time.Time, error) {
+	if !ValidObjectID(commit) {
+		return time.Time{}, errors.New("bad object ID")
+	}
+	var out limitBuffer
+	if err := s.run(ctx, nil, &out, "rev-list", "--timestamp", "--max-count=1", commit); err != nil {
+		return time.Time{}, err
+	}
+	text, _, _ := strings.Cut(out.String(), " ")
+	sec, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return time.Time{}, errors.New("git rev-list gave no time")
+	}
+	return time.Unix(sec, 0).UTC(), nil
+}
+
 // HasFolder tells if a commit has the folder p. p is relative to the top
 // folder of the repository, with "/".
 func (s *ObjectStore) HasFolder(ctx context.Context, commit, p string) (bool, error) {

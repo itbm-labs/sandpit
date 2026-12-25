@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -349,6 +350,10 @@ func TestBranchOf(t *testing.T) {
 	}
 	if ok, err := s.IsAncestor(ctx, next, base); err != nil || ok {
 		t.Errorf("IsAncestor = %v, %v", ok, err)
+	}
+	want := strings.TrimSpace(git(t, repo, "log", "-1", "--format=%ct", next))
+	if got, err := s.CommitTime(ctx, next); err != nil || strconv.FormatInt(got.Unix(), 10) != want {
+		t.Errorf("CommitTime = %v, %v, want %s", got, err, want)
 	}
 	if err := SetBranch(ctx, repo, "a/b", next, next); err == nil {
 		t.Error("a move from the wrong commit: no error")

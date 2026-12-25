@@ -421,6 +421,82 @@ func TestCollectAndImportWork(t *testing.T) {
 	}
 }
 
+// A saved work never undoes the newer work of its sandbox on the same branch.
+func TestImportWorkAfterNewerWork(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	sb := workBox(te, d, repo)
+	c1 := agentCommit(t, d.dir, "b.txt", "new\n", "add b")
+	var pack bytes.Buffer
+	var w Work
+	if err := te.m.CollectWork(bg, "cl", WorkRequest{}, func(got *Work, p, _ func(context.Context, io.Writer) error) error {
+		w = *got
+		return p(bg, &pack)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data := pack.Bytes()
+	if _, err := te.m.ImportWork(bg, sb.ID, w, bytes.NewReader(data), "pick/one"); err != nil {
+		t.Fatal(err)
+	}
+	c2 := agentCommit(t, d.dir, "b.txt", "newer\n", "change b")
+	te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", Branch: "pick/one"}))
+	res, err := te.m.ImportWork(bg, sb.ID, w, bytes.NewReader(data), "pick/one")
+	if err != nil || res.Created || res.Moved || res.Commit != c2 || subjects(res) != "change b, add b" || rev(t, repo, "pick/one") != c2 {
+		t.Errorf("import of the older work %+v: %v", res, err)
+	}
+	onlyWarning(t, res, "pick/one has newer work", "--branch")
+
+	// The sandbox went back to an older commit: the branch gets its files.
+	runGitT(t, d.dir, "reset", "-q", "--hard", c1)
+	back := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", Branch: "pick/one"})).Branch
+	if !back.Moved || back.CommitCount != 3 || back.Commits[1].ID != c2 {
+		t.Errorf("branch of the older commit %+v", back)
+	}
+}
+
+// The same for an agent that makes no commit: no commit has the other one.
+func TestImportWorkAfterNewerFiles(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	sb := workBox(te, d, repo)
+	save := func(body, date string) (w Work, pack []byte) {
+		t.Helper()
+		writeText(t, filepath.Join(d.dir, "b.txt"), body)
+		t.Setenv("GIT_COMMITTER_DATE", date) // the guest makes the commit
+		defer os.Unsetenv("GIT_COMMITTER_DATE")
+		var b bytes.Buffer
+		if err := te.m.CollectWork(bg, "cl", WorkRequest{}, func(got *Work, p, _ func(context.Context, io.Writer) error) error {
+			w = *got
+			return p(bg, &b)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return w, b.Bytes()
+	}
+	older, pack := save("old\n", "2020-01-01T00:00:00Z")
+	later, laterPack := save("later\n", "2090-01-01T00:00:00Z")
+	writeText(t, filepath.Join(d.dir, "b.txt"), "new\n")
+	made := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", Branch: "pick/one"})).Branch
+	res, err := te.m.ImportWork(bg, sb.ID, older, bytes.NewReader(pack), "pick/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Moved || res.Commit != made.Commit || rev(t, repo, "pick/one") != made.Commit {
+		t.Errorf("import of the older work %+v", res)
+	}
+	onlyWarning(t, res, "pick/one has newer work", "--branch")
+
+	// The user made the branch while the agent worked: it gets the result.
+	res, err = te.m.ImportWork(bg, sb.ID, later, bytes.NewReader(laterPack), "pick/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Moved || len(res.Warnings) != 0 || runGitT(t, repo, "show", "pick/one:b.txt") != "later\n" {
+		t.Errorf("import of the later work %+v", res)
+	}
+}
+
 func TestBranchOfReview(t *testing.T) {
 	te := newTestEnv(t)
 	repo := gitRepo(t, "proj")

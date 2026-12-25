@@ -228,6 +228,11 @@ func TestCloneDiffErrors(t *testing.T) {
 	if e := wantCode(t, func() error { _, err := te.m.Apply(ctx, "cl", review.ApplyRequest{}); return err }(), CodeInvalid); !strings.Contains(e.Hint, "git -C "+gd.repo+" merge sandpit-cl/main") {
 		t.Errorf("apply: %s (%s)", e.Message, e.Hint)
 	}
+	// The user moved the repository.
+	if err := os.Rename(gd.repo, gd.repo+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	refused("no repository", DiffOptions{}, CodeConflict, "the workspace "+gd.repo+" of sandbox cl does not exist any more Put the folder back")
 }
 
 // The error for a sandbox in another mode tells where its changes are.

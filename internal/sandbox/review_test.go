@@ -378,6 +378,8 @@ func TestStartMissingMountSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	fails(ws, again)
+	// The sandbox can have the only copy of some work.
+	fails(ws, "Put the folder back at this path, then try again. A remove of the sandbox deletes the work that is only in it.")
 }
 
 // A mount source that became a symbolic link is refused at the next start.
