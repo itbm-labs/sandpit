@@ -230,7 +230,14 @@ CASES = [
         "/v1/policy/log/ocsf",
         [("sandbox", "sb1"), ("decision", "deny"), ("limit", "2")],
     ),
-    Case("get_policy_log", 200, lambda s: s.policy_log(limit=3), "/v1/policy/log", [("limit", "3")]),
+    Case(
+        "get_policy_log",
+        200,
+        lambda s: s.policy_log(limit=3, host="*.x.test", rule="r1"),
+        "/v1/policy/log",
+        [("host", "*.x.test"), ("rule", "r1"), ("limit", "3")],
+    ),
+    Case("list_policy_groups", 200, lambda s: s.policy_groups(), "/v1/policy/groups"),
     Case(
         "list_policy_connections",
         200,
@@ -306,6 +313,7 @@ CASES = [
         "/v1/system/settings",
         body={"backend": "gvisor"},
     ),
+    Case("reload_daemon", 200, lambda s: s.reload_daemon(), "/v1/system/reload"),
     Case("shutdown_daemon", 202, lambda s: s.shutdown_daemon(), "/v1/system/shutdown"),
     Case("get_remote_access", 200, lambda s: s.remote_access(), "/v1/system/remote"),
     Case(

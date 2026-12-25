@@ -56,10 +56,12 @@ from ._generated.models import (
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,
+    PolicyGroup,
     PolicyRule,
     PolicyRuleCreate,
     PolicyUpdate,
     Port,
+    ReloadResult,
     RemoteAccess,
     ReviewApply,
     ReviewApplyResult,
@@ -1096,6 +1098,13 @@ class Client(_Common):
         """Add a network rule."""
         return self._retry(lambda key: _ops.create_policy_rule(r, key), idempotency_key)
 
+    def policy_groups(self) -> list[PolicyGroup]:
+        """List the groups of hosts of common tools.
+
+        A rule with the kind "group" allows the hosts of its groups.
+        """
+        return self._execute(_ops.policy_groups())
+
     def delete_policy_rules(self, *, id: str | None = None, sandbox: str | None = None) -> None:
         """Remove network rules: one rule by ID, or the rules of a sandbox."""
         self._execute(_ops.delete_policy_rules(id, sandbox))
@@ -1111,12 +1120,16 @@ class Client(_Common):
         decision: str | None = None,
         since: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> list[NetworkRecord]:
         """List the network decision records, newest last.
 
-        decision is "allow" or "deny". since must have a time zone.
+        decision is "allow" or "deny". since must have a time zone. host is
+        a host pattern as in a rule, or an IP address or range. rule is the
+        ID of a rule.
         """
-        return self._execute(_ops.policy_log(sandbox, decision, since, limit))
+        return self._execute(_ops.policy_log(sandbox, decision, since, limit, host, rule))
 
     def policy_connections(self, *, sandbox: str | None = None) -> list[NetworkConnection]:
         """List the open connections of a sandbox, or of all sandboxes, oldest first.
@@ -1133,14 +1146,16 @@ class Client(_Common):
         since: datetime.datetime | None = None,
         until: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> ByteStream:
         """Return the network decision records as OCSF records: one JSON object on each line.
 
-        since and until must have a time zone. The records have host names
-        from the guest: escape them before you show them. Close the stream
-        at the end.
+        since and until must have a time zone. host and rule filter as in
+        policy_log. The records have host names from the guest: escape them
+        before you show them. Close the stream at the end.
         """
-        return self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit))
+        return self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit, host, rule))
 
     # Secrets and credential services. No call returns a secret value, and
     # the value is never in an error.
@@ -1266,6 +1281,14 @@ class Client(_Common):
     def update_daemon_settings(self, u: DaemonSettingsUpdate | Mapping[str, Any]) -> DaemonSettings:
         """Change the settings of the daemon."""
         return self._execute(_ops.update_daemon_settings(u))
+
+    def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
+        """Make the daemon read the settings and the policy again.
+
+        A part with an error keeps its old state, and does not raise an
+        error: check ok and parts of the result.
+        """
+        return self._retry(lambda key: _ops.reload_daemon(key), idempotency_key)
 
     def shutdown_daemon(self, *, idempotency_key: str | None = None) -> None:
         """Ask the daemon to stop."""
@@ -1844,6 +1867,10 @@ class AsyncClient(_Common):
         """Add a network rule."""
         return await self._retry(lambda key: _ops.create_policy_rule(r, key), idempotency_key)
 
+    async def policy_groups(self) -> list[PolicyGroup]:
+        """List the groups of hosts of common tools. See Client.policy_groups."""
+        return await self._execute(_ops.policy_groups())
+
     async def delete_policy_rules(self, *, id: str | None = None, sandbox: str | None = None) -> None:
         """Remove network rules: one rule by ID, or the rules of a sandbox."""
         await self._execute(_ops.delete_policy_rules(id, sandbox))
@@ -1859,9 +1886,11 @@ class AsyncClient(_Common):
         decision: str | None = None,
         since: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> list[NetworkRecord]:
-        """List the network decision records, newest last."""
-        return await self._execute(_ops.policy_log(sandbox, decision, since, limit))
+        """List the network decision records, newest last. See Client.policy_log."""
+        return await self._execute(_ops.policy_log(sandbox, decision, since, limit, host, rule))
 
     async def policy_connections(self, *, sandbox: str | None = None) -> list[NetworkConnection]:
         """List the open connections, oldest first. See Client.policy_connections."""
@@ -1875,9 +1904,11 @@ class AsyncClient(_Common):
         since: datetime.datetime | None = None,
         until: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> AsyncByteStream:
         """Return the network decision records as OCSF records. See Client.policy_log_ocsf."""
-        return await self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit))
+        return await self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit, host, rule))
 
     async def list_secrets(self) -> list[Secret]:
         """List the secrets, with no values."""
@@ -1981,6 +2012,10 @@ class AsyncClient(_Common):
     async def update_daemon_settings(self, u: DaemonSettingsUpdate | Mapping[str, Any]) -> DaemonSettings:
         """Change the settings of the daemon."""
         return await self._execute(_ops.update_daemon_settings(u))
+
+    async def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
+        """Make the daemon read the settings and the policy again. See Client.reload_daemon."""
+        return await self._retry(lambda key: _ops.reload_daemon(key), idempotency_key)
 
     async def shutdown_daemon(self, *, idempotency_key: str | None = None) -> None:
         """Ask the daemon to stop."""

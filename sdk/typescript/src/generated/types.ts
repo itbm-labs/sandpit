@@ -230,6 +230,12 @@ export type PolicyCheckRequest = components["schemas"]["PolicyCheckRequest"];
 /** The schema PolicyCheckResult of the API. */
 export type PolicyCheckResult = components["schemas"]["PolicyCheckResult"];
 
+/** The schema PolicyGroup of the API. */
+export type PolicyGroup = components["schemas"]["PolicyGroup"];
+
+/** The schema PolicyGroupDownload of the API. */
+export type PolicyGroupDownload = components["schemas"]["PolicyGroupDownload"];
+
 /** The schema PolicyRule of the API. */
 export type PolicyRule = components["schemas"]["PolicyRule"];
 
@@ -250,6 +256,12 @@ export type Preset = components["schemas"]["Preset"];
 
 /** The schema ProcessInfo of the API. */
 export type ProcessInfo = components["schemas"]["ProcessInfo"];
+
+/** The schema ReloadPart of the API. */
+export type ReloadPart = components["schemas"]["ReloadPart"];
+
+/** The schema ReloadResult of the API. */
+export type ReloadResult = components["schemas"]["ReloadResult"];
 
 /** The schema RemoteAccess of the API. */
 export type RemoteAccess = components["schemas"]["RemoteAccess"];

@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class RuleKind(StrEnum):
+    GROUP = "group"
     HTTP = "http"
     NETWORK = "network"
 

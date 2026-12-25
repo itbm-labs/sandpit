@@ -466,6 +466,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/policy/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the groups of hosts of common tools.
+         * @description A rule with the kind `group` allows the hosts of its groups. The
+         *     groups are part of the daemon, so a new version can change the hosts
+         *     of a group.
+         */
+        get: operations["listPolicyGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policy/check": {
         parameters: {
             query?: never;
@@ -966,6 +988,30 @@ export interface paths {
          */
         put: operations["updateDaemonSettings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/system/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read the settings and the policy again.
+         * @description Reads the settings file, the policy file, the organisation policy and
+         *     the MCP server definitions again, and applies the event sinks. The
+         *     signal `SIGHUP` does the same. A part with an error keeps its old
+         *     state, and does not stop the other parts: the answer is then also
+         *     200, and `ok` is false.
+         */
+        post: operations["reloadDaemon"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2304,13 +2350,25 @@ export interface components {
         };
         /** @enum {string} */
         RuleDecision: "allow" | "deny";
-        /** @enum {string} */
-        RuleKind: "network" | "http";
+        /**
+         * @description `network` allows or denies connections to hosts. `http` narrows an
+         *     allowed host to some methods and paths. `group` allows the hosts of
+         *     groups (see `GET /v1/policy/groups`).
+         * @enum {string}
+         */
+        RuleKind: "network" | "http" | "group";
         PolicyRule: {
             id: string;
             decision: components["schemas"]["RuleDecision"];
             kind: components["schemas"]["RuleKind"];
+            /**
+             * @description The host patterns. For the kind `group`, these are all hosts of
+             *     the groups. A group can allow only some downloads from a host:
+             *     see `downloads` of `GET /v1/policy/groups`.
+             */
             hosts: string[];
+            /** @description The names of the groups. Set only for the kind `group`. */
+            groups?: string[];
             methods?: string[];
             paths?: string[];
             /** @description Empty for a global rule. */
@@ -2332,11 +2390,49 @@ export interface components {
              * @enum {string}
              */
             readonly kit_phase?: "install" | "runtime";
+            /**
+             * @description True in the answer of `POST /v1/policy/rules` when the policy had
+             *     the same rule already. The daemon then adds no second rule.
+             */
+            readonly existed?: boolean;
+            /**
+             * @description The reasons why the rule has no effect now, or not the effect
+             *     that the user expects. Only the answer of
+             *     `POST /v1/policy/rules` has them.
+             */
+            readonly warnings?: string[];
+        };
+        /** @description A named list of the hosts of a common tool. */
+        PolicyGroup: {
+            name: string;
+            description: string;
+            /** @description The web page that names the hosts. */
+            docs: string;
+            /** @description A warning for the user, for example that a host takes uploads. */
+            note?: string;
+            /** @description The host patterns of the group. The group allows all traffic to them. */
+            hosts: string[];
+            /** @description The hosts of which the group allows only some downloads. */
+            downloads?: components["schemas"]["PolicyGroupDownload"][];
+        };
+        /**
+         * @description A shared storage host. The group allows only `GET` and `HEAD`
+         *     requests for the paths.
+         */
+        PolicyGroupDownload: {
+            host: string;
+            paths: string[];
         };
         PolicyRuleCreate: {
             decision: components["schemas"]["RuleDecision"];
             kind: components["schemas"]["RuleKind"];
+            /**
+             * @description The host patterns. The kinds `network` and `http` need at least
+             *     one. For the kind `group`, send an empty list.
+             */
             hosts: string[];
+            /** @description The names of groups, for the kind `group`. */
+            groups?: string[];
             methods?: string[];
             paths?: string[];
             sandbox?: string;
@@ -3014,6 +3110,29 @@ export interface components {
             resources?: components["schemas"]["Resources"];
             /** @description Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`). */
             mcp_gateway?: boolean;
+        };
+        /** @description The result of a reload of the daemon. */
+        ReloadResult: {
+            /** @description True when no part has an error. */
+            ok: boolean;
+            parts: components["schemas"]["ReloadPart"][];
+            /**
+             * @description The settings that differ from the settings of the start of the
+             *     daemon, and that apply only after a restart of the daemon.
+             */
+            restart_keys: string[];
+            /** @description Problems that did not stop the reload. */
+            warnings: string[];
+        };
+        /** @description The result of one part of a reload. */
+        ReloadPart: {
+            /** @description The part: `settings`, `policy`, `org_policy`, `event_sinks` or `mcp`. A later version can add parts. */
+            name: string;
+            ok: boolean;
+            /** @description Why the reload of the part failed. The old state of the part stays. */
+            error?: string;
+            /** @description The new state of the part, for example the number of rules. */
+            detail?: string;
         };
         ShutdownResult: {
             /** @enum {string} */
@@ -4762,6 +4881,27 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listPolicyGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The groups, in the order of their names. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyGroup"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     checkPolicy: {
         parameters: {
             query?: never;
@@ -4793,6 +4933,18 @@ export interface operations {
                 sandbox?: string;
                 decision?: "allow" | "deny";
                 since?: string;
+                /**
+                 * @description Show only the records of this host. The value is a host pattern
+                 *     as in a rule, for example `*.example.com` or `example.com:443`,
+                 *     or an IP address or range.
+                 */
+                host?: string;
+                /** @description Show only the records of the rule with this ID, for example `preset:default-deny`. */
+                rule?: string;
+                /**
+                 * @description The largest number of records. The value 0 means the default. A
+                 *     value above 10000 counts as 10000.
+                 */
                 limit?: number;
             };
             header?: never;
@@ -5279,6 +5431,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DaemonSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reloadDaemon: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result of each part. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReloadResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -6329,6 +6509,14 @@ export interface operations {
                 decision?: "allow" | "deny";
                 since?: string;
                 until?: string;
+                /**
+                 * @description Show only the records of this host. The value is a host pattern
+                 *     as in a rule, for example `*.example.com` or `example.com:443`,
+                 *     or an IP address or range.
+                 */
+                host?: string;
+                /** @description Show only the records of the rule with this ID, for example `preset:default-deny`. */
+                rule?: string;
                 /** @description The largest number of records. A value above 100000 counts as 100000. */
                 limit?: number;
             };

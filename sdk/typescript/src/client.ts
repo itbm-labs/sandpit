@@ -43,10 +43,12 @@ import type {
   Policy,
   PolicyCheckRequest,
   PolicyCheckResult,
+  PolicyGroup,
   PolicyRule,
   PolicyRuleCreate,
   PolicyUpdate,
   Port,
+  ReloadResult,
   RemoteAccess,
   ReviewApply,
   ReviewApplyResult,
@@ -1032,6 +1034,14 @@ export class Sandpit {
   }
 
   /**
+   * policyGroups lists the groups of hosts of common tools. A rule with the
+   * kind "group" allows the hosts of its groups.
+   */
+  async policyGroups(o: CallOptions = {}): Promise<PolicyGroup[]> {
+    return this.#json(200, this.api.GET("/v1/policy/groups", { signal: o.signal }));
+  }
+
+  /**
    * deletePolicyRules removes one rule (params.id), or all user rules of a
    * sandbox (params.sandbox), or all global user rules (no value).
    */
@@ -1291,6 +1301,20 @@ export class Sandpit {
   /** updateDaemonSettings changes the default backend or resources of new sandboxes. */
   async updateDaemonSettings(u: DaemonSettingsUpdate, o: CallOptions = {}): Promise<DaemonSettings> {
     return this.#json(200, this.api.PUT("/v1/system/settings", { body: u, signal: o.signal }));
+  }
+
+  /**
+   * reloadDaemon makes the daemon read the settings and the policy again. A
+   * part with an error keeps its old state, and does not throw: check ok
+   * and parts of the result.
+   */
+  async reloadDaemon(o: IdempotentCallOptions = {}): Promise<ReloadResult> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/system/reload", { params: { header: { "Idempotency-Key": key } }, signal: o.signal }),
+      ),
+    );
   }
 
   /** shutdownDaemon tells the daemon to stop. The sandboxes keep running. */

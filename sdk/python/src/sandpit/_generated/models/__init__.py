@@ -116,6 +116,8 @@ from .policy import Policy
 from .policy_check_request import PolicyCheckRequest
 from .policy_check_result import PolicyCheckResult
 from .policy_check_result_decision import PolicyCheckResultDecision
+from .policy_group import PolicyGroup
+from .policy_group_download import PolicyGroupDownload
 from .policy_rule import PolicyRule
 from .policy_rule_create import PolicyRuleCreate
 from .policy_rule_create_source import PolicyRuleCreateSource
@@ -127,6 +129,8 @@ from .port_protocol import PortProtocol
 from .port_state import PortState
 from .preset import Preset
 from .process_info import ProcessInfo
+from .reload_part import ReloadPart
+from .reload_result import ReloadResult
 from .remote_access import RemoteAccess
 from .remote_ssh_access import RemoteSSHAccess
 from .remote_tls_access import RemoteTLSAccess
@@ -327,6 +331,8 @@ __all__ = (
     "PolicyCheckRequest",
     "PolicyCheckResult",
     "PolicyCheckResultDecision",
+    "PolicyGroup",
+    "PolicyGroupDownload",
     "PolicyRule",
     "PolicyRuleCreate",
     "PolicyRuleCreateSource",
@@ -338,6 +344,8 @@ __all__ = (
     "PortState",
     "Preset",
     "ProcessInfo",
+    "ReloadPart",
+    "ReloadResult",
     "RemoteAccess",
     "RemoteSSHAccess",
     "RemoteTLSAccess",

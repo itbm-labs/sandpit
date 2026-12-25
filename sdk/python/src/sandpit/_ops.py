@@ -54,6 +54,7 @@ from ._generated.api.policy import get_policy as _get_policy
 from ._generated.api.policy import get_policy_log as _get_policy_log
 from ._generated.api.policy import get_policy_log_ocsf as _get_policy_log_ocsf
 from ._generated.api.policy import list_policy_connections as _list_policy_connections
+from ._generated.api.policy import list_policy_groups as _list_policy_groups
 from ._generated.api.policy import list_policy_rules as _list_policy_rules
 from ._generated.api.policy import update_policy as _update_policy
 from ._generated.api.ports import list_ports as _list_ports
@@ -92,6 +93,7 @@ from ._generated.api.system import get_system_info as _get_system_info
 from ._generated.api.system import list_driver_plugins as _list_driver_plugins
 from ._generated.api.system import list_event_sinks as _list_event_sinks
 from ._generated.api.system import put_event_sink_credential as _put_event_sink_credential
+from ._generated.api.system import reload_daemon as _reload_daemon
 from ._generated.api.system import shutdown_daemon as _shutdown_daemon
 from ._generated.api.system import update_daemon_settings as _update_daemon_settings
 from ._generated.api.templates import delete_template as _delete_template
@@ -141,10 +143,12 @@ from ._generated.models import (
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,
+    PolicyGroup,
     PolicyRule,
     PolicyRuleCreate,
     PolicyUpdate,
     Port,
+    ReloadResult,
     RemoteAccess,
     ReviewApply,
     ReviewApplyResult,
@@ -437,6 +441,10 @@ def create_policy_rule(r: PolicyRuleCreate | Mapping[str, Any], key: str) -> Cal
     return _json(kw, 201, PolicyRule.from_dict)
 
 
+def policy_groups() -> Call[list[PolicyGroup]]:
+    return _json(_list_policy_groups._get_kwargs(), 200, _list(PolicyGroup.from_dict))
+
+
 def delete_policy_rules(id: str | None, sandbox: str | None) -> Call[None]:
     return _empty(_delete_policy_rules._get_kwargs(id=_u(id), sandbox=_u(sandbox)))
 
@@ -453,7 +461,12 @@ def _check_time(name: str, t: datetime.datetime | None) -> None:
 
 
 def policy_log(
-    sandbox: str | None, decision: str | None, since: datetime.datetime | None, limit: int | None
+    sandbox: str | None,
+    decision: str | None,
+    since: datetime.datetime | None,
+    limit: int | None,
+    host: str | None = None,
+    rule: str | None = None,
 ) -> Call[list[NetworkRecord]]:
     _check_time("since", since)
     kw = _get_policy_log._get_kwargs(
@@ -461,6 +474,8 @@ def policy_log(
         decision=UNSET if decision is None else GetPolicyLogDecision(decision),
         since=_u(since),
         limit=_u(limit),
+        host=_u(host),
+        rule=_u(rule),
     )
     return _json(kw, 200, _list(NetworkRecord.from_dict))
 
@@ -476,6 +491,8 @@ def policy_log_ocsf(
     since: datetime.datetime | None,
     until: datetime.datetime | None,
     limit: int | None,
+    host: str | None = None,
+    rule: str | None = None,
 ) -> dict[str, Any]:
     """Return the arguments of the stream request of policy_log_ocsf."""
     _check_time("since", since)
@@ -486,6 +503,8 @@ def policy_log_ocsf(
         since=_u(since),
         until=_u(until),
         limit=_u(limit),
+        host=_u(host),
+        rule=_u(rule),
     )
     kw["headers"] = {**kw.get("headers", {}), "Accept": "application/x-ndjson"}
     return kw
@@ -609,6 +628,10 @@ def daemon_settings() -> Call[DaemonSettings]:
 def update_daemon_settings(u: DaemonSettingsUpdate | Mapping[str, Any]) -> Call[DaemonSettings]:
     kw = _update_daemon_settings._get_kwargs(body=model(DaemonSettingsUpdate, u))
     return _json(kw, 200, DaemonSettings.from_dict)
+
+
+def reload_daemon(key: str) -> Call[ReloadResult]:
+    return _json(_reload_daemon._get_kwargs(**_key(key)), 200, ReloadResult.from_dict)
 
 
 def shutdown_daemon(key: str) -> Call[ShutdownResult]:
