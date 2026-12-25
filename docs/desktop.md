@@ -290,6 +290,7 @@ you changed. For the other options, for example `--account`, `--restart` and
 | **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
 | **Shadow folders** | Paths in the workspace that get their own folder or file in the sandbox, for example `node_modules` or `.env*`. See [Shadow folders](workspaces.md#shadow-folders). |
 | **New Git worktree branch** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
+| **Package caches** | The package managers whose downloads the sandbox shares with other sandboxes. **Share the caches with** selects the sandboxes of this project or of all projects. Read [the risk](package-caches.md#the-risk) first. You cannot change the caches later. |
 | **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. You can remove the rule on the **Settings** tab of the sandbox. |
 | **Let the agent sign with SSH keys of this computer** | The sandbox can use the keys that you select. Sandpit asks you before each signature. |
 | **Give the agent the MCP servers of Sandpit** | Clear the box to turn the MCP gateway off for this sandbox. |
@@ -408,6 +409,8 @@ tabs:
 - **Changes**: only for a sandbox in review mode. The tab shows the
   changes in the review copy of the workspace (see
   [The Changes tab](#the-changes-tab)).
+- **Checkpoints**: the saved states of the sandbox (see
+  [The Checkpoints tab](#the-checkpoints-tab)).
 - **Logs**: the output of the agent and the log of the helper of the sandbox
   (see [The Logs tab](#the-logs-tab)).
 - **Settings**: the details of the sandbox, its published ports, its
@@ -532,7 +535,66 @@ list, the apply does not write the file. It also does not write a file that
 the sandbox added to a selected folder after the list. Select **Refresh** to
 load the list again.
 
+Sandpit saves your workspace before each apply. After the apply, select
+**Undo the apply** in the note to put the files of the workspace back. The
+changes then wait for a review again. When you closed the note, use the
+checkpoint with the reason **Before an apply** in the
+[Checkpoints tab](#the-checkpoints-tab): restore only the workspace. When
+Sandpit could not save the workspace, the note tells why, and there is no undo.
+
 ![The Changes tab of a sandbox in review mode](images/desktop/changes.png)
+
+#### The Checkpoints tab
+
+A [checkpoint](checkpoints.md) is a saved state of the sandbox: its disk and,
+in direct and review mode, the files of the workspace. The tab lists the
+checkpoints, the newest first. **Reason** tells who made a checkpoint:
+**Yours** is a checkpoint that you made. Sandpit made the other ones, for
+example before an apply or before a restore.
+
+To make a checkpoint:
+
+1. Select **New checkpoint**.
+2. Optional: type a name.
+3. Select what to save.
+4. Select **Create**. The sandbox can run on.
+
+To see what changed after a checkpoint, select **Compare**. The view has a
+list for the workspace, for the disk and, in review mode, for the changes that
+wait for a review. It shows the lines only for the workspace files. Press J for
+the next file and K for the previous file. In **Compare with**, select another
+checkpoint to compare the two.
+
+To go back to a checkpoint:
+
+1. Select **Restore**.
+2. Select what to put back. In review mode, the default is only the disk.
+3. Read what changes on your computer and in the sandbox.
+4. Select **Restore**.
+
+Sandpit saves the present state before the restore. Select **Undo the last
+restore** to go back to it. This button shows while the restore is the last
+entry of the list. Later, restore the checkpoint with the reason **Before a
+restore**.
+
+To make a second sandbox with the same disk, select **More** > **New sandbox
+from this checkpoint**, or **New sandbox from now** for the present state. For
+a sandbox in direct or review mode, select the workspace of the new sandbox:
+
+- **A new Git worktree** has its own folder and a new branch of your
+  repository.
+- **A new folder** has a copy of the files and no Git repository.
+- **The same folder** is the workspace of the first sandbox. In direct mode,
+  the two agents can overwrite the changes of each other.
+
+**More** > **Delete** removes a checkpoint. You cannot undo this.
+
+While Sandpit makes or restores a checkpoint, a line shows the progress, and
+**Cancel** stops the work. A restore that already changes the sandbox does not
+stop: it runs to its end. See
+[When something stops in the middle](checkpoints.md#when-something-stops-in-the-middle).
+
+![The Checkpoints tab of a sandbox](images/desktop/checkpoints.png)
 
 #### The Display tab
 
@@ -830,7 +892,10 @@ also reads the policy again when the daemon sends a change event.
   **History** has the limits of the [conversation history](history.md), and
   **Notifications** has the events that show a notification (see
   [Notifications](#notifications)). In **Daemon**, **Disk use** shows the
-  size of the templates, the sandboxes, the volumes of kits and the history.
+  size of the templates, the sandboxes, the checkpoints, the package caches,
+  the volumes of kits and the history. Select **Clean up** beside the
+  [package caches](package-caches.md) to remove some of them. At first, the
+  caches that no sandbox has are selected.
 
 ![The Secrets screen](images/desktop/secrets.png)
 

@@ -154,6 +154,28 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 	f.Info.Approvals = f.Policy.Approvals
 }
 
+// addDemoCheckpoints adds checkpoints to the first demo sandbox.
+func addDemoCheckpoints(f *clienttest.Server) {
+	now := time.Now().UTC().Truncate(time.Second)
+	cp := func(id, name string, reason api.CheckpointReason, age time.Duration, mib int64, files int) api.Checkpoint {
+		c := api.Checkpoint{
+			Id: id, Reason: reason, CreatedAt: now.Add(-age),
+			Disk:      &api.CheckpointDisk{Bytes: mib << 20, Shared: ptr(true)},
+			Workspace: &api.CheckpointWorkspace{Bytes: 3 << 20, Files: files, Path: "/home/demo/src/my-app"},
+		}
+		if name != "" {
+			c.Name = &name
+		}
+		return c
+	}
+	f.SetCheckpoints(
+		idClaude,
+		cp("cp-91c3d4e0", "", api.CheckpointReasonRun, 100*time.Minute, 38, 204),
+		cp("cp-5b1f0a72", "before-refactor", api.CheckpointReasonManual, 40*time.Minute, 50, 212),
+		cp("cp-2c9e7d10", "tests-green", api.CheckpointReasonManual, 12*time.Minute, 62, 219),
+	)
+}
+
 // addDemoMCP adds MCP servers to a fake daemon: one with a secret, one that
 // needs a login, and one of an environment file that waits for approval.
 func addDemoMCP(f *clienttest.Server) {

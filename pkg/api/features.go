@@ -35,4 +35,7 @@ const (
 	// FeaturePersonal tells that a create can turn the personal setup of the
 	// settings off.
 	FeaturePersonal = "personal"
+	// FeaturePackageCaches tells that a create can give a sandbox shared
+	// package caches (caches and cache_scope).
+	FeaturePackageCaches = "package-caches"
 )

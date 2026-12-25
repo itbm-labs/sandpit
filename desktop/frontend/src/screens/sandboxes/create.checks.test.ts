@@ -16,6 +16,18 @@ describe("checkForm", () => {
     expect(check({ mode: "mountless" }).request.workspace).toBeUndefined();
   });
 
+  it("makes the request with package caches", () => {
+    expect(check({ caches: ["npm", "go"] }).request).toMatchObject({ caches: ["npm", "go"] });
+    expect(check({ caches: ["npm"] }).request.cache_scope).toBeUndefined();
+    expect(check({ caches: ["npm"], cacheScope: "all" }).request.cache_scope).toBe("all");
+    // The scope alone changes nothing.
+    expect(check({ cacheScope: "all" }).request).toEqual({ agent: "claude", mode: "direct", start: true, workspace: "/w" });
+    expect(changedAdvanced({ ...newForm(), caches: ["npm"], cacheScope: "all" })).toBe(1);
+    expect(check({ caches: ["npm"], kits: "ghcr.io/acme/kits/node:22" }).problems.caches).toContain("A sandbox with kits");
+    expect(check({ caches: ["npm"], mode: "mountless" }).problems.caches).toContain("has no project");
+    expect(check({ caches: ["npm"], mode: "mountless", cacheScope: "all" }).problems).toEqual({});
+  });
+
   it("makes the request with each option", () => {
     const r = check({
       name: " box ",

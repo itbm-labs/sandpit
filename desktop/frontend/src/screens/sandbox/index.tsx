@@ -1,6 +1,6 @@
 // The Sandbox detail screen: the header with the name and the state of one
-// sandbox, and the tabs Terminal, Overview, Display, Network, Changes, Logs
-// and Settings.
+// sandbox, and the tabs Terminal, Overview, Display, Network, Changes,
+// Checkpoints, Logs and Settings.
 // The Display tab shows only for a sandbox with a display. The Changes tab
 // shows only for a sandbox in review mode. The screen loads the
 // sandbox every 5 seconds while it shows, and at once after an event about
@@ -29,6 +29,7 @@ import { cleanText, Limits } from "../../lib/text.ts";
 import type { SandboxTab, ScreenProps } from "../../routes.tsx";
 import { JobPanel } from "../job/JobPanel.tsx";
 import { RemoveDialog, removeSandbox } from "../sandboxes/RemoveDialog.tsx";
+import { CheckpointsTab } from "./CheckpointsTab.tsx";
 import { DiffTab } from "./DiffTab.tsx";
 import { DisplayTab } from "./DisplayTab.tsx";
 import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
@@ -331,6 +332,7 @@ function SandboxDetail({ params }: ScreenProps) {
               <p>This version of the daemon cannot show the changes.</p>
             </div>
           ) : null}
+          {tab === "checkpoints" ? <CheckpointsTab key={sb.id} sandbox={sb} busy={actionBusy} /> : null}
           {tab === "logs" ? <LogsTab key={sb.id} sandbox={sb} /> : null}
           {tab === "settings" ? (
             <SettingsTab key={sb.id} sandbox={sb} busy={actionBusy ? busy || "Waiting" : ""} onStart={start} onStop={stop} onRemove={() => setRemoving(true)} />

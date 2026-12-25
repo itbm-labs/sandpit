@@ -14,6 +14,7 @@ import { href } from "../../lib/router.ts";
 import { type api, type DaemonState, HistoryService, type ServiceStatus, SystemService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
 import { ServiceKindText } from "./model.ts";
+import { CachesDialog } from "./CachesDialog.tsx";
 import { registerSection } from "./sections.ts";
 
 /** StopWait is how long the part waits for a stopped daemon to go. */
@@ -37,6 +38,7 @@ export function DaemonSection() {
   const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
   const [busy, setBusy] = useState("");
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [caches, setCaches] = useState(false);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -140,6 +142,7 @@ export function DaemonSection() {
   const connected = state?.connected ?? daemon.connected;
   const volumeTotal = (disk?.volumes ?? []).reduce((n, v) => n + (v.bytes ?? 0), 0);
   const sandboxTotal = (disk?.sandboxes ?? []).reduce((n, s) => n + (s.bytes ?? 0), 0);
+  const checkpointTotal = (disk?.sandboxes ?? []).reduce((n, s) => n + (s.checkpoint_bytes ?? 0), 0);
 
   return (
     <section className="settings-part" aria-labelledby="settings-daemon-title" data-testid="settings-daemon">
@@ -287,6 +290,23 @@ export function DaemonSection() {
             <dd>{formatBytes(disk.templates_bytes)}</dd>
             <dt>Sandboxes</dt>
             <dd>{formatBytes(sandboxTotal)}</dd>
+            {checkpointTotal > 0 ? (
+              <>
+                <dt>Checkpoints</dt>
+                <dd>{formatBytes(checkpointTotal)}</dd>
+              </>
+            ) : null}
+            {disk.package_cache_bytes ? (
+              <>
+                <dt>Package caches</dt>
+                <dd data-testid="disk-caches">
+                  {formatBytes(disk.package_cache_bytes)}{" "}
+                  <button type="button" className="link-btn" onClick={() => setCaches(true)}>
+                    Clean up…
+                  </button>
+                </dd>
+              </>
+            ) : null}
             {volumeTotal > 0 ? (
               <>
                 <dt>Kit volumes</dt>
@@ -315,6 +335,14 @@ export function DaemonSection() {
         </>
       ) : null}
 
+      {caches ? (
+        <CachesDialog
+          onClose={() => {
+            setCaches(false);
+            void load();
+          }}
+        />
+      ) : null}
       {confirm === "stop" ? (
         <ConfirmDialog title="Stop the daemon" confirmLabel="Stop" danger onConfirm={() => void stop()} onCancel={() => setConfirm(null)}>
           <p>Stop the daemon? The sandboxes keep running, but the app cannot control them until the daemon runs again.</p>

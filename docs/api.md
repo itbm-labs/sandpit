@@ -1078,6 +1078,7 @@ names in `features` of `GET /v1/system/info` before you use them:
 | `sensitive-folders` | `allow_sensitive_folders` of a create and an update |
 | `agent-config` | `agent_config` of a create |
 | `personal` | `personal` of a create |
+| `package-caches` | `caches` and `cache_scope` of a create |
 
 ### Attach
 

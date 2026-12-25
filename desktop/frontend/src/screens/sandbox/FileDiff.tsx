@@ -283,13 +283,22 @@ const Code = memo(function Code({ line, tokens, showCR, onRest }: CodeProps) {
 
 const signs = { same: " ", add: "+", del: "-" } as const;
 
-function hunkText(h: Hunk): string {
+function hunkText(h: Hunk, before: string): string {
   const last = h.lines.findLast((l) => l.new !== undefined)?.new;
-  return last === undefined ? `From line ${h.old} of the host` : last === h.new ? `Line ${h.new}` : `Lines ${h.new} to ${last}`;
+  return last === undefined ? `From line ${h.old} of ${before}` : last === h.new ? `Line ${h.new}` : `Lines ${h.new} to ${last}`;
+}
+
+export interface LinesProps {
+  files: readonly FilePatch[];
+  path: string;
+  view: View;
+  onRest: (l: DiffLine) => void;
+  /** before names the side of the removed lines. */
+  before?: string;
 }
 
 /** Lines shows the lines of patches with the colours of the file at path. */
-export const Lines = memo(function Lines({ files, path, view, onRest }: { files: readonly FilePatch[]; path: string; view: View; onRest: (l: DiffLine) => void }) {
+export const Lines = memo(function Lines({ files, path, view, onRest, before = "the host" }: LinesProps) {
   const lang = useMemo(() => langOf(path), [path]);
   // The two sides are two texts: a comment that starts on one side does
   // not change the colours of the other one.
@@ -330,7 +339,7 @@ export const Lines = memo(function Lines({ files, path, view, onRest }: { files:
           ) : null}
           {f.hunks.map((h, j) => (
             <div className="hunk" key={j}>
-              {j > 0 || h.old > 1 || h.new > 1 ? <div className="dh">{hunkText(h)}</div> : null}
+              {j > 0 || h.old > 1 || h.new > 1 ? <div className="dh">{hunkText(h, before)}</div> : null}
               {view === "split"
                 ? splitRows(h.lines).map((r, k) => (
                     <div className="dl" key={k}>

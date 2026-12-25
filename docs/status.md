@@ -29,7 +29,7 @@ next item of the [roadmap](../ROADMAP.md).
 | Save a sandbox as a template | Done. The gVisor backend reads the changes on the host. The microVM backends read them in an export VM. See [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template). |
 | Pull-through registry mirror | Done. It uses the registry credentials of the host user, and the guest never gets them. The setting `mirror.host_credentials: false` turns this off. See [Registry mirror](templates.md#registry-mirror). |
 | Environment files | Done. See [Environment files](environment-files.md). |
-| Checkpoints and forks | Done on the gVisor backend. In the code for the microVM backends. The end-to-end tests are for each backend, and the CI job `e2e-libkrun` runs them on libkrun. The desktop app does not show them. The commands are `sandpit checkpoint` and `sandpit fork`. |
+| Checkpoints and forks | Done on the gVisor backend. In the code for the microVM backends. The end-to-end tests are for each backend, and the CI job `e2e-libkrun` runs them on libkrun. The commands are `sandpit checkpoint` and `sandpit fork`. The desktop app has the **Checkpoints** tab. |
 | Parallel agents and pull requests | In the code, with unit tests and no end-to-end tests yet: `sandpit task`, `sandpit pr`, and the **Tasks** screen and the pull requests of the desktop app. See [Parallel agents and pull requests](parallel-agents.md). |
 | Desktop app | In the code, not in the releases. Build it from source with `make desktop-frontend` and `make desktop`. The end-to-end tests run the app under Xvfb, also with a real gVisor daemon. See [The desktop app](desktop.md). |
 | Kits | Done. CI runs the kit conformance suites (`kits.yml`). See [Kits](kits.md). |

@@ -29,6 +29,7 @@ export const tabLabels: Record<SandboxTab, string> = {
   display: "Display",
   network: "Network",
   diff: "Changes",
+  checkpoints: "Checkpoints",
   logs: "Logs",
   settings: "Settings",
 };

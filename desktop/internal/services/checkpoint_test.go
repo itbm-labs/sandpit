@@ -2,9 +2,12 @@ package services
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func TestSandboxCheckpoints(t *testing.T) {
@@ -47,6 +50,21 @@ func TestSandboxCheckpoints(t *testing.T) {
 	if op = wait(s.Fork(ctx, "demo", api.SandboxFork{Name: ptr("other"), Checkpoint: ptr("good")})); op.Sandbox == nil || op.Sandbox.Name != "other" {
 		t.Errorf("Fork = %+v", op)
 	}
+	// An operation that ended has nothing to cancel.
+	if err := s.CancelCheckpoint(ctx, op.Id); errCode(err) != CodeConflict {
+		t.Errorf("CancelCheckpoint = %v", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op = wait(s.Fork(ctx, "demo", api.SandboxFork{Name: ptr("copy"), Workspace: ptr("~/copy")}))
+	if want := filepath.Join(home, "copy"); op.Sandbox == nil || str(op.Sandbox.Workspace) != want {
+		t.Errorf("Fork with a new folder = %+v, want the workspace %s", op.Sandbox, want)
+	}
+	if _, err := s.Fork(ctx, "demo", api.SandboxFork{Workspace: ptr("copy")}); errCode(err) != CodeInvalid {
+		t.Errorf("Fork with a relative folder = %v", err)
+	}
 	cp, err := s.RemoveCheckpoint(ctx, "demo", "good")
 	if err != nil || cp.Id != list[0].Id {
 		t.Errorf("RemoveCheckpoint = %+v, %v", cp, err)
@@ -63,9 +81,15 @@ func TestSandboxCheckpoints(t *testing.T) {
 		"remove":  func() error { _, err := s.RemoveCheckpoint(ctx, "", "good"); return err },
 		"diff":    func() error { _, err := s.DiffCheckpoint(ctx, "demo", "good", "a\x1b", false); return err },
 		"fork":    func() error { _, err := s.Fork(ctx, "", api.SandboxFork{}); return err },
+		"cancel":  func() error { return s.CancelCheckpoint(ctx, "a\nb") },
 	} {
 		if err := call(); errCode(err) != CodeInvalid {
 			t.Errorf("%s with a bad ID = %v", name, err)
 		}
+	}
+
+	old := &client.Error{Status: 404, Code: client.CodeNotFound, Message: "no API endpoint GET /v1/sandboxes/x/checkpoints"}
+	if err := checkpointsError(old); errCode(err) != CodeNotImplemented {
+		t.Errorf("an old daemon: %v", err)
 	}
 }

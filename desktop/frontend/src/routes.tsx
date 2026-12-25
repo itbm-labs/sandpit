@@ -8,7 +8,7 @@
 //
 //	/sandboxes                  Sandboxes: the list (screen "sandboxes")
 //	/sandboxes/:id              Sandbox detail (screen "sandbox")
-//	/sandboxes/:id/:tab         Sandbox detail tab: terminal, overview, display, network, diff, logs or settings
+//	/sandboxes/:id/:tab         Sandbox detail tab: terminal, overview, display, network, diff, checkpoints, logs or settings
 //	/jobs/:job                  A job that makes a sandbox (screen "job")
 //	/tasks                      Tasks: the list
 //	/tasks/:id                  A task: the comparison of its attempts
@@ -80,7 +80,7 @@ export interface RouteDef {
 export const defaultPath = "/sandboxes";
 
 /** sandboxTabs are the tabs of the sandbox detail screen, in order. */
-export const sandboxTabs = ["terminal", "overview", "display", "network", "diff", "logs", "settings"] as const;
+export const sandboxTabs = ["terminal", "overview", "display", "network", "diff", "checkpoints", "logs", "settings"] as const;
 
 export type SandboxTab = (typeof sandboxTabs)[number];
 

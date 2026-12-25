@@ -588,6 +588,7 @@ func TestRealManagerFlow(t *testing.T) {
 		api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
 		api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
 		api.FeatureUpdateLabels, api.FeatureBaseImage, api.FeaturePersonal,
+		api.FeaturePackageCaches,
 	}
 	if got := deref(info.Features); !slices.Equal(got, features) {
 		t.Errorf("info features %v, want %v", got, features)

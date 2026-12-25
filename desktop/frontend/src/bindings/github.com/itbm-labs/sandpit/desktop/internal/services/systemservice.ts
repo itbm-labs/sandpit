@@ -89,6 +89,14 @@ export function LogsAfter(offset: number, n: number): $CancellablePromise<logs$0
 }
 
 /**
+ * PackageCaches lists the package caches. The daemon finds the size of each
+ * one, so the call can take some seconds.
+ */
+export function PackageCaches(): $CancellablePromise<api$0.PackageCache[] | null> {
+    return $Call.ByID(427118700);
+}
+
+/**
  * Plugins returns the driver plug-ins of the daemon: their backend names,
  * programs, SHA-256 sums, states and capabilities. A plug-in comes from
  * the settings of the daemon. The app cannot add one. The text in the
@@ -105,6 +113,14 @@ export function Plugins(): $CancellablePromise<api$0.DriverPlugin[] | null> {
  */
 export function RemoteAccess(): $CancellablePromise<api$0.RemoteAccess | null> {
     return $Call.ByID(1881193489);
+}
+
+/**
+ * RemovePackageCache removes a package cache and its files. The daemon does
+ * not remove a cache that a running sandbox uses.
+ */
+export function RemovePackageCache(id: string): $CancellablePromise<void> {
+    return $Call.ByID(146723727, id);
 }
 
 /**

@@ -56,6 +56,7 @@ func useDemo(f *clienttest.Server) {
 func TestDesktopScreens(t *testing.T) {
 	f := newFake(t)
 	addDemoMCP(f)
+	addDemoCheckpoints(f)
 	a := StartApp(t, AppOptions{Host: f.Host()})
 	// The folders of the New sandbox dialog are in the home folder of the
 	// app, so that the screenshots show no path of the test computer.
@@ -117,6 +118,16 @@ await sleep(100);`,
 			do: `click($('[data-testid="change-row"][data-path="internal/server/handler.go"]'));
 await waitFor(() => norm(($('[data-testid="patch"]') || {}).textContent).includes("method not allowed"), 10000, "the lines of the change");`,
 			shot: "changes",
+		},
+		{
+			// The dialog tells what a restore changes, before the restore.
+			route: "/sandboxes/" + idClaude + "/checkpoints", screen: "screen-sandbox",
+			ready: `$$('[data-testid="checkpoint-row"]').length === 3`,
+			do: `click(byText("button", "Restore…"));
+await waitFor(() => norm(($('[data-testid="restore-effects"]') || {}).textContent).includes("/home/demo/src/my-app"), 5000, "what the restore changes");
+click($('[data-testid="checkpoint-restore"] .dialog-foot .btn'));
+await waitFor(() => !$('[data-testid="checkpoint-restore"]'), 5000, "the end of the dialog");`,
+			shot: "checkpoints",
 		},
 		{route: "/sandboxes/" + idClaude + "/settings", screen: "screen-sandbox", ready: `$("form, dl, table")`, shot: "sandbox-settings"},
 		{route: "/policy", screen: "screen-policy", ready: `$$('[data-testid="global-rule"]').length >= 2`, shot: "policy"},

@@ -77,7 +77,7 @@ func (m *manager) startOp(op *Operation, sandbox string, fn opFunc) (*Operation,
 			m.fillAgentConfig(o.Sandbox)
 			o.Template = cloneTemplate(tpl)
 			switch {
-			case err != nil && opCancelled(ctx):
+			case err != nil && cancelled(ctx, err):
 				o.State = OpFailed
 				o.Err = cancelledError()
 				m.log.Info("operation cancelled", "op", o.ID, "kind", o.Kind, "target", o.Target)

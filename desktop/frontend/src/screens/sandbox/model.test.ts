@@ -71,19 +71,19 @@ describe("tabs", () => {
   });
 
   it("shows the Changes tab only in review mode and while the daemon has the review API", () => {
-    expect(visibleTabs(sandbox(), true)).toEqual(["terminal", "overview", "network", "logs", "settings"]);
+    expect(visibleTabs(sandbox(), true)).toEqual(["terminal", "overview", "network", "checkpoints", "logs", "settings"]);
     const review = sandbox({ mode: "review" as api.WorkspaceMode });
-    expect(visibleTabs(review, true)).toEqual(["terminal", "overview", "network", "diff", "logs", "settings"]);
-    expect(visibleTabs(review, false)).toEqual(["terminal", "overview", "network", "logs", "settings"]);
-    expect(visibleTabs(null, true)).toEqual(["terminal", "overview", "network", "logs", "settings"]);
+    expect(visibleTabs(review, true)).toEqual(["terminal", "overview", "network", "diff", "checkpoints", "logs", "settings"]);
+    expect(visibleTabs(review, false)).toEqual(["terminal", "overview", "network", "checkpoints", "logs", "settings"]);
+    expect(visibleTabs(null, true)).toEqual(["terminal", "overview", "network", "checkpoints", "logs", "settings"]);
   });
 
   it("shows the Display tab only for a sandbox with a display", () => {
     expect(isTab("display")).toBe(true);
     const display = sandbox({ display: { width: 1280, height: 800 } });
     expect(hasDisplay(display)).toBe(true);
-    expect(visibleTabs(display, true)).toEqual(["terminal", "overview", "display", "network", "logs", "settings"]);
-    expect(visibleTabs({ ...display, mode: "review" as api.WorkspaceMode }, true)).toEqual(["terminal", "overview", "display", "network", "diff", "logs", "settings"]);
+    expect(visibleTabs(display, true)).toEqual(["terminal", "overview", "display", "network", "checkpoints", "logs", "settings"]);
+    expect(visibleTabs({ ...display, mode: "review" as api.WorkspaceMode }, true)).toEqual(["terminal", "overview", "display", "network", "diff", "checkpoints", "logs", "settings"]);
     expect(hasDisplay(sandbox())).toBe(false);
     expect(hasDisplay(null)).toBe(false);
     for (const d of [{ width: 0, height: 800 }, { width: 1280, height: -1 }, { width: 1280.5, height: 800 }, { width: Number.NaN, height: 800 }]) {

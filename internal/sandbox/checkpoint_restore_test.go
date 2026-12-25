@@ -438,6 +438,31 @@ func TestCheckpointRestoreCancel(t *testing.T) {
 		te.noLeftovers(sb.ID)
 		te.writeDisk(sb.ID, "notes", "new")
 	}
+
+	// An error after the journal is not the end of a cancel: the user must
+	// know that the sandbox changed.
+	te.snap.set(func() { te.snap.placeErrs = 1 })
+	var id string
+	started, release := make(chan struct{}), make(chan struct{})
+	te.mi.cpHook = func(s string) {
+		if s == "restore-journal" {
+			close(started)
+			<-release
+			if _, err := te.m.CancelOperation(id); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	op, err := te.m.RestoreCheckpoint(bg, RestoreRequest{Sandbox: sb.Name, Checkpoint: cp.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	id = op.ID
+	close(release)
+	if e := te.failedOp(op, nil, CodeInternal); !strings.Contains(e.Hint, "sandpit start") {
+		t.Errorf("error = %q, hint = %q", e.Message, e.Hint)
+	}
 }
 
 func TestCheckpointClone(t *testing.T) {

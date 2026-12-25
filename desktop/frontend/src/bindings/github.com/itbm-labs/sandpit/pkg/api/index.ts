@@ -132,6 +132,7 @@ export type {
     Operation,
     OrgConstraints,
     OrgPolicy,
+    PackageCache,
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,

@@ -97,6 +97,7 @@ function sandboxCommands({ sandbox: sb }: SandboxRow): Command[] {
   if (sb.mode === "review") {
     more("diff", "Show the changes of", () => navigate(tabPath(sb, "diff")));
   }
+  more("checkpoints", "Show the checkpoints of", () => navigate(tabPath(sb, "checkpoints")));
   more("settings", "Show the settings of", () => navigate(tabPath(sb, "settings")));
   return list;
 }

@@ -68,6 +68,9 @@ You cannot change the caches of a sandbox later: `sandpit update` has no flags
 for them. Make a new sandbox to change them. A [fork](checkpoints.md#fork-a-sandbox) has the same caches as its
 source. A sandbox with [kits](kits.md) cannot have package caches.
 
+In the desktop app, open **Advanced** in the **New sandbox** dialog, and
+select the package managers under **Package caches**.
+
 In [`sandpit.yaml`](environment-files.md), use the key `caches`:
 
 ```yaml
@@ -133,6 +136,10 @@ you remove the sandbox.
 | Also remove the caches of stopped sandboxes | `sandpit cache prune --all` |
 | Remove only the caches with no use in 30 days | `sandpit cache prune --all --filter until=30d` |
 | Remove all sandboxes and all package caches | `sandpit reset` |
+
+In the desktop app, open **Settings** > **Daemon**. Under **Disk use**, select
+**Clean up** beside **Package caches**. The dialog lists the caches with their
+sandboxes. At first, the caches that no sandbox has are selected.
 
 Sandpit does not remove a cache that a running sandbox uses. A sandbox whose
 cache you removed gets an empty cache at its next start.

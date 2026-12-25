@@ -491,6 +491,14 @@ export function OverviewTab({ sandbox: sb }: OverviewTabProps) {
           <dd>
             <Untrusted value={sb.workspace ?? sb.clone?.source} max={Limits.path} className="mono" empty="None" />
           </dd>
+          {sb.checkpoints ? (
+            <>
+              <dt>Checkpoints</dt>
+              <dd>
+                {sb.checkpoints} <a href={href(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: "checkpoints" }))}>Show</a>
+              </dd>
+            </>
+          ) : null}
           {(sb.services ?? []).length > 0 ? (
             <>
               <dt>Credentials</dt>

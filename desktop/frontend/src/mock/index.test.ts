@@ -74,6 +74,7 @@ describe("mock services", () => {
 
   it("makes, restores and removes checkpoints, and forks", async () => {
     const id = "sb-7f3a9c";
+    mockState().checkpoints = {};
     const run = async (op: Promise<{ id: string } | null>) => SandboxService.Wait((await op)!.id);
     await run(SandboxService.CreateCheckpoint(id, { name: "before" }));
     await expect(SandboxService.CreateCheckpoint(id, { name: "before" })).rejects.toMatchObject({ cause: { code: "conflict" } });

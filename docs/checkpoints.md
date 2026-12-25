@@ -10,6 +10,10 @@ they need, and what a fork gets from its source.
 - A **fork** is a new sandbox that starts with a copy of the disk of another
   sandbox. Use forks to try more than one way at the same time.
 
+This page uses the commands. The desktop app has the same functions in the
+**Checkpoints** tab of a sandbox. See
+[The Checkpoints tab](desktop.md#the-checkpoints-tab).
+
 ## What a checkpoint has
 
 A checkpoint has one or two parts:
@@ -198,7 +202,9 @@ $ sandpit apply claude-my-app
 The workspace from before the apply is checkpoint cp-91c3d4e0. To undo the apply, run: sandpit checkpoint restore claude-my-app cp-91c3d4e0
 ```
 
-The changes then wait for a review again, and `sandpit diff` shows them.
+The changes then wait for a review again, and `sandpit diff` shows them. In
+the desktop app, select **Undo the apply** after an apply in the **Changes**
+tab.
 
 This checkpoint also has the files that the apply changes and that Git
 ignores, for example `.env`. So the restore brings them back too. When the

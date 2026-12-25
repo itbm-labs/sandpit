@@ -24,9 +24,10 @@ import (
 // OpAgentUpdate, OpTemplatePull and OpTemplatePush. The context of the operation then ends
 // with the cause errOpCancelled. When the work returns an error, the
 // operation ends in the state failed, with the code CodeConflict and the
-// message "the operation was cancelled". When the work completes in spite of
-// the cancel, for example a login that saves its record at that moment, the
-// operation succeeds.
+// message "the operation was cancelled", unless the error is a
+// pastCancelError. When the work completes in spite of the cancel, for
+// example a login that saves its record at that moment, the operation
+// succeeds.
 //
 // A cancelled create removes the new sandbox (runCreate). When the create
 // found a sandbox that exists, the cancel stops only the start (runReuse).
@@ -43,6 +44,20 @@ var errOpCancelled = errors.New("the operation was cancelled")
 // context ctx.
 func opCancelled(ctx context.Context) bool {
 	return errors.Is(context.Cause(ctx), errOpCancelled)
+}
+
+// pastCancelError is an error of work that a cancel did not stop: the work
+// had started its last change. The operation ends with this error and not
+// with cancelledError, because the user must know what the work left.
+type pastCancelError struct{ error }
+
+func (e *pastCancelError) Unwrap() error { return e.error }
+
+// cancelled tells if the error err of an operation with the context ctx comes
+// from its cancel.
+func cancelled(ctx context.Context, err error) bool {
+	var past *pastCancelError
+	return opCancelled(ctx) && !errors.As(err, &past)
 }
 
 // cancelledError returns the error of a cancelled operation.

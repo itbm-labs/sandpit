@@ -81,6 +81,7 @@ class SystemInfo:
             `update-labels`: an update has `labels` and `remove_labels`.
             `base-image`: a create has `base_image`.
             `personal`: a create has `personal`.
+            `package-caches`: a create has `caches` and `cache_scope`.
     """
 
     version: str
