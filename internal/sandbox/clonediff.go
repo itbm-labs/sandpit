@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"strings"
 	"sync"
 	"time"
@@ -443,7 +442,7 @@ func changesElsewhere(sb *Sandbox) *Error {
 	case sb.Mode == ModeDirect:
 		see := "Look at the files in " + sb.Workspace + "."
 		if info, err := workspace.Inspect(sb.Workspace); err == nil && info.GitDir != "" {
-			see = "See the changes with: git -C " + sb.Workspace + " diff."
+			see = "See the changes with: " + gitCommand(sb.Workspace, "diff") + "."
 		}
 		return errInvalid(see+" "+wait, "sandbox %s is not in review mode: it writes to the workspace %s itself", sb.Name, sb.Workspace)
 	case sb.Mode == ModeClone && sb.Clone != nil:
@@ -452,8 +451,7 @@ func changesElsewhere(sb *Sandbox) *Error {
 		if branch == "" {
 			branch = "BRANCH"
 		}
-		ref := path.Join(c.Remote, cleanText(branch, 128))
-		return errInvalid(fmt.Sprintf("Fetch the commits, then merge them: git -C %s fetch %s, then git -C %s merge %s.", c.Source, c.Remote, c.Source, ref),
+		return errInvalid(fmt.Sprintf("Fetch the commits, then merge them: %s, then %s.", gitCommand(c.Source, "fetch", c.Remote), gitCommand(c.Source, "merge", c.Remote+"/"+branch)),
 			"sandbox %s is not in review mode: it is in clone mode, and its commits are the way to the host", sb.Name)
 	}
 	return errInvalid("Copy files from it with: sandpit cp "+sb.Name+":PATH . "+wait, "sandbox %s is not in review mode: it has no workspace on the host", sb.Name)

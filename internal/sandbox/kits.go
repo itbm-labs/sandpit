@@ -1255,7 +1255,7 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 func checkRecreateData(sb *Sandbox, drv backend.Driver) *Error {
 	hint := "Save the work first, then remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the kits."
 	if sb.Clone != nil && sb.Clone.Ready {
-		return newError(CodeConflict, "Fetch the commits of the clone: git fetch "+sb.Clone.Remote+". "+hint,
+		return newError(CodeConflict, "Fetch the commits of the clone: "+gitCommand(sb.Clone.Source, "fetch", sb.Clone.Remote)+". "+hint,
 			"sandbox %s keeps its clone on its root disk, and a recreate removes the root disk", sb.Name)
 	}
 	if _, ok := drv.(backend.DiskMover); ok && sb.Mode == ModeReview {

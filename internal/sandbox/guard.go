@@ -15,6 +15,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guardstore"
 	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
@@ -118,19 +119,9 @@ func guardCommand(a *guardstore.Alert) string {
 		return "sandpit guard restore " + a.ID
 	case a.Action == GuardFound && a.Kind == events.AlertGitConfig && a.Key != "" && a.State == guardstore.StateOpen &&
 		cleanText(a.Path+a.Key, 2*maxAlertText) == a.Path+a.Key:
-		return fmt.Sprintf("git config --file %s --unset-all %s", shellWord(a.Path), shellWord(a.Key))
+		return shellquote.Command("git", "config", "--file", a.Path, "--unset-all", a.Key)
 	}
 	return ""
-}
-
-// shellWord quotes s for a POSIX shell when it needs quotes.
-func shellWord(s string) string {
-	if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("/._-+:@%,=", r)
-	}) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // guardHint is the sentence of an alert that has the command of the user.

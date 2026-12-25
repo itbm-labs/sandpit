@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/cloneinfo"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -66,11 +67,17 @@ func clonePruneText(sb *api.Sandbox) string {
 // mergeText tells how to take the commits that the host repository has only
 // in the branches of the sandbox.
 func mergeText(cl *api.CloneInfo) string {
-	git := "git -C " + clean(cl.Source)
 	if b := deref(cl.Branches); len(b) == 1 {
-		return fmt.Sprintf("Merge them with: %s merge %s/%s", git, clean(cl.Remote), clean(b[0].Name))
+		return "Merge them with: " + gitCommand(cl.Source, "merge", cl.Remote+"/"+b[0].Name)
 	}
-	return fmt.Sprintf("See them with: %s log --oneline --remotes=%s --not --branches", git, clean(cl.Remote))
+	return "See them with: " + gitCommand(cl.Source, "log", "--oneline", "--remotes="+cl.Remote, "--not", "--branches")
+}
+
+// gitCommand returns a Git command in the repository repo for a message. The
+// agent chooses the names of the branches, so each argument has quotes when it
+// needs them.
+func gitCommand(repo string, args ...string) string {
+	return shellquote.Command(append([]string{"git", "-C", repo}, args...)...)
 }
 
 // cloneRows adds the rows of inspect for the work in the clone.
@@ -115,7 +122,7 @@ func (a *app) cloneHint(ctx context.Context, c *client.Client, sb *api.Sandbox) 
 		got, err = c.CheckClone(ctx, sb.Name)
 		return err
 	})
-	fetch := fmt.Sprintf("git -C %s fetch %s", clean(sb.Clone.Source), clean(sb.Clone.Remote))
+	fetch := gitCommand(sb.Clone.Source, "fetch", sb.Clone.Remote)
 	var e *client.Error
 	switch {
 	case errors.As(err, &e) && e.Status == http.StatusNotFound:
@@ -181,7 +188,7 @@ func (a *app) cloneDiffNote(ctx context.Context, c *client.Client, name string, 
 	}
 	switch {
 	case derefInt(cl.UnfetchedCommits) > 0:
-		a.infof("To get the commits, run: git -C %s fetch %s", clean(cl.Source), clean(cl.Remote))
+		a.infof("To get the commits, run: %s", gitCommand(cl.Source, "fetch", cl.Remote))
 	case derefInt(cl.UnmergedCommits) > 0:
 		a.infof("The branches %s/* of %s have the commits. %s", clean(cl.Remote), clean(cl.Source), mergeText(cl))
 	}

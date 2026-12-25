@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/cloneinfo"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -104,9 +105,9 @@ func (a *app) sharedNote(sb *api.Sandbox) {
 // a worktree with files that are not committed.
 func removeCommand(sb *api.Sandbox) string {
 	wt := sb.Worktree
-	s := quoteArgs([]string{"git", "-C", wt.Repository, "worktree", "remove", str(sb.Workspace)})
+	s := gitCommand(wt.Repository, "worktree", "remove", str(sb.Workspace))
 	if wt.NewBranch {
-		s += " && " + quoteArgs([]string{"git", "-C", wt.Repository, "branch", "-d", wt.Branch})
+		s += " && " + gitCommand(wt.Repository, "branch", "-d", wt.Branch)
 	}
 	return s
 }
@@ -154,7 +155,7 @@ func (a *app) worktreeGone(sb *api.Sandbox) {
 		// in a worktree that the user made has none.
 		a.infof("Make sure on the server that the worktree %s is gone: an older daemon keeps it.", ws)
 	case !a.remote() && pathExists(str(sb.Workspace)):
-		a.warnf("the worktree %s is still there. An older daemon keeps it: to update the daemon, run sandpit daemon restart. To remove the worktree, run in its main repository: %s", ws, quoteArgs([]string{"git", "worktree", "remove", str(sb.Workspace)}))
+		a.warnf("the worktree %s is still there. An older daemon keeps it: to update the daemon, run sandpit daemon restart. To remove the worktree, run in its main repository: %s", ws, shellquote.Command("git", "worktree", "remove", str(sb.Workspace)))
 	default:
 		a.infof("Removed the worktree %s.", ws)
 	}

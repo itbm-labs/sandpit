@@ -101,29 +101,34 @@ func (m *manager) checkWorktreeRemove(ctx context.Context, sb *Sandbox) (*worksp
 	defer cancel()
 	s, err := workspace.InspectWorktree(ctx, ws.Path, drop)
 	if err != nil {
-		return nil, newError(CodeInternal, "Check it with: git -C "+ws.Path+" status. "+only,
+		return nil, newError(CodeInternal, "Check it with: "+gitCommand(ws.Path, "status")+". "+only,
 			"cannot check the worktree %s: %s", ws.Path, cleanText(err.Error(), maxErrText))
 	}
-	force := "To delete the worktree with this work, remove the sandbox, then run: git -C " + s.Repo + " worktree remove --force " + s.Path
+	force := "To delete the worktree with this work, remove the sandbox, then run: " + gitCommand(s.Repo, "worktree", "remove", "--force", s.Path)
 	switch {
 	case s.Locked:
-		return nil, newError(CodeConflict, "Unlock it: git -C "+s.Repo+" worktree unlock "+s.Path+". "+only, "the worktree %s is locked", s.Path)
+		return nil, newError(CodeConflict, "Unlock it: "+gitCommand(s.Repo, "worktree", "unlock", s.Path)+". "+only, "the worktree %s is locked", s.Path)
 	case len(s.Files) > 0:
 		return nil, newError(CodeConflict, "Commit the files. "+only+". "+force,
 			"the worktree %s has %s: %s", s.Path, cloneinfo.Lost(0, len(s.Files), 0), fileList(s.Files))
 	case s.Submodules:
 		return nil, newError(CodeConflict, only+". "+force, "the worktree %s has submodules, and their repositories can have commits that are nowhere else", s.Path)
 	case s.Commits > 0:
-		branch := cleanText(s.Branch, 128)
+		branch := s.Branch
 		if s.Branch == "" {
-			return nil, newError(CodeConflict, "Make a branch for them: git -C "+s.Path+" switch -c NAME. "+only,
+			return nil, newError(CodeConflict, "Make a branch for them: "+gitCommand(s.Path, "switch", "-c", "NAME")+". "+only,
 				"the worktree %s has %s that no branch has", s.Path, cloneinfo.Count(s.Commits, "commit", "commits"))
 		}
 		if drop != s.Branch {
-			branch = cleanText(drop, 128)
+			branch = drop
 		}
-		return nil, newError(CodeConflict, "Merge the branch: git -C "+s.Repo+" merge "+branch+". "+only,
-			"the branch %s has %s that no other branch has", branch, cloneinfo.Count(s.Commits, "commit", "commits"))
+		ref := branch
+		if strings.HasPrefix(ref, "-") {
+			// Not an option of git merge.
+			ref = "refs/heads/" + ref
+		}
+		return nil, newError(CodeConflict, "Merge the branch: "+gitCommand(s.Repo, "merge", ref)+". "+only,
+			"the branch %s has %s that no other branch has", cleanText(branch, 128), cloneinfo.Count(s.Commits, "commit", "commits"))
 	}
 	return s, nil
 }
@@ -164,8 +169,8 @@ func (m *manager) removeWorktree(ctx context.Context, sb *Sandbox) []string {
 	m.giveBackTree(ctx, sb.Backend, s.Path)
 	branch, err := s.Remove(ctx)
 	if err != nil {
-		return []string{fmt.Sprintf("Sandpit cannot remove the worktree %s of sandbox %s completely: %s. Remove it yourself: git -C %s worktree remove --force %s",
-			s.Path, sb.Name, cleanText(err.Error(), maxErrText), s.Repo, s.Path)}
+		return []string{fmt.Sprintf("Sandpit cannot remove the worktree %s of sandbox %s completely: %s. Remove it yourself: %s",
+			s.Path, sb.Name, cleanText(err.Error(), maxErrText), gitCommand(s.Repo, "worktree", "remove", "--force", s.Path))}
 	}
 	m.log.Info("removed the worktree of a sandbox", "sandbox", sb.Name, "path", s.Path, "branch", branch)
 	return nil

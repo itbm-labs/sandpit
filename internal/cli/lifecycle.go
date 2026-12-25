@@ -714,13 +714,13 @@ func (a *app) cloneNotes(sb *api.Sandbox) {
 	cl := sb.Clone
 	if a.remote() {
 		// The source repository and the remote helper are on the server.
-		a.infof("The source repository %s is on the server. To get the commits of the sandbox, run on the server: git -C %s fetch %s", clean(cl.Source), clean(cl.Source), clean(cl.Remote))
+		a.infof("The source repository %s is on the server. To get the commits of the sandbox, run on the server: %s", clean(cl.Source), gitCommand(cl.Source, "fetch", cl.Remote))
 		return
 	}
 	if _, err := a.probes.lookPath(GitRemoteHelper); err != nil {
 		a.warnf("%s is not on your PATH, so git fetch %s does not work. Install it with sandpit, or run: sandpit doctor", GitRemoteHelper, clean(cl.Remote))
 	}
-	a.infof("To get the commits of the sandbox, run: git -C %s fetch %s", clean(cl.Source), clean(cl.Remote))
+	a.infof("To get the commits of the sandbox, run: %s", gitCommand(cl.Source, "fetch", cl.Remote))
 }
 
 func (a *app) showWarnings(sb *api.Sandbox) {
@@ -919,7 +919,7 @@ terminal closes. Run returns the exit code of the agent.`,
 				case sb.Kit != nil && (changed || kitsChanged):
 					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. To change its kits, run: sandpit recreate %s --kit REF", clean(sb.Name), clean(sb.Name))
 				case changed || kitsChanged:
-					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
+					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm %s", clean(sb.Name), clean(sb.Name))
 				}
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
@@ -1149,7 +1149,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 		}
 		t.row("Clone:", clean(cl.Path)+", "+state)
 		t.row("Clone source:", clean(cl.Source))
-		t.row("Git remote:", clean(cl.Remote)+" (fetch with: git -C "+clean(cl.Source)+" fetch "+clean(cl.Remote)+")")
+		t.row("Git remote:", clean(cl.Remote)+" (fetch with: "+gitCommand(cl.Source, "fetch", cl.Remote)+")")
 		if u := str(cl.Origin); u != "" {
 			t.row("Clone origin:", u)
 		}

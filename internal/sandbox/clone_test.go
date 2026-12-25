@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -490,7 +492,7 @@ func TestCloneFailures(t *testing.T) {
 	cd.set(func(d *cloneDriver) {
 		d.cloneOut = "fatal: destination path '" + repo + "' already exists and is not an empty directory.\n"
 	})
-	if op = start(); op.State != OpFailed || op.Err.Code != CodeConflict || !strings.Contains(op.Err.Hint, "sandpit rm -f cl") {
+	if op = start(); op.State != OpFailed || op.Err.Code != CodeConflict || !strings.Contains(op.Err.Hint, "sandpit rm cl") {
 		t.Errorf("partial clone: %+v", op.Err)
 	}
 
@@ -825,4 +827,59 @@ func FuzzReadExecOutput(f *testing.F) {
 			t.Fatalf("lastLines = %q", msg)
 		}
 	})
+}
+
+// The messages of the daemon have the names of guest branches and host paths in
+// commands. A user who copies a command must run only Git.
+func TestCloneCommandsQuoted(t *testing.T) {
+	const src = "/my src/repo"
+	for _, branch := range []string{"main;touch${IFS}x", "a$(touch${IFS}x)", "a`touch${IFS}x`", "it's&x"} {
+		merge := shellquote.Command("git", "-C", src, "merge", "sandpit-cl/"+branch)
+		got := keptBranchHelp(src, "sandpit-cl", []workspace.RemoteRef{{Branch: branch, Commits: 1}})
+		if want := "To merge a branch, run: " + merge + ". To delete it, run: " + shellquote.Command("git", "-C", src, "branch", "-D", "-r", "sandpit-cl/"+branch); got != want {
+			t.Errorf("keptBranchHelp = %s, want %s", got, want)
+		}
+		sb := &Sandbox{Name: "cl", Mode: ModeClone, Clone: &CloneState{Source: src, Remote: "sandpit-cl", Branch: branch}}
+		xerr := changesElsewhere(sb)
+		if want := shellquote.Command("git", "-C", src, "fetch", "sandpit-cl") + ", then " + merge + "."; !strings.Contains(xerr.Hint, want) {
+			t.Errorf("changesElsewhere = %s, want %s", xerr.Hint, want)
+		}
+	}
+}
+
+// A clone with a hostile branch name and a space in the path: the remove gives
+// commands that a shell runs as they are.
+func TestCloneKeptBranchCommand(t *testing.T) {
+	ctx := context.Background()
+	te, d := newGitEnv(t)
+	repo := filepath.Join(d.base, "my repo")
+	if err := os.Rename(d.repo, repo); err != nil {
+		t.Fatal(err)
+	}
+	d.repo = repo
+	clone := d.clone(te.create(CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeClone, Name: "cl", Start: true}).ID)
+	runGitT(t, clone, "checkout", "-q", "-b", "x;touch${IFS}bad")
+	commit(t, clone, "agent.txt")
+	te.mustOp(te.m.Stop(ctx, "cl", 10*time.Second))
+	op := te.mustOp(te.m.Remove(ctx, "cl", false))
+	i := slices.IndexFunc(op.Sandbox.Warnings, func(w string) bool { return strings.Contains(w, "To merge a branch, run: ") })
+	if i < 0 {
+		t.Fatalf("warnings %q", op.Sandbox.Warnings)
+	}
+	_, cmd, _ := strings.Cut(op.Sandbox.Warnings[i], "To merge a branch, run: ")
+	cmd, _, _ = strings.Cut(cmd, ". To delete it")
+	if goruntime.GOOS == "windows" {
+		return
+	}
+	sh := exec.Command("sh", "-c", cmd)
+	sh.Dir = t.TempDir()
+	if out, err := sh.CombinedOutput(); err != nil {
+		t.Errorf("%s: %v\n%s", cmd, err, out)
+	}
+	if !gone(filepath.Join(sh.Dir, "bad")) {
+		t.Errorf("the name of the branch ran a command: %s", cmd)
+	}
+	if gone(filepath.Join(repo, "agent.txt")) {
+		t.Errorf("the merge did not run: %s", cmd)
+	}
 }

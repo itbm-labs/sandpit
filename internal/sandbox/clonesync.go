@@ -284,7 +284,7 @@ func (r *cloneCheckResult) stored() []CloneBranch {
 func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 	c := r.clone
 	hostErr := func(what string, err error) *Error {
-		return newError(CodeInternal, "Check the repository with: git -C "+c.Source+" status",
+		return newError(CodeInternal, "Check the repository with: "+gitCommand(c.Source, "status"),
 			"cannot %s in %s: %s", what, c.Source, cleanText(err.Error(), maxErrText))
 	}
 	refs, err := workspace.Refs(ctx, c.Source)
@@ -715,7 +715,7 @@ func (r *cloneRun) fetchBundle(ctx context.Context, store *workspace.ObjectStore
 	case hdr.Typeflag != tar.TypeReg:
 		return nil, errors.New("the guest gave no file with the commits")
 	case hdr.Size > maxCloneBundle:
-		return nil, fmt.Errorf("%w: %d MiB, and the limit is %d MiB. Fetch them with: git fetch %s", errCloneTooLarge, hdr.Size>>20, maxCloneBundle>>20, r.clone.Remote)
+		return nil, fmt.Errorf("%w: %d MiB, and the limit is %d MiB. Fetch them with: %s", errCloneTooLarge, hdr.Size>>20, maxCloneBundle>>20, gitCommand(r.clone.Source, "fetch", r.clone.Remote))
 	}
 	br := bufio.NewReaderSize(tr, 64<<10)
 	b, err := workspace.ReadBundle(br)

@@ -369,14 +369,6 @@ func TestFileWriter(t *testing.T) {
 	}
 }
 
-func TestShellWord(t *testing.T) {
-	for s, want := range map[string]string{"/a/b.c": "/a/b.c", "a b": "'a b'", "a'b": `'a'\''b'`, "": "''", "$(x)": "'$(x)'"} {
-		if got := shellWord(s); got != want {
-			t.Errorf("shellWord(%q) = %s, want %s", s, got, want)
-		}
-	}
-}
-
 // The agent fills the list of the alerts with files that do no harm. The guard
 // still removes a config value, and the user still learns it.
 func TestGuardFullStore(t *testing.T) {

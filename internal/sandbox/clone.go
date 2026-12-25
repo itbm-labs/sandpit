@@ -17,6 +17,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
@@ -274,10 +275,10 @@ func (m *manager) addCloneRemote(ctx context.Context, sb *Sandbox) (string, *Err
 	switch {
 	case errors.As(err, &conflict):
 		return "", newError(CodeConflict,
-			fmt.Sprintf("Give the sandbox another name with --name. Or, if you do not use the remote, remove it: git -C %s remote remove %s", c.Source, c.Remote),
+			fmt.Sprintf("Give the sandbox another name with --name. Or, if you do not use the remote, remove it: %s", gitCommand(c.Source, "remote", "remove", c.Remote)),
 			"the Git repository %s has a remote %s with another URL", c.Source, c.Remote)
 	case err != nil:
-		return "", newError(CodeInternal, "Check the repository with: git -C "+c.Source+" remote -v",
+		return "", newError(CodeInternal, "Check the repository with: "+gitCommand(c.Source, "remote", "-v"),
 			"cannot add the Git remote %s to %s: %s", c.Remote, c.Source, cleanText(err.Error(), maxErrText))
 	}
 	m.log.Info("added the Git remote of a sandbox in clone mode", "sandbox", sb.Name, "repo", c.Source, "remote", c.Remote)
@@ -303,8 +304,15 @@ func branchList(remote string, refs []workspace.RemoteRef) string {
 // keptBranchHelp tells how to use and how to delete the branches refs of
 // remote, whose remote is gone.
 func keptBranchHelp(repo, remote string, refs []workspace.RemoteRef) string {
-	b := remote + "/" + cleanText(refs[0].Branch, 100)
-	return fmt.Sprintf("To merge a branch, run: git -C %s merge %s. To delete it, run: git -C %s branch -D -r %s", repo, b, repo, b)
+	b := remote + "/" + refs[0].Branch
+	return fmt.Sprintf("To merge a branch, run: %s. To delete it, run: %s", gitCommand(repo, "merge", b), gitCommand(repo, "branch", "-D", "-r", b))
+}
+
+// gitCommand returns a Git command in the repository repo for a message. The
+// agent chooses the names of the branches, so each argument has quotes when it
+// needs them.
+func gitCommand(repo string, args ...string) string {
+	return shellquote.Command(append([]string{"git", "-C", repo}, args...)...)
 }
 
 // removeCloneRemote removes the remote of a sandbox in clone mode from the
@@ -331,11 +339,11 @@ func (m *manager) removeCloneRemote(sb *Sandbox) (warning, kept string) {
 	var conflict *workspace.RemoteConflictError
 	switch {
 	case errors.As(err, &conflict):
-		return fmt.Sprintf("The Git remote %s of %s stays, because its URL is not %s now. If you do not use it, remove it: git -C %s remote remove %s",
-			c.Remote, c.Source, cloneURL(sb.Name), c.Source, c.Remote), ""
+		return fmt.Sprintf("The Git remote %s of %s stays, because its URL is not %s now. If you do not use it, remove it: %s",
+			c.Remote, c.Source, cloneURL(sb.Name), gitCommand(c.Source, "remote", "remove", c.Remote)), ""
 	case err != nil:
-		return fmt.Sprintf("Sandpit cannot remove the Git remote %s of %s: %s. Remove it yourself: git -C %s remote remove %s",
-			c.Remote, c.Source, cleanText(err.Error(), maxErrText), c.Source, c.Remote), ""
+		return fmt.Sprintf("Sandpit cannot remove the Git remote %s of %s: %s. Remove it yourself: %s",
+			c.Remote, c.Source, cleanText(err.Error(), maxErrText), gitCommand(c.Source, "remote", "remove", c.Remote)), ""
 	}
 	if removed {
 		m.log.Info("removed the Git remote of a sandbox in clone mode", "sandbox", sb.Name, "repo", c.Source, "remote", c.Remote, "kept", len(refs))
@@ -514,7 +522,7 @@ func cloneResult(sb *Sandbox, code int, out []byte, xerr *Error) *Error {
 	case code == 0:
 		return nil
 	case bytes.Contains(out, []byte("already exists and is not an empty directory")):
-		return newError(CodeConflict, "Remove the sandbox (sandpit rm -f "+name+") and make it again.",
+		return newError(CodeConflict, "Remove the sandbox (sandpit rm "+name+") and make it again.",
 			"the folder %s of sandbox %s has files of a clone that did not finish", sb.Clone.Path, name)
 	case code == 126 || code == 127:
 		return noGitError(sb, fmt.Sprintf("exit code %d", code))

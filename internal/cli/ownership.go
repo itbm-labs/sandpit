@@ -13,6 +13,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/nsexec"
 	"github.com/itbm-labs/sandpit/internal/ownership"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 )
 
 // giveBackFiles gives the files of subordinate IDs back to the user, with
@@ -99,7 +100,7 @@ follows a symbolic link, and does not enter another mount.`,
 				}
 				q := fmt.Sprintf("%s in %s %s of another user of a sandbox or a container%s. A container that uses the files can fail. Take the files?",
 					plural(other, "file"), clean(strings.Join(paths, ", ")), verb, example)
-				if err := a.confirm(q, "sandpit fix-ownership --yes "+shellWords(paths)); err != nil {
+				if err := a.confirm(q, "sandpit fix-ownership --yes "+shellquote.Command(paths...)); err != nil {
 					return err
 				}
 			}
@@ -235,14 +236,5 @@ func inFolder(p, dir string) bool {
 // sudoChown is the command that changes the owner of paths with the rights of
 // root of the host.
 func sudoChown(paths []string) string {
-	return `sudo chown -hR "$(id -u):$(id -g)" ` + shellWords(paths)
-}
-
-// shellWords writes paths as words of a shell command.
-func shellWords(list []string) string {
-	out := make([]string, 0, len(list))
-	for _, s := range list {
-		out = append(out, shellWord(oneLine(s)))
-	}
-	return strings.Join(out, " ")
+	return `sudo chown -hR "$(id -u):$(id -g)" ` + shellquote.Command(paths...)
 }

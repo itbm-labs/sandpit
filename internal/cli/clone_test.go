@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -198,5 +199,52 @@ func TestDiffClone(t *testing.T) {
 	h.mustRun(0, "diff", "cl")
 	if h.out() != "" || strings.TrimSpace(h.errs()) != "Sandbox cl has no changes." {
 		t.Errorf("stdout %q, stderr %q", h.out(), h.errs())
+	}
+}
+
+// The agent chooses the names of the branches, and Git accepts names with
+// characters of a shell. A user who copies a command must run only Git.
+func TestCloneCommandsQuoted(t *testing.T) {
+	const src = "/my src/repo"
+	for _, branch := range []string{"main;touch${IFS}x", "a$(touch${IFS}x)", "a`touch${IFS}x`", "it's&x"} {
+		h := newHarness(t)
+		merge := "Merge them with: " + shellquote.Command("git", "-C", src, "merge", "sandpit-cl/"+branch)
+		fetch := shellquote.Command("git", "-C", src, "fetch", "sandpit-cl")
+		sb := cloneSandbox("cl", func(c *api.CloneInfo) { c.Source = src })
+		sb.State = api.SandboxStateRunning
+		h.srv.AddSandbox(sb)
+		h.srv.Lock()
+		h.srv.CloneCheck = func(sb *api.Sandbox) string {
+			sb.Clone.UnmergedCommits, sb.Clone.UnfetchedCommits = ptr(1), ptr(0)
+			sb.Clone.Branches = &[]api.CloneBranch{{Name: branch, Commit: "x"}}
+			return ""
+		}
+		h.srv.Unlock()
+		check := func(what, out, want string) {
+			t.Helper()
+			if !strings.Contains(out, want) || strings.Contains(out, "merge sandpit-cl/"+branch) || strings.Contains(out, "-C "+src) {
+				t.Errorf("%s: no %q in:\n%s", what, want, out)
+			}
+		}
+		h.mustRun(0, "attach", "cl")
+		check("attach", h.errs(), merge)
+		h.srv.SetReview("cl", api.ReviewDiff{Clone: &api.CloneDiff{Base: "ab", Head: "cd", Branch: &branch, Commits: 1},
+			Changes: []api.ReviewChange{{Path: "a", Kind: api.ReviewChangeKindAdded, New: &api.ReviewSide{Type: api.ReviewSideTypeFile}}}}, "diff --git a/a b/a\n")
+		h.mustRun(0, "diff", "cl")
+		check("diff", h.errs(), merge)
+		h.srv.Lock()
+		h.srv.CloneCheck = func(sb *api.Sandbox) string { sb.Clone.UnfetchedCommits = ptr(1); return "" }
+		h.srv.Unlock()
+		h.mustRun(0, "attach", "cl")
+		check("attach with no fetch", h.errs(), fetch)
+		h.mustRun(0, "diff", "cl")
+		check("diff with no fetch", h.errs(), fetch)
+		h.mustRun(0, "inspect", "cl")
+		check("inspect", h.out(), fetch)
+	}
+	wt := &api.Sandbox{Workspace: ptr("/my src/wt"), Worktree: &api.WorktreeInfo{Repository: src, Branch: "x;y", NewBranch: true}}
+	want := shellquote.Command("git", "-C", src, "worktree", "remove", "/my src/wt") + " && " + shellquote.Command("git", "-C", src, "branch", "-d", "x;y")
+	if got := removeCommand(wt); got != want {
+		t.Errorf("removeCommand = %s, want %s", got, want)
 	}
 }

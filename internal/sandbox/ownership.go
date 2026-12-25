@@ -10,6 +10,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/ownership"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 )
 
 // Files of guest root in the workspace. On gVisor with no root, they belong to
@@ -129,7 +130,7 @@ func (m *manager) giveBackAtRemove(ctx context.Context, sb *Sandbox) []string {
 	}
 	w := fmt.Sprintf("%s in %s %s to other users of the sandbox, for example %s. Your user cannot delete them.",
 		cloneinfo.Count(n, "file", "files"), folder, map[bool]string{true: "belongs", false: "belong"}[n == 1], cleanText(example[0], maxAlertText))
-	return []string{w + " To take them, run: sandpit fix-ownership " + shellWord(folder)}
+	return []string{w + " To take them, run: sandpit fix-ownership " + shellquote.Word(folder)}
 }
 
 // giveBackTree gives all files of a folder that Sandpit is about to delete to

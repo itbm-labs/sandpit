@@ -1462,7 +1462,7 @@ func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent str
 	defer cancel()
 	wt, err := m.createWorktree(wctx, repo.RealPath, workspace.WorktreeOptions{Branch: branch, From: req.WorktreeFrom})
 	if errors.Is(err, workspace.ErrNoCommits) {
-		return workspace.Info{}, nil, errInvalid("Make a first commit, then try again: git -C "+repo.WorkTree+" commit --allow-empty -m \"First commit\"",
+		return workspace.Info{}, nil, errInvalid("Make a first commit, then try again: "+gitCommand(repo.WorkTree, "commit", "--allow-empty", "-m", "First commit"),
 			"the repository %s has no commits, so Git cannot make a worktree", repo.WorkTree)
 	}
 	if err != nil {
