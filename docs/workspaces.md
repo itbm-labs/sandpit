@@ -284,7 +284,8 @@ Sandbox claude-my-app has 1 file that is not committed. Remove the sandbox and l
   processes in the sandbox, so the check also finds a commit that a process
   makes when it ends.
 - When Sandpit did not check the clone, for example because the host lost
-  power or because a new fork did not start yet, the question tells you. Start and stop the sandbox to check the clone.
+  power or because a new fork did not start yet, the question tells you. Start
+  and stop the sandbox to check the clone.
 - `sandpit rm -f` does not ask. For a running sandbox, it first gets the
   commits. Then it shows a warning about the work that it deleted.
 - `sandpit rm` removes the remote `sandpit-<name>` from the host repository,
@@ -716,7 +717,8 @@ The changes that you did not apply are lost with the sandbox disk.
 `sandpit rm` asks first when the last check found such changes, and when
 Sandpit did not count them, for example in a fork that did not start yet. To
 see the changes, run `sandpit diff <name>`. `sandpit rm -f` does not ask. The
-question of `sandpit prune` gives the number of changes that the stopped sandboxes lose.
+question of `sandpit prune` gives the number of changes that the stopped
+sandboxes lose.
 
 #### Limits of review mode
 
