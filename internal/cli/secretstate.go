@@ -262,7 +262,8 @@ func (a *app) helperNote(s *api.Secret) error {
 	if s.Status == nil || s.Status.State != api.SecretStateHelperFailed {
 		return nil
 	}
-	hint := strings.TrimSpace(str(s.Status.Hint) + " The secret is set, and the daemon runs the helper again when a sandbox needs the value.")
+	// The hint of the daemon can end with a command, so it comes last.
+	hint := strings.TrimSpace("The secret is set, and the daemon runs the helper again when a sandbox needs the value. " + str(s.Status.Hint))
 	return &stopError{code: exitFailed, msg: fmt.Sprintf("the secret %s has no value: %s", clean(s.Name), oneLine(strings.TrimSuffix(s.Status.Message, "."))), hint: hint}
 }
 

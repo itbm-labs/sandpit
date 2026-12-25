@@ -1923,9 +1923,10 @@ manager has an effect after the cache time.
   as before.
 - `sandpit secret ls` shows `helper failed` with the cause. `sandpit doctor`
   also shows it.
-- When a sandbox starts while the helper fails, the sandbox does not get
-  the placeholder variable of the secret. Correct the helper, then restart
-  the sandbox.
+- When a sandbox starts while the helper fails, the sandbox gets the
+  placeholder variable of the secret as usual. The requests work when the
+  helper works again. You do not have to restart the sandbox. But when the
+  helper has no value for the key, the sandbox does not get the variable.
 - The daemon log has the error, the exit code and the start of the error
   output of the helper, with the key and the value removed.
 - The daemon sends an alert of the kind `credential-helper` (see
