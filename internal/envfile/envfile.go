@@ -187,6 +187,12 @@ type File struct {
 	// the digest that it had before the key existed.
 	MCP MCP `json:"mcp,omitzero"`
 
+	// Local is the absolute path of the local file that is merged into the
+	// file, or "" (local.go).
+	Local string `json:"-"`
+
+	// args are the arguments with their values (args.go).
+	args []Arg
 	// pos holds the position of each field in the file, by field path,
 	// for example "sandboxes.web.ports[0]".
 	pos map[string]Pos
@@ -405,6 +411,8 @@ type MCPTools struct {
 type Pos struct {
 	Line int
 	Col  int
+	// File is the local file, when the position is in it. Else it is empty.
+	File string
 }
 
 // Error is an error of a file, at a position.
@@ -423,7 +431,11 @@ type Error struct {
 // Error returns "file:line:col: field: message".
 func (e *Error) Error() string {
 	var b strings.Builder
-	b.WriteString(e.File)
+	if e.Pos.File != "" {
+		b.WriteString(e.Pos.File)
+	} else {
+		b.WriteString(e.File)
+	}
 	if e.Pos.Line > 0 {
 		fmt.Fprintf(&b, ":%d", e.Pos.Line)
 		if e.Pos.Col > 0 {

@@ -26,12 +26,13 @@ var ErrNotFound = errors.New("no " + FileName + " found")
 // or after the folder home, or at the root folder. An empty home stops at
 // the root folder or at .git only. Find returns the absolute path of the
 // file. When no folder has a file, the error wraps ErrNotFound and names
-// the last folder that Find looked in.
+// dir.
 func Find(dir, home string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
+	start := dir
 	if home != "" {
 		if h, err := filepath.Abs(home); err == nil {
 			home = h
@@ -49,47 +50,14 @@ func Find(dir, home string) (string, error) {
 			return "", err
 		}
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return "", fmt.Errorf("%w in %s or its parent folders up to the Git work tree", ErrNotFound, dir)
+			return "", fmt.Errorf("%w in %s or its parent folders up to the Git work tree", ErrNotFound, start)
 		}
 		parent := filepath.Dir(dir)
 		if dir == home || parent == dir {
-			return "", fmt.Errorf("%w in %s or its parent folders", ErrNotFound, dir)
+			return "", fmt.Errorf("%w in %s or its parent folders", ErrNotFound, start)
 		}
 		dir = parent
 	}
-}
-
-// Load reads and checks the environment file at path. It reads at most
-// MaxFileSize bytes. The error of a bad file is an *Error, or several
-// joined with errors.Join, each with the line and the column.
-func Load(path string) (*File, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	// Check the type before the open: the open of a named pipe waits
-	// until a program writes to it, and an agent can make one in the
-	// workspace.
-	if fi, err := os.Stat(abs); err == nil && !fi.Mode().IsRegular() {
-		return nil, &Error{File: abs, Msg: "the environment file is not a regular file"}
-	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, &Error{File: abs, Msg: "the environment file is not a regular file"}
-	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
-	if err != nil {
-		return nil, err
-	}
-	return Parse(abs, data)
 }
 
 // Parse decodes and checks the content of an environment file. path is
@@ -100,12 +68,22 @@ func Parse(path string, data []byte) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &decoder{file: abs, pos: map[string]Pos{}}
-	f, err := d.parse(data)
+	return parseFile(source{abs, data}, nil, LoadOptions{})
+}
+
+// parseFile decodes and checks an environment file and its local file, or
+// nil.
+func parseFile(main source, local *source, o LoadOptions) (*File, error) {
+	d := &decoder{file: main.path, pos: map[string]Pos{}, lookup: o.Lookup}
+	f, err := d.parse(main.data, local, o.Args)
 	if err != nil {
 		return nil, err
 	}
-	f.Path, f.Dir = abs, filepath.Dir(abs)
+	f.Path, f.Dir, f.Local, f.args = main.path, filepath.Dir(main.path), d.localFile, d.args
+	if d.partial {
+		// The values that are missing would give errors.
+		return f, nil
+	}
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
@@ -117,27 +95,47 @@ func Parse(path string, data []byte) (*File, error) {
 type decoder struct {
 	file string
 	pos  map[string]Pos
+	// localFile is the local file, and local are its nodes. override are
+	// the nodes with the tag !override (local.go).
+	localFile       string
+	local, override map[*yaml.Node]bool
+	// args are the arguments, lookup is LoadOptions.Lookup, and expanded are
+	// the bytes that the arguments made (args.go). partial tells that values
+	// are missing, because an argument has no value.
+	args            []Arg
+	lookup, partial bool
+	expanded        int
 }
 
 // errAt returns an error at the position of n.
 func (d *decoder) errAt(n *yaml.Node, field, format string, args ...any) error {
 	e := &Error{File: d.file, Field: field, Msg: fmt.Sprintf(format, args...)}
 	if n != nil {
-		e.Pos = Pos{Line: n.Line, Col: n.Column}
+		e.Pos = d.posAt(n)
 	}
 	return e
 }
 
 // mark records the position of a field.
 func (d *decoder) mark(field string, n *yaml.Node) {
-	d.pos[field] = Pos{Line: n.Line, Col: n.Column}
+	d.pos[field] = d.posAt(n)
+}
+
+// posAt returns the position of n.
+func (d *decoder) posAt(n *yaml.Node) Pos {
+	p := Pos{Line: n.Line, Col: n.Column}
+	if d.local[n] {
+		p.File = d.localFile
+	}
+	return p
 }
 
 // yamlLine finds the line in an error text of the YAML parser, such as
 // "yaml: line 3: mapping values are not allowed in this context".
 var yamlLine = regexp.MustCompile(`^yaml: line (\d+): (.*)$`)
 
-func (d *decoder) parse(data []byte) (*File, error) {
+// document parses the one YAML document of a file and checks its nodes.
+func (d *decoder) document(data []byte) (*yaml.Node, error) {
 	if len(data) > MaxFileSize {
 		return nil, &Error{File: d.file, Msg: fmt.Sprintf("the file is larger than %d KiB", MaxFileSize>>10)}
 	}
@@ -148,14 +146,14 @@ func (d *decoder) parse(data []byte) (*File, error) {
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, &Error{File: d.file, Msg: "the file is empty; it needs version: 1 and sandboxes"}
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}, nil
 		}
-		return nil, d.syntaxError(err)
+		return nil, d.syntaxError(err, data)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return nil, d.syntaxError(err)
+			return nil, d.syntaxError(err, data)
 		}
 		return nil, d.errAt(&extra, "", "the file must hold only one YAML document")
 	}
@@ -166,33 +164,102 @@ func (d *decoder) parse(data []byte) (*File, error) {
 	if err := d.check(root, 0); err != nil {
 		return nil, err
 	}
+	return root, nil
+}
+
+func (d *decoder) parse(data []byte, local *source, args map[string]string) (*File, error) {
+	root, err := d.document(data)
+	if err != nil {
+		return nil, err
+	}
 	if isNull(root) {
 		return nil, d.errAt(root, "", "the file is empty; it needs version: 1 and sandboxes")
 	}
+	if local != nil {
+		over, err := d.readLocal(*local)
+		if err != nil {
+			return nil, err
+		}
+		if over != nil {
+			if root, err = d.merge(root, over); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// The arguments come first: the other keys need their values.
+	if root.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == "args" {
+				if err := d.readArgs(root.Content[i+1], "args"); err != nil {
+					return nil, err
+				}
+				break
+			}
+		}
+	}
+	if err := d.setArgs(args); err != nil {
+		return nil, err
+	}
 	f := &File{pos: d.pos}
-	err := d.mapping(root, "", []string{"version", "mcp", "sandboxes"}, func(key string, v *yaml.Node, field string) error {
+	err = d.mapping(root, "", topKeys, func(key string, v *yaml.Node, field string) error {
 		switch key {
 		case "version":
 			n, err := d.int(v, field)
 			f.Version = n
 			return err
-		case "mcp":
-			return d.mcp(v, field, &f.MCP)
-		default:
-			return d.sandboxes(v, field, f)
+		case "args":
+			return nil
 		}
+		switch err := d.expand(v, field); {
+		case errors.Is(err, errNoValue):
+			d.partial = true
+			return nil
+		case err != nil:
+			return err
+		case key == "mcp":
+			return d.mcp(v, field, &f.MCP)
+		}
+		return d.sandboxes(v, field, f)
 	})
 	return f, err
 }
 
+// topKeys are the keys at the top of the file.
+var topKeys = []string{"version", "args", "mcp", "sandboxes"}
+
 // syntaxError converts an error of the YAML parser.
-func (d *decoder) syntaxError(err error) error {
+func (d *decoder) syntaxError(err error, data []byte) error {
 	msg := err.Error()
 	if m := yamlLine.FindStringSubmatch(msg); m != nil {
 		line, _ := strconv.Atoi(m[1])
+		if strings.Contains(m[2], "cannot start any token") {
+			// The parser does not name the character. YAML refuses a tab
+			// in the white space at the start of a line.
+			if at, col := tabLine(data, line); at > 0 {
+				return &Error{File: d.file, Pos: Pos{Line: at, Col: col}, Msg: "the line starts with a tab; use spaces, not tabs"}
+			}
+		}
 		return &Error{File: d.file, Pos: Pos{Line: line}, Msg: cleanText(m[2], 256)}
 	}
 	return &Error{File: d.file, Msg: cleanText(strings.TrimPrefix(msg, "yaml: "), 256)}
+}
+
+// tabLine returns the first line near line that has a tab in the white space
+// at its start, and the column of the tab. It returns 0 when there is none.
+// The parser can name the line before or after the tab.
+func tabLine(data []byte, line int) (at, col int) {
+	lines := bytes.Split(data, []byte("\n"))
+	for i := max(line-2, 0); i < min(line+1, len(lines)); i++ {
+		for j, c := range lines[i] {
+			if c == '\t' {
+				return i + 1, j + 1
+			}
+			if c != ' ' {
+				break
+			}
+		}
+	}
+	return 0, 0
 }
 
 // maxDepth is the deepest nesting of YAML nodes that the decoder accepts.
@@ -214,6 +281,7 @@ func (d *decoder) check(n *yaml.Node, depth int) error {
 	if n.Kind == yaml.AliasNode {
 		return d.errAt(n, "", "YAML aliases are not supported; write the value in full")
 	}
+	d.takeOverride(n)
 	if n.Kind != yaml.DocumentNode && !allowedTags[n.ShortTag()] {
 		return d.errAt(n, "", "the YAML tag %s is not supported", quote(n.Tag, 64))
 	}
