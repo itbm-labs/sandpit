@@ -391,8 +391,12 @@ func imageConfig(cfg *v1.ConfigFile) ImageConfig {
 }
 
 // writeLayers downloads the layer blobs, a few at a time. bytes gets the
-// bytes of the download, and 0, 0 at its end.
+// bytes of the download, and 0, 0 at its end. It is nil when nobody shows
+// them, for example in an import.
 func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, verb string, emit func(string), bytes func(done, total int64)) error {
+	if bytes == nil {
+		bytes = func(int64, int64) {}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	missing := make([]bool, len(layers))
