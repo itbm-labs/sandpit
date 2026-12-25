@@ -23,6 +23,26 @@ stands in for the agent. The demo leaves out the progress of the new sandbox.
 **[Documentation](docs/index.md)** ·
 **[Security model](docs/security.md)**
 
+## See the desktop app
+
+<p>
+  <a href="docs/images/walkthrough/walkthrough.mp4?raw=true">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/walkthrough/still.webp">
+      <img alt="Get the video of the Sandpit desktop app. The preview shows a new sandbox for Claude Code, a request to allow a network connection, the changes of the agent, and one task with three agents." src="docs/images/walkthrough/preview.webp">
+    </picture>
+  </a>
+</p>
+
+**[Get the video](docs/images/walkthrough/walkthrough.mp4?raw=true)** (MP4, 9 MB,
+1 min 53 s, with sound and captions) ·
+**[Read it as text](docs/images/walkthrough/transcript.txt)** ·
+**[Build the app](docs/dev/building.md#build-the-desktop-app)**
+
+*The app, the sandboxes and the agents are real. The sandboxes use gVisor. The
+video leaves out some waits, and plays some parts faster. The voice is
+synthetic. Codex and OpenCode use open models here, not their usual models.*
+
 ## What Sandpit does
 
 - **It isolates the agent.** Each sandbox is a microVM with its own Linux
