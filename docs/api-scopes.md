@@ -20,6 +20,10 @@ port on a loopback address only.
 
 | Operation | Method | Path | Scope |
 |---|---|---|---|
+| `listAgents` | GET | `/v1/agents` | `read` |
+| `addAgent` | POST | `/v1/agents` | `admin` |
+| `removeAgent` | DELETE | `/v1/agents/{name}` | `admin` |
+| `getAgent` | GET | `/v1/agents/{name}` | `read` |
 | `listApprovals` | GET | `/v1/approvals` | `read` |
 | `answerApproval` | POST | `/v1/approvals/{id}` | `admin` |
 | `getEvents` | GET | `/v1/events` | `read` |

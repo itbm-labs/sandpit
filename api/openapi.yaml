@@ -85,6 +85,7 @@ tags:
   - name: secrets
   - name: approvals
   - name: templates
+  - name: agents
   - name: events
   - name: system
   - name: kits
@@ -1613,6 +1614,94 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      x-sandpit-scope: read
+      summary: List the agents.
+      description: |
+        Lists the agents that `createSandbox` accepts, sorted by name: the
+        built-in agents and the agents of the user. An agent of the user
+        comes from an agent file (`addAgent`). A file with the name of a
+        built-in agent changes that agent.
+
+        The texts of an agent file can come from the internet, so they are
+        untrusted. Show them only as escaped text.
+      responses:
+        "200":
+          description: The agents.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/AgentInfo"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [agents]
+      operationId: addAgent
+      x-sandpit-scope: admin
+      summary: Add an agent of the user.
+      description: |
+        Checks an agent file and keeps it on the daemon host. New sandboxes
+        can then use the agent. The sandboxes that exist do not change.
+
+        The file gives the agent network hosts, credential services and
+        commands. Before a client sends a file that the user did not write,
+        it must show them (`AgentInfo`) and ask the user.
+
+        A file that is not valid gives `invalid_argument`. The message has
+        the line and the column of the first errors. When an agent file with
+        the same name exists, the answer is `conflict`, unless `replace` is
+        true.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentAdd"}
+      responses:
+        "201":
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentInfo"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The name of the agent, for example `claude`.
+        schema: {type: string}
+    get:
+      tags: [agents]
+      operationId: getAgent
+      x-sandpit-scope: read
+      summary: Get one agent.
+      description: Also returns the text of the agent file, in `definition`.
+      responses:
+        "200":
+          description: The agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentInfo"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [agents]
+      operationId: removeAgent
+      x-sandpit-scope: admin
+      summary: Remove the agent file of an agent.
+      description: |
+        Removes the file, and the templates that the daemon made from it and
+        that no sandbox uses. The sandboxes that exist keep the agent. A
+        built-in agent that the file changed gets its own values back. A
+        built-in agent with no agent file gives `not_found`.
+      responses:
+        "204":
+          description: The agent file is removed.
+        default: {$ref: "#/components/responses/Error"}
   /v1/kits:
     get:
       tags: [kits]
@@ -2432,7 +2521,7 @@ components:
       properties:
         agent:
           type: string
-          description: Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`.
+          description: Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
         name:
           type: string
           description: Sandbox name. The default is `<agent>-<workspace folder name>`.
@@ -3537,6 +3626,147 @@ components:
           type: string
           enum: [stopping]
           x-enum-varnames: [ShutdownResultStatusStopping]
+    AgentInfo:
+      type: object
+      description: |
+        An agent that `createSandbox` accepts. The texts of an agent of the
+        user come from its agent file, so they are untrusted. Show them only
+        as escaped text.
+      required: [name, description, source, custom_template, template_ready]
+      properties:
+        name: {type: string}
+        description:
+          type: string
+          description: One line that tells what the agent is. It can be empty.
+        source:
+          type: string
+          description: "`builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of the user."
+          enum: [builtin, user]
+          x-enum-varnames: [AgentSourceBuiltin, AgentSourceUser]
+        overrides:
+          type: boolean
+          description: True when the agent file changes the built-in agent with the same name.
+        extends:
+          type: string
+          description: The built-in agent that gives the values that the agent file does not set.
+        file:
+          type: string
+          description: The path of the agent file on the daemon host.
+        error:
+          type: string
+          description: |
+            Why the agent file is not valid, with the line and the column of
+            the first errors. A create with the agent then fails, and the
+            other fields have no values of the file.
+        template:
+          type: string
+          description: |
+            The reference of the template of a new sandbox. Not set for an
+            agent that kits make.
+        custom_template:
+          type: boolean
+          description: True when the settings (`agents.<name>`) or the agent file give the template, and not Sandpit.
+        template_ready:
+          type: boolean
+          description: |
+            True when the template is on the host. If not, the next create
+            makes it or pulls it.
+        template_id:
+          type: string
+          description: The ID of the template. Set only when `template_ready` is true.
+        official_template:
+          type: string
+          description: |
+            The name of the official template that must be built before a
+            create with the agent (`sandpit template build --official`). The
+            CLI builds it at `sandpit run`. Not set when the host has it, or
+            when the agent does not need it.
+        command:
+          type: array
+          description: The start command, with the permission flags.
+          items: {type: string}
+        prompt:
+          type: array
+          description: |
+            The command that runs the agent for one task, with no terminal.
+            The item `{prompt}` stands for the task. Not set for an agent
+            with no such command.
+          items: {type: string}
+        resume:
+          type: array
+          description: |
+            The arguments after the start command that open the last
+            conversation. Set only when the agent file gives them.
+          items: {type: string}
+        permission_flags:
+          type: array
+          description: The flags that let the agent work with no question to the user. They are a part of `command` and of `prompt`.
+          items: {type: string}
+        services:
+          type: array
+          description: The credential services of the agent.
+          items: {type: string}
+        hosts:
+          type: array
+          description: The host patterns that the network policy allows for the agent.
+          items: {type: string}
+        env:
+          type: object
+          description: The environment variables that the agent gives the sandbox.
+          additionalProperties: {type: string}
+        kits:
+          type: array
+          description: The kits of an agent that kits make, with the workload kit first.
+          items: {$ref: "#/components/schemas/KitRefArgs"}
+        build: {$ref: "#/components/schemas/AgentBuild"}
+        files:
+          type: array
+          description: The paths of the files that the agent file writes into the home folder of the agent.
+          items: {type: string}
+        definition:
+          type: string
+          description: The text of the agent file. Set only in the answers of `getAgent` and `addAgent`.
+    AgentBuild:
+      type: object
+      description: How the daemon makes the template of an agent file at the first use.
+      required: [install]
+      properties:
+        base:
+          type: string
+          description: The base image of the agent file. Not set when the file has none.
+        install:
+          type: array
+          description: The shell lines that install the agent, in this order.
+          items: {$ref: "#/components/schemas/AgentInstall"}
+        hosts:
+          type: array
+          description: The host patterns that the build can reach, in addition to the network policy.
+          items: {type: string}
+    AgentInstall:
+      type: object
+      required: [run, user]
+      properties:
+        run: {type: string}
+        user:
+          type: string
+          enum: [root, agent]
+          x-enum-varnames: [AgentInstallUserRoot, AgentInstallUserAgent]
+    AgentAdd:
+      type: object
+      required: [definition]
+      properties:
+        definition:
+          type: string
+          description: The text of the agent file (YAML or JSON), at most 256 KiB.
+          maxLength: 262144
+        origin:
+          type: string
+          description: Where the file comes from, for example its URL. A comment at the start of the stored file has it.
+          maxLength: 1024
+        replace:
+          type: boolean
+          default: false
+          description: Replace the agent file with the same name.
     KitRefArgs:
       type: object
       description: A kit reference and the build arguments of the kit.
@@ -3923,15 +4153,16 @@ components:
     SandboxHelper:
       type: object
       readOnly: true
-      description: Set only for a helper sandbox that the daemon made to run a local MCP server.
+      description: Set only for a helper sandbox that the daemon made.
       required: [kind, parent, server]
       properties:
         kind:
           type: string
-          enum: [mcp]
-          x-enum-varnames: [SandboxHelperKindMcp]
+          description: "`mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that."
+          enum: [mcp, build]
+          x-enum-varnames: [SandboxHelperKindMcp, SandboxHelperKindBuild]
         parent: {type: string, description: The name of the sandbox that uses the helper.}
-        server: {type: string, description: "The MCP server, as `<scope>/<name>`."}
+        server: {type: string, description: "The MCP server, as `<scope>/<name>`. Empty for the kind `build`."}
     TokenScope:
       type: string
       description: "The scope of a token: `read` < `run` < `admin`. Only `admin` can change policy or secrets."

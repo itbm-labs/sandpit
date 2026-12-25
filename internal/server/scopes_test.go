@@ -46,6 +46,10 @@ func TestScopeTableCoversRoutes(t *testing.T) {
 		"POST /v1/tokens":        tokens.ScopeAdmin,
 		"GET /v1/system/info":    tokens.ScopeRead,
 		"DELETE /v1/tokens/{id}": tokens.ScopeAdmin,
+		// An agent file can name a file of the host, hosts and credentials.
+		"GET /v1/agents":           tokens.ScopeRead,
+		"POST /v1/agents":          tokens.ScopeAdmin,
+		"DELETE /v1/agents/{name}": tokens.ScopeAdmin,
 	} {
 		if got := table.need(p); got != want {
 			t.Errorf("need(%q) = %q, want %q", p, got, want)
