@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -140,7 +139,7 @@ dashboard with no colours.`,
 			}
 			if edName != "" {
 				if _, ok := editor.Lookup(edName); !ok {
-					return usagef(cmd, "unknown editor %q: use %s", edName, strings.Join(editor.Names(), " or "))
+					return usagef(cmd, "unknown editor %q: use %s", edName, editor.NameList())
 				}
 			}
 			c, err := a.client()
@@ -193,11 +192,9 @@ dashboard with no colours.`,
 	f := cmd.Flags()
 	f.StringVar(&sandbox, "sandbox", "", "show this sandbox first")
 	f.DurationVar(&refresh, "refresh", tui.DefaultRefresh, "time between two reads of the CPU and memory use (at least 500ms)")
-	f.StringVar(&edName, "editor", "", "the editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer")
+	f.StringVar(&edName, "editor", "", "the editor of the key e: "+editor.NameList()+"; the default is the first of these on this computer")
 	_ = cmd.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
-	_ = cmd.RegisterFlagCompletionFunc("editor", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return editor.Names(), cobra.ShellCompDirectiveNoFileComp
-	})
+	_ = cmd.RegisterFlagCompletionFunc("editor", completeEditors)
 	return cmd
 }
 

@@ -495,7 +495,7 @@ func TestTUIEditorFlag(t *testing.T) {
 	h := newHarness(t)
 	h.term.isTerm = true
 	h.mustRun(exitSandpit, "tui", "--editor", "vim")
-	if !strings.Contains(h.errs(), `unknown editor "vim": use code or cursor`) {
+	if !strings.Contains(h.errs(), `unknown editor "vim": use code, cursor, code-insiders, codium or windsurf`) {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	h.srv.Lock()

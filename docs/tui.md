@@ -36,10 +36,10 @@ seconds. To change this time, use `--refresh`. The minimum is 500ms:
 $ sandpit tui --refresh 5s
 ```
 
-The key `e` opens a sandbox in VS Code or Cursor. To choose the editor,
-use `--editor` with `code` (VS Code) or `cursor` (Cursor). With no
-`--editor`, the dashboard uses VS Code if it is on this computer, else
-Cursor:
+The key `e` opens a sandbox in VS Code, Cursor or a similar editor. To
+choose the editor, use `--editor` with a name of the table in
+[Before you start](editors.md#before-you-start). With no `--editor`, the
+dashboard uses the first editor of the table that is on this computer:
 
 ```console
 $ sandpit tui --editor cursor
@@ -116,7 +116,7 @@ tells why.
 | `Enter` | Show the details of the selected sandbox. |
 | `a` | Attach to the agent session of the selected sandbox. |
 | `t` | Open a login shell in the selected sandbox. |
-| `e` | Open the selected sandbox in VS Code or Cursor, as `sandpit editor open` does. See [Open a sandbox in an editor](#open-a-sandbox-in-an-editor). |
+| `e` | Open the selected sandbox in an editor, as `sandpit editor open` does. See [Open a sandbox in an editor](#open-a-sandbox-in-an-editor). |
 | `s` | Start the selected sandbox. |
 | `S` | Stop the selected sandbox. |
 | `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. |

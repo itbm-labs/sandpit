@@ -35,7 +35,7 @@ const maxOutput = 1 << 20
 var errGuestPath = errors.New("the folder in the sandbox must be an absolute path of at most 4096 bytes of UTF-8 text, with no control characters")
 
 // FolderURI returns the URI that opens the folder guestPath of the sandbox
-// with the alias in VS Code or Cursor:
+// with the alias in an editor of Editors:
 //
 //	vscode-remote://ssh-remote+ALIAS/PATH
 //
@@ -183,8 +183,12 @@ func progName(p string) string {
 // opens a folder over SSH (e.RemoteExtension or e.OtherExtensions). It
 // runs "PROG --list-extensions" and waits at most ExtensionTimeout. On
 // Windows, prog is the program of the window (Code.exe), which cannot list
-// the extensions: then known is false.
+// the extensions: then known is false. An editor with built-in SSH support
+// needs no extension: then has is true.
 func HasExtension(ctx context.Context, r Runner, prog string, e Editor) (has, known bool, err error) {
+	if e.RemoteExtension == "" {
+		return true, true, nil
+	}
 	if strings.HasSuffix(strings.ToLower(prog), ".exe") {
 		return false, false, nil
 	}

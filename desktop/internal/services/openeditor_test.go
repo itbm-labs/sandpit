@@ -308,7 +308,7 @@ func TestOpenEditorHostFolder(t *testing.T) {
 	}
 	e.writePrefs(t, "editor: zed\n")
 	_, err = e.set.Sandbox.OpenEditor(ctx, "ml1")
-	if errCode(err) != CodeInvalid || !strings.Contains(AsError(err).Hint, "Only VS Code and Cursor") {
+	if errCode(err) != CodeInvalid || !strings.Contains(AsError(err).Hint, "Only VS Code, Cursor") {
 		t.Fatalf("OpenEditor(mountless, zed) = %#v", err)
 	}
 	if n := len(e.runner.all()); n != 2 {

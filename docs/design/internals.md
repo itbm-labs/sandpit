@@ -2707,8 +2707,8 @@ listens on no socket in the guest or on the host:
 - Each connection gives an `ssh.session` event when it opens and when it
   closes, with the byte counts and no content.
 
-`sandpit editor` (package `editor`) opens a sandbox in VS Code or Cursor
-over this endpoint:
+`sandpit editor` (package `editor`) opens a sandbox in an editor of the
+table `editor.Editors`, for example VS Code or Cursor, over this endpoint:
 
 - Each sandbox gets the host alias `<name>.sandpit` in the SSH
   configuration of Sandpit (`<config>/ssh/config`, mode 0600). The

@@ -169,7 +169,7 @@ type EditorResult struct {
 	// SSH tells that the editor opens the working folder in the sandbox
 	// over SSH. It is false when the app opens the host folder.
 	SSH bool `json:"ssh"`
-	// Editor is the name of the editor for SSH: VS Code or Cursor. It is
+	// Editor is the name of the editor for SSH, for example VS Code. It is
 	// empty for the host folder.
 	Editor string `json:"editor,omitempty"`
 	// Alias is the SSH host alias of the sandbox for SSH, for example
@@ -190,7 +190,7 @@ const (
 // OpenEditor opens a sandbox in the editor of the preferences:
 //
 //   - When the preference editor_remote is on (the default) and the editor
-//     is VS Code (code) or Cursor (cursor), or the automatic choice finds
+//     is one of opener.SSHEditors, or the automatic choice finds
 //     one of them, the editor opens the working folder in the sandbox over
 //     SSH. The app writes the SSH files of package editor, asks in a
 //     native dialog before it adds the Include line to ~/.ssh/config,
@@ -226,9 +226,9 @@ func (s *SandboxService) OpenEditor(ctx context.Context, id string) (EditorResul
 	if err != nil {
 		if e := AsError(err); e.Code == CodeInvalid && !hasHostFolder(sb) {
 			if p.EditorRemote {
-				e.Hint = "Only VS Code and Cursor can open a sandbox with no host folder. Install one of them, or select it in Settings > App."
+				e.Hint = "Only " + editor.TitleList() + " can open a sandbox with no host folder. Install one of them, or select it in Settings > App."
 			} else {
-				e.Hint = "To open the sandbox over SSH in VS Code or Cursor, turn on \"Open VS Code and Cursor in the sandbox\" in Settings > App."
+				e.Hint = "To open the sandbox over SSH in VS Code, Cursor or a similar editor, turn on \"Open VS Code and Cursor in the sandbox\" in Settings > App."
 			}
 			return EditorResult{}, e
 		}
@@ -246,7 +246,7 @@ func hasHostFolder(sb *api.Sandbox) bool {
 }
 
 // openSSH opens the working folder of a sandbox over SSH in the editor
-// name (code or cursor) of the editor setting. It does what "sandpit
+// name (one of opener.SSHEditors) of the editor setting. It does what "sandpit
 // editor open" does.
 func (s *SandboxService) openSSH(ctx context.Context, sb *api.Sandbox, setting, name string) (EditorResult, error) {
 	ed, ok := editor.Lookup(name)

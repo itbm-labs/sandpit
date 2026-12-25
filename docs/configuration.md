@@ -834,8 +834,8 @@ close_to_tray: true
 | Key | Default | Description |
 | --- | --- | --- |
 | `update_channel` | `stable` | The releases that the app looks for: `stable`, `beta` or `off`. See [Updates](desktop.md#updates). |
-| `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in an editor”**. |
-| `editor_remote` | `true` | Open a sandbox in VS Code (`code`) and Cursor (`cursor`) over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open VS Code and Cursor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
+| `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in an editor”**. |
+| `editor_remote` | `true` | Open a sandbox in `code`, `cursor`, `code-insiders`, `codium` and `windsurf` over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open VS Code and Cursor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
 | `notifications` | `true` | Show native notifications for approvals and alerts. In the app, this is **Show notifications for approvals and alerts**. |
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
 | `close_to_tray` | `true` | Keep the app running in the tray when you close the main window. In the app, this is **Keep the app in the tray when I close the window**. |

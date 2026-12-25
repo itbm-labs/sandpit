@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"io"
 	"net"
 	"os"
@@ -19,8 +21,8 @@ import (
 )
 
 // This file has the commands of "sandpit editor" (package editor). They
-// open a sandbox in VS Code or Cursor over SSH. ssh connects to the guest
-// agent through the daemon API, with "sandpit editor proxy NAME" as the
+// open a sandbox in an editor over SSH. ssh connects to the guest agent
+// through the daemon API, with "sandpit editor proxy NAME" as the
 // ProxyCommand.
 
 // exitProxyFailed is the exit code of "sandpit editor proxy" for an error,
@@ -41,9 +43,10 @@ func entryJSON(e editor.Entry) editorEntryJSON {
 }
 
 func (a *app) editorCmd() *cobra.Command {
-	cmd := groupCmd("editor", "Open sandboxes in VS Code or Cursor over SSH")
-	cmd.Long = `Editor connects VS Code and Cursor to sandboxes over SSH. The editor runs
-its server and its extensions in the sandbox, not on this computer.
+	cmd := groupCmd("editor", "Open sandboxes in VS Code, Cursor and other editors over SSH")
+	cmd.Long = `Editor connects VS Code, Cursor and editors of the same family to
+sandboxes over SSH. The editor runs its server and its extensions in the
+sandbox, not on this computer.
 
 The guest agent of the sandbox is the SSH server. ssh connects to it
 through the daemon API with "sandpit editor proxy", so no network port
@@ -68,7 +71,7 @@ shows the line to add.`
 
 // editorOpenOptions are the options of "sandpit editor open".
 type editorOpenOptions struct {
-	// editor is code, cursor, or "" for the automatic choice.
+	// editor is a name of editor.Editors, or "" for the automatic choice.
 	editor string
 	// path is the guest folder to open, or "" for the working folder of
 	// the sandbox.
@@ -81,25 +84,24 @@ func (a *app) editorOpenCmd() *cobra.Command {
 	var o editorOpenOptions
 	cmd := &cobra.Command{
 		Use:   "open NAME",
-		Short: "Open a sandbox in VS Code or Cursor",
-		Long: `Open opens a sandbox in VS Code (code) or Cursor (cursor). It does these
-steps:
+		Short: "Open a sandbox in VS Code, Cursor or another editor",
+		Long: `Open opens a sandbox in one of these editors:
+` + editorList() + `
+Open does these steps:
   1. It writes the SSH host entry and the host key of the sandbox.
   2. It adds the Include line to ~/.ssh/config, after a question. With
      --yes, it does not ask. With --no-input, or with no terminal, it stops
      and shows the command that adds the line.
   3. It starts the sandbox if the sandbox is stopped.
-  4. It shows a warning if the editor does not have its SSH extension:
-     Remote - SSH (ms-vscode-remote.remote-ssh) for VS Code, and Remote SSH
-     (anysphere.remote-ssh) for Cursor.
+  4. It shows a warning if the editor does not have its SSH extension.
   5. It shows a warning if the network policy of the sandbox does not allow
      the hosts from which the editor downloads its server into the
      sandbox. The warning shows the commands that allow the hosts.
   6. It opens the working folder of the sandbox in the editor. Use --path
-     to open another folder in the sandbox.
+     to open another folder in the sandbox. The folder must exist.
 
-With no --editor, open uses VS Code if it is on this computer, else
-Cursor.`,
+With no --editor, open uses the first editor of the list that is on this
+computer.`,
 		Example: `  sandpit editor open claude-my-app
   sandpit editor open claude-my-app --editor cursor --yes`,
 		Args:              exactArgs(1, "one sandbox NAME"),
@@ -107,7 +109,7 @@ Cursor.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if o.editor != "" {
 				if _, ok := editor.Lookup(o.editor); !ok {
-					return usagef(cmd, "unknown editor %q: use %s", o.editor, strings.Join(editor.Names(), " or "))
+					return usagef(cmd, "unknown editor %q: use %s", o.editor, editor.NameList())
 				}
 			}
 			if o.path != "" && !strings.HasPrefix(o.path, "/") {
@@ -117,13 +119,52 @@ Cursor.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.editor, "editor", "", "the editor: code (VS Code) or cursor (Cursor); the default is the first of these on this computer")
+	f.StringVar(&o.editor, "editor", "", "the editor: "+editor.NameList()+"; the default is the first of these on this computer")
 	f.StringVar(&o.path, "path", "", "the folder in the sandbox to open (default: the working folder of the sandbox)")
 	f.BoolVarP(&o.yes, "yes", "y", false, "add the Include line to ~/.ssh/config with no question")
-	_ = cmd.RegisterFlagCompletionFunc("editor", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return editor.Names(), cobra.ShellCompDirectiveNoFileComp
-	})
+	_ = cmd.RegisterFlagCompletionFunc("editor", completeEditors)
 	return cmd
+}
+
+// editorList returns the editors for the help: the name, the title and the
+// SSH extension of each one.
+func editorList() string {
+	var b strings.Builder
+	for _, e := range editor.Editors {
+		ext := "SSH is built in"
+		if e.RemoteExtension != "" {
+			ext = "with the extension " + e.RemoteExtension
+		}
+		fmt.Fprintf(&b, "  - %s: %s, %s\n", e.Name, e.Title, ext)
+	}
+	return b.String()
+}
+
+// completeEditors completes the names of the editors.
+func completeEditors(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return editor.Names(), cobra.ShellCompDirectiveNoFileComp
+}
+
+// checkEditorFolder checks that the folder of --path exists in a sandbox
+// that runs. An editor opens a missing folder with no useful message. When
+// the check itself fails, the editor opens.
+func (a *app) checkEditorFolder(ctx context.Context, c *client.Client, sandbox, folder string) error {
+	folder = path.Clean(folder) // as editor.FolderURI does
+	hdr, err := c.Stat(ctx, sandbox, folder, true)
+	switch {
+	case client.IsNotFound(err):
+		return &cmdError{msg: fmt.Sprintf("the folder %s does not exist in sandbox %s", clean(folder), clean(sandbox)),
+			hint: "Give a folder that exists, or make it with: " + a.sandpitCmd("exec "+sandbox+" -- mkdir -p FOLDER")}
+	case err != nil:
+		if ctx.Err() != nil {
+			return err
+		}
+		a.warnf("cannot check the folder %s in sandbox %s: %s", clean(folder), clean(sandbox), clean(err.Error()))
+	case hdr.Typeflag != tar.TypeDir:
+		return &cmdError{msg: fmt.Sprintf("%s in sandbox %s is not a folder", clean(folder), clean(sandbox)),
+			hint: "Give the folder of the file with --path."}
+	}
+	return nil
 }
 
 // editorOpen opens the sandbox name in an editor. See editorOpenCmd.
@@ -141,7 +182,7 @@ func (a *app) editorOpen(ctx context.Context, name string, o editorOpenOptions) 
 	}
 	ed, prog, err := a.editorFinder().Find(o.editor)
 	if err != nil {
-		return &sandpitError{msg: err.Error(), hint: "Install VS Code or Cursor, and make sure that its command-line program (code or cursor) is in PATH."}
+		return &sandpitError{msg: err.Error(), hint: "Install one of the editors, for example VS Code or Cursor, and make sure that its command-line program is in PATH."}
 	}
 	files, err := a.editorFiles()
 	if err != nil {
@@ -173,6 +214,11 @@ func (a *app) editorOpen(ctx context.Context, name string, o editorOpenOptions) 
 	}
 	if _, err := a.ensureRunning(ctx, c, sb); err != nil {
 		return err
+	}
+	if o.path != "" {
+		if err := a.checkEditorFolder(ctx, c, sb.Name, folder); err != nil {
+			return err
+		}
 	}
 	runner := a.editorRunner()
 	if has, known, err := editor.HasExtension(ctx, runner, prog, ed); err == nil && known && !has {

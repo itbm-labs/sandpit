@@ -135,7 +135,7 @@ func TestEditorRefused(t *testing.T) {
 	if p.Editor != "" {
 		t.Fatalf("Load gave editor %q", p.Editor)
 	}
-	for _, e := range []string{"", "code", "cursor", "zed", "subl", "idea", "goland"} {
+	for _, e := range []string{"", "code", "cursor", "code-insiders", "codium", "windsurf", "zed", "subl", "idea", "goland"} {
 		p := Default()
 		p.Editor = e
 		if err := s.Save(p); err != nil {

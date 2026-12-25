@@ -181,7 +181,7 @@ export function AppSection() {
                 <Untrusted value={form.editor} max={Limits.path} />
               </p>
             ) : null}
-            <p className="help">Automatic uses the first of {names.slice(0, 4).join(", ")} that the app finds.</p>
+            <p className="help">Automatic uses the first of {names.slice(0, -2).join(", ")} that the app finds.</p>
             {pickProblem ? (
               <p className="settings-problem" role="alert">
                 {pickProblem}
@@ -197,8 +197,8 @@ export function AppSection() {
               Open VS Code and Cursor in the sandbox (SSH)
             </label>
             <p className="help" data-testid="app-editor-remote-help">
-              VS Code and Cursor then open the files in the sandbox over SSH, also when the sandbox has no folder on the host. The editor
-              needs its Remote - SSH extension. The other editors always open the host folder of the sandbox.
+              VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf then open the files in the sandbox over SSH, also when the sandbox
+              has no folder on the host. The editor needs its SSH extension. The other editors always open the host folder of the sandbox.
             </p>
           </div>
 

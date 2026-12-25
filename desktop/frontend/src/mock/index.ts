@@ -25,6 +25,9 @@ export interface RecordedCall {
 
 let state: MockState = stateFor("demo", Date.now());
 let calls: RecordedCall[] = [];
+/** sshEditors are the editors that open a sandbox over SSH. */
+const sshEditors = ["code", "cursor", "code-insiders", "codium", "windsurf"];
+
 const timers = new Set<ReturnType<typeof setTimeout>>();
 
 /** mockState returns the state of the mock. Tests can change it. */
@@ -298,7 +301,7 @@ service("SandboxService", {
     needDaemon();
     const sb = findSandbox(id);
     const editor = state.prefs.editor || "code";
-    const ssh = state.prefs.editor_remote && ["code", "cursor"].includes(editor);
+    const ssh = state.prefs.editor_remote && sshEditors.includes(editor);
     if (!ssh) {
       if (!sb.workspace && !sb.clone?.source) {
         throw new MockError("invalid_argument", `the sandbox "${sb.name}" has no host folder`);
@@ -1853,7 +1856,7 @@ service("PrefsService", {
     if (!["stable", "beta", "off"].includes(p.update_channel)) {
       throw new MockError("invalid_argument", "the update channel must be stable, beta or off");
     }
-    if (p.editor && !["code", "cursor", "zed", "subl", "idea", "goland"].includes(p.editor) && !p.editor.startsWith("/")) {
+    if (p.editor && ![...sshEditors, "zed", "subl", "idea", "goland"].includes(p.editor) && !p.editor.startsWith("/")) {
       throw new MockError("invalid_argument", "the editor is not in the list");
     }
     state.prefs = { ...p };
@@ -1862,6 +1865,9 @@ service("PrefsService", {
   Editors: () => [
     { name: "code", available: true, ssh: true },
     { name: "cursor", available: false, ssh: true },
+    { name: "code-insiders", available: false, ssh: true },
+    { name: "codium", available: false, ssh: true },
+    { name: "windsurf", available: false, ssh: true },
     { name: "zed", available: true, ssh: false },
     { name: "subl", available: false, ssh: false },
     { name: "idea", available: false, ssh: false },
