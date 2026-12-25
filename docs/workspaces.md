@@ -318,7 +318,14 @@ $ sandpit run claude --mode review --shadow node_modules
   only `sandpit apply` writes to the host.
 - `--shadow` and `--worktree` work. Put dependency and build folders in
   [shadow folders](#shadow-folders), so that the dependencies of the host and
-  of the sandbox stay apart.
+  of the sandbox stay apart. When a project has `package.json`,
+  `pyproject.toml` or a similar file, and Git ignores its dependency folder,
+  `sandpit run` and `sandpit create` show a tip with the option:
+
+  ```text
+  Tip: --shadow node_modules keeps the dependencies out of the review. It is an option for a new sandbox.
+  ```
+
 - The sandbox cannot write the Git files of the host, so Sandpit does not
   watch them (see [Protected Git paths](#protected-git-paths)). Apply
   never writes a path in `.git`.
@@ -448,6 +455,8 @@ questions, in the exit code and in the number of changes that
 
   To select these changes, add `--ignored` to `sandpit diff` or
   `sandpit apply`. Or give the PATH, for example `sandpit apply NAME dist`.
+  To keep a dependency folder out of the review, make the sandbox with
+  `--shadow node_modules` (see [Shadow folders](#shadow-folders)).
 
 The daemon uses the rules of Git to find the ignored paths. It reads each
 `.gitignore` file in the workspace and `.git/info/exclude` of the host. A

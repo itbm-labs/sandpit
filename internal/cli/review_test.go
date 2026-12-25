@@ -498,6 +498,10 @@ func TestReviewHiddenNotice(t *testing.T) {
 				if got := h.errs(); !strings.Contains(got, want) || want == "" && strings.Contains(got, ".git") {
 					t.Errorf("%s, %q with %d changes: stderr %q, want %q", tc.name, args, len(changes), got, want)
 				}
+				tip := "Tip: --shadow node_modules keeps the dependencies out of the review. It is an option for a new sandbox.\n"
+				if got := h.errs(); strings.Contains(got, tip) != (tc.name == "ignored") {
+					t.Errorf("%s, %q: stderr %q, want the tip only for many ignored changes", tc.name, args, got)
+				}
 				if strings.Contains(h.out(), "private .git") {
 					t.Errorf("%s, %q: stdout %q", tc.name, args, h.out())
 				}

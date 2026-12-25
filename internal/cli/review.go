@@ -569,6 +569,7 @@ func (a *app) hiddenNotice(git *api.ReviewGitChanges, ignored *api.ReviewIgnored
 		in += fmt.Sprintf(" and %d more", n)
 	}
 	a.infof("%s in ignored paths (%s) %s not in the list. %s", plural(ignored.Changes, "change"), in, isOrAre(ignored.Changes), hint)
+	a.ignoredTip(ignored)
 }
 
 // isOrAre returns "is" for 1, else "are".

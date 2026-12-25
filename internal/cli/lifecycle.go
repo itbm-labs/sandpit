@@ -703,6 +703,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	}
 	a.showWarnings(sb)
 	a.createNotes(sb)
+	a.createTips(sb)
 	if sb.Clone != nil {
 		a.cloneNotes(sb)
 	}
