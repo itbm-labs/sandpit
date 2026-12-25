@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -286,11 +287,11 @@ func (a *app) client() (*client.Client, error) {
 	return c, nil
 }
 
-// signalContext returns a context that ends at SIGINT or SIGTERM.
+// signalContext returns a context that ends at a signal of contextSignals.
 func (a *app) signalContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	ch := make(chan os.Signal, 2)
-	a.d.Notify(ch, os.Interrupt, sigTerm)
+	a.d.Notify(ch, contextSignals()...)
 	go func() {
 		select {
 		case sig := <-ch:
@@ -303,6 +304,18 @@ func (a *app) signalContext(parent context.Context) (context.Context, context.Ca
 		a.d.StopNotify(ch)
 		cancel()
 	}
+}
+
+// contextSignals returns the signals that end a context of signalContext. The
+// hangup of a terminal that closed is one of them, so that, for example, a
+// build removes its builder sandbox. A command that nohup started ignores the
+// hangup, and it must continue.
+func contextSignals() []os.Signal {
+	sigs := []os.Signal{os.Interrupt, sigTerm}
+	if sigHup != nil && !signal.Ignored(sigHup) {
+		sigs = append(sigs, sigHup)
+	}
+	return sigs
 }
 
 // warnf prints a warning to stderr.

@@ -513,6 +513,11 @@ cause:
    $ sandpit rm -f sandpit-build-85520e
    ```
 
+The CLI also removes the builder sandbox when you press Ctrl-C or close the
+terminal during a build. If the CLI ends in another way, for example at
+`SIGKILL`, the builder sandbox stays. `sandpit ls` shows it with a name that
+starts with `sandpit-build-`. Remove it with `sandpit rm -f NAME`.
+
 To build a template again, for example after an update of the base
 template:
 

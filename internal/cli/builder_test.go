@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -204,6 +206,61 @@ func TestBuilderImportFails(t *testing.T) {
 		t.Errorf("the builder sandbox stays")
 	}
 	wantEmpty(t, tmp)
+}
+
+// A signal stops the build: Ctrl-C, or the hangup when the user closes the
+// terminal. The builder sandbox and the temporary folder do not stay.
+func TestBuilderSignal(t *testing.T) {
+	for _, sig := range []os.Signal{os.Interrupt, sigTerm, sigHup} {
+		if sig == nil {
+			continue // Not a signal of this system.
+		}
+		t.Run(signalName(sig), func(t *testing.T) {
+			tmp := tempDir(t)
+			h := newHarness(t)
+			buildSetup(t, h)
+			started := make(chan struct{})
+			h.srv.Lock()
+			h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+				close(started)
+				<-x.Ctx.Done()
+				return 1
+			}
+			h.srv.Unlock()
+			done := make(chan int, 1)
+			go func() { done <- h.run("template", "build", "-t", "my-tools:1", "app") }()
+			<-started
+			if !h.signal(sig) {
+				t.Error("the build does not handle the signal")
+				h.signal(os.Interrupt)
+			}
+			if code := <-done; code != signalExit(sig) {
+				t.Errorf("exit %d, want %d; stderr %q", code, signalExit(sig), h.errs())
+			}
+			h.srv.Lock()
+			for _, sb := range h.srv.Sandboxes {
+				t.Errorf("the sandbox %s stays", sb.Name)
+			}
+			h.srv.Unlock()
+			wantEmpty(t, tmp)
+		})
+	}
+}
+
+// A command that nohup started ignores the hangup, and signalContext does not
+// change this.
+func TestContextSignalsNohup(t *testing.T) {
+	if sigHup == nil || sigHup == sigTerm {
+		t.Skip("this system has no hangup signal")
+	}
+	if !slices.Contains(contextSignals(), sigHup) {
+		t.Error("the hangup does not end a context")
+	}
+	signal.Ignore(sigHup)
+	defer signal.Reset(sigHup)
+	if got := contextSignals(); slices.Contains(got, sigHup) {
+		t.Errorf("signals %v with an ignored hangup", got)
+	}
 }
 
 // The hint of a failed build does not name the builder sandbox that the CLI

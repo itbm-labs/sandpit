@@ -34,7 +34,8 @@ import (
 //     the API (importImage). The daemon never reads a file of the CLI, so
 //     the same code works when the daemon is on another computer.
 //
-// At the end, the CLI removes the builder sandbox and the temporary folder.
+// At the end, the CLI removes the builder sandbox and the temporary folder,
+// also when a signal stops the build (see contextSignals).
 
 // builderImage is the guest path of the image archive that the build
 // command of a buildJob writes: a Docker archive, or the tar file of an OCI
@@ -121,7 +122,7 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
 			return false
 		}
-		// The removal takes some seconds, also after Ctrl-C.
+		// The removal takes some seconds, also after a signal.
 		a.infof("Removing the builder sandbox %s...", name)
 		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer ccancel()
