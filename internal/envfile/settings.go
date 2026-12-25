@@ -78,7 +78,7 @@ func settings(s *Spec, req api.SandboxCreate, sensitive []string) []Change {
 	for _, k := range sortedKeys(s.Env) {
 		why := riskyEnv(k)
 		value := planQuote(s.Env[k], maxPlanValue)
-		if secretName(k) {
+		if SecretName(k) {
 			value = "a value that the plan does not show, because the name is the one of a secret"
 			if why == "" {
 				why = "the sandbox can read the value; use secrets: for a secret"
@@ -117,11 +117,11 @@ func riskyEnv(name string) string {
 	return ""
 }
 
-// secretName tells if the name of an env variable is probably the one of a
-// secret. The plan can go to the log of a CI job, so it does not show the
+// SecretName tells if the name of a variable or an argument is probably the
+// one of a secret. The plan can go to the log of a CI job, so it does not show the
 // value.
-func secretName(name string) bool {
-	n := strings.ToUpper(name)
+func SecretName(name string) bool {
+	n := strings.ReplaceAll(strings.ToUpper(name), "-", "_")
 	for _, p := range []string{"SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "TOKEN", "CREDENTIAL", "PRIVATE_KEY", "API_KEY", "ACCESS_KEY", "APIKEY"} {
 		if strings.Contains(n, p) {
 			return true

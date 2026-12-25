@@ -215,8 +215,8 @@ func (f *File) Files() []string {
 	return []string{f.Path, f.Local}
 }
 
-// filesText names the files for a message.
-func (f *File) filesText() string {
+// Title names the file, and its local file when it has one, for a message.
+func (f *File) Title() string {
 	if f.Local == "" {
 		return f.Path
 	}

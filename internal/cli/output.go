@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,22 +19,35 @@ func (a *app) jsonOut() bool { return a.format == "json" }
 // printJSON writes v as indented JSON. The JSON output uses the API models,
 // so it is stable for scripts. It goes through safeJSON.
 func (a *app) printJSON(v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
+	b, err := marshalJSON(v, "  ")
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(a.out, "%s\n", safeJSON(b))
+	_, err = a.out.Write(safeJSON(b))
 	return err
+}
+
+// marshalJSON returns v as JSON with a new line at the end. It writes the
+// characters <, > and & as they are, because the output is not for a web page.
+func marshalJSON(v any, indent string) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", indent)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }
 
 // printJSONLine writes v as one JSON line, for streams. It goes through
 // safeJSON.
 func (a *app) printJSONLine(v any) error {
-	b, err := json.Marshal(v)
+	b, err := marshalJSON(v, "")
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(a.out, "%s\n", safeJSON(b))
+	_, err = a.out.Write(safeJSON(b))
 	return err
 }
 

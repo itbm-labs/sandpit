@@ -917,6 +917,16 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 	return nil
 }
 
+// FindSandbox finds the sandbox of the entry key of f: by its labels, else by
+// the name of the entry. It returns nil when the entry has no sandbox.
+func FindSandbox(ctx context.Context, c *client.Client, f *File, key string) (*api.Sandbox, error) {
+	specs, err := f.selectSpecs([]string{key})
+	if err != nil {
+		return nil, err
+	}
+	return findDown(ctx, c, f, specs[0])
+}
+
 // findDown finds the sandbox of an entry for Down: by its labels, else by
 // the name of the entry. A sandbox with the name that belongs to another
 // entry, or that has another agent, is an error.

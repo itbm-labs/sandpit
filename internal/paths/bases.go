@@ -45,7 +45,7 @@ func (p Paths) Bases() []Base {
 		}},
 		{Name: "runtime", Dir: p.RuntimeDir, Env: "SANDPIT_RUNTIME_DIR", own: []string{
 			"sandpitd.sock", "sandpitd-remote.sock", "sandpitd.pid", "sb", "build", "kit-tmpfs",
-			"kit-build-*.lock", "template-build-*.lock",
+			"kit-build-*.lock", "template-build-*.lock", "env-*.lock",
 		}},
 	}
 }

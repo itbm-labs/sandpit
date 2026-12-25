@@ -57,6 +57,23 @@ type Arg struct {
 // the file.
 func (f *File) Args() []Arg { return slices.Clone(f.args) }
 
+// ArgsText returns the arguments that have a value as text for the plan, for
+// example "node=24". It does not have the value of an argument whose name is
+// the one of a secret.
+func (f *File) ArgsText() string {
+	var out []string
+	for _, a := range f.args {
+		switch {
+		case !a.Set:
+		case SecretName(a.Name):
+			out = append(out, a.Name+"=(not shown)")
+		default:
+			out = append(out, a.Name+"="+planQuote(a.Value, maxPlanValue))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 // readArgs decodes the args key.
 func (d *decoder) readArgs(n *yaml.Node, field string) error {
 	if isNull(n) {
