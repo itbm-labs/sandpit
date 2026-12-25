@@ -41,6 +41,8 @@ class Error:
               the operation needs.
             - `display_off`: the sandbox has no display. The display is
               fixed at create.
+            - `host_only`: only a client on the computer of the daemon can
+              change the setting.
     """
 
     code: str

@@ -79,6 +79,8 @@ from .kit_selection import KitSelection
 from .kit_selection_selected_item import KitSelectionSelectedItem
 from .kit_selection_skipped_item import KitSelectionSkippedItem
 from .kit_widening import KitWidening
+from .log_level import LogLevel
+from .log_level_settings import LogLevelSettings
 from .login_code import LoginCode
 from .mcp_auth import McpAuth
 from .mcp_auth_kind import McpAuthKind
@@ -126,6 +128,8 @@ from .port_protocol import PortProtocol
 from .port_state import PortState
 from .preset import Preset
 from .process_info import ProcessInfo
+from .reload_part import ReloadPart
+from .reload_result import ReloadResult
 from .remote_access import RemoteAccess
 from .remote_ssh_access import RemoteSSHAccess
 from .remote_tls_access import RemoteTLSAccess
@@ -180,6 +184,12 @@ from .secret_o_auth import SecretOAuth
 from .secret_o_auth_origin import SecretOAuthOrigin
 from .secret_value import SecretValue
 from .service import Service
+from .setting import Setting
+from .setting_source import SettingSource
+from .setting_value import SettingValue
+from .settings_change import SettingsChange
+from .settings_change_result import SettingsChangeResult
+from .settings_list import SettingsList
 from .shutdown_result import ShutdownResult
 from .shutdown_result_status import ShutdownResultStatus
 from .ssh_agent_config import SSHAgentConfig
@@ -290,6 +300,8 @@ __all__ = (
     "KitSelectionSkippedItem",
     "KitWidening",
     "LoginCode",
+    "LogLevel",
+    "LogLevelSettings",
     "McpAuth",
     "McpAuthKind",
     "McpForward",
@@ -336,6 +348,8 @@ __all__ = (
     "PortState",
     "Preset",
     "ProcessInfo",
+    "ReloadPart",
+    "ReloadResult",
     "RemoteAccess",
     "RemoteSSHAccess",
     "RemoteTLSAccess",
@@ -390,6 +404,12 @@ __all__ = (
     "SecretOAuthOrigin",
     "SecretValue",
     "Service",
+    "Setting",
+    "SettingsChange",
+    "SettingsChangeResult",
+    "SettingsList",
+    "SettingSource",
+    "SettingValue",
     "ShutdownResult",
     "ShutdownResultStatus",
     "SSHAgentConfig",

@@ -33,6 +33,7 @@ import type {
   KitGrantRequest,
   KitInspectRequest,
   KitInspection,
+  LogLevel,
   McpLoginRequest,
   McpServer,
   McpServerSpec,
@@ -46,6 +47,7 @@ import type {
   PolicyRuleCreate,
   PolicyUpdate,
   Port,
+  ReloadResult,
   RemoteAccess,
   ReviewApply,
   ReviewApplyResult,
@@ -67,6 +69,9 @@ import type {
   SecretHelperRef,
   SecretLoginRequest,
   Service,
+  SettingsChange,
+  SettingsChangeResult,
+  SettingsList,
   SSHEndpoint,
   SystemInfo,
   Template,
@@ -1279,6 +1284,42 @@ export class Sandpit {
   /** updateDaemonSettings changes the default backend or resources of new sandboxes. */
   async updateDaemonSettings(u: DaemonSettingsUpdate, o: CallOptions = {}): Promise<DaemonSettings> {
     return this.#json(200, this.api.PUT("/v1/system/settings", { body: u, signal: o.signal }));
+  }
+
+  /**
+   * settings gets the keys of the settings file of the daemon with their
+   * values. It needs a token with the scope admin. No value has a password or
+   * a token.
+   */
+  async settings(o: CallOptions = {}): Promise<SettingsList> {
+    return this.#json(200, this.api.GET("/v1/system/settings/keys", { signal: o.signal }));
+  }
+
+  /**
+   * changeSettings sets or removes keys of the settings file in one step. The
+   * daemon then reads its files again: an error of that is in reload.
+   */
+  async changeSettings(c: SettingsChange, o: CallOptions = {}): Promise<SettingsChangeResult> {
+    return this.#json(200, this.api.PATCH("/v1/system/settings/keys", { body: c, signal: o.signal }));
+  }
+
+  /** setLogLevel changes the level of the daemon log until the daemon stops. */
+  async setLogLevel(level: LogLevel, o: CallOptions = {}): Promise<void> {
+    await this.#json(200, this.api.PUT("/v1/system/log-level", { body: { level }, signal: o.signal }));
+  }
+
+  /**
+   * reloadDaemon makes the daemon read the settings and the policy again. A
+   * part with an error keeps its old state, and does not reject the promise:
+   * check ok and parts of the result.
+   */
+  async reloadDaemon(o: IdempotentCallOptions = {}): Promise<ReloadResult> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/system/reload", { params: { header: { "Idempotency-Key": key } }, signal: o.signal }),
+      ),
+    );
   }
 
   /** shutdownDaemon tells the daemon to stop. The sandboxes keep running. */

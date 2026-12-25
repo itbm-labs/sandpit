@@ -299,6 +299,22 @@ CASES = [
         "/v1/system/settings",
         body={"backend": "gvisor"},
     ),
+    Case("list_settings", 200, lambda s: s.settings(), "/v1/system/settings/keys"),
+    Case(
+        "change_settings",
+        200,
+        lambda s: s.change_settings({"unset": ["docker"]}),
+        "/v1/system/settings/keys",
+        body={"unset": ["docker"]},
+    ),
+    Case(
+        "set_log_level",
+        200,
+        lambda s: s.set_log_level("debug"),
+        "/v1/system/log-level",
+        body={"level": "debug"},
+    ),
+    Case("reload_daemon", 200, lambda s: s.reload_daemon(), "/v1/system/reload"),
     Case("shutdown_daemon", 202, lambda s: s.shutdown_daemon(), "/v1/system/shutdown"),
     Case("get_remote_access", 200, lambda s: s.remote_access(), "/v1/system/remote"),
     Case(

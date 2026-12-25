@@ -152,6 +152,12 @@ export type KitSelection = components["schemas"]["KitSelection"];
 /** The schema KitWidening of the API. */
 export type KitWidening = components["schemas"]["KitWidening"];
 
+/** The schema LogLevel of the API. */
+export type LogLevel = components["schemas"]["LogLevel"];
+
+/** The schema LogLevelSettings of the API. */
+export type LogLevelSettings = components["schemas"]["LogLevelSettings"];
+
 /** The schema LoginCode of the API. */
 export type LoginCode = components["schemas"]["LoginCode"];
 
@@ -247,6 +253,12 @@ export type Preset = components["schemas"]["Preset"];
 
 /** The schema ProcessInfo of the API. */
 export type ProcessInfo = components["schemas"]["ProcessInfo"];
+
+/** The schema ReloadPart of the API. */
+export type ReloadPart = components["schemas"]["ReloadPart"];
+
+/** The schema ReloadResult of the API. */
+export type ReloadResult = components["schemas"]["ReloadResult"];
 
 /** The schema RemoteAccess of the API. */
 export type RemoteAccess = components["schemas"]["RemoteAccess"];
@@ -388,6 +400,21 @@ export type SecretValue = components["schemas"]["SecretValue"];
 
 /** The schema Service of the API. */
 export type Service = components["schemas"]["Service"];
+
+/** The schema Setting of the API. */
+export type Setting = components["schemas"]["Setting"];
+
+/** The schema SettingValue of the API. */
+export type SettingValue = components["schemas"]["SettingValue"];
+
+/** The schema SettingsChange of the API. */
+export type SettingsChange = components["schemas"]["SettingsChange"];
+
+/** The schema SettingsChangeResult of the API. */
+export type SettingsChangeResult = components["schemas"]["SettingsChangeResult"];
+
+/** The schema SettingsList of the API. */
+export type SettingsList = components["schemas"]["SettingsList"];
 
 /** The schema ShutdownResult of the API. */
 export type ShutdownResult = components["schemas"]["ShutdownResult"];

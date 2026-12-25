@@ -946,6 +946,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/system/settings/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the keys of the settings file with their values.
+         * @description Lists each key of the settings file with its value, its default, the
+         *     source of the value, and the time at which a change applies. The
+         *     answer has no password and no token: it hides them in URLs and in
+         *     keys with a name such as `token`.
+         */
+        get: operations["listSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set or remove keys of the settings file.
+         * @description Writes all changes to the settings file in one step, and keeps the
+         *     comments and the order of the file. Then the daemon reads its files
+         *     again, as with `reloadDaemon`.
+         *
+         *     The daemon checks the new file first. A name that is not a key, or a
+         *     value that the daemon cannot read, gives `invalid_argument`, and the
+         *     file does not change. A change can correct the bad value of a key in
+         *     the file. When the file is not valid YAML, the answer is `conflict`.
+         *
+         *     Some keys name a program or a file of the computer of the daemon, or
+         *     open it to other computers (`host_only`). Only a client of that
+         *     computer can change them, through the local socket. Another client
+         *     gets `forbidden` with the reason `host_only`.
+         */
+        patch: operations["changeSettings"];
+        trace?: never;
+    };
+    "/v1/system/log-level": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the level of the daemon log.
+         * @description The level applies at once, until the daemon stops. The next start uses
+         *     the level of the `-log-level` flag of sandpitd again. The system
+         *     information has the present level.
+         */
+        put: operations["setLogLevel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/system/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read the settings and the policy again.
+         * @description Reads the settings file, the policy file, the organisation policy and
+         *     the MCP server definitions again, and applies the event sinks. The
+         *     signal `SIGHUP` does the same. A part with an error keeps its old
+         *     state, and does not stop the other parts: the answer is then also
+         *     200, and `ok` is false.
+         */
+        post: operations["reloadDaemon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/system/shutdown": {
         parameters: {
             query?: never;
@@ -1945,6 +2030,8 @@ export interface components {
              *       the operation needs.
              *     - `display_off`: the sandbox has no display. The display is
              *       fixed at create.
+             *     - `host_only`: only a client on the computer of the daemon can
+             *       change the setting.
              */
             reason?: string;
         };
@@ -2615,6 +2702,15 @@ export interface components {
             kit_spec_version?: string;
             mcp?: components["schemas"]["SystemMcpInfo"];
             org_policy?: components["schemas"]["SystemOrgPolicyInfo"];
+            /** @description The present level of the daemon log (see `setLogLevel`). */
+            log_level?: components["schemas"]["LogLevel"];
+            /**
+             * @description The error in the settings file. The daemon then uses the settings
+             *     from before the error. Not set when the file is good.
+             */
+            settings_error?: string;
+            /** @description The settings with a new value that applies only after a restart of the daemon. */
+            settings_restart_keys?: string[];
         };
         /** @description A public key in the SSH agent of the host. No field holds private data. */
         SSHKey: {
@@ -2951,6 +3047,110 @@ export interface components {
             resources?: components["schemas"]["Resources"];
             /** @description Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`). */
             mcp_gateway?: boolean;
+        };
+        /** @description One key of the settings file, or one entry of a map such as `agents.claude`. */
+        Setting: {
+            /** @description The name with its parents, for example `approvals.timeout`. */
+            key: string;
+            /** @description The type of the value: `true or false`, `number`, `size`, `duration`, `text`, `rate limit`, `list`, `list of entries` or `map`. A later version can add types. */
+            type: string;
+            /** @description The value in use, as JSON. Null for an entry that a map does not have. */
+            value: unknown;
+            /**
+             * @description The value as text. A list has one item on each line. A map and a
+             *     list of entries are YAML.
+             */
+            text: string;
+            /** @description The value on one line. For a list of entries, only the names. */
+            summary: string;
+            /** @description The default value, as JSON. Null for an entry of a map. */
+            default: unknown;
+            /** @description The default value on one line. */
+            default_summary: string;
+            /**
+             * @description Where the value comes from. `organisation`: the organisation
+             *     policy does not permit the value of the file or the default.
+             *     `environment`: a variable of the daemon, for example
+             *     `HTTPS_PROXY`.
+             * @enum {string}
+             */
+            source: "default" | "file" | "environment" | "organisation";
+            /** @description When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after a restart of the daemon`. */
+            applies: string;
+            description: string;
+            /** @description True when only a client on the computer of the daemon can change the key. */
+            host_only: boolean;
+            /** @description The key of the map, for an entry of a map. The list has the map and its entries. */
+            parent?: string;
+            /** @description More about the value, for example what the organisation policy permits. */
+            note?: string;
+        };
+        SettingsList: {
+            /** @description The path of the settings file on the computer of the daemon. */
+            file: string;
+            /**
+             * @description The error in the settings file. The daemon then uses the settings
+             *     from before the error, and `settings` has them.
+             */
+            error?: string;
+            /** @description The keys with a new value that applies only after a restart of the daemon. */
+            restart_keys?: string[];
+            settings: components["schemas"]["Setting"][];
+        };
+        SettingValue: {
+            key: string;
+            /**
+             * @description One value as text, for example `8GiB`, or the items of a list. A
+             *     list or a map can also be one value in YAML or JSON.
+             */
+            values: string[];
+        };
+        SettingsChange: {
+            /** @description The new values. */
+            set?: components["schemas"]["SettingValue"][];
+            /**
+             * @description Keys to remove from the file, so that their defaults apply. A
+             *     name can also be a group of keys, for example `approvals`. A key
+             *     that the file does not have is not an error.
+             */
+            unset?: string[];
+        };
+        SettingsChangeResult: {
+            /** @description The path of the settings file on the computer of the daemon. */
+            file: string;
+            /** @description The keys of the request with their new values. */
+            settings: components["schemas"]["Setting"][];
+            /** @description The names of `unset` that the file did not have. */
+            not_set: string[];
+            reload: components["schemas"]["ReloadResult"];
+        };
+        /** @enum {string} */
+        LogLevel: "debug" | "info" | "warn" | "error";
+        LogLevelSettings: {
+            level: components["schemas"]["LogLevel"];
+        };
+        /** @description The result of a reload of the daemon. */
+        ReloadResult: {
+            /** @description True when no part has an error. */
+            ok: boolean;
+            parts: components["schemas"]["ReloadPart"][];
+            /**
+             * @description The settings that differ from the settings of the start of the
+             *     daemon, and that apply only after a restart of the daemon.
+             */
+            restart_keys: string[];
+            /** @description Problems that did not stop the reload. */
+            warnings: string[];
+        };
+        /** @description The result of one part of a reload. */
+        ReloadPart: {
+            /** @description The part: `settings`, `policy`, `org_policy`, `event_sinks` or `mcp`. A later version can add parts. */
+            name: string;
+            ok: boolean;
+            /** @description Why the reload of the part failed. The old state of the part stays. */
+            error?: string;
+            /** @description The new state of the part, for example the number of rules. */
+            detail?: string;
         };
         ShutdownResult: {
             /** @enum {string} */
@@ -5193,6 +5393,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DaemonSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    changeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsChange"];
+            };
+        };
+        responses: {
+            /** @description The keys of the request with their new values, and the result of the reload. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsChangeResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setLogLevel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogLevelSettings"];
+            };
+        };
+        responses: {
+            /** @description The new level. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogLevelSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reloadDaemon: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result of each part. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReloadResult"];
                 };
             };
             default: components["responses"]["Error"];

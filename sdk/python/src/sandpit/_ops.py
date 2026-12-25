@@ -83,6 +83,7 @@ from ._generated.api.secrets import list_services as _list_services
 from ._generated.api.secrets import put_secret as _put_secret
 from ._generated.api.secrets import put_secret_helper as _put_secret_helper
 from ._generated.api.secrets import start_secret_login as _start_secret_login
+from ._generated.api.system import change_settings as _change_settings
 from ._generated.api.system import clear_mirror as _clear_mirror
 from ._generated.api.system import get_daemon_settings as _get_daemon_settings
 from ._generated.api.system import get_disk_usage as _get_disk_usage
@@ -90,7 +91,10 @@ from ._generated.api.system import get_health as _get_health
 from ._generated.api.system import get_system_info as _get_system_info
 from ._generated.api.system import list_driver_plugins as _list_driver_plugins
 from ._generated.api.system import list_event_sinks as _list_event_sinks
+from ._generated.api.system import list_settings as _list_settings
 from ._generated.api.system import put_event_sink_credential as _put_event_sink_credential
+from ._generated.api.system import reload_daemon as _reload_daemon
+from ._generated.api.system import set_log_level as _set_log_level
 from ._generated.api.system import shutdown_daemon as _shutdown_daemon
 from ._generated.api.system import update_daemon_settings as _update_daemon_settings
 from ._generated.api.templates import delete_template as _delete_template
@@ -128,6 +132,7 @@ from ._generated.models import (
     KitList,
     KitPull,
     LoginCode,
+    LogLevelSettings,
     McpLoginRequest,
     McpServer,
     McpServerList,
@@ -143,6 +148,7 @@ from ._generated.models import (
     PolicyRuleCreate,
     PolicyUpdate,
     Port,
+    ReloadResult,
     RemoteAccess,
     ReviewApply,
     ReviewApplyResult,
@@ -167,6 +173,9 @@ from ._generated.models import (
     SecretLoginRequest,
     SecretValue,
     Service,
+    SettingsChange,
+    SettingsChangeResult,
+    SettingsList,
     ShutdownResult,
     SSHEndpoint,
     SystemInfo,
@@ -602,6 +611,24 @@ def daemon_settings() -> Call[DaemonSettings]:
 def update_daemon_settings(u: DaemonSettingsUpdate | Mapping[str, Any]) -> Call[DaemonSettings]:
     kw = _update_daemon_settings._get_kwargs(body=model(DaemonSettingsUpdate, u))
     return _json(kw, 200, DaemonSettings.from_dict)
+
+
+def settings() -> Call[SettingsList]:
+    return _json(_list_settings._get_kwargs(), 200, SettingsList.from_dict)
+
+
+def change_settings(c: SettingsChange | Mapping[str, Any]) -> Call[SettingsChangeResult]:
+    kw = _change_settings._get_kwargs(body=model(SettingsChange, c))
+    return _json(kw, 200, SettingsChangeResult.from_dict)
+
+
+def set_log_level(level: str) -> Call[LogLevelSettings]:
+    kw = _set_log_level._get_kwargs(body=model(LogLevelSettings, {"level": str(level)}))
+    return _json(kw, 200, LogLevelSettings.from_dict)
+
+
+def reload_daemon(key: str) -> Call[ReloadResult]:
+    return _json(_reload_daemon._get_kwargs(**_key(key)), 200, ReloadResult.from_dict)
 
 
 def shutdown_daemon(key: str) -> Call[ShutdownResult]:

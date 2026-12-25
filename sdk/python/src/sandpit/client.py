@@ -59,6 +59,7 @@ from ._generated.models import (
     PolicyRuleCreate,
     PolicyUpdate,
     Port,
+    ReloadResult,
     RemoteAccess,
     ReviewApply,
     ReviewApplyResult,
@@ -79,6 +80,9 @@ from ._generated.models import (
     SecretHelperRef,
     SecretLoginRequest,
     Service,
+    SettingsChange,
+    SettingsChangeResult,
+    SettingsList,
     SSHEndpoint,
     SystemInfo,
     Template,
@@ -1259,6 +1263,36 @@ class Client(_Common):
         """Change the settings of the daemon."""
         return self._execute(_ops.update_daemon_settings(u))
 
+    def settings(self) -> SettingsList:
+        """Get the keys of the settings file with their values.
+
+        It needs a token with the scope admin. No value has a password or a
+        token.
+        """
+        return self._execute(_ops.settings())
+
+    def change_settings(self, c: SettingsChange | Mapping[str, Any]) -> SettingsChangeResult:
+        """Set or remove keys of the settings file in one step.
+
+        The daemon then reads its files again: an error of that is in reload.
+        """
+        return self._execute(_ops.change_settings(c))
+
+    def set_log_level(self, level: str) -> None:
+        """Change the level of the daemon log until the daemon stops.
+
+        level is "debug", "info", "warn" or "error".
+        """
+        self._execute(_ops.set_log_level(level))
+
+    def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
+        """Make the daemon read the settings and the policy again.
+
+        A part with an error keeps its old state, and does not raise an
+        error: check ok and parts of the result.
+        """
+        return self._retry(lambda key: _ops.reload_daemon(key), idempotency_key)
+
     def shutdown_daemon(self, *, idempotency_key: str | None = None) -> None:
         """Ask the daemon to stop."""
         self._retry(lambda key: _ops.shutdown_daemon(key), idempotency_key)
@@ -1969,6 +2003,22 @@ class AsyncClient(_Common):
     async def update_daemon_settings(self, u: DaemonSettingsUpdate | Mapping[str, Any]) -> DaemonSettings:
         """Change the settings of the daemon."""
         return await self._execute(_ops.update_daemon_settings(u))
+
+    async def settings(self) -> SettingsList:
+        """Get the keys of the settings file with their values. See Client.settings."""
+        return await self._execute(_ops.settings())
+
+    async def change_settings(self, c: SettingsChange | Mapping[str, Any]) -> SettingsChangeResult:
+        """Set or remove keys of the settings file in one step. See Client.change_settings."""
+        return await self._execute(_ops.change_settings(c))
+
+    async def set_log_level(self, level: str) -> None:
+        """Change the level of the daemon log until the daemon stops. See Client.set_log_level."""
+        await self._execute(_ops.set_log_level(level))
+
+    async def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
+        """Make the daemon read the settings and the policy again. See Client.reload_daemon."""
+        return await self._retry(lambda key: _ops.reload_daemon(key), idempotency_key)
 
     async def shutdown_daemon(self, *, idempotency_key: str | None = None) -> None:
         """Ask the daemon to stop."""
