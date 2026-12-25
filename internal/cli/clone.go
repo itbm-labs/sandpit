@@ -145,5 +145,47 @@ func (a *app) cloneHint(ctx context.Context, c *client.Client, sb *api.Sandbox) 
 	}
 }
 
+// cloneDiffNote tells after a diff of the sandbox name in clone mode which
+// commits the diff has, and how to take them. The daemon first gets the
+// commits into the host repository. The diff is there already, so an error of
+// the check gives no error: a token of the scope read cannot make it.
+func (a *app) cloneDiffNote(ctx context.Context, c *client.Client, name string, d *api.CloneDiff) {
+	if d.Commits <= 0 {
+		if d.Uncommitted {
+			a.infof("These changes are not committed. To merge them with Git, commit them in the sandbox first.")
+		}
+		return
+	}
+	what := plural(d.Commits, "commit")
+	if b := str(d.Branch); b != "" {
+		what += " of the branch " + clean(b)
+	}
+	if d.Base != "" {
+		what += ", after the commit " + clean(d.Base[:min(len(d.Base), 12)])
+	}
+	a.infof("The diff has %s.", what)
+	ctx, cancel := context.WithTimeout(ctx, cloneHintTimeout)
+	defer cancel()
+	var sb *api.Sandbox
+	err := a.slow("Getting the commits of sandbox "+clean(name), func() (err error) {
+		sb, err = c.CheckClone(ctx, name)
+		return err
+	})
+	if err != nil || sb.Clone == nil {
+		return
+	}
+	cl := sb.Clone
+	if n := derefInt(cl.UncommittedFiles); n > 0 && d.Uncommitted {
+		a.infof("The diff also has %s. To merge %s with Git, commit %s in the sandbox first.",
+			cloneinfo.Count(n, "file that is not committed", "files that are not committed"), itThem(n), itThem(n))
+	}
+	switch {
+	case derefInt(cl.UnfetchedCommits) > 0:
+		a.infof("To get the commits, run: git -C %s fetch %s", clean(cl.Source), clean(cl.Remote))
+	case derefInt(cl.UnmergedCommits) > 0:
+		a.infof("The branches %s/* of %s have the commits. %s", clean(cl.Remote), clean(cl.Source), mergeText(cl))
+	}
+}
+
 // isTrue tells if p points to true.
 func isTrue(p *bool) bool { return p != nil && *p }

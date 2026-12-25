@@ -78,6 +78,15 @@ type Server struct {
 	// CloneCheck, if set, changes the sandbox of a clone check. When it
 	// returns a text, the check fails with it.
 	CloneCheck func(sb *api.Sandbox) (failure string)
+	// OnCreate, if set, changes the sandbox of a create request that the fake
+	// accepted, for example its copied files.
+	OnCreate func(req api.SandboxCreate, sb *api.Sandbox)
+	// WorktreeRefusal, if set, is the message of the conflict for each
+	// DELETE of a sandbox with its worktree.
+	WorktreeRefusal string
+	// RemovedWorktrees records the workspaces of the sandboxes that a DELETE
+	// removed with their worktrees. The fake deletes no folder.
+	RemovedWorktrees []string
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
@@ -679,6 +688,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeAPIError(w, e)
 		return
 	}
+	if s.OnCreate != nil {
+		s.OnCreate(req, &sb)
+	}
 	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
@@ -740,6 +752,13 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 	if sb.State == api.SandboxStateRunning && !force {
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is running", sb.Name), "sandpit rm -f "+sb.Name)
 		return
+	}
+	if deref(params.Worktree) {
+		if s.WorktreeRefusal != "" {
+			writeError(w, http.StatusConflict, "conflict", s.WorktreeRefusal, "")
+			return
+		}
+		s.RemovedWorktrees = append(s.RemovedWorktrees, deref(sb.Workspace))
 	}
 	sid := sb.Id
 	op := s.newOp(api.OperationKindSandboxRemove, sid, func(*api.Operation) {

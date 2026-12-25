@@ -34,11 +34,17 @@ type createFlags struct {
 	memory   string
 	disk     string
 	worktree string
+	from     string
 	mounts   []string
 	shadows  []string
 	env      []string
 	detach   bool
 	noStart  bool
+	// The host files of a clone or a worktree, and its remote origin (see
+	// hostFileFlags).
+	include     []string
+	uncommitted bool
+	noOrigin    bool
 	// The SSH agent forwarding (see sshAgentRequest).
 	sshAgent   bool
 	sshKeys    []string
@@ -53,7 +59,7 @@ type createFlags struct {
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "from", "include", "include-uncommitted", "no-origin", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -67,6 +73,10 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
 	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
+	fs.StringVar(&f.from, "from", "", "commit, branch or tag at which the new branch of --worktree starts (default: the current commit of PATH)")
+	fs.StringArrayVar(&f.include, "include", nil, "copy the host files that match PATTERN and that .gitignore ignores into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude)")
+	fs.BoolVar(&f.uncommitted, "include-uncommitted", false, "copy the changes and the new files of the host that are not committed into the clone or the new worktree")
+	fs.BoolVar(&f.noOrigin, "no-origin", false, "do not give the clone of --mode clone the remote origin of the host repository")
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
@@ -403,6 +413,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	if f.worktree != "" {
 		req.Worktree = &f.worktree
 	}
+	if err := hostFileFlags(cmd, f, &req); err != nil {
+		return req, err
+	}
 	if len(f.shadows) > 0 {
 		sh := append([]string(nil), f.shadows...)
 		req.Shadows = &sh
@@ -687,6 +700,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		}
 	}
 	a.showWarnings(sb)
+	a.createNotes(sb)
 	if sb.Clone != nil {
 		a.cloneNotes(sb)
 	}
@@ -745,6 +759,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 			return nil, err
 		}
 		a.warnFailedPorts(sb)
+		a.sharedNote(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
 		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
@@ -1014,7 +1029,14 @@ func (a *app) lsCmd() *cobra.Command {
 		Short:   "List sandboxes",
 		Long: `List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").`,
+servers (AGENT "MCP helper").
+
+The column CHANGES is there when a sandbox has work that you did not take.
+For review mode, it is the number of changes that you did not apply. For
+clone mode, it is the number of commits that you did not merge, of files that
+are not committed and of Git stash entries. The numbers come from the last
+check: a diff, an apply, the end of an agent session or a stop. "not checked"
+is for a stopped clone that the daemon could not check.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1035,6 +1057,7 @@ servers (AGENT "MCP helper").`,
 					out = append(out, sb)
 				}
 			}
+			hidden := len(list) - len(out)
 			sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 			switch {
 			case a.jsonOut():
@@ -1045,15 +1068,7 @@ servers (AGENT "MCP helper").`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED")
-			for _, sb := range out {
-				agent := sb.Agent
-				if sb.Helper != nil {
-					agent = "MCP helper"
-				}
-				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
-			}
-			return t.flush()
+			return a.printSandboxTable(out, hidden)
 		},
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
@@ -1130,8 +1145,12 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 		t.row("Clone:", clean(cl.Path)+", "+state)
 		t.row("Clone source:", clean(cl.Source))
 		t.row("Git remote:", clean(cl.Remote)+" (fetch with: git -C "+clean(cl.Source)+" fetch "+clean(cl.Remote)+")")
+		if u := str(cl.Origin); u != "" {
+			t.row("Clone origin:", u)
+		}
 		cloneRows(t, sb)
 	}
+	hostRows(t, sb)
 	t.row("Backend:", sb.Backend)
 	tpl := sb.Template.Ref
 	if d := str(sb.Template.Digest); d != "" {
@@ -1260,6 +1279,7 @@ sandpit attach NAME to connect to it.`,
 					fmt.Fprintln(a.out, clean(name))
 				}
 				a.warnFailedPorts(op.Sandbox)
+				a.sharedNote(op.Sandbox)
 				return nil
 			})
 			if a.jsonOut() {
@@ -1319,7 +1339,7 @@ func (a *app) stopCmd() *cobra.Command {
 }
 
 func (a *app) rmCmd() *cobra.Command {
-	var force bool
+	var force, worktree bool
 	cmd := &cobra.Command{
 		Use:     "rm NAME...",
 		Aliases: []string{"remove"},
@@ -1338,7 +1358,17 @@ sandpit-NAME/* with commits that you did not merge stay.
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.`,
+from the last check of the changes: a diff, an apply or a stop.
+
+The Git worktree of --worktree stays, and rm prints the command that removes
+it. With --worktree, rm removes the worktree that is the workspace, and the
+branch when Sandpit made it. It does this only when no work is lost: the
+worktree has no file that is not committed, and another branch or a tag has
+all commits. Else rm says why, and removes nothing, also with --force. The files
+that .gitignore ignores are deleted with the worktree.`,
+		Example: `  sandpit rm claude-my-app
+  sandpit rm -f claude-my-app shell-scratch
+  sandpit rm --worktree claude-my-app-feature-x`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1348,12 +1378,7 @@ from the last check of the changes: a diff, an apply or a stop.`,
 			}
 			ops := []api.Operation{}
 			err = a.each(args, func(name string) error {
-				if !force {
-					if err := a.confirmPending(cmd.Context(), c, name); err != nil {
-						return err
-					}
-				}
-				op, err := a.removeSandbox(cmd.Context(), c, name, force)
+				op, err := a.removeOne(cmd.Context(), c, name, force, worktree)
 				if err != nil {
 					return err
 				}
@@ -1372,18 +1397,15 @@ from the last check of the changes: a diff, an apply or a stop.`,
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about work that is only in the sandbox")
+	cmd.Flags().BoolVar(&worktree, "worktree", false, "remove also the Git worktree that is the workspace, when no work is lost")
 	return cmd
 }
 
-// confirmPending asks before the remove of a sandbox in review mode that
+// confirmPending asks before the remove of a sandbox sb in review mode that
 // has changes that are not applied, and of a sandbox in clone mode with work
 // that is not on the host. It asks only when a remove with no --force can
 // work, so not for a running sandbox: the daemon refuses its remove.
-func (a *app) confirmPending(ctx context.Context, c *client.Client, name string) error {
-	sb, err := c.GetSandbox(ctx, name)
-	if err != nil {
-		return err
-	}
+func (a *app) confirmPending(sb *api.Sandbox, name string, worktree bool) error {
 	if sb.State == api.SandboxStateRunning {
 		return nil
 	}
@@ -1394,7 +1416,11 @@ func (a *app) confirmPending(ctx context.Context, c *client.Client, name string)
 	if q == "" {
 		return nil
 	}
-	return a.confirm(q, "sandpit rm -f "+name)
+	command := "sandpit rm -f "
+	if worktree {
+		command += "--worktree "
+	}
+	return a.confirm(q, command+name)
 }
 
 // reviewText returns the Review row of inspect: the number of changes that
@@ -1423,8 +1449,10 @@ func clock(t time.Time) string {
 	return l.Format("2006-01-02 15:04")
 }
 
-func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, force bool) (*api.Operation, error) {
-	op, err := c.RemoveSandbox(ctx, name, force)
+// removeSandbox removes a sandbox with remove, a method of the client, and
+// waits for the end.
+func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, force bool, remove func(context.Context, string, bool) (*api.Operation, error)) (*api.Operation, error) {
+	op, err := remove(ctx, name, force)
 	if err != nil {
 		var ae *client.Error
 		if !force && errors.As(err, &ae) && ae.Code == client.CodeConflict && ae.Hint == "" {
@@ -1467,7 +1495,9 @@ disks.`,
 			var names []string
 			pending := map[string]int{}
 			clones := []string{}
-			for _, sb := range list {
+			byName := map[string]*api.Sandbox{}
+			for i, sb := range list {
+				byName[sb.Name] = &list[i]
 				if sb.State == api.SandboxStateStopped {
 					names = append(names, sb.Name)
 					if sb.Review != nil && sb.Review.Pending > 0 {
@@ -1513,10 +1543,11 @@ disks.`,
 			}
 			ops := []api.Operation{}
 			err = a.each(names, func(name string) error {
-				op, err := a.removeSandbox(cmd.Context(), c, name, false)
+				op, err := a.removeSandbox(cmd.Context(), c, name, false, c.RemoveSandbox)
 				if err != nil {
 					return err
 				}
+				a.worktreeNote(cmd.Context(), c, byName[name])
 				ops = append(ops, *op)
 				if !a.jsonOut() {
 					fmt.Fprintln(a.out, clean(name))

@@ -651,7 +651,7 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 			var rmErr error
 			if len(names) > 0 {
 				rmErr = a.each(names, func(name string) error {
-					if _, err := a.removeSandbox(ctx, c, name, true); err != nil && !client.IsNotFound(err) {
+					if _, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox); err != nil && !client.IsNotFound(err) {
 						return err
 					}
 					fmt.Fprintln(a.out, clean(name))

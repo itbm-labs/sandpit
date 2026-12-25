@@ -100,7 +100,21 @@ func (c *Client) CheckClone(ctx context.Context, id string) (*api.Sandbox, error
 // RemoveSandbox starts the operation that removes a sandbox and its disk.
 // With force, the daemon also removes a sandbox that runs.
 func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api.Operation, error) {
-	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, &api.DeleteSandboxParams{Force: &force})
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force})
+}
+
+// RemoveSandboxAndWorktree starts the operation that removes a sandbox and
+// the Git worktree that is its workspace. The daemon refuses it when the
+// removal of the worktree loses work, also with force: force is only for a
+// sandbox that runs. An older daemon ignores the option and removes only the
+// sandbox.
+func (c *Client) RemoveSandboxAndWorktree(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	worktree := true
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force, Worktree: &worktree})
+}
+
+func (c *Client) removeSandbox(ctx context.Context, id string, params *api.DeleteSandboxParams) (*api.Operation, error) {
+	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}

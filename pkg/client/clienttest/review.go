@@ -25,6 +25,8 @@ import (
 //
 //   - A sandbox that does not exist gives 404 not_found. A sandbox that is
 //     not in review mode gives 400 invalid_argument.
+//   - A sandbox in clone mode gives the diff and the patch of SetReview, with
+//     ReviewDiff.Clone, also when it is stopped.
 //   - A stopped sandbox of a backend other than gvisor gives 409 conflict
 //     with the hint to start it, because the microVM backends cannot read
 //     the changes of a stopped sandbox. A sandbox in another state that
@@ -151,6 +153,15 @@ func (s *Server) reviewOf(sb *api.Sandbox) *reviewData {
 	return nil
 }
 
+// diffSandbox finds a sandbox for a diff or a patch: a sandbox in clone mode,
+// also stopped, or a sandbox of reviewSandbox. The caller holds s.mu.
+func (s *Server) diffSandbox(w http.ResponseWriter, id string) *api.Sandbox {
+	if sb := s.find(id); sb != nil && sb.Mode == api.Clone {
+		return sb
+	}
+	return s.reviewSandbox(w, id)
+}
+
 // reviewSandbox finds a sandbox for a review call and checks its mode and
 // state. It writes the error and returns nil when the call cannot run.
 // The caller holds s.mu.
@@ -256,7 +267,7 @@ func selectedBy(p string, paths []string) (string, bool) {
 func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.SandboxID, params api.GetSandboxDiffParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sb := s.reviewSandbox(w, id)
+	sb := s.diffSandbox(w, id)
 	if sb == nil {
 		return
 	}
@@ -291,8 +302,10 @@ func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.S
 		out.Workspace = *sb.Workspace
 	}
 	out.Totals = reviewTotals(out.Changes)
-	out.Git, out.Ignored = hiddenChanges(out, params.Git, params.Ignored)
-	if len(paths) == 0 {
+	if sb.Mode != api.Clone {
+		out.Git, out.Ignored = hiddenChanges(out, params.Git, params.Ignored)
+	}
+	if len(paths) == 0 && sb.Mode == api.Review {
 		info := reviewInfo(sb)
 		info.Pending = len(out.Changes)
 		info.CheckedAt = ptr(time.Now().UTC())
@@ -354,7 +367,7 @@ func (s *Server) writePatch(w http.ResponseWriter, id api.SandboxID, reqPaths *[
 		return
 	}
 	s.mu.Lock()
-	sb := s.reviewSandbox(w, id)
+	sb := s.diffSandbox(w, id)
 	if sb == nil {
 		s.mu.Unlock()
 		return

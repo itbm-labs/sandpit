@@ -99,10 +99,19 @@ func (a *app) diffCmd() *cobra.Command {
 	var o diffFlags
 	cmd := &cobra.Command{
 		Use:   "diff NAME [PATH...]",
-		Short: "Show the changes of a sandbox in review mode",
-		Long: `Diff shows the changes of a sandbox in review mode. In review mode, the
-writes of the sandbox go to an overlay, and the host workspace does not
+		Short: "Show the changes of a sandbox in review or clone mode",
+		Long: `Diff shows the changes of a sandbox in review or clone mode. In review mode,
+the writes of the sandbox go to an overlay, and the host workspace does not
 change. Diff compares the overlay with the host workspace as it is now.
+
+In clone mode, diff compares the files of the clone with the newest commit
+that the host repository also has. So the diff has the commits of the agent
+and the files that are not committed, also new files. Diff also gets the
+commits into the host repository, as a stop does, and tells how to merge
+them. For a stopped sandbox, the diff has only the commits.
+
+In direct mode, there is no diff: the sandbox writes to the workspace
+itself. Use git diff in the workspace.
 
 With no PATH, diff shows all changes. A folder selects all the changes in it.
 A relative PATH starts at the current folder when that is in the workspace,
@@ -129,8 +138,8 @@ The other outputs:
     host, x refused) and the path.
   - --format json: the list of changes, with the digests that apply uses.
 
-Two kinds of changes are not in the output. Diff shows a line on stderr that
-tells how many there are:
+In review mode, two kinds of changes are not in the output. Diff shows a line
+on stderr that tells how many there are:
 
   - The changes in .git folders. The Git data of the sandbox is private to
     it, because apply never copies it. To list these changes, use --git with
@@ -143,8 +152,8 @@ Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
 get a warning on stderr.
 
-Diff needs a running sandbox. For the gvisor backend, diff also works on a
-stopped sandbox.`,
+In review mode, diff needs a running sandbox. For the gvisor backend, diff
+also works on a stopped sandbox.`,
 		Example: `  sandpit diff claude-my-app
   sandpit diff claude-my-app --stat
   sandpit diff claude-my-app src/ README.md
@@ -202,6 +211,9 @@ Apply leaves out the changes in .git folders. The Git data of the sandbox is
 private to it. To get Git commits out of a sandbox, use clone mode. Apply
 also leaves out the changes of the paths that .gitignore ignores, for
 example node_modules. To copy them, use --ignored, or give the PATH.
+
+Apply does not work in clone mode. There, fetch and merge the commits of the
+sandbox.
 
 With --discard, apply removes the selected changes from the diff, and does
 not copy them. The next start of the sandbox removes them from the sandbox,
@@ -320,6 +332,9 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		return a.printJSON(d)
 	}
 	a.reviewWarnings(d)
+	if d.Clone != nil && len(d.Changes) > 0 {
+		defer a.cloneDiffNote(ctx, c, name, d.Clone)
+	}
 	defer a.hiddenNotice(d.Git, d.Ignored, name, "Add --ignored to see them.")
 	color := a.useColor(o.color)
 	switch form {
@@ -602,7 +617,7 @@ type statRow struct {
 
 // printStat writes the --stat output, in the layout of git diff --stat:
 // the path, the number of changed lines and a bar of "+" and "-", then a
-// summary line. A binary file shows its sizes.
+// summary line. A binary file shows its sizes, when the daemon gives them.
 func (a *app) printStat(d *api.ReviewDiff, color bool) error {
 	width := 80
 	if a.term.StdoutIsTerminal() {
@@ -616,7 +631,9 @@ func (a *app) printStat(d *api.ReviewDiff, color bool) error {
 		r := statRow{name: review.QuotePath(ch.Path)}
 		if ch.Binary != nil && *ch.Binary {
 			r.count = "Bin"
-			r.binary = fmt.Sprintf("%d -> %d bytes", sideSize(ch.Old), sideSize(ch.New))
+			if hasSize(ch.Old) || hasSize(ch.New) {
+				r.binary = fmt.Sprintf("%d -> %d bytes", sideSize(ch.Old), sideSize(ch.New))
+			}
 		} else {
 			r.add, r.del = max(derefInt(ch.LinesAdded), 0), max(derefInt(ch.LinesDeleted), 0)
 			r.count = strconv.Itoa(r.add + r.del)
@@ -682,6 +699,10 @@ func scaleStat(n, maxChange, width int) int {
 	}
 	return 1 + n*(width-1)/maxChange
 }
+
+// hasSize tells if one side of a change has a size. A diff of a clone has no
+// sizes.
+func hasSize(s *api.ReviewSide) bool { return s != nil && s.Size != nil }
 
 // sideSize returns the size of one side of a change, or 0.
 func sideSize(s *api.ReviewSide) int64 {

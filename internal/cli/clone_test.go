@@ -145,3 +145,58 @@ func TestCloneHint(t *testing.T) {
 		})
 	}
 }
+
+// TestDiffClone checks the output of diff for a sandbox in clone mode.
+func TestDiffClone(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(cloneSandbox("cl", nil))
+	h.srv.CloneCheck = func(sb *api.Sandbox) string {
+		sb.Clone.UnmergedCommits, sb.Clone.UncommittedFiles = ptr(2), ptr(1)
+		return ""
+	}
+	base := strings.Repeat("ab", 20)
+	d := api.ReviewDiff{
+		Clone: &api.CloneDiff{Base: base, Head: strings.Repeat("cd", 20), Branch: ptr("main"), Commits: 2, Uncommitted: true},
+		Changes: []api.ReviewChange{
+			{Path: "a.txt", Kind: api.ReviewChangeKindAdded, New: &api.ReviewSide{Type: api.ReviewSideTypeFile}, LinesAdded: ptr(2), LinesDeleted: ptr(0)},
+			{Path: "b.bin", Kind: api.ReviewChangeKindModified, Binary: ptr(true), New: &api.ReviewSide{Type: api.ReviewSideTypeFile}},
+		},
+	}
+	h.srv.SetReview("cl", d, "diff --git a/a.txt b/a.txt\nnew file mode 100644\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+x\n")
+	h.mustRun(0, "diff", "cl")
+	for _, want := range []string{
+		"The diff has 2 commits of the branch main, after the commit abababababab.",
+		"The diff also has 1 file that is not committed. To merge it with Git, commit it in the sandbox first.",
+		"The branches sandpit-cl/* of /src/repo have the commits. Merge them with: git -C /src/repo merge sandpit-cl/main",
+	} {
+		if !strings.Contains(h.errs(), want) {
+			t.Errorf("stderr has no %q:\n%s", want, h.errs())
+		}
+	}
+	if !strings.HasPrefix(h.out(), "diff --git a/a.txt") || strings.Contains(h.errs(), "ignored paths") {
+		t.Errorf("stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "diff", "cl", "--stat")
+	if !strings.Contains(h.out(), "b.bin | Bin\n") {
+		t.Errorf("stat %q", h.out())
+	}
+
+	// The check does not work: the diff is still good.
+	h.srv.CloneCheck = func(*api.Sandbox) string { return "no check" }
+	h.mustRun(0, "diff", "cl", "--name-only")
+	if h.out() != "a.txt\nb.bin\n" || strings.Contains(h.errs(), "no check") {
+		t.Errorf("stdout %q, stderr %q", h.out(), h.errs())
+	}
+
+	d.Clone.Commits = 0
+	h.srv.SetReview("cl", d, "")
+	h.mustRun(0, "diff", "cl", "--name-only")
+	if want := "These changes are not committed. To merge them with Git, commit them in the sandbox first."; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.srv.SetReview("cl", api.ReviewDiff{Clone: &api.CloneDiff{Uncommitted: true}}, "")
+	h.mustRun(0, "diff", "cl")
+	if h.out() != "" || strings.TrimSpace(h.errs()) != "Sandbox cl has no changes." {
+		t.Errorf("stdout %q, stderr %q", h.out(), h.errs())
+	}
+}
