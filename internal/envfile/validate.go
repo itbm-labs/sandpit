@@ -233,6 +233,9 @@ func (v *validator) spec(s *Spec, field string) {
 	if s.Template != "" && v.text(field+".template", s.Template, maxShortText, false) && strings.ContainsAny(s.Template, " \t") {
 		v.add(field+".template", "the template must have no spaces")
 	}
+	if s.Devcontainer != "" {
+		v.text(field+".devcontainer", s.Devcontainer, maxText, false)
+	}
 	// The file does not know the driver plug-ins of the daemon, so it
 	// accepts each name that can be a plug-in name. The create then
 	// tells when the daemon has no such backend.

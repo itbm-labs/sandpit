@@ -267,6 +267,9 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	if err := a.buildEnvKits(cmd, plan, o.recreate); err != nil {
 		return err
 	}
+	if err := a.buildEnvImages(ctx, cmd, c, plan, o.recreate); err != nil {
+		return err
+	}
 	out := &envOutput{a: a}
 	res, err := envfile.Apply(ctx, c, plan, envfile.ApplyOptions{
 		WaitKits: func(ctx context.Context, op *api.Operation) (*api.Operation, error) {

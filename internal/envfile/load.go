@@ -87,6 +87,11 @@ func parseFile(main source, local *source, o LoadOptions) (*File, error) {
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
+	if !o.Lookup {
+		if err := f.readDevcontainers(); err != nil {
+			return nil, err
+		}
+	}
 	return f, nil
 }
 
@@ -456,7 +461,7 @@ func (d *decoder) sandboxes(n *yaml.Node, field string, f *File) error {
 var specKeys = []string{
 	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows",
 	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp", "display",
-	"kits", "reject_capabilities",
+	"kits", "reject_capabilities", "devcontainer",
 }
 
 func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
@@ -528,6 +533,8 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 			})
 		case "reject_capabilities":
 			s.RejectCapabilities, err = d.list(v, sub)
+		case "devcontainer":
+			s.Devcontainer, err = d.devcontainer(v, sub)
 		}
 		return err
 	})

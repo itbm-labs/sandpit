@@ -32,6 +32,8 @@ const LabelSetup = "io.sandpit.env.setup"
 const (
 	setupPending = "pending"
 	setupDone    = "done"
+	// maxSetupTotal is the largest number of lines in a label.
+	maxSetupTotal = 64
 )
 
 // setupState is the value of LabelSetup.
@@ -63,7 +65,7 @@ func parseSetup(v string) (setupState, bool) {
 	a, b, ok := strings.Cut(f[1], "/")
 	done, err1 := strconv.Atoi(a)
 	total, err2 := strconv.Atoi(b)
-	if !ok || err1 != nil || err2 != nil || done < 0 || done > total || total > MaxSetupLines {
+	if !ok || err1 != nil || err2 != nil || done < 0 || done > total || total > maxSetupTotal {
 		return setupState{}, false
 	}
 	return setupState{state: f[0], done: done, total: total, digest: f[2]}, true

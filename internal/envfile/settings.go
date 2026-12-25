@@ -40,6 +40,9 @@ func settings(s *Spec, req api.SandboxCreate, sensitive []string) []Change {
 	add := func(sensitive bool, format string, args ...any) {
 		out = append(out, Change{Text: fmt.Sprintf(format, args...), Sensitive: sensitive})
 	}
+	if s.Dev != nil {
+		out = append(out, devSettings(s.Dev)...)
+	}
 	if s.Template != "" {
 		// An image of another person has the programs that the agent runs.
 		_, base := officialtemplates.LookupBase(s.Template)

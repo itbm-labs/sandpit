@@ -133,6 +133,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itbm-labs/sandpit/internal/devcontainer"
 )
 
 // FileName is the name of an environment file.
@@ -248,6 +250,12 @@ type Spec struct {
 	// Kits are the kits of the sandbox. Mixin kits add to the agent. A
 	// workload kit comes first and replaces it.
 	Kits []Kit `json:"kits,omitempty"`
+	// Devcontainer uses the devcontainer.json file of the workspace: "."
+	// looks for the file, and all other values are its path.
+	Devcontainer string `json:"devcontainer,omitempty"`
+	// Dev is the content of that file. Its variables, ports, mounts and
+	// commands are in the entry too (devcontainer.go).
+	Dev *devcontainer.Config `json:"devcontainer_file,omitempty"`
 	// RejectCapabilities are the optional capability types of the kits to
 	// turn off.
 	RejectCapabilities []string `json:"reject_capabilities,omitempty"`

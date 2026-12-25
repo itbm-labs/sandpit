@@ -369,6 +369,10 @@ func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Pl
 	updates := slices.Contains(strs(info.Features), api.FeatureUpdateLabels)
 	var errs []error
 	for _, s := range specs {
+		if s.Dev != nil && !slices.Contains(strs(info.Features), api.FeatureBaseImage) {
+			errs = append(errs, f.errAt(join("sandboxes", s.Key)+".devcontainer", "the daemon is older than this program and cannot use a dev container; update Sandpit, then run sandpit daemon restart"))
+			continue
+		}
 		if err := f.checkAgent(ctx, c, s); err != nil {
 			errs = append(errs, err)
 			continue
@@ -433,6 +437,11 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 	it.Drift = drift(req, s, sb)
 	if updates && !slices.Equal(s.AgentArgs, strs(sb.AgentArgs)) {
 		it.Drift = append(it.Drift, Drift{Field: "agent_args", File: argsText(s.AgentArgs), Sandbox: argsText(strs(sb.AgentArgs))})
+	}
+	if s.Dev != nil && sb.Labels != nil {
+		if have := (*sb.Labels)[LabelDevcontainer]; have != DevcontainerLabel(s.Dev) {
+			it.Drift = append(it.Drift, Drift{Field: "devcontainer", File: "version " + DevcontainerLabel(s.Dev), Sandbox: strings.TrimSpace("version " + defaultString(cleanText(have, 32), "none"))})
+		}
 	}
 	if updates {
 		it.planSetup()
@@ -626,6 +635,12 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
 	}
 	f.kitRequest(s, &req)
+	if s.Dev != nil {
+		(*req.Labels)[LabelDevcontainer] = DevcontainerLabel(s.Dev)
+		if s.Dev.Image != "" {
+			req.BaseImage = ptr(s.Dev.Image)
+		}
+	}
 	return req, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/devcontainer"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -129,6 +130,12 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if err != nil {
 		return err
 	}
+	var dev *devcontainer.Config
+	if f.devcontainer != "" {
+		if dev, err = a.readDevcontainer(cmd, f, &req); err != nil {
+			return err
+		}
+	}
 	c, err := a.client()
 	if err != nil {
 		return err
@@ -177,7 +184,14 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	} else {
 		req.StartAgent = ptr(false)
 	}
-	if sb == nil {
+	created := sb == nil
+	if created {
+		if dev != nil {
+			if err := a.applyDevcontainer(ctx, cmd, c, &req, dev); err != nil {
+				return err
+			}
+			req.Start = ptr(false)
+		}
 		if sb, err = a.createSandbox(ctx, c, req); err != nil {
 			return err
 		}
@@ -188,8 +202,17 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if oneRun {
 		start = c.StartSandboxNoAgent
 	}
+	started := sb.State != api.SandboxStateRunning
 	if sb, err = a.ensureRunningWith(ctx, c, sb, start); err != nil {
 		return err
+	}
+	if dev != nil {
+		if created {
+			a.devCreated(ctx, c, sb, dev)
+		}
+		if err := a.devCommands(ctx, c, sb, dev, started); err != nil {
+			return err
+		}
 	}
 	command := "sandpit run " + clean(sb.Agent)
 	if len(paths) > 0 || f.name != "" || f.mode != "" || f.worktree != "" || req.Kits != nil {

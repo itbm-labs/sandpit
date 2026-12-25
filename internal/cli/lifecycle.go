@@ -60,6 +60,9 @@ type createFlags struct {
 	// The flags of run for one run of the agent (see agentRun).
 	prompt string
 	resume bool
+	// devcontainer is the path of a devcontainer.json file, or
+	// devcontainerFind (see devcontainer.go).
+	devcontainer string
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
@@ -934,6 +937,7 @@ sandbox.`,
   sandpit run claude --prompt "fix the failing test"
   git diff | sandpit run claude --prompt "review this change"
   sandpit run codex ~/src/api ~/src/shared
+  sandpit run claude --devcontainer
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
   sandpit run claude --mode review
@@ -949,6 +953,8 @@ sandbox.`,
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
 	cmd.Flags().StringVar(&f.prompt, "prompt", "", "give the agent this one task, with no terminal, and end; - reads the task from the input")
 	cmd.Flags().BoolVar(&f.resume, "continue", false, "go on with the last conversation of the agent in the sandbox")
+	cmd.Flags().StringVar(&f.devcontainer, devcontainerFlag, "", "make the sandbox with the devcontainer.json file of the workspace, or with the file of --devcontainer=PATH")
+	cmd.Flags().Lookup(devcontainerFlag).NoOptDefVal = devcontainerFind
 	return cmd
 }
 

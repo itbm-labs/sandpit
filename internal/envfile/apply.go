@@ -307,6 +307,12 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		return undo(err)
 	}
 	ri.Action = action
+	if d := it.Spec.Dev; d != nil && d.User != "" {
+		_, stderr := a.out.SetupOutput(it.Key)
+		if err := AdoptUser(ctx, a.c, sb.Name, d.User, stderr); err != nil {
+			a.warn(&ri, "cannot give the agent the files of the user "+d.User+" of the image: "+cleanText(err.Error(), 512))
+		}
+	}
 	if len(it.Spec.Setup) > 0 {
 		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, 0, &ri)
 		ri.Setup = n
@@ -378,6 +384,9 @@ const createWait = 5 * time.Minute
 // folders than the plan, it removes the new sandbox again. So the next
 // Apply creates it again and runs the setup.
 func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sandbox, error) {
+	if err := it.checkDevImage(); err != nil {
+		return nil, err
+	}
 	if err := checkPaths(it); err != nil {
 		return nil, err
 	}

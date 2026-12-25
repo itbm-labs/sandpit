@@ -213,11 +213,15 @@ func Load(file, workspace, guest string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := readFile(file)
+	r := &reader{c: &Config{Path: file, Env: map[string]string{}}, workspace: workspace, guest: guest}
+	real, err := r.inWorkspace("the file", file)
 	if err != nil {
 		return nil, err
 	}
-	r := &reader{c: &Config{Path: file, Env: map[string]string{}}, workspace: workspace, guest: guest}
+	data, err := readFile(real)
+	if err != nil {
+		return nil, err
+	}
 	if err := r.read(data); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
