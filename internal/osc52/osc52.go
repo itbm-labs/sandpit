@@ -109,10 +109,14 @@ func (f *Filter) Write(p []byte) (out []byte, texts []string) {
 			case b == esc:
 				// A terminal starts the sequence again.
 				out = append(out, esc)
-			case b < 0x20 && b != can && b != sub:
-				// A terminal does this control character at once and stays
-				// in the sequence.
+			case b < 0x20 && b != can && b != sub || b == 0x7f:
+				// A terminal does this control character at once, or
+				// ignores it, and stays in the sequence.
 				out = append(out, b)
+			case b == 0xc2:
+				// U+009D starts an OSC, also after ESC.
+				out = f.release(out)
+				i--
 			default:
 				out = f.release(out, b)
 			}

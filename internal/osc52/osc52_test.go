@@ -37,6 +37,8 @@ func TestFilter(t *testing.T) {
 		"no padding":     {"\x1b]52;pc;aGk\x07", "", []string{"hi"}},
 		"zeros":          {"\x1b]0052;c;" + hi + "\x07", "", []string{"hi"}},
 		"controls":       {"\x1b\x00]5\x002\x01;c;aG\nk=\x07", "\x00", []string{"hi"}},
+		"delete":         {"\x1b\x7f]52;c;" + hi + "\x07", "\x7f", []string{"hi"}},
+		"escape and c1":  {"\x1b\u009d52;c;" + hi + "\x07\x1b\u00a0", "\x1b\x1b\u00a0", []string{"hi"}},
 		"escape twice":   {"\x1b\x1b]52;c;" + hi + "\x07", "\x1b", []string{"hi"}},
 		"tmux":           {"\x1bPtmux;\x1b\x1b]52;c;" + hi + "\x07\x1b\\", "\x1bPtmux;\x1b\x1b\\", []string{"hi"}},
 		"in a title":     {"\x1b]0;x\x1b]52;c;" + hi + "\x07", "\x1b]0;x", []string{"hi"}},
@@ -90,6 +92,7 @@ func TestFilterLimit(t *testing.T) {
 func FuzzFilter(f *testing.F) {
 	f.Add("a\x1b]52;c;aGk=\x07b", 3)
 	f.Add("\x1bPtmux;\x1b\x1b]52;c;?\x07\x1b\\", 1)
+	f.Add("\x1b\x7f]52;c;?\x07\x1b\u009d52;c;?\x07", 1)
 	f.Add("\u009d052;c;aGk=\u009c\x1b]1337;Copy=:YQ==\x07", 2)
 	f.Fuzz(func(t *testing.T, s string, n int) {
 		if n < 1 || n > 64 || len(s) > 4<<10 {
