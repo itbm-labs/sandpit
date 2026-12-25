@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1149,44 +1148,11 @@ func (s *store) commitAssembled(ctx context.Context, o AssembledOptions, progres
 	}
 	s.mu.Unlock()
 
-	var rootfs, disk string
-	var size, diskBytes int64
-	if !o.Artefacts.NoRootfs {
-		rootfs = filepath.Join(s.rootfsPath, h.Hex)
-		if !isDir(rootfs) {
-			if err := s.unpack(ctx, vmf.Layers, rootfs, emit); err != nil {
-				return nil, err
-			}
-		}
-		size = diskUsage(rootfs)
-	} else {
-		disk, diskBytes, err = s.buildDisk(ctx, h, vmf.Layers, o.Artefacts.Disk, emit)
-		if err != nil {
-			return nil, err
-		}
+	rec, err := s.newRecord(ctx, h, vmf, cfg, o.Artefacts, emit)
+	if err != nil {
+		return nil, err
 	}
-	blobs := []string{d, cfgHash.String()}
-	for _, l := range vmf.Layers {
-		if !slices.Contains(blobs, l.Digest.String()) {
-			blobs = append(blobs, l.Digest.String())
-		}
-	}
-	rec := &record{
-		Template: Template{
-			ID:            h.Hex[:12],
-			Digest:        d,
-			SizeBytes:     size,
-			PulledAt:      time.Now().UTC(),
-			Config:        imageConfig(cfg),
-			RootfsDir:     rootfs,
-			BaseDisk:      disk,
-			BaseDiskBytes: diskBytes,
-			Kit:           info,
-		},
-		MediaType:    string(types.OCIManifestSchema1),
-		ManifestSize: int64(len(rawMf)),
-		Blobs:        blobs,
-	}
+	rec.Kit, rec.ManifestSize = info, int64(len(rawMf))
 	s.mu.Lock()
 	r := s.putLocked(rec)
 	r.Kit = info

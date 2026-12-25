@@ -291,42 +291,11 @@ func (s *store) commitBlobs(ctx context.Context, o CommitOptions, ref, createdBy
 	}
 	s.mu.Unlock()
 
-	var rootfs, disk string
-	var size, diskBytes int64
-	if !o.Artefacts.NoRootfs {
-		rootfs = filepath.Join(s.rootfsPath, h.Hex)
-		if !isDir(rootfs) {
-			if err := s.unpack(ctx, layers, rootfs, emit); err != nil {
-				return nil, nil, err
-			}
-		}
-		size = diskUsage(rootfs)
-	} else {
-		disk, diskBytes, err = s.buildDisk(ctx, h, layers, o.Artefacts.Disk, emit)
-		if err != nil {
-			return nil, nil, err
-		}
+	r, err := s.newRecord(ctx, h, &mf, cfg, o.Artefacts, emit)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	blobs := []string{digest, cfgHash.String()}
-	for _, l := range layers {
-		blobs = append(blobs, l.Digest.String())
-	}
-	r := &record{
-		Template: Template{
-			ID:            h.Hex[:12],
-			Digest:        digest,
-			SizeBytes:     size,
-			PulledAt:      time.Now().UTC(),
-			Config:        imageConfig(cfg),
-			RootfsDir:     rootfs,
-			BaseDisk:      disk,
-			BaseDiskBytes: diskBytes,
-		},
-		MediaType:    string(types.OCIManifestSchema1),
-		ManifestSize: int64(len(rawMf)),
-		Blobs:        blobs,
-	}
+	r.ManifestSize = int64(len(rawMf))
 	s.mu.Lock()
 	r = s.putLocked(r)
 	dangling := s.addRefLocked(r, ref)

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,8 +83,15 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 		return nil, err
 	}
 	// Pulls that make other artefacts do not share a call.
-	key := src.norm + opts.key()
+	return s.share(ctx, src.norm+opts.key(), progress, func(ctx context.Context, emit func(string)) (*Template, error) {
+		return s.doPull(ctx, src, opts, emit)
+	})
+}
 
+// share runs fn, unless a call with the same key runs: then it waits for
+// that call. fn gets a context that ends when the contexts of all callers
+// ended, and a function for its status lines.
+func (s *store) share(ctx context.Context, key string, progress func(string), fn func(ctx context.Context, emit func(string)) (*Template, error)) (*Template, error) {
 	s.mu.Lock()
 	c := s.inflight[key]
 	id, joined := 0, false
@@ -95,19 +103,12 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 		c = &call{done: make(chan struct{}), cancel: cancel, waiters: map[int]func(string){}}
 		id, _ = c.join(progress)
 		s.inflight[key] = c
-		go s.run(pctx, src, key, opts, c)
+		go s.run(pctx, key, c, fn)
 	}
 	s.mu.Unlock()
 
-	if joined && progress != nil {
-		c.mu.Lock()
-		last := c.last
-		c.mu.Unlock()
-		if last != "" {
-			c.emitMu.Lock()
-			progress(last)
-			c.emitMu.Unlock()
-		}
+	if joined {
+		c.replay(progress)
 	}
 
 	select {
@@ -122,8 +123,8 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 	}
 }
 
-func (s *store) run(ctx context.Context, src source, key string, opts PullOptions, c *call) {
-	t, err := s.doPull(ctx, src, opts, c.emit)
+func (s *store) run(ctx context.Context, key string, c *call, fn func(ctx context.Context, emit func(string)) (*Template, error)) {
+	t, err := fn(ctx, c.emit)
 	s.mu.Lock()
 	if s.inflight[key] == c {
 		delete(s.inflight, key)
@@ -274,48 +275,13 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		return nil, nil, fmt.Errorf("write manifest: %w", err)
 	}
 
-	var rootfs string
-	var size int64
-	if !opts.NoRootfs {
-		rootfs = filepath.Join(s.rootfsPath, h.Hex)
-		if !isDir(rootfs) {
-			if err := s.unpack(ctx, mf.Layers, rootfs, emit); err != nil {
-				return nil, nil, err
-			}
-		}
-		size = diskUsage(rootfs)
-	}
 	// With NoRootfs, the store has no record of the digest here (else the
-	// pull is up to date). The base disk comes first, so that the record
-	// has an artefact when it appears.
-	var disk string
-	var diskBytes int64
-	if opts.NoRootfs {
-		disk, diskBytes, err = s.buildDisk(ctx, h, mf.Layers, opts.Disk, emit)
-		if err != nil {
-			return nil, nil, err
-		}
+	// pull is up to date).
+	r, err := s.newRecord(ctx, h, mf, cfg, opts, emit)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	blobs := []string{digest, mf.Config.Digest.String()}
-	for _, l := range mf.Layers {
-		blobs = append(blobs, l.Digest.String())
-	}
-	r := &record{
-		Template: Template{
-			ID:            h.Hex[:12],
-			Digest:        digest,
-			SizeBytes:     size,
-			PulledAt:      time.Now().UTC(),
-			Config:        imageConfig(cfg),
-			RootfsDir:     rootfs,
-			BaseDisk:      disk,
-			BaseDiskBytes: diskBytes,
-		},
-		MediaType:    string(mediaType),
-		ManifestSize: int64(len(rawMf)),
-		Blobs:        blobs,
-	}
+	r.MediaType, r.ManifestSize = string(mediaType), int64(len(rawMf))
 	s.mu.Lock()
 	r = s.putLocked(r)
 	var dangling []string
@@ -331,6 +297,40 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		t, err = s.ensureDisk(ctx, digest, opts.Disk, emit)
 	}
 	return t, dangling, err
+}
+
+// newRecord makes the artefacts that opts select for the image with digest
+// h, and returns a record of the image with no reference and no manifest
+// size. The artefacts come first, so that a record has an artefact when it
+// appears. The caller holds the digest lock and s.blobMu for reading, and
+// the blobs are in the store.
+func (s *store) newRecord(ctx context.Context, h v1.Hash, mf *v1.Manifest, cfg *v1.ConfigFile, opts PullOptions, emit func(string)) (*record, error) {
+	r := &record{
+		Template:  Template{ID: h.Hex[:12], Digest: h.String(), Config: imageConfig(cfg)},
+		MediaType: string(types.OCIManifestSchema1),
+		Blobs:     []string{h.String(), mf.Config.Digest.String()},
+	}
+	for _, l := range mf.Layers {
+		if d := l.Digest.String(); !slices.Contains(r.Blobs, d) {
+			r.Blobs = append(r.Blobs, d)
+		}
+	}
+	if opts.NoRootfs {
+		var err error
+		if r.BaseDisk, r.BaseDiskBytes, err = s.buildDisk(ctx, h, mf.Layers, opts.Disk, emit); err != nil {
+			return nil, err
+		}
+	} else {
+		r.RootfsDir = filepath.Join(s.rootfsPath, h.Hex)
+		if !isDir(r.RootfsDir) {
+			if err := s.unpack(ctx, mf.Layers, r.RootfsDir, emit); err != nil {
+				return nil, err
+			}
+		}
+		r.SizeBytes = diskUsage(r.RootfsDir)
+	}
+	r.PulledAt = time.Now().UTC()
+	return r, nil
 }
 
 // dropDangling removes templates that lost their last reference, when no
