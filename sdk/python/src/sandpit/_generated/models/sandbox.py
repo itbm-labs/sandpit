@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
     from ..models.display_size import DisplaySize
+    from ..models.model_server import ModelServer
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -104,6 +105,9 @@ class Sandbox:
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made.
+        model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
+            Ollama, a server on the network, or OpenRouter.
+        ask (bool | Unset): True when the agent session keeps the permission prompts of the agent.
     """
 
     id: str
@@ -137,6 +141,8 @@ class Sandbox:
     review: ReviewInfo | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
+    model: ModelServer | Unset = UNSET
+    ask: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -240,6 +246,12 @@ class Sandbox:
         if not isinstance(self.helper, Unset):
             helper = self.helper.to_dict()
 
+        model: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.model, Unset):
+            model = self.model.to_dict()
+
+        ask = self.ask
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -298,6 +310,10 @@ class Sandbox:
             field_dict["kit"] = kit
         if helper is not UNSET:
             field_dict["helper"] = helper
+        if model is not UNSET:
+            field_dict["model"] = model
+        if ask is not UNSET:
+            field_dict["ask"] = ask
 
         return field_dict
 
@@ -306,6 +322,7 @@ class Sandbox:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.model_server import ModelServer  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -446,6 +463,15 @@ class Sandbox:
         else:
             helper = SandboxHelper.from_dict(_helper)
 
+        _model = d.pop("model", UNSET)
+        model: ModelServer | Unset
+        if isinstance(_model, Unset):
+            model = UNSET
+        else:
+            model = ModelServer.from_dict(_model)
+
+        ask = d.pop("ask", UNSET)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -478,6 +504,8 @@ class Sandbox:
             review=review,
             kit=kit,
             helper=helper,
+            model=model,
+            ask=ask,
         )
 
         sandbox.additional_properties = d

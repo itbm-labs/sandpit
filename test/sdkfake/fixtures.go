@@ -94,6 +94,7 @@ func loadFixtures(fake *clienttest.Server) {
 
 	fake.Lock()
 	defer fake.Unlock()
+	fake.Models = map[string][]api.ModelInfo{"ollama": {{Name: "coder:30b", ContextWindow: ptr(65536)}, {Name: "tiny:latest"}}}
 	fake.CPUUsage[idClaude] = int64(42 * time.Second)
 	fake.Templates = []api.Template{
 		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: fixtureTime.Add(-48 * time.Hour), InUse: true},

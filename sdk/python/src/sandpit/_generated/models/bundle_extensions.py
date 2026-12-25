@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.bundle_agent_extension import BundleAgentExtension
     from ..models.bundle_kit_extension import BundleKitExtension
 
 
@@ -21,9 +22,11 @@ class BundleExtensions:
     Attributes:
         kit (BundleKitExtension | Unset): The kits of a sandbox in a move bundle. The target daemon needs a grant for
             them.
+        agent (BundleAgentExtension | Unset): The settings of the agent of a sandbox in a move bundle.
     """
 
     kit: BundleKitExtension | Unset = UNSET
+    agent: BundleAgentExtension | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,16 +34,23 @@ class BundleExtensions:
         if not isinstance(self.kit, Unset):
             kit = self.kit.to_dict()
 
+        agent: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.agent, Unset):
+            agent = self.agent.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
         if kit is not UNSET:
             field_dict["kit"] = kit
+        if agent is not UNSET:
+            field_dict["agent"] = agent
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.bundle_agent_extension import BundleAgentExtension  # noqa: PLC0415
         from ..models.bundle_kit_extension import BundleKitExtension  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -51,8 +61,16 @@ class BundleExtensions:
         else:
             kit = BundleKitExtension.from_dict(_kit)
 
+        _agent = d.pop("agent", UNSET)
+        agent: BundleAgentExtension | Unset
+        if isinstance(_agent, Unset):
+            agent = UNSET
+        else:
+            agent = BundleAgentExtension.from_dict(_agent)
+
         bundle_extensions = cls(
             kit=kit,
+            agent=agent,
         )
 
         bundle_extensions.additional_properties = d

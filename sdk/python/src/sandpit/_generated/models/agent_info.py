@@ -54,6 +54,11 @@ class AgentInfo:
                 conversation. Set only when the agent file gives them.
             permission_flags (list[str] | Unset): The flags that let the agent work with no question to the user. They are a
                 part of `command` and of `prompt`.
+            can_ask (bool | Unset): True when a sandbox can keep the permission prompts of the agent (`ask` of
+                `createSandbox`).
+            model_providers (list[str] | Unset): The model providers that a sandbox can give the agent (`model` of
+                `createSandbox`). Not set when the agent cannot use another model
+                server.
             services (list[str] | Unset): The credential services of the agent.
             hosts (list[str] | Unset): The host patterns that the network policy allows for the agent.
             env (AgentInfoEnv | Unset): The environment variables that the agent gives the sandbox.
@@ -79,6 +84,8 @@ class AgentInfo:
     prompt: list[str] | Unset = UNSET
     resume: list[str] | Unset = UNSET
     permission_flags: list[str] | Unset = UNSET
+    can_ask: bool | Unset = UNSET
+    model_providers: list[str] | Unset = UNSET
     services: list[str] | Unset = UNSET
     hosts: list[str] | Unset = UNSET
     env: AgentInfoEnv | Unset = UNSET
@@ -128,6 +135,12 @@ class AgentInfo:
         permission_flags: list[str] | Unset = UNSET
         if not isinstance(self.permission_flags, Unset):
             permission_flags = self.permission_flags
+
+        can_ask = self.can_ask
+
+        model_providers: list[str] | Unset = UNSET
+        if not isinstance(self.model_providers, Unset):
+            model_providers = self.model_providers
 
         services: list[str] | Unset = UNSET
         if not isinstance(self.services, Unset):
@@ -191,6 +204,10 @@ class AgentInfo:
             field_dict["resume"] = resume
         if permission_flags is not UNSET:
             field_dict["permission_flags"] = permission_flags
+        if can_ask is not UNSET:
+            field_dict["can_ask"] = can_ask
+        if model_providers is not UNSET:
+            field_dict["model_providers"] = model_providers
         if services is not UNSET:
             field_dict["services"] = services
         if hosts is not UNSET:
@@ -247,6 +264,10 @@ class AgentInfo:
 
         permission_flags = cast(list[str], d.pop("permission_flags", UNSET))
 
+        can_ask = d.pop("can_ask", UNSET)
+
+        model_providers = cast(list[str], d.pop("model_providers", UNSET))
+
         services = cast(list[str], d.pop("services", UNSET))
 
         hosts = cast(list[str], d.pop("hosts", UNSET))
@@ -295,6 +316,8 @@ class AgentInfo:
             prompt=prompt,
             resume=resume,
             permission_flags=permission_flags,
+            can_ask=can_ask,
+            model_providers=model_providers,
             services=services,
             hosts=hosts,
             env=env,

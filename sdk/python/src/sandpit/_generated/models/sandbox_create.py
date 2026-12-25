@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.display_size import DisplaySize
     from ..models.kit_options import KitOptions
     from ..models.kit_ref_args import KitRefArgs
+    from ..models.model_server import ModelServer
     from ..models.mount import Mount
     from ..models.resources import Resources
     from ..models.sandbox_create_env import SandboxCreateEnv
@@ -92,6 +93,12 @@ class SandboxCreate:
             setting `mcp.gateway` is on. False turns the gateway off for
             this sandbox.
              Default: True.
+        model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
+            Ollama, a server on the network, or OpenRouter.
+        ask (bool | Unset): Keep the permission prompts of the agent in its agent session.
+            With no `ask`, a new sandbox gets the value of the setting
+            `agent_ask`, and a sandbox that exists keeps its value. A create
+            that uses a stopped sandbox changes the value.
     """
 
     agent: str
@@ -114,6 +121,8 @@ class SandboxCreate:
     reject_capabilities: list[str] | Unset = UNSET
     kit_options: KitOptions | Unset = UNSET
     mcp: bool | Unset = True
+    model: ModelServer | Unset = UNSET
+    ask: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -187,6 +196,12 @@ class SandboxCreate:
 
         mcp = self.mcp
 
+        model: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.model, Unset):
+            model = self.model.to_dict()
+
+        ask = self.ask
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -232,6 +247,10 @@ class SandboxCreate:
             field_dict["kit_options"] = kit_options
         if mcp is not UNSET:
             field_dict["mcp"] = mcp
+        if model is not UNSET:
+            field_dict["model"] = model
+        if ask is not UNSET:
+            field_dict["ask"] = ask
 
         return field_dict
 
@@ -240,6 +259,7 @@ class SandboxCreate:
         from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.kit_options import KitOptions  # noqa: PLC0415
         from ..models.kit_ref_args import KitRefArgs  # noqa: PLC0415
+        from ..models.model_server import ModelServer  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
         from ..models.sandbox_create_env import SandboxCreateEnv  # noqa: PLC0415
@@ -336,6 +356,15 @@ class SandboxCreate:
 
         mcp = d.pop("mcp", UNSET)
 
+        _model = d.pop("model", UNSET)
+        model: ModelServer | Unset
+        if isinstance(_model, Unset):
+            model = UNSET
+        else:
+            model = ModelServer.from_dict(_model)
+
+        ask = d.pop("ask", UNSET)
+
         sandbox_create = cls(
             agent=agent,
             name=name,
@@ -357,6 +386,8 @@ class SandboxCreate:
             reject_capabilities=reject_capabilities,
             kit_options=kit_options,
             mcp=mcp,
+            model=model,
+            ask=ask,
         )
 
         sandbox_create.additional_properties = d

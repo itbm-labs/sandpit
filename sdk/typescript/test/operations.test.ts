@@ -100,6 +100,7 @@ const cases: Case[] = [
   { op: "getAgent", status: 200, call: (s) => s.agent("claude"), path: "/v1/agents/claude" },
   { op: "addAgent", status: 201, call: (s) => s.addAgent({ definition: "version: 1", replace: true }), path: "/v1/agents", body: { definition: "version: 1", replace: true } },
   { op: "removeAgent", status: 204, call: (s) => s.removeAgent("mine"), path: "/v1/agents/mine" },
+  { op: "checkModel", status: 200, call: (s) => s.checkModel({ agent: "claude", model: { provider: "ollama" }, list: true }), path: "/v1/models/check", body: { agent: "claude", model: { provider: "ollama" }, list: true } },
   { op: "listKits", status: 200, call: (s) => s.listKits(), path: "/v1/kits" },
   { op: "pullKit", status: 202, call: (s) => s.pullKit("ghcr.io/x/kit:1"), path: "/v1/kits/pull", body: { ref: "ghcr.io/x/kit:1" } },
   { op: "inspectKit", status: 200, call: (s) => s.inspectKit({ ref: "k" } as never), path: "/v1/kits/inspect" },

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
 from ._generated.api.agents import add_agent as _add_agent
+from ._generated.api.agents import check_model as _check_model
 from ._generated.api.agents import get_agent as _get_agent
 from ._generated.api.agents import list_agents as _list_agents
 from ._generated.api.agents import remove_agent as _remove_agent
@@ -139,6 +140,8 @@ from ._generated.models import (
     McpServerList,
     McpServerSpec,
     MirrorClear,
+    ModelCheck,
+    ModelCheckResult,
     NetworkRecord,
     Operation,
     OrgPolicy,
@@ -653,6 +656,10 @@ def add_agent(req: AgentAdd | Mapping[str, Any], key: str) -> Call[AgentInfo]:
 
 def remove_agent(name: str) -> Call[None]:
     return _empty(_remove_agent._get_kwargs(name))
+
+
+def check_model(req: ModelCheck | Mapping[str, Any]) -> Call[ModelCheckResult]:
+    return _json(_check_model._get_kwargs(body=model(ModelCheck, req)), 200, ModelCheckResult.from_dict)
 
 
 # Kits.

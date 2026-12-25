@@ -1701,6 +1701,7 @@ endpoints:
 | Stop the daemon | `ShutdownDaemon(ctx)` |
 | Import a template from a tar stream | `ImportTemplate(ctx, r, client.ImportTemplateOptions{Format: ..., Tag: ...})` |
 | List, get, add and remove agents | `ListAgents(ctx)`, `Agent(ctx, name)`, `AddAgent(ctx, api.AgentAdd{...})`, `RemoveAgent(ctx, name)` |
+| Check a model server, or list its models | `CheckModel(ctx, api.ModelCheck{...})` |
 | List, pull, inspect and remove kits | `ListKits(ctx)`, `PullKit(ctx, ref)`, `InspectKit(ctx, api.KitInspectRequest{...})`, `RemoveKit(ctx, id)` |
 | List, give and remove kit grants | `ListKitGrants(ctx)`, `PutKitGrant(ctx, api.KitGrantRequest{...})`, `DeleteKitGrant(ctx, id)` |
 | List and remove the volumes and host folders of kits | `ListVolumes(ctx, params)`, `RemoveVolume(ctx, name, params)`, `ListHostMounts(ctx, params)`, `RemoveHostMount(ctx, id)` |

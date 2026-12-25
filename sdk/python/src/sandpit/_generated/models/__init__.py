@@ -19,6 +19,7 @@ from .backend_info import BackendInfo
 from .backend_info_details import BackendInfoDetails
 from .backend_info_kind import BackendInfoKind
 from .browser_approval import BrowserApproval
+from .bundle_agent_extension import BundleAgentExtension
 from .bundle_disk import BundleDisk
 from .bundle_extensions import BundleExtensions
 from .bundle_kit_extension import BundleKitExtension
@@ -106,6 +107,10 @@ from .mcp_tool import McpTool
 from .mcp_transport import McpTransport
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
+from .model_check import ModelCheck
+from .model_check_result import ModelCheckResult
+from .model_info import ModelInfo
+from .model_server import ModelServer
 from .mount import Mount
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
@@ -236,6 +241,7 @@ __all__ = (
     "BackendInfoDetails",
     "BackendInfoKind",
     "BrowserApproval",
+    "BundleAgentExtension",
     "BundleDisk",
     "BundleExtensions",
     "BundleKitExtension",
@@ -323,6 +329,10 @@ __all__ = (
     "McpTransport",
     "MirrorClear",
     "MirrorInfo",
+    "ModelCheck",
+    "ModelCheckResult",
+    "ModelInfo",
+    "ModelServer",
     "Mount",
     "NetworkRecord",
     "NetworkRecordDecision",

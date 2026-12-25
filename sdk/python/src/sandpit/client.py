@@ -51,6 +51,8 @@ from ._generated.models import (
     McpLoginRequest,
     McpServer,
     McpServerSpec,
+    ModelCheck,
+    ModelCheckResult,
     NetworkRecord,
     Operation,
     OrgPolicy,
@@ -1310,6 +1312,10 @@ class Client(_Common):
         """Remove the agent file of an agent."""
         self._execute(_ops.remove_agent(name))
 
+    def check_model(self, req: ModelCheck | Mapping[str, Any]) -> ModelCheckResult:
+        """Check the model server of a new sandbox. With list, get the models of the server."""
+        return self._execute(_ops.check_model(req))
+
     # Kits.
 
     def list_kits(self) -> list[Kit]:
@@ -2031,6 +2037,10 @@ class AsyncClient(_Common):
     async def remove_agent(self, name: str) -> None:
         """Remove the agent file of an agent."""
         await self._execute(_ops.remove_agent(name))
+
+    async def check_model(self, req: ModelCheck | Mapping[str, Any]) -> ModelCheckResult:
+        """Check the model server of a new sandbox. With list, get the models of the server."""
+        return await self._execute(_ops.check_model(req))
 
     async def list_kits(self) -> list[Kit]:
         """List the kits in the kit store."""

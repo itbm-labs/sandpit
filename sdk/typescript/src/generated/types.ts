@@ -35,6 +35,9 @@ export type BackendInfo = components["schemas"]["BackendInfo"];
 /** The schema BrowserApproval of the API. */
 export type BrowserApproval = components["schemas"]["BrowserApproval"];
 
+/** The schema BundleAgentExtension of the API. */
+export type BundleAgentExtension = components["schemas"]["BundleAgentExtension"];
+
 /** The schema BundleDisk of the API. */
 export type BundleDisk = components["schemas"]["BundleDisk"];
 
@@ -202,6 +205,18 @@ export type MirrorClear = components["schemas"]["MirrorClear"];
 
 /** The schema MirrorInfo of the API. */
 export type MirrorInfo = components["schemas"]["MirrorInfo"];
+
+/** The schema ModelCheck of the API. */
+export type ModelCheck = components["schemas"]["ModelCheck"];
+
+/** The schema ModelCheckResult of the API. */
+export type ModelCheckResult = components["schemas"]["ModelCheckResult"];
+
+/** The schema ModelInfo of the API. */
+export type ModelInfo = components["schemas"]["ModelInfo"];
+
+/** The schema ModelServer of the API. */
+export type ModelServer = components["schemas"]["ModelServer"];
 
 /** The schema Mount of the API. */
 export type Mount = components["schemas"]["Mount"];

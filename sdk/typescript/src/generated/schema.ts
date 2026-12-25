@@ -1304,6 +1304,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/models/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a model server for an agent.
+         * @description Does the check of `createSandbox` for the model server of a new
+         *     sandbox, and makes no sandbox. The answer has the server and the
+         *     model that the sandbox gets, and the models of the server.
+         *
+         *     The error is the error of the create: `unavailable` when the server
+         *     does not answer, and `invalid_argument` when it does not have the
+         *     model or when the agent cannot use it. The message names the server
+         *     and the model. As for `createSandbox`, a server that is not
+         *     OpenRouter with its usual URL needs a token with the scope `admin`.
+         */
+        post: operations["checkModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{name}": {
         parameters: {
             query?: never;
@@ -2124,6 +2152,85 @@ export interface components {
              * @default true
              */
             mcp?: boolean;
+            /**
+             * @description The model server that the agent uses, in the place of its own
+             *     model service. It is fixed at create. With no `model`, the
+             *     setting `agent_models` applies. The provider `none` selects the
+             *     model service of the agent. The daemon asks the server for its
+             *     models, and the create fails when the server does not answer or
+             *     does not have the model. A server that is not OpenRouter with
+             *     its usual URL needs a token with the scope `admin`.
+             */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description Keep the permission prompts of the agent in its agent session.
+             *     With no `ask`, a new sandbox gets the value of the setting
+             *     `agent_ask`, and a sandbox that exists keeps its value. A create
+             *     that uses a stopped sandbox changes the value.
+             */
+            ask?: boolean;
+        };
+        /**
+         * @description A model server for an agent: a server on the daemon host, for example
+         *     Ollama, a server on the network, or OpenRouter.
+         */
+        ModelServer: {
+            /**
+             * @description The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+             *     `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+             *     create, an empty value selects the provider of the setting
+             *     `agent_models`, and `none` selects the model service of the agent.
+             */
+            provider?: string;
+            /**
+             * @description The name of the model on the server. In a create, an empty value
+             *     selects the only model of a local server.
+             */
+            name?: string;
+            /**
+             * @description The URL of the server, as a program on the daemon host uses it,
+             *     for example `http://localhost:11434`. In a create, an empty value
+             *     selects the usual address of the provider.
+             */
+            base_url?: string;
+            /**
+             * @description The context window of the model in tokens. In a create, 0 selects
+             *     the value that the server tells. Not set in a sandbox when the
+             *     daemon does not know it.
+             */
+            context_window?: number;
+        };
+        ModelCheck: {
+            /** @description The name of the agent, as in `createSandbox`. */
+            agent: string;
+            /** @description The model server, as in `createSandbox`. */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description Get only the models of the server. A model name that is empty,
+             *     or that the server does not have, is then no error.
+             * @default false
+             */
+            list?: boolean;
+        };
+        ModelCheckResult: {
+            /**
+             * @description The model server of a new sandbox. Not set when the agent uses
+             *     its own model service.
+             */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description The models of the server. Not set when the server does not give
+             *     them, for example because the list needs a key. The names come
+             *     from the server, so they are untrusted.
+             */
+            models?: components["schemas"]["ModelInfo"][];
+            /** @description The warnings that the new sandbox gets. */
+            warnings?: string[];
+        };
+        ModelInfo: {
+            name: string;
+            /** @description The context window in tokens. Not set when the server does not tell it. */
+            context_window?: number;
         };
         /**
          * @description SSH agent forwarding for a sandbox. The settings are fixed when the
@@ -2235,6 +2342,10 @@ export interface components {
             review?: components["schemas"]["ReviewInfo"];
             kit?: components["schemas"]["SandboxKitSummary"];
             helper?: components["schemas"]["SandboxHelper"];
+            /** @description The model server of the agent. Not set when the agent uses its own model service. */
+            model?: components["schemas"]["ModelServer"];
+            /** @description True when the agent session keeps the permission prompts of the agent. */
+            ask?: boolean;
         };
         TemplateRef: {
             ref: string;
@@ -3094,6 +3205,14 @@ export interface components {
             resume?: string[];
             /** @description The flags that let the agent work with no question to the user. They are a part of `command` and of `prompt`. */
             permission_flags?: string[];
+            /** @description True when a sandbox can keep the permission prompts of the agent (`ask` of `createSandbox`). */
+            can_ask?: boolean;
+            /**
+             * @description The model providers that a sandbox can give the agent (`model` of
+             *     `createSandbox`). Not set when the agent cannot use another model
+             *     server.
+             */
+            model_providers?: string[];
             /** @description The credential services of the agent. */
             services?: string[];
             /** @description The host patterns that the network policy allows for the agent. */
@@ -3631,6 +3750,14 @@ export interface components {
         };
         BundleExtensions: {
             kit?: components["schemas"]["BundleKitExtension"];
+            agent?: components["schemas"]["BundleAgentExtension"];
+        };
+        /** @description The settings of the agent of a sandbox in a move bundle. */
+        BundleAgentExtension: {
+            /** @description The model server of the agent. A server on localhost is then a server on the target host. */
+            model?: components["schemas"]["ModelServer"];
+            /** @description True when the agent keeps its permission prompts. */
+            ask?: boolean;
         };
         /**
          * @description The first member of a move bundle (`sandpit-move.json`, at most
@@ -5766,6 +5893,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelCheck"];
+            };
+        };
+        responses: {
+            /** @description The model server. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCheckResult"];
                 };
             };
             default: components["responses"]["Error"];

@@ -38,6 +38,8 @@ import type {
   McpLoginRequest,
   McpServer,
   McpServerSpec,
+  ModelCheck,
+  ModelCheckResult,
   NetworkRecord,
   Operation,
   OrgPolicy,
@@ -1356,6 +1358,11 @@ export class Sandpit {
   /** removeAgent removes the agent file of an agent. */
   async removeAgent(name: string, o: CallOptions = {}): Promise<void> {
     return this.#empty(this.api.DELETE("/v1/agents/{name}", { params: { path: { name } }, signal: o.signal }));
+  }
+
+  /** checkModel checks the model server of a new sandbox. With list, it gets the models of the server. */
+  async checkModel(req: ModelCheck, o: CallOptions = {}): Promise<ModelCheckResult> {
+    return this.#json(200, this.api.POST("/v1/models/check", { body: req, signal: o.signal }));
   }
 
   // Kits, kit grants, host mounts and volumes.
