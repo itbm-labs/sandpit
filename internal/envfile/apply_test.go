@@ -345,11 +345,19 @@ func (h *hookTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // TestApplyCreateInterrupted checks that Ctrl-C during the wait for a
 // create removes the new sandbox after the create ends, so that the next
 // Apply creates it again and runs the setup.
+//
+// A new daemon cancels the create. An older one completes it first.
 func TestApplyCreateInterrupted(t *testing.T) {
+	t.Run("new", func(t *testing.T) { testCreateInterrupted(t, false) })
+	t.Run("old", func(t *testing.T) { testCreateInterrupted(t, true) })
+}
+
+func testCreateInterrupted(t *testing.T, old bool) {
 	e := newTestEnv(t)
 	rec := e.recorder(t)
 	e.srv.Lock()
 	e.srv.OpPolls = 3
+	e.srv.NoCancelCreate = old
 	e.srv.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -384,7 +392,7 @@ func TestApplyCreateInterrupted(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d sandboxes stay; output %q", n, out.text())
 	}
-	if text := out.text(); !strings.Contains(text, "Waiting for the end of the create") || !strings.Contains(text, "Removing the new sandbox") {
+	if text := out.text(); !strings.Contains(text, "Waiting for the end of the create") || strings.Contains(text, "Removing the new sandbox") != old {
 		t.Fatalf("output %q", text)
 	}
 	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
@@ -393,6 +401,46 @@ func TestApplyCreateInterrupted(t *testing.T) {
 	}
 	if got := rec.list(); len(got) != 1 {
 		t.Fatalf("commands %q", got)
+	}
+}
+
+// Apply shows each new progress text of the create and the start: a create
+// can download a template for minutes.
+func TestApplyProgress(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	e.srv.Lock()
+	e.srv.OpPolls = 3
+	e.srv.Unlock()
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n")
+	out := &fakeOutput{}
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Output: out}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.text()
+	if want := "web: Creating the sandbox\nweb: step 1\nweb: step 2\nweb: step 3\nweb: Starting sandbox "; !strings.Contains(text, want) {
+		t.Errorf("output %q, want %q", text, want)
+	}
+	if n := strings.Count(text, "web: step 2\n"); n != 2 {
+		t.Errorf("%d lines of step 2, want one for the create and one for the start: %q", n, text)
+	}
+}
+
+// CreateError changes the error of a create.
+func TestApplyCreateError(t *testing.T) {
+	e := newTestEnv(t)
+	e.srv.Lock()
+	e.srv.RefuseCreate = &api.Error{Code: "not_found", Message: "no template"}
+	e.srv.Unlock()
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n")
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{CreateError: func(_ context.Context, err error) error {
+		if !client.IsNotFound(err) {
+			t.Errorf("error %v", err)
+		}
+		return errors.New("start the daemon again")
+	}})
+	if err == nil || err.Error() != "web: start the daemon again" || res.Items[0].Error != "start the daemon again" {
+		t.Errorf("Apply = %+v, %v", res, err)
 	}
 }
 
