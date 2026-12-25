@@ -199,6 +199,9 @@ in the workspace folder.
   for you, or it finished. `sandpit ls` shows it, and you get a
   notification when the agent needs you. See
   [Agent status and notifications](agent-status.md).
+- When the sandbox stops, Sandpit copies the conversations of the agent to
+  a history on the host. You can read them and continue them after you
+  remove the sandbox. See [Conversation history](history.md).
 
 ## Template
 

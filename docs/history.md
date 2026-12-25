@@ -1,0 +1,198 @@
+# Conversation history
+
+This page explains how Sandpit keeps the conversations of the agents after
+a sandbox stops or goes: how to list, read, continue and export them, how to
+remove them, and which risks they have.
+
+An agent keeps its conversations on the disk of its sandbox. `sandpit rm`
+removes this disk. So that you do not lose your work, Sandpit copies the
+conversations to a history on your computer first.
+
+## Continue the last conversation
+
+1. Remove the old sandbox, for example to use a new template:
+
+   ```console
+   $ sandpit rm -f claude-my-app
+   claude-my-app
+   3 conversations of claude-my-app stay in the history. To see them, run: sandpit history ls --sandbox 4be1c07a92d3
+   ```
+
+2. Make a new sandbox in the same folder with `--continue`:
+
+   ```console
+   $ cd ~/src/my-app
+   $ sandpit run claude --continue
+   ```
+
+The new sandbox gets the last conversation of this agent in this folder.
+The agent opens it and continues.
+
+- When the history has no conversation for the folder, the agent starts a
+  new one.
+- When a sandbox of the folder exists, it has its own conversations.
+  `--continue` then changes nothing. Use the command of the agent, for
+  example `/resume` in Claude Code.
+- `--continue` needs a workspace folder, and it does not work with
+  `--worktree`. For another sandbox, use
+  [`sandpit history restore`](#copy-a-conversation-to-a-sandbox).
+
+## List and read conversations
+
+```console
+$ sandpit history ls --workspace .
+$ sandpit history show 3f9a2c41d0be | less
+```
+
+- `ls` shows the last conversation first. Select conversations with
+  `--workspace`, `--agent` and `--sandbox`.
+- `CONTINUE` is `yes` when `--continue` can open the conversation.
+- `show` writes the conversation as Markdown: the messages, the calls of
+  the tools and the start of their results. It does not show the thoughts
+  of the model. It works for Claude Code and Codex.
+- The start of an ID is enough when only one ID starts with it. Give at
+  least 4 characters.
+
+To write a conversation to a file, use `export`:
+
+```console
+$ sandpit history export 3f9a2c41d0be -o conversation.md
+$ sandpit history export 3f9a2c41d0be --files -o conversation.tar
+```
+
+With `--files`, you get the original files of the agent in a tar archive.
+Only you can read the new file. `export` never replaces a file.
+
+## Copy a conversation to a sandbox
+
+```console
+$ sandpit history restore 3f9a2c41d0be claude-my-app
+```
+
+The sandbox must have the same agent. The command starts a stopped sandbox.
+It never replaces a conversation of the sandbox. Then open the conversation
+with the command of the agent, for example `/resume`.
+
+## Which conversations Sandpit keeps
+
+| Agent | Kept | `sandpit history show` | Files in the home folder of the agent |
+| --- | --- | --- | --- |
+| `claude` | Yes | Yes | `.claude/projects/` |
+| `codex` | Yes | Yes | `.codex/sessions/` |
+| `gemini` | Yes | No | `.gemini/tmp/PROJECT/chats/` |
+| `copilot` | Yes | No | `.copilot/session-state/` |
+| Other agents | No | No | |
+
+- OpenCode and Kiro keep all their conversations in one database. A copy of
+  a database that a program changes can be damaged, so Sandpit does not
+  copy it.
+- Sandpit does not keep the conversations of a sandbox with
+  [kits](kits.md), because a kit selects the agent and its folders.
+- Sandpit copies only the files of the conversations. It does not copy the
+  login, the settings, the memory or the plug-ins of the agent.
+
+Sandpit copies the conversations at these times:
+
+- Before a sandbox stops. A stop with `--timeout 0` kills the sandbox at
+  once and copies nothing.
+- Before `sandpit rm -f` removes a running sandbox.
+
+When a sandbox crashed or the computer lost its power, the history has the
+conversations of the last stop. To get the newest ones, start the sandbox
+and stop it again before you remove it. A stopped sandbox has all its
+conversations in the history already.
+
+The copy takes at most 10 seconds. When `sandpit rm -f` cannot copy all
+conversations, it shows a warning and removes the sandbox.
+
+## Settings and limits
+
+The history is on by default. Without it, you lose each conversation with
+its sandbox, and you find that out too late. The history does not send data
+to another computer: it holds only what the disk of the sandbox held
+before.
+
+These keys of `settings.yaml` control it:
+
+```yaml
+history:
+  keep: true
+  max_size: 1GiB
+  max_age: 720h
+```
+
+| Key | Meaning |
+| --- | --- |
+| `history.keep` | `false` stops the copies. The conversations in the history stay until you remove them. |
+| `history.max_size` | The maximum size of the history. Sandpit removes the oldest conversations first. |
+| `history.max_age` | How long Sandpit keeps a conversation after its last change. The default is 30 days. |
+
+`0` turns `max_size` or `max_age` off. The daemon applies the limits after
+each copy and each hour.
+
+- The conversations of one sandbox use at most a quarter of
+  `history.max_size`. So one sandbox cannot push out the conversations of
+  the others.
+- Sandpit does not copy a file that is larger than 128 MiB.
+
+## Remove conversations
+
+| Task | Command |
+| --- | --- |
+| Remove one conversation | `sandpit history rm ID` |
+| Remove a sandbox and its conversations | `sandpit rm --forget-history NAME` |
+| Remove the conversations of a folder | `sandpit history prune --workspace PATH` |
+| Remove the old conversations | `sandpit history prune --older-than 7d` |
+| Remove all conversations | `sandpit history prune --all` |
+
+`prune` shows the number of the conversations and asks first. To only see
+the IDs, use `--dry-run`.
+
+While the sandbox of a conversation exists, its next stop copies the
+conversation again.
+
+## Secrets in conversations
+
+A conversation has all that the agent read and wrote: your messages, parts
+of your files, and the output of commands. So it can have secrets, for
+example the content of an `.env` file or a password that you typed.
+
+- The history is in the data folder of Sandpit, `<data>/history/`. Only
+  your user can read it. The files are not encrypted.
+- Sandpit does not search the conversations for secrets, and it does not
+  change them.
+- The sandbox never has the real value of a secret that the
+  [gateway injects](credentials.md), so this value is not in a conversation.
+  The conversation can have the placeholder.
+- A backup of your home folder can contain the history.
+- Read an exported conversation before you share it.
+
+For a project with very sensitive data, set `history.keep: false`, or
+remove its sandboxes with `--forget-history`.
+
+## Text from a sandbox
+
+Each conversation comes from a sandbox, so it is untrusted data. A web page
+or a file that the agent read can hold instructions for an agent (prompt
+injection). These instructions are then in the conversation.
+
+- A new sandbox gets a conversation only when you ask for it, with
+  `--continue` or `restore`. Sandpit never does it by itself.
+- The agents on your own computer do not read the history. When you extract
+  an exported archive in your home folder, your agent can open the
+  conversation there, with your files and with no sandbox. Do this only
+  when you trust the conversation.
+- Sandpit accepts only regular files with known names, and it applies the
+  limits of this page. It ignores links. The names of the files on your
+  computer do not come from the sandbox.
+- `show` removes control characters from the text. `export --files` gives
+  the original files.
+- A program in the sandbox can change or invent a conversation before
+  Sandpit copies it. Do not use the history as a proof of what the agent
+  did. The [policy log](network-policy.md) is outside the sandbox.
+
+## The API
+
+The API has the same operations. They need a token with the scope `run`,
+because a conversation can have secrets. See
+[The history of the conversations](api.md#the-history-of-the-conversations).

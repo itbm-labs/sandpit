@@ -270,6 +270,8 @@ their job object, and Windows ends the job when the daemon ends.
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
   org-policy.json       digest and serial of the last valid organisation bundle
+<data>/history/<id>/     a kept conversation of an agent: entry.json and numbered files,
+                        mode 0600 (package history)
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports

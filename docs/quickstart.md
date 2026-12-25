@@ -225,6 +225,16 @@ This command removes the sandbox, its disk, its sandbox rules and its
 sandbox secrets. It does not change the files in your workspace. If the
 sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 
+The conversations of the agent stay on your computer. To continue the last
+one in a new sandbox, run this command in the same folder:
+
+```console
+$ sandpit run claude --continue
+```
+
+To remove the conversations too, use `sandpit rm --forget-history`. See
+[Conversation history](history.md).
+
 ## Other ways to start a sandbox
 
 | Task | Command |
@@ -561,6 +571,8 @@ the PowerShell prompt.
   secrets and SSH agent forwarding.
 - [Agent status and notifications](agent-status.md) explains how you know
   which agent needs you.
+- [Conversation history](history.md) explains how to read and continue the
+  conversations of an agent after you remove its sandbox.
 - [Environment files](environment-files.md) explains `sandpit.yaml`.
 - [The desktop app](desktop.md) explains the app for your desktop.
 - [Published ports](ports.md) explains how to reach a server in a sandbox.

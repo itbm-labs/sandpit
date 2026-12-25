@@ -1063,6 +1063,31 @@ Risks that stay:
   desktop can show it on the lock screen. A `hooks.notify` program gets it
   too.
 
+## Conversation history
+
+The daemon copies the conversations of the agents to the host before a
+sandbox stops or goes. See [Conversation history](history.md).
+
+- The daemon takes only regular files with known names, and ignores links.
+  A name from the sandbox is never the name of a file on the host.
+- There are limits for each file, each sandbox and the whole history. One
+  sandbox cannot push out the conversations of the others.
+- The conversation of one sandbox does not replace a conversation of
+  another sandbox, except when it only adds text to it.
+- Only your user can read the files. The API needs the scope `run`.
+- A conversation goes to a sandbox only when you ask for it. No agent on
+  the host reads the history.
+- The Markdown of a conversation has no control characters.
+
+Risks that stay:
+
+- A conversation can have secrets that the agent read or that you typed.
+  The files on the host are not encrypted. To keep no conversations, set
+  `history.keep: false`.
+- A conversation can hold instructions of an attacker. When you continue
+  it, the agent of the new sandbox reads them.
+- A program in the sandbox can change a conversation before the copy.
+
 ## What Sandpit protects against
 
 - The agent deletes or changes files outside the workspace and the mounts.

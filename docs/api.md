@@ -1209,6 +1209,31 @@ $ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
 
+### The history of the conversations
+
+The daemon keeps the conversations of the agents after a sandbox stops or
+goes. See [Conversation history](history.md).
+
+| Task | Request |
+| --- | --- |
+| List the conversations | `GET /v1/history`, with the filters `workspace`, `agent` and `sandbox` |
+| Read a conversation as Markdown | `GET /v1/history/{id}/transcript` |
+| Get the files of a conversation | `GET /v1/history/{id}/files` |
+| Copy a conversation to a running sandbox | `POST /v1/history/{id}/restore` with `{"sandbox": "claude-my-app"}` |
+| Remove a conversation | `DELETE /v1/history/{id}` |
+
+- All these operations need the scope `run`, also the list, because a
+  title can have the text of a user. A `run` token can read the
+  conversations of all sandboxes, also of the sandboxes that are gone.
+- `id` can be the start of an ID, with at least 4 characters. When more
+  than one ID starts with it, the answer is `400 invalid_argument`.
+- The titles, the Markdown and the files come from sandboxes, so do not
+  trust them. The files are a tar stream with the original content.
+- The transcript of an agent that Sandpit cannot read as text gives
+  `501 not_implemented`.
+- `restore` gives `409 conflict` when the sandbox has another agent or has
+  the conversation already.
+
 ### Daemon settings
 
 `GET /v1/system/settings` gives the defaults of new sandboxes: `backend`,
