@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.bundle_access_extension import BundleAccessExtension
     from ..models.bundle_kit_extension import BundleKitExtension
 
 
@@ -21,9 +22,13 @@ class BundleExtensions:
     Attributes:
         kit (BundleKitExtension | Unset): The kits of a sandbox in a move bundle. The target daemon needs a grant for
             them.
+        access (BundleAccessExtension | Unset): Set for a sandbox that was created with `credentials: false` or
+            `mcp: false`. The new sandbox gets the same values. A daemon that does
+            not know this extension refuses the import.
     """
 
     kit: BundleKitExtension | Unset = UNSET
+    access: BundleAccessExtension | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,16 +36,23 @@ class BundleExtensions:
         if not isinstance(self.kit, Unset):
             kit = self.kit.to_dict()
 
+        access: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.access, Unset):
+            access = self.access.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
         if kit is not UNSET:
             field_dict["kit"] = kit
+        if access is not UNSET:
+            field_dict["access"] = access
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.bundle_access_extension import BundleAccessExtension  # noqa: PLC0415
         from ..models.bundle_kit_extension import BundleKitExtension  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -51,8 +63,16 @@ class BundleExtensions:
         else:
             kit = BundleKitExtension.from_dict(_kit)
 
+        _access = d.pop("access", UNSET)
+        access: BundleAccessExtension | Unset
+        if isinstance(_access, Unset):
+            access = UNSET
+        else:
+            access = BundleAccessExtension.from_dict(_access)
+
         bundle_extensions = cls(
             kit=kit,
+            access=access,
         )
 
         bundle_extensions.additional_properties = d

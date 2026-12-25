@@ -17,6 +17,7 @@ import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
   Approval,
   ApprovalAnswer,
+  BuildCacheClear,
   CustomSecretSpec,
   DaemonSettings,
   DaemonSettingsUpdate,
@@ -308,6 +309,12 @@ export interface ExportSandboxOptions extends CallOptions {
   template?: boolean;
   /** The form of the disk: "rootfs-layer" or "disk-image". The default comes from the backend. */
   disk?: Query<"exportSandbox">["disk"];
+}
+
+/** The options of releaseBuilder. */
+export interface ReleaseBuilderOptions extends CallOptions {
+  /** Keep the builder as an ordinary sandbox. */
+  keep?: boolean;
 }
 
 /** The options of daemonProfile. */
@@ -713,6 +720,34 @@ export class Sandpit {
           signal: o.signal,
         }),
       ),
+    );
+  }
+
+  /**
+   * renewLease starts the lease time of a builder sandbox again. leaseId is
+   * the ID that the client gave in the create request (builder.lease_id).
+   * When the lease ended, the call gives a SandpitError with the code
+   * conflict.
+   */
+  async renewLease(id: string, leaseId: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(
+      this.api.POST("/v1/sandboxes/{id}/lease", { params: { path: { id } }, body: { lease_id: leaseId }, signal: o.signal }),
+    );
+  }
+
+  /**
+   * releaseBuilder ends the lease of a builder sandbox at the end of a
+   * build. With keep, the builder becomes an ordinary sandbox. You do not
+   * have to wait for the end of the operation.
+   */
+  async releaseBuilder(id: string, leaseId: string, o: ReleaseBuilderOptions = {}): Promise<Operation> {
+    return this.#json(
+      202,
+      this.api.POST("/v1/sandboxes/{id}/release", {
+        params: { path: { id } },
+        body: { lease_id: leaseId, keep: o.keep ?? false },
+        signal: o.signal,
+      }),
     );
   }
 
@@ -1282,6 +1317,38 @@ export class Sandpit {
     );
   }
 
+  /**
+   * exportTemplate returns a template as a tar stream, which is an OCI image
+   * layout and also a Docker archive. id is an ID, a digest or a reference.
+   * The daemon first looks for secrets in the image, and gives a
+   * SandpitError with the code conflict when it finds one. An error in the
+   * middle breaks the connection, and the read of the stream fails. Cancel
+   * the stream if you do not read it to the end.
+   */
+  async exportTemplate(id: string, o: CallOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.fetch(`/v1/templates/${encodeURIComponent(id)}/archive`, { signal: o.signal });
+    return okStream(res, o.signal);
+  }
+
+  /**
+   * pushTemplate starts the operation that copies a template to a registry,
+   * with the registry logins of the host user. template is an ID, a digest
+   * or a reference, and destination is the reference in the registry. The
+   * daemon first looks for secrets in the image, as in exportTemplate.
+   */
+  async pushTemplate(template: string, destination: string, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/templates/push", {
+          params: { header: { "Idempotency-Key": key } },
+          body: { template, destination },
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
   /** deleteTemplate removes a template that no sandbox uses. id is an ID, a digest or a reference. */
   async deleteTemplate(id: string, o: CallOptions = {}): Promise<void> {
     return this.#empty(this.api.DELETE("/v1/templates/{id}", { params: { path: { id } }, signal: o.signal }));
@@ -1326,6 +1393,11 @@ export class Sandpit {
   /** clearMirror removes all data from the cache of the registry mirror, and returns the number of bytes that it removed. */
   async clearMirror(o: CallOptions = {}): Promise<number> {
     return (await this.#json(200, this.api.DELETE("/v1/system/mirror", { signal: o.signal }))).freed_bytes;
+  }
+
+  /** clearBuildCache removes the builder sandboxes that keep the build cache and that no build uses. */
+  async clearBuildCache(o: CallOptions = {}): Promise<BuildCacheClear> {
+    return this.#json(200, this.api.DELETE("/v1/system/build-cache", { signal: o.signal }));
   }
 
   /** daemonSettings gets the default backend and resources of new sandboxes. */

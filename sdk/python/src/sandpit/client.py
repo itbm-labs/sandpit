@@ -30,6 +30,7 @@ from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
     Approval,
     ApprovalAnswer,
+    BuildCacheClear,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -814,6 +815,23 @@ class Client(_Common):
         """Start the operation that makes a sandbox again from its template and its kits."""
         return self._retry(lambda key: _ops.recreate_sandbox(id, req, key), idempotency_key)
 
+    def renew_lease(self, id: str, lease_id: str) -> None:
+        """Start the lease time of a builder sandbox again.
+
+        lease_id is the ID that the client gave in the create request
+        (builder.lease_id). When the lease ended, the call gives a
+        SandpitError with the code conflict.
+        """
+        self._execute(_ops.renew_lease(id, lease_id))
+
+    def release_builder(self, id: str, lease_id: str, *, keep: bool = False) -> Operation:
+        """End the lease of a builder sandbox at the end of a build.
+
+        With keep, the builder becomes an ordinary sandbox. You do not have
+        to wait for the end of the operation.
+        """
+        return self._execute(_ops.release_builder(id, lease_id, keep))
+
     def sandbox_kit(self, id: str) -> SandboxKit:
         """Get the kits of a sandbox and their state."""
         return self._execute(_ops.sandbox_kit(id))
@@ -1283,6 +1301,26 @@ class Client(_Common):
         """Start the operation that saves a sandbox as a template."""
         return self._retry(lambda key: _ops.save_template(req, key), idempotency_key)
 
+    def export_template(self, id: str) -> ByteStream:
+        """Return a template as a tar stream: an OCI image layout that is also a Docker archive.
+
+        id is an ID, a digest or a reference. The daemon first looks for
+        secrets in the image, and gives a SandpitError with the code conflict
+        when it finds one. An error in the middle breaks the connection, and
+        the read of the stream fails. Close the stream at the end.
+        """
+        return self._open_stream(_ops.export_template(id))
+
+    def push_template(self, template: str, destination: str, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that copies a template to a registry.
+
+        The daemon uses the registry logins of the host user. template is an
+        ID, a digest or a reference, and destination is the reference in the
+        registry. The daemon first looks for secrets in the image, as in
+        export_template.
+        """
+        return self._retry(lambda key: _ops.push_template(template, destination, key), idempotency_key)
+
     def delete_template(self, id: str) -> None:
         """Remove a template."""
         self._execute(_ops.delete_template(id))
@@ -1316,6 +1354,10 @@ class Client(_Common):
     def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""
         return self._execute(_ops.clear_mirror())
+
+    def clear_build_cache(self) -> BuildCacheClear:
+        """Remove the builder sandboxes that keep the build cache and that no build uses."""
+        return self._execute(_ops.clear_build_cache())
 
     def daemon_settings(self) -> DaemonSettings:
         """Get the settings of the daemon."""
@@ -1635,6 +1677,14 @@ class AsyncClient(_Common):
     ) -> Operation:
         """Start the operation that makes a sandbox again from its template and its kits."""
         return await self._retry(lambda key: _ops.recreate_sandbox(id, req, key), idempotency_key)
+
+    async def renew_lease(self, id: str, lease_id: str) -> None:
+        """Start the lease time of a builder sandbox again. See Client.renew_lease."""
+        await self._execute(_ops.renew_lease(id, lease_id))
+
+    async def release_builder(self, id: str, lease_id: str, *, keep: bool = False) -> Operation:
+        """End the lease of a builder sandbox. See Client.release_builder."""
+        return await self._execute(_ops.release_builder(id, lease_id, keep))
 
     async def sandbox_kit(self, id: str) -> SandboxKit:
         """Get the kits of a sandbox and their state."""
@@ -2008,6 +2058,14 @@ class AsyncClient(_Common):
         """Start the operation that saves a sandbox as a template."""
         return await self._retry(lambda key: _ops.save_template(req, key), idempotency_key)
 
+    async def export_template(self, id: str) -> AsyncByteStream:
+        """Return a template as a tar stream. See Client.export_template."""
+        return await self._open_stream(_ops.export_template(id))
+
+    async def push_template(self, template: str, destination: str, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that copies a template to a registry. See Client.push_template."""
+        return await self._retry(lambda key: _ops.push_template(template, destination, key), idempotency_key)
+
     async def delete_template(self, id: str) -> None:
         """Remove a template."""
         await self._execute(_ops.delete_template(id))
@@ -2033,6 +2091,10 @@ class AsyncClient(_Common):
     async def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""
         return await self._execute(_ops.clear_mirror())
+
+    async def clear_build_cache(self) -> BuildCacheClear:
+        """Remove the builder sandboxes that keep the build cache and that no build uses."""
+        return await self._execute(_ops.clear_build_cache())
 
     async def daemon_settings(self) -> DaemonSettings:
         """Get the settings of the daemon."""

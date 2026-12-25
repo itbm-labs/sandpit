@@ -2299,9 +2299,10 @@ export interface components {
         BuilderCreate: {
             /**
              * @description The key of the build cache. The builders with the same key,
-             *     template and backend share one cache. While a build uses the
-             *     cache, another build gets a builder with no cache. With no key,
-             *     the builder goes at the end of the build.
+             *     template and backend share one cache, and a build can change it
+             *     for the next build. So use one key for each project. While a
+             *     build uses the cache, another build gets a builder with no cache.
+             *     With no key, the builder goes at the end of the build.
              */
             cache?: string;
             /** @description The ID of the lease. Make it from random bytes, and keep it private. */
@@ -3830,6 +3831,18 @@ export interface components {
         };
         BundleExtensions: {
             kit?: components["schemas"]["BundleKitExtension"];
+            access?: components["schemas"]["BundleAccessExtension"];
+        };
+        /**
+         * @description Set for a sandbox that was created with `credentials: false` or
+         *     `mcp: false`. The new sandbox gets the same values. A daemon that does
+         *     not know this extension refuses the import.
+         */
+        BundleAccessExtension: {
+            /** @default false */
+            no_credentials?: boolean;
+            /** @default false */
+            no_mcp?: boolean;
         };
         /**
          * @description The first member of a move bundle (`sandpit-move.json`, at most

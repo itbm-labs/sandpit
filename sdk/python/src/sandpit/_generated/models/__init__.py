@@ -16,6 +16,7 @@ from .build_cache_clear import BuildCacheClear
 from .builder_create import BuilderCreate
 from .builder_lease import BuilderLease
 from .builder_release import BuilderRelease
+from .bundle_access_extension import BundleAccessExtension
 from .bundle_disk import BundleDisk
 from .bundle_extensions import BundleExtensions
 from .bundle_kit_extension import BundleKitExtension
@@ -236,6 +237,7 @@ __all__ = (
     "BuilderCreate",
     "BuilderLease",
     "BuilderRelease",
+    "BundleAccessExtension",
     "BundleDisk",
     "BundleExtensions",
     "BundleKitExtension",

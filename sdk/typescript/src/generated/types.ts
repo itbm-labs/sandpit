@@ -35,6 +35,9 @@ export type BuilderLease = components["schemas"]["BuilderLease"];
 /** The schema BuilderRelease of the API. */
 export type BuilderRelease = components["schemas"]["BuilderRelease"];
 
+/** The schema BundleAccessExtension of the API. */
+export type BundleAccessExtension = components["schemas"]["BundleAccessExtension"];
+
 /** The schema BundleDisk of the API. */
 export type BundleDisk = components["schemas"]["BundleDisk"];
 

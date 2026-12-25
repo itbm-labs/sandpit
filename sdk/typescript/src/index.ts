@@ -27,6 +27,7 @@ export {
   type PatchTextOptions,
   type PolicyLogOCSFParams,
   type PolicyLogParams,
+  type ReleaseBuilderOptions,
   type RemoveSandboxOptions,
   type RemoveVolumeOptions,
   type SandboxMCPOptions,

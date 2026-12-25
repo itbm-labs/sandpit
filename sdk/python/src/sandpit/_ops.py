@@ -73,6 +73,8 @@ from ._generated.api.sandboxes import get_sandbox as _get_sandbox
 from ._generated.api.sandboxes import get_sandbox_display as _get_sandbox_display
 from ._generated.api.sandboxes import get_sandbox_ssh as _get_sandbox_ssh
 from ._generated.api.sandboxes import list_sandboxes as _list_sandboxes
+from ._generated.api.sandboxes import release_builder as _release_builder
+from ._generated.api.sandboxes import renew_lease as _renew_lease
 from ._generated.api.sandboxes import start_sandbox as _start_sandbox
 from ._generated.api.sandboxes import stop_sandbox as _stop_sandbox
 from ._generated.api.secrets import delete_secret as _delete_secret
@@ -83,6 +85,7 @@ from ._generated.api.secrets import list_services as _list_services
 from ._generated.api.secrets import put_secret as _put_secret
 from ._generated.api.secrets import put_secret_helper as _put_secret_helper
 from ._generated.api.secrets import start_secret_login as _start_secret_login
+from ._generated.api.system import clear_build_cache as _clear_build_cache
 from ._generated.api.system import clear_mirror as _clear_mirror
 from ._generated.api.system import get_daemon_profile as _get_daemon_profile
 from ._generated.api.system import get_daemon_settings as _get_daemon_settings
@@ -95,13 +98,18 @@ from ._generated.api.system import put_event_sink_credential as _put_event_sink_
 from ._generated.api.system import shutdown_daemon as _shutdown_daemon
 from ._generated.api.system import update_daemon_settings as _update_daemon_settings
 from ._generated.api.templates import delete_template as _delete_template
+from ._generated.api.templates import export_template as _export_template
 from ._generated.api.templates import import_template as _import_template
 from ._generated.api.templates import list_templates as _list_templates
 from ._generated.api.templates import pull_template as _pull_template
+from ._generated.api.templates import push_template as _push_template
 from ._generated.api.templates import save_template as _save_template
 from ._generated.models import (
     Approval,
     ApprovalAnswer,
+    BuildCacheClear,
+    BuilderLease,
+    BuilderRelease,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -174,6 +182,7 @@ from ._generated.models import (
     SystemInfo,
     Template,
     TemplatePull,
+    TemplatePush,
     TemplateSave,
     TLSClientBundle,
     TLSClientCreate,
@@ -292,6 +301,15 @@ def remove_sandbox(id: str, force: bool) -> Call[Operation]:
 
 def recreate_sandbox(id: str, req: SandboxRecreate | Mapping[str, Any], key: str) -> Call[Operation]:
     kw = _recreate_sandbox._get_kwargs(id, body=model(SandboxRecreate, req), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
+def renew_lease(id: str, lease_id: str) -> Call[None]:
+    return _empty(_renew_lease._get_kwargs(id, body=BuilderLease(lease_id=lease_id)))
+
+
+def release_builder(id: str, lease_id: str, keep: bool) -> Call[Operation]:
+    kw = _release_builder._get_kwargs(id, body=BuilderRelease(lease_id=lease_id, keep=keep))
     return _json(kw, 202, Operation.from_dict)
 
 
@@ -571,6 +589,16 @@ def save_template(req: TemplateSave | Mapping[str, Any], key: str) -> Call[Opera
     return _json(kw, 202, Operation.from_dict)
 
 
+def export_template(id: str) -> dict[str, Any]:
+    """Return the arguments of the stream request of export_template."""
+    return _export_template._get_kwargs(id)
+
+
+def push_template(template: str, destination: str, key: str) -> Call[Operation]:
+    kw = _push_template._get_kwargs(body=TemplatePush(template=template, destination=destination), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
 def delete_template(id: str) -> Call[None]:
     return _empty(_delete_template._get_kwargs(id))
 
@@ -600,6 +628,10 @@ def clear_mirror() -> Call[int]:
         return MirrorClear.from_dict(data).freed_bytes
 
     return _json(_clear_mirror._get_kwargs(), 200, parse)
+
+
+def clear_build_cache() -> Call[BuildCacheClear]:
+    return _json(_clear_build_cache._get_kwargs(), 200, BuildCacheClear.from_dict)
 
 
 def daemon_settings() -> Call[DaemonSettings]:

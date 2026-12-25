@@ -22,9 +22,10 @@ class BuilderCreate:
             lease_id (str): The ID of the lease. Make it from random bytes, and keep it private.
             lease_seconds (int): How long the builder stays with no `renewLease`.
             cache (str | Unset): The key of the build cache. The builders with the same key,
-                template and backend share one cache. While a build uses the
-                cache, another build gets a builder with no cache. With no key,
-                the builder goes at the end of the build.
+                template and backend share one cache, and a build can change it
+                for the next build. So use one key for each project. While a
+                build uses the cache, another build gets a builder with no cache.
+                With no key, the builder goes at the end of the build.
             local_images (bool | Unset): Let the registry mirror give the builder the images of the
                 templates on the host. A build that starts from a template then
                 downloads nothing.
