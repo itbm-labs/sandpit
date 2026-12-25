@@ -751,7 +751,7 @@ func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
 		req.SSHAgent = &c
 	}
 	for k, v := range sb.Labels {
-		if !strings.HasPrefix(k, envLabelPrefix) {
+		if !strings.HasPrefix(k, envLabelPrefix) && !strings.HasPrefix(k, taskLabelPrefix) {
 			if req.Labels == nil {
 				req.Labels = map[string]string{}
 			}

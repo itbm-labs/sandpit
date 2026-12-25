@@ -56,7 +56,7 @@ func TestFork(t *testing.T) {
 		Agent: "claude", Name: "box", AgentArgs: []string{"--verbose"}, Env: map[string]string{"A": "b"},
 		Resources: backend.Resources{CPUs: 1, MemoryBytes: 256 << 20, DiskBytes: 256 << 20},
 		Mounts:    []backend.Mount{{Source: other, Destination: "/data", ReadOnly: true}},
-		Labels:    map[string]string{"team": "x", envLabelPrefix + "key": "web"}, NoMCP: true, Display: display.Size{Width: 1280, Height: 800},
+		Labels:    map[string]string{"team": "x", envLabelPrefix + "key": "web", taskLabelPrefix: "x"}, NoMCP: true, Display: display.Size{Width: 1280, Height: 800},
 	})
 	te.writeDisk(src.ID, "home/agent/notes", "mine")
 	if _, err := te.pol.AddRule(policy.Rule{Action: policy.Deny, Kind: policy.KindNetwork, Hosts: []string{"bad.example.com:443"}, Sandbox: "box", Source: policy.SourceUser}); err != nil {

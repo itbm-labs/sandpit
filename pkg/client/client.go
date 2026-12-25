@@ -1079,7 +1079,8 @@ type idempotencyKeyCtx struct{}
 // ApplySandboxChanges, StartSecretLogin, SubmitOperationCode, SaveTemplate,
 // ShutdownDaemon, PullKit, InspectKit, RecreateSandbox, CheckImport,
 // ApproveMCPServer, StartMCPLogin, ReloadOrgPolicy, CreateCheckpoint,
-// RestoreCheckpoint and ForkSandbox. These PUT calls send a key too:
+// RestoreCheckpoint, ForkSandbox, CreateBranch, CreateTask, StopTask and
+// PickTaskAttempt. These PUT calls send a key too:
 // PutKitGrant, PutMCPServer, PutEventSinkCredential and SetSecretHelper.
 // ImportTemplate, ImportSandbox, CreateToken and CreateTLSClient send no
 // key. For 24 hours, the daemon answers the same key, method and path again

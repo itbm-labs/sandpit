@@ -51,6 +51,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/server"
+	"github.com/itbm-labs/sandpit/internal/tasks"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/internal/version"
@@ -182,16 +183,18 @@ func openLog(path string) (*os.File, error) {
 
 // daemon holds the parts of a running daemon.
 type daemon struct {
-	paths    paths.Paths
-	log      *slog.Logger
-	live     *config.Live
-	store    secrets.Store
-	audit    *audit.Log
-	bus      *events.Bus
-	policy   *policy.Engine
-	appr     *approvals.Manager
-	drivers  map[string]backend.Driver
-	manager  *sandbox.Manager
+	paths   paths.Paths
+	log     *slog.Logger
+	live    *config.Live
+	store   secrets.Store
+	audit   *audit.Log
+	bus     *events.Bus
+	policy  *policy.Engine
+	appr    *approvals.Manager
+	drivers map[string]backend.Driver
+	manager *sandbox.Manager
+	// tasks runs the tasks, or is nil. close closes it before the manager.
+	tasks    *tasks.Service
 	handler  http.Handler
 	mgrClose context.CancelFunc
 	// fsrc is the host file watcher for the replay of file events in all
@@ -558,6 +561,16 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		log.Warn("the daemon has no daemon ID", "path", p.DaemonIDFile(), "error", idErr)
 	}
 
+	// The tasks. A folder that does not open stops only the tasks.
+	var taskService server.TaskService
+	if svc, terr := tasks.New(mctx, tasks.Options{
+		Sandboxes: d.manager, Dir: p.TasksDir(), Settings: d.live.Get, Logger: log.With("part", "tasks"),
+	}); terr != nil {
+		log.Error("the tasks do not open; the API refuses them", "path", p.TasksDir(), "error", terr)
+	} else {
+		d.tasks, taskService = svc, svc
+	}
+
 	d.handler, err = server.New(server.Options{
 		Manager:        d.manager,
 		Policy:         d.policy,
@@ -599,6 +612,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Plugins: d.plugins,
 		// GET /v1/system/sinks and the sink credentials.
 		Sinks: d.sinks,
+		// /v1/tasks.
+		Tasks: taskService,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -694,6 +709,12 @@ func (d *daemon) approvalTimeout() time.Duration {
 
 // close closes the parts in the reverse order. Sandboxes keep running.
 func (d *daemon) close() {
+	// Before the manager: the attempts of the tasks use it. Their commands
+	// run on.
+	if d.tasks != nil {
+		_ = d.tasks.Close()
+		d.tasks = nil
+	}
 	// Before the manager: the MCP gateway closes its upstreams, and so
 	// stops the processes in the helper sandboxes.
 	if d.mcp != nil {

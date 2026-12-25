@@ -158,6 +158,8 @@ type Server struct {
 	logins loginState
 	// checkpoints holds the checkpoints (checkpoints.go).
 	checkpoints checkpointState
+	// tasks holds the tasks and the result of a branch (tasks.go).
+	tasks taskState
 	// packageCaches are the package caches (caches.go).
 	packageCaches []api.PackageCache
 

@@ -80,6 +80,7 @@ tags:
   - name: execs
   - name: files
   - name: checkpoints
+  - name: tasks
   - name: ports
   - name: operations
   - name: policy
@@ -697,6 +698,43 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/branch:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [tasks]
+      operationId: createSandboxBranch
+      x-sandpit-scope: run
+      summary: Make a branch of the host repository from the work of a sandbox.
+      description: |
+        Makes a branch with the commits of the sandbox, and with one more
+        commit for the files that are not in a commit. In `clone` mode, the
+        commits come from the clone. In `review` mode, the commit has the
+        changes that wait for a review. In `direct` mode, the branch starts
+        from the branch of the work tree.
+
+        No hook and no command of the repository runs. The daemon never
+        changes a branch that a work tree has checked out, and it moves a
+        branch only forward: else the operation fails with `conflict`.
+        Nothing goes to a remote repository.
+
+        The operation has the kind `sandbox.branch`, and its `branch` is the
+        result. It can be cancelled. A stopped sandbox in `clone` mode starts
+        for the operation, with no agent, and stops again.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SandboxBranchCreate"}
+      responses:
+        "202":
+          description: The operation that makes the branch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/ports:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -812,6 +850,182 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      x-sandpit-scope: read
+      summary: List the tasks.
+      responses:
+        "200":
+          description: The tasks, the newest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskList"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [tasks]
+      operationId: createTask
+      x-sandpit-scope: run
+      summary: Run a prompt in more than one sandbox.
+      description: |
+        Runs the prompt with each agent, `count` times, in the background.
+        Each attempt has a sandbox of its own in `clone` or `review` mode, so
+        the files on the host do not change. All attempts start from the
+        commit that `HEAD` of the repository names now.
+
+        The setting `tasks.parallel` limits the attempts of all tasks that
+        run at the same time. The others wait. The daemon keeps the log and
+        the result of each attempt until you remove the task.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskCreate"}
+      responses:
+        "201":
+          description: The task. Its attempts are queued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Task"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    get:
+      tags: [tasks]
+      operationId: getTask
+      x-sandpit-scope: read
+      summary: Get one task.
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Task"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [tasks]
+      operationId: deleteTask
+      x-sandpit-scope: run
+      summary: Remove a task, its results and its sandboxes.
+      description: |
+        The branches that `pickTaskAttempt` made stay. A task with an attempt
+        that did not end gives `conflict`, unless `force` is true.
+      parameters:
+        - name: force
+          in: query
+          description: First stop the attempts that did not end.
+          schema: {type: boolean, default: false}
+      responses:
+        "204":
+          description: The task is gone.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/stop:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      tags: [tasks]
+      operationId: stopTask
+      x-sandpit-scope: run
+      summary: Stop the attempts of a task.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: attempt
+          in: query
+          description: Stop only this attempt. The default is all attempts that did not end.
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: The task after the stop.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Task"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/attempts/{attempt}/log:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/TaskAttemptNumber"
+    get:
+      tags: [tasks]
+      operationId: getTaskLog
+      x-sandpit-scope: run
+      summary: Get the log of an attempt.
+      description: |
+        Gives the output of the agent up to now. To follow the log, ask again
+        with the number of bytes that you have as `offset`. The text comes
+        from the sandbox, so it is untrusted data. On a terminal, do not show
+        its control characters.
+      parameters:
+        - name: check
+          in: query
+          description: Give the output of the check command.
+          schema: {type: boolean, default: false}
+        - name: offset
+          in: query
+          description: The number of bytes to leave out at the start.
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+      responses:
+        "200":
+          description: The log. It is empty when the command did not start.
+          content:
+            text/plain; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/attempts/{attempt}/diff:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/TaskAttemptNumber"
+    get:
+      tags: [tasks]
+      operationId: getTaskDiff
+      x-sandpit-scope: run
+      summary: Get the changes of an attempt as a patch.
+      description: |
+        Gives the changes from the base commit of the task to the result of
+        the attempt in the format of `git diff --binary`. With `to`, it gives
+        the changes from the result of this attempt to the result of another
+        one. The patch comes from the sandbox, so it is untrusted data.
+      parameters:
+        - name: to
+          in: query
+          description: The number of the other attempt.
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: The patch.
+          content:
+            text/x-diff; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/attempts/{attempt}/pick:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/TaskAttemptNumber"
+    post:
+      tags: [tasks]
+      operationId: pickTaskAttempt
+      x-sandpit-scope: run
+      summary: Make a branch of the host repository from the result of an attempt.
+      description: |
+        The rules are the rules of `createSandboxBranch`. The sandbox does
+        not have to run, and it can be gone.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskPick"}
+      responses:
+        "200":
+          description: The branch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxBranch"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/operations/{id}:
     parameters:
       - name: id
@@ -842,8 +1056,8 @@ paths:
         Cancels an operation that has not ended. These kinds can be
         cancelled: `secret.login`, `template.save`, `template.import`,
         `sandbox.import`, `kit.pull`, `mcp.login`, `checkpoint.create`,
-        `checkpoint.restore` and `sandbox.fork`. The operation then ends in
-        the state `failed`, with the error code `conflict` and the message
+        `checkpoint.restore`, `sandbox.fork` and `sandbox.branch`. The
+        operation then ends in the state `failed`, with the error code `conflict` and the message
         "the operation was cancelled". An operation of another kind,
         or an operation that has ended, gives `conflict`. To cancel a
         `secret.login` or an `mcp.login` operation, a token needs the scope
@@ -2549,6 +2763,18 @@ components:
       required: true
       description: The ID or the name of a checkpoint, or `latest` for the newest one.
       schema: {type: string}
+    TaskID:
+      name: task
+      in: path
+      required: true
+      description: The ID or the name of a task, or the first 4 or more characters of its ID.
+      schema: {type: string}
+    TaskAttemptNumber:
+      name: attempt
+      in: path
+      required: true
+      description: The number of the attempt. The first one has the number 1.
+      schema: {type: integer, minimum: 1}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -2960,7 +3186,7 @@ components:
         id: {type: string}
         kind:
           type: string
-          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login, checkpoint.create, checkpoint.restore, sandbox.fork]
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login, checkpoint.create, checkpoint.restore, sandbox.fork, sandbox.branch]
         target:
           type: string
           description: |
@@ -2980,6 +3206,9 @@ components:
             The checkpoint that the operation made: the new checkpoint of a
             `checkpoint.create`, and the replaced state of a
             `checkpoint.restore`.
+        branch:
+          $ref: "#/components/schemas/SandboxBranch"
+          description: The result of a `sandbox.branch`.
         created_at: {type: string, format: date-time}
         finished_at: {type: [string, "null"], format: date-time}
     ExecCreate:
@@ -3685,6 +3914,182 @@ components:
         id: {type: string}
         name: {type: string}
         checkpoint: {type: string, description: The ID of the checkpoint. Not set for the state at the time of the fork.}
+    SandboxBranchCreate:
+      type: object
+      properties:
+        branch:
+          type: string
+          description: |
+            The name of the branch. The default is `sandpit/<name>`. For a
+            sandbox in `direct` mode in a linked Git worktree, the default is
+            the branch of the worktree.
+        committed:
+          type: boolean
+          default: false
+          description: Leave out the files that are not in a commit. Not for `review` mode.
+        message:
+          type: string
+          maxLength: 65536
+          description: The message for the commit with the files that are not in a commit.
+    WorkCommit:
+      type: object
+      description: A commit from a sandbox. The texts are untrusted.
+      required: [id, author, time, subject]
+      properties:
+        id: {type: string}
+        author: {type: string, description: The name of the author.}
+        time: {type: string, format: date-time}
+        subject: {type: string, description: The first line of the message.}
+    SandboxWork:
+      type: object
+      description: The work of a sandbox as commits.
+      required: [repository, base, commit, commit_count, commits, uncommitted, warnings]
+      properties:
+        repository: {type: string, description: The folder of the host repository.}
+        base: {type: string, description: The commit that the work starts from.}
+        commit: {type: string, description: "The newest commit of the work. It is the same as `base` when there is no work."}
+        commit_count: {type: integer, minimum: 0, description: The number of commits after `base`.}
+        commits:
+          type: array
+          description: The newest commits, at most 100.
+          items: {$ref: "#/components/schemas/WorkCommit"}
+        uncommitted: {type: integer, minimum: 0, description: The number of files that were not in a commit.}
+        warnings:
+          type: array
+          description: Messages for the user, for example about files that a CI service runs. The paths in them are untrusted.
+          items: {type: string}
+    SandboxBranch:
+      type: object
+      required: [branch, created, moved, work]
+      properties:
+        branch: {type: string, description: The name of the branch. Empty when there is no work.}
+        created: {type: boolean, description: True when the branch is new.}
+        moved: {type: boolean, description: True when the branch moved forward.}
+        work: {$ref: "#/components/schemas/SandboxWork"}
+    TaskState:
+      type: string
+      description: |
+        The state of an attempt. `saving` gets the result, and `checking`
+        runs the check command. The last three states are final.
+      enum: [queued, starting, running, saving, checking, succeeded, failed, stopped]
+      x-enum-varnames: [TaskStateQueued, TaskStateStarting, TaskStateRunning, TaskStateSaving, TaskStateChecking, TaskStateSucceeded, TaskStateFailed, TaskStateStopped]
+    TaskCreate:
+      type: object
+      required: [prompt, sandbox]
+      properties:
+        prompt:
+          type: string
+          maxLength: 32768
+          description: The work for the agents. It must not start with `-`.
+        name:
+          type: string
+          maxLength: 40
+          description: |
+            The name of the task: lower case letters, digits and hyphens. The
+            default comes from the prompt. The sandboxes have the names
+            `<name>-1`, `<name>-2` and so on.
+        sandbox:
+          $ref: "#/components/schemas/SandboxCreate"
+          description: |
+            The settings of the sandboxes. `workspace` is in the Git
+            repository. `mode` is `clone` (the default) or `review`. The
+            daemon ignores `name` and `start`. A task cannot use kits and
+            `worktree`.
+        agents:
+          type: array
+          maxItems: 16
+          description: The agents. The default is the agent of `sandbox`.
+          items: {type: string}
+        count:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 1
+          description: The number of attempts for each agent. A task has at most 16 attempts.
+        check:
+          type: string
+          maxLength: 8192
+          description: |
+            A shell command that runs in the sandbox after the agent, for
+            example `make test`. Its exit code is in the result.
+        parallel:
+          type: integer
+          minimum: 1
+          maximum: 16
+          description: The largest number of attempts of this task that run at the same time.
+        timeout_s:
+          type: integer
+          minimum: 1
+          maximum: 86400
+          default: 7200
+          description: The time limit of the agent in seconds. The check command has the same limit.
+        keep_running:
+          type: boolean
+          default: false
+          description: Do not stop the sandboxes after the end.
+    TaskCheck:
+      type: object
+      required: [passed, duration_ms]
+      properties:
+        passed: {type: boolean, description: True for the exit code 0.}
+        exit_code: {type: integer, description: Not set when the command did not end.}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        error: {type: string}
+    TaskResult:
+      type: object
+      required: [work, files, lines_added, lines_deleted]
+      properties:
+        work: {$ref: "#/components/schemas/SandboxWork"}
+        files: {type: integer, minimum: 0, description: The number of changed files.}
+        lines_added: {type: integer, minimum: 0}
+        lines_deleted: {type: integer, minimum: 0}
+    TaskAttempt:
+      type: object
+      required: [number, agent, sandbox, state]
+      properties:
+        number: {type: integer, minimum: 1}
+        agent: {type: string}
+        sandbox: {type: string, description: The name of the sandbox.}
+        sandbox_id: {type: string, description: The ID of the sandbox. Not set before the sandbox exists.}
+        state: {$ref: "#/components/schemas/TaskState"}
+        exit_code: {type: integer, description: The exit code of the agent.}
+        error: {type: string, description: Why the attempt failed.}
+        hint: {type: string}
+        started_at: {type: string, format: date-time, description: The start of the agent.}
+        ended_at: {type: string, format: date-time, description: The end of the agent.}
+        finished_at: {type: string, format: date-time, description: The end of the attempt.}
+        result: {$ref: "#/components/schemas/TaskResult"}
+        check: {$ref: "#/components/schemas/TaskCheck"}
+        branch: {type: string, description: The branch that a pick made last.}
+    Task:
+      type: object
+      required: [id, name, prompt, repository, base, mode, active, created_at, attempts]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        prompt: {type: string}
+        repository: {type: string, description: The folder of the host repository.}
+        base: {type: string, description: The commit that the attempts start from.}
+        mode: {$ref: "#/components/schemas/WorkspaceMode"}
+        check: {type: string, description: The check command.}
+        parallel: {type: integer, minimum: 1}
+        timeout_s: {type: integer, minimum: 1}
+        active: {type: boolean, description: True while an attempt did not end.}
+        created_at: {type: string, format: date-time}
+        attempts:
+          type: array
+          items: {$ref: "#/components/schemas/TaskAttempt"}
+    TaskList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Task"}
+    TaskPick:
+      type: object
+      properties:
+        branch: {type: string, description: "The name of the branch. The default is `sandpit/<sandbox name>`."}
     SandboxUsage:
       type: object
       required: [id, name, bytes]

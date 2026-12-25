@@ -270,12 +270,14 @@ var cancelKinds = map[api.OperationKind]bool{
 	api.OperationKindCheckpointCreate:  true,
 	api.OperationKindCheckpointRestore: true,
 	api.OperationKindSandboxFork:       true,
+	api.OperationKindSandboxBranch:     true,
 }
 
 // CancelOperation implements api.ServerInterface. As in the daemon, only
 // an operation of a kind of cancelKinds that has not ended can be
 // cancelled: an OAuth login, a template save (templatesave.go), an import,
-// a kit pull, a checkpoint, a restore or a fork (checkpoints.go).
+// a kit pull, a checkpoint, a restore or a fork (checkpoints.go), or a
+// branch (tasks.go).
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -291,7 +293,7 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
 			"Only an OAuth login (secret.login or mcp.login), a template save (template.save), "+
 				"an import (sandbox.import or template.import), a kit pull (kit.pull), a checkpoint "+
-				"(checkpoint.create or checkpoint.restore) or a fork (sandbox.fork) can be cancelled.")
+				"(checkpoint.create or checkpoint.restore), a fork (sandbox.fork) or a branch (sandbox.branch) can be cancelled.")
 		return
 	}
 	answer := *op

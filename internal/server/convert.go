@@ -318,6 +318,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
 		Checkpoint: apiCheckpoint(op.Checkpoint),
+		Branch:     apiBranch(op.Branch),
 	}
 	if op.Err != nil {
 		e := apiSandboxError(op.Err)

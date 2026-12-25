@@ -41,6 +41,9 @@ const (
 	// envLabelPrefix starts the keys of the labels of an environment file.
 	// These labels do not move.
 	envLabelPrefix = "io.sandpit.env."
+	// taskLabelPrefix starts the keys of the labels of a task (package
+	// tasks). A copy of a sandbox of a task is not a part of the task.
+	taskLabelPrefix = "io.sandpit.task"
 	// maxMoveRules is the largest number of rules in a bundle.
 	maxMoveRules = 1024
 	// maxListed is the largest number of names in one warning.
@@ -358,6 +361,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	labels := map[string]string{}
 	envLabels := false
 	for k, v := range man.Sandbox.Labels {
+		if strings.HasPrefix(k, taskLabelPrefix) {
+			continue
+		}
 		if strings.HasPrefix(k, envLabelPrefix) {
 			envLabels = true
 			continue
