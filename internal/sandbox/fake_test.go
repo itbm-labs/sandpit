@@ -3,6 +3,7 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,10 +43,12 @@ import (
 type fakeDriver struct {
 	name string
 
-	mu         sync.Mutex
-	boxes      map[string]*fakeBox
-	check      backend.Check
-	startErr   error
+	mu       sync.Mutex
+	boxes    map[string]*fakeBox
+	check    backend.Check
+	startErr error
+	// onStart, when it is not nil, runs in each Start.
+	onStart    func(id string)
 	startDelay time.Duration
 	usage      map[string]int64
 	prepares   map[string]int
@@ -125,8 +128,11 @@ func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
 
 func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	d.mu.Lock()
-	delay, err := d.startDelay, d.startErr
+	delay, err, hook := d.startDelay, d.startErr, d.onStart
 	d.mu.Unlock()
+	if hook != nil {
+		hook(spec.ID)
+	}
 	if delay > 0 {
 		select {
 		case <-time.After(delay):
@@ -406,6 +412,8 @@ type fakeGuest struct {
 	// call after the answer (mcphelper_test.go). Nil writes one output
 	// frame and the exit code 3.
 	attach func(req guestproto.Request, st net.Conn)
+	// agentPID, when it is not 0, is the process ID of the agent session.
+	agentPID int
 	// kit, when it is not nil, gives the answer of each OpKitInstall and
 	// OpKitStart call (kits_test.go). Nil answers OK with no hook result.
 	// The calls need guestproto.FeatureKit in features.
@@ -590,6 +598,7 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		g.mu.Lock()
 		_, found := g.execs[req.ExecID]
 		code, exited := g.exited[req.ExecID]
+		pid := cmp.Or(g.agentPID, 100)
 		g.mu.Unlock()
 		switch {
 		case !found && req.ExecID == guestproto.AgentExecID:
@@ -597,9 +606,9 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		case !found:
 			fail("no exec %s", req.ExecID)
 		case exited:
-			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, ExitCode: &code})
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, ExitCode: &code, PID: pid})
 		default:
-			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: pid})
 		}
 	case guestproto.OpExecAttach:
 		g.mu.Lock()

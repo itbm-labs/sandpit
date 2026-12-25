@@ -81,8 +81,14 @@ type Server struct {
 	// create.
 	NoCreateCancel bool
 	// NoUpdate makes the fake an older daemon, which has no call to change
-	// the settings of a sandbox and none to restart it (lifecycle.go).
+	// the settings of a sandbox, none to restart it and none for its logs
+	// (lifecycle.go).
 	NoUpdate bool
+	// Logs has the log entries of each sandbox, by its ID or its name.
+	Logs map[string][]api.SandboxLogEntry
+	// LogFollow, when it is not nil, gives the entries that a call of the
+	// logs with follow gets after Logs. The call ends when it is closed.
+	LogFollow chan api.SandboxLogEntry
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error

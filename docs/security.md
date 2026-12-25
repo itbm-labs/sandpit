@@ -81,7 +81,9 @@ The table shows the controls of the current release.
   a browser URL contain only its host and path. No log, event or error
   contains an API token, a token of an MCP server, the key or the value of
   a credential helper, a credential of an event sink or an argument value
-  of a kit.
+  of a kit. The logs of a sandbox (`sandpit logs`) are different: they have
+  the text of the terminal of the agent. The sandbox has only placeholders of
+  your secrets, but a secret that you type in the session goes to the log.
 - **The CA keys stay in the secret store.** The Sandpit CA signs the leaf
   certificates of the gateway. Leaf certificates are valid for 24 hours
   and stay only in memory. The private keys of the TLS listener are the

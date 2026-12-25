@@ -740,6 +740,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	}
 	_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 	_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+	_ = m.logBook(e).remove()
 	m.gw.Forget(id)
 	msg := ""
 	if cause != nil {

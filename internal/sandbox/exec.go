@@ -122,6 +122,8 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 		if err != nil {
 			return nil, guestCallError(sb.Name, resp, err)
 		}
+		m.logBook(e).resize(req.Cols, req.Rows)
+		rt.wakeLog()
 		return &Exec{
 			ID:        sb.ID + "." + guestproto.AgentExecID,
 			SandboxID: sb.ID,
@@ -286,7 +288,11 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 		}
 		return nil, xerr
 	}
-	return &useConn{Conn: st, done: m.use(e)}, nil
+	c := &useConn{Conn: st, done: m.use(e)}
+	if gid == guestproto.AgentExecID {
+		c.resized = m.logBook(e).resize
+	}
+	return c, nil
 }
 
 // agentStatus returns the agent session of a running sandbox for Get, or

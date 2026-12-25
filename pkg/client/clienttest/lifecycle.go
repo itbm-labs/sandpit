@@ -71,6 +71,62 @@ func (s *Server) RestartSandbox(w http.ResponseWriter, r *http.Request, id strin
 	writeJSON(w, http.StatusAccepted, op)
 }
 
+// GetSandboxLogs implements api.ServerInterface. It answers with the entries
+// of Logs for the ID or the name of the sandbox. With follow, it also gives
+// the entries of LogFollow.
+func (s *Server) GetSandboxLogs(w http.ResponseWriter, r *http.Request, id string, params api.GetSandboxLogsParams) {
+	s.mu.Lock()
+	if s.noUpdate(w, r, http.StatusNotFound) {
+		s.mu.Unlock()
+		return
+	}
+	sb := s.find(id)
+	if sb == nil {
+		s.mu.Unlock()
+		notFound(w, "sandbox", id)
+		return
+	}
+	entries := slices.Clone(append(slices.Clone(s.Logs[sb.Id]), s.Logs[sb.Name]...))
+	follow := s.LogFollow
+	s.mu.Unlock()
+	if params.Source != nil {
+		entries = slices.DeleteFunc(entries, func(e api.SandboxLogEntry) bool { return e.Source != *params.Source })
+	}
+	if params.Tail != nil {
+		left := map[api.SandboxLogSource]int{}
+		var last []api.SandboxLogEntry
+		for _, e := range slices.Backward(entries) {
+			if left[e.Source]++; left[e.Source] <= *params.Tail {
+				last = append(last, e)
+			}
+		}
+		slices.Reverse(last)
+		entries = last
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	enc := json.NewEncoder(w)
+	for _, e := range entries {
+		_ = enc.Encode(e)
+	}
+	if params.Follow == nil || !*params.Follow || follow == nil {
+		return
+	}
+	_, _ = w.Write([]byte("\n"))
+	_ = http.NewResponseController(w).Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case e, ok := <-follow:
+			if !ok {
+				return
+			}
+			_ = enc.Encode(e)
+			_ = http.NewResponseController(w).Flush()
+		}
+	}
+}
+
 // applyPending gives sb the settings that wait for a start.
 func applyPending(sb *api.Sandbox) {
 	p := sb.Pending

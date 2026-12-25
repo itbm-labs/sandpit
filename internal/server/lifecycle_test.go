@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -123,4 +124,56 @@ func TestSandboxLifecycleFields(t *testing.T) {
 		got.NetworkReceivedBytes != nil || got.Pending != nil {
 		t.Errorf("sandbox %+v", got)
 	}
+}
+
+// TestSandboxLogs checks the call for the logs: its parameters, its lines and
+// its errors.
+func TestSandboxLogs(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", map[string]any{"agent": "claude", "name": "box"}, nil)
+	at := time.Date(2026, 5, 1, 12, 0, 0, 5000, time.UTC)
+	mgr.mu.Lock()
+	mgr.logEntries = [][]sandbox.LogEntry{
+		{{Time: at, Source: sandbox.LogAgent, Message: "hello <b>"}, {Source: sandbox.LogHelper, Message: ""}},
+		nil, // the connection stays open
+		{{Time: at, Source: sandbox.LogAgent, Message: "end"}},
+	}
+	mgr.mu.Unlock()
+
+	resp, body := h.do("GET", "/v1/sandboxes/box/logs?follow=true&tail=5&source=agent", nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/x-ndjson" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("status %d, header %v", resp.StatusCode, resp.Header)
+	}
+	if want := (sandbox.LogRequest{Source: sandbox.LogAgent, Tail: 5, Follow: true}); mgr.lastLogs != want {
+		t.Errorf("request %+v, want %+v", mgr.lastLogs, want)
+	}
+	var got []api.SandboxLogEntry
+	lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+	for _, l := range lines {
+		var e api.SandboxLogEntry
+		if l == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatalf("%q: %v", l, err)
+		}
+		got = append(got, e)
+	}
+	want := []api.SandboxLogEntry{{Time: &at, Source: "agent", Message: "hello <b>"}, {Source: "helper"}, {Time: &at, Source: "agent", Message: "end"}}
+	if len(lines) != 4 || !reflect.DeepEqual(got, want) {
+		t.Errorf("lines %q", lines)
+	}
+
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/logs", nil, nil)
+	if want := (sandbox.LogRequest{Tail: -1}); mgr.lastLogs != want {
+		t.Errorf("request without parameters %+v, want %+v", mgr.lastLogs, want)
+	}
+	h.expectError(http.StatusBadRequest, "invalid_argument", "GET", "/v1/sandboxes/box/logs?tail=-1", nil)
+	h.expectError(http.StatusBadRequest, "invalid_argument", "GET", "/v1/sandboxes/box/logs?tail=x", nil)
+	h.expectError(http.StatusNotFound, "not_found", "GET", "/v1/sandboxes/none/logs", nil)
+	mgr.mu.Lock()
+	mgr.logEntries, mgr.logErr = nil, &sandbox.Error{Code: sandbox.CodeInvalid, Message: "no such source"}
+	mgr.mu.Unlock()
+	h.expectError(http.StatusBadRequest, "invalid_argument", "GET", "/v1/sandboxes/box/logs?source=other", nil)
 }

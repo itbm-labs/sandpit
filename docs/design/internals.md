@@ -290,6 +290,11 @@ their job object, and Windows ends the job when the daemon ends.
   shadow/<n>/           shadow folders
   guest-files/          config.json, ca.pem, resolv.conf, hosts and
                         review-prune.json (driver writes)
+<state>/sandboxes/<id>/
+  agent.log             output of the agent session as lines of text, mode 0600
+                        (at most 4 MiB, with two old files; internal/termlog)
+  helper.log            copy of vmm.log (at most 1 MiB, with two old files)
+  state.json            the place in both sources up to which the logs go
 <runtime>/sb/<id>/
   vmm.json              helper configuration (driver writes, package vmm/vmmconf)
   vmm.log               helper stdout and stderr (at most 8 MiB)
@@ -2803,6 +2808,31 @@ A feature that this version does not have gives the API code
 middleware adds 401 `unauthenticated` and 403 `forbidden` with the reason
 `insufficient_scope` (see [The request order](#the-request-order)).
 
+## Sandbox logs
+
+`sandpit logs` reads `<state>/sandboxes/<id>/` (`internal/sandbox/logs.go`).
+
+- While a sandbox runs, the daemon is a client of the agent session, as
+  `sandpit attach` is, but it sends no input. So the logs work with each guest
+  agent. After a restart of the daemon, `state.json` tells which part of the
+  output that the guest agent kept is in the log already.
+- `internal/termlog` is a small terminal. A line goes to the log when it cannot
+  change any more: when it scrolls off the screen, or at once for a program that
+  only writes lines. When a program clears the screen and writes all its output
+  again, the log gets only the lines from the first difference. A spinner or a
+  menu gives no line for each picture. `sandpit logs` also shows the text that is
+  on the screen now. The alternate screen gives its last picture when the program
+  leaves it.
+- The daemon copies the new lines of `vmm.log` each 5 seconds, before each start
+  and after each stop, because a start makes a new `vmm.log`. The helper can
+  write in its runtime folder, so the daemon opens the file with `os.Root` and
+  accepts only a regular file. The logs are in the state folder, where the helper
+  has no access.
+- The recorder limits its share of the CPU. A guest that writes without end
+  loses output in the log, and does not slow down the daemon.
+- The API gives the logs as JSON lines. A slow reader misses entries, and gets one
+  entry that tells how many.
+
 ## Logs and secrets
 
 The daemon log is JSON lines (`log/slog`). No log, event or audit record has a
@@ -2842,6 +2872,8 @@ The later features follow the same rule:
 - openvmm: the helper cleans each line of the guest console and of
   `openvmm.exe` before it writes the line to `vmm.log`, and the log has a
   size limit.
+- Sandbox logs: the log of the agent session has the text of its terminal, and so
+  what the user types. It never goes into the daemon log or an event.
 
 Kits, remote access, the MCP gateway and the other newer features follow
 the same rule:

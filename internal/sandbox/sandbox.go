@@ -941,6 +941,16 @@ func (m *Manager) GetExec(ctx context.Context, id string) (*Exec, error) {
 	return m.impl.getExec(ctx, id)
 }
 
+// Logs gives the logs of a sandbox to emit: the output of its agent, and the
+// log of its helper process. It first gives the entries of before, in one
+// call. With Follow, it then gives new entries as they come, until the
+// sandbox stops or ctx ends. While there is no new entry, emit gets an empty
+// list from time to time, so that the caller finds a client that is gone.
+// emit runs in the goroutine of the caller.
+func (m *Manager) Logs(ctx context.Context, key string, req LogRequest, emit func([]LogEntry) error) error {
+	return m.impl.logs(ctx, key, req, emit)
+}
+
 // Attach starts the session if it waits for its first attach, and returns
 // the guest attach stream. The stream carries guestproto typed frames. The
 // caller closes it.

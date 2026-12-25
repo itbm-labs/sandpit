@@ -104,6 +104,10 @@ type entry struct {
 	// (activity.go).
 	users int
 
+	// logs are the logs of the sandbox (logs.go), or nil. It is guarded by
+	// manager.mu.
+	logs *logBook
+
 	// cancelPull stops the template pull of the running operation, or is
 	// nil. removeWanted is true while a forced remove waits for the
 	// operation lock; a new pull then does not start.
@@ -457,6 +461,7 @@ func (m *manager) load(ctx context.Context) error {
 	if len(orphans) > 0 {
 		m.goBackground(func() { m.removeOrphans(orphans) })
 	}
+	m.goBackground(m.removeOldLogs)
 	return nil
 }
 
@@ -521,6 +526,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			reason, msg = endedBy(sb, st)
 		}
 		unguarded = true
+		m.logBook(e).endRun()
 	}
 	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) {
 		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)

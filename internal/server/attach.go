@@ -222,7 +222,19 @@ func clientToGuest(ctx context.Context, ws *websocket.Conn, guest net.Conn) erro
 		if err := guestproto.WriteTyped(guest, typ, payload); err != nil {
 			return err
 		}
+		if r, ok := guest.(terminalConn); ok && typ == guestproto.FrameResize {
+			var rz guestproto.Resize
+			if json.Unmarshal(payload, &rz) == nil {
+				r.Resized(rz.Cols, rz.Rows)
+			}
+		}
 	}
+}
+
+// terminalConn is a connection of the sandbox manager that wants to know the
+// size of the terminal of the client, for the log of the agent session.
+type terminalConn interface {
+	Resized(cols, rows int)
 }
 
 // checkClientFrame checks a frame from the client and returns the frame for

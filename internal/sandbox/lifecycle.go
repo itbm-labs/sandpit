@@ -209,6 +209,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// and keeps it as the baseline for a reconnect.
 	guard := m.startGuard(sb)
 	progress("starting the sandbox")
+	logs := m.logBook(e)
+	logs.startHelper()
 	sctx, cancel := context.WithTimeout(ctx, m.startTimeout)
 	err = drv.Start(sctx, spec)
 	cancel()
@@ -222,6 +224,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		}
 		ccancel()
 		m.kitStopped(e)
+		logs.endRun()
 		return fail(m.startError(sb, err, ctx))
 	}
 	st, _ := drv.Status(ctx, sb.ID)
@@ -359,7 +362,7 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	if ctx.Err() != nil {
 		return asError(ctx.Err(), CodeUnavailable)
 	}
-	hint := "See the helper log: " + filepath.Join(m.paths.SandboxRuntimeDir(sb.ID), "vmm.log")
+	hint := "See the logs of the sandbox: sandpit logs " + sb.Name
 	if errors.Is(err, context.DeadlineExceeded) {
 		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
 	}
@@ -713,11 +716,13 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 			m.startRuntime(e, nil)
 			return xerr
 		}
+		m.logBook(e).endRun()
 		m.update(e, func(s *Sandbox) {
 			s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{}
 		})
 		return xerr
 	}
+	m.logBook(e).endRun()
 	m.update(e, func(s *Sandbox) {
 		// A Git directory that the guard could not verify stays in the
 		// error of the stopped sandbox.
@@ -914,6 +919,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if err := os.RemoveAll(d); err != nil {
 			return nil, fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
 		}
+	}
+	if err := m.logBook(e).remove(); err != nil {
+		m.log.Warn("cannot remove the logs of a sandbox", "sandbox", sb.Name, "err", err)
 	}
 	m.gw.Forget(sb.ID)
 	m.mu.Lock()

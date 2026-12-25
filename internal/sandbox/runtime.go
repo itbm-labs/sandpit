@@ -111,6 +111,14 @@ type runtime struct {
 	output    atomic.Int64
 	hasOutput atomic.Bool
 
+	// run is the start time of the sandbox (Sandbox.StartedAt), and helper
+	// tells that the sandbox is an MCP helper, which has no agent. A value
+	// in agentStarted tells logLoop to look for the agent session
+	// (logs.go).
+	run          time.Time
+	helper       bool
+	agentStarted chan struct{}
+
 	// stopping is true from the start of a stop of the sandbox (doStop).
 	// The guest can close its streams before the sessions stop, so the
 	// SSH connections read it to report the stop (sshserver.go).
@@ -205,7 +213,8 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		}
 		return
 	}
-	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), started: time.Now()}
+	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), started: time.Now(),
+		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1)}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
 	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
@@ -219,7 +228,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{}}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 4
+	n := 5
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -247,7 +256,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	rt.wg.Add(n)
 	m.mu.Unlock()
 
+	m.logBook(e).begin()
 	rt.goRun(rt.helperLoop)
+	rt.goRun(rt.logLoop)
 	if watchDisk {
 		rt.goRun(rt.diskLoop)
 	}
@@ -550,6 +561,7 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 	}
 	clear(e.execs)
 	m.mu.Unlock()
+	m.logBook(e).endRun()
 	sb, _ := m.snapshot(e)
 	reason, msg := endedBy(sb, ended)
 	m.log.Info("sandbox stopped", "sandbox", rt.name, "reason", msg)

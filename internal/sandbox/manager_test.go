@@ -1083,7 +1083,7 @@ func TestStartFailure(t *testing.T) {
 	te.drv.startErr = fmt.Errorf("runsc failed")
 	te.drv.mu.Unlock()
 	o := te.wait(mustOpStart(t, te, sb.ID))
-	if o.State != OpFailed || !strings.Contains(o.Err.Message, "runsc failed") || !strings.Contains(o.Err.Hint, "vmm.log") {
+	if o.State != OpFailed || !strings.Contains(o.Err.Message, "runsc failed") || !strings.Contains(o.Err.Hint, "sandpit logs "+sb.Name) {
 		t.Fatalf("op %+v", o.Err)
 	}
 	if got := te.get(sb.ID); got.State != StateError {

@@ -405,6 +405,7 @@ Other calls:
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
 | Restart | `POST /v1/sandboxes/{id}/restart?timeout=10` |
 | Change the settings | `PATCH /v1/sandboxes/{id}`. See [Change a sandbox](#change-a-sandbox). |
+| Read the logs | `GET /v1/sandboxes/{id}/logs?tail=100&follow=true`. See [Logs of a sandbox](#logs-of-a-sandbox). |
 | Remove | `DELETE /v1/sandboxes/{id}?force=true` |
 | Make a kit sandbox again from its kits | `POST /v1/sandboxes/{id}/recreate`. See [Kits](#kits). |
 
@@ -432,6 +433,33 @@ $ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes?label=io.sandpit.env.
 
 The operation of a stop has no `sandbox` at its end when the daemon removed the
 sandbox because of its `auto_remove`.
+
+### Logs of a sandbox
+
+`GET /v1/sandboxes/{id}/logs` gives the output of the agent session and the log
+of the helper process. The daemon keeps the logs after a stop. The answer has
+the type `application/x-ndjson`, with one JSON object on each line:
+
+```console
+$ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes/claude-my-app/logs?tail=2'
+{"message":"All tests pass.","source":"agent","time":"2026-05-01T12:00:00.123Z"}
+{"message":"level=INFO msg=\"the guest agent is ready\"","source":"helper","time":"2026-05-01T12:00:01.456Z"}
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `source` | `agent` or `helper`. Without it, the answer has both. |
+| `tail` | The number of the last entries of each source. Without it, the answer has all entries. |
+| `follow` | With `true`, the answer stays open and gives the new entries. It ends when the sandbox stops, or when the daemon stops. |
+
+- `message` is one line of text with no control characters. It is untrusted data
+  of the sandbox. Escape it before you show it in a web page.
+- With `follow`, the daemon sends an empty line each 15 seconds when there is no
+  new entry. Skip the empty lines.
+- A client that reads too slowly misses entries. Then one entry tells how many.
+
+The scope is `run`, and not `read`, because the output of an agent can hold
+private data.
 
 ### Change a sandbox
 

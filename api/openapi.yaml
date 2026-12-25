@@ -310,6 +310,53 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/logs:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: getSandboxLogs
+      x-sandpit-scope: run
+      summary: Read the logs of a sandbox.
+      description: |
+        Gives the output of the agent session and the log of the helper
+        process of the sandbox, sorted by time. Each line of the answer is one
+        `SandboxLogEntry`. The daemon keeps the logs after the sandbox stops,
+        and removes them with the sandbox. It keeps only the last output, up
+        to 12 MiB for the agent and 3 MiB for the helper.
+
+        The agent output has the text of the terminal, with no control
+        characters and no terminal commands. A line that the agent writes again
+        and again, for example a progress bar, is there one time. The last
+        entries are the lines that are on the terminal now.
+
+        The agent output is untrusted data of the sandbox. It can have what the
+        user typed and what the agent showed, so the route needs the scope
+        `run`.
+      parameters:
+        - name: source
+          in: query
+          description: Give only the entries of this source.
+          schema: {$ref: "#/components/schemas/SandboxLogSource"}
+        - name: tail
+          in: query
+          description: Give only the last entries, this number of each source. The default is all entries.
+          schema: {type: integer, minimum: 0}
+        - name: follow
+          in: query
+          description: |
+            Keep the connection open and send new entries as they come. The
+            answer ends when the sandbox stops. An entry for the text that a
+            full-screen program shows comes when the text scrolls off the
+            screen, or when the program ends.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The log entries, one JSON object on each line.
+          content:
+            application/x-ndjson:
+              schema: {$ref: "#/components/schemas/SandboxLogEntry"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/exec:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -2663,6 +2710,25 @@ components:
           type: array
           description: The names of the environment variables that change. The values never show.
           items: {type: string}
+    SandboxLogSource:
+      type: string
+      description: |
+        `agent`: the output of the agent session. `helper`: the log of the
+        helper process, which runs the sandbox on the host.
+      enum: [agent, helper]
+      x-enum-varnames: [LogSourceAgent, LogSourceHelper]
+    SandboxLogEntry:
+      type: object
+      required: [source, message]
+      properties:
+        time:
+          type: string
+          format: date-time
+          description: Not set when the line has no time.
+        source: {$ref: "#/components/schemas/SandboxLogSource"}
+        message:
+          type: string
+          description: One line of text with no control characters.
     SSHAgentConfig:
       type: object
       description: |

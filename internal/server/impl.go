@@ -29,6 +29,7 @@ type sandboxManager interface {
 	Start(ctx context.Context, key string) (*sandbox.Operation, error)
 	Stop(ctx context.Context, key string, timeout time.Duration) (*sandbox.Operation, error)
 	Restart(ctx context.Context, key string, timeout time.Duration) (*sandbox.Operation, error)
+	Logs(ctx context.Context, key string, req sandbox.LogRequest, emit func([]sandbox.LogEntry) error) error
 	Update(ctx context.Context, key string, req sandbox.UpdateRequest) (*sandbox.Sandbox, error)
 	Remove(ctx context.Context, key string, force bool) (*sandbox.Operation, error)
 	Get(ctx context.Context, key string) (*sandbox.Sandbox, error)

@@ -185,6 +185,16 @@ func (p Paths) AuditLog() string { return filepath.Join(p.StateDir, "audit.jsonl
 // DaemonLog is the log file of the daemon.
 func (p Paths) DaemonLog() string { return filepath.Join(p.StateDir, "sandpitd.log") }
 
+// SandboxLogsDir holds one folder with logs for each sandbox. They are not in
+// the data folder of the sandbox, because its helper process can write there:
+// a link in place of a log could then send the output of a guest to another
+// file of the user.
+func (p Paths) SandboxLogsDir() string { return filepath.Join(p.StateDir, "sandboxes") }
+
+// SandboxLogDir holds the logs of one sandbox: the output of its agent and
+// the log of its helper.
+func (p Paths) SandboxLogDir(id string) string { return filepath.Join(p.SandboxLogsDir(), id) }
+
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }
 

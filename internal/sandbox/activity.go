@@ -84,6 +84,16 @@ func (m *manager) touch(e *entry) {
 type useConn struct {
 	net.Conn
 	done func()
+	// resized gets the size of the terminal of the agent session, for the
+	// log. It is nil for another connection.
+	resized func(cols, rows int)
+}
+
+// Resized tells that the client set the size of its terminal.
+func (c *useConn) Resized(cols, rows int) {
+	if c.resized != nil {
+		c.resized(cols, rows)
+	}
 }
 
 func (c *useConn) Close() error {

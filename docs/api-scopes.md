@@ -73,6 +73,7 @@ port on a loopback address only.
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
+| `getSandboxLogs` | GET | `/v1/sandboxes/{id}/logs` | `run` |
 | `getSandboxMcp` | GET | `/v1/sandboxes/{id}/mcp` | `read` |
 | `unpublishPort` | DELETE | `/v1/sandboxes/{id}/ports` | `run` |
 | `listPorts` | GET | `/v1/sandboxes/{id}/ports` | `read` |

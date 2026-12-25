@@ -254,6 +254,11 @@ type fakeManager struct {
 	host fakeHostOps
 	// lastUpdate is the request of the last Update.
 	lastUpdate sandbox.UpdateRequest
+	// lastLogs is the request of the last Logs. Logs gives each element of
+	// logEntries in one call, and then logErr.
+	lastLogs   sandbox.LogRequest
+	logEntries [][]sandbox.LogEntry
+	logErr     error
 }
 
 type fakePut struct {
@@ -369,6 +374,26 @@ func (m *fakeManager) Restart(_ context.Context, key string, timeout time.Durati
 	m.stopT = timeout
 	m.mu.Unlock()
 	return m.lifecycle("Restart", sandbox.OpRestart, key)
+}
+
+// Logs gives logEntries one after the other, and logErr at the end.
+func (m *fakeManager) Logs(_ context.Context, key string, req sandbox.LogRequest, emit func([]sandbox.LogEntry) error) error {
+	if err := m.check("Logs"); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.lastLogs = req
+	entries, err, sb := m.logEntries, m.logErr, m.findLocked(key)
+	m.mu.Unlock()
+	if sb == nil {
+		return notFoundErr("sandbox", key)
+	}
+	for _, l := range entries {
+		if err := emit(l); err != nil {
+			return err
+		}
+	}
+	return err
 }
 
 func (m *fakeManager) Update(ctx context.Context, key string, req sandbox.UpdateRequest) (*sandbox.Sandbox, error) {
