@@ -28,6 +28,11 @@ var (
 	keychainWriteTimeout = 60 * time.Second
 	// keychainProbeTimeout limits the check at Open.
 	keychainProbeTimeout = 3 * time.Second
+	// keychainProbeWriteTimeout limits the write test at Open. `sandpit
+	// daemon start` waits 30 seconds for the daemon: when macOS shows a
+	// dialog that nobody answers, the daemon must use the secret file and
+	// still start in time.
+	keychainProbeWriteTimeout = 10 * time.Second
 )
 
 // The keychain calls. Tests replace them with a fake, so that the real
@@ -415,7 +420,7 @@ func probeKeychainWrite() error {
 	}
 	name := ScopeSystem + "/probe-" + rand.Text()
 	const value = "sandpit"
-	return withTimeout(keychainWriteTimeout, func() error {
+	return withTimeout(keychainProbeWriteTimeout, func() error {
 		if err := keyringSet(keychainService, name, value); err != nil {
 			return err
 		}
