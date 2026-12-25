@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/agentdef/agentapi"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -90,7 +91,7 @@ on the host. If not, the first sandbox of the agent builds it or pulls it.`,
 				if ag.Error != nil {
 					desc = "Error: " + *ag.Error
 				}
-				t.row(ag.Name, agentSource(ag), agentTemplate(ag), oneLine(truncateCell(desc)))
+				t.row(ag.Name, agentapi.SourceText(ag), agentapi.TemplateText(ag), oneLine(truncateCell(desc)))
 			}
 			return t.flush()
 		},
@@ -99,33 +100,6 @@ on the host. If not, the first sandbox of the agent builds it or pulls it.`,
 
 // truncateCell cuts a text for the last column of a table.
 func truncateCell(s string) string { return kitCell(s) }
-
-// agentSource tells where an agent comes from.
-func agentSource(ag api.AgentInfo) string {
-	switch {
-	case ag.Source != api.AgentSourceUser:
-		return "built-in"
-	case ag.Overrides != nil && *ag.Overrides:
-		return "changed"
-	}
-	return "agent file"
-}
-
-// agentTemplate tells what the first sandbox of an agent does for its
-// template.
-func agentTemplate(ag api.AgentInfo) string {
-	switch {
-	case ag.Error != nil:
-		return "-"
-	case ag.Kits != nil:
-		return "from kits"
-	case ag.TemplateReady:
-		return "ready"
-	case ag.OfficialTemplate != nil, ag.Build != nil:
-		return "build at first use"
-	}
-	return "pull at first use"
-}
 
 func (a *app) userAgentShowCmd() *cobra.Command {
 	var yaml bool
@@ -328,7 +302,7 @@ func printAgent(w io.Writer, ag api.AgentInfo) error {
 	if ag.Description != "" {
 		row("Description:", ag.Description)
 	}
-	switch source := agentSource(ag); {
+	switch source := agentapi.SourceText(ag); {
 	case ag.File != nil && source == "changed":
 		row("Source:", "built-in, changed by "+*ag.File)
 	case ag.File != nil:
@@ -379,7 +353,7 @@ func printAgent(w io.Writer, ag api.AgentInfo) error {
 		list("Build hosts:", b.Hosts)
 	}
 	if ref := str(ag.Template); ref != "" {
-		row("Template:", ref+" ("+agentTemplate(ag)+")")
+		row("Template:", ref+" ("+agentapi.TemplateText(ag)+")")
 	}
 	argv("Start:", ag.Command)
 	argv("One task:", ag.Prompt)
