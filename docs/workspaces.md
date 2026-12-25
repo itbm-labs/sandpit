@@ -36,7 +36,8 @@ $ sandpit run claude
 - The agent starts in this folder.
 - The agent can read and change all files in the folder, `.env` files
   included. Use Git to review and undo its changes. To hide a file from the
-  agent, use a [shadow file](#shadow-files).
+  agent, use a [shadow file](#shadow-files). The first sandbox of a folder
+  with such files shows [a tip](#the-files-with-secrets-of-a-project).
 
 ### Mountless
 
@@ -1323,10 +1324,67 @@ Use this form in an environment file (`sandpit.yaml`) that other persons
 use: not each person has an `.env` file. `sandpit inspect <name>` shows
 `(file)` after each shadow file.
 
+#### The files with secrets of a project
+
+`--shadow` also takes a pattern. Sandpit makes a shadow for each file and
+each folder in the workspace that matches:
+
+```console
+$ sandpit run claude --shadow '.env*' --shadow 'config/*.pem'
+```
+
+- Put the pattern in quotes, so that your shell does not replace it.
+- A pattern has the syntax of a line in `.gitignore`. A pattern with no slash
+  matches in each folder. A pattern with a slash starts at the workspace:
+  `./.env*` matches only at the top. The case of the letters does not count.
+- Sandpit looks for the files one time, when you make the sandbox. It does not
+  hide a file that you add later. To hide it too, give its path with `:file`.
+  `sandpit inspect <name>` shows the result.
+- A pattern does not match example files: the names that end with `.example`,
+  `.sample`, `.template` or `.dist`. It does not look in `.git`,
+  `node_modules`, `site-packages`, `vendor`, `.venv`, `venv` and `.tox`. For
+  such a file, give the path.
+- When no file matches, or when a pattern matches only a symbolic link to a
+  file that Sandpit does not hide, the create shows a warning.
+- A sandbox can have at most 32 shadows. The create refuses a pattern that
+  gives more.
+
+For all persons of a project, put the patterns in the
+[environment file](environment-files.md):
+
+```yaml
+sandboxes:
+  web:
+    agent: claude
+    shadows: [".env*", "*.pem"]
+```
+
+`sandpit run` and `sandpit create` look for the usual files with secrets:
+`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx` and SSH keys. When the folder has
+such files and no sandbox yet, they show one line with the options:
+
+```text
+Tip: the agent can read 3 files that can have secrets: .env, .env.local and web/.env. To hide them, make the sandbox with --shadow '.env*'.
+```
+
+The modes are different:
+
+| Mode | The files with secrets |
+| --- | --- |
+| `direct`, `review` | The agent can read each file of the workspace that has no shadow. In review mode, it cannot change the file on the host. |
+| `clone` | The clone has the files that Git tracks, and the files that you copy with `--include`. The agent can also read all files of the repository in the read-only folder `/run/sandbox/source`. `--shadow` does not work. |
+| `mountless` | The sandbox has no file of the host. |
+
+When Git tracks a hidden file, Git in the sandbox shows it as changed,
+because it is empty there. Do not let the agent commit this change.
+
+#### Limits of shadow files
+
 A shadow file does not hide these copies of the data:
 
 - **Other names of the file.** Examples are a backup file of an editor
-  (`.env~`), a hard link and `.env.local`. Give a shadow for each one.
+  (`.env~`), a hard link and `.env.local`. Give a shadow for each one, or a
+  pattern such as `.env*`.
 - **The history of the repository.** When Git tracks the file, the agent can
   read it with `git show HEAD:.env`.
 - **A change that you make while the agent looks.** Many editors save a new
@@ -1340,9 +1398,9 @@ A shadow file does not hide these copies of the data:
 
 Thus a shadow file stops an agent that reads too much, but it does not stop
 hostile code. To be sure that an agent cannot read a secret, do not put it in
-the workspace. Give it as a [custom secret](credentials.md#custom-secrets), or
-use [clone mode](#clone-mode): the clone has the files that Git tracks, and
-other files only when you ask for them.
+the workspace. Give it as a [custom secret](credentials.md#custom-secrets).
+[Clone mode](#clone-mode) does not hide the file: the sandbox sees the
+repository read-only, with the files that `.gitignore` ignores.
 
 ## Copy files
 

@@ -1216,7 +1216,9 @@ and can change the owner of each file with a mapped ID (package `ownership`):
 A shadow is a mount of `shadow/<n>` over a path in the workspace. It is a
 folder or a file (`backend.Shadow.File`). `resolveShadows` in
 `internal/sandbox/shadow.go` finds the type at the create, and the state file
-keeps it (`shadow_files`).
+keeps it (`shadow_files`). A pattern such as `.env*` becomes paths at the
+create (`addMatches`), after a new worktree has its files. The state file has
+only the paths.
 
 The Linux kernel removes a mount when a program in another mount namespace
 deletes its mount point, or renames another file over it. Many editors save a

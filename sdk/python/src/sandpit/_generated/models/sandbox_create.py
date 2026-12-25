@@ -63,7 +63,8 @@ class SandboxCreate:
         mounts (list[Mount] | Unset):
         shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder or file, for example
             `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when
-            the host does not have it.
+            the host does not have it. An item with `*`, `?` or `[` that is not a path of the host is a pattern with the
+            syntax of `.gitignore`, for example `.env*`. The sandbox gets each path that matches at the create.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.

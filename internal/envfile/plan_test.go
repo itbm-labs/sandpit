@@ -337,6 +337,32 @@ sandboxes:
 	}
 }
 
+func TestSameShadows(t *testing.T) {
+	const ws = "/home/me/app"
+	for _, tc := range []struct {
+		want, have []string
+		same       bool
+	}{
+		{nil, nil, true},
+		{[]string{"node_modules", ".env:file"}, []string{ws + "/.env", ws + "/node_modules"}, true},
+		{[]string{"node_modules"}, nil, false},
+		{nil, []string{ws + "/.env"}, false},
+		{[]string{".env"}, []string{ws + "/.env", ws + "/web/.env"}, false},
+		// The sandbox has the paths that a pattern gave.
+		{[]string{".env*"}, []string{ws + "/.env.local", ws + "/web/.env"}, true},
+		{[]string{".env*"}, nil, true},
+		{[]string{".env*", "node_modules"}, []string{ws + "/.env"}, false},
+		{[]string{".env*"}, []string{ws + "/.env", ws + "/node_modules"}, false},
+		{[]string{"config/*.pem"}, []string{ws + "/config/a.pem"}, true},
+		{[]string{"config/*.pem"}, []string{ws + "/a.pem"}, false},
+		{[]string{"app/[id]"}, []string{ws + "/app/[id]"}, true},
+	} {
+		if got := sameShadows(tc.want, tc.have); got != tc.same {
+			t.Errorf("%q and %q: %v", tc.want, tc.have, got)
+		}
+	}
+}
+
 func TestPlanFind(t *testing.T) {
 	t.Run("name", func(t *testing.T) {
 		e := newTestEnv(t)

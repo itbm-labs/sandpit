@@ -147,7 +147,7 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `backend` | `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a [driver plug-in](plugins.md). | The backend setting of the daemon. |
 | `resources` | `cpus` (0 to 1024), `memory` and `disk` (sizes such as `8GiB`). | The defaults of the daemon. |
 | `mounts` | Extra folders: a list of `{source, target, read_only}`. `source` is a host path. `target` is an absolute guest path. | None. |
-| `shadows` | Workspace paths that get a folder or a file on the sandbox disk, for example `node_modules` or `.env:file`. See [Shadow folders](workspaces.md#shadow-folders). Not in clone mode. | None. |
+| `shadows` | Workspace paths that get a folder or a file on the sandbox disk, for example `node_modules` or `.env:file`, or a pattern such as `".env*"`. See [Shadow folders](workspaces.md#shadow-folders). Not in clone mode. | None. |
 | `env` | Environment variables of the agent, as a map. | None. |
 | `agent_args` | Arguments of the agent, as a list. | None. |
 | `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Published ports](ports.md). | None. |
@@ -482,7 +482,9 @@ These fields can drift: `name` (for a sandbox found by its labels),
 `resources.memory`, `resources.disk`, `mounts`, `shadows`,
 `ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm` and `display`. The
 backend `microvm` matches each microVM backend, and `auto` matches all
-backends. Extra mounts of the sandbox are not drift.
+backends. Extra mounts of the sandbox are not drift. For a pattern in
+`shadows`, `env up` compares only the paths that the sandbox has. It does not
+look for new files that match the pattern.
 
 The API does not show `env` and `agent_args`, so `env up` does not find a
 change of them. The prefix of a custom secret is not compared either.
@@ -594,7 +596,7 @@ sandboxes:
     name: web-dev
     template: my-tools:1
     resources: {cpus: 4, memory: 8GiB}
-    shadows: [node_modules]
+    shadows: [node_modules, ".env*"]
     env: {NODE_ENV: development}
     ports: ["8080:3000", "127.0.0.1:9229:9229"]
     network:

@@ -320,3 +320,25 @@ func TestWorkspaceShadowFile(t *testing.T) {
 		t.Errorf("the file of the host is %q", got)
 	}
 }
+
+// TestWorkspaceShadowPattern checks that --shadow with a pattern hides each
+// file that matches, and that the first create tells about the files with
+// secrets.
+func TestWorkspaceShadowPattern(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	for _, f := range []string{".env", ".env.local", ".env.example", "web/.env", "web/tls.pem"} {
+		writeFile(t, filepath.Join(ws, filepath.FromSlash(f)), f+"\n")
+	}
+	r := d.MustRun(t, "create", "shell", "--template", suite.template, ws, "--name", UniqueName("sh"), "--no-start")
+	if !strings.Contains(r.Stderr, "Tip: the agent can read 4 files that can have secrets") || !strings.Contains(r.Stderr, "--shadow web/tls.pem") {
+		t.Errorf("stderr %q", r.Stderr)
+	}
+	d.CleanupSandbox(t, strings.TrimSpace(r.Stdout))
+
+	sb := d.CreateShell(t, ws, "--shadow", ".env*", "--shadow", "web/*.pem")
+	const want = ".env.example\n"
+	if out := d.Sh(t, sb.Name, "cd "+ws+" && cat .env .env.local .env.example web/.env web/tls.pem"); out != want {
+		t.Errorf("the sandbox sees %q, want %q", out, want)
+	}
+}

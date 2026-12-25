@@ -67,7 +67,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
 	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless, clone or review")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
-	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder or file, for example node_modules or .env (repeatable)")
+	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
 	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
@@ -703,7 +703,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	}
 	a.showWarnings(sb)
 	a.createNotes(sb)
-	a.createTips(sb)
+	a.createTips(ctx, c, sb)
 	if sb.Clone != nil {
 		a.cloneNotes(sb)
 	}

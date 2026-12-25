@@ -226,6 +226,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 
 	var ws workspace.Info
 	var wt *madeWorktree
+	var patterns []shadowPattern
 	if mode == ModeClone {
 		// buildMounts checks the Git files of the workspace.
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
@@ -236,7 +237,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
 			return nil, xerr
 		}
-		// Check the shadow paths before a worktree exists.
+		// Check the shadow paths before a worktree exists. The shadows of an
+		// import are paths.
+		if mv == nil {
+			if req.Shadows, patterns, xerr = splitShadows(req.Shadows, ws); xerr != nil {
+				return nil, xerr
+			}
+		}
 		first, xerr := resolveShadows(req.Shadows, ws)
 		if xerr != nil {
 			return nil, xerr
@@ -257,10 +264,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr != nil {
 		return nil, xerr
 	}
+	notes, xerr := shadows.addMatches(ctx, patterns, ws)
+	if xerr != nil {
+		if wt != nil {
+			wt.Undo(ctx)
+		}
+		return nil, xerr
+	}
 	mounts, gitDirs, warnings, xerr := m.buildMounts(mode, ws, extra)
 	if xerr != nil {
 		return nil, xerr
 	}
+	warnings = append(warnings, notes...)
 	if beName == backendOpenVMM {
 		if xerr := checkOpenVMMMounts(mounts); xerr != nil {
 			return nil, xerr

@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -57,6 +59,61 @@ func TestCreateDepsTip(t *testing.T) {
 				}
 			} else if !strings.Contains(h.errs(), "Tip: "+tc.want+after) {
 				t.Errorf("stderr %q, want the tip for %s", h.errs(), tc.want)
+			}
+		})
+	}
+}
+
+// TestCreateSecretTip checks the tip about the files with secrets of the
+// workspace, which the first sandbox of the folder gets.
+func TestCreateSecretTip(t *testing.T) {
+	many := map[string]string{".env": ""}
+	for i := range maxShadows + 1 {
+		many[fmt.Sprintf("testdata/%d.pem", i)] = ""
+	}
+	list := func(names ...string) map[string]string {
+		m := map[string]string{}
+		for _, n := range names {
+			m[n] = "SECRET"
+		}
+		return m
+	}
+	q := func(s string) string { return shellquote.Word(s) }
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		args  []string
+		want  string
+	}{
+		{"one file", list(".env", ".env.example"), nil, "1 file that can have secrets: .env. To hide it, make the sandbox with --shadow .env."},
+		{"review mode", list("web/.env"), []string{"--mode", "review"}, "1 file that can have secrets: web/.env. To hide it, make the sandbox with --shadow web/.env."},
+		{"patterns", list(".env", "web/.env.local", "web/tls.pem", "id_rsa", "old/id_rsa"), nil,
+			"5 files that can have secrets: .env, web/.env.local, web/tls.pem and 2 more. To hide them, make the sandbox with --shadow " +
+				q(".env*") + " --shadow web/tls.pem --shadow " + q("**/id_rsa") + "."},
+		{"many test files", many, nil, "1 file that can have secrets: .env. To hide it, make the sandbox with --shadow .env."},
+		{"no such file", list("main.go", "node_modules/x/.env", ".git/HEAD"), nil, ""},
+		{"has the shadow", list(".env"), []string{"--shadow", ".env"}, ""},
+		{"clone mode", list(".env"), []string{"--mode", "clone"}, ""},
+		{"quiet", list(".env"), []string{"-q"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.srv.OnCreate = guestShadows(t)
+			dir := t.TempDir()
+			writeTree(t, dir, tc.files)
+			h.mustRun(0, append([]string{"create", "shell", dir, "--name", "first"}, tc.args...)...)
+			if tc.want == "" {
+				if strings.Contains(h.errs(), "Tip:") {
+					t.Errorf("stderr %q, want no tip", h.errs())
+				}
+				return
+			}
+			if !strings.Contains(h.errs(), "Tip: the agent can read "+tc.want+"\n") {
+				t.Errorf("stderr %q, want the tip %q", h.errs(), tc.want)
+			}
+			h.mustRun(0, append([]string{"create", "shell", dir, "--name", "second"}, tc.args...)...)
+			if strings.Contains(h.errs(), "Tip:") {
+				t.Errorf("stderr of the second sandbox %q, want no tip", h.errs())
 			}
 		})
 	}

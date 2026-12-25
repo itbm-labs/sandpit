@@ -129,7 +129,7 @@ Options:
 | `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
-| `--shadow STRING` | Workspace path that gets a sandbox-local folder or file, for example node_modules or .env (repeatable). |
+| `--shadow STRING` | Workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
@@ -405,7 +405,7 @@ Options:
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
-| `--shadow STRING` | Workspace path that gets a sandbox-local folder or file, for example node_modules or .env (repeatable). |
+| `--shadow STRING` | Workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
