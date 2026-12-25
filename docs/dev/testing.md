@@ -435,7 +435,7 @@ code.
 | `internal/kits` | `FuzzCommentDescriptor`, `FuzzGrantStore`, `FuzzKitDescriptor`, `FuzzKitPlan`, `FuzzKitState`, `FuzzParseRef` |
 | `internal/mcpdef` | `FuzzParseMCPFile` |
 | `internal/mcpgw` | `FuzzOAuthAnswer`, `FuzzOAuthChallenge`, `FuzzOAuthMetadata`, `FuzzOAuthRecord`, `FuzzRedactResult`, `FuzzRoutePath`, `FuzzSanitizeTools`, `FuzzSessionID`, `FuzzStdioFrames` |
-| `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
+| `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzMessageLines`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
 | `internal/mirror` | `FuzzManifestCheck`, `FuzzParseRequest` |
 | `internal/move` | `FuzzDiskExtent`, `FuzzManifest`, `FuzzReadBundle` |
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzCredentialFile`, `FuzzDeviceAnswer`, `FuzzKitSwap`, `FuzzKitTokenResponse`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |

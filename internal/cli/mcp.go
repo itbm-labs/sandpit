@@ -223,6 +223,7 @@ func (a *app) mcpServe(cmd *cobra.Command, f *mcpServeFlags) error {
 		Scope:          acc.Scope,
 		Tools:          tools,
 		WorkspaceRoots: roots,
+		Logger:         warn,
 	})
 	if err != nil {
 		return &sandpitError{msg: strings.TrimPrefix(err.Error(), "mcpserve: "), hint: mcpServeHint(err, f.readOnly)}

@@ -608,6 +608,10 @@ A client that reads a JSON file has an entry like this one:
 
 The server stops when the client closes stdin, or at SIGINT or SIGTERM.
 
+Each message is one line. For a line that is not JSON, the server answers
+with the JSON-RPC error -32700 and the ID `null`, and goes on. It writes
+one warning to stderr. After 20 such lines in a row, the server stops.
+
 ### Use HTTP
 
 1. Start the server on a loopback address:

@@ -3,6 +3,12 @@ package mcpserve
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 	"unicode"
@@ -143,5 +149,52 @@ func FuzzExecOutputRing(f *testing.F) {
 		}
 		checkClean(t, text, "\n\t")
 		checkClean(t, cleanOutput(data), "\n\t")
+	})
+}
+
+// FuzzMessageLines gives the lines of a client to messageLines, and checks
+// that each line that it passes is one JSON-RPC message or batch of the
+// input, and that each other line gets one answer.
+func FuzzMessageLines(f *testing.F) {
+	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\nnot json\n\n{}\n[]\n"))
+	f.Add([]byte(`[{"jsonrpc":"2.0","id":1,"method":"ping"}]` + "\r\n" + `{"jsonrpc":"2.0","method":"x"}`))
+	f.Add([]byte(strings.Repeat("x\n", maxBadLines+1)))
+	f.Add([]byte("12\n\"text\"\nnull\n" + strings.Repeat("y", 300) + "\n{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"m\"}"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		const limit = 256
+		var out bytes.Buffer
+		m := newMessageLines(bytes.NewReader(data), &out, limit, slog.New(slog.DiscardHandler))
+		got, err := io.ReadAll(m)
+		if err != nil && !errors.Is(err, errBadLines) {
+			t.Fatal(err)
+		}
+		passed := bytes.SplitAfter(got, []byte("\n"))
+		passed = passed[:len(passed)-1]
+		var want [][]byte
+		bad, row := 0, 0
+		for _, line := range bytes.SplitAfter(data, []byte("\n")) {
+			if len(line) > limit {
+				bad, row = bad+1, row+1
+			} else if line = bytes.TrimSpace(line); len(line) == 0 {
+				continue
+			} else if json.Valid(line) && isMessage(line) {
+				want, row = append(want, append(slices.Clone(line), '\n')), 0
+			} else {
+				bad, row = bad+1, row+1
+			}
+			if row == maxBadLines {
+				break
+			}
+		}
+		if !slices.EqualFunc(passed, want, bytes.Equal) {
+			t.Fatalf("passed %q, want %q", passed, want)
+		}
+		if row == maxBadLines {
+			// The last line ends the session with no answer.
+			bad--
+		}
+		if (row == maxBadLines) != (err != nil) || bytes.Count(out.Bytes(), []byte("\n")) != bad {
+			t.Fatalf("%d bad lines, error %v, answers %q", bad, err, out.String())
+		}
 	})
 }
