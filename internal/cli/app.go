@@ -167,8 +167,9 @@ func (a *app) rootCmd() *cobra.Command {
 		Long: `Sandpit runs coding agents in sandboxes. Each sandbox has its own kernel,
 disk and network. The daemon (sandpitd) applies the network policy and keeps
 the credentials on the host.`,
-		Example: `  sandpit secret set anthropic
+		Example: `  sandpit setup
   sandpit run claude
+  sandpit secret set anthropic
   sandpit policy log --follow
   sandpit policy allow network api.stripe.com --sandbox claude-my-app`,
 		Version:       version.String(),

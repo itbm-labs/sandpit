@@ -958,6 +958,9 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			return []check{d, a.checkSSHAgent(ctx, nil)}
 		}
 		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
+		if a.newComputer() {
+			d.Hint += ". " + setupHint
+		}
 		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	a.sysInfo = info

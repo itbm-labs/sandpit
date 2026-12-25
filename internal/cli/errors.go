@@ -130,6 +130,7 @@ func (a *app) report(err error) int {
 		return exitOK
 	}
 	code, msg, hint := classify(err)
+	hint = a.firstContact(err, hint)
 	if msg != "" {
 		fmt.Fprintf(a.errOut, "Error: %s\n", clean(strings.TrimSuffix(msg, "\n")))
 		if hint != "" {
