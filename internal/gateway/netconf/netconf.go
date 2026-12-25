@@ -60,5 +60,29 @@ const (
 	NoProxy = "localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal"
 )
 
+// HostAliases are other names of HostName in the guest. Docker has these
+// names for the host, so many development settings use them.
+var HostAliases = [...]string{"host.docker.internal", "gateway.docker.internal"}
+
+// IsHostAlias tells if name is one of HostAliases. name is in lower case,
+// with no trailing dot.
+func IsHostAlias(name string) bool {
+	for _, a := range HostAliases {
+		if name == a {
+			return true
+		}
+	}
+	return false
+}
+
+// Canonical returns HostName for one of HostAliases, and any other name with
+// no change. name is in lower case, with no trailing dot.
+func Canonical(name string) string {
+	if IsHostAlias(name) {
+		return HostName
+	}
+	return name
+}
+
 // GuestPrefixLen is the prefix length of the guest address.
 const GuestPrefixLen = 30

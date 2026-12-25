@@ -582,7 +582,7 @@ func hostsFile(name, hostname string) string {
 	b.WriteString("127.0.0.1\tlocalhost\n")
 	b.WriteString("::1\tlocalhost ip6-localhost ip6-loopback\n")
 	b.WriteString(netconf.GatewayIP.String() + "\t" + netconf.GatewayName + " " + netconf.MirrorName + "\n")
-	b.WriteString(netconf.HostServicesIP.String() + "\t" + netconf.HostName + "\n")
+	b.WriteString(netconf.HostServicesIP.String() + "\t" + netconf.HostName + " " + strings.Join(netconf.HostAliases[:], " ") + "\n")
 	names := name
 	if hostname != "" && hostname != name {
 		names = hostname + " " + name

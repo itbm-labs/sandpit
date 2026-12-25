@@ -62,7 +62,8 @@
 //
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
-// host.sandpit.internal:PORT.
+// host.sandpit.internal:PORT. The names of netconf.HostAliases are aliases
+// of host.sandpit.internal: the gateway uses only the canonical name.
 //
 // Registry mirror: with Options.Mirror, the gateway serves the registry
 // mirror (see package mirror) with plain HTTP/1.1 at

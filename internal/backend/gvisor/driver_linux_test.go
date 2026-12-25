@@ -320,6 +320,9 @@ func TestHostsFile(t *testing.T) {
 	if !strings.Contains(h, "192.168.127.2\tbox\n") {
 		t.Errorf("hosts:\n%s", h)
 	}
+	if !strings.Contains(h, "192.168.127.254\thost.sandpit.internal host.docker.internal gateway.docker.internal\n") {
+		t.Errorf("hosts:\n%s", h)
+	}
 	// The registry mirror is a name of the gateway.
 	if !strings.Contains(h, "192.168.127.1\tgateway.sandpit.internal registry.sandpit.internal\n") {
 		t.Errorf("hosts:\n%s", h)

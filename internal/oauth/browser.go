@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -628,7 +629,7 @@ const internalSuffix = ".sandpit.internal"
 //  3. The network policy, with policy.Request{Sandbox, Host, Port: 443,
 //     Method: "GET", Path, Phase: policy.PhaseHTTP}. A deny gives
 //     BrowserActionDeny. A host name of the sandbox network
-//     (*.sandpit.internal) also gives BrowserActionDeny.
+//     (*.sandpit.internal, or an alias of host.sandpit.internal) also gives BrowserActionDeny.
 //  4. When the policy allows the URL and MatchAuthorize accepts it for
 //     the provider of a service of in.Request.Services, the result is
 //     BrowserActionOpen with Login set.
@@ -658,7 +659,7 @@ func Decide(ctx context.Context, in BrowserInput) BrowserDecision {
 		return d
 	}
 	host := strings.Trim(u.Host, "[]")
-	if host == internalSuffix[1:] || strings.HasSuffix(host, internalSuffix) {
+	if host == internalSuffix[1:] || strings.HasSuffix(host, internalSuffix) || netconf.IsHostAlias(host) {
 		d.Reason = reasonInternal
 		return d
 	}

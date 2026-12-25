@@ -237,7 +237,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		return done()
 	}
 	name := strings.ToLower(strings.TrimSuffix(qq.Name, "."))
-	switch name {
+	switch netconf.Canonical(name) {
 	case netconf.GatewayName, netconf.MirrorName, netconf.MCPName:
 		// The registry mirror and the MCP gateway are services of the
 		// gateway. Their names resolve also when the service is off: the

@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // hostPattern is a parsed host pattern. It supports the forms that the
@@ -47,6 +49,7 @@ func parseHostPattern(s string) (hostPattern, error) {
 	if host == "" {
 		return p, fmt.Errorf("host pattern %q: empty host", s)
 	}
+	host = netconf.Canonical(host)
 	labels := strings.Split(host, ".")
 	for i, l := range labels {
 		switch {
@@ -122,11 +125,12 @@ func labelsMatch(pattern, host []string) bool {
 }
 
 // normalizeHost returns host in lower case with no brackets and no
-// trailing dot.
+// trailing dot. An alias of host.sandpit.internal gives that name, as in the
+// gateway.
 func normalizeHost(host string) string {
 	host = strings.TrimPrefix(host, "[")
 	host = strings.TrimSuffix(host, "]")
-	return strings.TrimSuffix(strings.ToLower(host), ".")
+	return netconf.Canonical(strings.TrimSuffix(strings.ToLower(host), "."))
 }
 
 // splitHostPort splits "host", "host:port", "[v6]", "[v6]:port" or a bare

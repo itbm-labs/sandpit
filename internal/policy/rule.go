@@ -10,6 +10,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // Errors of rule changes. The engine wraps them, so use errors.Is.
@@ -144,6 +146,9 @@ func compile(r Rule, idPrefix string, org bool) (*cRule, error) {
 			return nil, fmt.Errorf("hosts[%d]: %v", i, err)
 		}
 		c.Hosts[i] = p.Raw
+		if c.Action == Deny && p.aliasNoPort() {
+			p.Host = netconf.HostName
+		}
 		c.pats = append(c.pats, p)
 		canonHosts = append(canonHosts, p.String())
 	}

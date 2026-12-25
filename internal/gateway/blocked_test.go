@@ -185,7 +185,9 @@ func TestConnectBlocked(t *testing.T) {
 			!strings.Contains(string(body), "sandpit policy allow network nothing.example:8443 --sandbox "+sandboxName+"\n") {
 			t.Fatalf("%q %v %v\n%s", resp.Status, resp.Header, err, body)
 		}
-		h.waitRecord("deny", func(r audit.Record) bool { return r.Host == "nothing.example" && r.Decision == "deny" && r.Port == 8443 })
+		h.waitRecord("deny", func(r audit.Record) bool {
+			return r.Host == "nothing.example" && r.Decision == "deny" && r.Port == 8443
+		})
 	})
 	t.Run("Go client", func(t *testing.T) {
 		_, err := h.proxyClient().Get("https://nothing.example/")

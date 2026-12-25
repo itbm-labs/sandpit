@@ -22,6 +22,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -859,7 +860,8 @@ func requestPath(r *http.Request) string {
 
 // splitHost reads a Host value: "host", "host:port", "[v6]" or
 // "[v6]:port". The host is in lower case with no trailing dot, and an IPv6
-// literal has no brackets. port is 0 when there is none.
+// literal has no brackets. An alias of host.sandpit.internal gives that
+// name. port is 0 when there is none.
 func splitHost(s string) (string, uint16, bool) {
 	if s == "" {
 		return "", 0, true
@@ -886,7 +888,7 @@ func splitHost(s string) (string, uint16, bool) {
 	if h == "" || strings.ContainsAny(h, "[]:@/ ") {
 		return "", 0, false
 	}
-	return h, port, true
+	return netconf.Canonical(h), port, true
 }
 
 // target finds the destination of one request. It returns an HTTP status
@@ -1191,6 +1193,17 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 		f.denyTLS(guest, outer, u.label(), u.ip, u.port, f.noCA(u, cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500)))
 		return
 	}
+	if u.host == netconf.HostName {
+		// The guest can use an alias of the name. The certificate then
+		// needs the alias.
+		cfg = cfg.Clone()
+		cfg.GetConfigForClient = func(hi *tls.ClientHelloInfo) (*tls.Config, error) {
+			if name := strings.TrimSuffix(strings.ToLower(hi.ServerName), "."); netconf.IsHostAlias(name) {
+				return f.g.opts.CA.ServerConfig(name, true)
+			}
+			return nil, nil
+		}
+	}
 	cc := &countConn{Conn: guest}
 	tracked := newTrackedConn(cc)
 	tc := tls.Server(tracked, cfg)
@@ -1199,7 +1212,7 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	cancel()
 	rec := f.record(outer, u.label(), u.ip, u.port, u.dec)
 	if err == nil {
-		if sni := tc.ConnectionState().ServerName; sni != "" && u.host != "" && !strings.EqualFold(strings.TrimSuffix(sni, "."), u.host) {
+		if sni := tc.ConnectionState().ServerName; sni != "" && u.host != "" && netconf.Canonical(strings.TrimSuffix(strings.ToLower(sni), ".")) != strings.ToLower(u.host) {
 			err = errors.New("the server name of the handshake is not the host of the decision")
 		}
 	}

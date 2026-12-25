@@ -176,12 +176,13 @@ func incompleteHello() policy.Decision {
 
 // transparentHost returns the host name from an SNI or a Host header on
 // the transparent path. An IP literal is not a name: the gateway then
-// uses the destination address.
+// uses the destination address. An alias of host.sandpit.internal gives that
+// name.
 func transparentHost(h string) string {
 	if literal(h).IsValid() {
 		return ""
 	}
-	return h
+	return netconf.Canonical(h)
 }
 
 // noInterception is the decision for a connection to a host with HTTP
@@ -426,7 +427,7 @@ func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn
 		closeUp()
 		f.denyTLS(guest, audit.PathForward, u.label(), u.ip, u.port, incompleteHello())
 	case res.Protocol == sniff.TLS:
-		if sni := res.Host; sni != "" && sni != u.host && !literal(sni).IsValid() {
+		if sni := transparentHost(res.Host); sni != "" && sni != u.host {
 			// The SNI names another host than CONNECT. That host must
 			// be allowed too, and its rules apply. The guest talks to the
 			// SNI host, so the gateway sends the stream there, and the
@@ -482,7 +483,8 @@ func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn
 }
 
 // parseAuthority reads "host:port" of a CONNECT request. The host is in
-// lower case with no trailing dot; an IPv6 literal has no brackets.
+// lower case with no trailing dot; an IPv6 literal has no brackets. An alias
+// of host.sandpit.internal gives that name.
 func parseAuthority(s string) (string, uint16, bool) {
 	h, p, err := net.SplitHostPort(s)
 	if err != nil || h == "" {
@@ -499,7 +501,7 @@ func parseAuthority(s string) (string, uint16, bool) {
 	if h == "" {
 		return "", 0, false
 	}
-	return h, uint16(n), true
+	return netconf.Canonical(h), uint16(n), true
 }
 
 // writeBlocked writes the blocked page.

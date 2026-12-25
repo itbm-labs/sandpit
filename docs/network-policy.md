@@ -245,7 +245,7 @@ rules, global and for each sandbox, and sets the `balanced` preset.
 | `2001:db8::1`, `[2001:db8::1]:22` | One IPv6 address. |
 | `10.0.0.0/8`, `192.168.50.0/24:5432` | An IPv4 range (CIDR). |
 | `2001:db8::/32`, `[2001:db8::/32]:443` | An IPv6 range (CIDR). |
-| `host.sandpit.internal:8080` | Port 8080 on the host. See [Host services](#host-services). |
+| `host.sandpit.internal:8080`, `host.docker.internal:8080` | Port 8080 on the host. See [Host services](#host-services). |
 
 Each pattern can have a port. Sandpit compares host names in lower case,
 with no trailing dot. It compares internationalised names in their ASCII
@@ -385,7 +385,9 @@ The gateway answers all DNS queries of the sandbox.
   ports matches, and the blocked addresses that no IP or CIDR rule allows.
   The guest then connects to another address of the name.
 - `gateway.sandpit.internal` resolves to `192.168.127.1`, and
-  `host.sandpit.internal` resolves to `192.168.127.254`.
+  `host.sandpit.internal` resolves to `192.168.127.254`. The Docker names
+  `host.docker.internal` and `gateway.docker.internal` also resolve to
+  `192.168.127.254`.
 
 ## Host services
 
@@ -402,8 +404,15 @@ host. A rule must allow each port.
 
 3. In the sandbox, use `http://host.sandpit.internal:8080`.
 
-Only a rule that names `host.sandpit.internal` opens a host service. The
-pattern `**` does not open it. No rule opens a port that a sandbox
+`host.docker.internal` and `gateway.docker.internal` are other names of
+`host.sandpit.internal`. You can use them in a sandbox and in rules, so the
+settings of a Docker project work with no change. The service on the host
+gets the name that the program in the sandbox uses. In the policy log and in
+the messages, the name is `host.sandpit.internal`.
+
+Only a rule that names `host.sandpit.internal` or one of its other names
+opens a host service. The rule needs a port. The patterns `**` and
+`**.docker.internal` do not open a host service. No rule opens a port that a sandbox
 publishes on the host. See
 [Published ports of other sandboxes](#published-ports-of-other-sandboxes).
 
@@ -827,6 +836,7 @@ Many programs show only the status line of a failed `CONNECT`:
 - Python: `Tunnel connection failed: 403 Blocked by Sandpit policy (preset:default-deny)`
 - curl and Git: `CONNECT tunnel failed, response 403`. To see the status
   line and the page, run `curl -v`.
+- Node.js: `Proxy response (403) !== 200 when HTTP Tunneling`
 
 The page tells the host, the rule and the reason. If a rule can allow the
 request, the page has the complete command:

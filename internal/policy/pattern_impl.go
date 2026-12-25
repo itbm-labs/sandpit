@@ -156,6 +156,10 @@ func parsePatternLower(s string) (Pattern, error) {
 		if err != nil {
 			return Pattern{}, err
 		}
+		if port != 0 {
+			// With no port, an alias stays as it is: see aliasNoPort.
+			name = netconf.Canonical(name)
+		}
 		switch name {
 		case netconf.HostName:
 			if port == 0 {
@@ -341,7 +345,16 @@ func normaliseHost(host string) (name string, ip netip.Addr, ok bool) {
 	if err != nil {
 		return "", netip.Addr{}, false
 	}
-	return n, netip.Addr{}, true
+	return netconf.Canonical(n), netip.Addr{}, true
+}
+
+// aliasNoPort tells if p is an alias of host.sandpit.internal with no port.
+// ParsePattern accepts it, because a policy file of an earlier version can
+// have it: the alias was then a usual host name. In an allow rule, it
+// matches nothing, and AddRule refuses it. In a deny rule, it matches all
+// ports of the host service (see compile).
+func (p Pattern) aliasNoPort() bool {
+	return p.Wildcard == "" && !p.IsIP() && p.Port == 0 && netconf.IsHostAlias(p.Host)
 }
 
 // String returns the canonical form of the pattern.

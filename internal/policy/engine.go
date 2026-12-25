@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // state is one version of the policy. A state is never changed after the
@@ -220,6 +222,13 @@ func (e *engine) addRule(r Rule) (Rule, error) {
 	c, err := compileRule(r, "r-")
 	if err != nil {
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if c.Action == Allow {
+		for i := range c.pats {
+			if p := &c.pats[i]; p.aliasNoPort() {
+				return Rule{}, fmt.Errorf("%w: %s is another name of %s and needs a port, for example %s:8080", ErrInvalid, p.Host, netconf.HostName, p.Host)
+			}
+		}
 	}
 	if c.explicitID && strings.HasPrefix(c.ID, orgIDPrefix) {
 		return Rule{}, fmt.Errorf("%w: rule IDs that start with %q are for the organisation policy; give the rule another ID", ErrInvalid, orgIDPrefix)

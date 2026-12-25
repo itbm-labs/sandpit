@@ -390,6 +390,7 @@ func TestDecideRefusesEarly(t *testing.T) {
 		{"port", "https://claude.com:8443/a", "claude.com:8443", "/a", "port"},
 		{"control", "https://claude.com/\x1b[2J", "", "", "control character"},
 		{"internal host", "https://host.sandpit.internal/x", "host.sandpit.internal", "/x", "works only in the sandbox"},
+		{"alias of the internal host", "https://host.docker.internal/x", "host.docker.internal", "/x", "works only in the sandbox"},
 		{"gateway", "https://GATEWAY.sandpit.internal./x", "gateway.sandpit.internal", "/x", "works only in the sandbox"},
 		{"internal suffix", "https://sandpit.internal/", "sandpit.internal", "/", "works only in the sandbox"},
 	}

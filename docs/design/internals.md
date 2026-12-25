@@ -535,7 +535,10 @@ the runsc state in the same way.
 See `internal/gateway/netconf`. The guest has `192.168.127.2/30`, the gateway
 is `192.168.127.1` (`gateway.sandpit.internal`), and `host.sandpit.internal`
 is the virtual address `192.168.127.254`. The forward proxy is
-`gateway.sandpit.internal:3128`.
+`gateway.sandpit.internal:3128`. `netconf.HostAliases` are other names of
+`host.sandpit.internal`. The gateway, the policy engine and the credential
+bindings change an alias to that name at once (`netconf.Canonical`), so no
+other code sees one. The upstream `Host` header keeps the alias.
 
 ## Guest environment
 
