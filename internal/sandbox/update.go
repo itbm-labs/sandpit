@@ -256,6 +256,11 @@ func newLabels(have map[string]string, req UpdateRequest) (map[string]string, *E
 	if len(req.Labels)+len(req.RemoveLabels) == 0 {
 		return have, nil
 	}
+	for _, k := range reservedLabels {
+		if _, ok := req.Labels[k]; ok || slices.Contains(req.RemoveLabels, k) {
+			return nil, errReservedLabel(k)
+		}
+	}
 	next := map[string]string{}
 	maps.Copy(next, have)
 	for _, k := range req.RemoveLabels {

@@ -163,11 +163,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr := checkLifecycle(req.RestartPolicy, req.IdleTimeout, req.AutoRemove); xerr != nil {
 		return nil, xerr
 	}
-	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
-		return nil, xerr
-	}
-	if _, has := labels[LabelPersonal]; has && req.setup == nil {
-		return nil, errInvalid("Use another label.", "the label %s is for the personal setup of Sandpit", LabelPersonal)
+	if req.helper == nil && req.setup == nil {
+		if xerr := checkReservedLabels(labels); xerr != nil {
+			return nil, xerr
+		}
 	}
 	// The settings that select the template of the agent.
 	ts, xerr := m.withBaseImage(s, ag.Name, req.BaseImage, req.Template)
@@ -887,15 +886,23 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 	if m.tpl == nil {
 		return pulled{}, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
+	var unsigned *Error
 	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
-		if xerr := m.checkSigned(ref, t, "sandpit template pull"); xerr != nil {
-			release()
-			return pulled{}, nil, xerr
+		if unsigned = m.checkSigned(ref, t, "sandpit template pull"); unsigned == nil {
+			return pulled{tpl: t, ref: ref}, release, nil
 		}
-		return pulled{tpl: t, ref: ref}, release, nil
+		release()
+		if _, _, ok := m.officialTemplate(ref); !ok {
+			return pulled{}, nil, unsigned
+		}
+		// The registry can have a signature of the base image, or a newer
+		// base image with one.
 	}
 	progress(fetchText(ref))
-	if got, err = m.pull(ctx, e, ref, false, progress); err != nil {
+	if got, err = m.pull(ctx, e, ref, unsigned != nil, progress); err != nil {
+		if unsigned != nil && ctx.Err() == nil {
+			return pulled{}, nil, unsigned
+		}
 		return pulled{}, nil, err
 	}
 	// A removal can delete the template between the pull and Acquire.

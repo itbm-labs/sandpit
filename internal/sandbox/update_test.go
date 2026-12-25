@@ -390,6 +390,8 @@ func TestUpdateLabels(t *testing.T) {
 		{Labels: map[string]string{"Bad": "1"}},
 		{Labels: map[string]string{"x": "a\nb"}},
 		{Labels: map[string]string{"b": "1"}, RemoveLabels: []string{"b"}},
+		{Labels: map[string]string{LabelMCPParent: "x"}},
+		{RemoveLabels: []string{LabelPersonal}},
 	} {
 		_, err := te.m.Update(bg, sb.ID, bad)
 		wantCode(t, err, CodeInvalid)

@@ -441,9 +441,8 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if xerr != nil {
 		return nil, nil, xerr
 	}
-	// Only the daemon sets the labels of an MCP helper sandbox, and a
-	// helper never moves.
-	if xerr := checkHelperLabels(nil, labels); xerr != nil {
+	// An MCP helper and the sandbox of a personal setup never move.
+	if xerr := checkReservedLabels(labels); xerr != nil {
 		return nil, nil, xerr
 	}
 	env, xerr := checkEnv(man.Sandbox.Env)
