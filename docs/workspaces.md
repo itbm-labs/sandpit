@@ -1030,7 +1030,7 @@ shows a warning.
 
 To get only an alert, and to keep the value in the file, set
 `guard.revert_git_config` to `false` in the [settings
-file](configuration.md#settings). For the reason of the default, see
+file](configuration.md#the-settings-file). For the reason of the default, see
 [Git config that runs programs](security.md#git-config-that-runs-programs).
 
 These are the keys:
