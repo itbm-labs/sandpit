@@ -215,7 +215,10 @@ func (f *Found) node(dir string) {
 		hosts = append(hosts, "registry.yarnpkg.com")
 	}
 	f.tool("Node.js ("+manager+")", hosts, lines...)
-	f.shadows = append(f.shadows, "node_modules")
+	// A shadow of a symbolic link fails.
+	if fi, err := os.Lstat(filepath.Join(dir, "node_modules")); errors.Is(err, fs.ErrNotExist) || err == nil && fi.IsDir() {
+		f.shadows = append(f.shadows, "node_modules")
+	}
 	if manager == "pnpm" {
 		// pnpm puts its store on the file system of the project.
 		f.shadows = append(f.shadows, ".pnpm-store")
