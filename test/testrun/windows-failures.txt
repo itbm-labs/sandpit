@@ -19,7 +19,7 @@ internal/cli TestAutostart TestAutostartLine TestAutostartService TestDaemonRest
 internal/cli TestDaemonStartRootWarning TestUninstall TestUninstallCustomFolders # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
 internal/cli TestUninstallProblems TestUninstallSandboxStays TestUninstallStartsDaemon # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
 internal/cli TestVersionWarning # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestAttachInput TestTUIAttach TestTUIShell # The terminal of the test is a file or a pipe, and not a Windows console.
+internal/cli TestAttachInput # Windows cannot stop a read of a pipe that waits.
 internal/cli TestCpOutDestinationLinks TestCpOutOneTopEntry TestKitBuild TestSplitLayoutSpec # File modes, file names or link errors of Unix.
 internal/cli TestDoctorSSHAgent TestEnvUpAsksForNewFile # Unix paths, or error texts of Unix.
 internal/cli TestImportImageNotFile TestKitBuildErrors TestMoveCredentials # Unix paths, or error texts of Unix.
