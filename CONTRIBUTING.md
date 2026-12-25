@@ -556,6 +556,7 @@ phase 2. Some tests need more than a gVisor host. The variables of
 | Terminal user interface | `internal/tui`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
 | SDKs for TypeScript and Python | `sdk/typescript` and `sdk/python` (`make sdk-test`), `test/sdkfake` | `TestSDKTypeScript`, `TestSDKPython`, `TestSDKTypeScriptSSH`, `TestSDKPythonSSH`. They need npm and Python, and the tests over SSH need `SANDPIT_E2E_SSHD`. |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Model servers (`--provider`) and permission prompts (`--ask`) | `internal/modelserver`, `internal/agents`, `internal/agentdef`, `internal/config`, `internal/sandbox`, `internal/server`, `internal/envfile`, `internal/cli` | `TestModelServer`, `TestModelServerSettings`; `TestModelServerAgents` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Desktop app | `desktop/internal/services`, `desktop/internal/opener`, `desktop/internal/approvalui`, and the front end in `desktop/frontend` | `TestDesktopKits`, `TestDesktopOrgPolicy` |
 
 These are the fuzz targets of the features in the table:
@@ -861,10 +862,10 @@ commit SHAs.
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the template and shows a warning. |
 | `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image, or on a base template that it builds itself when the base job pushed no image. It pushes no image. |
-| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` and `TestAgentOAuth` on it. |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke`, `TestAgentOAuth` and `TestModelServerAgents` on it. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
-| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
+| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke`, `TestAgentOAuth` and `TestModelServerAgents` on them. It pushes no image. |
 | `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
 | `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
 | `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |

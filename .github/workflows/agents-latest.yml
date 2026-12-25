@@ -15,9 +15,10 @@
 #     GitHub release. The release has no checksum file, so the job computes
 #     the SHA-256 of the release binary and gives it to the build. The step
 #     summary shows the pinned and the latest version of each agent. The
-#     job runs the agent smoke test and the agent OAuth test (TestAgentSmoke
-#     and TestAgentOAuth in test/e2e) on the agent image. The tests use
-#     fake secrets, a fake API host and a fake OAuth provider. They do not
+#     job runs the agent smoke test, the agent OAuth test and the test with a
+#     model server (TestAgentSmoke, TestAgentOAuth and TestModelServerAgents
+#     in test/e2e) on the agent image. The tests use fake secrets, a fake API
+#     host, a fake OAuth provider and a fake model server. They do not
 #     connect to the real API hosts or OAuth providers.
 #   - The mcp job runs scripts/mcp-config-check.sh --latest (step
 #     mcp-config-check). It covers claude, codex, gemini, copilot, droid,
@@ -245,4 +246,4 @@ jobs:
           SANDPIT_E2E_REQUIRE: "1"
         run: |
           export SANDPIT_E2E_AGENT_TEMPLATES="${AGENT}=docker-archive:${RUNNER_TEMP}/${TEMPLATE}.tar"
-          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run 'TestAgentSmoke|TestAgentOAuth'"
+          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run 'TestAgentSmoke|TestAgentOAuth|TestModelServerAgents'"
