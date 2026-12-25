@@ -59,6 +59,9 @@ test("Ctrl+N opens the dialog from each screen, and / goes to the filter", async
   await expect(page.getByTestId("daemon-status")).toContainText("Daemon connected");
   await page.keyboard.press("Control+n");
   await expect(page.getByTestId("new-sandbox")).toBeVisible();
+  // The dialog can open before the list has its sandboxes. The filter comes
+  // together with them.
+  await expect(page.getByTestId("sandbox-filter")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("/");
   await expect(page.getByTestId("sandbox-filter")).toBeFocused();
