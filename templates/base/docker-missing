@@ -1,0 +1,18 @@
+#!/bin/sh
+# The docker command of the slim base template, which has no Docker Engine.
+# It tells the user, and the agent, how to get Docker. The Docker CLI
+# package (docker-ce-cli, or docker-cli of Debian) replaces this file.
+cat >&2 <<END
+docker: this sandbox has no Docker Engine, because its template does not have it.
+
+To add the Docker Engine to this sandbox, run this command in the sandbox.
+It downloads about 100 MB:
+
+    sudo sandpit-add-docker
+
+To make a new sandbox that has the Docker Engine, run this command on the host:
+
+    sandpit run AGENT --template docker
+END
+# The exit code of a shell for a command that it does not find.
+exit 127

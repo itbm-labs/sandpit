@@ -11,10 +11,10 @@
 # the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template slim. CI builds this image on the base-slim target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-slim
 FROM ${BASE_IMAGE}
 
 # The npm version of OpenCode (the package opencode-ai). Change it only

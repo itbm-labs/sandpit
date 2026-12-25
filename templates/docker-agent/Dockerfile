@@ -11,14 +11,14 @@
 # the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template slim. CI builds this image on the base-slim target of
 # templates/docker-bake.hcl.
 #
 # Docker Agent has no npm package. The build downloads the release binary
 # for Linux from GitHub and checks its SHA-256. GitHub sends the download
 # to its asset host, release-assets.githubusercontent.com.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-slim
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH

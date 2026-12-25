@@ -22,7 +22,9 @@
 // an image with an official name: the image comes only from this computer.
 //
 // The base image reference is DefaultBaseImage, unless the settings change
-// it (templates.base_image). Packagers can change the default at link time:
+// it (templates.base_image) or the user selects another base template for a
+// sandbox (see base.go). Packagers can change the reference of the base
+// templates at link time:
 //
 //	go build -ldflags "-X github.com/itbm-labs/sandpit/templates.defaultBaseImage=registry.example.com/sandpit/base:1"
 package officialtemplates
@@ -54,10 +56,6 @@ import (
 //
 //go:embed docker-bake.hcl claude-code codex copilot docker-agent gemini kiro opencode
 var files embed.FS
-
-// defaultBaseImage is the default base image reference. Packagers set it
-// with -ldflags -X (see the package documentation).
-var defaultBaseImage = "ghcr.io/itbm-labs/sandpit/base:1"
 
 const (
 	// Registry is the registry host of each official agent template name.
@@ -113,30 +111,8 @@ var templates = []Template{
 	{Name: "opencode", Agent: "opencode", Hosts: npmHosts},
 }
 
-func init() {
-	if _, err := NormaliseBase(defaultBaseImage); err != nil {
-		panic(fmt.Sprintf("officialtemplates: the default base image %q is not valid: %v", defaultBaseImage, err))
-	}
-}
-
-// DefaultBaseImage returns the default base image reference,
-// "ghcr.io/itbm-labs/sandpit/base:1" unless the build changed it.
-func DefaultBaseImage() string { return defaultBaseImage }
-
-// BaseImage returns setting, or DefaultBaseImage when setting is empty. Use
-// it with the value of templates.base_image.
-func BaseImage(setting string) string {
-	if s := strings.TrimSpace(setting); s != "" {
-		return s
-	}
-	return defaultBaseImage
-}
-
-// NormaliseBase checks a base image reference and returns its normalised
-// form, for example "docker.io/library/debian:13" for "debian:13". The
-// reference must name a registry image: the builder sandbox and the bake
-// file use it. An official agent template name is not a valid base.
-func NormaliseBase(base string) (string, error) {
+// normaliseBaseRef is NormaliseBase for a reference.
+func normaliseBaseRef(base string) (string, error) {
 	base = strings.TrimSpace(base)
 	if base == "" {
 		return "", errors.New("the base image reference is empty")
@@ -270,8 +246,8 @@ func (t Template) Files() (map[string][]byte, error) {
 // WriteContext writes.
 func (t Template) Dockerfile() string { return path.Join("templates", t.Name, "Dockerfile") }
 
-// Ref returns the derived name of the template for the base image base,
-// for example "sandpit.invalid/claude-code:3f9a1c2b7d4e".
+// Ref returns the derived name of the template for the base image base, a
+// short name or a reference, for example "sandpit.invalid/claude-code:3f9a1c2b7d4e".
 func (t Template) Ref(base string) (string, error) {
 	nb, err := NormaliseBase(base)
 	if err != nil {
@@ -284,6 +260,15 @@ func (t Template) Ref(base string) (string, error) {
 	layers, err := layerHash(t, fl)
 	if err != nil {
 		return "", err
+	}
+	// A Sandpit version with other pinned base images gives a new name, so
+	// that the next use gets the base image of that version.
+	if b, ok := BaseByRef(nb); ok {
+		for _, a := range baseArchs {
+			if d := b.Digest(a); d != "" {
+				nb += "@" + d
+			}
+		}
 	}
 	return derive(t.Name, nb, layers, fl), nil
 }

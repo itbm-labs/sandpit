@@ -108,7 +108,7 @@ func TestRefStable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := RefFor(tp.Name, "  ghcr.io/itbm-labs/sandpit/base:1 ")
+		b, err := RefFor(tp.Name, "  ghcr.io/itbm-labs/sandpit/base:1-slim ")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestRefStable(t *testing.T) {
 			t.Errorf("%s and %s have the same name %s", tp.Name, o, a)
 		}
 		seen[a] = tp.Name
-		if !IsCurrent(a, DefaultBaseImage()) || !IsCurrent(" "+a+" ", "ghcr.io/itbm-labs/sandpit/base:1") {
+		if !IsCurrent(a, DefaultBaseImage()) || !IsCurrent(" "+a+" ", "slim") {
 			t.Errorf("%s: IsCurrent(%q) = false", tp.Name, a)
 		}
 	}
@@ -141,7 +141,7 @@ func TestRefChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "ghcr.io/itbm-labs/sandpit/base:1"
+	base := "ghcr.io/itbm-labs/sandpit/base:1-slim"
 	layers, err := layerHash(tp, fl)
 	if err != nil {
 		t.Fatal(err)
@@ -152,6 +152,7 @@ func TestRefChanges(t *testing.T) {
 	}
 	changes := map[string]func(map[string][]byte) (string, string){
 		"base reference": func(m map[string][]byte) (string, string) { return tp.Name, "ghcr.io/itbm-labs/sandpit/base:2" },
+		"full base":      func(m map[string][]byte) (string, string) { return tp.Name, "full" },
 		"base digest": func(m map[string][]byte) (string, string) {
 			return tp.Name, "ghcr.io/itbm-labs/sandpit/base@sha256:" + strings.Repeat("a", 64)
 		},
@@ -254,7 +255,7 @@ func TestParseRef(t *testing.T) {
 }
 
 func TestBaseImage(t *testing.T) {
-	if DefaultBaseImage() != "ghcr.io/itbm-labs/sandpit/base:1" {
+	if DefaultBaseImage() != "ghcr.io/itbm-labs/sandpit/base:1-slim" {
 		t.Errorf("DefaultBaseImage = %q", DefaultBaseImage())
 	}
 	if BaseImage("") != DefaultBaseImage() || BaseImage(" ") != DefaultBaseImage() || BaseImage(" x/y:1 ") != "x/y:1" {
@@ -352,8 +353,8 @@ func TestDockerfiles(t *testing.T) {
 			t.Errorf("%s: the Dockerfile does not start with the syntax line of FrontendHosts", tp.Name)
 		}
 		ins := instructions(df)
-		if !slices.Contains(ins, "ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1") || !slices.Contains(ins, "FROM ${BASE_IMAGE}") {
-			t.Errorf("%s: no ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1 and FROM ${BASE_IMAGE}", tp.Name)
+		if !slices.Contains(ins, "ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-slim") || !slices.Contains(ins, "FROM ${BASE_IMAGE}") {
+			t.Errorf("%s: no ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-slim and FROM ${BASE_IMAGE}", tp.Name)
 		}
 		hosts := map[string]bool{}
 		folders := map[string]bool{}
@@ -411,10 +412,20 @@ func TestBakeFile(t *testing.T) {
 		targets[m[1]] = m[2]
 	}
 	agent := targets["_agent"]
-	if !regexp.MustCompile(`contexts = \{\s*sandpit-base = "target:base"\s*\}`).MatchString(agent) ||
+	if !regexp.MustCompile(`contexts = \{\s*sandpit-base = "target:base-slim"\s*\}`).MatchString(agent) ||
 		!regexp.MustCompile(`args = \{\s*BASE_IMAGE = "sandpit-base"\s*\}`).MatchString(agent) ||
 		!strings.Contains(agent, `platforms = split(",", PLATFORMS)`) {
 		t.Errorf("target _agent = %q", agent)
+	}
+	// Each base template is a stage of one Dockerfile.
+	for _, b := range Bases() {
+		name := "base"
+		if b.Name != BaseFull {
+			name += "-" + b.Name
+		}
+		if want := "\n  inherits = [\"_base\"]\n  target   = \"" + b.Name + "\""; targets[name] != want {
+			t.Errorf("target %s = %q, want %q", name, targets[name], want)
+		}
 	}
 	g := bakeGroup.FindStringSubmatch(string(bake))
 	if g == nil {

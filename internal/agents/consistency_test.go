@@ -23,9 +23,9 @@ import (
 // in templates/, the bake file and the templates workflow agree.
 
 const (
-	// baseImage is the published base template, the default of
+	// baseImage is the default base template, the default of
 	// ARG BASE_IMAGE in each agent Dockerfile.
-	baseImage    = "ghcr.io/itbm-labs/sandpit/base:1"
+	baseImage    = "ghcr.io/itbm-labs/sandpit/base:1-slim"
 	baseTemplate = "base"
 	bakeFile     = "templates/docker-bake.hcl"
 	workflowFile = ".github/workflows/templates.yml"
@@ -158,11 +158,13 @@ func TestTemplateLabels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			labels := dockerfileLabels(t, string(data))
 			if dir == baseTemplate {
-				for k := range labels {
-					if strings.HasPrefix(k, "io.sandpit.agent.") {
-						t.Errorf("the base template has the label %s", k)
+				// Each stage can set a label again.
+				for _, stage := range strings.Split(string(data), "\nFROM ") {
+					for k := range dockerfileLabels(t, stage) {
+						if strings.HasPrefix(k, "io.sandpit.agent.") {
+							t.Errorf("a base template has the label %s", k)
+						}
 					}
 				}
 				if shell, _ := agents.Lookup("shell"); shell.Template != baseImage {
@@ -170,6 +172,7 @@ func TestTemplateLabels(t *testing.T) {
 				}
 				return
 			}
+			labels := dockerfileLabels(t, string(data))
 			checkAgentDockerfile(t, string(data))
 			// The daemon makes the template from the Dockerfile with its own
 			// reader.
@@ -251,7 +254,7 @@ func TestTemplateLabels(t *testing.T) {
 }
 
 // checkAgentDockerfile checks the start of an agent template: the base
-// image comes from BASE_IMAGE, so that the bake file can give the base
+// image comes from BASE_IMAGE, so that the bake file can give the base-slim
 // target, and the default is the published base template.
 func checkAgentDockerfile(t *testing.T, data string) {
 	t.Helper()
@@ -392,13 +395,15 @@ var (
 	bakeGroupRe   = regexp.MustCompile(`(?s)group\s+"default"\s*\{\s*targets\s*=\s*\[([^\]]*)\]`)
 	bakeTargetRe  = regexp.MustCompile(`(?s)target\s+"([^"]+)"\s*\{(.*?)\n\}`)
 	bakeContextRe = regexp.MustCompile(`(?m)^\s*context\s*=\s*"([^"]+)"`)
-	bakeInheritRe = regexp.MustCompile(`(?m)^\s*inherits\s*=\s*\[\s*"_agent"\s*\]`)
+	bakeInheritRe = regexp.MustCompile(`(?m)^\s*inherits\s*=\s*\[\s*"([^"]+)"\s*\]`)
+	bakeStageRe   = regexp.MustCompile(`(?m)^\s*target\s*=\s*"([^"]+)"`)
 	quotedRe      = regexp.MustCompile(`"([^"]*)"`)
 )
 
 // TestTemplatesInBakeFile checks that the default group of the bake file
-// builds each template folder, with the folder as the context, and that
-// each agent template inherits the base target.
+// builds each template folder, with the folder as the context, that the
+// folder base gives the three base templates, and that each agent template
+// inherits _agent.
 func TestTemplatesInBakeFile(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repoRoot, bakeFile))
 	if err != nil {
@@ -412,33 +417,45 @@ func TestTemplatesInBakeFile(t *testing.T) {
 	for _, q := range quotedRe.FindAllSubmatch(m[1], -1) {
 		group = append(group, string(q[1]))
 	}
-	sort.Strings(group)
-	if dirs := templateDirs(t); !slices.Equal(group, dirs) {
-		t.Errorf("default group %q, template folders %q", group, dirs)
+	// want has the folder, the parent and the stage of each target.
+	type target struct{ context, inherits, stage string }
+	want := map[string]target{
+		"base-slim":   {"templates/base", "_base", "slim"},
+		"base-docker": {"templates/base", "_base", "docker"},
+		"base":        {"templates/base", "_base", "full"},
 	}
-	targets := map[string]string{}
+	for _, dir := range agentDirs(t) {
+		want[dir] = target{"templates/" + dir, "_agent", ""}
+	}
+	sort.Strings(group)
+	if names := slices.Sorted(maps.Keys(want)); !slices.Equal(group, names) {
+		t.Errorf("default group %q, want %q", group, names)
+	}
+	first := func(re *regexp.Regexp, body []byte) string {
+		if m := re.FindSubmatch(body); m != nil {
+			return string(m[1])
+		}
+		return ""
+	}
+	bodies := map[string][]byte{}
 	for _, tm := range bakeTargetRe.FindAllSubmatch(data, -1) {
-		name, body := string(tm[1]), tm[2]
+		bodies[string(tm[1])] = tm[2]
+	}
+	for name, body := range bodies {
 		if strings.HasPrefix(name, "_") {
 			continue
 		}
-		c := bakeContextRe.FindSubmatch(body)
-		if c == nil {
-			t.Errorf("target %s has no context", name)
-			continue
+		got := target{first(bakeContextRe, body), first(bakeInheritRe, body), first(bakeStageRe, body)}
+		if got.context == "" {
+			got.context = first(bakeContextRe, bodies[got.inherits])
 		}
-		targets[name] = string(c[1])
-		if name != baseTemplate && !bakeInheritRe.Match(body) {
-			t.Errorf("target %s does not inherit _agent", name)
+		if got != want[name] {
+			t.Errorf("target %s = %+v, want %+v", name, got, want[name])
 		}
+		delete(want, name)
 	}
-	for _, dir := range templateDirs(t) {
-		if ctx, ok := targets[dir]; !ok || ctx != "templates/"+dir {
-			t.Errorf("target %s: context %q, want %q", dir, ctx, "templates/"+dir)
-		}
-	}
-	if len(targets) != len(templateDirs(t)) {
-		t.Errorf("targets %v", slices.Sorted(maps.Keys(targets)))
+	if len(want) != 0 {
+		t.Errorf("no targets %v", slices.Sorted(maps.Keys(want)))
 	}
 }
 

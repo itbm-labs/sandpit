@@ -1,7 +1,10 @@
-# docker-bake.hcl builds all the official templates in one run. Each agent
-# template builds on the base template of the same run, not on the
-# published base image. CI uses this file to check the Dockerfiles. It
-# does not push images. Run it from the root of the repository:
+# docker-bake.hcl builds all the official templates in one run: the three
+# base templates of templates/base/Dockerfile (base-slim, base-docker and
+# base), and the agent templates. Each agent template builds on the
+# base-slim target of the same run, not on the published base image. CI uses
+# this file to check the Dockerfiles. It does not push images:
+# templates/base/publish.hcl adds that for the base templates. Run it from
+# the root of the repository:
 #
 #   docker buildx bake --file templates/docker-bake.hcl
 #
@@ -14,27 +17,42 @@
 # published one, replace the context "sandpit-base":
 #
 #   docker buildx bake --file templates/docker-bake.hcl \
-#     --set copilot.contexts.sandpit-base=docker-image://ghcr.io/itbm-labs/sandpit/base:1 copilot
+#     --set copilot.contexts.sandpit-base=docker-image://ghcr.io/itbm-labs/sandpit/base:1-docker copilot
 
 variable "PLATFORMS" {
   default = "linux/amd64,linux/arm64"
 }
 
 group "default" {
-  targets = ["base", "claude-code", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode"]
+  targets = ["base-slim", "base-docker", "base", "claude-code", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode"]
 }
 
-target "base" {
+target "_base" {
   context   = "templates/base"
   platforms = split(",", PLATFORMS)
 }
 
-# The agent templates get the base target of this file as the build context
-# "sandpit-base", and BASE_IMAGE selects it.
+target "base-slim" {
+  inherits = ["_base"]
+  target   = "slim"
+}
+
+target "base-docker" {
+  inherits = ["_base"]
+  target   = "docker"
+}
+
+target "base" {
+  inherits = ["_base"]
+  target   = "full"
+}
+
+# The agent templates get the base-slim target of this file as the build
+# context "sandpit-base", and BASE_IMAGE selects it.
 target "_agent" {
   platforms = split(",", PLATFORMS)
   contexts = {
-    sandpit-base = "target:base"
+    sandpit-base = "target:base-slim"
   }
   args = {
     BASE_IMAGE = "sandpit-base"

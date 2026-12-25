@@ -32,11 +32,15 @@ func ShellCommand() []string {
 	return []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
 }
 
+// defaultBase is the base image of the templates in the table of the
+// built-in agents: the default of the build.
+var defaultBase = officialtemplates.DefaultBaseImage()
+
 // officialRef returns the derived name of an official agent template for
 // the default base image of the build. The daemon uses the name for the
 // base image of its settings instead (see TemplateFor).
 func officialRef(name string) string {
-	ref, err := officialtemplates.RefFor(name, officialtemplates.DefaultBaseImage())
+	ref, err := officialtemplates.RefFor(name, defaultBase)
 	if err != nil {
 		// The inputs are embedded and the default base is checked at
 		// init, so this is a defect of the build.
@@ -160,7 +164,7 @@ var builtins = []Agent{
 	{
 		Name:        "shell",
 		Description: "A login shell with no agent: Bash, or sh when the template has no Bash",
-		Template:    officialtemplates.DefaultBaseImage(),
+		Template:    defaultBase,
 		Command:     ShellCommand(),
 		Services:    []string{"github"},
 		Rules:       []string{},
@@ -433,15 +437,15 @@ func validEnvName(s string) bool {
 }
 
 // TemplateFor returns the default template of the agent for the base image
-// base, which the daemon gets from templates.base_image: the derived name
-// of the official agent template of the agent for base, or base for an
-// agent that uses the base image. For any other agent it returns Template.
+// base, a short name or a reference, which the daemon gets from the request
+// or the settings: the derived name of the official agent template of the
+// agent for base, or base for an agent that uses the base image. For any
+// other agent it returns Template.
 func (a Agent) TemplateFor(base string) string {
-	def := officialtemplates.DefaultBaseImage()
-	if a.Template == def {
+	if a.Template == defaultBase {
 		return officialtemplates.BaseImage(base)
 	}
-	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, def) {
+	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, defaultBase) {
 		if ref, err := officialtemplates.RefFor(tmpl, officialtemplates.BaseImage(base)); err == nil {
 			return ref
 		}
