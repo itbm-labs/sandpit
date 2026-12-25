@@ -179,6 +179,10 @@ func (p Paths) SandboxDataDir(id string) string { return filepath.Join(p.Sandbox
 // count for the disk limit of the sandbox.
 func (p Paths) CheckpointsDir() string { return filepath.Join(p.DataDir, "checkpoints") }
 
+// TasksDir has the tasks of "sandpit task": one folder for each task, with
+// its prompt, its logs and its results.
+func (p Paths) TasksDir() string { return filepath.Join(p.DataDir, "tasks") }
+
 // SandboxCheckpointsDir holds the checkpoints of one sandbox.
 func (p Paths) SandboxCheckpointsDir(id string) string { return filepath.Join(p.CheckpointsDir(), id) }
 

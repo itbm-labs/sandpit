@@ -160,6 +160,8 @@ type Settings struct {
 	Drivers Drivers `yaml:"drivers" json:"drivers"`
 	// Checkpoints configures the checkpoints that the daemon makes itself.
 	Checkpoints Checkpoints `yaml:"checkpoints" json:"checkpoints"`
+	// Tasks configures the tasks of "sandpit task".
+	Tasks Tasks `yaml:"tasks" json:"tasks"`
 }
 
 // OAuth configures the OAuth logins of agents. The daemon keeps the
@@ -986,6 +988,9 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.CredentialHelpers.validate(); err != nil {
+		return err
+	}
+	if err := s.Tasks.validate(); err != nil {
 		return err
 	}
 	if err := s.Checkpoints.validate(); err != nil {

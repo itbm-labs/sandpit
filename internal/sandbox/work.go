@@ -190,6 +190,39 @@ func (m *Manager) ImportWork(ctx context.Context, sandbox string, w Work, pack i
 	return res, nil
 }
 
+// WorkPack is the work of an earlier CollectWork with its pack. Pack is nil
+// when the host repository has the commit.
+type WorkPack struct {
+	Work Work
+	Pack io.Reader
+}
+
+// DiffWork writes the changes from the files of a to the files of b, in the
+// format of "git diff". Both are work of the same host repository. It does not
+// change the repository.
+func (m *Manager) DiffWork(ctx context.Context, w io.Writer, a, b WorkPack) error {
+	repo := a.Work.Repository
+	if repo != b.Work.Repository {
+		return errInvalid("", "the results are from two repositories")
+	}
+	store, err := workspace.OpenScratch(ctx, repo)
+	if err != nil {
+		return errWork(ctx, "read the commits", repo, err)
+	}
+	defer store.Close()
+	for _, p := range []WorkPack{a, b} {
+		if p.Pack != nil {
+			if err := store.ImportPack(ctx, p.Pack, maxWorkPack); err != nil {
+				return errWork(ctx, "read the commits", repo, err)
+			}
+		}
+	}
+	if err := store.Diff(ctx, w, workspace.CloneDiffOptions{Context: review.DefaultContext, Binary: true}, a.Work.Commit, b.Work.Commit, nil); err != nil {
+		return errWork(ctx, "compare the commits", repo, err)
+	}
+	return nil
+}
+
 // checkWorkRequest checks a request for the sandbox sb.
 func checkWorkRequest(sb *Sandbox, req WorkRequest) *Error {
 	switch {
@@ -1163,4 +1196,3 @@ func (m *manager) noteBranch(id, branch, commit string) {
 		m.log.Warn("cannot record a branch of a sandbox", "sandbox", id, "err", err)
 	}
 }
-
