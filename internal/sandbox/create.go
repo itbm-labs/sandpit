@@ -481,6 +481,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	}
 	fail := func(err error) (*Sandbox, *templates.Template, error) {
 		failed = true
+		if errors.Is(context.Cause(ctx), errOpCancelled) {
+			err = cancelledError()
+		}
 		m.rollback(e, p.drv, err)
 		return nil, nil, err
 	}
@@ -527,7 +530,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 			return fail(err)
 		}
 		tpl, p.tplRef = got.tpl, got.ref
-		if got.warning != "" {
+		if got.warning != "" && !got.stored {
 			warnings = append(warnings, got.warning)
 		}
 	}
@@ -625,6 +628,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err := p.drv.Prepare(ctx, m.buildSpec(ctx, sb, ags, tpl)); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
+	if err := m.keepCreate(ctx, opID); err != nil {
+		return fail(err)
+	}
 	m.setState(e, StateStopped, "")
 	m.runHooks(hookCreate, e)
 	if p.start {
@@ -645,6 +651,9 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 	defer unlockEntry(e)
 	if xerr := m.checkGone(e); xerr != nil {
 		return nil, nil, xerr
+	}
+	if err := m.keepCreate(ctx, opID); err != nil {
+		return nil, nil, err
 	}
 	if start {
 		if err := m.doStart(ctx, e, opID); err != nil {
@@ -751,6 +760,9 @@ type pulled struct {
 	// warning tells the user why the pull made another template than the
 	// one of the request. Empty means that there is nothing to tell.
 	warning string
+	// stored is true when the store had that other template already. A new
+	// sandbox then does not repeat the warning.
+	stored bool
 }
 
 // resolveTemplate finds a template in the store, or pulls it for the
@@ -822,7 +834,7 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 			m.log.Warn(f.warn)
 			progress(f.warn)
 			if f.stored != nil {
-				return pulled{tpl: f.stored, ref: f.ref}, nil
+				return pulled{tpl: f.stored, ref: f.ref, warning: f.warn, stored: true}, nil
 			}
 			ref, base, warning = f.ref, f.base, f.warn
 			t, err = get(ref, base)

@@ -10,8 +10,8 @@
 // save) run in the background. They return an Operation at once.
 // RunHostOp runs a long operation that belongs to no sandbox, for example
 // an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
-// operation of the kind OpSecretLogin or OpTemplateSave that has not
-// ended.
+// operation that has not ended, for example a login, a template pull or the
+// create of a sandbox that is not complete yet (hostops.go).
 //
 // # Backends
 //
@@ -35,11 +35,12 @@
 // The manager makes an official agent template on the host at its first
 // use, with no Docker: a create or PullTemplate downloads the base image
 // and the pinned files of the agent, and adds one layer to the base image
-// (official.go). PullTemplate also looks for a new base image. The manager
-// never pulls a reference with an official name, because the registry host
-// of the name does not resolve. An official name of another Sandpit version
-// or of another base image that the template store does not have gives
-// CodeNotFound with a hint.
+// (official.go). PullTemplate also looks for a new base image, and
+// MakeAgentTemplate does this for the template that the settings of an agent
+// select. The manager never pulls a reference with an official name, because
+// the registry host of the name does not resolve. An official name of
+// another Sandpit version or of another base image that the template store
+// does not have gives CodeNotFound with a hint.
 //
 // # Published ports
 //
@@ -658,11 +659,14 @@ const (
 
 // Operation is a long operation.
 type Operation struct {
-	ID         string              `json:"id"`
-	Kind       string              `json:"kind"`
-	Target     string              `json:"target"`
-	State      OpState             `json:"state"`
-	Progress   string              `json:"progress,omitempty"`
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`
+	Target   string  `json:"target"`
+	State    OpState `json:"state"`
+	Progress string  `json:"progress,omitempty"`
+	// Warnings tell the user what is special in the result. The warnings of
+	// a sandbox are in Sandbox.Warnings.
+	Warnings   []string            `json:"warnings,omitempty"`
 	Err        *Error              `json:"error,omitempty"`
 	Sandbox    *Sandbox            `json:"sandbox,omitempty"`
 	Template   *templates.Template `json:"template,omitempty"`
@@ -982,6 +986,26 @@ func (m *Manager) Apply(ctx context.Context, key string, req review.ApplyRequest
 // PullTemplate starts a template pull operation.
 func (m *Manager) PullTemplate(ctx context.Context, ref string) (*Operation, error) {
 	return m.impl.pullTemplate(ctx, ref)
+}
+
+// MakeAgentTemplate starts an operation of the kind OpTemplatePull that makes
+// the official template of an agent again, on the newest base image. The
+// template has the version of the agent that the settings select. base is
+// slim, docker, full or the base image of the settings. When it is empty, the
+// settings select the base image, as for a new sandbox.
+//
+// The error codes before the operation starts: CodeInvalid for an unknown
+// agent, an agent with no official template and another base image, and
+// CodeUnavailable with no template store.
+func (m *Manager) MakeAgentTemplate(ctx context.Context, agent, base string) (*Operation, error) {
+	return m.impl.makeAgentTemplate(agent, base)
+}
+
+// SandboxOperation returns the ID of the operation that works on the sandbox
+// with the ID id, or "" when there is none. With several operations, it is
+// the oldest one, because the other ones wait for it.
+func (m *Manager) SandboxOperation(id string) string {
+	return m.impl.sandboxOperation(id)
 }
 
 // SaveRequest is the request of SaveTemplate.

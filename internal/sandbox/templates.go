@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,6 +31,56 @@ func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, err
 		if err != nil {
 			return nil, nil, err
 		}
+		m.warnOp(opID, got.warning)
+		return nil, got.tpl, nil
+	})
+}
+
+// makeAgentTemplate is MakeAgentTemplate. A new sandbox of the agent finds
+// the same template (agentTemplate).
+func (m *manager) makeAgentTemplate(name, base string) (*Operation, error) {
+	if m.tpl == nil {
+		return nil, newError(CodeUnavailable, "", "the template store is not available")
+	}
+	ag, xerr := lookupAgent(name)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if _, ok := officialtemplates.ForAgent(ag.Name); !ok {
+		return nil, errInvalid("Its template is the base template. To pull it, give the reference and no agent.",
+			"the agent %s has no template of its own", ag.Name)
+	}
+	s := m.settings()
+	image := s.AgentBase(ag.Name)
+	if base = strings.TrimSpace(base); base != "" {
+		b, err := officialtemplates.NormaliseBase(base)
+		if err != nil || !slices.Contains(baseImages(s), b) {
+			return nil, errInvalid("Give "+strings.Join(officialtemplates.BaseNames(), ", ")+" or the base image of the settings ("+s.BaseImage()+").",
+				"the daemon makes no agent template on the base image %q", cleanText(base, 256))
+		}
+		image = b
+	}
+	ref, ask := m.agentTemplate(ag, s, image)
+	target := ref
+	if ask != nil {
+		target = ag.Name
+	}
+	return m.runOp(OpTemplatePull, target, "", func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		progress := m.progress(opID, "")
+		if ask != nil {
+			t, err := m.findVersion(ctx, ask.tp, ask.version, versionTimeout, progress)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ref, err = t.Ref(image); err != nil {
+				return nil, nil, newError(CodeInternal, "", "cannot name the template of %s: %s", ag.Name, cleanText(err.Error(), maxErrText))
+			}
+		}
+		got, err := m.pull(ctx, nil, ref, true, progress)
+		if err != nil {
+			return nil, nil, err
+		}
+		m.warnOp(opID, got.warning)
 		return nil, got.tpl, nil
 	})
 }

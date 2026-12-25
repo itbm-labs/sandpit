@@ -259,7 +259,12 @@ func (s *server) GetSandbox(w http.ResponseWriter, r *http.Request, id api.Sandb
 		s.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, apiSandbox(sb))
+	out := apiSandbox(sb)
+	switch sb.State {
+	case sandbox.StateCreating, sandbox.StateStarting, sandbox.StateStopping, sandbox.StateRemoving:
+		out.Operation = ptrIf(m.SandboxOperation(sb.ID))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) DeleteSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.DeleteSandboxParams) {

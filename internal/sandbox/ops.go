@@ -98,6 +98,47 @@ func (m *manager) progress(opID, sandbox string) func(string) {
 	}
 }
 
+// warnOp adds a warning to an operation (Operation.Warnings).
+func (m *manager) warnOp(opID, text string) {
+	if text != "" {
+		m.setOp(opID, "", func(o *Operation) { o.Warnings = append(o.Warnings, cleanText(text, maxErrText)) })
+	}
+}
+
+// keepCreate ends the time in which CancelOperation can cancel the create
+// operation opID with the context ctx. The sandbox is complete then, and a
+// start that stops half-way would give a sandbox in the state error. It
+// returns an error when a cancel came before.
+func (m *manager) keepCreate(ctx context.Context, opID string) error {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	if errors.Is(context.Cause(ctx), errOpCancelled) {
+		return cancelledError()
+	}
+	if op := m.ops[opID]; op != nil && op.Kind == OpCreate {
+		delete(m.opCancels, opID)
+	}
+	return nil
+}
+
+func (m *manager) sandboxOperation(id string) string {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	var first *Operation
+	for _, op := range m.ops {
+		if op.Target != id || !op.FinishedAt.IsZero() {
+			continue
+		}
+		if first == nil || op.CreatedAt.Before(first.CreatedAt) {
+			first = op
+		}
+	}
+	if first == nil {
+		return ""
+	}
+	return first.ID
+}
+
 func (m *manager) publishOp(sandbox string, op *Operation) {
 	if m.bus == nil {
 		return
@@ -145,6 +186,7 @@ func (m *manager) operation(id string) (*Operation, error) {
 // copyOp returns a deep copy of an operation.
 func copyOp(op *Operation) *Operation {
 	c := *op
+	c.Warnings = slices.Clone(op.Warnings)
 	if op.Err != nil {
 		e := *op.Err
 		c.Err = &e

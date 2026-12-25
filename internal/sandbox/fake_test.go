@@ -47,12 +47,14 @@ type fakeDriver struct {
 	check      backend.Check
 	startErr   error
 	startDelay time.Duration
-	usage      map[string]int64
-	prepares   map[string]int
-	starts     map[string]int
-	stops      []string
-	removes    []string
-	checks     atomic.Int32
+	// startGate, when set, holds Start until it is closed.
+	startGate chan struct{}
+	usage     map[string]int64
+	prepares  map[string]int
+	starts    map[string]int
+	stops     []string
+	removes   []string
+	checks    atomic.Int32
 	// specs are the specs of the last Start for each sandbox.
 	specs map[string]backend.Spec
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
@@ -123,8 +125,15 @@ func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
 
 func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	d.mu.Lock()
-	delay, err := d.startDelay, d.startErr
+	delay, gate, err := d.startDelay, d.startGate, d.startErr
 	d.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if delay > 0 {
 		select {
 		case <-time.After(delay):

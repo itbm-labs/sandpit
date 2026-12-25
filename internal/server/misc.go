@@ -164,6 +164,15 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 		return
 	}
 	ref := strings.TrimSpace(body.Ref)
+	if agent := strings.TrimSpace(deref(body.Agent)); agent != "" {
+		op, err := m.MakeAgentTemplate(background(r), agent, ref)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		s.writeOperation(w, op)
+		return
+	}
 	if ref == "" {
 		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1-docker"}.`))
 		return

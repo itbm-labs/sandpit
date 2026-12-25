@@ -284,7 +284,7 @@ with an operation object:
 | `sandbox.start` | `POST /v1/sandboxes/{id}/start` | The sandbox ID. |
 | `sandbox.stop` | `POST /v1/sandboxes/{id}/stop` | The sandbox ID. |
 | `sandbox.remove` | `DELETE /v1/sandboxes/{id}` | The sandbox ID. |
-| `template.pull` | `POST /v1/templates/pull` | The template reference. |
+| `template.pull` | `POST /v1/templates/pull` | The template reference. For the template of an agent, it can be the name of the agent. |
 | `template.save` | `POST /v1/templates/save` | The full reference of the new template, for example `docker.io/library/my-template:1`. |
 | `secret.login` | `POST /v1/secrets/{scope}/{name}/login` | The secret, as `<scope>/<name>`. |
 | `template.import` | `POST /v1/templates/import` | The reference of the new template. |
@@ -302,18 +302,25 @@ the event stream. The daemon keeps a finished operation for 1 hour.
 - When it ends, an operation has `sandbox` with the sandbox, and a
   `template.pull`, a `template.save`, a `template.import` or an
   `agent.update` has `template` with the template.
+- `warnings` tells what is special in the result. For example, the registry
+  does not have the base image, and the daemon used another one. The warnings
+  of a new sandbox are in `sandbox.warnings`.
 - A `secret.login` or an `mcp.login` has `login`, which tells you what to
   do. Only the answers of the API have `login`, and only for a caller with
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
-  has not ended: `secret.login`, `mcp.login`, `template.save`,
-  `template.import`, `kit.pull`, `sandbox.import` and `agent.update`. A
-  cancel of a login or of an agent update needs the `admin` scope. The
-  answer is `202` with the operation. The
-  operation then ends in the state `failed`, with the code `conflict` and
-  the message "the operation was cancelled". An operation of another kind,
-  or an operation that has ended, gives `409 conflict`.
+  has not ended: `secret.login`, `mcp.login`, `template.pull`,
+  `template.save`, `template.import`, `kit.pull`, `sandbox.import`,
+  `agent.update` and `sandbox.create`. A cancel of a login or of an agent
+  update needs the `admin` scope. The answer is `202` with the operation.
+  The operation then ends in the state `failed`, with the code `conflict`
+  and the message "the operation was cancelled". An operation of another
+  kind, or an operation that has ended, gives `409 conflict`.
+- The cancel of a `sandbox.create` works while the daemon downloads or makes
+  the template, and it removes the new sandbox. When the sandbox is complete
+  and starts, the cancel gives `409 conflict`. To stop such a sandbox, remove
+  it with `DELETE /v1/sandboxes/{id}?force=true`.
 
 ## Sandboxes
 
@@ -452,6 +459,7 @@ A sandbox object has these fields, and others:
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
+| `operation` | The ID of the operation that works on the sandbox now, for example the create of another client. Only `GET /v1/sandboxes/{id}` sets it, and only in the states `creating`, `starting`, `stopping` and `removing`. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
 
@@ -1038,6 +1046,7 @@ An approval has a `kind`:
 | Give new sandboxes another version of an agent | `POST /v1/agents/{name}/update` with `{"version": "latest"}` |
 | List the templates | `GET /v1/templates` |
 | Pull a template | `POST /v1/templates/pull` with `{"ref": "registry.example.com/team/tools:2"}`. The names `slim`, `docker` and `full` get the newest build of a [base template](templates.md#base-templates). For the name of an official agent template (`sandpit.invalid/...`), the daemon makes the template (see [Templates](templates.md#agent-templates-on-first-use)). |
+| Make the template of an agent again | `POST /v1/templates/pull` with `{"ref": "", "agent": "claude"}`. The daemon uses the newest base image, and the version of the agent that the settings select. To select the base image, set `ref` to `slim`, `docker` or `full`. |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
@@ -1063,6 +1072,9 @@ An approval has a `kind`:
 - `latest_version` and `checked_at`: the newest version at the last check.
 - `template` and `template_ready`: the template of a new sandbox, and if the
   host has it.
+- `template_bases`: the base templates (`slim`, `docker`, `full`) on which the
+  host has the template with this version. When the registry has only `full`,
+  a new sandbox uses the template on `full`, and `template_ready` stays false.
 - `custom_template`: true when the settings have a template for the agent.
 
 With `check=true`, the daemon first asks the vendors for the newest

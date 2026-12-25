@@ -22,14 +22,15 @@ func TestListAgents(t *testing.T) {
 	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	m.agents = []sandbox.AgentInfo{
 		{Name: "claude", Description: "Claude Code", Setting: "latest", Version: "2.2.0", PinnedVersion: "2.1.0", LatestVersion: "2.2.0", CheckedAt: at,
-			CheckError: &sandbox.Error{Code: "unavailable", Message: "no answer"}, Template: "sandpit.invalid/claude-code:1", TemplateID: "abc"},
+			CheckError: &sandbox.Error{Code: "unavailable", Message: "no answer"}, Template: "sandpit.invalid/claude-code:1", TemplateID: "abc", Bases: []string{"slim", "full"}},
 		{Name: "shell", Description: "A shell", Template: "example.com/base:1"},
 	}
 	var got []api.AgentInfo
 	h.expect(http.StatusOK, http.MethodGet, "/v1/agents", nil, &got)
 	want := []api.AgentInfo{
 		{Name: "claude", Description: "Claude Code", VersionSetting: ptr("latest"), Version: ptr("2.2.0"), PinnedVersion: ptr("2.1.0"), LatestVersion: ptr("2.2.0"),
-			CheckedAt: &at, CheckError: ptr("no answer"), Template: ptr("sandpit.invalid/claude-code:1"), TemplateReady: true, TemplateId: ptr("abc")},
+			CheckedAt: &at, CheckError: ptr("no answer"), Template: ptr("sandpit.invalid/claude-code:1"), TemplateReady: true, TemplateId: ptr("abc"),
+			TemplateBases: &[]string{"slim", "full"}},
 		{Name: "shell", Description: "A shell", Template: ptr("example.com/base:1")},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -93,6 +94,38 @@ func TestAgentScopes(t *testing.T) {
 	}
 	if a := th.send(TransportSSH, "DELETE", "/v1/operations/"+op.ID, run, nil); a.status != http.StatusForbidden || !strings.Contains(string(a.body), "agent update") {
 		t.Errorf("run cancel: status %d %s", a.status, a.body)
+	}
+}
+
+// A pull with an agent makes the template of the agent. ref is then the base
+// image, and an empty text is the one of a new sandbox.
+func TestMakeAgentTemplate(t *testing.T) {
+	h := newHarness(t)
+	m := h.withFakeManager()
+	var op api.Operation
+	h.expect(http.StatusAccepted, http.MethodPost, "/v1/templates/pull", map[string]string{"ref": "", "agent": "claude"}, &op)
+	if op.Kind != api.OperationKindTemplatePull || op.Warnings != nil {
+		t.Errorf("operation %+v", op)
+	}
+	h.expect(http.StatusAccepted, http.MethodPost, "/v1/templates/pull", map[string]string{"ref": " docker ", "agent": " codex "}, &op)
+	if want := []string{"claude@", "codex@docker"}; !slices.Equal(m.agentTmpls, want) {
+		t.Errorf("calls %q, want %q", m.agentTmpls, want)
+	}
+	m.errs = map[string]error{"MakeAgentTemplate": &sandbox.Error{Code: sandbox.CodeInvalid, Message: "no agent nosuch"}}
+	h.expectError(http.StatusBadRequest, "invalid_argument", http.MethodPost, "/v1/templates/pull", map[string]string{"ref": "", "agent": "nosuch"})
+	// With no agent, the reference is necessary.
+	h.expectError(http.StatusBadRequest, "invalid_argument", http.MethodPost, "/v1/templates/pull", map[string]string{"ref": "", "agent": " "})
+}
+
+// The answer for an operation has its warnings.
+func TestOperationWarnings(t *testing.T) {
+	h := newHarness(t)
+	m := h.withFakeManager()
+	m.ops["op1"] = &sandbox.Operation{ID: "op1", Kind: sandbox.OpTemplatePull, State: sandbox.OpSucceeded, Warnings: []string{"uses full"}}
+	var op api.Operation
+	h.expect(http.StatusOK, http.MethodGet, "/v1/operations/op1", nil, &op)
+	if op.Warnings == nil || !slices.Equal(*op.Warnings, []string{"uses full"}) {
+		t.Errorf("operation %+v", op)
 	}
 }
 

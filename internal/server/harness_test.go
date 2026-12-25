@@ -244,10 +244,14 @@ type fakeManager struct {
 	puts  []fakePut
 	tmpls []sandbox.TemplateInfo
 	// agents is the result of Agents, and agentCheck its last argument.
-	// updates has the calls of UpdateAgent as "name@version".
+	// updates has the calls of UpdateAgent as "name@version", and agentTmpls
+	// the calls of MakeAgentTemplate as "name@base".
 	agents     []sandbox.AgentInfo
 	agentCheck bool
 	updates    []string
+	agentTmpls []string
+	// working is the result of SandboxOperation by sandbox ID.
+	working map[string]string
 	// attach makes the guest stream of an exec.
 	attach func(execID string) (net.Conn, error)
 	seq    int
@@ -429,6 +433,12 @@ func (m *fakeManager) Operation(id string) (*sandbox.Operation, error) {
 	return &c, nil
 }
 
+func (m *fakeManager) SandboxOperation(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.working[id]
+}
+
 func (m *fakeManager) Exec(_ context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error) {
 	if err := m.check("Exec"); err != nil {
 		return nil, err
@@ -522,6 +532,16 @@ func (m *fakeManager) PullTemplate(_ context.Context, ref string) (*sandbox.Oper
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.newOp(sandbox.OpTemplatePull, ref, nil), nil
+}
+
+func (m *fakeManager) MakeAgentTemplate(_ context.Context, agent, base string) (*sandbox.Operation, error) {
+	if err := m.check("MakeAgentTemplate"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.agentTmpls = append(m.agentTmpls, agent+"@"+base)
+	return m.newOp(sandbox.OpTemplatePull, agent, nil), nil
 }
 
 func (m *fakeManager) Agents(_ context.Context, check bool) []sandbox.AgentInfo {

@@ -311,6 +311,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Progress:   ptrIf(op.Progress),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
+		Warnings:   slicePtr(op.Warnings),
 	}
 	if op.Err != nil {
 		e := apiSandboxError(op.Err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -87,6 +88,11 @@ type AgentInfo struct {
 	// TemplateID is the ID of the template in the template store, or empty
 	// when the store does not have it.
 	TemplateID string
+	// Bases are the base templates (slim, docker, full) on which the store
+	// has the template with this version. A sandbox can select another base
+	// template than the settings, and the daemon uses full when the registry
+	// does not have the other ones (baseFallback).
+	Bases []string
 }
 
 // agentTemplate returns the reference of the default template of an agent on
@@ -197,16 +203,29 @@ func (m *manager) fallbackVersion(tp officialtemplates.Template, base string) of
 	bestVersion, bestStored := "", false
 	for _, t := range m.versions.All(tp) {
 		v := templateVersion(t)
-		stored := false
-		if ref, err := t.Ref(base); err == nil {
-			stored = m.hasTemplate(ref)
-		}
+		stored := m.hasAgentTemplate(t, base)
 		if bestVersion == "" || stored && !bestStored ||
 			stored == bestStored && officialtemplates.CompareVersions(v, bestVersion) > 0 {
 			best, bestVersion, bestStored = t, v, stored
 		}
 	}
 	return best
+}
+
+// hasAgentTemplate tells if the store has the official agent template t on
+// the base image base, or on the image that a create uses when the registry
+// does not have base (baseFallback).
+func (m *manager) hasAgentTemplate(t officialtemplates.Template, base string) bool {
+	images := []string{base}
+	if b, ok := officialtemplates.BaseByRef(base); ok {
+		if full, ok := b.Fallback(); ok {
+			images = append(images, full.Ref)
+		}
+	}
+	return slices.ContainsFunc(images, func(image string) bool {
+		ref, err := t.Ref(image)
+		return err == nil && m.hasTemplate(ref)
+	})
 }
 
 // templateVersion returns the version of the agent of an official
@@ -305,8 +324,33 @@ func (m *manager) agentList(ctx context.Context, check bool) []AgentInfo {
 					a.Version = templates.AgentVersion(t.Config.Labels)
 				}
 			}
+			if !a.CustomTemplate {
+				a.Bases = m.storedBases(a.Template)
+			}
 		}
 		out = append(out, a)
+	}
+	return out
+}
+
+// storedBases returns the names of the base templates on which the store has
+// the template ref: an official agent template, or a base template itself.
+func (m *manager) storedBases(ref string) []string {
+	tp, _, agent := m.officialTemplate(ref)
+	var out []string
+	for _, b := range officialtemplates.Bases() {
+		r := b.Ref
+		if agent {
+			var err error
+			if r, err = tp.Ref(b.Ref); err != nil {
+				continue
+			}
+		} else if _, ok := officialtemplates.BaseByRef(ref); !ok {
+			break
+		}
+		if m.hasTemplate(r) {
+			out = append(out, b.Name)
+		}
 	}
 	return out
 }
@@ -356,7 +400,7 @@ func (m *manager) updateAgent(name, version string) (*Operation, error) {
 		return nil, xerr
 	}
 	return m.runOp(OpAgentUpdate, ag.Name, "", func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		t, err := m.runAgentUpdate(ctx, tp, version, m.progress(opID, ""))
+		t, err := m.runAgentUpdate(ctx, tp, version, opID)
 		return nil, t, err
 	})
 }
@@ -379,7 +423,8 @@ func errAgentTemplate(name, ref string) *Error {
 // runAgentUpdate is the operation of updateAgent. The setting changes only
 // when the template is ready, so that a failed update leaves the agent as
 // it was.
-func (m *manager) runAgentUpdate(ctx context.Context, tp officialtemplates.Template, version string, progress func(string)) (*templates.Template, error) {
+func (m *manager) runAgentUpdate(ctx context.Context, tp officialtemplates.Template, version, opID string) (*templates.Template, error) {
+	progress := m.progress(opID, "")
 	s := m.settings()
 	setting := version
 	want := version
@@ -404,6 +449,7 @@ func (m *manager) runAgentUpdate(ctx context.Context, tp officialtemplates.Templ
 	if err != nil {
 		return nil, err
 	}
+	m.warnOp(opID, got.warning)
 	made := got.tpl
 	if m.settings().AgentVersion(tp.Agent) == setting && m.settings().AgentTemplate(tp.Agent) == "" {
 		return made, nil

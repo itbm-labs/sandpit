@@ -24,12 +24,15 @@ import (
 // each change of state sends an operation event, and Close cancels it.
 //
 // CancelOperation cancels an operation that has not ended, when its kind
-// is in cancelKinds: all host kinds except OpRecreate, and OpAgentUpdate.
-// The context of the operation then ends with the cause errOpCancelled.
-// When the work returns an error, the operation ends in the state failed, with the code CodeConflict and the message "the
-// operation was cancelled". When the work completes in spite of the
-// cancel, for example a login that saves its record at that moment, the
-// operation succeeds.
+// is in cancelKinds: all host kinds except OpRecreate, and OpAgentUpdate,
+// OpTemplatePull and OpCreate. It cancels a create only until the sandbox is
+// complete (keepCreate): a download can take minutes, and the start after it
+// some seconds. The context of the operation then ends with the cause
+// errOpCancelled. When the work returns an error, the operation ends in the
+// state failed, with the code CodeConflict and the message "the operation
+// was cancelled". When the work completes in spite of the cancel, for
+// example a login that saves its record at that moment, the operation
+// succeeds.
 //
 // After an OAuth login on the host, PushOAuthFiles sends the new agent
 // files to the sandboxes that use the login.
@@ -65,12 +68,15 @@ var cancelKinds = map[string]bool{
 	OpKitPull:        true,
 	OpMCPLogin:       true,
 	OpAgentUpdate:    true,
+	OpTemplatePull:   true,
+	OpCreate:         true,
 }
 
 // cancelHint is the hint of the error for an operation that cannot be
 // cancelled.
-const cancelHint = "Only an OAuth login (secret.login or mcp.login), a template save (template.save), " +
-	"an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent update (agent.update) can be cancelled."
+const cancelHint = "Only an OAuth login (secret.login or mcp.login), a template pull or save (template.pull or template.save), " +
+	"an import (sandbox.import or template.import), a kit pull (kit.pull), an agent update (agent.update) or a create " +
+	"that did not make the sandbox yet (sandbox.create) can be cancelled."
 
 // loginKinds are the kinds of the operations that SetOperationLogin
 // accepts.
@@ -102,12 +108,14 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 // CancelOperation cancels an operation that has not ended, and returns its
 // state. The operation ends soon after: see RunHostOp. Only an operation
 // of a kind of cancelKinds can be cancelled: OpSecretLogin, OpMCPLogin,
-// OpTemplateSave, OpSandboxImport, OpTemplateImport, OpKitPull or
-// OpAgentUpdate. A cancelled template save stops the export, and the
-// template store removes the part of the layer that it wrote.
+// OpTemplateSave, OpTemplatePull, OpSandboxImport, OpTemplateImport,
+// OpKitPull, OpAgentUpdate or OpCreate. A cancelled template save stops the
+// export, and the template store removes the part of the layer that it wrote.
+// A cancelled create removes the new sandbox.
 //
 // The error codes: CodeNotFound for an unknown operation; CodeConflict for
-// an operation that has ended, and for an operation of another kind.
+// an operation that has ended, for a create that made the sandbox already,
+// and for an operation of another kind.
 func (m *Manager) CancelOperation(id string) (*Operation, error) {
 	return m.impl.cancelOperation(id)
 }
@@ -168,6 +176,10 @@ func (m *manager) cancelOperation(id string) (*Operation, error) {
 		return nil, newError(CodeConflict, "", "operation %s has ended, so it cannot be cancelled", op.ID)
 	}
 	cancel := m.opCancels[id]
+	if op.Kind == OpCreate && cancel == nil {
+		return nil, newError(CodeConflict, "To stop the sandbox and remove it, run: sandpit rm -f "+op.Target,
+			"the sandbox of operation %s is complete and starts now, so the create cannot be cancelled", op.ID)
+	}
 	if !cancelKinds[op.Kind] || cancel == nil {
 		return nil, newError(CodeConflict, cancelHint, "an operation of the kind %s cannot be cancelled", op.Kind)
 	}

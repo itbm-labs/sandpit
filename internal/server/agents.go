@@ -74,6 +74,7 @@ func apiAgent(a sandbox.AgentInfo) api.AgentInfo {
 		CustomTemplate: a.CustomTemplate,
 		TemplateReady:  a.TemplateID != "",
 		TemplateId:     ptrIf(a.TemplateID),
+		TemplateBases:  slicePtr(a.Bases),
 	}
 	if a.CheckError != nil {
 		out.CheckError = &a.CheckError.Message

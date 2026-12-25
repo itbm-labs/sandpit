@@ -57,14 +57,23 @@ type fakeLayers struct {
 	mu    sync.Mutex
 	calls []*officialtemplates.Layer
 	err   error
+	// gate, when set, holds Write until it is closed or the context ends.
+	gate chan struct{}
 }
 
-func (f *fakeLayers) Write(_ context.Context, l *officialtemplates.Layer, w io.Writer, progress func(string)) error {
+func (f *fakeLayers) Write(ctx context.Context, l *officialtemplates.Layer, w io.Writer, progress func(string)) error {
 	f.mu.Lock()
 	f.calls = append(f.calls, l)
-	err := f.err
+	err, gate := f.err, f.gate
 	f.mu.Unlock()
 	progress("downloading " + l.Downloads[0].Name)
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -83,6 +92,22 @@ func (f *fakeLayers) setErr(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.err = err
+}
+
+// hold makes the next Write calls wait for a call of the result.
+func (f *fakeLayers) hold() (release func()) {
+	gate := make(chan struct{})
+	f.setGate(gate)
+	return func() {
+		f.setGate(nil)
+		close(gate)
+	}
+}
+
+func (f *fakeLayers) setGate(gate chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gate = gate
 }
 
 func (f *fakeLayers) count() int {

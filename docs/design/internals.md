@@ -1297,7 +1297,11 @@ digest of its template, so a new setting never changes it.
   amounts of the two downloads in one line, and the line of the agent goes
   when its layer is ready.
 - Concurrent calls for one template share one run. The run stops when all
-  callers stop.
+  callers stop. So the cancel of one create does not stop another create that
+  waits for the same template.
+- `CancelOperation` can cancel a create until the driver prepared the sandbox
+  (`keepCreate`). The rollback then removes the sandbox. A cancel in the
+  start would leave a sandbox in the state `error`, so it gives a conflict.
 
 ### Shared layers in the template store
 

@@ -33,12 +33,14 @@ type sandboxManager interface {
 	Lookup(key string) (*sandbox.Sandbox, error)
 	List(ctx context.Context, f sandbox.ListFilter) []*sandbox.Sandbox
 	Operation(id string) (*sandbox.Operation, error)
+	SandboxOperation(id string) string
 	Exec(ctx context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error)
 	GetExec(ctx context.Context, id string) (*sandbox.Exec, error)
 	Attach(ctx context.Context, execID string) (net.Conn, error)
 	CopyFrom(ctx context.Context, key, path string, followLinks bool) (io.ReadCloser, error)
 	CopyTo(ctx context.Context, key, path string, tar io.Reader) error
 	PullTemplate(ctx context.Context, ref string) (*sandbox.Operation, error)
+	MakeAgentTemplate(ctx context.Context, agent, base string) (*sandbox.Operation, error)
 	SaveTemplate(ctx context.Context, req sandbox.SaveRequest) (*sandbox.Operation, error)
 	Agents(ctx context.Context, check bool) []sandbox.AgentInfo
 	UpdateAgent(ctx context.Context, name, version string) (*sandbox.Operation, error)

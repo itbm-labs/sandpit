@@ -156,18 +156,19 @@ func TestCancelOperation(t *testing.T) {
 		t.Errorf("the template.save operation %+v", end)
 	}
 
-	// A sandbox operation cannot be cancelled.
-	create, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app")})
+	// A start of a sandbox cannot be cancelled.
+	te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Name: "app"})
+	start, err := te.m.Start(bg, "app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The create can end first: then the error tells that.
-	e := wantCode(t, cancelErr(te, create.ID), CodeConflict)
+	// The start can end first: then the error tells that.
+	e := wantCode(t, cancelErr(te, start.ID), CodeConflict)
 	if !strings.Contains(e.Message, "has ended") && (!strings.Contains(e.Hint, "secret.login") || !strings.Contains(e.Hint, "template.save")) {
 		t.Errorf("hint %q", e.Hint)
 	}
-	if end := waitEnd(t, te, create.ID); end.State != OpSucceeded {
-		t.Errorf("the create operation %+v, error %+v", end, end.Err)
+	if end := waitEnd(t, te, start.ID); end.State != OpSucceeded {
+		t.Errorf("the start operation %+v, error %+v", end, end.Err)
 	}
 
 	// A login that completes in spite of the cancel succeeds.
@@ -325,7 +326,7 @@ func TestNewHostKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := wantCode(t, cancelErr(te, rec.ID), CodeConflict)
-	for _, k := range []string{OpSecretLogin, OpMCPLogin, OpTemplateSave, OpSandboxImport, OpTemplateImport, OpKitPull} {
+	for _, k := range []string{OpSecretLogin, OpMCPLogin, OpTemplatePull, OpTemplateSave, OpSandboxImport, OpTemplateImport, OpKitPull, OpAgentUpdate, OpCreate} {
 		if !strings.Contains(e.Hint, k) {
 			t.Errorf("the hint %q does not name %s", e.Hint, k)
 		}

@@ -796,3 +796,20 @@ func TestAPISandboxTemplateBase(t *testing.T) {
 		t.Errorf("base %q", *out.Base)
 	}
 }
+
+// The answer for a sandbox names the operation that works on it, so that a
+// client can show its progress. A sandbox that runs has none.
+func TestSandboxOperation(t *testing.T) {
+	h := newHarness(t)
+	m := h.withFakeManager()
+	m.working = map[string]string{"id1": "op-1", "id2": "op-2"}
+	m.add(&sandbox.Sandbox{ID: "id1", Name: "one", State: sandbox.StateCreating})
+	m.add(&sandbox.Sandbox{ID: "id2", Name: "two", State: sandbox.StateRunning})
+	for key, want := range map[string]*string{"one": ptr("op-1"), "two": nil} {
+		var sb api.Sandbox
+		h.expect(http.StatusOK, "GET", "/v1/sandboxes/"+key, nil, &sb)
+		if deref(sb.Operation) != deref(want) {
+			t.Errorf("%s: operation %v", key, deref(sb.Operation))
+		}
+	}
+}
