@@ -376,7 +376,12 @@ func TestContextSignalsNohup(t *testing.T) {
 		t.Error("the hangup does not end a context")
 	}
 	signal.Ignore(sigHup)
-	defer signal.Reset(sigHup)
+	// Reset does not end an Ignore, but Notify does.
+	defer func() {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, sigHup)
+		signal.Stop(c)
+	}()
 	if got := a.cancelSignals(); slices.Contains(got, sigHup) {
 		t.Errorf("signals %v with an ignored hangup", got)
 	}

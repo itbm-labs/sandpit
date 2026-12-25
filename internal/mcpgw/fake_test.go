@@ -282,7 +282,10 @@ func newHarness(t *testing.T, ups map[string]*fakeUpstream, defs ...mcpdef.Serve
 	}
 	h.broker = b
 	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b.Handler(h.sb).ServeHTTP(w, r)
+		h.mu.Lock()
+		sb := h.sb
+		h.mu.Unlock()
+		b.Handler(sb).ServeHTTP(w, r)
 	}))
 	t.Cleanup(func() {
 		h.srv.Close()
