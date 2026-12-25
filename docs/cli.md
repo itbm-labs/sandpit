@@ -301,11 +301,15 @@ For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop.
 
+The conversations of the agent stay in the history (sandpit history). To
+remove them too, use --forget-history.
+
 Options:
 
 | Option | Description |
 | --- | --- |
 | `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
+| `--forget-history` | Also remove the conversations of the sandbox from the history. |
 
 ### sandpit run
 
@@ -341,6 +345,10 @@ sandbox of the folder that has these kits.
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
+With --continue, a new sandbox gets the last conversation of the agent in
+this folder, for example of a sandbox that you removed, and the agent
+continues it. See sandpit history.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
 
@@ -349,6 +357,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--continue` | Give a new sandbox the last conversation of the agent in this folder. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -381,6 +390,7 @@ Examples:
 
 ```console
 $ sandpit run claude
+$ sandpit run claude --continue
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
@@ -649,6 +659,183 @@ Examples:
 $ sandpit exec -it claude-my-app -- bash
 $ sandpit exec claude-my-app -- git status
 $ echo data | sandpit exec -i claude-my-app -- wc -c
+```
+
+### sandpit history
+
+List, read and restore the conversations of the agents.
+
+```text
+sandpit history
+```
+
+History shows the conversations of the agents that Sandpit keeps on this
+computer.
+
+Before a sandbox stops, and before "sandpit rm -f" removes it, Sandpit
+copies the conversations of its agent to the history. So you can read them
+and continue them after the sandbox is gone. Sandpit does this for claude,
+codex, gemini and copilot. It does not do it for sandboxes with kits.
+
+A conversation can have secrets, for example the content of a file that the
+agent read. The history stays on this computer. The settings history.keep,
+history.max_size and history.max_age control it.
+
+### sandpit history export
+
+Write a conversation to a file.
+
+```text
+sandpit history export ID [flags]
+```
+
+Export writes a conversation as Markdown, or with --files the files of the
+agent as a tar archive. The archive has the paths of the files in the home
+folder of the agent, for example .claude/projects/...
+
+The content comes from a sandbox, so it is untrusted, and it can have
+secrets. Read it before you share it. Your own agent on this computer never
+reads the history. When you extract the archive in your home folder, your
+agent can open the conversation and see its text as earlier messages.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--files` | Write the files of the agent as a tar archive. |
+| `-o, --output STRING` | The file to write (default: stdout); an existing file is an error. |
+
+Examples:
+
+```console
+$ sandpit history export 3f9a2c41d0be -o conversation.md
+$ sandpit history export 3f9a2c41d0be --files -o conversation.tar
+```
+
+### sandpit history ls
+
+List the conversations.
+
+```text
+sandpit history ls [flags]
+```
+
+Aliases: `list`.
+
+Ls lists the conversations that Sandpit keeps, the last one first.
+
+CONTINUE is "yes" when "sandpit run AGENT --continue" can open the
+conversation. It is "no" for a conversation of another folder in the
+sandbox, and for one that Claude Code made with no terminal (claude -p).
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Only the conversations of this agent. |
+| `--sandbox STRING` | Only the conversations of this sandbox (a name or an ID; the sandbox can be removed already). |
+| `--workspace STRING` | Only the conversations of this workspace folder, for example . for the current folder. |
+
+Examples:
+
+```console
+$ sandpit history ls
+$ sandpit history ls --workspace . --agent claude
+```
+
+### sandpit history prune
+
+Remove many conversations from the history.
+
+```text
+sandpit history prune [flags]
+```
+
+Prune removes the conversations that match all the options that you give. It
+shows their number and asks first. With --all and no other option, it
+removes all conversations.
+
+Sandpit also removes conversations by itself: those that did not change for
+history.max_age (30 days), and the oldest ones when the history is larger
+than history.max_size (1 GiB).
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Only the conversations of this agent. |
+| `--all` | Remove all conversations that match the other options. |
+| `--dry-run` | Only show the IDs of the conversations. |
+| `-f, --force` | Do not ask for a confirmation. |
+| `--older-than STRING` | Only the conversations that did not change for this time, for example 7d or 12h. |
+| `--sandbox STRING` | Only the conversations of this sandbox (a name or an ID; the sandbox can be removed already). |
+| `--workspace STRING` | Only the conversations of this workspace folder, for example . for the current folder. |
+
+Examples:
+
+```console
+$ sandpit history prune --older-than 7d
+$ sandpit history prune --workspace . --dry-run
+$ sandpit history prune --all
+```
+
+### sandpit history restore
+
+Copy a conversation to a sandbox.
+
+```text
+sandpit history restore ID NAME
+```
+
+Restore copies a conversation to the sandbox NAME, so that its agent can
+continue it. The sandbox must have the same agent. Restore starts the
+sandbox when it is stopped. It never replaces a conversation of the sandbox.
+
+The text of the conversation comes from another sandbox. When that sandbox
+read something bad, for example a web page with instructions for the agent,
+the text is in the conversation too.
+
+For a new sandbox, "sandpit run AGENT --continue" does this in one step.
+
+Examples:
+
+```console
+$ sandpit history restore 3f9a2c41d0be claude-my-app
+```
+
+### sandpit history rm
+
+Remove conversations from the history.
+
+```text
+sandpit history rm ID...
+```
+
+Aliases: `remove`.
+
+Rm removes conversations from the history. It does not change a sandbox. When
+the sandbox of a conversation still exists, its next stop copies the
+conversation again. To stop the copies, set history.keep: false in
+settings.yaml.
+
+### sandpit history show
+
+Show a conversation as Markdown.
+
+```text
+sandpit history show ID
+```
+
+Show writes a conversation as Markdown: the messages, the calls of the
+tools and the start of their results. It works for claude and codex. For
+another agent, get the files with "sandpit history export --files".
+
+The start of an ID is enough when only one ID starts with it.
+
+Examples:
+
+```console
+$ sandpit history show 3f9a2c41d0be | less
 ```
 
 ## Network

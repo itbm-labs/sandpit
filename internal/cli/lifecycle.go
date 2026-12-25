@@ -45,6 +45,9 @@ type createFlags struct {
 	sshConfirm bool
 	// noMCP turns the MCP gateway off for the sandbox (SandboxCreate.mcp).
 	noMCP bool
+	// resume opens the last conversation of the workspace in a new sandbox
+	// (sandpit run --continue, see history.go).
+	resume bool
 	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
 	// display (SandboxCreate.display).
 	display string
@@ -842,9 +845,14 @@ sandbox of the folder that has these kits.
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
+With --continue, a new sandbox gets the last conversation of the agent in
+this folder, for example of a sandbox that you removed, and the agent
+continues it. See sandpit history.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
+  sandpit run claude --continue
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
@@ -871,6 +879,7 @@ terminal closes. Run returns the exit code of the agent.`,
 			if err != nil {
 				return err
 			}
+			var last *api.HistoryEntry
 			if sb == nil {
 				if agent == "" {
 					where := "this folder"
@@ -883,10 +892,18 @@ terminal closes. Run returns the exit code of the agent.`,
 					}
 					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 				}
+				if f.resume {
+					if last, err = a.planContinue(ctx, c, &req); err != nil {
+						return err
+					}
+				}
 				if sb, err = a.createSandbox(ctx, c, req); err != nil {
 					return err
 				}
 			} else {
+				if f.resume {
+					a.infof("Sandbox %s exists and has its own conversations. To open one, use the command of the agent, for example /resume.", clean(sb.Name))
+				}
 				changed := len(agentArgs) > 0
 				for _, n := range specFlags {
 					changed = changed || flagChanged(cmd.Flags(), n)
@@ -903,6 +920,11 @@ terminal closes. Run returns the exit code of the agent.`,
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
 			}
+			if last != nil {
+				if err := a.restoreLast(ctx, c, last, sb); err != nil {
+					return err
+				}
+			}
 			if f.detach {
 				if sb, err = a.startAgent(ctx, c, sb); err != nil {
 					return err
@@ -914,6 +936,7 @@ terminal closes. Run returns the exit code of the agent.`,
 	}
 	f.register(cmd.Flags())
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
+	cmd.Flags().BoolVar(&f.resume, "continue", false, "give a new sandbox the last conversation of the agent in this folder")
 	return cmd
 }
 
@@ -1319,7 +1342,7 @@ func (a *app) stopCmd() *cobra.Command {
 }
 
 func (a *app) rmCmd() *cobra.Command {
-	var force bool
+	var force, forget bool
 	cmd := &cobra.Command{
 		Use:     "rm NAME...",
 		Aliases: []string{"remove"},
@@ -1334,7 +1357,10 @@ git fetch sandpit-NAME
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.`,
+from the last check of the changes: a diff, an apply or a stop.
+
+The conversations of the agent stay in the history (sandpit history). To
+remove them too, use --forget-history.`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1357,7 +1383,7 @@ from the last check of the changes: a diff, an apply or a stop.`,
 				if !a.jsonOut() {
 					fmt.Fprintln(a.out, clean(name))
 				}
-				return nil
+				return a.historyAfterRemove(cmd.Context(), c, str(op.Target), name, forget)
 			})
 			if a.jsonOut() {
 				if perr := a.printJSON(ops); perr != nil {
@@ -1368,6 +1394,7 @@ from the last check of the changes: a diff, an apply or a stop.`,
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes that are not applied")
+	cmd.Flags().BoolVar(&forget, "forget-history", false, "also remove the conversations of the sandbox from the history")
 	return cmd
 }
 
