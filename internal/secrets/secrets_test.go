@@ -452,6 +452,36 @@ func TestFileStoreFixesMode(t *testing.T) {
 	checkMode(t, path, 0o600)
 }
 
+// TestOpenKeepsIndex checks that an open with no change does not write the
+// index: the daemon must start with a full disk.
+func TestOpenKeepsIndex(t *testing.T) {
+	dir := t.TempDir()
+	path, idxPath := filepath.Join(dir, "secrets.json"), filepath.Join(dir, "secrets-index.json")
+	open := func() *store {
+		t.Helper()
+		idx, err := loadIndex(idxPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := openFileStore(path, idx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if err := open().Set(ScopeGlobal, "a", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(idxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open()
+	if after, err := os.ReadFile(idxPath); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the open changed the index from %s to %s (%v)", before, after, err)
+	}
+}
+
 func TestFileStoreCorrupt(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "secrets.json")
