@@ -609,8 +609,12 @@ type CreateRequest struct {
 	// ModeClone needs a Workspace that is the top folder of a Git
 	// repository, and no Shadows and no Worktree. ModeReview needs a
 	// Workspace, and accepts only read-only Mounts.
-	Mode      Mode
-	Template  string
+	Mode     Mode
+	Template string
+	// BaseImage is an image that gets the files of the agent, in the place
+	// of the base image of the settings (baseimage.go). It does not work
+	// with Template.
+	BaseImage string
 	Backend   string
 	Resources backend.Resources
 	Mounts    []backend.Mount

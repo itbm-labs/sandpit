@@ -171,6 +171,7 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		Workspace: deref(b.Workspace),
 		Mode:      sandbox.Mode(deref(b.Mode)),
 		Template:  deref(b.Template),
+		BaseImage: deref(b.BaseImage),
 		Backend:   deref(b.Backend),
 		Shadows:   deref(b.Shadows),
 		Worktree:  deref(b.Worktree),
@@ -295,6 +296,8 @@ func updateRequest(b api.SandboxUpdate) (sandbox.UpdateRequest, error) {
 		AddShadows:    deref(b.AddShadows),
 		RemoveShadows: deref(b.RemoveShadows),
 		AutoRemove:    b.AutoRemove,
+		Labels:        deref(b.Labels),
+		RemoveLabels:  deref(b.RemoveLabels),
 
 		AllowSensitive: deref(b.AllowSensitiveFolders),
 	}

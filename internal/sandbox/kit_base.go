@@ -44,6 +44,8 @@ type KitBase struct {
 	// Template is the template that the user gave at the create, or "" for
 	// the template of the settings. A recreate uses it again.
 	Template string `json:"template,omitempty"`
+	// BaseImage is the base image that the user gave at the create, or "".
+	BaseImage string `json:"base_image,omitempty"`
 	// Ref and Digest are the template of the last create or recreate. They
 	// are empty after a move to this host.
 	Ref    string `json:"ref,omitempty"`
@@ -60,7 +62,7 @@ func (b *KitBase) clone() *KitBase {
 
 // check checks the base of a state file.
 func (b *KitBase) check() error {
-	if b != nil && len(b.Template)+len(b.Ref)+len(b.Digest) > 4096 {
+	if b != nil && len(b.Template)+len(b.BaseImage)+len(b.Ref)+len(b.Digest) > 4096 {
 		return errors.New("the agent template of the kit summary is too long")
 	}
 	return nil
@@ -78,8 +80,9 @@ func hasWorkloadKit(sb *Sandbox) bool { return sb.Kit != nil && sb.Kit.Base == n
 // when no kit is a workload kit.
 type kitBaseRequest struct {
 	agent agents.Agent
-	// template is the template that the user gave, or "".
-	template string
+	// template is the template that the user gave, or "", and image is the
+	// base image (CreateRequest.BaseImage).
+	template, image string
 	// ref is the template, or "" when version gives it.
 	ref     string
 	version *agentVersion
@@ -283,7 +286,7 @@ func (kr *kitRequest) baseSummary(cp *composed) *KitBase {
 	case cp.base == nil:
 		return &KitBase{}
 	}
-	return &KitBase{Template: kr.base.template, Ref: cp.base.ref, Digest: cp.base.Template.Digest}
+	return &KitBase{Template: kr.base.template, BaseImage: kr.base.image, Ref: cp.base.ref, Digest: cp.base.Template.Digest}
 }
 
 // onAgent tells if the workload of the kit state st is a built-in agent.
@@ -297,11 +300,17 @@ func (m *manager) recreateBase(sb *Sandbox) *kitBaseRequest {
 	if xerr != nil {
 		return &kitBaseRequest{err: xerr}
 	}
-	template := ""
+	template, image := "", ""
 	if sb.Kit.OnAgent() {
-		template = sb.Kit.Base.Template
+		template, image = sb.Kit.Base.Template, sb.Kit.Base.BaseImage
 	}
-	return m.newKitBaseRequest(ag, m.settings(), template, sb.Display)
+	s, xerr := m.withBaseImage(m.settings(), ag.Name, image, template)
+	if xerr != nil {
+		return &kitBaseRequest{err: xerr}
+	}
+	r := m.newKitBaseRequest(ag, s, template, sb.Display)
+	r.image = image
+	return r
 }
 
 // agentSkillFolder returns the skills folder of the built-in agent of sb, for

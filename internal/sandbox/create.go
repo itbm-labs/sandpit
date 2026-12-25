@@ -163,6 +163,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
 		return nil, xerr
 	}
+	// The settings that select the template of the agent.
+	ts, xerr := m.withBaseImage(s, ag.Name, req.BaseImage, req.Template)
+	if xerr != nil {
+		return nil, xerr
+	}
 	// The kits: the references, the arguments and kits_allowed of the
 	// organisation policy, before a worktree or a disk exists.
 	var kitReq *kitRequest
@@ -177,7 +182,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		// The template of the agent counts only when no kit is a workload
 		// kit (kit_base.go).
 		if mv == nil {
-			kitReq.base = m.newKitBaseRequest(ag, s, req.Template, disp)
+			kitReq.base = m.newKitBaseRequest(ag, ts, req.Template, disp)
+			kitReq.base.image = req.BaseImage
 		}
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
@@ -188,7 +194,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
-		if tplRef, wantBase, version, xerr = m.createTemplate(ag, s, req.Template, disp); xerr != nil {
+		if tplRef, wantBase, version, xerr = m.createTemplate(ag, ts, req.Template, disp); xerr != nil {
 			return nil, xerr
 		}
 	}

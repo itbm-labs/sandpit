@@ -49,7 +49,7 @@ func (m *manager) officialTemplate(ref string) (_ officialtemplates.Template, ba
 		return officialtemplates.Template{}, "", false
 	}
 	all := m.versions.All(tp)
-	for _, base := range baseImages(m.settings()) {
+	for _, base := range m.officialBases() {
 		for _, t := range all {
 			if t.HasRef(ref, base) {
 				return t, base, true

@@ -279,7 +279,9 @@ type manager struct {
 	layers layerMaker
 	// versions has the versions of the agents, and setAgentVersion is
 	// Options.SetAgentVersion, or nil (agentversions.go).
-	versions        agentVersions
+	versions agentVersions
+	// extraBases are the base images of create requests (baseimage.go).
+	extraBases      []string
 	setAgentVersion func(agent, version string) error
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration

@@ -26,4 +26,10 @@ const (
 	// FeatureAgentConfig tells that the daemon can share the configuration
 	// files of the user for an agent (agent_config).
 	FeatureAgentConfig = "agent-config"
+	// FeatureUpdateLabels tells that an update can change the labels of a
+	// sandbox (labels and remove_labels).
+	FeatureUpdateLabels = "update-labels"
+	// FeatureBaseImage tells that a create can give an image that gets the
+	// files of the agent (base_image).
+	FeatureBaseImage = "base-image"
 )
