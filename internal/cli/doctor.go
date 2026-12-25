@@ -324,7 +324,7 @@ Run sandpit doctor on the server for the host checks.`,
 		},
 	}
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table, json, or markdown for a bug report")
-	cmd.Flags().StringVar(&bundle, "bundle", "", "write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets")
+	cmd.Flags().StringVar(&bundle, "bundle", "", "write the diagnostics for a bug report to this new .tar.gz file, with no secrets")
 	cmd.Flags().BoolVar(&isolation, "isolation", false, "start two small sandboxes, and check that the first one cannot reach this computer, the other sandbox, blocked hosts and secrets")
 	cmd.Flags().StringVar(&backend, "backend", "", "backend of the sandboxes of --isolation (the default is the backend of new sandboxes)")
 	return cmd

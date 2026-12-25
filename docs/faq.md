@@ -11,9 +11,11 @@ the page with the details. For a message of a command, see
 No. Sandpit has no account, no sign-in and no telemetry. It can look for a new
 version at GitHub, but only when you turn on the setting `updates.check`. An
 agent is another matter: it talks to the service of its vendor, with your key
-or your login. Sandpit turns off the usage data of
-Claude Code. For the other agents, the rules leave out the hosts that get usage
-data. See [Agents](agents.md).
+or your login. Sandpit turns off the usage data of Claude Code, Gemini CLI,
+Copilot, Goose, Grok Build, Kiro and Docker Agent. Codex can send usage data to
+`chatgpt.com`, a host that its ChatGPT login needs. To turn this off for a run,
+use `sandpit run codex -- -c analytics.enabled=false`. For the other agents,
+the rules leave out the hosts that get usage data. See [Agents](agents.md).
 
 ### Which systems does it work on?
 
@@ -26,8 +28,9 @@ There is no release yet, so you build Sandpit from source. See
 
 The commands are similar, and Sandpit runs the same OCI images. Sandpit is
 open source, needs no account, and also works on a Linux host with no KVM.
-Docker Sandboxes has a release for each system, a company behind it and GPU
-support. See [Comparison with other products](comparison.md) and
+Docker Sandboxes has releases for macOS, Windows and Ubuntu, a company behind
+it, cloud sandboxes and experimental GPU support on Linux. See
+[Comparison with other products](comparison.md) and
 [Move from Docker Sandboxes](migrate-from-docker-sandboxes.md).
 
 ## Isolation

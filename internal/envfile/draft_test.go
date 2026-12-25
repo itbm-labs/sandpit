@@ -1,7 +1,9 @@
 package envfile
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -80,6 +82,7 @@ func TestDraft(t *testing.T) {
 
 // The schema has exactly the keys of the loader.
 func TestSchema(t *testing.T) {
+	noTwiceKeys(t, json.NewDecoder(bytes.NewReader(Schema)), "")
 	type node struct {
 		Properties  map[string]json.RawMessage `json:"properties"`
 		Definitions map[string]struct {
@@ -94,11 +97,16 @@ func TestSchema(t *testing.T) {
 	if s.ID != SchemaURL {
 		t.Errorf("$id %s", s.ID)
 	}
+	var network node
+	if err := json.Unmarshal(s.Definitions["sandbox"].Properties["network"], &network); err != nil {
+		t.Fatal(err)
+	}
 	for name, tt := range map[string]struct {
 		have map[string]json.RawMessage
 		want []string
 	}{
 		"top":        {s.Properties, topKeys},
+		"network":    {network.Properties, networkKeys},
 		"sandbox":    {s.Definitions["sandbox"].Properties, specKeys},
 		"mcp server": {s.Definitions["mcpServer"].Properties, mcpServerKeys},
 	} {
@@ -106,5 +114,38 @@ func TestSchema(t *testing.T) {
 		if want := slices.Sorted(slices.Values(tt.want)); !slices.Equal(have, want) {
 			t.Errorf("%s: the schema has the keys %q, the loader has %q", name, have, want)
 		}
+	}
+}
+
+// noTwiceKeys reads one JSON value, and reports each object that has a key
+// two times. json.Unmarshal takes the last one with no error.
+func noTwiceKeys(t *testing.T, d *json.Decoder, at string) {
+	t.Helper()
+	tok, err := d.Token()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return
+	}
+	seen := map[string]bool{}
+	for i := 0; d.More(); i++ {
+		sub := fmt.Sprintf("%s/%d", at, i)
+		if delim == '{' {
+			key, err := d.Token()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sub = fmt.Sprintf("%s/%v", at, key)
+			if seen[sub] {
+				t.Errorf("the schema has the key %s two times", sub)
+			}
+			seen[sub] = true
+		}
+		noTwiceKeys(t, d, sub)
+	}
+	if _, err := d.Token(); err != nil {
+		t.Fatal(err)
 	}
 }
