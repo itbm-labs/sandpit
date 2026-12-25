@@ -35,6 +35,11 @@ stands in for the agent. The demo leaves out the progress of the new sandbox.
   other host until you allow it.
 - **It lets you review the changes.** In review mode, your files do not change
   until you apply the changes that you accept.
+- **It runs work in the background.** Give one task to more than one agent,
+  compare the results, and open a pull request with the best one
+  ([parallel agents](docs/parallel-agents.md)). A
+  [checkpoint](docs/checkpoints.md) lets you go back when an agent makes a
+  mistake.
 - **It needs no account, and it sends no telemetry.** It is open source, and it
   runs on your own computers.
 

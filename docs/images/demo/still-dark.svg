@@ -7,15 +7,12 @@ text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',mono
 .f1{fill:#ff7b72}
 .f2{fill:#3fb950}
 .f6{fill:#39c5cf}
-.s{transform:translate(0px,-817px)}.c{transform:translate(16.8px,1273px)}
+.s{transform:translate(0px,-855px)}.c{transform:translate(16.8px,1311px)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <rect x=".5" y=".5" width="871" height="506" rx="8" fill="#0d1117" stroke="#3d444d"/>
 <svg x="16" y="16" width="840" height="475">
 <g class="s"><rect class="c" width="8.4" height="17" y="1" fill="#656c76"/>
-<text x="0" y="831" textLength="16.8" class="p">$ </text>
-<text x="16.8" y="831" textLength="142.8" class="b">sandpit diff demo</text>
-<text x="0" y="850" textLength="302.4" class="b">diff --git a/index.html b/index.html</text>
 <text x="0" y="869" textLength="798" class="b">index 4a7f8d2101b6b73d646cf6a3010ce7b4b9489b70..a5c375af94ac39d6c379b4400b9995a5584b11b6 100644</text>
 <text x="0" y="888" textLength="134.4" class="b">--- a/index.html</text>
 <text x="0" y="907" textLength="134.4" class="b">+++ b/index.html</text>
@@ -36,10 +33,12 @@ text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',mono
 <text x="0" y="1192" textLength="243.6">applied   write    index.html</text>
 <text x="0" y="1211" textLength="243.6">applied   write    title.html</text>
 <text x="0" y="1230" textLength="302.4">Applied 2 changes to /tmp/hello-web.</text>
-<text x="0" y="1249" textLength="16.8" class="p">$ </text>
-<text x="16.8" y="1249" textLength="117.6" class="b">cat index.html</text>
-<text x="0" y="1268" textLength="176.4">&lt;h1&gt;Hello, world&lt;/h1&gt;</text>
+<text x="0" y="1249" textLength="840">The workspace from before the apply is checkpoint cp-5726b087. To undo the apply, run: sandpit check</text>
+<text x="0" y="1268" textLength="252">point restore demo cp-5726b087</text>
 <text x="0" y="1287" textLength="16.8" class="p">$ </text>
+<text x="16.8" y="1287" textLength="117.6" class="b">cat index.html</text>
+<text x="0" y="1306" textLength="176.4">&lt;h1&gt;Hello, world&lt;/h1&gt;</text>
+<text x="0" y="1325" textLength="16.8" class="p">$ </text>
 </g>
 </svg>
 </svg>

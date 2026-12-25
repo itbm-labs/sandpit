@@ -25,7 +25,7 @@ Sandpit blocked 1 host in this session:
 # The log shows the host that the network policy blocked.
 $ sandpit policy log --sandbox demo --decision deny --summary
 COUNT   DECISION   SANDBOX   HOST          PORT   RULE                  LAST       SENT   RECEIVED
-1       deny       demo      example.com   443    preset:default-deny   14:10:39   0 B    0 B
+1       deny       demo      example.com   443    preset:default-deny   17:32:21   0 B    0 B
 
 To allow a destination, run one of these commands:
   sandpit policy allow network example.com:443 --sandbox demo
@@ -61,6 +61,7 @@ Apply 2 changes to /tmp/hello-web? [y/N] y
 applied   write    index.html
 applied   write    title.html
 Applied 2 changes to /tmp/hello-web.
+The workspace from before the apply is checkpoint cp-5726b087. To undo the apply, run: sandpit checkpoint restore demo cp-5726b087
 $ cat index.html
 <h1>Hello, world</h1>
 $
