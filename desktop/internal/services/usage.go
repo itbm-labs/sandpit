@@ -20,6 +20,11 @@ const (
 	// of a shorter time is not exact, and more than one screen can ask at
 	// the same time.
 	minUsageStep = 2 * time.Second
+	// sampleStep is the time between two samples of SampleUsage. The
+	// charts join samples that are at most 60 seconds apart.
+	sampleStep = 15 * time.Second
+	// sampleCall is the longest time of a list of SampleUsage.
+	sampleCall = 10 * time.Second
 )
 
 // UsagePoint is one sample of the resources of a running sandbox. A value
@@ -38,13 +43,16 @@ type UsagePoint struct {
 
 // usageLog keeps the last samples of each sandbox, so that the charts of
 // the Overview tab show also the time before the user opened the tab. It
-// gets a sample from each List and Get of the app: the daemon keeps no
-// history. It is safe for concurrent use.
+// gets a sample from each List and Get of the app, and from SampleUsage
+// while no screen asks: the daemon keeps no history. It is safe for
+// concurrent use.
 type usageLog struct {
 	mu     sync.Mutex
 	now    func() time.Time
 	numCPU int
 	m      map[string]*usageSeries
+	// listed is the time of the last full list.
+	listed time.Time
 }
 
 type usageSeries struct {
@@ -62,6 +70,7 @@ func newUsageLog(now func() time.Time, numCPU int) *usageLog {
 func (u *usageLog) list(all []api.Sandbox) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.listed = u.now()
 	seen := make(map[string]bool, len(all))
 	for i := range all {
 		seen[all[i].Id] = true
@@ -70,6 +79,43 @@ func (u *usageLog) list(all []api.Sandbox) {
 	for id := range u.m {
 		if !seen[id] {
 			delete(u.m, id)
+		}
+	}
+}
+
+// fresh tells if a list came in the last d.
+func (u *usageLog) fresh(d time.Duration) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	age := u.now().Sub(u.listed)
+	return age >= 0 && age < d
+}
+
+// SampleUsage takes samples of all sandboxes until ctx ends, so that the
+// charts of the Overview tab have no gaps for the time that the user spent
+// on other screens, or while the window is hidden. It asks the daemon only
+// when no screen listed the sandboxes in the last sampleStep. The app calls
+// it when it starts. It is not a method, so the page cannot call it.
+func SampleUsage(ctx context.Context, s *SandboxService) {
+	sampleUsage(ctx, s, sampleStep)
+}
+
+func sampleUsage(ctx context.Context, s *SandboxService, step time.Duration) {
+	t := time.NewTicker(step)
+	defer t.Stop()
+	for {
+		if !s.usage.fresh(step / 2) {
+			call, cancel := context.WithTimeout(ctx, sampleCall)
+			// While the daemon does not run, there is nothing to sample.
+			if all, err := s.d.Client.ListSandboxes(call, &api.ListSandboxesParams{Usage: ptr(true)}); err == nil {
+				s.usage.list(all)
+			}
+			cancel()
+		}
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			return
 		}
 	}
 }

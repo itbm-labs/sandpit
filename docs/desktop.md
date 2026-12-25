@@ -361,7 +361,9 @@ tabs:
   minutes, the hosts that Sandpit denied, and the published ports.
   Select **Allow** beside a denied host to add a rule for this sandbox.
   Select **Open** beside a port to open the port in your browser. The app
-  counts the bytes of a connection when the connection ends.
+  counts the bytes of a connection when the connection ends. The charts
+  start when the app starts, and have a gap for the time that the daemon
+  did not run.
 - **Display**: only for a sandbox with a display. The tab shows the
   screen of the sandbox, and sends your keyboard and mouse to it (see
   [The Display tab](#the-display-tab)).

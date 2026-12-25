@@ -105,6 +105,38 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+// The app takes samples while no screen asks for them, and none beside a
+// screen that does.
+func TestSampleUsage(t *testing.T) {
+	e := newEnv(t)
+	e.srv.AddSandbox(api.Sandbox{Id: "u1", Name: "busy", Agent: "shell", State: api.SandboxStateRunning, CpuUsageNs: ptr(int64(1)), MemoryUsageBytes: ptr(int64(7))})
+	lists := func() int { return len(e.srv.RequestsTo("GET", "/v1/sandboxes")) }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sampleUsage(ctx, e.set.Sandbox, 20*time.Millisecond)
+	}()
+	waitFor(t, "a sample", func() bool { return len(e.set.Sandbox.usage.points("u1")) == 1 })
+	waitFor(t, "more lists", func() bool { return lists() >= 3 })
+	if p := e.set.Sandbox.usage.points("u1"); *p[0].MemoryBytes != 7 {
+		t.Errorf("the sample %+v", p[0])
+	}
+	cancel()
+	<-done
+
+	if _, err := e.set.Sandbox.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := lists()
+	ctx, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	sampleUsage(ctx, e.set.Sandbox, time.Hour)
+	if n := lists(); n != before {
+		t.Errorf("%d lists beside the list of a screen", n-before)
+	}
+}
+
 // The clock of the host can go back. The history then starts again.
 func TestUsageClockGoesBack(t *testing.T) {
 	clock := &testClock{t: time.UnixMilli(1_800_000_000_000)}

@@ -25,7 +25,8 @@ export const DeniedLimit = 200;
 export const MaxDenied = 8;
 
 // MaxGap is the longest time between two samples that a line joins. The app
-// takes no samples while its window is hidden.
+// takes a sample each 15 seconds or more often, but none while the daemon
+// does not answer or while the computer sleeps.
 const MaxGap = 60 * 1000;
 
 /** Span is the time of the charts, in milliseconds since 1970. */

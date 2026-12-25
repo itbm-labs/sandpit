@@ -357,6 +357,7 @@ func Run(cfg Config) error {
 				fwd.Run(ctx)
 			}()
 			go queue.Run(ctx)
+			go services.SampleUsage(ctx, set.Sandbox)
 			go func() {
 				if err := services.AutoStartDaemon(ctx, set.System); err != nil && ctx.Err() == nil {
 					logger.Warn("The app cannot start the daemon.", "error", security.CleanText(err.Error(), 300))
