@@ -582,6 +582,14 @@ func NewWorkspace(t testing.TB) string {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// On macOS, a new file gets the group of its folder, and the temporary
+	// folder belongs to the group wheel. A usual project folder has the
+	// group of the user.
+	if runtime.GOOS == "darwin" {
+		if err := os.Chown(dir, -1, suite.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(func() {
 		if err := removeTree(dir); err != nil {
 			t.Logf("cannot remove the workspace %s: %v", dir, err)
@@ -592,6 +600,18 @@ func NewWorkspace(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// realTempDir returns a new temporary folder of the test, as a path with no
+// symbolic link: /tmp is a link on macOS, and the daemon refuses some paths
+// with a link.
+func realTempDir(t testing.TB) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // Create runs "sandpit create AGENT ARGS..." with --template (unless ARGS

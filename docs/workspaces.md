@@ -617,6 +617,11 @@ another group ID, gives the error "Operation not permitted". A change of
 the owner to root or to another guest user, for example
 `sudo chown root:root FILE`, gives the error "Invalid argument".
 
+On the vz backend, all files of the workspace belong to your user on the
+host, and to the `agent` user in the sandbox. A change of the owner in the
+sandbox, for example `sudo chown root:root FILE`, gives no error and has no
+effect.
+
 A daemon that runs as root gives the sandbox no user namespace. Root in
 the sandbox then makes files that belong to root on the host, in the
 workspace and in each mount that it can write to. These files can have the
