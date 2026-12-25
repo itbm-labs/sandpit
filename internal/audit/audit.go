@@ -9,6 +9,7 @@
 package audit
 
 import (
+	"log/slog"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -84,6 +85,20 @@ type Options struct {
 	MaxBytes int64
 	// Bus receives a TypeNetworkDecision event for each record. It can be nil.
 	Bus *events.Bus
+	// Logger gets a line when the log loses records, and a line when the
+	// writes work again. It can be nil.
+	Logger *slog.Logger
+}
+
+// Status tells if the log lost records since Open.
+type Status struct {
+	// Lost is the number of records that Write could not write.
+	Lost int64
+	// Failing is true when the write of the last record failed.
+	Failing bool
+	// Error is the last write error, and LastLost its time.
+	Error    string
+	LastLost time.Time
 }
 
 // Log is the audit log. It is safe for concurrent use.
@@ -93,8 +108,12 @@ type Log struct{ impl *log }
 func Open(opts Options) (*Log, error) { return open(opts) }
 
 // Write adds a record. It sets Time if it is zero, and Kind if it is empty.
-// It never blocks on the event bus.
+// It never blocks on the event bus. A record that it cannot write is lost:
+// Status counts it, and the event bus still gets it.
 func (l *Log) Write(r Record) { l.impl.write(r) }
+
+// Status tells if the log lost records.
+func (l *Log) Status() Status { return l.impl.getStatus() }
 
 // Query returns the matching records, oldest first. It reads the current and
 // the rotated file.

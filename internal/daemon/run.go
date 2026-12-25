@@ -308,7 +308,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("start the event sinks: %w", err)
 	}
-	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
+	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("open the audit log: %w", err)
 	}

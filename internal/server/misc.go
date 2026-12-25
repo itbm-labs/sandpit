@@ -463,6 +463,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	info.SshAgent = apiSSHAgentInfo(<-sshInfo)
 	info.Mirror = s.mirrorInfo()
+	info.NetworkLog = apiNetworkLogInfo(s.opts.Audit.Status())
 	s.fillSystemInfoRemote(&info, r)
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)

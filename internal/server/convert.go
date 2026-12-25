@@ -516,6 +516,15 @@ func apiApproval(p approvals.Pending) api.Approval {
 	return out
 }
 
+func apiNetworkLogInfo(st audit.Status) *api.NetworkLogInfo {
+	out := &api.NetworkLogInfo{Lost: st.Lost, Failing: st.Failing}
+	if st.Lost > 0 {
+		out.Error = ptrIf(st.Error)
+		out.LastLostAt = ptr(st.LastLost)
+	}
+	return out
+}
+
 func apiRecord(r audit.Record) api.NetworkRecord {
 	out := api.NetworkRecord{
 		Time:          r.Time,
