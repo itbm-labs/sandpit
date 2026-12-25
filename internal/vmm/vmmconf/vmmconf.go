@@ -80,6 +80,11 @@ const (
 	GuestFilesDir = "guest-files"
 )
 
+// ExitDiskFull is the exit code of a sandpit-vmm command that failed because
+// the disk has no free space. The driver cannot see the kind of an error in
+// the error text, and the user needs another hint for this one.
+const ExitDiskFull = 5
+
 // ReviewDir is the folder of the review overlay of a gVisor sandbox. In
 // the data folder, ReviewDir/UpperDir is the upper layer and
 // ReviewDir/WorkDir is the work folder of overlayfs. In the runtime folder,

@@ -52,11 +52,11 @@ func runUnpackStack(args []string) int {
 		return exitNoStack
 	}
 	if err := unpackStack(ctx, spec); err != nil {
-		fail(err)
-		if errors.Is(err, unpack.ErrNoStack) {
+		code := fail(err)
+		if errors.Is(err, unpack.ErrNoStack) && code != vmmconf.ExitDiskFull {
 			return exitNoStack
 		}
-		return 1
+		return code
 	}
 	return 0
 }

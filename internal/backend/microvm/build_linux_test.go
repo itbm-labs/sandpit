@@ -203,6 +203,29 @@ func TestBuildDiskGuestError(t *testing.T) {
 	checkBuildCleanup(t, d)
 }
 
+// TestBuildDiskFull checks that a build that fails on a full disk of the
+// host has the error of a full disk: the guest cannot tell the reason.
+func TestBuildDiskFull(t *testing.T) {
+	shortTimeouts(t)
+	setMode(t, modeBuildFail)
+	d := testDriver(t)
+	layers, _ := testLayers(t, "layer")
+	old := hostFree
+	t.Cleanup(func() { hostFree = old })
+	for free, full := range map[int64]bool{0: true, minFreeAfterBuild - 1: true, minFreeAfterBuild: false} {
+		hostFree = func(string) (int64, error) { return free, nil }
+		err := d.BuildDisk(context.Background(), layers, testTarget(t, 64<<20))
+		if err == nil || errors.Is(err, syscall.ENOSPC) != full || !strings.Contains(err.Error(), "the builder VM could not build the disk") {
+			t.Errorf("BuildDisk with %d free bytes = %v", free, err)
+		}
+	}
+	hostFree = func(string) (int64, error) { return 0, errors.New("not known") }
+	if err := d.BuildDisk(context.Background(), layers, testTarget(t, 64<<20)); err == nil || errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("BuildDisk with an unknown free space = %v", err)
+	}
+	checkBuildCleanup(t, d)
+}
+
 // TestBuildDiskEarlyOK checks that BuildDisk refuses an OK answer of the
 // guest before the last layer byte.
 func TestBuildDiskEarlyOK(t *testing.T) {

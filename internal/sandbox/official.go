@@ -154,8 +154,7 @@ func officialError(tp officialtemplates.Template, base string, err error) error 
 	}
 	retry := "sandpit template build --official " + tp.Name
 	if isDiskFull(err) {
-		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
-			"not enough free disk space to make the official template %s: %s", tp.Name, cleanText(err.Error(), maxErrText))
+		return diskFullError("to make the official template "+tp.Name, err)
 	}
 	var le *agentlayer.Error
 	if !errors.As(err, &le) {

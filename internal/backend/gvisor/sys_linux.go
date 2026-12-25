@@ -84,7 +84,9 @@ func launch(vmmPath string, o launchOptions) (*exec.Cmd, error) {
 		r.Close()
 		w.Close()
 		if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EUSERS) {
-			return nil, fmt.Errorf("%w; the host does not allow new namespaces for this user", err)
+			// Here ENOSPC is the limit of the user for namespaces, and not
+			// a full disk, so the error does not keep its kind.
+			return nil, fmt.Errorf("%v; the host does not allow new namespaces for this user", err)
 		}
 		return nil, err
 	}
@@ -147,12 +149,32 @@ func runVMMOpts(ctx context.Context, vmmPath string, o launchOptions) ([]byte, e
 	}
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
+		if exitedDiskFull(err) {
+			return nil, &kindError{msg: "sandpit-vmm " + args[0] + ": " + vmmErrorText(msg, err), kind: syscall.ENOSPC}
+		}
 		if msg != "" {
 			return nil, fmt.Errorf("sandpit-vmm %s: %w: %s", args[0], err, msg)
 		}
 		return nil, fmt.Errorf("sandpit-vmm %s: %w", args[0], err)
 	}
 	return stdout.Bytes(), nil
+}
+
+// exitedDiskFull tells if a sandpit-vmm command ended with the exit code for
+// a disk with no free space. err is the error of its Wait.
+func exitedDiskFull(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == vmmconf.ExitDiskFull
+}
+
+// vmmErrorText returns the error text of a sandpit-vmm command from its
+// standard error output, or the text of err when there is none.
+func vmmErrorText(stderr string, err error) string {
+	msg := strings.TrimSpace(strings.TrimPrefix(cleanText(stderr, maxStreamStderr), "sandpit-vmm: "))
+	if msg == "" {
+		msg = err.Error()
+	}
+	return msg
 }
 
 // streamIO are the streams of a sandpit-vmm command that runVMMStream
@@ -577,9 +599,9 @@ func (d *driver) unpackStack(ctx context.Context, plan userns.Plan, folders []un
 	if err == nil {
 		return nil
 	}
-	msg := strings.TrimPrefix(cleanText(stderr.String(), maxStreamStderr), "sandpit-vmm: ")
-	if msg == "" {
-		msg = err.Error()
+	msg := vmmErrorText(stderr.String(), err)
+	if exitedDiskFull(err) {
+		return &kindError{msg: msg, kind: syscall.ENOSPC}
 	}
 	// An older sandpit-vmm does not know the command: exit code 2.
 	var exit *exec.ExitError

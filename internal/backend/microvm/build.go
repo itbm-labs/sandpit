@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
@@ -169,7 +171,7 @@ func (d *driver) buildDisk(ctx context.Context, base string, layers []templates.
 			err = fmt.Errorf("the builder VM (process %d) did not stop", c.pid)
 		}
 		if err != nil {
-			err = fmt.Errorf("%w%s", err, logTail(logPath))
+			err = fmt.Errorf("%w%s", diskFullError(ctx, dst, err), logTail(logPath))
 		}
 	}()
 
@@ -205,6 +207,27 @@ func (d *driver) buildDisk(ctx context.Context, base string, layers []templates.
 		return ctx.Err()
 	}
 	return nil
+}
+
+// minFreeAfterBuild is the free disk space of the host below which a failed
+// disk build is the error of a full disk.
+const minFreeAfterBuild = 16 << 20
+
+// hostFree tells the free disk space of the host. Tests change it.
+var hostFree = diskspace.Free
+
+// diskFullError adds the error of a full disk to the error err of a disk
+// build into dst. dst has no blocks at the start of the build. When the disk
+// of the host becomes full, the guest sees only an input/output error, so the
+// driver looks at the free disk space.
+func diskFullError(ctx context.Context, dst string, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	if n, ferr := hostFree(filepath.Dir(dst)); ferr != nil || n >= minFreeAfterBuild {
+		return err
+	}
+	return fmt.Errorf("%w: %w", syscall.ENOSPC, err)
 }
 
 // answer is the second Response of a disk build.

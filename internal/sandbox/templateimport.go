@@ -296,8 +296,7 @@ func importError(ctx context.Context, ref string, err error) *Error {
 	case ctx.Err() != nil:
 		return asError(err, CodeUnavailable)
 	case isDiskFull(err):
-		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
-			"not enough free disk space to import the template %s: %s", ref, msg)
+		return diskFullError("to import the template "+ref, err)
 	case errors.As(err, &pe):
 		return newError(CodeInternal, "", "cannot import the template %s: %s", ref, msg)
 	}

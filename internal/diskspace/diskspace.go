@@ -14,10 +14,11 @@ const (
 )
 
 // IsFull tells if err is the error of a disk with no free space on the
-// system goos (runtime.GOOS). Windows does not give ENOSPC: it has its own
-// error numbers, which are other errors on the other systems.
+// system goos (runtime.GOOS), or of a user who has no disk quota left.
+// Windows does not give ENOSPC: it has its own error numbers, which are
+// other errors on the other systems.
 func IsFull(goos string, err error) bool {
-	if errors.Is(err, syscall.ENOSPC) {
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 		return true
 	}
 	return goos == "windows" && (errors.Is(err, windowsDiskFull) || errors.Is(err, windowsHandleDiskFull))

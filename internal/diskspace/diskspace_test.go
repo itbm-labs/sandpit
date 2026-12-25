@@ -17,6 +17,7 @@ func TestIsFull(t *testing.T) {
 		want       bool
 	}{
 		{"ENOSPC on Linux", "linux", wrap(syscall.ENOSPC), true},
+		{"no disk quota left", "linux", wrap(syscall.EDQUOT), true},
 		{"ENOSPC on Windows", "windows", wrap(syscall.ENOSPC), true},
 		{"ERROR_DISK_FULL", "windows", wrap(112), true},
 		{"ERROR_HANDLE_DISK_FULL", "windows", wrap(39), true},

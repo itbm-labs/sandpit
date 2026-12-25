@@ -1341,6 +1341,12 @@ The folders, for the gVisor backend:
 [Base disks in the template store](#base-disks-in-the-template-store) has the
 rules for the disks.
 
+The user gets the advice for a full disk (`isDiskFull`) from each step. A
+`sandpit-vmm` command ends with its own exit code for that error
+(`vmmconf.ExitDiskFull`). A builder VM sees only an input/output error, so
+the microVM driver looks at the free disk space of the host when a build
+fails.
+
 `Store.Space` gives the disk space of each template and its shares: one share
 for each group of templates that use the same files. The sum of the own parts
 and of each share is the disk space of all templates.

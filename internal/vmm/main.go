@@ -3,8 +3,11 @@ package vmm
 import (
 	"fmt"
 	"os"
+	"runtime"
 
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/vmm/openvmm"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 	"github.com/itbm-labs/sandpit/internal/vmm/vz"
 )
 
@@ -108,8 +111,12 @@ func main(args []string) int {
 	}
 }
 
-// fail prints an error and returns exit code 1.
+// fail prints an error and returns the exit code: vmmconf.ExitDiskFull for
+// a disk with no free space, else 1.
 func fail(err error) int {
 	fmt.Fprintln(os.Stderr, "sandpit-vmm:", err)
+	if diskspace.IsFull(runtime.GOOS, err) {
+		return vmmconf.ExitDiskFull
+	}
 	return 1
 }

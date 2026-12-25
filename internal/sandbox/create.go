@@ -844,6 +844,9 @@ func pullError(ref string, err error) *Error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return asError(err, CodeUnavailable)
 	}
+	if isDiskFull(err) {
+		return diskFullError("to pull the template "+ref, err)
+	}
 	msg := fmt.Sprintf("cannot pull the template %s: %s", ref, cleanText(err.Error(), maxErrText))
 	hint := "Check the reference and the network, then try: sandpit template pull " + ref
 	var te *transport.Error
@@ -997,6 +1000,8 @@ func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Dr
 		return nil, newError(CodeUnavailable, "", "%s of the template %s was not made: %v", what, tpl.ID, errPullRemoved)
 	case errors.Is(err, templates.ErrNotFound):
 		return nil, asError(err, CodeInternal)
+	case isDiskFull(err):
+		return nil, diskFullError("to make "+what+" of the template "+tpl.ID, err)
 	}
 	return nil, newError(CodeInternal, "Run: sandpit doctor",
 		"cannot make %s of the template %s: %s", what, tpl.ID, cleanText(err.Error(), maxErrText))
@@ -1004,9 +1009,10 @@ func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Dr
 
 // setArtefact gives spec the artefact of tpl that drv starts a sandbox
 // from. A driver that uses a base disk gets the base disk, and the layers
-// disk when the template has one. The other drivers get the root file system: one folder when the template has one, else the
-// folders of the layers, for a backend.RootfsStacker. templateArtefact made
-// sure that tpl has it.
+// disk when the template has one. The other drivers get the root file
+// system: one folder when the template has one, else the folders of the
+// layers, for a backend.RootfsStacker. templateArtefact made sure that tpl
+// has it.
 func setArtefact(spec *backend.Spec, drv backend.Driver, tpl *templates.Template) {
 	switch {
 	case usesBaseDisk(drv):

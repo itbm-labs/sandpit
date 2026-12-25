@@ -1327,8 +1327,7 @@ func moveTemplateError(ctx context.Context, err error) *Error {
 	case ctx.Err() != nil:
 		return asError(ctx.Err(), CodeUnavailable)
 	case isDiskFull(err):
-		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
-			"not enough free disk space for the sandbox import: %s", cleanText(err.Error(), maxErrText))
+		return diskFullError("for the sandbox import", err)
 	}
 	return newError(CodeInternal, "", "cannot keep the template of the imported sandbox: %s", cleanText(err.Error(), maxErrText))
 }
