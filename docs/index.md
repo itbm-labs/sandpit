@@ -12,6 +12,8 @@ part in their order.
 2. [Quickstart](quickstart.md): your first sandboxes, step by step.
 3. [Concepts](concepts.md): the parts of Sandpit, and how they work
    together.
+4. [Questions and answers](faq.md): what new users ask, for example about
+   accounts, isolation, keys, agents and the disk.
 
 Move to Sandpit:
 
