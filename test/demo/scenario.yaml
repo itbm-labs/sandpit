@@ -1,0 +1,84 @@
+# The scenario of the demo in README.md.
+#
+# "make demo" runs each command of this file with the real CLI, the real
+# daemon and a real sandbox, and writes the pictures and the text of
+# docs/images/demo. Change this file, run "make demo", and look at the
+# result. docs/dev/writing.md tells more.
+
+title: "A Sandpit session: a script works in a sandbox, and you review its changes"
+
+# The size of the terminal, in characters. The commands see this size.
+columns: 100
+rows: 25
+
+# The times of the picture. They are not the times of the real run.
+key: 26ms       # each typed character
+line: 60ms      # each line of output
+wait: 400ms     # from the command to its output
+pause: 1.5s     # after the output of a step
+hold: 6s        # at the end, before the picture starts again
+
+# The project folder. The picture shows this path, so it is the same on each
+# computer. The recorder makes the folder, and removes it at the end.
+folder: /tmp/hello-web
+
+files:
+  index.html: |
+    <h1>Helo, world</h1>
+  agent.sh: |
+    #!/bin/sh
+    # This script stands in for a coding agent. It uses no model.
+    set -e
+    echo "agent: correct index.html"
+    sed -i 's/Helo/Hello/' index.html
+    echo "agent: copy the title of https://example.com"
+    wget -qO- https://example.com | grep -o '<title>.*</title>' > title.html
+    echo "agent: done"
+
+# The demo leaves out the lines that start with this text. They tell the
+# progress of a new sandbox, and a fast computer shows fewer of them.
+leave_out: "create: "
+
+# The demo does not show these commands. They download the small image,
+# and take the messages that Sandpit shows one time on a computer.
+prepare:
+  - sandpit run shell --name warm-up --template alpine:3.22 -- -c true
+  - sandpit rm --force warm-up
+
+steps:
+  - say: "A small project. The script agent.sh stands in for a coding agent."
+    run: cat index.html agent.sh
+    pause: 3.5s
+
+  - say: "Run it in a sandbox. In review mode, your files do not change."
+    run: sandpit run shell --name demo --mode review --template alpine:3.22 -- ./agent.sh
+    exit: 1
+    expect: "example.com:443 (1 time)"
+    pause: 5s
+
+  - say: "The log shows the host that the network policy blocked."
+    run: sandpit policy log --sandbox demo --decision deny --summary
+    expect: "preset:default-deny"
+    pause: 4s
+
+  - say: "Allow this host for this sandbox, and run the script again."
+    run: sandpit policy allow network example.com:443 --sandbox demo
+    expect: "Added rule"
+    pause: 1s
+
+  - run: sandpit exec demo ./agent.sh
+    expect: "agent: done"
+
+  - say: "Look at the changes. They are only in the sandbox."
+    run: sandpit diff demo
+    expect: "+<title>Example Domain</title>"
+    pause: 5s
+
+  - say: "Copy them to your files."
+    run: sandpit apply demo
+    after: "[y/N] "
+    type: "y"
+    expect: "Applied 2 changes"
+
+  - run: cat index.html
+    expect: "Hello, world"

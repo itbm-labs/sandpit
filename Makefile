@@ -13,6 +13,7 @@
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
 #   make agent-pins  update the checksums of the agents after a change of a version (AGENTS)
 #   make base-digests print the digests of the published base templates, for BASE_DIGESTS
+#   make demo        record the demo of README.md into docs/images/demo (needs runsc or a microVM)
 #   make docs-site   build and check the documentation site in DOCS_SITE (needs Python 3.11)
 #   make docs-serve  build the site, and show it on DOCS_ADDR
 #   make lint        check gofmt, go vet and staticcheck
@@ -353,7 +354,7 @@ DOCS_VENV ?= .cache/docs-venv
 DOCS_ADDR ?= 127.0.0.1:8000
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench bench-check \
-	generate generate-proto docs docs-site docs-serve agent-pins base-digests lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
+	generate generate-proto docs demo docs-site docs-serve agent-pins base-digests lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -524,6 +525,12 @@ agent-pins:
 # the registry does not have the images.
 base-digests:
 	@$(GO) run ./internal/templates/basedigests $(BASE_DIGESTS_FLAGS)
+
+## demo: record the terminal session of README.md again, from test/demo/scenario.yaml.
+# The demo starts its own daemon with its own folders. It needs Linux, a
+# backend that works, and a connection to the internet.
+demo: build
+	$(GO) run ./test/demo -bin $(BIN_DIR)
 
 ## docs-site: build the documentation site in DOCS_SITE, and check its links and anchors (needs Python 3.11).
 docs-site:
