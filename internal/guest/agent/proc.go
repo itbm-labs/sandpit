@@ -239,6 +239,8 @@ func processUID(procRoot string, pid int) (int, bool) {
 type procInfo struct {
 	pid  int
 	pgid int
+	// sid is the session ID.
+	sid int
 }
 
 // listProcs returns the processes of the proc file system at root, but not
@@ -258,31 +260,35 @@ func listProcs(root string) ([]procInfo, error) {
 		if err != nil {
 			continue // the process exited
 		}
-		state, pgid, ok := parseProcStat(data)
+		state, pgid, sid, ok := parseProcStat(data)
 		if !ok || state == 'Z' || state == 'X' {
 			continue
 		}
-		out = append(out, procInfo{pid: pid, pgid: pgid})
+		out = append(out, procInfo{pid: pid, pgid: pgid, sid: sid})
 	}
 	return out, nil
 }
 
-// parseProcStat reads the state and the process group ID of a
-// /proc/PID/stat file. The command name can hold any byte, also spaces and
+// parseProcStat reads the state, the process group ID and the session ID of
+// a /proc/PID/stat file. The command name can hold any byte, also spaces and
 // ')', so the fields start after the last ')'.
-func parseProcStat(data []byte) (state byte, pgid int, ok bool) {
+func parseProcStat(data []byte) (state byte, pgid, sid int, ok bool) {
 	i := bytes.LastIndexByte(data, ')')
 	if i < 0 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	// state ppid pgrp session ...
 	f := strings.Fields(string(data[i+1:]))
-	if len(f) < 3 || len(f[0]) != 1 {
-		return 0, 0, false
+	if len(f) < 4 || len(f[0]) != 1 {
+		return 0, 0, 0, false
 	}
 	pg, err := strconv.Atoi(f[2])
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	return f[0][0], pg, true
+	s, err := strconv.Atoi(f[3])
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return f[0][0], pg, s, true
 }

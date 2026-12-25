@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -630,6 +631,62 @@ func TestExecSignalFrame(t *testing.T) {
 	}
 	if code := b.wait(); code != 143 {
 		t.Fatalf("second client: exit code %d", code)
+	}
+}
+
+// The end of a terminal ends each program of its shell, also a job in the
+// background and a stopped job. A program that nohup started goes on until
+// a SIGKILL.
+func TestExecHangUpEndsTheSession(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	alive := func(pid int) bool {
+		procs, err := listProcs("/proc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(procs, func(p procInfo) bool { return p.pid == pid })
+	}
+	for _, tt := range []struct {
+		signal string
+		code   int
+		nohup  bool // the program of nohup is alive after the signal
+	}{{"SIGHUP", 129, true}, {"SIGKILL", 137, false}} {
+		id := "hup-" + tt.signal
+		g.start(guestproto.Request{
+			ExecID: id, TTY: true, Stdin: true, User: execUser(),
+			Argv: []string{"/bin/sh", "-c", `set -m
+sleep 300 & a=$!
+sleep 300 & b=$!; kill -STOP $b
+nohup sleep 300 >/dev/null 2>&1 & c=$!
+sleep 0.2; echo "jobs $a $b $c end"; wait`},
+		})
+		a := g.attach(id)
+		a.waitFor("end")
+		var jobs [3]int
+		text := a.out.String()
+		if _, err := fmt.Sscanf(text[strings.Index(text, "jobs "):], "jobs %d %d %d", &jobs[0], &jobs[1], &jobs[2]); err != nil {
+			t.Fatalf("output %q: %v", text, err)
+		}
+		t.Cleanup(func() { _ = syscall.Kill(jobs[2], syscall.SIGKILL) })
+		for _, pid := range jobs {
+			if !alive(pid) {
+				t.Fatalf("the job %d does not run; output %q", pid, text)
+			}
+		}
+		a.sendJSON(guestproto.FrameSignal, guestproto.Signal{Signal: tt.signal})
+		if code := a.wait(); code != tt.code {
+			t.Errorf("%s: exit code %d", tt.signal, code)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for alive(jobs[0]) || alive(jobs[1]) || (!tt.nohup && alive(jobs[2])) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: a job still runs: %v, %v, %v", tt.signal, alive(jobs[0]), alive(jobs[1]), alive(jobs[2]))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if tt.nohup && !alive(jobs[2]) {
+			t.Errorf("%s ended the program of nohup", tt.signal)
+		}
 	}
 }
 

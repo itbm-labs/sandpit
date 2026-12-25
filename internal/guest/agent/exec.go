@@ -117,6 +117,7 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	}
 	m.seq++
 	s := newSession(req.ExecID, spec.tty, m.seq, m.a.log, m.a.reaper)
+	s.procRoot = m.a.opts.procRoot
 	if err := s.spawn(spec); err != nil {
 		return errResp("start %s: %v", spec.argv[0], err)
 	}
@@ -412,6 +413,8 @@ type session struct {
 	seq    uint64
 	log    *logger
 	reaper *reaper
+	// procRoot is the proc file system.
+	procRoot string
 
 	mu       sync.Mutex
 	pid      int
@@ -830,10 +833,18 @@ func (s *session) resize(rows, cols int) error {
 	return setWinsize(s.ptmx, rows, cols)
 }
 
+// signal sends a signal to the process group of the command. SIGHUP and
+// SIGKILL of a command with a terminal mean that the terminal goes away, so
+// they go to each process of its session, as when the window of a terminal
+// closes. A program that nohup or setsid started keeps running after a
+// SIGHUP.
 func (s *session) signal(sig syscall.Signal) error {
 	pid, running := s.runState()
 	if !running {
 		return fmt.Errorf("exec %s does not run", s.id)
+	}
+	if s.tty && (sig == syscall.SIGHUP || sig == syscall.SIGKILL) {
+		return s.reaper.signalSession(s.procRoot, pid, sig)
 	}
 	return s.reaper.signalGroup(pid, sig)
 }
