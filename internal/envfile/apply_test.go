@@ -120,6 +120,28 @@ func (e *testEnv) recorder(t *testing.T) *execRecorder {
 	return r
 }
 
+// TestApplyRunningAgent checks that a second Apply neither starts an agent
+// that runs, nor tells that it does.
+func TestApplyRunningAgent(t *testing.T) {
+	for _, tt := range []struct {
+		running bool
+		want    string
+	}{{true, ""}, {false, "web: Starting the agent"}} {
+		e := newTestEnv(t)
+		f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude}\n")
+		e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+			State: api.SandboxStateRunning, Labels: labels(f, "web"), AgentSession: &api.AgentSession{Running: tt.running}})
+		out := &fakeOutput{}
+		res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{}, Output: out})
+		if err != nil || res.Items[0].Action != ResultUnchanged {
+			t.Fatalf("running %v: Apply = %+v, %v", tt.running, res, err)
+		}
+		if got := out.text(); got != tt.want {
+			t.Errorf("running %v: output %q, want %q", tt.running, got, tt.want)
+		}
+	}
+}
+
 func TestApplyGroups(t *testing.T) {
 	const file = "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    network: {groups: [playwright]}\n"
 	e := newTestEnv(t)
@@ -313,6 +335,35 @@ func TestApplyFreePort(t *testing.T) {
 	}
 	if it := e.plan(t, f).Item("web"); it.Action() != ActionNone {
 		t.Fatalf("second plan: %+v, action %s", it, it.Action())
+	}
+}
+
+// TestApplyFailedPort checks that a second Apply tries a failed port again,
+// and that a port that stays failed is a warning and stops nothing.
+func TestApplyFailedPort(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, ports: [\"8080:3000\"]}\n")
+	e.recorder(t)
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		State: api.SandboxStateRunning, Labels: labels(f, "web"),
+		Ports: &[]api.Port{{HostIp: ptr("127.0.0.1"), HostPort: 8080, GuestPort: 3000, Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateFailed)}}})
+	e.srv.Lock()
+	e.srv.FailPublish = &api.Error{Code: "conflict", Message: "the host address 127.0.0.1:8080 is in use", Hint: ptr("Stop the other program.")}
+	e.srv.Unlock()
+	out := &fakeOutput{}
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{}, Output: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.text(), "web: Starting the agent") {
+		t.Errorf("Apply did not continue after the port: %s", out.text())
+	}
+	want := "sandbox claude-x cannot open the published port 127.0.0.1:8080 -> 3000/tcp: the host address 127.0.0.1:8080 is in use (Stop the other program.)"
+	if ri := res.Items[0]; ri.Action != ResultUnchanged || !slices.Contains(ri.Warnings, want) {
+		t.Fatalf("result %+v", ri)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes/claude-x/ports")); n != 1 {
+		t.Fatalf("%d publish requests, want 1", n)
 	}
 }
 

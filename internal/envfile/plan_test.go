@@ -146,6 +146,25 @@ sandboxes:
 	if !slices.Equal(got, want) || len(it.RemovePorts) != 0 {
 		t.Fatalf("ports add %q remove %+v", got, it.RemovePorts)
 	}
+
+	// A port that the daemon could not open: up tries it again, with the
+	// host port that the daemon selected.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		ports := *sb.Ports
+		ports[0].Auto, ports[1].Auto = nil, nil
+		ports[0].State, ports[2].State = ptr(api.PortStateFailed), ptr(api.PortStateFailed)
+	}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	got = nil
+	for _, p := range it.RetryPorts {
+		got = append(got, portText(p))
+	}
+	want = []string{"127.0.0.1:8001 -> 9001/tcp", "127.0.0.1:49152 -> 3000/tcp"}
+	if !slices.Equal(got, want) || len(it.AddPorts) != 1 || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports retry %q add %+v remove %+v", got, it.AddPorts, it.RemovePorts)
+	}
 }
 
 func TestPlanNew(t *testing.T) {

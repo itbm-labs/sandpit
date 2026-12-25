@@ -311,8 +311,15 @@ func (a *app) sessionRequest(r agentRun) api.ExecCreate {
 
 // startAgent starts the agent of a running sandbox when it does not run, and
 // does not attach. The guest starts the agent session at the exec call. It
-// returns the sandbox again. command is the run command of the sandbox.
+// returns the sandbox again. command is the run command of the sandbox. The
+// list of the sandboxes does not have the agent session, so startAgent reads
+// a sandbox from the list again.
 func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox, r agentRun, command string) (*api.Sandbox, error) {
+	if sb.AgentSession == nil && !r.own() {
+		if nsb, err := c.GetSandbox(ctx, sb.Name); err == nil {
+			sb = nsb
+		}
+	}
 	if s := sb.AgentSession; s != nil && s.Running && !r.own() {
 		return sb, nil
 	}

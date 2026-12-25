@@ -363,8 +363,14 @@ func (a *applier) run(ctx context.Context, key string, sb *api.Sandbox, ri *Resu
 }
 
 // startAgent starts the agent session of sb when it does not run, with no
-// terminal attached, and reads the sandbox again.
+// terminal attached, and reads the sandbox again. The list of the sandboxes
+// does not have the agent session, so startAgent reads the sandbox first.
 func (a *applier) startAgent(ctx context.Context, key string, sb *api.Sandbox, ri *ResultItem) error {
+	if sb.AgentSession == nil {
+		if nsb, err := a.c.GetSandbox(ctx, sb.Name); err == nil {
+			sb = nsb
+		}
+	}
 	if s := sb.AgentSession; s == nil || !s.Running {
 		a.out.Progress(key, "Starting the agent")
 		if _, err := a.c.CreateExec(ctx, sb.Name, api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}); err != nil {
@@ -598,6 +604,15 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		} else if got != nil && p.HostPort == 0 {
 			// The daemon selected the host port.
 			a.out.Progress(s.Key, "Published "+portText(*got))
+		}
+		changed = true
+	}
+	for _, p := range live.RetryPorts {
+		a.out.Progress(s.Key, "Trying again to open the published port "+portText(p))
+		// The port stays failed when this does not work, as after a start.
+		if _, err := a.c.PublishPort(ctx, name, p); err != nil {
+			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(p)+": "+cleanText(err.Error(), 512))
+			continue
 		}
 		changed = true
 	}

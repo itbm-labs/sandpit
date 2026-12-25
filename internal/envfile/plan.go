@@ -109,6 +109,9 @@ type Item struct {
 	// RemovePorts are ports that overlap a port of the file.
 	AddPorts    []api.Port
 	RemovePorts []api.Port
+	// RetryPorts are published ports of the file that the daemon could not
+	// open. The publish of the same port tries again.
+	RetryPorts []api.Port
 	// Secrets are the custom secrets that Apply defines. Apply asks for
 	// each value.
 	Secrets []SecretChange
@@ -244,7 +247,7 @@ func (it *Item) Action() Action {
 	switch {
 	case it.Sandbox == nil:
 		return ActionCreate
-	case it.RunSetup, len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.Secrets)+len(it.AddMCP)+len(it.RemoveMCP) > 0:
+	case it.RunSetup, len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.RetryPorts)+len(it.Secrets)+len(it.AddMCP)+len(it.RemoveMCP) > 0:
 		return ActionUpdate
 	case it.Sandbox.State != api.SandboxStateRunning:
 		return ActionStart
@@ -299,6 +302,9 @@ func (it *Item) Changes() []Change {
 	}
 	for _, p := range it.AddPorts {
 		add(!portLoopback(p), "publish the port %s", portText(p))
+	}
+	for _, p := range it.RetryPorts {
+		add(false, "try again to open the published port %s", portText(p))
 	}
 	for _, sc := range it.Secrets {
 		add(true, "define the custom secret %s for %s (%s; asks for the value)", sc.Name, customText(specHosts(sc.Spec), specPlaces(sc.Spec)), sc.Reason)
@@ -478,7 +484,7 @@ func (it *Item) diffLive(ctx context.Context, c *client.Client, secrets []api.Se
 	if err != nil {
 		return err
 	}
-	it.AddPorts, it.RemovePorts = diffPorts(desiredPorts(it.Spec), ports)
+	it.AddPorts, it.RemovePorts, it.RetryPorts = diffPorts(desiredPorts(it.Spec), ports)
 	it.Secrets = diffSecrets(it.Spec, name, secrets)
 	it.MissingSecrets = missingSecrets(it.Spec, name, secrets)
 	return it.diffScopeMCP(ctx, c, name)
@@ -1474,8 +1480,9 @@ func apiMapping(p api.Port) portfwd.Mapping {
 // of want with a free host port is published when its guest port has a host
 // port on the same host address. A port that the daemon published itself
 // (ports.auto_publish) goes away with its program, so it is in add: the
-// publish of the same port keeps it.
-func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
+// publish of the same port keeps it. A port of want that the daemon could not
+// open is in retry.
+func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove, retry []api.Port) {
 	removed := make([]bool, len(have))
 	for _, w := range want {
 		m := w.Mapping()
@@ -1487,7 +1494,13 @@ func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
 			return hm.SameAs(m)
 		})
 		if i >= 0 {
-			if have[i].Auto != nil && *have[i].Auto {
+			switch h := have[i]; {
+			case h.State != nil && *h.State == api.PortStateFailed:
+				// Keep a host port that the daemon selected.
+				p := portRequest(w)
+				p.HostPort = h.HostPort
+				retry = append(retry, p)
+			case h.Auto != nil && *h.Auto:
 				add = append(add, portRequest(w))
 			}
 			continue
@@ -1500,7 +1513,7 @@ func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
 			}
 		}
 	}
-	return add, remove
+	return add, remove, retry
 }
 
 // portText returns a port as text, for example 127.0.0.1:8080 -> 3000/tcp,

@@ -688,7 +688,8 @@ For a sandbox that exists, `env up` does these steps:
 2. It removes the `env` rules that the file does not have, and adds the
    missing ones.
 3. It removes a published port only when it overlaps a port of the file,
-   and publishes the missing ports. It keeps the other ports.
+   and publishes the missing ports. It also tries again to open a port of
+   the file with the state [`failed`](ports.md). It keeps the other ports.
 4. It removes the MCP server definitions with the source `env` that the
    file does not have, and puts each server that is new or that changed.
    See [MCP servers](#mcp-servers).
