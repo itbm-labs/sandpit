@@ -244,6 +244,14 @@ func apiMcpServerStatus(svc MCPService, parent string, srv mcpgw.ServerStatus) a
 	if !srv.LastCallAt.IsZero() {
 		out.LastCallAt = ptr(srv.LastCallAt.UTC())
 	}
+	if l := srv.Last; l != nil {
+		out.LastResult = &api.McpServerResult{
+			State: api.McpServerResultState(l.State),
+			Error: ptrIf(l.Error),
+			Tools: max(l.Tools, 0),
+			At:    l.At.UTC(),
+		}
+	}
 	if srv.Transport == mcpdef.TransportStdio {
 		out.Helper = ptrIf(svc.HelperName(parent, srv.Scope+"/"+srv.Name))
 	}

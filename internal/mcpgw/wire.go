@@ -198,6 +198,9 @@ type Service struct {
 	// it.
 	startProcess func(ctx context.Context, helper string, argv []string, env map[string]string) (StdioProcess, error)
 
+	// handshakes remembers how the sessions with the stdio servers start.
+	handshakes handshakes
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -603,6 +606,7 @@ func (s *Service) connect(_ context.Context, sb Sandbox, srv mcpdef.Server) (Ups
 			OnEnd: func(state State, text string) {
 				s.publish(sb.Name, sb.ID, server, state, text)
 			},
+			handshakes: &s.handshakes,
 		})
 		if err != nil {
 			return nil, err

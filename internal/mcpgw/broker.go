@@ -226,6 +226,9 @@ type Broker struct {
 	mu        sync.Mutex
 	sandboxes map[string]*sandboxState
 	closed    bool
+
+	// results are the last results of the temporary states of Status.
+	results results
 }
 
 // New returns a Broker.
@@ -281,6 +284,7 @@ func (b *Broker) Forget(sandbox string) {
 	s := b.sandboxes[sandbox]
 	delete(b.sandboxes, sandbox)
 	b.mu.Unlock()
+	b.results.forget(sandbox)
 	if s != nil {
 		closeAll(s.retire())
 	}
@@ -797,7 +801,7 @@ func (s *sandboxState) listing(ctx context.Context, ss *serverState, k kind, max
 	defer cancel()
 	l, err := fetchListing(lctx, up, k, def)
 	if err != nil {
-		return nil, err
+		return nil, waitFor(k.method(), err)
 	}
 	s.mu.Lock()
 	if !ss.closed {
@@ -834,6 +838,7 @@ func (s *sandboxState) view(ctx context.Context, rt route, k kind, maxAge time.D
 	if rt.server != "" && len(servers) == 0 {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: fmt.Sprintf("The MCP server %s is not available.", rt.server)}
 	}
+	start := time.Now()
 	listings := make([]serverListing, len(servers))
 	errs := make([]error, len(servers))
 	var wg sync.WaitGroup
@@ -850,10 +855,16 @@ func (s *sandboxState) view(ctx context.Context, rt route, k kind, maxAge time.D
 	var ok []serverListing
 	for i, ss := range servers {
 		if errs[i] != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			timeout := s.callTimeout()
+			switch err := ctx.Err(); {
+			case errors.Is(err, context.DeadlineExceeded):
+				// The time of the caller is over (Service.Status), but the
+				// other servers did answer.
+				timeout = time.Since(start).Round(time.Second)
+			case err != nil:
+				return nil, err
 			}
-			guest := s.serverError(ss, errs[i], s.callTimeout())
+			guest := s.serverError(ss, errs[i], timeout)
 			if rt.server != "" {
 				return nil, guest
 			}
@@ -911,9 +922,8 @@ func (s *sandboxState) serverError(ss *serverState, err error, timeout time.Dura
 		state = serr.State()
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		text = fmt.Sprintf("The MCP server did not answer in %s.", timeout)
-		s.setState(ss, StateFailed, text)
-		return &jsonrpc.Error{Code: CodeUnavailable, Message: fmt.Sprintf("The MCP server %s did not answer in %s.", name, timeout)}
+		s.setState(ss, StateFailed, noAnswer("The MCP server", err, timeout))
+		return &jsonrpc.Error{Code: CodeUnavailable, Message: noAnswer("The MCP server "+name, err, timeout)}
 	}
 	s.setState(ss, state, text)
 	return &jsonrpc.Error{Code: CodeUnavailable, Message: fmt.Sprintf("The MCP server %s is not available (%s).", name, state)}
@@ -1252,6 +1262,10 @@ type ServerStatus struct {
 	// sandbox definition that hides the global definition with the same
 	// name while it waits for approval or is disabled.
 	Warnings []string
+	// Last is the last known result of a server that has no connection now
+	// (StateStopped), from an earlier Status with tools. Nil means that
+	// there is none.
+	Last *LastResult
 }
 
 // ToolInfo is a tool of a server in a sandbox.
@@ -1288,7 +1302,8 @@ type SandboxStatus struct {
 // For a sandbox that has no state in the broker (for example a sandbox
 // that is stopped), Status uses a new state and closes its upstreams
 // before it returns, so that a status request does not keep a connection
-// or a helper process open for that sandbox.
+// or a helper process open for that sandbox. The broker keeps the result of
+// each server (LastResult) for the later status requests.
 func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStatus {
 	s, temp := b.statusState(sb)
 	if s == nil {
@@ -1300,6 +1315,7 @@ func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStat
 	s.sync()
 	var out SandboxStatus
 	if tools {
+		s.dropFailedView()
 		v, err := s.view(ctx, route{}, kindTools, statusTTL)
 		if err == nil {
 			out.Warnings = slices.Clone(v.warnings)
@@ -1323,6 +1339,10 @@ func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStat
 			globals[d.Name] = true
 		}
 	}
+	if temp && tools {
+		b.results.keep(s)
+	}
+	last := b.results.get(sb)
 	s.mu.Lock()
 	names := make([]string, 0, len(s.servers))
 	for name := range s.servers {
@@ -1349,6 +1369,9 @@ func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStat
 			if hides {
 				st.Warnings = append(st.Warnings, "This sandbox definition is disabled and hides the global definition with the same name. The sandbox gets no server with this name.")
 			}
+		}
+		if ss.served && ss.state == StateStopped && ss.err == "" {
+			st.Last = last.of(def)
 		}
 		if l := ss.lists[kindTools].l; l != nil && ss.served {
 			st.Tools = l.allowed
@@ -1539,25 +1562,48 @@ func (u *SessionUpstream) session(ctx context.Context) (*mcp.ClientSession, erro
 	defer cancel()
 	stop := context.AfterFunc(u.closing, cancel)
 	defer stop()
-	t, err := u.connect(cctx)
+	cs, err := u.dial(cctx, client)
 	if err == nil {
-		var cs *mcp.ClientSession
-		if cs, err = client.Connect(cctx, t, nil); err == nil {
-			u.mu.Lock()
-			if u.closed {
-				u.mu.Unlock()
-				_ = cs.Close()
-				return nil, errClosed
-			}
-			u.cs = cs
+		u.mu.Lock()
+		if u.closed {
 			u.mu.Unlock()
-			return cs, nil
+			_ = cs.Close()
+			return nil, errClosed
 		}
+		u.cs = cs
+		u.mu.Unlock()
+		return cs, nil
 	}
 	if u.closing.Err() != nil {
 		return nil, errClosed
 	}
 	return nil, err
+}
+
+// dial makes a transport and starts a session on it. It connects one more
+// time when the transport tells that this can help (discoverTransport).
+func (u *SessionUpstream) dial(ctx context.Context, client *mcp.Client) (*mcp.ClientSession, error) {
+	for try := 0; ; try++ {
+		t, err := u.connect(ctx)
+		if err != nil {
+			return nil, err
+		}
+		dt, _ := t.(*discoverTransport)
+		var opts *mcp.ClientSessionOptions
+		if dt != nil {
+			opts = dt.sessionOptions()
+		}
+		cs, err := client.Connect(ctx, t, opts)
+		if err == nil {
+			return cs, nil
+		}
+		if dt == nil {
+			return nil, waitFor(methodInitialize, err)
+		}
+		if !dt.again() || try > 0 || ctx.Err() != nil {
+			return nil, dt.failed(err)
+		}
+	}
 }
 
 // clientFor returns the client of the upstream. At the first connection,

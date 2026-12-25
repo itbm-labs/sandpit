@@ -104,6 +104,20 @@ const (
 	numKinds
 )
 
+// method returns the MCP method that lists the kind.
+func (k kind) method() string {
+	switch k {
+	case kindTools:
+		return "tools/list"
+	case kindPrompts:
+		return "prompts/list"
+	case kindResources:
+		return "resources/list"
+	default:
+		return "resources/templates/list"
+	}
+}
+
 // plural returns the name of the items of the kind, for messages.
 func (k kind) plural() string {
 	switch k {

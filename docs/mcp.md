@@ -106,7 +106,13 @@ host. The template of the helper sandbox must have the program.
    ```
 
 The state is `stopped` until the first request. The gateway makes the
-helper sandbox at the first request, so that request can take time.
+helper sandbox at the first request, so that request can take time. To
+connect now, add `--check`.
+
+The gateway first asks the server for its protocol version with the
+request `server/discover`. A server that ignores this request gets the
+request `initialize` after 4 seconds, on the same process. The gateway
+remembers this until the definition changes or the daemon stops.
 
 `--secret VAR=NAME` gives the server the placeholder of the secret NAME in
 the variable VAR. The gateway of the helper sandbox writes the real value
@@ -273,7 +279,9 @@ shows the call with the rule `mcp:tool-denied`.
 
 `sandpit mcp tools SANDBOX` lists the tools that the agent sees. ALLOWED
 is `no` for a blocked tool. The command cuts descriptions at 100
-characters. Use `--format json` to see the full descriptions.
+characters. Use `--format json` to see the full descriptions. When a
+server gives no tools, the command writes its state and its error to
+standard error.
 
 The names, the descriptions and the error texts come from the servers.
 The commands show them as escaped text, because they are untrusted.
@@ -502,6 +510,19 @@ of each server:
 | `denied` | The network policy denies the server. |
 | `disabled` | The definition is off. |
 
+When no agent uses the gateway, `sandpit mcp tools` connects to the
+servers for a short time only. The state is then `stopped` again, and
+LAST RESULT shows the last known state and its time. TOOLS and ERROR are
+of that time too. In the JSON, the field `last_result` has these values.
+The daemon forgets them when the sandbox stops, when the definition
+changes and when the daemon stops.
+
+To connect to each server now, use `--check`. The sandbox must run:
+
+```console
+$ sandpit mcp status claude-my-app --check
+```
+
 `sandpit inspect` has the row `MCP gateway:` with the state of each
 server. `sandpit system info` has the row `MCP gateway:` with the setting
 `mcp.gateway` and the number of definitions.
@@ -660,6 +681,8 @@ or a header value of an MCP server.
 | The state is `needs_login`. | The server needs an OAuth login, or it refused the OAuth token. | Run `sandpit mcp login NAME`. |
 | The state is `failed` for a remote server. | The server refused the secret (HTTP 401), or it gave an error. | Examine ERROR. Set the secret again. |
 | The state is `failed` for a local server. | The program is not in the image, or it stops. | Examine ERROR. Use an image with the program. |
+| ERROR tells that the server did not answer the request `initialize`. | The program does not speak MCP on its standard input and output, or it starts too slowly. | Run the program in a sandbox with `sandpit exec`. Examine its output. |
+| The state is `stopped`, and you do not know why the server gives no tools. | The gateway has no connection now. | Run `sandpit mcp status SANDBOX --check`. |
 | A tool call gets the error -32602. | The tool filter blocks the tool, or the arguments have a secret for another host. | Examine `sandpit policy log`. |
 | The agent does not see a new tool. | The agent keeps its old list of tools. | Ask the agent to list the tools again, or start a new session. |
 | The MCP commands fail with 503. | `mcp.yaml` did not open at the start of the daemon. | Correct or remove the file. Then restart the daemon. |

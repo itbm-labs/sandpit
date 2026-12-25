@@ -1553,7 +1553,8 @@ service on the loopback address of the host. See
 
 ## An MCP server does not work
 
-Run `sandpit mcp status SANDBOX` to see the state of each server. See
+Run `sandpit mcp status SANDBOX --check` to connect to each server and to
+see its state and its error. See
 [Correct problems](mcp.md#correct-problems) in the page about MCP servers.
 
 | Problem | What to do |
