@@ -110,11 +110,11 @@ func cloneRemoveWarning(sb *Sandbox) string {
 	lost := c.Lost()
 	switch {
 	case c.Unknown() && lost != "":
-		return fmt.Sprintf("At the last check, sandbox %s had %s, and it can have more: Sandpit could not check it before the remove. The remove deleted them with the sandbox disk.", sb.Name, lost)
+		return fmt.Sprintf("At the last check, sandbox %s had %s, and it can have more: Sandpit could not check it before the remove. The remove deleted this work with the sandbox disk.", sb.Name, lost)
 	case c.Unknown():
 		return fmt.Sprintf("Sandpit could not check the clone of sandbox %s before the remove. Commits that you did not fetch went with the sandbox disk.", sb.Name)
 	case lost != "":
-		return fmt.Sprintf("Sandbox %s had %s. The remove deleted them with the sandbox disk.", sb.Name, lost)
+		return fmt.Sprintf("Sandbox %s had %s. The remove deleted this work with the sandbox disk.", sb.Name, lost)
 	}
 	return ""
 }

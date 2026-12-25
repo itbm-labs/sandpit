@@ -35,11 +35,11 @@ func cloneRemoveQuestion(sb *api.Sandbox) string {
 	name := clean(sb.Name)
 	switch {
 	case unknown && lost != "":
-		return fmt.Sprintf("Sandbox %s had %s at the last check, and it can have more. Remove it and lose them?", name, lost)
+		return fmt.Sprintf("Sandbox %s had %s at the last check, and it can have more. Remove the sandbox and lose this work?", name, lost)
 	case unknown:
-		return fmt.Sprintf("Sandpit could not check the clone of sandbox %s at its stop, so it can have commits that are not on the host. Remove it and lose them?", name)
+		return fmt.Sprintf("Sandpit could not check the clone of sandbox %s at its stop, so it can have commits that are not on the host. Remove the sandbox and lose this work?", name)
 	case lost != "":
-		return fmt.Sprintf("Sandbox %s has %s. Remove it and lose them?", name, lost)
+		return fmt.Sprintf("Sandbox %s has %s. Remove the sandbox and lose this work?", name, lost)
 	}
 	return ""
 }
@@ -141,7 +141,7 @@ func (a *app) cloneHint(ctx context.Context, c *client.Client, sb *api.Sandbox) 
 			cloneinfo.Count(n, "commit that is not on the host", "commits that are not on the host"), itThem(n), fetch)
 	}
 	if left := cloneinfo.Lost(0, derefInt(cl.UncommittedFiles), derefInt(cl.Stashes)); left != "" {
-		a.infof("Sandbox %s has %s. A remove of the sandbox deletes them. See them with: sandpit exec %s -- git status", name, left, name)
+		a.infof("Sandbox %s has %s. A remove of the sandbox deletes this work. To see it, run: sandpit exec %s -- git status", name, left, name)
 	}
 }
 

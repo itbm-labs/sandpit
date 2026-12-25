@@ -304,9 +304,9 @@ func cloneRemoveLines(sb api.Sandbox) []string {
 	var lines []string
 	switch {
 	case lost != "" && unchecked:
-		lines = append(lines, "At the last check, the clone had "+lost+". They are lost.")
+		lines = append(lines, "At the last check, the clone had "+lost+". This work is lost.")
 	case lost != "":
-		lines = append(lines, "The clone has "+lost+". They are lost.")
+		lines = append(lines, "The clone has "+lost+". This work is lost.")
 	}
 	if unchecked {
 		lines = append(lines, "Commits that are not on the host are lost.")

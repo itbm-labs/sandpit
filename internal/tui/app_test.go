@@ -646,9 +646,9 @@ func TestRemovePrompt(t *testing.T) {
 		{api.CloneInfo{Ready: false}, ""},
 		{api.CloneInfo{Ready: true, Unchecked: new(bool), UnfetchedCommits: new(int)}, ""},
 		{api.CloneInfo{Ready: true, Unchecked: new(bool), UnfetchedCommits: ptr(1), UncommittedFiles: ptr(2)},
-			"The clone has 1 commit that is not on the host and 2 files that are not committed. They are lost."},
+			"The clone has 1 commit that is not on the host and 2 files that are not committed. This work is lost."},
 		{api.CloneInfo{Ready: true, UncommittedFiles: ptr(2)},
-			"At the last check, the clone had 2 files that are not committed. They are lost.\nCommits that are not on the host are lost."},
+			"At the last check, the clone had 2 files that are not committed. This work is lost.\nCommits that are not on the host are lost."},
 	} {
 		sb.Clone = &tc.clone
 		if got := strings.Join(cloneRemoveLines(sb), "\n"); got != tc.want {

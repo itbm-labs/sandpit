@@ -32,10 +32,10 @@ func TestRmCloneQuestion(t *testing.T) {
 		{"unmerged", func(c *api.CloneInfo) { c.UnmergedCommits = ptr(3) }, ""},
 		{"never-made", func(c *api.CloneInfo) { *c = api.CloneInfo{Remote: c.Remote} }, ""},
 		{"older-daemon", func(c *api.CloneInfo) { *c = api.CloneInfo{Remote: c.Remote, Ready: true} }, ""},
-		{"commits", func(c *api.CloneInfo) { c.UnfetchedCommits = ptr(2) }, "Sandbox commits has 2 commits that are not on the host. Remove it and lose them?"},
-		{"files", func(c *api.CloneInfo) { c.UncommittedFiles, c.Stashes = ptr(1), ptr(2) }, "Sandbox files has 1 file that is not committed and 2 Git stash entries. Remove it and lose them?"},
-		{"unchecked", func(c *api.CloneInfo) { c.Unchecked = ptr(true) }, "Sandpit could not check the clone of sandbox unchecked at its stop, so it can have commits that are not on the host. Remove it and lose them?"},
-		{"more", func(c *api.CloneInfo) { c.Unchecked, c.UncommittedFiles = ptr(true), ptr(1) }, "Sandbox more had 1 file that is not committed at the last check, and it can have more. Remove it and lose them?"},
+		{"commits", func(c *api.CloneInfo) { c.UnfetchedCommits = ptr(2) }, "Sandbox commits has 2 commits that are not on the host. Remove the sandbox and lose this work?"},
+		{"files", func(c *api.CloneInfo) { c.UncommittedFiles, c.Stashes = ptr(1), ptr(2) }, "Sandbox files has 1 file that is not committed and 2 Git stash entries. Remove the sandbox and lose this work?"},
+		{"unchecked", func(c *api.CloneInfo) { c.Unchecked = ptr(true) }, "Sandpit could not check the clone of sandbox unchecked at its stop, so it can have commits that are not on the host. Remove the sandbox and lose this work?"},
+		{"more", func(c *api.CloneInfo) { c.Unchecked, c.UncommittedFiles = ptr(true), ptr(1) }, "Sandbox more had 1 file that is not committed at the last check, and it can have more. Remove the sandbox and lose this work?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -110,7 +110,7 @@ func TestCloneHint(t *testing.T) {
 			return ""
 		}, []string{
 			"Sandbox cl has 2 commits that you did not merge. The branches sandpit-cl/* of /src/repo have them. Merge them with: git -C /src/repo merge sandpit-cl/main",
-			"Sandbox cl has 1 file that is not committed. A remove of the sandbox deletes them. See them with: sandpit exec cl -- git status",
+			"Sandbox cl has 1 file that is not committed. A remove of the sandbox deletes this work. To see it, run: sandpit exec cl -- git status",
 		}, "To get"},
 		{"more branches", func(sb *api.Sandbox) string {
 			sb.Clone.UnmergedCommits = ptr(1)

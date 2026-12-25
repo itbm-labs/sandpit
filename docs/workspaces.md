@@ -173,7 +173,7 @@ has work that is not on the host:
 
 ```console
 $ sandpit rm claude-my-app
-Sandbox claude-my-app has 1 file that is not committed. Remove it and lose them? [y/N]
+Sandbox claude-my-app has 1 file that is not committed. Remove the sandbox and lose this work? [y/N]
 ```
 
 - The numbers come from the check at the last stop. When Sandpit could not
