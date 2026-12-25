@@ -32,7 +32,8 @@ Sandpit has no account and no telemetry.
 
 ## Find a page
 
-- Are you new to Sandpit? Read [Concepts](../docs/concepts.md).
+- Are you new to Sandpit? Do [Your first run](../docs/guides/first-run.md), and
+  then read [Concepts](../docs/concepts.md).
 - Do you use another product now? Read [Comparison](../docs/comparison.md).
 - Do you look for a command? Read the [CLI reference](../docs/cli.md).
 - Does something not work? Read [Troubleshooting](../docs/troubleshooting.md).

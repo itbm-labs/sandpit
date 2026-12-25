@@ -717,6 +717,10 @@ profiles and the service of the daemon have the paths of the programs in it.
 
 ## Install from source
 
+To try Sandpit, use [Your first run](guides/first-run.md). It needs no
+`sudo make install`, and it has a small example. The steps here install Sandpit
+for all users of the computer.
+
 1. Install Go (the version in `go.mod`), GNU make, Git and a C compiler
    with the glibc headers. `sandpit-vmm` uses cgo. On Debian and Ubuntu,
    install `build-essential`. On Fedora and RHEL, install `gcc` and
