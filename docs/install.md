@@ -1109,7 +1109,11 @@ The command fails when the release workflow of Sandpit did not make the
 file. Do not use the file then.
 
 Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
-and package.
+and package. It lists the Go modules of the programs, and gVisor, libkrun, the
+guest kernel and e2fsprogs.
+
+You can also build the files of a release again and compare them. See
+[Reproducible builds](dev/releasing.md#reproducible-builds).
 
 Each release also has `sandpit-guest-src_<version>.tar`. It has the
 complete source code of the Linux kernel, libkrunfw and e2fsprogs, the

@@ -6,7 +6,8 @@
 #   - sandpit-guest-src_<version>.tar, the source code of the GPL parts
 #     (the guest kernel in libkrunfw.so.5, and mke2fs),
 #   - checksums.txt and a keyless cosign (Sigstore) signature bundle of it,
-#   - an SBOM (SPDX JSON, made with syft) for each archive and package.
+#   - an SBOM (SPDX JSON, made with syft and packaging/sbom) for each archive
+#     and package.
 #
 # A release has no macOS files until the end-to-end tests of the vz
 # backend (e2e-vz.yml) pass. release.yml has the macOS job, and a repository
@@ -20,7 +21,7 @@
 # the commit time. sandpit, sandpitd, sandpit-init and the credential
 # helpers are static (CGO_ENABLED=0). sandpit-vmm is the only cgo build
 # (CGO_ENABLED=1), so its result also depends on the version of the C
-# compiler and of glibc.
+# compiler and of glibc. scripts/release-compare.sh compares two builds.
 #
 # The cgo build needs gcc for amd64 and aarch64-linux-gnu-gcc for arm64.
 # On Debian and Ubuntu, install the packages gcc, gcc-aarch64-linux-gnu and
@@ -42,12 +43,10 @@
 #     app packages, tarballs, update archives and disk images of
 #     release.yml.
 #
-# Local test (no publish, no signature). Put the guest artefacts in a
-# folder, or files with any content in their place, and run:
-#   SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off \
-#     goreleaser release --snapshot --clean --skip=publish,sign
-# GLIBC_MAX=off turns the glibc check off. Use it only when the build host
-# has a newer glibc, or when the libraries are not real.
+# Local test (no publish, no signature): scripts/release-dry-run.sh. The
+# workflow release-dry-run.yml runs the same script, and installs the
+# packages. GLIBC_MAX=off turns the glibc check off. Use it only when the
+# build host has a newer glibc, or when the libraries are not real.
 
 version: 2
 
@@ -75,6 +74,8 @@ before:
     # (bin/guest/<arch>/lib/sandpit). The target also checks the glibc
     # version that the libraries need.
     - make --no-print-directory guest-tree "GUEST_DIR={{ .Env.SANDPIT_GUEST_DIR }}"
+    # The program that writes the SBOMs, for this host (see "sboms").
+    - go build -o bin/release-sbom ./packaging/sbom
     # The GPL source archive must exist before the long builds start.
     - >-
       sh -c 'test -s "$0" || { echo "error: $0 is missing; make it with
@@ -462,11 +463,21 @@ checksum:
     - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/sandpit-desktop*"
     - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/Sandpit_*"
 
+# packaging/sbom unpacks each file and runs syft on its programs. So the SBOM
+# has the Go modules, and also gVisor, libkrun, the guest kernel and mke2fs.
+# GoReleaser runs the command in the folder dist.
 sboms:
   - id: archives
     artifacts: archive
+    cmd: ../bin/release-sbom
+    args: &sbom_args [-root, .., -version, "{{ .Version }}", -o, $document, $artifact]
+    env: &sbom_env
+      - SOURCE_DATE_EPOCH={{ .CommitTimestamp }}
   - id: packages
     artifacts: package
+    cmd: ../bin/release-sbom
+    args: *sbom_args
+    env: *sbom_env
 
 signs:
   # Keyless signature of the checksum file with cosign. In GitHub Actions,
