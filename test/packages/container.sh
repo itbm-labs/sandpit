@@ -166,11 +166,15 @@ change_version() {
 		apt-get install -q -y --no-install-recommends --allow-downgrades "$1" >/tmp/change.out 2>&1 || die "$(cat /tmp/change.out)"
 		want=$(dpkg-deb -f "$1" Version | tr '~' '-')
 	else
-		rpm -U --oldpackage "$1" >/tmp/change.out 2>&1 || die "$(cat /tmp/change.out)"
+		# rpm 6 refuses a package with no signature. The packages of a dry run
+		# have none.
+		rpm -U --oldpackage --nosignature "$1" >/tmp/change.out 2>&1 || die "$(cat /tmp/change.out)"
 		want=$(rpm -qp --qf '%{VERSION}' "$1" | tr '~' '-')
 	fi
 	cat /tmp/change.out
-	if ! grep -q '^ *tester$' /tmp/change.out || ! grep -q 'sandpit daemon restart' /tmp/change.out; then
+	# apt gives dpkg a terminal, so its lines end with a carriage return.
+	tr -d '\r' </tmp/change.out >/tmp/change.txt
+	if ! grep -q '^ *tester$' /tmp/change.txt || ! grep -q 'sandpit daemon restart' /tmp/change.txt; then
 		die "the package does not tell that the user tester must restart the daemon"
 	fi
 	[ "$(helper)" = "$before" ] || die "the change of the version stopped the sandbox"
