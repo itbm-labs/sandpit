@@ -186,6 +186,11 @@ code,
   overflow: auto;
 }
 
+/* The page gets the focus when the button that had it is gone. */
+main:focus {
+  outline: none;
+}
+
 .bare {
   height: 100%;
   overflow: auto;
@@ -506,22 +511,50 @@ table.table {
   box-shadow: var(--shadow);
   width: min(520px, 100%);
   max-height: calc(100vh - 32px);
-  overflow: auto;
-  padding: 18px 20px;
+  padding: 18px 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
+.dialog.wide {
+  width: min(640px, 100%);
+}
+
+.dialog:focus {
+  outline: none;
+}
+
 .dialog h2 {
   margin: 0;
+  padding: 0 20px;
   font-size: 17px;
+}
+
+/* Only the body scrolls. Its padding leaves room for the focus ring of the
+   fields at its edge. */
+.dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 3px 20px;
+  margin: -3px 0;
 }
 
 .dialog-foot {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  padding: 0 20px;
+}
+
+.dialog-held {
+  margin: 0;
+  padding: 0 20px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: right;
 }
 
 .placeholder {

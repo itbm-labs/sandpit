@@ -196,6 +196,9 @@ describe("Secrets screen", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign in" }));
     await within(dialog).findByTestId("login-running");
     expect(mockCalls("SecretService.Login").map((c) => c.args)).toEqual([["global", "anthropic", "browser"]]);
+    // A click beside the dialog does not cancel the sign-in.
+    fireEvent.mouseDown(dialog.parentElement as HTMLElement);
+    expect(screen.getByTestId("login-dialog")).toBeTruthy();
     await waitFor(() => expect(mockCalls("AppService.OpenURL").length).toBe(1));
     const url = mockCalls("AppService.OpenURL")[0].args[0] as string;
     expect(url).toMatch(/^https:\/\/auth\.example\.com\/oauth\/authorize\?/);

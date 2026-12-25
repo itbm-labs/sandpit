@@ -1,9 +1,14 @@
 // <Menu> is a button that opens a short list of actions. The list has a
-// fixed position under the button, so that a scrolled table does not cut
-// it. It follows the button when the page scrolls. Escape and a click
-// outside close it.
+// fixed position at the button, so that a scrolled table does not cut it.
+// It follows the button when the page scrolls. Escape and a click outside
+// close it.
+//
+// The keys are those of a menu in a native app: the arrow keys, Home and End
+// move, a letter goes to the next item that starts with it, and Tab closes
+// the menu. An action starts after the button has the focus again, so that a
+// dialog that the action opens can give the focus back to the button.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 export interface MenuItem {
   label: string;
@@ -23,12 +28,49 @@ export interface MenuProps {
   disabled?: boolean;
 }
 
+interface Position {
+  top: number;
+  right: number;
+}
+
+// Gap is the space between the button and the list, and Edge the space
+// between the list and the edge of the window.
+const Gap = 4;
+const Edge = 8;
+
+/** wanted returns the index of the item that a key moves to, or -1. */
+function wanted(key: string, at: number, labels: string[]): number {
+  const n = labels.length;
+  switch (key) {
+    case "ArrowDown":
+      return (at + 1) % n;
+    case "ArrowUp":
+      return at <= 0 ? n - 1 : at - 1;
+    case "Home":
+      return 0;
+    case "End":
+      return n - 1;
+  }
+  if (key.length !== 1 || key === " ") {
+    return -1;
+  }
+  for (let i = 1; i <= n; i++) {
+    const next = (at + i) % n;
+    if (labels[next].toLowerCase().startsWith(key.toLowerCase())) {
+      return next;
+    }
+  }
+  return -1;
+}
+
 export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  // open is the end of the list that gets the focus when the menu opens.
+  const [open, setOpen] = useState<"first" | "last" | null>(null);
+  const [pos, setPos] = useState<Position | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
+  const enabled = () => Array.from(list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -39,7 +81,12 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
         return;
       }
       const r = button.current.getBoundingClientRect();
-      setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+      const height = list.current?.offsetHeight ?? 0;
+      // With no room below the button, the list goes above it.
+      const below = r.bottom + Gap;
+      const above = r.top - Gap - height;
+      const top = below + height > window.innerHeight - Edge && above >= Edge ? above : below;
+      setPos({ top, right: Math.max(Edge, window.innerWidth - r.right) });
     };
     place();
     window.addEventListener("resize", place);
@@ -54,8 +101,9 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
     if (!open) {
       return;
     }
-    list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-    const close = () => setOpen(false);
+    const all = enabled();
+    all[open === "last" ? all.length - 1 : 0]?.focus();
+    const close = () => setOpen(null);
     const onDown = (e: MouseEvent) => {
       if (!list.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) {
         close();
@@ -63,6 +111,7 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
         close();
         button.current?.focus();
@@ -76,6 +125,31 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
     };
   }, [open]);
 
+  const onListKey = (e: ReactKeyboardEvent) => {
+    if (e.key === "Tab") {
+      // The browser then moves the focus from the button.
+      setOpen(null);
+      button.current?.focus();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      return;
+    }
+    const all = enabled();
+    if (all.length === 0) {
+      return;
+    }
+    const next = wanted(
+      e.key,
+      all.indexOf(document.activeElement as HTMLButtonElement),
+      all.map((b) => b.textContent ?? ""),
+    );
+    if (next >= 0) {
+      e.preventDefault();
+      all[next].focus();
+    }
+  };
+
   return (
     <>
       <button
@@ -83,11 +157,17 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
         type="button"
         className="btn small"
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={open !== null}
         aria-controls={open ? id : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen((o) => (o ? null : "first"))}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(e.key === "ArrowUp" ? "last" : "first");
+          }
+        }}
       >
         {label}
       </button>
@@ -96,19 +176,25 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
           ref={list}
           id={id}
           role="menu"
+          aria-label={ariaLabel ?? label}
           className="menu"
-          style={pos ? { top: pos.top, right: pos.right } : { visibility: "hidden" }}
+          // Before its first place, the list is transparent and not hidden: a
+          // hidden item cannot get the focus.
+          style={pos ? { top: pos.top, right: pos.right } : { top: 0, right: 0, opacity: 0 }}
+          onKeyDown={onListKey}
         >
           {items.map((it) => (
             <button
               key={it.label}
               type="button"
               role="menuitem"
+              tabIndex={-1}
               className={it.danger ? "menu-item danger" : "menu-item"}
               disabled={it.disabled}
               title={it.title}
               onClick={() => {
-                setOpen(false);
+                setOpen(null);
+                button.current?.focus();
                 it.onSelect();
               }}
             >

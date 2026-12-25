@@ -57,7 +57,7 @@ export function App() {
   return (
     <div className="shell">
       <Nav active={r?.route ?? null} appVersion={appVersion} />
-      <main className="main">
+      <main className="main" tabIndex={-1}>
         {down ? (
           <NoDaemon />
         ) : (

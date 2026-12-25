@@ -235,7 +235,13 @@ export function McpLoginDialog({ server, onClose, onDone }: McpLoginDialogProps)
   })();
 
   return (
-    <Modal title="Sign in to an MCP server" onClose={close} testId="mcp-login-dialog" footer={footer}>
+    <Modal
+      title="Sign in to an MCP server"
+      onClose={close}
+      keepOpen={phase === "starting" || phase === "running"}
+      testId="mcp-login-dialog"
+      footer={footer}
+    >
       <div className="secrets-form" data-phase={phase}>
         <p>
           Server <strong><Untrusted value={server.name} max={64} /></strong> (

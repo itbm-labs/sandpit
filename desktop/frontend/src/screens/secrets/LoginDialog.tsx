@@ -233,7 +233,7 @@ export function LoginDialog({ service, scopes, onClose, onDone }: LoginDialogPro
   })();
 
   return (
-    <Modal title="Sign in" onClose={close} testId="login-dialog" footer={footer}>
+    <Modal title="Sign in" onClose={close} keepOpen={phase === "starting" || phase === "running"} testId="login-dialog" footer={footer}>
       <div className="secrets-form" data-phase={phase}>
         <p>
           Service <strong><Untrusted value={service.name} max={128} /></strong>
