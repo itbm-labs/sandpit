@@ -38,10 +38,34 @@ func TestCompletion(t *testing.T) {
 		{[]string{"create", "--mode", ""}, []string{"direct", "mountless", "clone", "review"}},
 		{[]string{"ls", "--format", ""}, []string{"table", "json"}},
 		{[]string{"--host", ""}, []string{"local"}},
+		{[]string{"logs", ""}, []string{"run-a", "run-b", "stopped"}},
+		{[]string{"logs", "run-a", ""}, nil},
+		{[]string{"logs", "run-a", "--source", ""}, []string{"agent", "helper"}},
+		{[]string{"stats", "run-a", ""}, []string{"run-b", "stopped"}},
+		{[]string{"restart", ""}, []string{"run-a", "run-b", "stopped"}},
+		{[]string{"update", "stopped", ""}, []string{"run-a", "run-b"}},
+		{[]string{"update", "run-a", "--restart", ""}, []string{"no", "unless-stopped"}},
+		{[]string{"create", "--restart", ""}, []string{"no", "unless-stopped"}},
+		{[]string{"prune", "--filter", ""}, []string{"until=", "label="}},
+		{[]string{"prune", ""}, nil},
+		{[]string{"uninstall", ""}, nil},
+		// --all takes no names.
+		{[]string{"stop", "--all", ""}, nil},
+		{[]string{"rm", "-a", ""}, nil},
 	} {
 		got, _ := h.complete(c.args...)
 		if !slices.Equal(got, c.want) {
 			t.Errorf("complete %q = %q, want %q", c.args, got, c.want)
+		}
+	}
+	// The completion of a shell shows each new command.
+	names, _ := h.complete("")
+	for i := range names {
+		names[i], _, _ = strings.Cut(names[i], "\t")
+	}
+	for _, name := range []string{"logs", "stats", "update", "restart", "prune", "uninstall"} {
+		if !slices.Contains(names, name) {
+			t.Errorf("no command %s in %q", name, names)
 		}
 	}
 	got, _ := h.complete("run", "")

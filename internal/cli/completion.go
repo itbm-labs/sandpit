@@ -80,6 +80,10 @@ func (a *app) completeSandboxes(cmd *cobra.Command, args []string, toComplete st
 // of states. With no states, it completes the names of all sandboxes.
 func (a *app) completeStates(states ...api.SandboxState) cobra.CompletionFunc {
 	return func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+		// A command with --all takes no names (allFlag).
+		if all, err := cmd.Flags().GetBool("all"); err == nil && all {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
 		return a.completeFrom(cmd, args, func(ctx context.Context, c *client.Client) ([]string, error) {
 			list, err := c.ListSandboxes(ctx, nil)
 			var names []string
