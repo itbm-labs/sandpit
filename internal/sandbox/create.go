@@ -330,6 +330,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		start := req.Start
+		m.noteTerminal(ctx, reuse)
 		return m.runOp(OpCreate, id, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runReuse(ctx, reuse, start, opID)
 		}))
@@ -409,6 +410,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, nil
 	}
 
+	m.noteTerminal(ctx, e)
 	op, err := m.runOp(OpCreate, id, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		return m.runCreate(ctx, e, plan, opID)
 	}))

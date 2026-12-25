@@ -163,6 +163,7 @@ paths:
         be in the roots of the token.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       requestBody:
         required: true
         content:
@@ -217,6 +218,7 @@ paths:
       summary: Start a stopped sandbox.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       responses:
         "202":
           description: The operation that starts the sandbox.
@@ -262,6 +264,7 @@ paths:
         A session with `detach: false` starts when the first client attaches.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       requestBody:
         required: true
         content:
@@ -1363,6 +1366,7 @@ paths:
         `kit_options` need the scope `admin`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       requestBody:
         required: true
         content:
@@ -2323,6 +2327,19 @@ components:
         repeated key returns the first response again (the API description
         gives the exceptions). The daemon ignores the key on a `PUT`.
       schema: {type: string, maxLength: 255}
+    ClientTerminal:
+      name: Sandpit-Terminal
+      in: header
+      required: false
+      description: |
+        The terminal of the client: `NAME=value` parts with `;` between them,
+        for example `COLORTERM=truecolor; TERM_PROGRAM=iTerm.app`. The names
+        are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A value
+        has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+        The daemon ignores other names and values. The agent session and
+        each session with `tty` get the variables. A variable in the `env`
+        of the sandbox or of the session wins.
+      schema: {type: string, maxLength: 512}
     McpScope:
       name: scope
       in: path

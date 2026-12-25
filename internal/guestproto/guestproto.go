@@ -290,6 +290,10 @@ type Config struct {
 	// Display turns on the virtual display of the sandbox (see
 	// display.go). Nil means no display.
 	Display *DisplayConfig `json:"display,omitempty"`
+	// Terminal are the variables of the terminal of the client that starts
+	// the sandbox, for example COLORTERM (package termenv). The agent
+	// session gets them when its request has no Terminal. Env wins.
+	Terminal map[string]string `json:"terminal,omitempty"`
 }
 
 // Request is the first frame of a stream.
@@ -308,6 +312,9 @@ type Request struct {
 	Rows   int    `json:"rows,omitempty"`
 	Cols   int    `json:"cols,omitempty"`
 	Signal string `json:"signal,omitempty"`
+	// Terminal are the variables of the terminal of the client (package
+	// termenv), for a session with TTY. Config.Env and Env win.
+	Terminal map[string]string `json:"terminal,omitempty"`
 
 	// File fields.
 	Path        string `json:"path,omitempty"`

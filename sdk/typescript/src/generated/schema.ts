@@ -3884,6 +3884,16 @@ export interface components {
          *     gives the exceptions). The daemon ignores the key on a `PUT`.
          */
         IdempotencyKey: string;
+        /**
+         * @description The terminal of the client: `NAME=value` parts with `;` between them,
+         *     for example `COLORTERM=truecolor; TERM_PROGRAM=iTerm.app`. The names
+         *     are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A value
+         *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+         *     The daemon ignores other names and values. The agent session and
+         *     each session with `tty` get the variables. A variable in the `env`
+         *     of the sandbox or of the session wins.
+         */
+        ClientTerminal: string;
         /** @description `global`, or the name of a sandbox. */
         McpScope: string;
         /** @description The name of the MCP server: 1 to 32 lower-case letters, digits and `-`, starting with a letter or a digit. */
@@ -3947,6 +3957,16 @@ export interface operations {
                  *     gives the exceptions). The daemon ignores the key on a `PUT`.
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /**
+                 * @description The terminal of the client: `NAME=value` parts with `;` between them,
+                 *     for example `COLORTERM=truecolor; TERM_PROGRAM=iTerm.app`. The names
+                 *     are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A value
+                 *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+                 *     The daemon ignores other names and values. The agent session and
+                 *     each session with `tty` get the variables. A variable in the `env`
+                 *     of the sandbox or of the session wins.
+                 */
+                "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
             path?: never;
             cookie?: never;
@@ -4030,6 +4050,16 @@ export interface operations {
                  *     gives the exceptions). The daemon ignores the key on a `PUT`.
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /**
+                 * @description The terminal of the client: `NAME=value` parts with `;` between them,
+                 *     for example `COLORTERM=truecolor; TERM_PROGRAM=iTerm.app`. The names
+                 *     are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A value
+                 *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+                 *     The daemon ignores other names and values. The agent session and
+                 *     each session with `tty` get the variables. A variable in the `env`
+                 *     of the sandbox or of the session wins.
+                 */
+                "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
             path: {
                 /** @description Sandbox ID or name. */
@@ -4095,6 +4125,16 @@ export interface operations {
                  *     gives the exceptions). The daemon ignores the key on a `PUT`.
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /**
+                 * @description The terminal of the client: `NAME=value` parts with `;` between them,
+                 *     for example `COLORTERM=truecolor; TERM_PROGRAM=iTerm.app`. The names
+                 *     are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A value
+                 *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+                 *     The daemon ignores other names and values. The agent session and
+                 *     each session with `tty` get the variables. A variable in the `env`
+                 *     of the sandbox or of the session wins.
+                 */
+                "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
             path: {
                 /** @description Sandbox ID or name. */
@@ -5260,6 +5300,16 @@ export interface operations {
                  *     gives the exceptions). The daemon ignores the key on a `PUT`.
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /**
+                 * @description The terminal of the client: `NAME=value` parts with `;` between them,
+                 *     for example `COLORTERM=truecolor; TERM_PROGRAM=iTerm.app`. The names
+                 *     are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A value
+                 *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+                 *     The daemon ignores other names and values. The agent session and
+                 *     each session with `tty` get the variables. A variable in the `env`
+                 *     of the sandbox or of the session wins.
+                 */
+                "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
             path: {
                 /** @description Sandbox ID or name. */

@@ -421,6 +421,17 @@ The guest gets these environment variables:
 | `SSH_AUTH_SOCK` | `/run/sandpit-ssh/agent.sock`. Only a sandbox with SSH agent forwarding gets it. |
 | `BROWSER` | `/run/sandpit-browser/sandpit-browser`, the browser shim, when the setting `oauth.browser_shim` is on. It is on by default. A `BROWSER` value of the agent adapter, or of the `env` of the sandbox (`sandpit run --env`), has priority. See [Log in in the sandbox](credentials.md#log-in-in-the-sandbox). |
 
+The terminal variables come from the client:
+
+- The agent session gets the values of the client that starts the agent. The
+  agent keeps them when you attach from another terminal.
+- `sandpit exec --tty` and the shell of the dashboard get the values of
+  their own terminal.
+- A value of `sandpit run --env` or `sandpit exec --env` has priority.
+- `TERM` is always `xterm-256color`, unless you give another value. The
+  template can be without the data of a special terminal, for example
+  `xterm-kitty`, and programs such as `vim` then fail.
+
 ## Gateway
 
 The gateway is the network stack in the helper together with the egress

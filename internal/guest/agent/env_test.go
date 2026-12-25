@@ -60,6 +60,34 @@ func TestBuildEnvDefaults(t *testing.T) {
 	}
 }
 
+// TestBuildEnvTerminal checks the layer of the terminal: it is above the
+// image, below each value that the user gives, and only for a TTY.
+func TestBuildEnvTerminal(t *testing.T) {
+	u := userInfo{Name: "agent", Home: "/home/agent", Shell: "/bin/sh"}
+	spec := envSpec{
+		Image:    []string{"COLORTERM=image", "TERM_PROGRAM=image"},
+		User:     u,
+		Terminal: map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "iTerm.app", "TERM_PROGRAM_VERSION": "3.5"},
+		Config:   map[string]string{"TERM_PROGRAM": "user"},
+		Request:  map[string]string{"TERM_PROGRAM_VERSION": "exec"},
+		TTY:      true,
+	}
+	env := buildEnv(spec)
+	for k, want := range map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "user", "TERM_PROGRAM_VERSION": "exec", "TERM": "xterm-256color"} {
+		if got := envValue(env, k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	spec.TTY, spec.Request = false, nil
+	env = buildEnv(spec)
+	if got := envValue(env, "COLORTERM"); got != "image" {
+		t.Errorf("COLORTERM = %q with no TTY", got)
+	}
+	if got := envValue(env, "TERM_PROGRAM_VERSION"); got != "" {
+		t.Errorf("TERM_PROGRAM_VERSION = %q with no TTY", got)
+	}
+}
+
 func TestCheckEnv(t *testing.T) {
 	for _, bad := range []map[string]string{
 		{"": "x"},

@@ -268,7 +268,11 @@ func (m *execManager) kill() {
 func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec, error) {
 	argv := req.Argv
 	tty, stdin := req.TTY, req.Stdin
+	terminal := req.Terminal
 	if agentSession {
+		if len(terminal) == 0 {
+			terminal = a.cfg.Terminal
+		}
 		if err := a.kitSessionReady(); err != nil {
 			return execSpec{}, err
 		}
@@ -301,7 +305,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 			return execSpec{}, errors.New("a command argument has a NUL byte")
 		}
 	}
-	if err := checkEnv(req.Env); err != nil {
+	if err := errors.Join(checkEnv(req.Env), checkEnv(terminal)); err != nil {
 		return execSpec{}, err
 	}
 	userSpec := req.User
@@ -313,12 +317,13 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		return execSpec{}, err
 	}
 	env := buildEnv(envSpec{
-		Image:   a.imageEnv,
-		User:    u,
-		Config:  a.cfg.Env,
-		CA:      a.caEnv,
-		Request: req.Env,
-		TTY:     tty,
+		Image:    a.imageEnv,
+		User:     u,
+		Terminal: terminal,
+		Config:   a.cfg.Env,
+		CA:       a.caEnv,
+		Request:  req.Env,
+		TTY:      tty,
 	})
 	env = overlayEnv(kitExecEnv(a.cfg.Kit, env), verbEnv)
 	// The working folder comes first: a relative command, such as

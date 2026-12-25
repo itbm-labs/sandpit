@@ -22,11 +22,13 @@ const (
 )
 
 // execEntry is a command session that the manager made. The fields req,
-// guestID and created do not change.
+// guestID, created and terminal do not change.
 type execEntry struct {
 	guestID string
 	req     ExecRequest
 	created time.Time
+	// terminal is the terminal of the client (terminal.go), or nil.
+	terminal map[string]string
 
 	mu      sync.Mutex
 	started bool
@@ -117,9 +119,11 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 	}
 	sb, ag := m.snapshot(e)
 	if req.Agent {
+		m.noteTerminal(ctx, e)
 		resp, err := rt.call(ctx, guestproto.Request{
 			Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID,
 			TTY: true, Stdin: true, Rows: req.Rows, Cols: req.Cols,
+			Terminal: m.agentTerminal(e),
 		})
 		if err != nil {
 			return nil, guestCallError(sb.Name, resp, err)
@@ -140,7 +144,7 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 	if r.Workdir != "" {
 		r.Workdir = path.Clean(r.Workdir)
 	}
-	x := &execEntry{guestID: randHex(6), req: r, created: time.Now().UTC()}
+	x := &execEntry{guestID: randHex(6), req: r, created: time.Now().UTC(), terminal: TerminalOf(ctx)}
 	running := false
 	if req.Detach {
 		resp, err := rt.call(ctx, startRequest(x))
@@ -182,7 +186,7 @@ func pruneExecsLocked(execs map[string]*execEntry) {
 }
 
 func startRequest(x *execEntry) guestproto.Request {
-	return guestproto.Request{
+	req := guestproto.Request{
 		Op:     guestproto.OpExecStart,
 		ExecID: x.guestID,
 		Argv:   slices.Clone(x.req.Cmd),
@@ -194,6 +198,10 @@ func startRequest(x *execEntry) guestproto.Request {
 		Rows:   x.req.Rows,
 		Cols:   x.req.Cols,
 	}
+	if req.TTY {
+		req.Terminal = x.terminal
+	}
+	return req
 }
 
 // findExec finds the sandbox and the guest exec of a daemon exec ID.

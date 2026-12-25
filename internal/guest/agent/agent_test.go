@@ -765,6 +765,40 @@ func TestAgentSession(t *testing.T) {
 	}
 }
 
+// TestTerminalOfSessions checks which terminal variables a session gets: the
+// agent session has the terminal of the start until a request gives another
+// one, and a command has only the terminal of its request.
+func TestTerminalOfSessions(t *testing.T) {
+	show := []string{"/bin/sh", "-c", `echo "[$COLORTERM][$TERM_PROGRAM]"`}
+	g := startGuest(t, guestproto.Config{
+		AgentAutostart: true,
+		AgentCommand:   show,
+		Env:            map[string]string{"TERM_PROGRAM": "mine"},
+		Terminal:       map[string]string{"COLORTERM": "boot", "TERM_PROGRAM": "boot"},
+	}, nil)
+	g.waitAgentSession()
+	want := func(id, out string) {
+		t.Helper()
+		a := g.attach(id)
+		if a.wait(); strings.TrimSpace(a.out.String()) != out {
+			t.Errorf("%s: output %q, want %q", id, a.out.String(), out)
+		}
+	}
+	want(guestproto.AgentExecID, "[boot][mine]")
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID})
+	want(guestproto.AgentExecID, "[boot][mine]")
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID, Terminal: map[string]string{"COLORTERM": "client"}})
+	want(guestproto.AgentExecID, "[client][mine]")
+
+	g.start(guestproto.Request{ExecID: "tty", Argv: show, TTY: true, User: execUser(), Terminal: map[string]string{"COLORTERM": "client"}})
+	want("tty", "[client][mine]")
+	// A command of a client that says nothing, for example an SSH session.
+	g.start(guestproto.Request{ExecID: "none", Argv: show, TTY: true, User: execUser()})
+	want("none", "[][mine]")
+	g.start(guestproto.Request{ExecID: "pipe", Argv: show, User: execUser(), Terminal: map[string]string{"COLORTERM": "client"}})
+	want("pipe", "[][mine]")
+}
+
 func TestShutdownStopsExecs(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	g.start(guestproto.Request{ExecID: "term", Argv: []string{"sleep", "60"}, User: execUser()})

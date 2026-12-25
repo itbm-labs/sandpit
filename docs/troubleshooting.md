@@ -1027,6 +1027,7 @@ a running sandbox does not have a new feature until it starts again.
 | "the guest agent of sandbox NAME cannot write agent files" | Stop the sandbox, and start it again. The next start writes the files. |
 | "the guest agent of the export VM cannot export layers; install sandpit-init of the same release as the daemon" | Install the `sandpit-init` of the same release as the daemon. A package or a tarball of one release has the correct file. |
 | A program in the sandbox cannot open a URL with the browser shim | Stop the sandbox, and start it again. Also check that `oauth.browser_shim` is `true`. |
+| After a new attach, the mouse, the paste or the screen of the agent does not work correctly, or the agent has fewer colours than on the host | Stop the sandbox, and start it again. A new guest agent sends the modes of the terminal at each attach, and gives `COLORTERM` to the agent. |
 | "the guest agent of sandbox NAME has no SSH server" | Stop the sandbox, and start it again. Then `ssh`, `sftp` and the editors can connect. |
 | "the guest agent of sandbox NAME does not support port forwarding" | Stop the sandbox, and start it again. |
 | "the guest agent of sandbox NAME cannot run the PHASE phase of its kits" | The guest agent is older than the daemon. Update Sandpit and its guest files, then make the sandbox again with `sandpit recreate NAME`. |

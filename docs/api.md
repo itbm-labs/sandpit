@@ -233,6 +233,26 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
 | `display_off` | The sandbox has no display. The code is `conflict`. |
 
+### The terminal of the client
+
+The requests that can start a session accept a `Sandpit-Terminal` header:
+the create, the start and the recreate of a sandbox, and
+`POST /v1/sandboxes/{id}/exec`. It tells the programs in the sandbox which
+colours and features the terminal of the user has:
+
+```text
+Sandpit-Terminal: COLORTERM=truecolor; TERM_PROGRAM=iTerm.app; TERM_PROGRAM_VERSION=3.5.0
+```
+
+- The names are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A
+  value has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+  The daemon ignores each other name and value.
+- The agent session gets the variables when it starts. A session of `exec`
+  gets them when `tty` is `true`.
+- A variable of `env`, of the sandbox or of the session, has priority.
+- In the Go SDK, use the option `client.WithTerminal`. The CLI sends the
+  values of its environment.
+
 ### Idempotency
 
 `POST` requests accept an `Idempotency-Key` header. If you send the same

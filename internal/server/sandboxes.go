@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/termenv"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -35,6 +36,12 @@ const (
 // background returns a context for the start of a long operation. The
 // operation runs after the response, so it must not end with the request.
 func background(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
+
+// withTerminal gives the terminal of the client (the Sandpit-Terminal
+// header) to the manager.
+func withTerminal(ctx context.Context, header *api.ClientTerminal) context.Context {
+	return sandbox.WithTerminal(ctx, termenv.Parse(deref(header)))
+}
 
 // writeOperation writes 202 and the operation.
 func (s *server) writeOperation(w http.ResponseWriter, op *sandbox.Operation) {
@@ -81,7 +88,7 @@ func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params ap
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
+func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, params api.CreateSandboxParams) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
@@ -110,7 +117,7 @@ func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Worktree != "" {
 		req.WorktreeAllowed = worktreeCheck(r)
 	}
-	op, err := m.Create(background(r), req)
+	op, err := m.Create(withTerminal(background(r), params.SandpitTerminal), req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -275,12 +282,12 @@ func (s *server) DeleteSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 	s.writeOperation(w, op)
 }
 
-func (s *server) StartSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.StartSandboxParams) {
+func (s *server) StartSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.StartSandboxParams) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	op, err := m.Start(background(r), id)
+	op, err := m.Start(withTerminal(background(r), params.SandpitTerminal), id)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -333,7 +340,7 @@ func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string)
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.CreateExecParams) {
+func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.CreateExecParams) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
@@ -373,7 +380,7 @@ func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.Sandb
 		s.writeError(w, r, err)
 		return
 	}
-	x, err := m.Exec(r.Context(), id, req)
+	x, err := m.Exec(withTerminal(r.Context(), params.SandpitTerminal), id, req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return

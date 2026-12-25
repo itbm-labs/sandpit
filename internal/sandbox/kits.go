@@ -1083,7 +1083,7 @@ func (m *Manager) Recreate(ctx context.Context, key string, req RecreateRequest)
 	return m.impl.recreate(ctx, key, req)
 }
 
-func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (*Operation, error) {
+func (m *manager) recreate(ctx context.Context, key string, req RecreateRequest) (*Operation, error) {
 	e, xerr := m.lookup(key)
 	if xerr != nil {
 		return nil, xerr
@@ -1119,6 +1119,7 @@ func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (
 	if xerr != nil {
 		return nil, xerr
 	}
+	m.noteTerminal(ctx, e)
 	return m.runOp(OpRecreate, sb.ID, sb.Name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		// The old composed image, or the new one of a recreate that
 		// failed, can lose its last sandbox. The prune starts after

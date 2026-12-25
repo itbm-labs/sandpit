@@ -64,6 +64,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/neterr"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/termenv"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/internal/winsec"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -244,8 +245,10 @@ type Client struct {
 	socket    string
 	base      string
 	userAgent string
-	pollMin   time.Duration
-	pollMax   time.Duration
+	// terminal is the Sandpit-Terminal header, or nil.
+	terminal *string
+	pollMin  time.Duration
+	pollMax  time.Duration
 
 	// The options of the transports and the token. New reads them.
 	token      string
@@ -266,6 +269,26 @@ func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc
 
 // WithUserAgent sets the User-Agent header.
 func WithUserAgent(ua string) Option { return func(c *Client) { c.userAgent = ua } }
+
+// WithTerminal tells the daemon about the terminal of the user. The agent
+// session and each session with a terminal in a sandbox get the variables, so
+// that their programs find the colours and the features of the terminal. The
+// variables are COLORTERM, TERM_PROGRAM and TERM_PROGRAM_VERSION; the client
+// ignores other names, and values that have other characters than letters,
+// digits, spaces and "._+:/()-". The daemon of an earlier version ignores the
+// variables.
+//
+// A program with its own terminal window gives the values of that terminal,
+// for example {"COLORTERM": "truecolor"}. A command line program gives the
+// values of its environment.
+func WithTerminal(env map[string]string) Option {
+	return func(c *Client) {
+		c.terminal = nil
+		if h := termenv.Format(env); h != "" {
+			c.terminal = &h
+		}
+	}
+}
 
 // WithPollInterval sets the first and the longest interval that Wait uses
 // between two polls.

@@ -14,10 +14,14 @@ def _get_kwargs(
     id: str,
     *,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(idempotency_key, Unset):
         headers["Idempotency-Key"] = idempotency_key
+
+    if not isinstance(sandpit_terminal, Unset):
+        headers["Sandpit-Terminal"] = sandpit_terminal
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -55,12 +59,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Operation]:
     """Start a stopped sandbox.
 
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -73,6 +79,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         id=id,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = client.get_httpx_client().request(
@@ -87,12 +94,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Operation | None:
     """Start a stopped sandbox.
 
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,6 +115,7 @@ def sync(
         id=id,
         client=client,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     ).parsed
 
 
@@ -114,12 +124,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Operation]:
     """Start a stopped sandbox.
 
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -132,6 +144,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         id=id,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -144,12 +157,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Operation | None:
     """Start a stopped sandbox.
 
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,5 +179,6 @@ async def asyncio(
             id=id,
             client=client,
             idempotency_key=idempotency_key,
+            sandpit_terminal=sandpit_terminal,
         )
     ).parsed

@@ -556,6 +556,20 @@ The manager builds `guestproto.Config.Env`:
 - `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`, only when the sandbox
   forwards the SSH agent. The user environment cannot change it.
 
+The variables of the terminal (`internal/termenv`: `COLORTERM`,
+`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`) are not in `Config.Env`:
+
+- The client sends them in the `Sandpit-Terminal` header, not in the body.
+  The daemon refuses a body with an unknown field, but it ignores an unknown
+  header. So a new client works with an old daemon.
+- The daemon puts them in `Request.Terminal` of a TTY session. For the agent,
+  which starts at boot before a client attaches, it also puts them in
+  `Config.Terminal`. The manager keeps the terminal of the last client in
+  memory for this.
+- `buildEnv` in the guest agent puts them above the image environment and
+  below `Config.Env` and `Request.Env`, so a value of the user wins. An old
+  guest agent ignores the fields.
+
 `sandpit-init` adds `NODE_EXTRA_CA_CERTS=/.sandpit/ca.pem`, and sets
 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`
 to the system bundle after it adds the Sandpit CA to that bundle. It does not

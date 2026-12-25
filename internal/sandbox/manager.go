@@ -89,6 +89,9 @@ type entry struct {
 	rt    *runtime
 	execs map[string]*execEntry
 	gone  bool
+	// terminal is the terminal of the agent session (terminal.go), or nil.
+	// It is guarded by manager.mu, and nobody changes the map.
+	terminal map[string]string
 
 	usage   int64
 	usageAt time.Time

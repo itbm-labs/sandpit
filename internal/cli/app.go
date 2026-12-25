@@ -17,6 +17,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/termenv"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -100,6 +101,15 @@ type app struct {
 	tgt target
 }
 
+// clientOptions returns the options of each client of the CLI. getenv reads
+// the environment of the user.
+func clientOptions(getenv func(string) string) []client.Option {
+	return []client.Option{
+		client.WithUserAgent("sandpit-cli/" + version.Version),
+		client.WithTerminal(termenv.FromEnv(getenv)),
+	}
+}
+
 func newApp(d Deps) *app {
 	if d.Stdin == nil {
 		d.Stdin = os.Stdin
@@ -118,13 +128,12 @@ func newApp(d Deps) *app {
 	}
 	if d.NewClient == nil {
 		d.NewClient = func(host string) (*client.Client, error) {
-			return client.New(host, client.WithUserAgent("sandpit-cli/"+version.Version))
+			return client.New(host, clientOptions(d.Getenv)...)
 		}
 	}
 	if d.NewClientOptions == nil {
 		d.NewClientOptions = func(host string, opts ...client.Option) (*client.Client, error) {
-			all := append([]client.Option{client.WithUserAgent("sandpit-cli/" + version.Version)}, opts...)
-			return client.New(host, all...)
+			return client.New(host, append(clientOptions(d.Getenv), opts...)...)
 		}
 	}
 	if d.Terminal == nil {

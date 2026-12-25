@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -188,6 +189,44 @@ func TestExecs(t *testing.T) {
 		{"cmd": []string{"ls"}, "env": map[string]string{"": "x"}},
 	} {
 		h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/sandboxes/box/exec", body)
+	}
+}
+
+// TestTerminalHeader checks that the terminal of the client gets to the
+// manager, and that a bad header is never an error.
+func TestTerminalHeader(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	mgr.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box"})
+	requests := map[string]any{
+		"/v1/sandboxes":           map[string]any{"agent": "claude"},
+		"/v1/sandboxes/box/start": nil,
+		"/v1/sandboxes/box/exec":  map[string]any{"agent": true},
+	}
+	for _, tc := range []struct {
+		header string
+		want   map[string]string
+	}{
+		{"COLORTERM=truecolor; TERM_PROGRAM=iTerm.app", map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "iTerm.app"}},
+		{"", nil},
+		{"LD_PRELOAD=/x.so; COLORTERM=$(id)", nil},
+		{strings.Repeat("COLORTERM=truecolor;", 100), nil},
+	} {
+		for path, body := range requests {
+			var hdr []string
+			if tc.header != "" {
+				hdr = []string{"Sandpit-Terminal", tc.header}
+			}
+			if resp, b := h.do("POST", path, body, hdr...); resp.StatusCode/100 != 2 {
+				t.Fatalf("%s with %.40q: status %d: %s", path, tc.header, resp.StatusCode, b)
+			}
+			mgr.mu.Lock()
+			got := mgr.terminal
+			mgr.mu.Unlock()
+			if !maps.Equal(got, tc.want) {
+				t.Errorf("%s with %.40q: terminal %v, want %v", path, tc.header, got, tc.want)
+			}
+		}
 	}
 }
 

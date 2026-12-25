@@ -16,10 +16,14 @@ def _get_kwargs(
     *,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(idempotency_key, Unset):
         headers["Idempotency-Key"] = idempotency_key
+
+    if not isinstance(sandpit_terminal, Unset):
+        headers["Sandpit-Terminal"] = sandpit_terminal
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -62,6 +66,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Exec]:
     """Create a command session in a sandbox.
 
@@ -72,6 +77,7 @@ def sync_detailed(
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -86,6 +92,7 @@ def sync_detailed(
         id=id,
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = client.get_httpx_client().request(
@@ -101,6 +108,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Exec | None:
     """Create a command session in a sandbox.
 
@@ -111,6 +119,7 @@ def sync(
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -126,6 +135,7 @@ def sync(
         client=client,
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     ).parsed
 
 
@@ -135,6 +145,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Exec]:
     """Create a command session in a sandbox.
 
@@ -145,6 +156,7 @@ async def asyncio_detailed(
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -159,6 +171,7 @@ async def asyncio_detailed(
         id=id,
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -172,6 +185,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Exec | None:
     """Create a command session in a sandbox.
 
@@ -182,6 +196,7 @@ async def asyncio(
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -198,5 +213,6 @@ async def asyncio(
             client=client,
             body=body,
             idempotency_key=idempotency_key,
+            sandpit_terminal=sandpit_terminal,
         )
     ).parsed
