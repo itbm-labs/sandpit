@@ -681,6 +681,10 @@ What the daemon does:
   after a crash, the daemon restores the snapshot when it starts again. A
   sandbox that stopped while the daemon watched it gets a new snapshot at
   its next start, so a hook that you add between two sessions stays.
+- When a shared folder is not there at that time, for example because a disk
+  is not connected, the daemon sends an alert with the action `failed`. It
+  keeps the snapshot, and restores the hooks before the next start of the
+  sandbox. Do not run Git in that repository before.
 
 The keys that cause an alert are:
 
