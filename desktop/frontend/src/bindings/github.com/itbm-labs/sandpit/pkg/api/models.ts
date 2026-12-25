@@ -2158,6 +2158,13 @@ export interface SSHSignRequest {
  */
 export interface Sandbox {
     "agent": string;
+
+    /**
+     * AgentChanged True when the agent file of the agent changed after this sandbox
+     * was made. The sandbox keeps the earlier values. A new sandbox
+     * gets the new values. Set only in the answer of `getSandbox`.
+     */
+    "agent_changed"?: boolean | null;
     "agent_session"?: AgentSession | null;
     "backend": string;
 
@@ -2181,7 +2188,7 @@ export interface Sandbox {
     "error"?: string | null;
 
     /**
-     * Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
+     * Helper Set only for a helper sandbox that the daemon made.
      */
     "helper"?: SandboxHelper | null;
     "id": string;
@@ -2294,7 +2301,7 @@ export interface Sandbox {
  */
 export interface SandboxCreate {
     /**
-     * Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`.
+     * Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
      */
     "agent": string;
     "agent_args"?: string[] | null;
@@ -2488,9 +2495,12 @@ export enum SandboxDisplayState {
 };
 
 /**
- * SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
+ * SandboxHelper Set only for a helper sandbox that the daemon made.
  */
 export interface SandboxHelper {
+    /**
+     * Kind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
+     */
     "kind": SandboxHelperKind;
 
     /**
@@ -2499,13 +2509,13 @@ export interface SandboxHelper {
     "parent": string;
 
     /**
-     * Server The MCP server, as `<scope>/<name>`.
+     * Server The MCP server, as `<scope>/<name>`. Empty for the kind `build`.
      */
     "server": string;
 }
 
 /**
- * SandboxHelperKind defines model for SandboxHelper.Kind.
+ * SandboxHelperKind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
  */
 export enum SandboxHelperKind {
     /**
@@ -2516,6 +2526,7 @@ export enum SandboxHelperKind {
     /**
      * Defines values for SandboxHelperKind.
      */
+    SandboxHelperKindBuild = "build",
     SandboxHelperKindMcp = "mcp",
 };
 

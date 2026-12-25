@@ -8,9 +8,10 @@ import { Modal } from "../../components/Modal.tsx";
 import { attempt } from "../../lib/call.ts";
 import { DisplaySizes, parseSize } from "../../lib/display.ts";
 import type { AppError } from "../../lib/errors.ts";
-import { type api, AppService, SandboxService, SystemService } from "../../lib/services.ts";
+import { type AgentChoice, type api, AppService, SandboxService, SystemService } from "../../lib/services.ts";
 import { cleanText, hasUnsafe } from "../../lib/text.ts";
-import { Agents, defaultName, Modes } from "./model.ts";
+import { agentOptions } from "./agents.ts";
+import { defaultName, Modes } from "./model.ts";
 
 export interface NewSandboxDialogProps {
   onClose: () => void;
@@ -30,6 +31,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
   const [display, setDisplay] = useState("");
   const [start, setStart] = useState(true);
   const [backends, setBackends] = useState<api.BackendInfo[]>([]);
+  const [daemonAgents, setDaemonAgents] = useState<AgentChoice[]>([]);
   const [error, setError] = useState<AppError | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -44,14 +46,30 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
       },
       () => undefined,
     );
+    // Without an answer, the list has the built-in agents.
+    const q = SandboxService.Agents();
+    q.then(
+      (list) => {
+        if (live) {
+          setDaemonAgents(list ?? []);
+        }
+      },
+      () => undefined,
+    );
     return () => {
       live = false;
       p.cancel();
+      q.cancel();
     };
   }, []);
 
+  const agents = agentOptions(daemonAgents);
+  const agentOption = [...agents.builtin, ...agents.own].find((a) => a.name === agent);
   const needsFolder = mode !== "mountless";
   const problem = (() => {
+    if (agentOption?.problem) {
+      return agentOption.problem;
+    }
     if (needsFolder && workspace.trim() === "") {
       return "Select the workspace folder.";
     }
@@ -121,12 +139,26 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
         <div className="field">
           <label htmlFor="ns-agent">Agent</label>
           <select id="ns-agent" className="input" value={agent} onChange={(e) => setAgent(e.target.value)} data-autofocus>
-            {Agents.map((a) => (
+            {agents.builtin.map((a) => (
               <option key={a.name} value={a.name}>
                 {a.label}
               </option>
             ))}
+            {agents.own.length > 0 ? (
+              <optgroup label="Your agents">
+                {agents.own.map((a) => (
+                  <option key={a.name} value={a.name}>
+                    {a.label}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
           </select>
+          {agentOption?.help && !agentOption.problem ? (
+            <span className="help" data-testid="agent-help">
+              <bdi>{agentOption.help}</bdi>
+            </span>
+          ) : null}
         </div>
         <div className="field">
           <label htmlFor="ns-mode">Mode</label>
@@ -199,7 +231,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
           <input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} />
           Start the sandbox after the create
         </label>
-        {problem && (workspace !== "" || name !== "") ? <p className="muted">{problem}</p> : null}
+        {problem && (agentOption?.problem || workspace !== "" || name !== "") ? <p className="muted">{problem}</p> : null}
         <ErrorNote error={error} title="Cannot create the sandbox" />
       </form>
     </Modal>
