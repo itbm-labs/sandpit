@@ -206,23 +206,51 @@ test("the Approvals view lists all items with the same buttons", async ({ page }
   expect(await calls(page, "ApprovalService.Answer")).toEqual([["ap-1", "allow", "once"]]);
 });
 
-// Buttons over the text of a card would let the user answer a request that is
-// not on the screen.
-test("the buttons of the Approvals view stay below their request in a low window", async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 420 });
-  await page.goto("/#/approvals");
-  await expect(page.getByTestId("approval-item")).toHaveCount(3);
-  await page.evaluate(() => window.__sandpitMock!.addKitApproval());
-  await expect(page.getByTestId("approval-item")).toHaveCount(4);
-  const over = await page.getByTestId("approval-item").evaluateAll((cards) =>
-    cards.flatMap((c) => {
-      const body = c.querySelector(".approval-body")!.getBoundingClientRect();
-      const foot = c.querySelector(".approval-foot")!.getBoundingClientRect();
-      return foot.top < body.bottom - 1 ? [`${c.getAttribute("data-id")}: ${foot.top} < ${body.bottom}`] : [];
-    }),
-  );
-  expect(over).toEqual([]);
-});
+// A button with no headline would let the user answer a request that is not on
+// the screen.
+for (const size of [
+  { width: 1200, height: 800 },
+  { width: 800, height: 420 },
+]) {
+  test(`a button of the Approvals view shows only with the headline of its request (${size.width}x${size.height})`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.goto("/#/approvals");
+    await expect(page.getByTestId("approval-item")).toHaveCount(3);
+    await page.evaluate(() => window.__sandpitMock!.addKitApproval());
+    await expect(page.getByTestId("approval-item")).toHaveCount(4);
+    const got = await page.getByTestId("approval-item").first().evaluate((first) => {
+      let box = first.parentElement!;
+      while (box.scrollHeight <= box.clientHeight || !/auto|scroll/.test(getComputedStyle(box).overflowY)) {
+        box = box.parentElement!;
+      }
+      /** shows tells if the point of an element is on the screen, with nothing over it. */
+      const shows = (el: Element, x: number, y: number) => el.contains(document.elementFromPoint(x, y));
+      const bad: string[] = [];
+      let seen = 0;
+      for (let top = 0; top <= box.scrollHeight - box.clientHeight; top += 5) {
+        box.scrollTop = top;
+        for (const card of document.querySelectorAll('[data-testid="approval-item"]')) {
+          const buttons = Array.from(card.querySelectorAll(".approval-buttons button")).filter((b) => {
+            const r = b.getBoundingClientRect();
+            return shows(b, r.left + r.width / 2, r.top + 3) || shows(b, r.left + r.width / 2, r.bottom - 3);
+          });
+          if (buttons.length === 0) {
+            continue;
+          }
+          seen++;
+          const h = card.querySelector('[data-testid="approval-headline"]')!;
+          const r = h.getBoundingClientRect();
+          if (!shows(h, r.left + 20, r.top + 13) || !shows(h, r.left + 20, r.bottom - 9)) {
+            bad.push(`${card.getAttribute("data-id")} at ${top}`);
+          }
+        }
+      }
+      return { bad, seen };
+    });
+    expect(got.seen).toBeGreaterThan(20);
+    expect(got.bad).toEqual([]);
+  });
+}
 
 test("the approval window and the Approvals view show the probes as text", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 340 });

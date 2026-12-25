@@ -6,7 +6,10 @@
 //
 // The buttons are in a part of their own at the end of the card. In the
 // approval window only the part above them scrolls, so that the user always
-// sees each answer.
+// sees each answer. In the Approvals view the page scrolls: the headline then
+// stays at the upper edge and the buttons at the lower edge while the card is
+// in view. The buttons never show with no headline, because a user must not
+// answer a request that is not on the screen.
 //
 // A kit approval also shows <KitApproval>: the new permissions, a box for
 // each optional capability type and the kept volumes. The types that the
@@ -49,7 +52,7 @@ export interface ApprovalCardProps {
   heading?: "h1" | "h3";
   /** extra shows above the buttons, for example the number of the other items. */
   extra?: ReactNode;
-  /** bodyRef gets the part above the buttons. It scrolls, so the keyboard can reach it. */
+  /** bodyRef gets the part above the buttons in the approval window. It scrolls, so the keyboard can reach it. */
   bodyRef?: Ref<HTMLDivElement>;
   /** onFold runs after the user opens or closes the other details. */
   onFold?: () => void;
@@ -93,32 +96,28 @@ export function ApprovalCard({
   const notes = buttons.filter((b) => b.note).map((b) => b.note as string);
   const details = detailsFor(item);
   const folded = details.filter((d) => d.fold);
-  return (
-    <article
-      className="approval-card"
-      data-testid="approval-item"
-      data-id={item.id}
-      data-kind={item.kind}
-      data-armed={armed ? "true" : "false"}
-      aria-label={headlineText(item)}
-    >
+  const headline = (
+    <Heading className={bodyRef ? "approval-headline" : "approval-headline stays"} data-testid="approval-headline">
+      {headlineOf(item).map((p, i) =>
+        typeof p === "string" ? (
+          p
+        ) : (
+          <strong key={i}>
+            <Untrusted value={p.value} max={p.max} />
+          </strong>
+        ),
+      )}
+    </Heading>
+  );
+  const parts = (
+    <>
       <div
         className="approval-body"
         ref={bodyRef}
         {...(bodyRef ? { tabIndex: 0, role: "group", "aria-label": "Request" } : {})}
       >
         <div className="approval-content">
-          <Heading className="approval-headline" data-testid="approval-headline">
-            {headlineOf(item).map((p, i) =>
-              typeof p === "string" ? (
-                p
-              ) : (
-                <strong key={i}>
-                  <Untrusted value={p.value} max={p.max} />
-                </strong>
-              ),
-            )}
-          </Heading>
+          {bodyRef ? headline : null}
           {message ? (
             <p className="approval-message">
               <Untrusted value={message} max={Limits.message} />
@@ -192,6 +191,25 @@ export function ApprovalCard({
           </p>
         ) : null}
       </div>
+    </>
+  );
+  return (
+    <article
+      className="approval-card"
+      data-testid="approval-item"
+      data-id={item.id}
+      data-kind={item.kind}
+      data-armed={armed ? "true" : "false"}
+      aria-label={headlineText(item)}
+    >
+      {bodyRef ? (
+        parts
+      ) : (
+        <>
+          {headline}
+          <div className="approval-rest">{parts}</div>
+        </>
+      )}
     </article>
   );
 }

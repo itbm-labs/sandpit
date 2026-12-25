@@ -1076,7 +1076,8 @@ look at the permissions in the window first.
 
 The **Approvals** screen of the main window lists all requests that wait,
 with the same buttons. The number of the requests that wait shows next to
-**Approvals** in the bar.
+**Approvals** in the bar. The first line of a long request stays in view
+together with its buttons, so you always see which request you answer.
 
 The requests of one sandbox are together. When a sandbox has more than one
 request, two more buttons show:

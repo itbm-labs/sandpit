@@ -99,10 +99,36 @@
   margin: 0;
 }
 
-/* In the Approvals view, the buttons scroll with their card. Buttons that
-   stay at the lower edge of the window would cover the request of a card
-   that is only partly in view, so the user could answer a request that is
-   not on the screen. */
+/* In the Approvals view, the headline of a card stays at the upper edge of
+   the page, and the buttons at the lower edge. The buttons cannot leave
+   .approval-rest, which starts below the headline, and the headline is over
+   the buttons of a card that goes out of view. So the user sees the buttons
+   only together with the headline, and never answers a request that is not
+   on the screen. */
+.approval-headline.stays {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+  border-radius: var(--radius) var(--radius) 0 0;
+  padding: 12px 14px 8px;
+}
+
+.approval-rest .approval-content {
+  padding-top: 0;
+}
+
+.approval-rest .approval-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+
+/* An element that gets the focus with the keyboard is not under the headline or the buttons. */
+.approval-rest .approval-body :is(button, input, summary) {
+  scroll-margin-block: 110px;
+}
+
 .approval-foot {
   background: var(--panel);
   border-top: 1px solid var(--border);
