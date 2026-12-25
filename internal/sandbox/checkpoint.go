@@ -274,7 +274,7 @@ func (m *Manager) RemoveCheckpoint(ctx context.Context, key, cp string) (*Checkp
 
 // checkCheckpointName checks the name of a new checkpoint.
 func checkCheckpointName(name string) *Error {
-	const hint = "Use letters, digits, hyphens and periods, for example before-refactor."
+	const hint = "Use 2 to 63 letters, digits, hyphens and periods, for example before-refactor."
 	if name == "" {
 		return nil
 	}
