@@ -3,10 +3,14 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { AgentChoice, Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update, UsagePoint } from "../lib/services.ts";
+import type { AgentChoice, Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, TranscriptItem, update, UsagePoint } from "../lib/services.ts";
+import { demoHistory, demoTranscript, xssHistory } from "./history.ts";
+import { demoLogs, xssLogs } from "./logs.ts";
 import { probes, probeText } from "./probes.ts";
 import { demoReview } from "./review.ts";
 import type { RFBInput } from "./rfb.ts";
+import { demoSettingKeys } from "./settingkeys.ts";
+import { demoUsageRows, type UsageRow, xssUsageRows } from "./usage.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
 export type Scenario = "demo" | "xss" | "empty" | "down" | "org";
@@ -75,6 +79,19 @@ export interface MockState {
   displayState: Record<string, { state: "starting" | "failed"; error?: string }>;
   /** budgets are the budgets of the sandboxes themselves, by sandbox ID (UsageService.SetBudget). */
   budgets: Record<string, api.Budget>;
+  /** usageRows are the counted requests (UsageService.Report). */
+  usageRows: UsageRow[];
+  /** history are the saved conversations (HistoryService.List), and transcripts their parts, by ID. */
+  history: api.HistoryEntry[];
+  transcripts: Record<string, TranscriptItem[]>;
+  /** historyOld makes the daemon an old one that keeps no history. */
+  historyOld: boolean;
+  /** sandboxLogs are the lines of SandboxService.Logs, by sandbox ID. */
+  sandboxLogs: Record<string, api.SandboxLogEntry[]>;
+  /** settingKeys are the settings of SystemService.Settings. */
+  settingKeys: api.Setting[];
+  /** saveFolder is the folder that the user selects for a new file. "" is a cancel. */
+  saveFolder: string;
   /** displayInput are the key and pointer events that the mock VNC servers got. */
   displayInput: RFBInput;
   /**
@@ -251,6 +268,7 @@ function demoMcp(now: number): Pick<MockState, "mcpServers" | "mcpStatus" | "mcp
       "sb-7f3a9c": {
         github: { tools: 3, last_call_at: iso(now, 0.5) },
         sentry: { state: "failed", tools: 0, error: "the server answered with the status 502 Bad Gateway" },
+        files: { state: "stopped", last_result: { state: "ready", tools: 4, error: "", at: iso(now, 42) } },
       },
     },
     mcpTools: {
@@ -652,7 +670,17 @@ export function demoState(now: number): MockState {
     conversation: false,
     displays: {},
     displayState: {},
-    budgets: {},
+    budgets: {
+      "sb-7f3a9c": { tokens: 40_000_000, period: "month" as api.BudgetPeriod, action: "alert" as api.BudgetAction },
+      "sb-2b81d0": { cost_usd: 5, period: "month" as api.BudgetPeriod, action: "block" as api.BudgetAction },
+    },
+    usageRows: demoUsageRows(now),
+    history: demoHistory(now),
+    transcripts: { "3f9a2c41d0be": demoTranscript(now) },
+    historyOld: false,
+    sandboxLogs: demoLogs(now),
+    settingKeys: demoSettingKeys(),
+    saveFolder: "/home/dev/Documents",
     displayInput: { keys: [], clicks: [], cutText: 0 },
     update: {
       enabled: true,
@@ -973,6 +1001,9 @@ export function emptyState(now: number): MockState {
   s.mcpServers = [];
   s.mcpStatus = {};
   s.mcpTools = {};
+  s.usageRows = [];
+  s.history = [];
+  s.sandboxLogs = {};
   if (s.info.mcp) {
     s.info.mcp.servers = 0;
   }
@@ -1015,6 +1046,10 @@ export function xssState(now: number): MockState {
   Object.assign(c, { name: probes.isolate, workspace: probes.control, state: probes.img });
   Object.assign(d, { name: probes.control + " " + probes.zeroWidth, error: probeText, agent: probes.link });
   s.cpu = { [a.id]: 12.5, [b.id]: 3 };
+  s.usageRows = xssUsageRows(now);
+  s.history = xssHistory(now);
+  s.transcripts = { [s.history[0].id]: Object.values(probes).flatMap((text) => ["user", "agent", "tool", "result", "note"].map((kind) => ({ kind, text, tool: text }))) };
+  s.sandboxLogs = xssLogs(now);
   for (const r of s.records) {
     r.host = probes.iframe;
     r.reason = probes.img;

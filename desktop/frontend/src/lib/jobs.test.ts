@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { mockCalls, mockState } from "../mock/index.ts";
 import { probes } from "../mock/probes.ts";
 import { emit } from "../mock/runtime.ts";
+import { continues, continueTaken } from "./continue.ts";
 import { EventNames } from "./events.ts";
 import {
   dismissJob,
@@ -133,6 +134,19 @@ describe("the job store", () => {
     // The page can load after all other events of a job.
     emit(EventNames.job, data({ id: "job-2", rev: 4, state: "succeeded" }));
     expect(ends).toEqual(["job-1 failed", "job-2 succeeded"]);
+  });
+
+  it("marks the sandbox of a continued conversation at the end of its job", () => {
+    startJobs();
+    const seen: boolean[] = [];
+    onJobEnd((j) => seen.push(continues(j.sandbox)));
+    emit(EventNames.job, data({ rev: 1, continue: true, sandbox: "sb-1" }));
+    expect(continues("sb-1")).toBe(false);
+    // The mark is there before a screen knows the end of the job.
+    emit(EventNames.job, data({ rev: 2, continue: true, sandbox: "sb-1", state: "succeeded" }));
+    emit(EventNames.job, data({ id: "job-2", rev: 3, sandbox: "sb-2", state: "succeeded" }));
+    expect(seen).toEqual([true, false]);
+    continueTaken("sb-1");
   });
 
   it("drops the oldest finished jobs over the limit, and no job that runs", () => {

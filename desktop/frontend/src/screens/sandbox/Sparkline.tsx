@@ -80,9 +80,11 @@ export interface SparkBarsProps {
   values: readonly number[];
   max: number;
   text: (i: number) => string;
+  /** faint tells that a bar is not in the part of the time that the user selected. */
+  faint?: (i: number) => boolean;
 }
 
-export function SparkBars({ label, values, max, text }: SparkBarsProps) {
+export function SparkBars({ label, values, max, text, faint }: SparkBarsProps) {
   const step = 100 / Math.max(1, values.length);
   return (
     <Chart
@@ -94,7 +96,7 @@ export function SparkBars({ label, values, max, text }: SparkBarsProps) {
       {values.map((v, i) => {
         // The smallest bar still shows.
         const h = v > 0 && max > 0 ? Math.max(3, Math.min(1, v / max) * 100) : 0;
-        return h > 0 ? <rect key={i} className="spark-bar" x={i * step + step * 0.14} width={step * 0.72} y={100 - h} height={h} /> : null;
+        return h > 0 ? <rect key={i} className={faint?.(i) ? "spark-bar faint" : "spark-bar"} x={i * step + step * 0.14} width={step * 0.72} y={100 - h} height={h} /> : null;
       })}
     </Chart>
   );

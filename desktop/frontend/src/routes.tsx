@@ -8,8 +8,12 @@
 //
 //	/sandboxes                  Sandboxes: the list (screen "sandboxes")
 //	/sandboxes/:id              Sandbox detail (screen "sandbox")
-//	/sandboxes/:id/:tab         Sandbox detail tab: terminal, display, network, diff or settings
+//	/sandboxes/:id/:tab         Sandbox detail tab: terminal, overview, display, network, diff, logs or settings
 //	/jobs/:job                  A job that makes a sandbox (screen "job")
+//	/history                    Saved conversations: the list
+//	/history/:id                A saved conversation
+//	/usage                      Tokens, cost and budgets
+//	/usage/:sandbox             Tokens, cost and budget of one sandbox
 //	/policy                     Network policy
 //	/approvals                  Approvals that wait (main window)
 //	/secrets                    Secrets
@@ -31,6 +35,8 @@ export const screenNames = [
   "sandboxes",
   "sandbox",
   "job",
+  "history",
+  "usage",
   "policy",
   "approvals",
   "secrets",
@@ -70,7 +76,7 @@ export interface RouteDef {
 export const defaultPath = "/sandboxes";
 
 /** sandboxTabs are the tabs of the sandbox detail screen, in order. */
-export const sandboxTabs = ["terminal", "overview", "display", "network", "diff", "settings"] as const;
+export const sandboxTabs = ["terminal", "overview", "display", "network", "diff", "logs", "settings"] as const;
 
 export type SandboxTab = (typeof sandboxTabs)[number];
 
@@ -79,6 +85,10 @@ export const routes: readonly RouteDef[] = [
   { pattern: "/sandboxes/:id", screen: "sandbox", title: "Sandbox", under: "sandboxes" },
   { pattern: "/sandboxes/:id/:tab", screen: "sandbox", title: "Sandbox", under: "sandboxes" },
   { pattern: "/jobs/:job", screen: "job", title: "Job", under: "sandboxes" },
+  { pattern: "/history", screen: "history", title: "History", nav: "History" },
+  { pattern: "/history/:id", screen: "history", title: "History" },
+  { pattern: "/usage", screen: "usage", title: "Usage", nav: "Usage" },
+  { pattern: "/usage/:sandbox", screen: "usage", title: "Usage" },
   { pattern: "/policy", screen: "policy", title: "Network policy", nav: "Network policy" },
   { pattern: "/approvals", screen: "approvals", title: "Approvals", nav: "Approvals" },
   { pattern: "/secrets", screen: "secrets", title: "Secrets", nav: "Secrets" },

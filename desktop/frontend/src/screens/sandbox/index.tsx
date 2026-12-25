@@ -1,5 +1,6 @@
 // The Sandbox detail screen: the header with the name and the state of one
-// sandbox, and the tabs Terminal, Overview, Display, Network, Changes and Settings.
+// sandbox, and the tabs Terminal, Overview, Display, Network, Changes, Logs
+// and Settings.
 // The Display tab shows only for a sandbox with a display. The Changes tab
 // shows only for a sandbox in review mode. The screen loads the
 // sandbox every 5 seconds while it shows, and at once after an event about
@@ -31,6 +32,7 @@ import { RemoveDialog, removeSandbox } from "../sandboxes/RemoveDialog.tsx";
 import { DiffTab } from "./DiffTab.tsx";
 import { DisplayTab } from "./DisplayTab.tsx";
 import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
+import { LogsTab } from "./LogsTab.tsx";
 import { NetworkTab } from "./NetworkTab.tsx";
 import { OverviewTab } from "./OverviewTab.tsx";
 import { SettingsTab } from "./SettingsTab.tsx";
@@ -56,7 +58,7 @@ function Subtitle({ sandbox: sb, busy }: { sandbox: api.Sandbox; busy: string })
   const mode = typeof sb.mode === "string" && Object.hasOwn(modeNames, sb.mode) ? modeNames[sb.mode] : "";
   return (
     <span className="sandbox-sub" data-testid="sandbox-subtitle">
-      <StateBadge state={sb.state} detail={sb.error} /> <AgentBadge sandbox={sb} /> <Untrusted value={sb.agent} max={64} />
+      <StateBadge state={sb.state} detail={sb.error} /> <AgentBadge sandbox={sb} since /> <Untrusted value={sb.agent} max={64} />
       {mode ? ` · ${mode}` : ""} · <Untrusted value={sb.backend} max={64} />
       {busy ? <span className="muted"> · {busy}…</span> : null}
     </span>
@@ -249,7 +251,8 @@ function SandboxDetail({ params }: ScreenProps) {
               <Untrusted value={sb.error} max={Limits.message} empty="the daemon gave no reason." multiline />
             </p>
             <p className="hint">
-              Start the sandbox again. If the error comes back, look at the <a href={href("/settings/log")}>daemon log</a> or run the{" "}
+              Start the sandbox again. If the error comes back, look at the{" "}
+              <a href={href(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: "logs" }))}>logs of the sandbox</a> and at the <a href={href("/settings/log")}>daemon log</a>, or run the{" "}
               <a href={href("/settings/doctor")}>doctor</a>.
             </p>
           </div>
@@ -316,6 +319,7 @@ function SandboxDetail({ params }: ScreenProps) {
               <p>This version of the daemon cannot show the changes.</p>
             </div>
           ) : null}
+          {tab === "logs" ? <LogsTab key={sb.id} sandbox={sb} /> : null}
           {tab === "settings" ? (
             <SettingsTab key={sb.id} sandbox={sb} busy={actionBusy ? busy || "Waiting" : ""} onStart={start} onStop={stop} onRemove={() => setRemoving(true)} />
           ) : null}

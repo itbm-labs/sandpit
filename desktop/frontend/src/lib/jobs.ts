@@ -9,6 +9,7 @@
 
 import { Events } from "@wailsio/runtime";
 import { useSyncExternalStore } from "react";
+import { continueNext } from "./continue.ts";
 import { type AppError, Codes, logFailure } from "./errors.ts";
 import { EventNames } from "./events.ts";
 import { formatBytes, formatPercent } from "./format.ts";
@@ -54,6 +55,8 @@ export interface JobItem {
   started: boolean;
   reused: boolean;
   cancelling: boolean;
+  /** goOn tells that the agent of the new sandbox goes on with a saved conversation. */
+  goOn: boolean;
   note: string;
   error: AppError | null;
   startedAt: string;
@@ -112,6 +115,7 @@ export function parseJob(v: unknown): JobItem | null {
     started: v.started === true,
     reused: v.reused === true,
     cancelling: v.cancelling === true,
+    goOn: v.continue === true,
     note: str(v.note, Limits.message),
     error,
     startedAt: str(v.started_at, 64),
@@ -152,6 +156,10 @@ export function putJob(v: unknown): JobItem | null {
     return old;
   }
   jobs.set(job.id, job);
+  if (job.goOn && job.state === "succeeded" && job.sandbox && !(old && isDone(old))) {
+    // Before the screens know the end of the job and open the terminal.
+    continueNext(job.sandbox);
+  }
   while (jobs.size > MaxJobs) {
     const first = [...jobs.values()].find((j) => isDone(j)) ?? list[0];
     if (!first || !jobs.delete(first.id)) {

@@ -9,6 +9,7 @@ import { Icon } from "../../components/Icon.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
+import { continues, continueTaken } from "../../lib/continue.ts";
 import { type api, TerminalService } from "../../lib/services.ts";
 import { keyText, leaveKeys, onMac } from "../../lib/shortcuts.ts";
 import { FontSizes, keepFontSize, type Signal, storedFontSize } from "../../lib/terminal.ts";
@@ -80,6 +81,9 @@ export function TerminalTab({ sandbox, busy, onStart, onStartToContinue }: Termi
   const tabs = useRef<HTMLDivElement>(null);
   const nextID = useRef(1);
   const running = isRunning(sandbox);
+  // goOn tells that the agent goes on with a conversation of the history.
+  const [goOn] = useState(() => continues(sandbox.id));
+  useEffect(() => continueTaken(sandbox.id), [sandbox.id]);
   // waits tells that the sandbox runs soon with no action of the user.
   const waits = String(sandbox.state) === "creating" || String(sandbox.state) === "starting";
   const sandboxID = sandbox.id;
@@ -315,6 +319,7 @@ export function TerminalTab({ sandbox, busy, onStart, onStartToContinue }: Termi
             shown={s.id === active.id}
             fontSize={fontSize}
             label={`Terminal, ${labelOf(s)}`}
+            resumeFirst={goOn && s.kind === "agent"}
             onOpened={(execID, number) => setSessions((old) => old.map((x) => (x.id === s.id ? { ...x, execID, number } : x)))}
             onStatus={(st) => setStatuses((old) => ({ ...old, [s.id]: st }))}
             onTitle={(t) => setTitles((old) => ({ ...old, [s.id]: t }))}

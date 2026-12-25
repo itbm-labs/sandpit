@@ -260,6 +260,15 @@ describe("MCP servers of the Settings tab", () => {
     return el;
   }
 
+  it("shows the last result of a server that does not run", async () => {
+    for (const m of mockState().mcpServers) {
+      m.approved = true;
+    }
+    renderTab();
+    expect((await screen.findByTestId("sandbox-mcp-last")).textContent).toBe("Last result: Ready, 4 tools, 42 min ago");
+    expect(within(mcpRow("files")).getByText("Stopped")).toBeTruthy();
+  });
+
   it("shows the state of each server in the sandbox", async () => {
     renderTab();
     await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-row").length).toBe(4));

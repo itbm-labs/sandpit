@@ -54,6 +54,18 @@ describe("Overview tab", () => {
     expect(mockCalls("SandboxService.Usage")).toEqual([]);
   });
 
+  it("shows the tokens, the cost and the budget, and changes the budget", async () => {
+    render(<OverviewTab sandbox={sandbox("sb-2b81d0")} />);
+    const part = await screen.findByTestId("overview-tokens");
+    await waitFor(() => expect(part.textContent).toMatch(/Estimated cost\$\d+\.\d\d in total, \$\d+\.\d\d today/));
+    expect(within(part).getByRole("link", { name: "All numbers" }).getAttribute("href")).toBe("#/usage/sb-2b81d0");
+    expect(part.textContent).toMatch(/Budget\$\d+\.\d\d of \$5\.00/);
+    fireEvent.click(within(part).getByRole("button", { name: "Change the budget" }));
+    fireEvent.click(screen.getByRole("button", { name: "No budget" }));
+    await waitFor(() => expect(part.textContent).toContain("Set a budget"));
+    expect(mockCalls("UsageService.SetBudget").map((c) => c.args)).toEqual([["sb-2b81d0", {}]]);
+  });
+
   it("allows a denied host, and tells that a deny rule wins", async () => {
     render(<OverviewTab sandbox={sandbox("sb-2b81d0")} />);
     await waitFor(() => expect(screen.getAllByTestId("denied-row").length).toBe(2));

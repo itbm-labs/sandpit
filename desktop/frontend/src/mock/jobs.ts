@@ -73,6 +73,7 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
       started: false,
       reused: false,
       cancelling: false,
+      continue: false,
       started_at: h.now(),
       ...job,
     };

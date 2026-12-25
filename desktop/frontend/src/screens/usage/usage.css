@@ -1,0 +1,117 @@
+/* Styles of the Usage screen, and of the budgets in the Overview tab. */
+
+.usage {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* A period is a tile that the user selects. */
+button.tile {
+  padding-bottom: 12px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.tile:hover {
+  background: var(--hover);
+}
+
+button.tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tile .tile-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.tile .tile-value,
+.tile .tile-note {
+  display: block;
+}
+
+.usage-chart {
+  padding: 12px 14px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.usage-chart .spark {
+  height: 120px;
+  margin: 4px 0 0;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.usage-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-chart .usage-axis + .spark + .usage-axis {
+  margin-top: 4px;
+}
+
+.spark-bar.faint {
+  opacity: 0.35;
+}
+
+.table tfoot td {
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  font-weight: 600;
+}
+
+.usage-notes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.usage-notes li + li {
+  margin-top: 4px;
+}
+
+.budget-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 180px;
+}
+
+.budget-limit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-limit.high .progress-fill {
+  background: var(--warn);
+}
+
+.budget-limit.full .progress-fill {
+  background: var(--danger);
+}
+
+/* The budget in the Overview tab. */
+.budget-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.budget-cell .budget-limits {
+  flex: 0 1 280px;
+}

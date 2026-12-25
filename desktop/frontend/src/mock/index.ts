@@ -9,13 +9,17 @@
 // URL: demo (the default), xss, empty, down or org.
 
 import { defaultName } from "../lib/names.ts";
-import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
+import type { api, ApprovalItem, ApprovalQueue, Job, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
 import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
+import { historyService } from "./history.ts";
 import { hasTemplate, jobService } from "./jobs.ts";
+import { logsOf } from "./logs.ts";
 import { probeText } from "./probes.ts";
 import { filesOf, isFolder, totalsOf } from "./review.ts";
 import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
+import { changeSettingKeys } from "./settingkeys.ts";
+import { usageService } from "./usage.ts";
 
 /** Full name of the services package, for the method IDs. */
 export const servicesPkg = "github.com/itbm-labs/sandpit/desktop/internal/services";
@@ -360,6 +364,15 @@ service("SandboxService", {
   Usage: (id: string) => {
     needDaemon();
     return state.usage[findSandbox(id).id] ?? [];
+  },
+  Logs: (id: string, source: string, tail: number) => {
+    needDaemon();
+    return logsOf(state.sandboxLogs[findSandbox(id).id] ?? [], source, tail);
+  },
+  SaveLogs: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    return state.saveFolder ? `${state.saveFolder}/${sb.name}.log` : "";
   },
   OpenPort: (id: string, hostIP: string, hostPort: number) => {
     needDaemon();
@@ -1506,7 +1519,8 @@ service("McpService", {
   },
 });
 
-service("JobService", jobService({ state: mockState, later, nextID, now, needDaemon, expandHome, newSandbox, addNetworkRule, setSandboxState, startSandbox }));
+const jobs = jobService({ state: mockState, later, nextID, now, needDaemon, expandHome, newSandbox, addNetworkRule, setSandboxState, startSandbox });
+service("JobService", jobs);
 
 service("TemplateService", {
   List: () => {
@@ -1889,7 +1903,17 @@ service("SystemService", {
     const own = state.templates.reduce((n, t) => n + (t.disk_bytes ?? t.size_bytes) - (t.shared_bytes ?? 0), 0);
     const templates = [...shares.values()].reduce((n, b) => n + b, own);
     const total = templates + sandboxes.reduce((n, s) => n + s.bytes, 0);
-    return { sandboxes, templates_bytes: templates, mirror_bytes: 0, total_bytes: total };
+    const volumes = state.volumes.map((v, i) => ({ name: v.name, sandbox: v.sandbox, bytes: (i + 1) * 340 * 1024 * 1024 }));
+    return { sandboxes, volumes, templates_bytes: templates, mirror_bytes: 0, total_bytes: total };
+  },
+  Settings: () => {
+    needDaemon();
+    return state.settingKeys;
+  },
+  ChangeSettings: (set: api.SettingValue[]) => {
+    needDaemon();
+    state.settingKeys = changeSettingKeys(state.settingKeys, set);
+    return state.settingKeys;
   },
   DaemonSettings: () => {
     needDaemon();
@@ -2130,63 +2154,9 @@ function installStep(steps: Array<() => void>): void {
   });
 }
 
-/** usageOf returns the usage of a sandbox. The numbers come from its place in the list. */
-function usageOf(sb: api.Sandbox): api.UsageItem {
-  const n = state.sandboxes.indexOf(sb) + 1;
-  const tokens = { input: 12_000 * n, output: 3_400 * n, cache_read: 560_000 * n, cache_write: 0, reasoning: 0, total: 575_400 * n };
-  return { sandbox: sb.name, sandbox_id: sb.id, agent: sb.agent, requests: 12 * n, incomplete_requests: 0, tokens, subscription_tokens: tokens.total };
-}
+service("UsageService", usageService({ state: mockState, needDaemon, findSandbox }));
 
-function budgetOf(sandbox: string): api.BudgetStatus {
-  needDaemon();
-  const sb = findSandbox(sandbox);
-  const budget = { period: "total", action: "alert", ...state.budgets[sb.id] } as api.Budget;
-  const used = usageOf(sb).tokens.total;
-  const limited = Boolean(budget.tokens || budget.cost_usd);
-  const exceeded = Boolean(budget.tokens && used >= budget.tokens);
-  return {
-    budget,
-    source: (state.budgets[sb.id] ? "sandbox" : "settings") as api.BudgetStatusSource,
-    limited,
-    used_tokens: used,
-    used_cost_usd: 0,
-    exceeded,
-    blocked: exceeded && budget.action === "block",
-    unpriced_models: [],
-  };
-}
-
-service("UsageService", {
-  Report: (p: api.GetUsageParams) => {
-    needDaemon();
-    const items = state.sandboxes.filter((sb) => !p.sandbox || sb.id === p.sandbox || sb.name === p.sandbox).map(usageOf);
-    const sum = (f: (i: api.UsageItem) => number) => items.reduce((n, i) => n + f(i), 0);
-    const tokens = {
-      input: sum((i) => i.tokens.input),
-      output: sum((i) => i.tokens.output),
-      cache_read: sum((i) => i.tokens.cache_read),
-      cache_write: 0,
-      reasoning: 0,
-      total: sum((i) => i.tokens.total),
-    };
-    const total = { requests: sum((i) => i.requests), incomplete_requests: 0, tokens, subscription_tokens: tokens.total };
-    return {
-      report: { by: "sandbox", since: p.since, items, total, unread: [] },
-      notes: items.length ? ["A subscription paid for these tokens. They have no price of their own."] : [],
-    };
-  },
-  Budget: budgetOf,
-  SetBudget: (sandbox: string, b: api.Budget) => {
-    needDaemon();
-    state.budgets[findSandbox(sandbox).id] = b;
-    return budgetOf(sandbox);
-  },
-  ResetBudget: (sandbox: string) => {
-    needDaemon();
-    delete state.budgets[findSandbox(sandbox).id];
-    return budgetOf(sandbox);
-  },
-});
+service("HistoryService", historyService({ state: mockState, needDaemon, findSandbox, startSandbox, createSandbox: jobs.CreateSandbox as unknown as (req: api.SandboxCreate, network: string) => Job }));
 
 service("UpdateService", {
   State: () => updateStatus(),

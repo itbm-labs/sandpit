@@ -10,7 +10,7 @@ import { startEvents } from "./lib/events.ts";
 import { startJobs } from "./lib/jobs.ts";
 import { navigate } from "./lib/router.ts";
 import { JobService } from "./lib/services.ts";
-import { mockCalls, mockState, resetMock } from "./mock/index.ts";
+import { mockCalls, mockState, resetMock, sendEvents } from "./mock/index.ts";
 import { emit } from "./mock/runtime.ts";
 
 describe("<App>", () => {
@@ -51,6 +51,20 @@ describe("<App>", () => {
     render(<App />);
     const badge = await screen.findByTestId("approvals-badge");
     expect(badge.textContent).toBe("1");
+  });
+
+  it("shows the number of agents that wait for the user", async () => {
+    startDaemonWatch();
+    render(<App />);
+    const badge = await screen.findByTestId("agents-badge");
+    expect(badge.textContent).toBe("1");
+    expect(badge.getAttribute("aria-label")).toBe("1 agent waits for you");
+    const st = mockState().sandboxes[0].agent_status;
+    if (st) {
+      st.state = "working" as typeof st.state;
+    }
+    act(() => sendEvents([{ type: "agent.state", sandbox: "claude-sandpit", data: {} }]));
+    await waitFor(() => expect(screen.queryByTestId("agents-badge")).toBeNull());
   });
 
   it("shows a page with Start in place of a screen that cannot load", async () => {
