@@ -12,7 +12,7 @@ warnings and file watchers.
 | --- | --- | --- |
 | `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. For a microVM, see [Host changes in a microVM](#host-changes-in-a-microvm). | Yes, in the workspace only |
 | `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`, on the sandbox disk. | No |
-| `clone` | The host repository is read-only at `/run/sandbox/source`. The agent works in a private clone. The host gets a `sandpit-<name>` Git remote. | No |
+| `clone` | The host repository is read-only at `/run/sandbox/source`. The agent works in a private clone. Its work tree is on the disk of the sandbox, and not in a folder of the host. The host gets a `sandpit-<name>` Git remote. | No |
 | `review` | The host folder is the read-only lower layer of an overlay. `sandpit diff` shows the changes, and `sandpit apply` copies them to the host. See [Review mode](#review-mode). | Only after `apply` |
 
 The mode is fixed when you make the sandbox. To change the mode, remove the

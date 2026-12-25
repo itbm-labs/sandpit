@@ -1826,6 +1826,9 @@ See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-
 
 - If the workspace is on a network or cloud-synced folder, move it to a
   local disk. `sandpit inspect` shows a `network-folder` warning.
+- For a Git repository, use `--mode clone`. The work tree is then on the disk
+  of the sandbox, so the agent, its builds and its tests do not work through
+  the shared host folder. See [Clone mode](workspaces.md#clone-mode).
 - Put large dependency and build folders in shadow folders, for example
   `--shadow node_modules`. See [Shadow folders](workspaces.md#shadow-folders).
 
