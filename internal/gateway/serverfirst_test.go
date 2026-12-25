@@ -24,10 +24,10 @@ const serverFirstPolicy = `default: deny-all
 rules:
   - allow: network
     id: db
-    hosts: ["db.example:3306", "closed.example:25", "allowed.example", "plain.example", "rules.example"]
+    hosts: ["db.example:3306", "closed.example:25", "allowed.example", "plain.example", "rules.example", "rules.example:8080"]
   - allow: http
     id: rules-get
-    hosts: ["rules.example"]
+    hosts: ["rules.example", "rules.example:8080"]
     methods: [GET]
 `
 
@@ -252,6 +252,22 @@ func TestSlowGuest(t *testing.T) {
 			if resp.StatusCode != status {
 				t.Errorf("status %d for %s", resp.StatusCode, host)
 			}
+		}
+	})
+	// With an HTTP rule, the raw path refuses the connection. So the gateway
+	// waits as long as on port 80.
+	t.Run("HTTP with a rule on another port", func(t *testing.T) {
+		h.route(ipRules+":8080", h.upstreamHTTP(ipRules, http.HandlerFunc(echo)).Listener.Addr().String())
+		const req = "GET / HTTP/1.1\r\nHost: rules.example:8080\r\n\r\n"
+		conn := h.open(ipRules + ":8080")
+		time.Sleep(pause)
+		if resp, body := rawRequest(t, conn, bufio.NewReader(conn), req); resp.StatusCode != http.StatusOK {
+			t.Errorf("transparent: status %d: %s", resp.StatusCode, body)
+		}
+		conn, br := connectTunnel(t, h, "rules.example:8080")
+		time.Sleep(pause)
+		if resp, body := rawRequest(t, conn, br, req); resp.StatusCode != http.StatusOK {
+			t.Errorf("CONNECT: status %d: %s", resp.StatusCode, body)
 		}
 	})
 	t.Run("another protocol", func(t *testing.T) {

@@ -48,9 +48,10 @@ and decides as usual.
 
 On a loaded computer, a program can need some seconds for its first bytes.
 The gateway waits up to 30 seconds for them when it is connected to the
-server, and for each connection to port 443 or 80. In other cases, it waits
-3 seconds. These are the cases when the decision needs an approval, when a
-credential applies, and when no rule allows the destination. After the wait,
+server, for each connection to port 443 or 80, and for a destination with an
+HTTP rule. In other cases, it waits 3 seconds. These are the cases when the
+decision needs an approval, when a credential applies, when no rule allows the
+destination, and when the server does not answer. After the wait,
 the gateway can no longer check a host name in the connection. If the program
 then sends TLS or HTTP, the gateway closes the connection, with the rule ID
 `builtin:invalid-request`.

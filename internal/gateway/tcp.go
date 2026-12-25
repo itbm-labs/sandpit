@@ -45,7 +45,8 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 	spoke := guestSpeaks(conn, br, min(speakWait, wait))
 	if !spoke {
 		var first speaker
-		early, first = f.dialSilent(conn, br, name, dst, port, start.Add(wait))
+		var httpRules bool
+		early, first, httpRules = f.dialSilent(conn, br, name, dst, port, start.Add(wait))
 		switch first {
 		case serverSpoke:
 			f.splice(guest, early.up, early.u, audit.PathTCP)
@@ -57,7 +58,7 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 		spoke = first == guestSpoke
 		if early == nil || early.err != nil {
 			// There is no server that can speak.
-			wait = firstByteWait(port, false)
+			wait = firstByteWait(port, httpRules)
 			spoke = guestSpeaks(conn, br, untilEnd(start.Add(wait)))
 		}
 	}

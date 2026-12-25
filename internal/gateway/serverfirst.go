@@ -108,26 +108,27 @@ func guestSpeaks(conn net.Conn, br *bufio.Reader, wait time.Duration) bool {
 // the host name of the DNS map, and dst the address that the guest chose.
 // It returns nil when the policy does not allow an early dial. When the dial
 // failed, the result has only the error (see earlyDial.failed). In these two
-// cases, dialSilent does not wait for the guest.
-func (f *flow) dialSilent(conn net.Conn, br *bufio.Reader, name string, dst netip.Addr, port uint16, end time.Time) (*earlyDial, speaker) {
+// cases, dialSilent does not wait for the guest. httpRules tells that HTTP
+// rules apply to the destination (see firstByteWait).
+func (f *flow) dialSilent(conn net.Conn, br *bufio.Reader, name string, dst netip.Addr, port uint16, end time.Time) (early *earlyDial, first speaker, httpRules bool) {
 	req := policy.Request{Sandbox: f.sb.Name, Host: name, IP: dst, Port: port}
 	d := f.g.opts.Policy.Decide(f.ctx, req)
 	if d.Action != policy.Allow || f.needsIntercept(name, port, d) {
-		return nil, noSpeaker
+		return nil, noSpeaker, d.HTTPRules
 	}
 	u := &upstream{host: name, ip: dst, port: port, tls: true, dec: d}
 	if f.pinAddrs(u, false) != nil || u.dec.Action != policy.Allow || u.dec.HTTPRules {
-		return nil, noSpeaker
+		return nil, noSpeaker, u.dec.HTTPRules
 	}
 	up, err := f.g.dialUpstream(f.ctx, f.sb, u)
 	if err != nil {
 		// The normal path writes the record, with the name that the guest
 		// sends.
 		f.log.Debug("gateway: early dial failed", "port", port, "err", cleanText(err.Error(), 500))
-		return &earlyDial{u: u, err: err}, noSpeaker
+		return &earlyDial{u: u, err: err}, noSpeaker, false
 	}
-	up, first := firstSpeaker(conn, br, up, end)
-	return &earlyDial{u: u, up: up}, first
+	up, first = firstSpeaker(conn, br, up, end)
+	return &earlyDial{u: u, up: up}, first, false
 }
 
 // firstSpeaker waits until end for the first byte of the guest or of the
