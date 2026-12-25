@@ -149,6 +149,23 @@ func kitStartEnv(tpl *templates.Template, comp *kits.Composition, sb *Sandbox) m
 	return env
 }
 
+// kitImageEnv returns the environment of the image for a kit sandbox: the
+// items of the image, where the argument exports of the kits replace the
+// defaults (Kit Specification, SPEC-v3 §6.1). The environment of the sandbox
+// and of a request still wins. The exports are not in the composed image,
+// because their values can be private.
+func kitImageEnv(image []string, exports map[string]string) []string {
+	out := slices.DeleteFunc(image, func(item string) bool {
+		name, _, _ := strings.Cut(item, "=")
+		_, ok := exports[name]
+		return ok
+	})
+	for _, name := range slices.Sorted(maps.Keys(exports)) {
+		out = append(out, name+"="+exports[name])
+	}
+	return out
+}
+
 // imageEnv converts the NAME=VALUE items of an image configuration to a
 // map. A later item replaces an earlier one with the same name.
 func imageEnv(items []string) map[string]string {

@@ -205,6 +205,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if kr != nil {
 		cfg := kr.tr.Config
 		spec.Guest.Kit = &cfg
+		spec.Image.Env = kitImageEnv(spec.Image.Env, kr.comp.ContainerEnv)
 		// A kit sandbox gets the Git identity of the host only from
 		// git-identity@1, and the SSH agent socket also for ssh-agent@1
 		// (kit_ssh.go). A built-in agent with mixin kits keeps both.

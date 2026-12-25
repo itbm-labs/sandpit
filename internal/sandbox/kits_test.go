@@ -556,6 +556,8 @@ func TestKitArgumentsStayPrivate(t *testing.T) {
 	te.mustOp(te.m.Start(bg, sb.ID))
 	if spec := te.drv.spec(sb.ID); spec.Guest.Kit == nil {
 		t.Fatal("no kit config in the guest config")
+	} else if !slices.Contains(spec.Image.Env, "KIT_TOKEN="+secret) {
+		t.Errorf("the workload does not get the argument export KIT_TOKEN: %q", spec.Image.Env)
 	}
 	st, err := te.m.KitState(sb.ID)
 	if err != nil {
@@ -590,6 +592,13 @@ func TestKitArgumentsStayPrivate(t *testing.T) {
 		if strings.Contains(string(b), secret) || strings.Contains(string(b), bad) {
 			t.Fatalf("an event holds an argument value: %s", b)
 		}
+	}
+}
+
+func TestKitImageEnv(t *testing.T) {
+	got := kitImageEnv([]string{"PATH=/bin", "MODE=image", "MODE=second", "EMPTY"}, map[string]string{"MODE": "kit", "A": "1=2"})
+	if want := []string{"PATH=/bin", "EMPTY", "A=1=2", "MODE=kit"}; !slices.Equal(got, want) {
+		t.Errorf("environment %q, want %q", got, want)
 	}
 }
 
