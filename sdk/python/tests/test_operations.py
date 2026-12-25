@@ -339,6 +339,28 @@ CASES = [
     Case("remove_host_mount", 204, lambda s: s.remove_host_mount("m1"), "/v1/kits/host-mounts/m1"),
     Case("list_volumes", 200, lambda s: s.list_volumes(sandbox="sb1"), "/v1/volumes", [("sandbox", "sb1")]),
     Case("remove_volume", 204, lambda s: s.remove_volume("v1", sandbox="sb1"), "/v1/volumes/v1", [("sandbox", "sb1")]),
+    Case(
+        "list_history",
+        200,
+        lambda s: s.list_history(workspace="/w", agent="claude"),
+        "/v1/history",
+        [("workspace", "/w"), ("agent", "claude")],
+    ),
+    Case("remove_history", 204, lambda s: s.remove_history("h1"), "/v1/history/h1"),
+    Case(
+        "get_history_transcript",
+        200,
+        lambda s: read_all(s.history_transcript("h 1")),
+        "/v1/history/h%201/transcript",
+    ),
+    Case("get_history_files", 200, lambda s: read_all(s.history_files("h1")), "/v1/history/h1/files"),
+    Case(
+        "restore_history",
+        204,
+        lambda s: s.restore_history("h1", "sb1"),
+        "/v1/history/h1/restore",
+        body={"sandbox": "sb1"},
+    ),
     Case("list_tokens", 200, lambda s: s.list_tokens(), "/v1/tokens"),
     Case(
         "create_token",

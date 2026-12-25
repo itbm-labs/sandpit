@@ -21,6 +21,11 @@ from ._generated.api.files import apply_sandbox_changes as _apply_sandbox_change
 from ._generated.api.files import get_sandbox_diff as _get_sandbox_diff
 from ._generated.api.files import get_sandbox_patch as _get_sandbox_patch
 from ._generated.api.files import post_sandbox_patch as _post_sandbox_patch
+from ._generated.api.history import get_history_files as _get_history_files
+from ._generated.api.history import get_history_transcript as _get_history_transcript
+from ._generated.api.history import list_history as _list_history
+from ._generated.api.history import remove_history as _remove_history
+from ._generated.api.history import restore_history as _restore_history
 from ._generated.api.kits import delete_kit_grant as _delete_kit_grant
 from ._generated.api.kits import get_sandbox_kit as _get_sandbox_kit
 from ._generated.api.kits import inspect_kit as _inspect_kit
@@ -116,6 +121,9 @@ from ._generated.models import (
     GetPolicyLogDecision,
     GetPolicyLogOcsfDecision,
     Health,
+    HistoryEntry,
+    HistoryList,
+    HistoryRestore,
     HostMount,
     HostMountList,
     ImportTemplateFormat,
@@ -677,6 +685,30 @@ def list_volumes(sandbox: str | None, name: str | None) -> Call[list[Volume]]:
 
 def remove_volume(name: str, sandbox: str | None) -> Call[None]:
     return _empty(_remove_volume._get_kwargs(name, sandbox=_u(sandbox)))
+
+
+# The conversations of the agents that the daemon keeps.
+
+
+def list_history(workspace: str | None, agent: str | None, sandbox: str | None) -> Call[list[HistoryEntry]]:
+    kw = _list_history._get_kwargs(workspace=_u(workspace), agent=_u(agent), sandbox=_u(sandbox))
+    return _json(kw, 200, _items(HistoryList.from_dict))
+
+
+def remove_history(id: str) -> Call[None]:
+    return _empty(_remove_history._get_kwargs(id))
+
+
+def history_transcript(id: str) -> dict[str, Any]:
+    return _get_history_transcript._get_kwargs(id)
+
+
+def history_files(id: str) -> dict[str, Any]:
+    return _get_history_files._get_kwargs(id)
+
+
+def restore_history(id: str, sandbox: str) -> Call[None]:
+    return _empty(_restore_history._get_kwargs(id, body=HistoryRestore(sandbox=sandbox)))
 
 
 # API tokens.

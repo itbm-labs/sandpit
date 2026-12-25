@@ -27,6 +27,7 @@ import type {
   Exec,
   ExecCreate,
   Health,
+  HistoryEntry,
   HostMount,
   Kit,
   KitGrant,
@@ -217,6 +218,8 @@ export type DeletePolicyRulesParams = Query<"deletePolicyRules">;
 export type PolicyLogParams = Query<"getPolicyLog">;
 /** The filters of listHostMounts. */
 export type ListHostMountsParams = Query<"listHostMounts">;
+/** The filters of listHistory. */
+export type ListHistoryParams = Query<"listHistory">;
 /** The filters of listVolumes. */
 export type ListVolumesParams = Query<"listVolumes">;
 /** The filters of listMCPServers. */
@@ -1404,6 +1407,53 @@ export class Sandpit {
         params: { path: { name }, query: { sandbox: o.sandbox || undefined } },
         signal: o.signal,
       }),
+    );
+  }
+
+  // The conversations of the agents that the daemon keeps.
+
+  /**
+   * listHistory lists the conversations of the agents that the daemon
+   * keeps on its host, the last one first. The titles come from sandboxes:
+   * escape the control characters before you show them on a terminal.
+   */
+  async listHistory(params: ListHistoryParams = {}, o: CallOptions = {}): Promise<HistoryEntry[]> {
+    return (await this.#json(200, this.api.GET("/v1/history", { params: { query: params }, signal: o.signal }))).items;
+  }
+
+  /** removeHistory removes a conversation from the host. It does not change a sandbox. */
+  async removeHistory(id: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/history/{id}", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * historyTranscript returns a conversation as Markdown (UTF-8). The text
+   * comes from a sandbox, so do not trust it, and it can have secrets.
+   * Cancel the stream if you do not read it to the end.
+   */
+  async historyTranscript(id: string, o: CallOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.fetch(`/v1/history/${encodeURIComponent(id)}/transcript`, { signal: o.signal });
+    return okStream(res, o.signal);
+  }
+
+  /**
+   * historyFiles returns the files of a conversation as a tar stream. The
+   * names are the paths in the home folder of the agent. Cancel the stream
+   * if you do not read it to the end.
+   */
+  async historyFiles(id: string, o: CallOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.fetch(`/v1/history/${encodeURIComponent(id)}/files`, { signal: o.signal });
+    return okStream(res, o.signal);
+  }
+
+  /**
+   * restoreHistory copies a conversation to a running sandbox with the same
+   * agent. The text can hold instructions of an attacker for the agent, so
+   * call it only when the user asks for it.
+   */
+  async restoreHistory(id: string, sandbox: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(
+      this.api.POST("/v1/history/{id}/restore", { params: { path: { id } }, body: { sandbox }, signal: o.signal }),
     );
   }
 

@@ -95,6 +95,15 @@ export type ExecCreate = components["schemas"]["ExecCreate"];
 /** The schema Health of the API. */
 export type Health = components["schemas"]["Health"];
 
+/** The schema HistoryEntry of the API. */
+export type HistoryEntry = components["schemas"]["HistoryEntry"];
+
+/** The schema HistoryList of the API. */
+export type HistoryList = components["schemas"]["HistoryList"];
+
+/** The schema HistoryRestore of the API. */
+export type HistoryRestore = components["schemas"]["HistoryRestore"];
+
 /** The schema HostMount of the API. */
 export type HostMount = components["schemas"]["HostMount"];
 

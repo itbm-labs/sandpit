@@ -16,6 +16,7 @@ export {
   type IdempotentCallOptions,
   type ImportSandboxOptions,
   type ImportTemplateOptions,
+  type ListHistoryParams,
   type ListHostMountsParams,
   type ListMCPServersParams,
   type ListPolicyRulesParams,

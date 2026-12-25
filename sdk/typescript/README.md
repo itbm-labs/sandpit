@@ -210,6 +210,8 @@ Some helpers send or return a tar stream or a stream of lines:
 | Helper | Stream |
 | --- | --- |
 | `exportSandbox` | Returns the move bundle of a stopped sandbox. |
+| `historyFiles` | Returns the files of a conversation in the history as a tar stream. |
+| `historyTranscript` | Returns a conversation in the history as Markdown. |
 | `importSandbox` | Sends a move bundle, and returns the operation. |
 | `importTemplate` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `ocsfEvents` | Returns the event stream as OCSF records, one JSON object on each line. The stream stays open. See [Events](#events). |

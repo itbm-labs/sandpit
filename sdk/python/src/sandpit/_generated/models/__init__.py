@@ -54,6 +54,9 @@ from .get_policy_log_decision import GetPolicyLogDecision
 from .get_policy_log_ocsf_decision import GetPolicyLogOcsfDecision
 from .health import Health
 from .health_status import HealthStatus
+from .history_entry import HistoryEntry
+from .history_list import HistoryList
+from .history_restore import HistoryRestore
 from .host_mount import HostMount
 from .host_mount_list import HostMountList
 from .import_problem import ImportProblem
@@ -269,6 +272,9 @@ __all__ = (
     "GetPolicyLogOcsfDecision",
     "Health",
     "HealthStatus",
+    "HistoryEntry",
+    "HistoryList",
+    "HistoryRestore",
     "HostMount",
     "HostMountList",
     "ImportProblem",

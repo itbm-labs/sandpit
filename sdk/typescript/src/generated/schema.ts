@@ -1925,6 +1925,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the conversations of the agents that the daemon keeps.
+         * @description The daemon copies the conversations of an agent to the host before
+         *     a sandbox stops and before a forced remove. The list has the last
+         *     conversation first. The titles come from the sandboxes, so they are
+         *     untrusted text. A title can have the text of the user, so this
+         *     needs the scope `run`.
+         */
+        get: operations["listHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/history/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a conversation from the host.
+         * @description The conversation stays in its sandbox. The next stop of the sandbox copies it again.
+         */
+        delete: operations["removeHistory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/history/{id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a conversation as Markdown.
+         * @description The text comes from a sandbox, so it is untrusted, and it can have
+         *     secrets that the agent read. The daemon removes the control
+         *     characters. An agent whose format the daemon does not know gives
+         *     `not_implemented`: see `transcript` of the conversation.
+         */
+        get: operations["getHistoryTranscript"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/history/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the files of a conversation as a tar stream.
+         * @description The names are the paths of the files in the home folder of the
+         *     agent user. The stream has only regular files. The content of the
+         *     files is untrusted.
+         */
+        get: operations["getHistoryFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/history/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy a conversation to a sandbox.
+         * @description The agent of the sandbox can then continue the conversation. The
+         *     text of a conversation is untrusted: it can hold instructions of an
+         *     attacker for the agent. So copy a conversation only when the user
+         *     asks for it.
+         *
+         *     The sandbox must run. A sandbox with another agent, and a sandbox
+         *     that has the conversation already, give `conflict`. A sandbox with
+         *     kits gives `invalid_argument`.
+         */
+        post: operations["restoreHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3938,6 +4066,56 @@ export interface components {
         DriverPluginList: {
             items: components["schemas"]["DriverPlugin"][];
         };
+        /**
+         * @description A conversation of an agent that the daemon keeps on the host. The
+         *     title, the time of the start and the number of the messages come
+         *     from the sandbox, so they are untrusted.
+         */
+        HistoryEntry: {
+            id: string;
+            agent: string;
+            /** @description The ID that the agent gave to the conversation. */
+            session: string;
+            /** @description The workspace path of the sandbox on the host. */
+            workspace?: string;
+            sandbox_id: string;
+            /** @description The name of the sandbox. The sandbox can be removed already. */
+            sandbox: string;
+            /** @description The title that the agent gave, or the first line of the first message. Sandpit removed the control characters. */
+            title?: string;
+            /** @description The number of the messages of the user and of the agent. */
+            messages?: number;
+            /** Format: date-time */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description The last change in the sandbox.
+             */
+            updated_at: string;
+            /**
+             * Format: date-time
+             * @description The time when the daemon got the last change. The limit `history.max_age` counts from here.
+             */
+            saved_at: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /**
+             * @description True when the command of the agent that continues the last
+             *     conversation can open this one. It is false for a conversation
+             *     of another folder of the sandbox, and for one that Claude Code
+             *     made with no terminal.
+             */
+            can_continue: boolean;
+            /** @description True when `getHistoryTranscript` can show the conversation. */
+            transcript: boolean;
+        };
+        HistoryList: {
+            items: components["schemas"]["HistoryEntry"][];
+        };
+        HistoryRestore: {
+            /** @description The ID or the name of the sandbox that gets the conversation. */
+            sandbox: string;
+        };
     };
     responses: {
         /** @description An error. */
@@ -3951,6 +4129,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+        HistoryID: string;
         /** @description Sandbox ID or name. */
         SandboxID: string;
         /**
@@ -6500,6 +6680,130 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DriverPluginList"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listHistory: {
+        parameters: {
+            query?: {
+                /** @description Show only the conversations of sandboxes for this absolute workspace path. */
+                workspace?: string;
+                /** @description Show only the conversations of this agent. */
+                agent?: string;
+                /** @description Show only the conversations of the sandbox with this ID or name. The sandbox can be removed already. */
+                sandbox?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getHistoryTranscript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation, as UTF-8 text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown; charset=utf-8": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getHistoryFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A tar stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-tar": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of a conversation, or its start when only one ID starts with it (at least 4 characters). */
+                id: components["parameters"]["HistoryID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryRestore"];
+            };
+        };
+        responses: {
+            /** @description The sandbox has the conversation. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
