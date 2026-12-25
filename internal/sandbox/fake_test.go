@@ -35,6 +35,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeDriver is an in-memory backend.Driver. Start serves a fake helper
@@ -1023,14 +1024,38 @@ func (te *testEnv) get(key string) *Sandbox {
 // eventually waits until f is true.
 func eventually(t *testing.T, what string, f func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if f() {
-			return
+	waittest.Until(t, what, f)
+}
+
+// callTimes records the time of each call of a guest operation.
+type callTimes struct {
+	mu    sync.Mutex
+	times []time.Time
+}
+
+func (c *callTimes) add() {
+	c.mu.Lock()
+	c.times = append(c.times, time.Now())
+	c.mu.Unlock()
+}
+
+func (c *callTimes) all() []time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.times)
+}
+
+// checkBackoff waits for 4 calls, and checks that the time between two of
+// them doubles at least, from first.
+func (c *callTimes) checkBackoff(t *testing.T, first time.Duration) {
+	t.Helper()
+	eventually(t, "4 calls", func() bool { return len(c.all()) >= 4 })
+	times := c.all()
+	for i, want := 1, first; i < 4; i, want = i+1, 2*want {
+		if d := times[i].Sub(times[i-1]); d < want {
+			t.Errorf("call %d came %v after the last one, want %v or more", i+1, d, want)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("timeout: %s", what)
 }
 
 // wantCode checks that err is an *Error with code.
