@@ -14,9 +14,14 @@
 //     or a folder of the list, and a link directly in a folder of the list,
 //     and tells it in a note. It does not follow a link to private data
 //     (workspace.CheckSensitive) or to a file of another type.
+//   - The folder that such a link leads to can be the workspace of a sandbox,
+//     and then a program in that sandbox can put links there. So each other
+//     link must stay in its own folder (stage.resolve in links.go).
 //   - A deeper link that leaves its skill or its folder is not followed, and
 //     a note names it.
-//   - A folder with no file SKILL.md is not a skill, and stays out.
+//   - A folder with no file SKILL.md is not a skill, and stays out. A link
+//     must lead to the folder of one skill, and not to a group of skills:
+//     each folder with projects can have a skill somewhere.
 //   - A file whose name is the usual name of a login or a key stays out.
 //   - The limits below keep the copy small.
 //
@@ -110,7 +115,7 @@ func Look(home string, uc *agents.UserConfig) Found {
 		}
 	}
 	for _, d := range uc.Folders {
-		if n := len(entries(join(home, d.Path), d)); n > 0 {
+		if n := countItems(join(home, d.Path), d); n > 0 {
 			f.Folders = append(f.Folders, FoundFolder{Path: d.Path, Items: n})
 		}
 	}
@@ -131,11 +136,13 @@ type Result struct {
 }
 
 // Stage makes the folder dst with a copy of the configuration of the user for
-// an agent. home is the home folder of the user. dst must not exist.
-func Stage(home string, uc *agents.UserConfig, dst string) (Result, error) {
-	s := &stage{home: home, dst: dst, realHome: home}
-	if r, err := filepath.EvalSymlinks(home); err == nil {
-		s.realHome = r
+// an agent. home is the home folder of the user. shared are the folders of the
+// host that a sandbox can change, for example its workspace: Stage follows no
+// link in them that leaves its folder. dst must not exist.
+func Stage(home string, uc *agents.UserConfig, dst string, shared []string) (Result, error) {
+	s := &stage{home: home, dst: dst, realHome: realPath(home)}
+	for _, p := range shared {
+		s.shared = append(s.shared, realPath(p))
 	}
 	if err := makeDir(dst); err != nil {
 		return Result{}, err
@@ -154,6 +161,8 @@ func Stage(home string, uc *agents.UserConfig, dst string) (Result, error) {
 // stage is one run of Stage.
 type stage struct {
 	home, realHome, dst string
+	// shared are the real paths of the folders that a sandbox can change.
+	shared []string
 
 	text  string
 	links []string
@@ -163,6 +172,7 @@ type stage struct {
 
 	// The names for the notes.
 	follows []string
+	unsafe  []string
 	left    []string
 	refused []string
 	secrets []string
@@ -176,6 +186,7 @@ var (
 	errOther   = errors.New("a link to a file of another type")
 	errSecret  = errors.New("a name of a login or a key")
 	errLarge   = errors.New("larger than the limit")
+	errChanged = errors.New("it changed during the copy")
 )
 
 func join(home, rel string) string { return filepath.Join(home, filepath.FromSlash(rel)) }
@@ -183,22 +194,12 @@ func join(home, rel string) string { return filepath.Join(home, filepath.FromSla
 // instructions reads the first instruction file that exists.
 func (s *stage) instructions(list []string) {
 	for _, rel := range list {
-		file := join(s.home, rel)
-		fi, err := os.Stat(file)
+		fi, err := os.Stat(join(s.home, rel))
 		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
 			continue
 		}
-		if err := s.checkLink(rel, file, s.dirOf(rel)); err != nil {
-			s.note(rel, err)
-			return
-		}
-		b, err := readFile(file, guestproto.MaxAgentConfigText)
+		text, err := s.instructionFile(rel)
 		if err != nil {
-			s.note(rel, err)
-			return
-		}
-		text := strings.TrimPrefix(string(b), "\ufeff")
-		if err := guestproto.CheckAgentConfigText(text); err != nil {
 			s.note(rel, err)
 			return
 		}
@@ -207,28 +208,63 @@ func (s *stage) instructions(list []string) {
 	}
 }
 
-// checkLink looks at the item rel of the home folder at the path p. dir is
-// the real folder where the item belongs. When a link leads to another
-// folder, checkLink keeps the name for the note. It refuses a link to private
-// data.
-func (s *stage) checkLink(rel, p, dir string) error {
-	real, err := filepath.EvalSymlinks(p)
+// instructionFile returns the text of the instruction file rel.
+func (s *stage) instructionFile(rel string) (string, error) {
+	real, err := s.resolve(rel)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if rel, err := filepath.Rel(dir, real); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+	if err := s.checkTarget(rel, real, []string{path.Ext(rel)}); err != nil {
+		return "", err
+	}
+	root, err := s.open(filepath.Dir(real))
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	b, err := readFile(root, filepath.Base(real), guestproto.MaxAgentConfigText)
+	if err != nil {
+		return "", err
+	}
+	text := strings.TrimPrefix(string(b), "\ufeff")
+	if err := guestproto.CheckAgentConfigText(text); err != nil {
+		return "", err
+	}
+	if s.elsewhere(rel, real) {
+		s.follow(rel, real)
+	}
+	return text, nil
+}
+
+// checkTarget looks at the real path of the item rel. A link must not lead to
+// private data, to a file with a name of a login or a key, or to a file with
+// another ending than ext. An empty ext means a folder.
+func (s *stage) checkTarget(rel, real string, ext []string) error {
+	if real == join(s.realHome, rel) {
 		return nil
 	}
-	if workspace.CheckSensitive(real, []string{s.home}) != nil {
+	switch {
+	case workspace.CheckSensitive(real, []string{s.home}) != nil:
 		return errPrivate
+	case secretName(filepath.Base(real)):
+		return errSecret
+	case len(ext) > 0 && !hasExt(filepath.Base(real), ext):
+		return errOther
 	}
-	s.follows = append(s.follows, "~/"+rel+" -> "+s.short(real))
 	return nil
 }
 
-// dirOf returns the folder of rel in the real home folder. It is not a real
-// path when a folder of rel is a link, so checkLink tells about that link.
-func (s *stage) dirOf(rel string) string { return filepath.Dir(join(s.realHome, rel)) }
+// follow keeps the name of the item rel, which leads to another folder, for
+// the note.
+func (s *stage) follow(rel, real string) {
+	s.follows = append(s.follows, "~/"+rel+" -> "+s.short(real))
+}
+
+// elsewhere tells that the item rel of the home folder is a link to another
+// folder, or that one of its folders is one.
+func (s *stage) elsewhere(rel, real string) bool {
+	return !within(filepath.Dir(join(s.realHome, rel)), real)
+}
 
 // short returns a path for a note, with "~" for the home folder.
 func (s *stage) short(p string) string {
@@ -238,73 +274,79 @@ func (s *stage) short(p string) string {
 	return p
 }
 
-// entry is one item of a folder of the list.
-type entry struct {
-	name string
-	// dir tells that the item, or the target of its link, is a folder.
-	dir bool
-	// link tells that the item is a link.
-	link bool
+// itemName tells if a file or a folder with this name can be an item.
+func itemName(d agents.UserFolder, name string) bool {
+	// Codex keeps its own skills in .system.
+	return !strings.HasPrefix(name, ".") && guestproto.CheckAgentConfigPath(path.Join(d.Path, name)) == nil
 }
 
-// entries returns the items of the folder at p that Stage looks at, sorted.
-func entries(p string, d agents.UserFolder) []entry {
+// isItem tells if the file or the folder with the information fi is an item of
+// the folder d. link tells that the item is a link to it, and dir gives the
+// files of the folder.
+func isItem(d agents.UserFolder, name string, fi fs.FileInfo, link bool, dir func() fs.FS) bool {
+	switch {
+	case fi.IsDir():
+		return !d.Skills || hasSkill(dir(), link)
+	default:
+		return !d.Skills && fi.Mode().IsRegular() && hasExt(name, d.Ext)
+	}
+}
+
+// countItems returns the number of the items of the folder at p, for Look.
+func countItems(p string, d agents.UserFolder) int {
 	list, err := os.ReadDir(p)
 	if err != nil {
-		return nil
+		return 0
 	}
-	var out []entry
+	n := 0
 	for _, de := range list {
-		name := de.Name()
-		// Codex keeps its own skills in .system.
-		if strings.HasPrefix(name, ".") || guestproto.CheckAgentConfigPath(path.Join(d.Path, name)) != nil {
+		if !itemName(d, de.Name()) {
 			continue
 		}
-		fi, err := os.Stat(filepath.Join(p, name))
-		if err != nil {
-			continue
+		at := filepath.Join(p, de.Name())
+		fi, err := os.Stat(at)
+		if err == nil && isItem(d, de.Name(), fi, isLink(de.Type()), func() fs.FS { return os.DirFS(at) }) {
+			n++
 		}
-		e := entry{name: name, dir: fi.IsDir(), link: de.Type()&fs.ModeSymlink != 0}
-		switch {
-		case d.Skills && e.dir && hasSkill(filepath.Join(p, name)):
-		case !d.Skills && e.dir:
-		case !d.Skills && fi.Mode().IsRegular() && hasExt(name, d.Ext):
-		default:
-			continue
-		}
-		out = append(out, e)
 	}
-	return out
+	return n
 }
 
-// hasSkill tells if the folder p is a skill, or a group of skills.
-func hasSkill(p string) bool {
+// hasSkill tells if the folder is a skill, or a group of skills. With one, it
+// must be a skill.
+func hasSkill(dir fs.FS, one bool) bool {
 	left := skillEntries
 	var look func(p string, depth int) bool
 	look = func(p string, depth int) bool {
-		if fi, err := os.Stat(filepath.Join(p, "SKILL.md")); err == nil && fi.Mode().IsRegular() {
+		// A link that leaves the folder gets its own note later.
+		if fi, err := fs.Lstat(dir, path.Join(p, "SKILL.md")); err == nil && (fi.Mode().IsRegular() || isLink(fi.Mode())) {
 			return true
 		}
-		if depth == skillDepth {
+		if one || depth == skillDepth {
 			return false
 		}
-		f, err := os.Open(p)
+		f, err := dir.Open(p)
 		if err != nil {
 			return false
 		}
-		list, _ := f.ReadDir(max(left, 1))
+		var list []fs.DirEntry
+		if rd, ok := f.(fs.ReadDirFile); ok {
+			list, _ = rd.ReadDir(max(left, 1))
+		}
 		f.Close()
 		left -= len(list)
 		for _, de := range list {
 			// The type of a link is not a folder: the search follows none.
-			if left > 0 && de.IsDir() && !skipName(de.Name()) && look(filepath.Join(p, de.Name()), depth+1) {
+			if left > 0 && de.IsDir() && !skipName(de.Name()) && look(path.Join(p, de.Name()), depth+1) {
 				return true
 			}
 		}
 		return false
 	}
-	return look(p, 1)
+	return look(".", 1)
 }
+
+func isLink(m fs.FileMode) bool { return m&fs.ModeSymlink != 0 }
 
 func hasExt(name string, ext []string) bool {
 	return slices.Contains(ext, strings.ToLower(path.Ext(name)))
@@ -313,23 +355,21 @@ func hasExt(name string, ext []string) bool {
 // folder copies the items of a folder of the list. Only an error with the
 // copy itself, for example a full disk, stops it.
 func (s *stage) folder(d agents.UserFolder) error {
-	src := join(s.home, d.Path)
-	fi, err := os.Stat(src)
-	if err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(join(s.home, d.Path)); err != nil || !fi.IsDir() {
 		return nil
 	}
-	real, err := filepath.EvalSymlinks(src)
-	if err == nil {
-		err = s.checkLink(d.Path, src, s.dirOf(d.Path))
-	}
+	folder, list, err := s.list(d)
 	if err != nil {
 		s.note(d.Path, err)
 		return nil
 	}
-	for _, e := range entries(src, d) {
-		rel := path.Join(d.Path, e.name)
+	for _, name := range list {
+		if !itemName(d, name) {
+			continue
+		}
+		rel := path.Join(d.Path, name)
 		files, bytes := s.files, s.bytes
-		err := s.item(d, e, rel, real)
+		err := s.item(d, folder, rel)
 		if err != nil {
 			var we *writeError
 			if errors.As(err, &we) {
@@ -369,6 +409,39 @@ func (s *stage) folder(d agents.UserFolder) error {
 	return nil
 }
 
+// list returns the real path of the folder d and the sorted names in it.
+func (s *stage) list(d agents.UserFolder) (string, []string, error) {
+	real, err := s.resolve(d.Path)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := s.checkTarget(d.Path, real, nil); err != nil {
+		return "", nil, err
+	}
+	root, err := s.open(real)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(".")
+	if err != nil {
+		return "", nil, err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(maxFiles + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", nil, err
+	}
+	if len(names) > maxFiles {
+		return "", nil, errLarge
+	}
+	slices.Sort(names)
+	if s.elsewhere(d.Path, real) {
+		s.follow(d.Path, real)
+	}
+	return real, names, nil
+}
+
 // addLinks adds the links of an item. It returns false when the guest agent
 // does not take so many.
 func (s *stage) addLinks(links []string) bool {
@@ -384,38 +457,48 @@ func (s *stage) addLinks(links []string) bool {
 	return true
 }
 
-// item copies one item. dir is the real path of its folder.
-func (s *stage) item(d agents.UserFolder, e entry, rel, dir string) error {
-	src := join(s.home, rel)
-	if e.link {
-		if !e.dir {
-			if real, err := filepath.EvalSymlinks(src); err != nil || !hasExt(real, d.Ext) {
-				return errOther
-			}
-		}
-		if err := s.checkLink(rel, src, dir); err != nil {
-			return err
-		}
+// item copies the file or the folder rel, when it is an item of the folder d.
+// folder is the real path of d.
+func (s *stage) item(d agents.UserFolder, folder, rel string) error {
+	real, err := s.resolve(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // A link to nothing.
 	}
-	real, err := filepath.EvalSymlinks(src)
 	if err != nil {
 		return err
 	}
-	dst := join(s.dst, rel)
-	if !e.dir {
-		root, err := os.OpenRoot(filepath.Dir(real))
-		if err != nil {
-			return err
-		}
-		defer root.Close()
-		return s.copyFile(root, filepath.Base(real), dst)
+	fi, err := os.Lstat(real)
+	if err != nil {
+		return err
 	}
-	root, err := os.OpenRoot(real)
+	dir, ext := real, []string(nil)
+	if !fi.IsDir() {
+		dir, ext = filepath.Dir(real), d.Ext
+	}
+	root, err := s.open(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	return s.copyDir(root, ".", rel, dst, d, 0)
+	link := real != filepath.Join(folder, path.Base(rel))
+	if !isItem(d, path.Base(rel), fi, link, root.FS) {
+		return nil
+	}
+	if link {
+		if err := s.checkTarget(rel, real, ext); err != nil {
+			return err
+		}
+	}
+	dst := join(s.dst, rel)
+	if fi.IsDir() {
+		err = s.copyDir(root, ".", rel, dst, d, 0)
+	} else {
+		err = s.copyFile(root, filepath.Base(real), dst)
+	}
+	if err == nil && link && !within(folder, real) {
+		s.follow(rel, real)
+	}
+	return err
 }
 
 // copyDir copies the folder dir of root to dst. rel is its path for a note.
@@ -446,17 +529,19 @@ func (s *stage) copyDir(root *os.Root, dir, rel, dst string, d agents.UserFolder
 			s.note(subRel, errSecret)
 			continue
 		}
-		// Stat follows a link, but not out of root.
-		fi, err := root.Stat(sub)
+		// The name at the end of the links, which must stay in root.
+		file, fi, err := follow(root, sub)
 		if err != nil {
-			if de.Type()&fs.ModeSymlink != 0 {
+			if isLink(de.Type()) {
 				s.note(subRel, errLeaves)
 			}
 			continue
 		}
 		switch {
+		case file != sub && secretName(filepath.Base(file)):
+			s.note(subRel, errSecret)
 		case fi.IsDir():
-			if de.Type()&fs.ModeSymlink != 0 {
+			if file != sub {
 				// A link to a folder of the same skill can make a loop.
 				s.note(subRel, errors.New("a link to a folder"))
 				continue
@@ -465,10 +550,10 @@ func (s *stage) copyDir(root *os.Root, dir, rel, dst string, d agents.UserFolder
 				return err
 			}
 		case fi.Mode().IsRegular():
-			if !d.Skills && !hasExt(name, d.Ext) {
+			if !d.Skills && !(hasExt(name, d.Ext) && hasExt(filepath.Base(file), d.Ext)) {
 				continue
 			}
-			if err := s.copyFile(root, sub, filepath.Join(dst, name)); err != nil {
+			if err := s.copyFile(root, file, filepath.Join(dst, name)); err != nil {
 				return err
 			}
 		}
@@ -478,18 +563,12 @@ func (s *stage) copyDir(root *os.Root, dir, rel, dst string, d agents.UserFolder
 
 // copyFile copies the regular file name of root to the new file dst.
 func (s *stage) copyFile(root *os.Root, name, dst string) error {
-	f, err := root.OpenFile(name, os.O_RDONLY|openNoBlock, 0)
+	f, fi, err := openFile(root, name)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
 	switch {
-	case !fi.Mode().IsRegular():
-		return errors.New("not a file")
 	case fi.Size() > maxFile, s.files >= maxFiles, s.bytes+fi.Size() > maxBytes:
 		return errLarge
 	}
@@ -561,18 +640,13 @@ func (c *copyWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// readFile reads the regular file at p, with at most limit bytes.
-func readFile(p string, limit int64) ([]byte, error) {
-	f, err := os.OpenFile(p, os.O_RDONLY|openNoBlock, 0)
+// readFile reads the regular file name of root, with at most limit bytes.
+func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
+	f, _, err := openFile(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !fi.Mode().IsRegular() {
-		return nil, errors.New("not a file")
-	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
@@ -619,7 +693,10 @@ func secretName(name string) bool {
 // note keeps the name of an item that stays out.
 func (s *stage) note(rel string, err error) {
 	name := "~/" + rel
+	var ue *unsafeLinkError
 	switch {
+	case errors.As(err, &ue):
+		s.unsafe = append(s.unsafe, name+" (the link "+s.short(ue.link)+")")
 	case errors.Is(err, errLeaves):
 		s.left = append(s.left, name)
 	case errors.Is(err, errSecret):
@@ -644,6 +721,7 @@ func (s *stage) notes() []string {
 		}
 	}
 	add(s.follows, "these items are links to another folder, and the sandbox gets a copy of their targets: %s")
+	add(s.unsafe, "the sandbox does not get these items, because a program in a sandbox can make the links that lead to them: %s")
 	add(s.left, "the sandbox does not get these links, because they leave their folder: %s")
 	add(s.secrets, "the sandbox does not get these files, because they can hold a login or a key: %s")
 	add(s.large, "the sandbox does not get these items, because they are too large: %s")

@@ -212,14 +212,37 @@ The daemon does not copy an item in these cases. A warning names the item:
 
 - A link inside a skill or a folder leads out of it.
 - A link leads to a folder with keys or logins, for example `~/.ssh`.
+- A link leads to a file with another ending, for example from `CLAUDE.md`
+  to `notes.txt`.
+- A program in a sandbox can make a link on the way to the item. See
+  [Links to a dotfiles folder](#links-to-a-dotfiles-folder).
 - The name of a file is a usual name of a login or a key, for example
   `.env` or `id_ed25519`.
 - The item is too large. The limits are 256 KiB for the instructions,
   16 MiB for a file, 128 MiB for all files, and 1000 items.
 
-When an item of the list itself is a link to another folder, for example
-from a dotfiles repository, the sandbox gets a copy of its target. A warning
-names the link.
+To see the warnings, run `sandpit inspect NAME`.
+
+### Links to a dotfiles folder
+
+An item of the list can be a link to another folder, for example to a
+dotfiles repository. The sandbox then gets a copy of its target, and a
+warning names the link. The link must be in your home folder or in a folder
+of the list, for example in `~/.claude` or in `~/.claude/skills`.
+
+The daemon does not follow a second link that leaves its own folder. An
+example is a link from `~/.claude/CLAUDE.md` to `~/dotfiles/CLAUDE.md`, when
+`~/dotfiles/CLAUDE.md` is also a link to another folder. The reason is that
+`~/dotfiles` can be the workspace of a sandbox. A program in that sandbox can
+put a link to each of your files there. If you made the second link, let the
+first link lead to the last file or folder.
+
+- A link in a folder that your user cannot change, for example in
+  `/nix/store`, can lead to each folder.
+- When a sandbox has a writable mount of `~/.claude` itself, the daemon also
+  does not follow the links in `~/.claude` that leave their folder.
+- A link to a skill must lead to the folder with the file `SKILL.md`. A link
+  to a folder with more than one skill does not count.
 
 The agent does what these files tell it, and it can run the scripts of a
 skill in the sandbox. They have only the access of the sandbox. Each program

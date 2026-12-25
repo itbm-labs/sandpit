@@ -214,6 +214,72 @@ func TestAgentConfigWarnings(t *testing.T) {
 	}
 }
 
+// TestAgentConfigSandboxLinks checks that a sandbox cannot read other files of
+// the user through links in its workspace, when the user has the configuration
+// of the agent there. The next start and the start of another sandbox must not
+// follow them.
+func TestAgentConfigSandboxLinks(t *testing.T) {
+	te := newTestEnv(t)
+	home := configHome(t, te)
+	te.setSettings(func(s *config.Settings) { s.AgentConfig = config.AgentConfigShare })
+	dot, client := filepath.Join(home, "work/dotfiles"), filepath.Join(home, "work/client")
+	for p, text := range map[string]string{
+		filepath.Join(dot, "CLAUDE.md"):              "Mine.",
+		filepath.Join(dot, "skills/helper/SKILL.md"): "helper",
+		filepath.Join(client, ".env"):                "DB_PASSWORD=x",
+		filepath.Join(client, "NOTES.md"):            "private",
+		filepath.Join(client, "tool/SKILL.md"):       "private",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relink := func(p, target string) {
+		t.Helper()
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relink(filepath.Join(home, ".claude/CLAUDE.md"), filepath.Join(dot, "CLAUDE.md"))
+	relink(filepath.Join(home, ".claude/skills"), filepath.Join(dot, "skills"))
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: dot, Start: true})
+	c := te.drv.spec(sb.ID).Guest.AgentConfig
+	if c.Files[0].Text != "Mine." || !slices.Contains(c.Links, ".claude/skills/helper") {
+		t.Fatalf("the guest gets %+v", c)
+	}
+
+	// The program in the sandbox.
+	relink(filepath.Join(dot, "CLAUDE.md"), "../client/NOTES.md")
+	relink(filepath.Join(dot, "skills/helper"), "../../client/tool")
+	te.mustOp(te.m.Stop(bg, sb.ID, 0))
+	te.mustOp(te.m.Start(bg, sb.ID))
+	other := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "x"), Start: true})
+	for _, id := range []string{sb.ID, other.ID} {
+		c := te.drv.spec(id).Guest.AgentConfig
+		if c.Files[0].Text != "" || slices.ContainsFunc(c.Links, func(l string) bool { return strings.HasPrefix(l, ".claude/skills") }) {
+			t.Errorf("the guest gets %+v", c)
+		}
+		if w := strings.Join(te.get(id).Warnings, "\n"); !strings.Contains(w, "~/.claude/CLAUDE.md (the link ~/work/dotfiles/CLAUDE.md), ~/.claude/skills/helper (the link ~/work/dotfiles/skills/helper).") {
+			t.Errorf("warnings %q", w)
+		}
+	}
+
+	// A sandbox with the folder of the agent as a mount can make the first
+	// link too.
+	relink(filepath.Join(home, ".claude/CLAUDE.md"), filepath.Join(client, "NOTES.md"))
+	third := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "y"), Start: true, AllowSensitive: true,
+		Mounts: []backend.Mount{{Source: filepath.Join(home, ".claude"), Destination: "/mnt/claude"}}})
+	if c := te.drv.spec(third.ID).Guest.AgentConfig; c.Files[0].Text != "" {
+		t.Errorf("the guest gets %+v", c)
+	}
+}
+
 // TestAgentConfigScrub checks that a saved template has no configuration of
 // the user.
 func TestAgentConfigScrub(t *testing.T) {

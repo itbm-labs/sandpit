@@ -109,7 +109,7 @@ func TestStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(t.TempDir(), "copy")
-	res, err := Stage(home, claude(t), dst)
+	res, err := Stage(home, claude(t), dst, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,13 +160,13 @@ func TestStageNone(t *testing.T) {
 		if f := Look(home, uc); !f.Empty() || f.Text() != "" {
 			t.Errorf("Look: %+v", f)
 		}
-		res, err := Stage(home, uc, filepath.Join(t.TempDir(), "copy"))
+		res, err := Stage(home, uc, filepath.Join(t.TempDir(), "copy"), nil)
 		if err != nil || res.Text != "" || len(res.Links)+len(res.Notes) != 0 {
 			t.Errorf("Stage: %+v, %v", res, err)
 		}
 	}
 	dst := t.TempDir()
-	if _, err := Stage(home, claude(t), dst); err == nil {
+	if _, err := Stage(home, claude(t), dst, nil); err == nil {
 		t.Error("Stage used a folder that exists")
 	}
 }
@@ -208,7 +208,7 @@ func TestStageLinks(t *testing.T) {
 		"home/.claude/agents":         "-> ROOT/home/.aws",
 	})
 	dst := filepath.Join(t.TempDir(), "copy")
-	res, err := Stage(home, claude(t), dst)
+	res, err := Stage(home, claude(t), dst, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestStageLinkedFolder(t *testing.T) {
 		".claude":                           "-> dotfiles/claude",
 		".codex/AGENTS.md":                  "-> ../.claude/CLAUDE.md",
 	})
-	res, err := Stage(home, claude(t), filepath.Join(t.TempDir(), "copy"))
+	res, err := Stage(home, claude(t), filepath.Join(t.TempDir(), "copy"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestStageLinkedFolder(t *testing.T) {
 		"~/.claude/CLAUDE.md -> ~/dotfiles/claude/CLAUDE.md, ~/.claude/skills -> ~/dotfiles/claude/skills"})
 
 	codex, _ := agents.Lookup("codex")
-	res, err = Stage(home, codex.UserConfig, filepath.Join(t.TempDir(), "copy"))
+	res, err = Stage(home, codex.UserConfig, filepath.Join(t.TempDir(), "copy"), nil)
 	if err != nil || res.Text != "Mine." || len(res.Notes) != 1 {
 		t.Errorf("codex: %+v, %v", res, err)
 	}
@@ -272,7 +272,7 @@ func TestStageEntries(t *testing.T) {
 		".agents/skills/b/credentials.txt": "x",
 	})
 	ag, _ := agents.Lookup("docker-agent")
-	res, err := Stage(home, ag.UserConfig, filepath.Join(t.TempDir(), "copy"))
+	res, err := Stage(home, ag.UserConfig, filepath.Join(t.TempDir(), "copy"), nil)
 	if err != nil || res.Text != "Mine." {
 		t.Fatalf("%+v, %v", res, err)
 	}
@@ -289,7 +289,7 @@ func TestStageRefuses(t *testing.T) {
 	} {
 		home := t.TempDir()
 		write(t, home, map[string]string{".ssh/id": "key", ".claude/CLAUDE.md": tt.text})
-		res, err := Stage(home, claude(t), filepath.Join(t.TempDir(), "copy"))
+		res, err := Stage(home, claude(t), filepath.Join(t.TempDir(), "copy"), nil)
 		if err != nil || res.Text != "" || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], tt.want) {
 			t.Errorf("%s: %+v, %v, want the note %q", tt.name, res, err, tt.want)
 		}
@@ -313,7 +313,7 @@ func TestStageLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(t.TempDir(), "copy")
-	res, err := Stage(home, claude(t), dst)
+	res, err := Stage(home, claude(t), dst, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

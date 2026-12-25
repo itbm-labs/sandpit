@@ -418,9 +418,20 @@ instructions, skills and commands for its agent. See
   file with a usual name of a login or a key stays out, also inside a skill.
 - The sandbox sees a copy, read-only. It cannot change your files, and it
   cannot see the other files of these folders.
-- The daemon follows a link only when the link is an item of the list itself.
-  It does not follow a link to a folder with keys or logins. A deeper link
-  that leaves its folder stays out. A warning names each of these links.
+- The daemon follows a link to another folder only when the link is an item
+  of the list itself, in your home folder. It does not follow a link to a
+  folder with keys or logins, to a file with a usual name of a login or a
+  key, or to a file with another ending. A deeper link that leaves its folder
+  stays out. A warning names each of these links.
+- Such a link can lead to the workspace of a sandbox, for example to your
+  dotfiles. A program in that sandbox can put its own links there. So the
+  daemon follows no second link that leaves its own folder, also after you
+  removed the sandbox. A program can also change the text of the files there,
+  and the other sandboxes get the new text.
+- When you give a sandbox a writable mount of the agent folder itself, a
+  program in it can make links there. The daemon does not follow them while
+  the sandbox exists. Before you remove such a sandbox, look for new links in
+  that folder.
 - The front matter of a skill, of a command or of a subagent can name hooks
   and tools. The agent runs them in the sandbox, with the access of the
   sandbox. This is the same as for the files of the workspace.

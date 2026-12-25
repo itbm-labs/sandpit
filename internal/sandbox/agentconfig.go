@@ -29,6 +29,8 @@ import (
 //     removes the files of an earlier start.
 //   - A file in the workspace or in a mount of the host gets nothing. Sandpit
 //     never writes these files to the host.
+//   - The copy follows no link that a program in a sandbox can make
+//     (writableFolders, and links.go of package agentconfig).
 //   - A kit sandbox has no agent of an adapter that Sandpit can rely on, and
 //     a helper sandbox has no agent: they get no configuration.
 //   - An error does not stop the start. The sandbox gets a warning.
@@ -170,7 +172,24 @@ func (m *manager) stageAgentConfig(uc *agents.UserConfig, dir string) (agentconf
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return agentconfig.Result{}, err
 	}
-	return agentconfig.Stage(home, uc, dir)
+	return agentconfig.Stage(home, uc, dir, m.writableFolders())
+}
+
+// writableFolders returns the folders of the host that a sandbox can change:
+// the writable mounts of all sandboxes, with their workspaces. A program in a
+// sandbox can make links there.
+func (m *manager) writableFolders() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, e := range m.byID {
+		for _, mt := range e.sb.Mounts {
+			if !mt.ReadOnly {
+				out = append(out, mt.Source)
+			}
+		}
+	}
+	return out
 }
 
 // inHostFolder tells if the guest path p is in the workspace of sb or in one
