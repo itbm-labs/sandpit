@@ -102,6 +102,14 @@ export function kitName(k: api.Kit): string {
   return k.display_name || k.ref;
 }
 
+/**
+ * identityParts returns the reference of each kit of an identity. The
+ * daemon joins them with " + " (DisplayIdentity in internal/kits/grants.go).
+ */
+export function identityParts(identity: unknown): string[] {
+  return typeof identity === "string" ? identity.split(" + ").filter((p) => p.trim() !== "") : [];
+}
+
 /** sortKits sorts kits by reference. */
 export function sortKits(list: readonly api.Kit[]): api.Kit[] {
   return [...list].sort((a, b) => a.ref.localeCompare(b.ref, "en"));

@@ -55,6 +55,30 @@ test("the Kits screen lists the kits, grants, volumes and host folders", async (
   await expect(page.getByTestId("kit-row")).toHaveCount(3);
 });
 
+test("the name and the tag of each kit are in view in a narrow window", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 700 });
+  await page.goto("/#/kits");
+  await expect(page.getByTestId("kit-row")).toHaveCount(3);
+  const names = page.locator('[data-testid="kit-row"] .ref-main bdi, [data-testid="grant-row"] .ref-main bdi');
+  await expect(names).toHaveText(["docker:2", "gh-cli:1", "node-tools:1.4", "docker@a91f03d4c2b7", "node-tools@4b8e2f1c9a7d"]);
+  const cut = await names.evaluateAll((els) =>
+    els
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        const cell = el.closest("td")!.getBoundingClientRect();
+        return r.left < cell.left || r.right > cell.right || r.bottom > cell.bottom || r.height > 30;
+      })
+      .map((el) => el.textContent),
+  );
+  expect(cut).toEqual([]);
+  // The reference is under the display name, not beside it.
+  const row = page.getByTestId("kit-row").filter({ hasText: "Docker engine" });
+  const title = (await row.locator(".kit-name").boundingBox())!;
+  const ref = (await row.getByTestId("ref-name").boundingBox())!;
+  expect(ref.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+  await page.screenshot({ path: "test-results/screens/kits-narrow.png", fullPage: true });
+});
+
 test("an inspection turns off an optional capability and stores a grant", async ({ page }) => {
   await page.goto("/#/kits");
   const row = page.locator(`[data-testid="kit-row"][data-ref="${gh}"]`);

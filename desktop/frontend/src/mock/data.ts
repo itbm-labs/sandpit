@@ -675,7 +675,7 @@ export function demoState(now: number): MockState {
       {
         id: "grant-1",
         key: "ghcr.io/acme/kits/docker:2+ghcr.io/acme/kits/node-tools:1.4",
-        identity: "ghcr.io/acme/kits/node-tools:1.4 + ghcr.io/acme/kits/docker:2",
+        identity: `ghcr.io/acme/kits/docker@sha256:${"a91f03d4c2b7".padEnd(64, "0")} + ghcr.io/acme/kits/node-tools@sha256:${"4b8e2f1c9a7d".padEnd(64, "0")}`,
         approved_at: iso(now, 60 * 19),
         rejected: [kitType("port@1")],
         surface: ["network.runtime.allow: registry.npmjs.org:443", "privileged: true", "storage: /home/agent/.npm, /var/lib/docker"],
@@ -708,7 +708,7 @@ export function demoState(now: number): MockState {
     hostMounts: [
       {
         id: "hm-1",
-        identity: "ghcr.io/acme/kits/gh-cli:1",
+        identity: "ghcr.io/acme/kits/gh-cli",
         path: "/home/agent/.config/gh",
         host_path: "/home/dev/.local/share/sandpit/host-mounts/hm-1",
         in_use: false,

@@ -55,7 +55,10 @@ describe("Kits screen", () => {
     expect((within(kitRow(node)).getByRole("button", { name: `Remove ${node}` }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(kitRow(gh)).getByRole("button", { name: `Remove ${gh}` }) as HTMLButtonElement).disabled).toBe(false);
     const grant = screen.getByTestId("grant-row");
-    expect(grant.textContent).toContain(`${node} + ${docker}`);
+    const names = (row: HTMLElement) => within(row).getAllByTestId("ref-name").map((e) => e.textContent);
+    expect(names(kitRow(node))).toEqual(["node-tools:1.4ghcr.io/acme/kits"]);
+    // The grant has a line for each kit, and each one starts with its name.
+    expect(names(grant)).toEqual(["docker@a91f03d4c2b7ghcr.io/acme/kits", "node-tools@4b8e2f1c9a7dghcr.io/acme/kits"]);
     expect(grant.textContent).toContain("port@1");
     expect(Array.from(grant.querySelectorAll("li"), (li) => li.textContent)).toEqual([
       "network.runtime.allow: registry.npmjs.org:443",
@@ -66,6 +69,7 @@ describe("Kits screen", () => {
     expect(volumes).toHaveLength(2);
     expect((within(volumes[0]).getByRole("button", { name: "Remove the volume 0123456789abcdef" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByTestId("mount-row")[0].textContent).toContain("/home/agent/.config/gh");
+    expect(names(screen.getAllByTestId("mount-row")[0])).toEqual(["gh-clighcr.io/acme/kits"]);
     expect(screen.getByTestId("kit-builds-empty")).toBeTruthy();
     expect(mockCalls("KitService.Volumes").map((c) => c.args)).toEqual([[""]]);
     expect(mockCalls("KitService.HostMounts").map((c) => c.args)).toEqual([[""]]);

@@ -19,13 +19,14 @@ import { Ago } from "../../components/Ago.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
+import { RefName } from "../../components/RefName.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventNames, EventTypes, useEvents } from "../../lib/events.ts";
 import { formatBytes, plural } from "../../lib/format.ts";
-import { acceptedTypes, formatKitLine, kitName, shortType, sortKits } from "../../lib/kits.ts";
+import { acceptedTypes, formatKitLine, identityParts, shortType, sortKits } from "../../lib/kits.ts";
 import { type api, type BuildInfo, KitService, type KitGrant, type KitInspection, SandboxService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { BuildOutput, stateBadge } from "../templates/BuildOutput.tsx";
@@ -69,6 +70,22 @@ const MaxRows = 500;
 
 function InUse({ inUse }: { inUse: boolean | null | undefined }) {
   return inUse ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>;
+}
+
+/** MaxParts is the most kits of an identity that a row shows. A composition has at most 32 kits. */
+const MaxParts = 32;
+
+/** Identity shows the kits of a grant or of a host folder, one on each line. */
+function Identity({ value }: { value: unknown }) {
+  return (
+    <span className="kit-identity">
+      {identityParts(value)
+        .slice(0, MaxParts)
+        .map((ref, i) => (
+          <RefName key={i} value={ref} label="the reference of the kit" />
+        ))}
+    </span>
+  );
 }
 
 export default function KitsScreen() {
@@ -311,20 +328,13 @@ export default function KitsScreen() {
                 return (
                   <tr key={k.id} data-testid="kit-row" data-ref={cleanText(k.ref, Limits.path)}>
                     <td>
-                      <span className="cell-clip">
-                        <Untrusted value={kitName(k)} max={Limits.short} />
-                        {k.version ? (
-                          <span className="muted">
-                            {" "}
-                            <Untrusted value={k.version} max={64} />
-                          </span>
-                        ) : null}
-                      </span>
-                      {k.display_name ? (
-                        <span className="cell-clip mono muted">
-                          <Untrusted value={k.ref} max={Limits.path} />
+                      {k.display_name || k.version ? (
+                        <span className="kit-name">
+                          <Untrusted value={k.display_name} max={Limits.short} empty="" />{" "}
+                          <Untrusted value={k.version} max={64} empty="" className="muted" />
                         </span>
                       ) : null}
+                      <RefName value={k.ref} label="the reference of the kit" />
                       {k.description ? (
                         <span className="cell-clip muted kit-description">
                           <Untrusted value={k.description} max={300} />
@@ -424,9 +434,7 @@ export default function KitsScreen() {
               {grants.slice(0, MaxRows).map((g) => (
                 <tr key={g.id} data-testid="grant-row">
                   <td>
-                    <span className="cell-clip mono">
-                      <Untrusted value={g.identity} max={Limits.path} />
-                    </span>
+                    <Identity value={g.identity} />
                   </td>
                   <td>
                     <Ago value={g.approved_at} />
@@ -587,9 +595,7 @@ export default function KitsScreen() {
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip mono">
-                      <Untrusted value={m.identity} max={Limits.path} />
-                    </span>
+                    <Identity value={m.identity} />
                   </td>
                   <td className="num nowrap">{formatBytes(m.size_bytes)}</td>
                   <td>
