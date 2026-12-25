@@ -771,7 +771,7 @@ func TestCrashSaveStop(t *testing.T) {
 			// The sandbox ran before the save, so it runs again. A manager
 			// tries this one time (startAgain).
 			sb := te.crashBox()
-			if sb == nil || sb.State != StateRunning && !(twice && sb.State == StateStopped) {
+			if ok := sb != nil && (sb.State == StateRunning || twice && sb.State == StateStopped); !ok {
 				te.t.Fatalf("the save left the sandbox %+v", sb)
 			}
 			if sb.State == StateStopped {
