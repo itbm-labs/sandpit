@@ -21,10 +21,10 @@ export function columnsFor(width: number): SortKey[] {
   return all.filter((c) => {
     switch (c) {
       case "backend":
-        return width >= 960;
+        return width >= 920;
       case "cpu":
       case "memory":
-        return width >= 880;
+        return width >= 840;
       case "folder":
         return width >= 670;
       default:

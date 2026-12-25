@@ -393,15 +393,15 @@ func TestEditorOpenSSH(t *testing.T) {
 		t.Errorf("the sandbox is %s after ssh, want running", st)
 	}
 
-	// A new sandbox with the same name has a new host key: ssh refuses
-	// it. Setup pins the new key.
+	// A new sandbox with the same name has a new host key. The proxy gets it
+	// from the daemon and writes it into the known_hosts file.
 	d.MustRun(t, "rm", "-f", name)
 	d.Create(t, "shell", ws, "--name", name)
-	if r := c.run(t, c.ssh, alias, "--", "true"); r.Code == 0 || !strings.Contains(r.Stderr, "Host key verification failed") {
-		t.Errorf("ssh to the new sandbox with the old key: %s\nwant the host key check to fail", r)
+	if out := c.mustSSH(t, alias, "--", "echo new"); out != "new\n" {
+		t.Errorf("ssh to the new sandbox = %q", out)
 	}
 	d.MustRun(t, "editor", "setup", "--yes")
-	if out := c.mustSSH(t, alias, "--", "echo new"); out != "new\n" {
+	if out := c.mustSSH(t, alias, "--", "echo setup"); out != "setup\n" {
 		t.Errorf("ssh after setup = %q", out)
 	}
 
