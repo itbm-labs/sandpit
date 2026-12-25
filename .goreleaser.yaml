@@ -617,7 +617,8 @@ release:
   footer: |
     ## Install
 
-    On Linux and macOS:
+    Run this command on Linux. It also works on macOS when the files of this
+    release have `darwin` in their names:
 
     ```sh
     curl -fsSL https://github.com/itbm-labs/sandpit/releases/download/v{{ .Version }}/install.sh | sh -s -- --version {{ .Version }}
