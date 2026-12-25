@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
@@ -189,6 +190,14 @@ func (a *shutdownAgent) Serve(req guestproto.Request, st net.Conn) {
 // agent to stop at once, and that it does not use a default timeout.
 func TestStopTimeoutZero(t *testing.T) {
 	d := testDriver(t)
+	if os.Geteuid() != 0 {
+		// With no root, the driver connects with the help of sandpit-vmm
+		// (dialAgent).
+		if _, err := userns.NewPlan(); err != nil {
+			t.Skipf("no rootless plan for this user: %v", err)
+		}
+		d.opts.VMMPath, _ = testBinaries(t)
+	}
 	run := d.opts.Paths.SandboxRuntimeDir(testID)
 	guest := filepath.Join(run, vmmconf.GuestDir)
 	if err := os.MkdirAll(guest, 0o700); err != nil {
