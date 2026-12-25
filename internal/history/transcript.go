@@ -309,7 +309,7 @@ func (p *parser) claudeLine(b []byte) {
 }
 
 // claudeCommand returns the text of a slash command that Claude Code writes
-// as tags, for example "/model opus". It returns "" for a text that Claude
+// as tags, for example "/compact". It returns "" for a text that Claude
 // Code itself adds, and another text as it is.
 func claudeCommand(s string) string {
 	if t := strings.TrimSpace(s); strings.HasPrefix(t, "<local-command-") || strings.HasPrefix(t, "<system-reminder>") {
