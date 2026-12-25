@@ -915,9 +915,8 @@ func TestStreamLimit(t *testing.T) {
 	streamLimit = 1
 	defer func() { streamLimit = old }()
 	h := newHarness(t, testPolicy)
-	first := h.open(ipSSH + ":22") // waits in the sniffer
-	_ = first
-	time.Sleep(100 * time.Millisecond)
+	h.open(ipSSH + ":22") // waits in the sniffer
+	h.waitStreams(1)
 	second := h.open(ipSSH + ":22")
 	_ = second.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := second.Read(make([]byte, 1)); err == nil {

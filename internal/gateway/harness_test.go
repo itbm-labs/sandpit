@@ -33,6 +33,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // Test secrets. They are long enough for the injector.
@@ -444,10 +445,18 @@ func (h *harness) records(match func(audit.Record) bool) []audit.Record {
 	return out
 }
 
+// waitStreams waits until n streams of the sandbox have a place.
+func (h *harness) waitStreams(n int64) {
+	h.t.Helper()
+	waittest.Until(h.t, fmt.Sprintf("%d streams have a place", n), func() bool {
+		return h.gw.impl.state(h.sb.ID).streams.Load() == n
+	})
+}
+
 // waitRecord waits for an audit record that matches.
 func (h *harness) waitRecord(desc string, match func(audit.Record) bool) audit.Record {
 	h.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waittest.Limit)
 	for {
 		if rs := h.records(match); len(rs) > 0 {
 			return rs[0]
