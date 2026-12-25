@@ -198,6 +198,13 @@ func TestFindKey(t *testing.T) {
 	if k := mustKey(t, "agents.claude.version"); k.Type != TypeText || !slices.Equal(k.path, []string{"agents", "claude", "version"}) {
 		t.Errorf("agents.claude.version = %+v", k)
 	}
+	// The name of a model can have dots.
+	if k := mustKey(t, "usage.prices.some-2.5-pro*"); k.Type != TypeEntry || !slices.Equal(k.path, []string{"usage", "prices", "some-2.5-pro*"}) {
+		t.Errorf("usage.prices.some-2.5-pro* = %+v", k)
+	}
+	if k := mustKey(t, "usage.prices.some-2.5-pro.cache_read"); k.Type != TypeDecimal || !slices.Equal(k.path, []string{"usage", "prices", "some-2.5-pro", "cache_read"}) {
+		t.Errorf("usage.prices.some-2.5-pro.cache_read = %+v", k)
+	}
 	if k := mustKey(t, "credentials.rate_limits.my.secret"); k.Type != TypeRate || k.path[2] != "my.secret" {
 		t.Errorf("credentials.rate_limits.my.secret = %+v", k)
 	}
@@ -364,6 +371,45 @@ mcp:
 	}
 	if !slices.Equal(s.Hooks.Start, []string{absPath("/bin/a b"), absPath("/bin/c")}) || s.Agents["claude"].Template != "true" || s.MCPHelperIdleTimeout() != 0 {
 		t.Errorf("settings: %+v", s)
+	}
+}
+
+// The keys of the usage have types of their own, and the name of a model can
+// have dots.
+func TestSetUsageKeys(t *testing.T) {
+	p := writeSettings(t, "backend: gvisor\n")
+	for _, c := range []struct{ key, value string }{
+		{"usage.prices.some-2.5.input", "4"},
+		{"usage.prices.some-2.5.cache_read", "0.4"},
+		{"usage.prices.other*", `{"input": 1, "output": 2}`},
+		{"usage.budget.tokens", "20M"},
+		{"usage.budget.cost_usd", "2.5"},
+		{"history.keep", "false"},
+		{"notifications.events", "[]"},
+	} {
+		if err := SetKey(p, mustKey(t, c.key), []string{c.value}); err != nil {
+			t.Fatalf("%s: %v", c.key, err)
+		}
+	}
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := s.Usage.Prices["some-2.5"]; m.Input != 4 || m.CacheRead == nil || *m.CacheRead != 0.4 || s.Usage.Prices["other*"].Output != 2 {
+		t.Errorf("prices: %+v", s.Usage.Prices)
+	}
+	if s.Usage.Budget.Tokens != 20_000_000 || s.Usage.Budget.CostUSD != 2.5 || s.HistoryKept() || s.Notifications.Wants(NotifyFinished) {
+		t.Errorf("settings: %+v %v %+v", s.Usage.Budget, s.HistoryKept(), s.Notifications)
+	}
+	for key, want := range map[string]string{"usage.budget.tokens": "0", "usage.budget.cost_usd": "0", "usage.budget.action": "alert", "history.keep": "true", "notifications.desktop": "auto"} {
+		if v, err := mustKey(t, key).Value(Defaults().Resolved()); err != nil || v.Text != want {
+			t.Errorf("the default of %s = %q, %v; want %q", key, v.Text, err, want)
+		}
+	}
+	for key, value := range map[string]string{"usage.budget.tokens": "lots", "usage.budget.cost_usd": "1e3", "usage.prices.x.input": "NaN", "usage.prices.x": "5"} {
+		if err := SetKey(p, mustKey(t, key), []string{value}); err == nil {
+			t.Errorf("SetKey(%s, %s): no error", key, value)
+		}
 	}
 }
 

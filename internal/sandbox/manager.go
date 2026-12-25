@@ -29,6 +29,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guardstore"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/history"
 	"github.com/itbm-labs/sandpit/internal/hosttz"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/mirror"
@@ -278,6 +279,13 @@ type manager struct {
 	// Guarded by opMu.
 	opChange chan struct{}
 
+	// present has the terminals that are attached to the agents
+	// (presence.go).
+	present presence
+
+	// hist holds the conversations of the agents (history.go).
+	hist *history.Store
+
 	checkMu sync.Mutex
 	checks  map[string]*checkState
 
@@ -473,6 +481,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	// The staging folders of the imports that a stopped daemon left
 	// (move_import.go).
 	m.cleanImportDir()
+	m.openHistory()
 	if m.tpl != nil {
 		m.tpl.SetInUse(m.digestInUse)
 	}
@@ -495,6 +504,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	// The helper sandboxes follow their sandboxes (mcphelper.go).
 	m.goBackground(m.helperLoop)
 	m.goBackground(m.hostDiskLoop)
+	m.goBackground(m.historyLoop)
 	// The limit of the build cache can be smaller than at the last run.
 	m.goBackground(m.trimBuildCache)
 	m.goBackground(m.guardPruneLoop)
@@ -734,6 +744,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		e.sb.State, e.sb.Error, e.sb.StartedAt, e.sb.Repair, e.sb.StartAgain = state, msg, startedAt, repair, startAgain
 		if state != StateStopped || reason != "" {
 			e.sb.StopReason = reason
+		}
+		if state == StateRunning {
+			e.sb.History = nil
 		}
 		e.sb.settle()
 		m.mu.Unlock()
@@ -1053,6 +1066,7 @@ func (m *manager) snapshot(e *entry) (*Sandbox, agentState) {
 func (m *manager) answer(e *entry) *Sandbox {
 	sb, _ := m.snapshot(e)
 	m.fillPorts(e, sb)
+	sb.HistoryGap = m.historyGap(sb)
 	return sb
 }
 
@@ -1117,6 +1131,9 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	if e.sb.State == StateRunning && oldState != StateRunning {
 		// A start counts as a use.
 		e.sb.LastUsedAt = time.Now()
+	}
+	if e.sb.State == StateRunning {
+		e.sb.History = nil // the agent can write from now on
 	}
 	changed := e.sb.State != oldState || e.sb.Error != oldErr
 	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
@@ -1294,6 +1311,8 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	sb.SharedWith = m.sharedWith(sb)
 	m.refreshHostFiles(e, sb)
 	sb.Guard = m.guardInfo(sb.ID)
+	sb.AgentStatus = m.runningAgentStatus(e)
+	sb.HistoryGap = m.historyGap(sb)
 	return sb, nil
 }
 
@@ -1433,6 +1452,8 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		m.fillPorts(e, sb)
 		sb.SharedWith = m.sharedWith(sb)
 		sb.Guard = m.guardInfo(sb.ID)
+		sb.AgentStatus = m.runningAgentStatus(e)
+		sb.HistoryGap = m.historyGap(sb)
 		out = append(out, sb)
 	}
 	if f.Usage {

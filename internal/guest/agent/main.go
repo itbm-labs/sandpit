@@ -141,6 +141,9 @@ type agent struct {
 	kit kitRuntime
 	// limited holds the features that work only in part in this guest.
 	limited limitedSet
+	// state is the state of the agent session (agentstate.go), or nil.
+	// A boot step sets it.
+	state atomic.Pointer[stateWatch]
 	// display is the display supervisor (display.go), or nil. displayMu
 	// guards it.
 	displayMu sync.Mutex
@@ -360,6 +363,7 @@ func (a *agent) boot() {
 	a.bootStep("start the BROWSER shim", a.startBrowser)
 	a.bootStep("make the xdg-open helper of open-url", a.bootKitOpenURL)
 	a.bootStep("make the clipboard helpers of clipboard", a.bootKitClipboard)
+	a.bootStep("prepare the state of the agent", a.bootAgentState)
 	a.bootStep("make the kit folder", a.bootKitDir)
 	a.bootStep("write the seed files", a.writeSeeds)
 	a.bootStep("write the TOML keys", a.writeTOMLKeys)
@@ -639,6 +643,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.reviewSync(st)
 	case guestproto.OpBrowserAccept:
 		a.browserAccept(req, st)
+	case guestproto.OpAgentState:
+		a.agentState(st)
 	case guestproto.OpAgentFiles:
 		a.agentFiles(req, st)
 	case guestproto.OpAgentEnv:

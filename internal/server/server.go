@@ -126,6 +126,12 @@ type Options struct {
 	Org OrgPolicy
 	// Sinks are the event sinks.
 	Sinks SinkService
+	// Notifications makes the notifications about the agents. With nil,
+	// SystemInfo has no notifications.
+	Notifications NotificationService
+	// Usage has the tokens of the agents and the budgets. With nil, its
+	// endpoints give not_implemented.
+	Usage UsageService
 	// Plugins lists the driver plug-ins.
 	Plugins PluginLister
 	// DaemonID is the stable ID of this daemon, for

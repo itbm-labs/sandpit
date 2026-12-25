@@ -20,6 +20,8 @@ import type {
   AgentUpdate,
   Approval,
   ApprovalAnswer,
+  Budget,
+  BudgetStatus,
   BuildCacheClear,
   CustomSecretSpec,
   DaemonSettings,
@@ -33,6 +35,7 @@ import type {
   Health,
   GuardAlert,
   GuardChange,
+  HistoryEntry,
   HostMount,
   Kit,
   KitGrant,
@@ -95,6 +98,7 @@ import type {
   Token,
   TokenCreate,
   TokenCreated,
+  UsageReport,
   Volume,
 } from "./generated/types.js";
 import type { Duplex } from "node:stream";
@@ -245,6 +249,10 @@ export type PolicyLogParams = Query<"getPolicyLog">;
 export type PolicyConnectionsParams = Query<"listPolicyConnections">;
 /** The filters of listHostMounts. */
 export type ListHostMountsParams = Query<"listHostMounts">;
+/** The filters of listHistory. */
+export type ListHistoryParams = Query<"listHistory">;
+/** The filters of usage. */
+export type UsageParams = Query<"getUsage">;
 /** The filters of listVolumes. */
 export type ListVolumesParams = Query<"listVolumes">;
 /** The filters of listGuardAlerts. */
@@ -1872,6 +1880,85 @@ export class Sandpit {
         signal: o.signal,
       }),
     );
+  }
+
+  // The conversations of the agents that the daemon keeps.
+
+  /**
+   * listHistory lists the conversations of the agents that the daemon
+   * keeps on its host, the last one first. The titles come from sandboxes:
+   * escape the control characters before you show them on a terminal.
+   */
+  async listHistory(params: ListHistoryParams = {}, o: CallOptions = {}): Promise<HistoryEntry[]> {
+    return (await this.#json(200, this.api.GET("/v1/history", { params: { query: params }, signal: o.signal }))).items;
+  }
+
+  /** removeHistory removes a conversation from the host. It does not change a sandbox. */
+  async removeHistory(id: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/history/{id}", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * historyTranscript returns a conversation as Markdown (UTF-8). The text
+   * comes from a sandbox, so do not trust it, and it can have secrets.
+   * Cancel the stream if you do not read it to the end.
+   */
+  async historyTranscript(id: string, o: CallOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.fetch(`/v1/history/${encodeURIComponent(id)}/transcript`, { signal: o.signal });
+    return okStream(res, o.signal);
+  }
+
+  /**
+   * historyFiles returns the files of a conversation as a tar stream. The
+   * names are the paths in the home folder of the agent. Cancel the stream
+   * if you do not read it to the end.
+   */
+  async historyFiles(id: string, o: CallOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.fetch(`/v1/history/${encodeURIComponent(id)}/files`, { signal: o.signal });
+    return okStream(res, o.signal);
+  }
+
+  /**
+   * restoreHistory copies a conversation to a running sandbox with the same
+   * agent. The text can hold instructions of an attacker for the agent, so
+   * call it only when the user asks for it.
+   */
+  async restoreHistory(id: string, sandbox: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(
+      this.api.POST("/v1/history/{id}/restore", { params: { path: { id } }, body: { sandbox }, signal: o.signal }),
+    );
+  }
+
+  // The tokens and the cost of the agents.
+
+  /**
+   * usage returns the tokens and the estimated cost of the agents. The
+   * default is one item for each sandbox, for all days. since is a time as
+   * an RFC 3339 text. A cost is an estimate and not an invoice.
+   */
+  async usage(params: UsageParams = {}, o: CallOptions = {}): Promise<UsageReport> {
+    return this.#json(200, this.api.GET("/v1/usage", { params: { query: params }, signal: o.signal }));
+  }
+
+  /** sandboxBudget returns the budget of a sandbox and its use. */
+  async sandboxBudget(id: string, o: CallOptions = {}): Promise<BudgetStatus> {
+    return this.#json(200, this.api.GET("/v1/sandboxes/{id}/budget", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * putSandboxBudget gives a sandbox its own budget. A budget with no limit
+   * turns the budget of the settings off for the sandbox.
+   */
+  async putSandboxBudget(id: string, budget: Budget, o: CallOptions = {}): Promise<BudgetStatus> {
+    return this.#json(
+      200,
+      this.api.PUT("/v1/sandboxes/{id}/budget", { params: { path: { id } }, body: budget, signal: o.signal }),
+    );
+  }
+
+  /** deleteSandboxBudget removes the budget of a sandbox itself. The budget of the settings applies again. */
+  async deleteSandboxBudget(id: string, o: CallOptions = {}): Promise<BudgetStatus> {
+    return this.#json(200, this.api.DELETE("/v1/sandboxes/{id}/budget", { params: { path: { id } }, signal: o.signal }));
   }
 
   // The alerts of the workspace guards.

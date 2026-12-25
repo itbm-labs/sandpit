@@ -1337,6 +1337,78 @@ Risks that stay:
   copies stay in the memory of the process until the Go runtime uses the
   memory again.
 
+## Agent status and notifications
+
+The state of an agent and its message come from programs in the sandbox.
+See [Agent status and notifications](agent-status.md).
+
+- The daemon accepts only the states that it knows. It uses the state only
+  to inform you, and never for a security decision.
+- A message has one line with at most 200 characters. It has no control
+  characters, no bidirectional controls and no invisible characters.
+- The CLI takes the notification sequences of the agent out of its output.
+  It writes a new sequence with clean text and with the name of the sandbox.
+- The daemon limits the notifications of each sandbox and of all sandboxes.
+- The event sinks do not get the message.
+- A client on another computer cannot turn off the notifications of this
+  computer.
+
+Risks that stay:
+
+- A program in the sandbox can tell a wrong state or a misleading message.
+  Look at the terminal of the agent before you act on a message.
+- The message can have a part of your conversation with the agent. Your
+  desktop can show it on the lock screen. A `hooks.notify` program gets it
+  too.
+
+## Conversation history
+
+The daemon copies the conversations of the agents to the host before a
+sandbox stops or goes. See [Conversation history](history.md).
+
+- The daemon takes only regular files with known names, and ignores links.
+  A name from the sandbox is never the name of a file on the host.
+- There are limits for each file, each sandbox and the whole history. They
+  count the space on the disk and the number of the conversations. One
+  sandbox cannot push out the conversations of the others.
+- The copy takes at most 10 seconds. When Sandpit stops a sandbox because of
+  its disk limit, it copies nothing.
+- The conversation of one sandbox does not replace a conversation of
+  another sandbox, except when it only adds text to it.
+- Only your user can read the files. The API needs the scope `run`.
+- A conversation goes to a sandbox only when you ask for it. No agent on
+  the host reads the history.
+- The Markdown of a conversation has no control characters.
+
+Risks that stay:
+
+- A conversation can have secrets that the agent read or that you typed.
+  The files on the host are not encrypted. To keep no conversations, set
+  `history.keep: false`.
+- A conversation can hold instructions of an attacker. When you continue
+  it, the agent of the new sandbox reads them.
+- A program in the sandbox can change a conversation before the copy.
+
+## Tokens and budgets
+
+The gateway counts the tokens in the answers of the model APIs. See
+[Tokens, cost and budgets](usage.md).
+
+- The daemon stores only numbers, times and names. It never stores or logs
+  the text of a request or an answer.
+- The counter reads a copy of the bytes with a fixed amount of memory. It
+  does not change the answer and does not wait for its end.
+- The name of a model comes from the answer. Sandpit keeps it only when it
+  has the form of a name.
+
+A budget protects you from a high cost by mistake. It is not a wall
+against a hostile program:
+
+- The gateway counts and blocks only the traffic that it decrypts. A
+  program with its own key can send requests that Sandpit does not count.
+- A program can send a request with a wrong form, so that its numbers are
+  missing. Set a limit in the account of the provider too.
+
 ## Check the isolation yourself
 
 `sandpit doctor --isolation` tests the promises of this page on your

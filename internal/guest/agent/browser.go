@@ -173,12 +173,18 @@ func openDirNoFollow(dir string) (int, error) {
 	return fd, nil
 }
 
-// listenBrowser makes the socket folder dir with mode 0755, and listens on
-// the socket in it with mode 0666. The folder can exist, for example as a
-// tmpfs mount, but it must not be a symbolic link. The folder belongs to
-// the user of sandpit-init, so that no other user can change the socket
-// or the shim.
+// listenBrowser listens on the socket of the BROWSER shim in the folder
+// dir.
 func listenBrowser(dir string) (*net.UnixListener, error) {
+	return listenSocketDir(dir, filepath.Base(guestproto.BrowserSocket))
+}
+
+// listenSocketDir makes the socket folder dir with mode 0755, and listens
+// on the socket name in it with mode 0666. The folder can exist, for
+// example as a tmpfs mount, but it must not be a symbolic link. The folder
+// belongs to the user of sandpit-init, so that no other user can change the
+// socket or the shim.
+func listenSocketDir(dir, name string) (*net.UnixListener, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
 	}
@@ -202,7 +208,6 @@ func listenBrowser(dir string) (*net.UnixListener, error) {
 	if err := unix.Fchmod(fd, 0o755); err != nil {
 		return nil, fmt.Errorf("set the mode of %s: %w", dir, err)
 	}
-	name := filepath.Base(guestproto.BrowserSocket)
 	sock := filepath.Join(dir, name)
 	// An earlier boot can leave a socket. Remove only a socket.
 	switch err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); {

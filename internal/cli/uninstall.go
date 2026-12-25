@@ -47,6 +47,7 @@ const uninstallHelp = `removes all that Sandpit keeps for your user:
   - the secrets, also the ones in the keychain
   - the settings, the agent files, the policy, the API tokens and the
     saved hosts
+  - the conversation history and the token counts
   - the user service of the daemon, and the Include line of sandpit editor
     in ~/.ssh/config
   - the logs, and the folders of Sandpit
@@ -288,7 +289,7 @@ func (p *uninstallPlan) lines() []string {
 		add("%s: %s", plural(len(p.secrets), "secret"), someNames(p.secrets))
 	}
 	if len(p.folders) > 0 {
-		add("the settings, the agent files, the network policy, the hooks, the API tokens, the saved hosts and the logs")
+		add("the settings, the agent files, the network policy, the hooks, the API tokens, the saved hosts, the conversation history, the token counts and the logs")
 	}
 	if p.service != nil && !p.custom {
 		add("%s", p.serviceText())

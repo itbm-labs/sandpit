@@ -219,17 +219,22 @@ func changesCell(sb *api.Sandbox) string {
 	return s
 }
 
-// printSandboxTable writes the table of ls. The columns CHANGES and ALERTS are
-// there only when a sandbox has something in them. hidden is the number of
-// stopped sandboxes that the table does not have, and total the number of all
-// sandboxes.
+// printSandboxTable writes the table of ls. The columns ACTIVITY, CHANGES and
+// ALERTS are there only when a sandbox has something in them. hidden is the
+// number of stopped sandboxes that the table does not have, and total the
+// number of all sandboxes.
 func (a *app) printSandboxTable(list []api.Sandbox, hidden, total int) error {
-	head := []string{"NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "PORTS", "LAST USED", "CREATED"}
-	some, alerts := false, false
+	head := []string{"NAME", "AGENT", "STATE"}
+	some, alerts, activity := false, false, false
 	for i := range list {
+		activity = activity || activityText(list[i].AgentStatus) != ""
 		some = some || changesCell(&list[i]) != ""
 		alerts = alerts || alertsCell(&list[i]) != ""
 	}
+	if activity {
+		head = append(head, "ACTIVITY")
+	}
+	head = append(head, "MODE", "WORKSPACE", "BACKEND", "PORTS", "LAST USED", "CREATED")
 	if some {
 		head = append(head, "CHANGES")
 	}
@@ -248,7 +253,11 @@ func (a *app) printSandboxTable(list []api.Sandbox, hidden, total int) error {
 		if sb.Builder != nil {
 			agent = "builder"
 		}
-		row := []string{sb.Name, agent, stateText(sb), string(sb.Mode), str(sb.Workspace), sb.Backend, portList(sb), lastUsed(sb), ago(sb.CreatedAt)}
+		row := []string{sb.Name, agent, stateText(sb)}
+		if activity {
+			row = append(row, activityText(sb.AgentStatus))
+		}
+		row = append(row, string(sb.Mode), str(sb.Workspace), sb.Backend, portList(sb), lastUsed(sb), ago(sb.CreatedAt))
 		if some {
 			row = append(row, changesCell(sb))
 		}

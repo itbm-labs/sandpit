@@ -45,6 +45,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/mcpgw"
 	"github.com/itbm-labs/sandpit/internal/mirror"
+	"github.com/itbm-labs/sandpit/internal/notifier"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/paths"
@@ -56,6 +57,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/server"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/internal/usage"
 	"github.com/itbm-labs/sandpit/internal/version"
 )
 
@@ -221,6 +223,12 @@ type daemon struct {
 	// sinks are the event sinks (sinks.go). close stops them after the
 	// other parts, so that they get the last events.
 	sinks *eventSinks
+	// notifier makes the notifications about the agents. notifierStop
+	// ends it, and close calls it before the manager closes.
+	notifier     *notifier.Notifier
+	notifierStop func()
+	// usage counts the tokens of the agents and has the budgets.
+	usage *usage.Store
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -482,7 +490,18 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Rejections: rejections,
 		Settings:   d.live.Get,
 	})
+	// The tokens of the agents and the budgets of the sandboxes. The
+	// gateway counts, and the API shows the numbers.
+	d.usage, err = usage.Open(p.UsageDir(), usage.Options{
+		Settings: func() config.Usage { return d.live.Get().Usage },
+		Alerts:   d.bus,
+		Logger:   log.With("part", "usage"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the usage counter: %w", err)
+	}
 	gw, err := newGateway(gateway.Options{
+		Usage:         d.usage,
 		Policy:        d.policy,
 		Approvals:     d.appr,
 		Audit:         d.audit,
@@ -514,6 +533,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	d.mgrClose = mcancel
 	// A removed sandbox loses its rate limit buckets.
 	go rateLimits.Watch(mctx, d.bus)
+	// A removed sandbox loses its budget, and its usage stays.
+	go d.usage.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
 	userAgents := agentdef.NewStore(p.AgentsDir())
@@ -579,6 +600,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
 	}
 	link.set(d.manager)
+	d.startNotifier()
 
 	// The MCP gateway: the server definitions, the broker, and the paths
 	// to the MCP servers. A remote server gets the requests through the
@@ -680,6 +702,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Plugins: d.plugins,
 		// GET /v1/system/sinks and the sink credentials.
 		Sinks: d.sinks,
+		// The notifications of SystemInfo, and the desktop app that shows
+		// them.
+		Notifications: d.notifier,
+		// GET /v1/usage and the budgets.
+		Usage: d.usage,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -777,6 +804,10 @@ func (d *daemon) close() {
 	d.reloadMu.Lock()
 	d.closing = true
 	d.reloadMu.Unlock()
+	if d.notifierStop != nil {
+		d.notifierStop()
+		d.notifierStop = nil
+	}
 	// Before the manager: the MCP gateway closes its upstreams, and so
 	// stops the processes in the helper sandboxes.
 	if d.mcp != nil {
@@ -826,6 +857,14 @@ func (d *daemon) close() {
 	if d.gw != nil {
 		d.gw.FlushRecords()
 		d.gw = nil
+	}
+	// After the manager: no sandbox sends more requests. Before the sinks: an
+	// alert of a budget goes to them.
+	if d.usage != nil {
+		if err := d.usage.Close(); err != nil {
+			d.log.Warn("save the usage of the agents", "error", err)
+		}
+		d.usage = nil
 	}
 	if d.audit != nil {
 		if err := d.audit.Close(); err != nil {

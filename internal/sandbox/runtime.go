@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentstate"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -118,6 +119,10 @@ type runtime struct {
 	hsess      *helperproto.Session
 	stats      *statsCall
 	guestStats *guestStatsCall
+
+	// agent is what the agent does now (agentstate.go), or nil. It is
+	// guarded by manager.mu.
+	agent *agentstate.Status
 
 	sessOnce sync.Once
 	stopOnce sync.Once
@@ -275,7 +280,7 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 	limitedDone, portsDone := make(chan struct{}), make(chan struct{})
 	rt.opened = []<-chan struct{}{limitedDone, portsDone}
 	e.rt = rt
-	n := 7 // helperLoop, logLoop, fsLoop, clockLoop, readyLoop, and the two calls at the end
+	n := 8 // helperLoop, logLoop, fsLoop, agentStateLoop, clockLoop, readyLoop, and the two calls at the end
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -337,6 +342,7 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	rt.goRun(rt.agentStateLoop)
 	if inReview {
 		rt.goRun(rt.reviewLoop)
 	}

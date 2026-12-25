@@ -50,6 +50,7 @@ type displayMsg struct {
 type detailKeys struct {
 	next, prev                         key.Binding
 	attach, resume, shell, start, stop key.Binding
+	usage                              key.Binding
 	// parts shows next and prev as one item of the short help. The view
 	// does not use it to match keys.
 	parts key.Binding
@@ -97,6 +98,7 @@ func newDetailView(e *env, name string) *detailView {
 		shell:  key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "shell"), key.WithDisabled()),
 		start:  key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
 		stop:   key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "stop")),
+		usage:  key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "tokens and cost")),
 		parts:  key.NewBinding(key.WithKeys("left", "right", "h", "l"), key.WithHelp("←/→", "part")),
 	}
 	v.keyMap.attach.SetEnabled(attach)
@@ -142,7 +144,7 @@ func (v *detailView) fullKeys() []key.Binding {
 	out := []key.Binding{k.prev, k.next}
 	switch v.part {
 	case partInfo:
-		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
+		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop, k.usage)
 	case partNetwork:
 		out = append(out, v.log.fullKeys()...)
 	case partPorts:
@@ -352,6 +354,8 @@ func (v *detailView) infoKey(k tea.KeyPressMsg) tea.Cmd {
 	}
 	name := termtext.OneLine(v.name, maxText)
 	switch {
+	case key.Matches(k, km.usage):
+		return openView(newUsageView(v.e, v.name))
 	case key.Matches(k, km.attach) && km.attach.Enabled():
 		return attachSandbox(v.e, v.name, SessionAgent)
 	case key.Matches(k, km.resume) && km.resume.Enabled():
@@ -426,6 +430,9 @@ func (v *detailView) infoView(w, h int) string {
 		lines = append(lines, truncate("  "+pad("State", 11)+" ", w)+st.state(sb.State).Render(state))
 	}
 	add("Agent", termtext.OneLine(sb.Agent, maxText))
+	act, msg := v.e.activityFields(&sb)
+	add("Activity", act)
+	add("Message", msg)
 	add("Backend", termtext.OneLine(sb.Backend, maxText))
 	add("Template", termtext.OneLine(sb.Template.Ref, maxText))
 	add("Mode", termtext.OneLine(string(sb.Mode), maxText))

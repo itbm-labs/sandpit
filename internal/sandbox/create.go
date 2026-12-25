@@ -612,6 +612,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		sb.Repair = RepairRemove
 	}
 	mv.moveShadowDirs(sb)
+	if mv == nil {
+		// The disk is new, so it has no conversations.
+		sb.History = &HistoryState{Complete: true}
+	}
 	setHelperFields(sb, req.helper)
 	if req.Builder != nil {
 		sb.Builder = m.newBuilderInfoLocked(req.Builder, tplRef, beName)

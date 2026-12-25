@@ -1369,6 +1369,7 @@ Built-in rule IDs:
 | `builtin:credential-rate-limit` | A credential binding of the sandbox is over its rate limit (`credentials.rate_limits`). The gateway did not send the request. It answers with HTTP 429 and a `Retry-After` header. An MCP call gets the MCP error `-32003`. See [Credentials](credentials.md). |
 | `builtin:credential-place` | The request has the placeholder of a custom secret only in a place where the gateway does not write the value, for example in the body. See [Places of a custom secret](credentials.md#places-of-a-custom-secret). |
 | `builtin:only-injected` | The setting `credentials.only_injected` is on, and the request does not have the credential of the gateway. See [Keys that are not yours](#keys-that-are-not-yours). |
+| `builtin:usage-budget` | The sandbox used its budget, and the budget has the action `block`. The gateway did not send the request to the model API. It answers with HTTP 400 and the error object of the API. See [Budgets](usage.md#budgets). |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |

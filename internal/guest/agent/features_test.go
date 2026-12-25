@@ -30,6 +30,7 @@ var optionalOps = []optionalOp{
 	{guestproto.OpReviewBoot, guestproto.FeatureReviewScan, guestproto.Request{}},
 	{guestproto.OpReviewSync, guestproto.FeatureReviewSync, guestproto.Request{}},
 	{guestproto.OpBrowserAccept, guestproto.FeatureBrowser, guestproto.Request{}},
+	{guestproto.OpAgentState, guestproto.FeatureAgentState, guestproto.Request{}},
 	{guestproto.OpAgentFiles, guestproto.FeatureAgentFiles, guestproto.Request{Files: []guestproto.AgentFile{{Path: "f"}}}},
 	{guestproto.OpAgentEnv, guestproto.FeatureAgentEnv, guestproto.Request{}},
 	{guestproto.OpAgentConversation, guestproto.FeatureAgentConversation, guestproto.Request{Find: []guestproto.ConversationFind{{Glob: ".claude/*"}}}},

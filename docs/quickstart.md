@@ -176,6 +176,10 @@ When the agent ends, for example with `/exit` in Claude Code, `sandpit run`
 returns the exit code of the agent. The sandbox still runs. The last line
 shows the command that stops it.
 
+While the agent works, you can do other work. When the agent waits for you
+or finishes, Sandpit shows a notification. `sandpit ls` shows what each
+agent does now. See [Agent status and notifications](agent-status.md).
+
 ## Watch the network traffic
 
 1. Open a second terminal.
@@ -262,6 +266,16 @@ $ sandpit rm claude-my-app
 This command removes the sandbox, its disk, its sandbox rules and its
 sandbox secrets. It does not change the files in your workspace. If the
 sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
+
+The conversations of the agent stay on your computer. To continue the last
+one in a new sandbox, run this command in the same folder:
+
+```console
+$ sandpit run claude --continue
+```
+
+To remove the conversations too, use `sandpit rm --forget-history`. See
+[Conversation history](history.md).
 
 ## Other ways to start a sandbox
 
@@ -613,6 +627,12 @@ prompt.
   protection, worktrees and file watchers.
 - [Credentials](credentials.md) explains the services, OAuth logins, custom
   secrets and SSH agent forwarding.
+- [Agent status and notifications](agent-status.md) explains how you know
+  which agent needs you.
+- [Conversation history](history.md) explains how to read and continue the
+  conversations of an agent after you remove its sandbox.
+- [Tokens, cost and budgets](usage.md) explains what the agents use, and
+  how to set a limit.
 - [Environment files](environment-files.md) explains `sandpit.yaml`.
 - [The desktop app](desktop.md) explains the app for your desktop.
 - [Published ports](ports.md) explains how to reach a server in a sandbox.

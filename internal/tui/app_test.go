@@ -668,13 +668,18 @@ func TestRemovePrompt(t *testing.T) {
 	sb.Mode = api.Direct
 	sb.Review = &api.ReviewInfo{Pending: 3}
 	got = strings.Join(tab.removePrompt(sb).lines, "\n")
-	if strings.Contains(got, "stops it first") || strings.Contains(got, "clone") || !strings.Contains(got, "(3 changes)") {
+	if strings.Contains(got, "stops it first") || strings.Contains(got, "clone") || !strings.Contains(got, "(3 changes)") || strings.Contains(got, "conversations") {
 		t.Errorf("lines of a stopped sandbox = %q", got)
 	}
 	sb.Worktree = &api.WorktreeInfo{Repository: "/src", Branch: "x"}
 	got = strings.Join(tab.removePrompt(sb).lines, "\n")
 	if want := `The Git worktree and its branch stay on the host. To remove them too, use sandpit rm --worktree evil\x1bname.`; !strings.Contains(got, want) {
 		t.Errorf("lines of a sandbox with a worktree = %q, want %q", got, want)
+	}
+	gap := "The history can miss conversations of the agent."
+	sb.HistoryGap = &gap
+	if got = strings.Join(tab.removePrompt(sb).lines, "\n"); !strings.Contains(got, gap+"\nTo copy the conversations first,") {
+		t.Errorf("lines of a sandbox with lost conversations = %q", got)
 	}
 }
 

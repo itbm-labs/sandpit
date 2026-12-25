@@ -307,6 +307,7 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 	c := &useConn{Conn: st, done: m.use(e)}
 	if gid == guestproto.AgentExecID {
 		c.resized = m.logBook(e).resize
+		return m.present.attach(sb.ID, c), nil
 	}
 	return c, nil
 }

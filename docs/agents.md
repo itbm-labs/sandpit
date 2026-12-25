@@ -166,6 +166,10 @@ $ sandpit run claude --continue
 ```
 
 - When the sandbox is stopped, the command starts it first.
+- When the command makes a new sandbox, the sandbox first gets the last
+  conversation of this agent in the folder from the
+  [conversation history](history.md). This works for Claude Code, Codex,
+  Gemini CLI and Copilot CLI.
 - When the agent has no conversation in this sandbox, it starts a new one,
   and a line tells you so. Claude Code also does this when the only
   conversation is from `--prompt`. To continue that one, use `--prompt TEXT

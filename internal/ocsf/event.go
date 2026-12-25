@@ -40,6 +40,8 @@ var eventTypes = []string{
 	events.TypeOrgPolicy,
 	events.TypeDisplayConnected,
 	events.TypeDisplayDisconnected,
+	events.TypeAgentState,
+	events.TypeNotification,
 }
 
 // EventTypes returns the event types that FromEvent maps, in a fixed
@@ -169,6 +171,7 @@ var alertTitles = map[string]string{
 	events.AlertDriverPlugin:     "Driver plug-in failure",
 	events.AlertAuthBlocked:      "Authentication blocked",
 	events.AlertCredentialRate:   "Credential rate limit",
+	events.AlertUsageBudget:      "Usage budget",
 
 	events.AlertCredentialRejected: "Credential refused by a server",
 	events.AlertOwnCredential:      "Credential that is not from the gateway",

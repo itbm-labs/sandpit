@@ -1405,6 +1405,19 @@ export interface TerminalInfo {
 }
 
 /**
+ * UsageData is a usage report with the sentences that go below it.
+ */
+export interface UsageData {
+    "report": api$0.UsageReport | null;
+
+    /**
+     * Notes tell what the numbers do not have, for example models with no
+     * price. Show them with the numbers: a cost is only an estimate.
+     */
+    "notes": string[] | null;
+}
+
+/**
  * UsagePoint is one sample of the resources of a running sandbox. A value
  * that the daemon could not measure is not set.
  */

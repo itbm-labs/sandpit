@@ -63,6 +63,12 @@ Work with sandboxes:
 - [Display](display.md): give a sandbox a virtual screen.
 - [Editors](editors.md): open a sandbox in VS Code, Cursor or a similar
   editor.
+- [Agent status and notifications](agent-status.md): see which agent needs
+  you, and wait for an agent in a script.
+- [Conversation history](history.md): read and continue a conversation after
+  its sandbox is gone.
+- [Tokens, cost and budgets](usage.md): see what the agents use, and set a
+  limit.
 - [Terminal dashboard](tui.md): use `sandpit tui`.
 - [Desktop app](desktop.md): install and use the app.
 

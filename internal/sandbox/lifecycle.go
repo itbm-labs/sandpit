@@ -563,6 +563,8 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Sudo:           true,
 			SSHAgent:       sshForwarding(sb),
 			Browser:        browser,
+			AgentState:     sb.Helper == nil,
+			AgentHooks:     sb.Helper == nil && m.settings().AgentHooksEnabled(),
 			Review:         reviewConfig(sb),
 			RegistryMirror: registryMirror,
 			Display:        displayConfig(sb),
@@ -795,7 +797,8 @@ func helperRuns(ctx context.Context, drv backend.Driver, id string) bool {
 	return err == nil && st.State == backend.StateRunning
 }
 
-// doStop stops a sandbox. The caller holds the operation lock.
+// doStop copies the conversations of the agent to the host and stops a
+// sandbox. The caller holds the operation lock.
 func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) error {
 	return m.doStopFor(ctx, e, timeout, "", "")
 }
@@ -804,6 +807,13 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 // the reason and msg at the start of the stop, because a client asks for
 // them when its session ends, and that is before the end of the stop.
 func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration, reason, msg string) error {
+	var hist *HistoryState
+	// A stop with a timeout of 0 kills the guest at once. At the disk limit,
+	// a copy of the conversations gives the guest more time to write, and it
+	// needs space on the same host disk.
+	if timeout > 0 && reason != StopReasonDiskLimit {
+		hist = m.saveHistory(ctx, e)
+	}
 	sb, _ := m.snapshot(e)
 	if sb.Repair == RepairStateFile {
 		return checkRepair(sb)
@@ -868,6 +878,7 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 		m.logBook(e).endRun()
 		m.update(e, func(s *Sandbox) {
 			s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{}
+			s.History = hist
 		})
 		return xerr
 	}
@@ -876,6 +887,7 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 		// A Git directory that the guard could not verify stays in the
 		// error of the stopped sandbox.
 		s.State, s.Error, s.StartedAt = StateStopped, cmp.Or(msg, guardFailure(s)), time.Time{}
+		s.History = hist
 	})
 	m.consumeBaseline(sb.ID, rt)
 	m.endHostFiles(e)
@@ -1019,6 +1031,15 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// and the helpers of a sandbox go with it (mcphelper.go).
 	m.markHelperStop(e)
 	defer m.kickHelpers()
+	// The disk goes, so this is the last time that Sandpit can keep the
+	// conversations of the agent.
+	historyWarning := ""
+	if m.hasHistory(sb) {
+		if running {
+			sb.History = m.saveHistory(ctx, e)
+		}
+		historyWarning = sb.History.gap()
+	}
 	m.setState(e, StateRemoving, "")
 	// broken is the marker of the sandbox when the remove fails. After the
 	// first step that deletes data, only another remove is possible: the
@@ -1099,6 +1120,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	warnings := m.removeRemoteWarnings(sb)
 	if w := reviewRemoveWarning(sb); w != "" {
 		warnings = append(warnings, w)
+	}
+	if historyWarning != "" {
+		warnings = append(warnings, historyWarning)
 	}
 	warnings = append(warnings, m.kitStorageRemoved(ctx, sb)...)
 	warnings = append(warnings, m.guardWarnings(sb)...)

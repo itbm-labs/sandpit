@@ -28,6 +28,20 @@ Sandboxes and workspaces:
 - `sandpit setup`, which prepares the computer for the first sandbox.
 - `sandpit run --prompt`, which runs one task with no terminal, and
   `sandpit run --continue`, which goes on with the last conversation.
+- The state of each agent in `sandpit ls`, the terminal dashboard and the
+  desktop app: it works, waits for you, finished or failed. `sandpit wait`
+  waits for an agent in a script. Notifications come on the desktop, in the
+  terminal and from your own program (`hooks.notify`). See
+  [Agent status and notifications](docs/agent-status.md).
+- A history of the conversations of Claude Code, Codex, Gemini CLI and
+  Copilot CLI, which stays after a sandbox is gone. A new sandbox continues
+  the last conversation with `sandpit run --continue`. See `sandpit history`
+  and [Conversation history](docs/history.md). The setting `history.keep:
+  false` turns the history off.
+- `sandpit usage`, which shows the tokens and the estimated cost of the
+  agents. A budget can stop the requests of a sandbox to the model APIs. You
+  give the prices in the settings. See
+  [Tokens, cost and budgets](docs/usage.md).
 - The setting `agent_config` and the option `--agent-config`, which give a
   sandbox your own instructions, skills and commands of the agent.
 - The daemon makes the templates of the built-in agents on their first use.

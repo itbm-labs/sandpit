@@ -337,6 +337,7 @@ func TestNewRuleIDs(t *testing.T) {
 		{RuleCredentialRateLimit, "builtin:credential-rate-limit"},
 		{RuleCredentialPlace, "builtin:credential-place"},
 		{RuleCredentialHost, "builtin:credential-host"},
+		{RuleUsageBudget, "builtin:usage-budget"},
 		{ErrLocked.Error(), "locked by the organisation policy"},
 	} {
 		if c.got != c.want {

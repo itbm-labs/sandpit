@@ -19,6 +19,7 @@ export {
   type ImportTemplateOptions,
   type ListAgentsParams,
   type ListGuardAlertsParams,
+  type ListHistoryParams,
   type ListHostMountsParams,
   type ListMCPServersParams,
   type ListPolicyRulesParams,
@@ -43,6 +44,7 @@ export {
   type TarBody,
   type UnpublishPortOptions,
   type UpdateAgentOptions,
+  type UsageParams,
   type WaitOptions,
 } from "./client.js";
 export {

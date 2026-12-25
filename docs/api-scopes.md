@@ -35,6 +35,11 @@ port on a loopback address only.
 | `getGuardAlert` | GET | `/v1/guard/alerts/{id}` | `run` |
 | `acceptGuardAlert` | POST | `/v1/guard/alerts/{id}/accept` | `admin` |
 | `restoreGuardAlert` | POST | `/v1/guard/alerts/{id}/restore` | `admin` |
+| `listHistory` | GET | `/v1/history` | `run` |
+| `removeHistory` | DELETE | `/v1/history/{id}` | `run` |
+| `getHistoryFiles` | GET | `/v1/history/{id}/files` | `run` |
+| `restoreHistory` | POST | `/v1/history/{id}/restore` | `run` |
+| `getHistoryTranscript` | GET | `/v1/history/{id}/transcript` | `run` |
 | `listKits` | GET | `/v1/kits` | `read` |
 | `listKitGrants` | GET | `/v1/kits/grants` | `read` |
 | `putKitGrant` | PUT | `/v1/kits/grants` | `admin` |
@@ -75,6 +80,9 @@ port on a loopback address only.
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
 | `updateSandbox` | PATCH | `/v1/sandboxes/{id}` | `run` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
+| `deleteSandboxBudget` | DELETE | `/v1/sandboxes/{id}/budget` | `run` |
+| `getSandboxBudget` | GET | `/v1/sandboxes/{id}/budget` | `read` |
+| `putSandboxBudget` | PUT | `/v1/sandboxes/{id}/budget` | `run` |
 | `checkSandboxClone` | POST | `/v1/sandboxes/{id}/clone/check` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
@@ -140,5 +148,6 @@ port on a loopback address only.
 | `listTokens` | GET | `/v1/tokens` | `admin` |
 | `createToken` | POST | `/v1/tokens` | `admin` |
 | `deleteToken` | DELETE | `/v1/tokens/{id}` | `admin` |
+| `getUsage` | GET | `/v1/usage` | `read` |
 | `listVolumes` | GET | `/v1/volumes` | `read` |
 | `removeVolume` | DELETE | `/v1/volumes/{name}` | `run` |

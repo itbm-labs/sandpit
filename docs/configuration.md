@@ -94,7 +94,8 @@ $ sandpit --host build settings set approvals.timeout 2m
   `network.upstream_ca_file`, the `microvm` keys, `ssh_agent.socket`,
   `oauth.open_command`, the `remote` keys, `event_sinks`,
   `credential_helpers.dirs`, `credential_helpers.pass_env`,
-  `credential_helpers.commands` and `drivers.plugins`.
+  `credential_helpers.commands` and `drivers.plugins`. The key
+  `agent_hooks` also changes only there.
 
 ### Edit the file
 
@@ -183,6 +184,12 @@ hooks:
   create: []
   start: ["/home/me/bin/notify-start"]
   stop: []
+  notify: []
+agent_hooks: true
+notifications:
+  desktop: auto          # auto | off
+  terminal: auto         # auto | on | off
+  events: [waiting-permission, waiting-input, finished, failed, approval]
 decision_hooks:
   - exec: /home/me/bin/opa-check
     timeout: 2s
@@ -226,6 +233,20 @@ mirror:
   host_credentials: true
   upstreams:
     docker.io: https://mirror.example.com/hub
+history:
+  keep: true
+  max_size: 1GiB
+  max_age: 720h
+usage:
+  prices:
+    example-large*:
+      input: 4
+      output: 20
+      cache_read: 0.4
+  budget:
+    tokens: 50M
+    period: day
+    action: alert
 remote:
   ssh: true
   tls:
@@ -281,6 +302,11 @@ detach_keys: ctrl-p,ctrl-q
 | `hooks.create` | empty | Programs that run when a sandbox is made. Give absolute paths. See [Lifecycle hooks](#lifecycle-hooks). |
 | `hooks.start` | empty | Programs that run when a sandbox starts. Give absolute paths. |
 | `hooks.stop` | empty | Programs that run when a sandbox stops. Give absolute paths. |
+| `hooks.notify` | empty | Programs that run for each notification. Give absolute paths. See [Lifecycle hooks](#lifecycle-hooks). |
+| `agent_hooks` | `true` | Add a hook of Sandpit to each agent program in a sandbox, so that the agent tells when it works, waits or finished. `false` removes the hooks. The state of an agent is then more often a guess. A change applies at the next start of a sandbox. See [How Sandpit finds the state](agent-status.md#how-sandpit-finds-the-state). |
+| `notifications.desktop` | `auto` | With `auto`, the desktop app shows the notifications while it runs, else the daemon shows them on the desktop. `off` shows no notification on a desktop. A change has an effect at once. See [Notifications](agent-status.md#notifications). |
+| `notifications.terminal` | `auto` | With `auto`, a terminal that is attached to the agent shows a notification only when no desktop shows it. `on` shows each notification also in the terminal. `off` shows no notification of Sandpit in a terminal. A change has an effect at once. |
+| `notifications.events` | see description | The events that cause a notification: `waiting-permission`, `waiting-input`, `finished`, `failed`, `idle` and `approval`. The default is all of them except `idle`. An empty list turns the notifications off. A change has an effect at once. |
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway, the pulls of templates and kits, and the downloads of the agents trust these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. The trust of a guest changes at the next start of its sandbox after that: it then trusts each new certificate, and no longer trusts a certificate that you removed from the file. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128` or `socks5h://proxy.example.com:1080`. The URL starts with `http://`, `https://`, `socks5://` or `socks5h://`. The last two mean the same: the proxy gets the name of the host. The pulls of templates and kits and the downloads of the agents also use this proxy, but not for the hosts in `NO_PROXY` of the daemon. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon, then the [proxy of the operating system](#the-proxy-of-the-operating-system). |
@@ -311,6 +337,14 @@ detach_keys: ctrl-p,ctrl-q
 | `mirror.max_size` | `20GiB` | The maximum size of the cache of the registry mirror: `0`, or at least `1GiB`. `0` turns the cache off. The mirror then gets each pull from the registry and keeps nothing. A change has an effect at once for new downloads. See [The registry mirror](#the-registry-mirror). |
 | `mirror.host_credentials` | `true` | Let the registry mirror use your registry credentials on the host. Then a sandbox can pull the private images that you can pull on the host, with no registry secret in the sandbox. A change has an effect at once. See [The registry mirror](#the-registry-mirror). |
 | `mirror.upstreams` | empty | A map from a registry to the `https` URL of the registry to pull from in its place, for example `docker.io: https://mirror.example.com/hub`, at most 64. It applies to the pulls of templates and kits and to the registry mirror. A change has an effect at once. See [Pull through the registry of your company](templates.md#pull-through-the-registry-of-your-company). |
+| `history.keep` | `true` | Keep the conversations of the agents on this computer when a sandbox stops or goes. `false` stops the copies, and does not remove the conversations that are there. A change has an effect at once. See [Conversation history](history.md). |
+| `history.max_size` | `1GiB` | The maximum size of the history: `0`, or at least `16MiB`. Above it, the daemon removes the oldest conversations. `0` means no limit. A change has an effect at the next check, at most one hour later. |
+| `history.max_age` | `720h` | How long the daemon keeps a conversation after its last change. The default is 30 days. `0` means no limit. A change has an effect at the next check, at most one hour later. |
+| `usage.prices` | empty | A map from a model to its prices in US dollars for one million tokens: `input`, `output`, and the optional `cache_read`, `cache_write` and `cache_write_1h`. A name with `*` at the end is the start of a name. A change has an effect at once, also for old numbers. See [Prices](usage.md#prices). |
+| `usage.budget.tokens` | `0` | The largest number of tokens of each sandbox, for example `20M`. The tokens of the cache count too. `0` means no limit. A budget that you give to a sandbox wins over `usage.budget`. A change of a `usage.budget` key has an effect at once. See [Budgets](usage.md#budgets). |
+| `usage.budget.cost_usd` | `0` | The largest estimated cost of each sandbox in US dollars. `0` means no limit. |
+| `usage.budget.period` | `total` | When the budget starts again: `day`, `month` or `total` (never). |
+| `usage.budget.action` | `alert` | What happens after the budget. `alert` sends an alert. `block` also refuses more requests to the model APIs. |
 | `remote.ssh` | `true` | Make the remote socket, `<runtime>/sandpitd-remote.sock` (on Windows, a named pipe). A client on another host connects to it over SSH. Each request on the remote socket needs a token. A change applies at the next start of the daemon. See [Remote access](#remote-access). |
 | `remote.tls.listen` | empty | The address of the TLS listener of the daemon, for example `0.0.0.0:7443`. The host part is empty (all addresses), an IP address or a DNS name. The port is from 1 to 65535. Empty means no TLS listener. The listener uses TLS 1.3, and each request needs a client certificate and a token. A change applies at the next start of the daemon. |
 | `remote.tls.names` | empty | The DNS names and IP addresses of the server certificate that the daemon makes, at most 32. Empty means the host name. A change applies at the next start of the daemon. |
@@ -685,7 +719,9 @@ the daemon stops. With no level, the command prints the present level.
 
 A lifecycle hook is a program on the host. The daemon runs it when a
 sandbox is made (`hooks.create`), when a sandbox starts (`hooks.start`)
-and when a sandbox stops (`hooks.stop`).
+and when a sandbox stops (`hooks.stop`). It also runs the programs of
+`hooks.notify` for each [notification](agent-status.md#notifications), for
+example when an agent waits for you.
 
 - Only the settings file can add hooks. A template, a kit or an
   environment file cannot add them.
@@ -713,12 +749,20 @@ A hook gets these variables:
 | Variable | Value |
 | --- | --- |
 | `SANDPIT_HOOK` | `lifecycle`. |
-| `SANDPIT_EVENT` | `create`, `start` or `stop`. |
+| `SANDPIT_EVENT` | `create`, `start`, `stop` or `notify`. |
 | `SANDPIT_SANDBOX_ID` | The sandbox ID. |
 | `SANDPIT_SANDBOX_NAME` | The sandbox name. |
 | `SANDPIT_AGENT` | The agent name. |
 | `SANDPIT_WORKSPACE` | The workspace path. It is empty for a mountless sandbox. |
 | `SANDPIT_BACKEND` | The backend of the sandbox, for example `gvisor`. |
+
+A `hooks.notify` program also gets these variables:
+
+| Variable | Value |
+| --- | --- |
+| `SANDPIT_NOTIFICATION` | The event: a value of `notifications.events`. |
+| `SANDPIT_TITLE` | The title, for example `claude-my-app waits for your permission`. |
+| `SANDPIT_MESSAGE` | The message, or an empty value. It can be a text of the agent, so do not use it as a command. It has one line with no control characters, and it does not start with a hyphen. |
 
 A hook also gets these variables of the daemon environment, when the
 daemon has them: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`,
@@ -847,8 +891,8 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `agents/`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `layout.json`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
-| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `cli-shown.json`, `agent-builds/`, `guard/`, `setup/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `history/`, `usage/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `layout.json`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `notifications.json`, `cli-shown.json`, `agent-builds/`, `guard/`, `setup/` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `~/.sandpit/run` on macOS, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
 macOS removes old files from the temporary folder. For this reason, the
@@ -926,6 +970,8 @@ read the XDG variables there.
 | `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend in `layers/` and `rootfs/`. Templates with the same lower layers share the folders in `layers/`. See [Shared layers](templates.md#shared-layers). |
 | `<data>/templates/disks/` | The base disks and the layers disks of the microVM backends: read-only disk files `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image, or a hash of the layers for a disk that templates can share. All sandboxes of a template share its disks. See [Base disks](templates.md#base-disks). |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
+| `<data>/history/` | The conversations of the agents that Sandpit keeps: one folder for each conversation, with `entry.json` and the files. They can have secrets. Mode 0600. See [Conversation history](history.md). |
+| `<data>/usage/` | The tokens of the agents: one file for each day, and `budgets.json` with the budgets of the sandboxes. They have only numbers and names. Mode 0600. Sandpit removes a file after 400 days. See [Tokens, cost and budgets](usage.md). |
 | `<data>/mirror/` | The cache of the registry mirror: image manifests and blobs, which the mirror finds by their digests. `mirror.max_size` sets the maximum size. |
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |
@@ -944,6 +990,7 @@ read the XDG variables there.
 | `<state>/update-check.json` | The latest version of Sandpit and the time of the last look, when `updates.check` is on. |
 | `<state>/updates/` | The new `.deb` or `.rpm` package from `sandpit upgrade`. The next upgrade removes it. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
+| `<state>/notifications.json` | The states of the agents that gave a [notification](agent-status.md#notifications) in the last minute, with no text of an agent. Thus a restart of the daemon does not repeat a notification. Mode 0600. |
 | `<state>/guard/` | The alerts of the workspace guards and the copies of the hooks and files, mode 0700. They stay when a sandbox is removed. See [Alerts](workspaces.md#alerts). |
 | `<state>/cli-shown.json` | The warnings that the CLI shows one time and that it showed already. To see them again, remove this file. |
 | `<state>/setup/` | The files that `sandpit setup` writes for its `sudo` commands, for example the AppArmor profile. You can remove them. |
@@ -1027,7 +1074,7 @@ theme: system
 | `update_channel` | `stable` | The releases that the app looks for: `stable`, `beta` or `off`. See [Updates](desktop.md#updates). |
 | `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in an editor”**. |
 | `editor_remote` | `true` | Open a sandbox in `code`, `cursor`, `code-insiders`, `codium` and `windsurf` over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open the editor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
-| `notifications` | `true` | Show native notifications for approvals and alerts. In the app, this is **Show notifications for approvals and alerts**. |
+| `notifications` | `true` | Show native notifications for approvals, alerts and agents. In the app, this is **Show notifications for approvals, alerts and agents**. |
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
 | `start_daemon` | `true` | Start the daemon when the app starts and the daemon does not run. In the app, this is **Start the daemon when the app starts**. See [Start the app for the first time](desktop.md#start-the-app-for-the-first-time). |
 | `close_to_tray` | `true` | Keep the app running in the tray when you close the main window. In the app, this is **Keep the app in the tray when I close the window**. |

@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/usage"
 )
 
 // maxHeaderBytes limits the request head from the guest: the request line
@@ -88,7 +89,8 @@ type reqInfo struct {
 	tls      bool
 	// bound tells that the gateway writes credentials into the requests to
 	// the host. It then asks for a body with no content coding, so that the
-	// scrub of the response sees plain bytes.
+	// scrub of the response sees plain bytes. It does the same when model
+	// is set, so that it can count the tokens.
 	bound  bool
 	method string
 	path   string
@@ -122,6 +124,9 @@ type reqInfo struct {
 	connected atomic.Bool
 	// oauth tells that the OAuth endpoints handled the request.
 	oauth atomic.Bool
+	// model is the model API of the request when the gateway counts its
+	// tokens, or nil.
+	model *usage.Endpoint
 	// note tells what a server or a credential helper did with a
 	// credential of the request, and why the request failed, for the record.
 	note string
@@ -379,8 +384,12 @@ func (p *httpProxy) rewrite(pr *httputil.ProxyRequest) {
 			pr.Out.Header[k] = v
 		}
 	}
-	if ri.bound {
+	if ri.bound || ri.model != nil {
 		pr.Out.Header.Set("Accept-Encoding", "identity")
+	}
+	if ri.model != nil {
+		// With no compression, the gateway can read the messages.
+		pr.Out.Header.Del("Sec-Websocket-Extensions")
 	}
 	// A protocol upgrade turns the connection into a stream with no
 	// checks of each request. The gateway allows only WebSocket when HTTP
@@ -415,8 +424,8 @@ func upgradeHasToken(v, proto string) bool {
 // endpoints to Options.OAuth and scrubs responses. The order is: load the
 // values (with a refresh of an OAuth record that expires soon), the
 // credential check and injection, the OAuth endpoints, the upstream
-// request, the check for a refused credential (sendWithCreds), the scrub of
-// the response.
+// request, the check for a refused credential (sendWithCreds), the count of
+// the tokens (countUsage), the scrub of the response.
 type roundTripper struct{ p *httpProxy }
 
 func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -497,6 +506,8 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
+	// Before the scrub, which can compress the body again.
+	p.countUsage(ri, req.Header, resp)
 	if vals != nil {
 		if err := vals.ScrubHost(resp, ri.bound); err != nil {
 			return nil, err
@@ -1198,7 +1209,17 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.pt != nil {
 		u.dec = d
 	}
+	model := f.modelAPI(u, r, path)
+	if err := f.checkBudget(model); err != nil {
+		writeOverBudget(w, model.Format, err)
+		rec.Decision, rec.RuleID, rec.Reason = string(policy.Deny), policy.RuleUsageBudget, cleanText(err.Error(), 1000)
+		rec.Status = overBudgetStatus
+		rec.DurationMS = time.Since(start).Milliseconds()
+		f.audit(rec)
+		return
+	}
 	ri := &reqInfo{
+		model:   model,
 		u:       u,
 		scheme:  "http",
 		urlHost: u.hostPort(),

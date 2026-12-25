@@ -33,6 +33,11 @@ from ._generated.api.guard import delete_guard_alert as _delete_guard_alert
 from ._generated.api.guard import get_guard_alert as _get_guard_alert
 from ._generated.api.guard import list_guard_alerts as _list_guard_alerts
 from ._generated.api.guard import restore_guard_alert as _restore_guard_alert
+from ._generated.api.history import get_history_files as _get_history_files
+from ._generated.api.history import get_history_transcript as _get_history_transcript
+from ._generated.api.history import list_history as _list_history
+from ._generated.api.history import remove_history as _remove_history
+from ._generated.api.history import restore_history as _restore_history
 from ._generated.api.kits import delete_kit_grant as _delete_kit_grant
 from ._generated.api.kits import get_sandbox_kit as _get_sandbox_kit
 from ._generated.api.kits import inspect_kit as _inspect_kit
@@ -128,12 +133,18 @@ from ._generated.api.templates import prune_templates as _prune_templates
 from ._generated.api.templates import pull_template as _pull_template
 from ._generated.api.templates import push_template as _push_template
 from ._generated.api.templates import save_template as _save_template
+from ._generated.api.usage import delete_sandbox_budget as _delete_sandbox_budget
+from ._generated.api.usage import get_sandbox_budget as _get_sandbox_budget
+from ._generated.api.usage import get_usage as _get_usage
+from ._generated.api.usage import put_sandbox_budget as _put_sandbox_budget
 from ._generated.models import (
     AgentAdd,
     AgentInfo,
     AgentUpdate,
     Approval,
     ApprovalAnswer,
+    Budget,
+    BudgetStatus,
     BuildCacheClear,
     BuilderLease,
     BuilderRelease,
@@ -155,6 +166,9 @@ from ._generated.models import (
     GuardAlert,
     GuardChange,
     Health,
+    HistoryEntry,
+    HistoryList,
+    HistoryRestore,
     HostMount,
     HostMountList,
     ImportTemplateFormat,
@@ -233,6 +247,8 @@ from ._generated.models import (
     TokenCreate,
     TokenCreated,
     TokenList,
+    UsageGroup,
+    UsageReport,
     Volume,
     VolumeList,
 )
@@ -890,6 +906,51 @@ def list_volumes(sandbox: str | None, name: str | None) -> Call[list[Volume]]:
 
 def remove_volume(name: str, sandbox: str | None) -> Call[None]:
     return _empty(_remove_volume._get_kwargs(name, sandbox=_u(sandbox)))
+
+
+# The conversations of the agents that the daemon keeps.
+
+
+def list_history(workspace: str | None, agent: str | None, sandbox: str | None) -> Call[list[HistoryEntry]]:
+    kw = _list_history._get_kwargs(workspace=_u(workspace), agent=_u(agent), sandbox=_u(sandbox))
+    return _json(kw, 200, _items(HistoryList.from_dict))
+
+
+def remove_history(id: str) -> Call[None]:
+    return _empty(_remove_history._get_kwargs(id))
+
+
+def history_transcript(id: str) -> dict[str, Any]:
+    return _get_history_transcript._get_kwargs(id)
+
+
+def history_files(id: str) -> dict[str, Any]:
+    return _get_history_files._get_kwargs(id)
+
+
+def restore_history(id: str, sandbox: str) -> Call[None]:
+    return _empty(_restore_history._get_kwargs(id, body=HistoryRestore(sandbox=sandbox)))
+
+
+# The tokens and the cost of the agents.
+
+
+def usage(since: datetime.datetime | None, by: str | None, sandbox: str | None) -> Call[UsageReport]:
+    _check_time("since", since)
+    kw = _get_usage._get_kwargs(since=_u(since), by=UNSET if by is None else UsageGroup(by), sandbox=_u(sandbox))
+    return _json(kw, 200, UsageReport.from_dict)
+
+
+def sandbox_budget(id: str) -> Call[BudgetStatus]:
+    return _json(_get_sandbox_budget._get_kwargs(id), 200, BudgetStatus.from_dict)
+
+
+def put_sandbox_budget(id: str, budget: Budget | Mapping[str, Any]) -> Call[BudgetStatus]:
+    return _json(_put_sandbox_budget._get_kwargs(id, body=model(Budget, budget)), 200, BudgetStatus.from_dict)
+
+
+def delete_sandbox_budget(id: str) -> Call[BudgetStatus]:
+    return _json(_delete_sandbox_budget._get_kwargs(id), 200, BudgetStatus.from_dict)
 
 
 def check_sandbox_guards(id: str) -> Call[list[GuardAlert]]:

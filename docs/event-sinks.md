@@ -230,6 +230,8 @@ The `types` key selects the event types that a sink gets. With no
 | `token` | An API token was made or revoked, or the daemon refused a token. |
 | `kit.phase`, `mcp.server` | A kit or an MCP server of a sandbox changed its state. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed. |
+| `agent.state` | The agent of a sandbox works, waits for the user, finished or failed. The record does not have the message of the agent. |
+| `notification` | The daemon told the user about an agent or an approval. The record has the title, but not the message. |
 
 A sink never gets an event of another type.
 

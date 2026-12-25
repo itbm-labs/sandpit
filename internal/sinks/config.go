@@ -80,6 +80,8 @@ var eventTypes = []string{
 	events.TypeOrgPolicy,
 	events.TypeDisplayConnected,
 	events.TypeDisplayDisconnected,
+	events.TypeAgentState,
+	events.TypeNotification,
 }
 
 // EventTypes returns the event types that a sink can get, in a fixed
@@ -183,6 +185,10 @@ var shapes = map[string]shape{
 	events.TypeOrgPolicy:           fields("state", "name", "serial", "error"),
 	events.TypeDisplayConnected:    displayShape,
 	events.TypeDisplayDisconnected: displayShape,
+	// The message of both types is a text of the agent, for example the
+	// first line of its answer. It never goes to a sink.
+	events.TypeAgentState:   fields("sandbox", "agent", "state", "previous", "since", "source", "guess"),
+	events.TypeNotification: fields("sandbox", "agent", "event", "title", "shown_by"),
 }
 
 // displayShape is the shape of the display events.

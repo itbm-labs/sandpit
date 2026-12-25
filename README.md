@@ -279,6 +279,9 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins. Start an agent, give it a task, continue a conversation, and share your own instructions and skills. Add an agent of your own with one YAML file. |
 | [Local models](docs/local-models.md) | Use an agent with a model on your computer: Ollama, LM Studio, llama.cpp, vLLM, each other compatible server, and OpenRouter. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
+| [Agent status and notifications](docs/agent-status.md) | See what each agent does, wait for an agent in a script, and get a notification when an agent needs you. |
+| [Conversation history](docs/history.md) | Read and continue the conversations of an agent after its sandbox is gone, and remove them. |
+| [Tokens, cost and budgets](docs/usage.md) | See the tokens and the estimated cost of the agents, set prices, and give a sandbox a budget. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
 | [Editors](docs/editors.md) | Open a sandbox in VS Code, Cursor or a similar editor over SSH. |
 | [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, the registry mirror, approvals and the policy log. |

@@ -1300,12 +1300,12 @@ func TestRemoveUncountedChanges(t *testing.T) {
 	h.srv.AddSandbox(cloneSandbox("f", func(c *api.CloneInfo) { c.UncommittedFiles = ptr(3) }))
 	no("These sandboxes in clone mode have work that is lost with their disks (f: 3 files that are not committed). "+
 		"Remove all 6 sandboxes and their disks, lose changes of review mode that you did not apply (a: not checked, b: 2 or more, c: 1, d: 4 or more), "+
-		"reset the policy and empty the registry mirror? [y/N]", "reset")
+		"reset the policy and empty the registry mirror? The conversations of the agents stay in the history. [y/N]", "reset")
 	h.mustRun(0, "ls", "-a")
 	if n := strings.Count(h.out(), "not checked"); n != 1 {
 		t.Errorf("ls:\n%s", h.out())
 	}
 	h.mustRun(0, "rm", "e")
 	h.mustRun(0, "rm", "-f", "a", "b", "c", "d", "f")
-	no("Remove all 0 sandboxes and their disks, reset the policy and empty the registry mirror? [y/N]", "reset")
+	no("Remove all 0 sandboxes and their disks, reset the policy and empty the registry mirror? The conversations of the agents stay in the history. [y/N]", "reset")
 }

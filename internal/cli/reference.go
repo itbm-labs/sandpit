@@ -48,6 +48,7 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 | --- | --- |
 | 0 | The command was successful. |
 | 1 | The command failed on the host, or you did not confirm a question. |
+| 124 | The time of ` + "`wait --timeout`" + ` is over. |
 | 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox was not found. |

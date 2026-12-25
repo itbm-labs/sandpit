@@ -66,6 +66,7 @@ func (s *session) repaintLocked() {
 	if !s.tty || !s.running || s.redrawing || s.rows < 2 {
 		return
 	}
+	s.watch.resized()
 	if setWinsize(s.ptmx, s.rows-1, s.cols) != nil {
 		return
 	}
@@ -74,6 +75,7 @@ func (s *session) repaintLocked() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.redrawing = false
+		s.watch.resized()
 		_ = setWinsize(s.ptmx, s.rows, s.cols)
 	})
 }

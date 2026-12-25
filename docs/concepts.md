@@ -506,6 +506,16 @@ The logs can hold private data: all that the agent shows, and what you type in
 the session. The files have mode 0600. The output is untrusted data of the
 sandbox. A program in the sandbox can write a line that looks like a line of
 the helper. To be sure, use `--source` or `--format json`.
+- Sandpit follows what the agent does in this session: it works, it waits
+  for you, or it finished. `sandpit ls` shows it, and you get a
+  notification when the agent needs you. See
+  [Agent status and notifications](agent-status.md).
+- When the sandbox stops, Sandpit copies the conversations of the agent to
+  a history on the host. You can read them and continue them after you
+  remove the sandbox. See [Conversation history](history.md).
+- The gateway counts the tokens of the agent. `sandpit usage` shows them and
+  an estimate of the cost, and you can give a sandbox a budget. See
+  [Tokens, cost and budgets](usage.md).
 
 ## Template
 
@@ -910,7 +920,8 @@ gives a certificate error, see
 The desktop app is a client of the daemon, as the CLI is. It uses only the
 API of the daemon. It shows the sandboxes, a terminal in a sandbox, the
 changes of a review sandbox, the network policy, the secrets, the
-templates and the settings. Its tray icon shows the approvals that wait.
+templates and the settings. Its tray icon shows the approvals and the
+agents that wait for you.
 The sandboxes keep running when you close the app.
 
 The app opens no network port. It can start the daemon, and it can install

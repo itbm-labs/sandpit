@@ -66,6 +66,18 @@
 //	  enabled: true
 //	  max_size: 20GiB         # 0 or at least 1GiB; 0 turns the cache off
 //	  host_credentials: true
+//	history:                  # the conversations of the agents
+//	  keep: true
+//	  max_size: 1GiB          # 0 or at least 16MiB; 0: no limit
+//	  max_age: 720h           # 0: no limit
+//	usage:                    # the tokens and the cost of the agents
+//	  prices:                 # US dollars for one million tokens
+//	    example-large: {input: 4, output: 20, cache_read: 0.4}
+//	  budget:                 # for each sandbox
+//	    tokens: 20M
+//	    cost_usd: 10
+//	    period: day           # day | month | total
+//	    action: block         # alert | block
 //	remote:
 //	  ssh: true               # the remote socket for clients over SSH
 //	  tls:
@@ -172,6 +184,13 @@ type Settings struct {
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
 	// user can add them, never a template or a kit.
 	Hooks Hooks `yaml:"hooks" json:"hooks"`
+	// AgentHooks makes the guest agent write a hook file for each agent
+	// program that Sandpit knows. The hooks tell the daemon if the agent
+	// works, waits or finished. Nil means on. Use AgentHooksEnabled to read
+	// it.
+	AgentHooks *bool `yaml:"agent_hooks,omitempty" json:"agent_hooks,omitempty"`
+	// Notifications configures the notifications about the agents.
+	Notifications Notifications `yaml:"notifications,omitempty" json:"notifications"`
 	// DecisionHooks run when no policy rule matches, before the proxy asks
 	// the user.
 	DecisionHooks []DecisionHook `yaml:"decision_hooks" json:"decision_hooks"`
@@ -217,6 +236,11 @@ type Settings struct {
 	OAuth OAuth `yaml:"oauth" json:"oauth"`
 	// Mirror configures the pull-through registry mirror of the daemon.
 	Mirror Mirror `yaml:"mirror" json:"mirror"`
+	// History configures the conversations of the agents that the daemon
+	// keeps on the host.
+	History History `yaml:"history" json:"history"`
+	// Usage configures the count of the tokens of the agents.
+	Usage Usage `yaml:"usage,omitempty" json:"usage"`
 	// Remote configures the access to the daemon from other hosts: the
 	// remote socket for SSH and the TLS listener.
 	Remote Remote `yaml:"remote" json:"remote"`
@@ -807,6 +831,10 @@ type Hooks struct {
 	Create []string `yaml:"create" json:"create"`
 	Start  []string `yaml:"start" json:"start"`
 	Stop   []string `yaml:"stop" json:"stop"`
+	// Notify runs for each notification of Notifications.Events, also
+	// when the desktop shows it. The program also gets
+	// SANDPIT_NOTIFICATION, SANDPIT_TITLE and SANDPIT_MESSAGE.
+	Notify []string `yaml:"notify,omitempty" json:"notify,omitempty"`
 }
 
 // DecisionHook is an HTTP endpoint or an executable. Set one of Exec or URL.
@@ -1163,6 +1191,7 @@ func Defaults() Settings {
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 		Mirror:     Mirror{MaxSize: DefaultMirrorSize},
 		Templates:  Templates{BuildCacheSize: DefaultBuildCacheSize},
+		History:    History{MaxSize: DefaultHistorySize, MaxAge: Duration(DefaultHistoryAge)},
 		MCP: MCP{
 			CallTimeout: Duration(DefaultMCPCallTimeout),
 			MaxResult:   DefaultMCPMaxResult,
@@ -1267,6 +1296,9 @@ func (s Settings) Validate() error {
 	if err := s.validateAgentModels(); err != nil {
 		return err
 	}
+	if err := s.Notifications.validate(); err != nil {
+		return err
+	}
 	if err := s.validateHooks(); err != nil {
 		return err
 	}
@@ -1305,6 +1337,12 @@ func (s Settings) Validate() error {
 	}
 	if b := s.Templates.BuildCacheSize; b < 0 || (b > 0 && b < MinBuildCacheSize) {
 		return fmt.Errorf("templates.build_cache_size must be 0 or at least 1GiB, not %s", formatSize(int64(b)))
+	}
+	if err := s.History.validate(); err != nil {
+		return err
+	}
+	if err := s.Usage.validate(); err != nil {
+		return err
 	}
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
 		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)
@@ -1354,6 +1392,7 @@ func (s Settings) validateHooks() error {
 		{"hooks.create", s.Hooks.Create},
 		{"hooks.start", s.Hooks.Start},
 		{"hooks.stop", s.Hooks.Stop},
+		{"hooks.notify", s.Hooks.Notify},
 	} {
 		for i, p := range l.list {
 			if !filepath.IsAbs(p) {

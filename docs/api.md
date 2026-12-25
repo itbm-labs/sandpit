@@ -671,6 +671,7 @@ A sandbox object has these fields, and others:
 | `operation` | The ID of the operation that works on the sandbox now, for example the create of another client. Only `GET /v1/sandboxes/{id}` sets it, and only in the states `creating`, `starting`, `stopping` and `removing`. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox: `kind` (`mcp` for a local MCP server, `build` for the template of an agent file), `parent` (the sandbox that uses it) and `server` (the name of the MCP server). |
+| `agent_status` | What the agent of a running sandbox does now. See [The state of the agent](#the-state-of-the-agent). |
 | `agent_changed` | True when the [agent file](agents.md#where-sandpit-keeps-the-files) of the agent changed after the create. The sandbox keeps the earlier values. Only `GET /v1/sandboxes/{id}` sets it. |
 
 A sandbox with `repair` is not complete, because an operation on it did not
@@ -710,6 +711,42 @@ On libkrun and gVisor, the memory includes the page cache of the guest. On
 gVisor, the CPU time comes from the cgroup of the sandbox, or else from the
 runsc processes. The daemon waits at most 2 seconds for the helper. When the
 helper does not answer in time, the fields are not there.
+
+### The state of the agent
+
+`agent_status` tells what the agent of a running sandbox does now:
+
+```json
+{
+  "state": "waiting-permission",
+  "since": "2026-11-28T10:15:02Z",
+  "source": "hook",
+  "guess": false,
+  "message": "Permission to use Bash"
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `state` | `starting`, `working`, `waiting-input`, `waiting-permission`, `finished`, `failed` or `idle`. See [The states](agent-status.md#the-states). |
+| `since` | The start of the state. |
+| `source` | How Sandpit knows the state: `hook`, `terminal`, `process` or `output`. See [How Sandpit finds the state](agent-status.md#how-sandpit-finds-the-state). |
+| `guess` | True when the state can be wrong. A `waiting-permission` that is a guess tells that a hook of the user can still allow the tool call. |
+| `message` | A short text of the agent in one line, at most 200 characters. The field is not there when there is no text. |
+
+- The field is not there for a sandbox that does not run, before the agent
+  starts, for a helper sandbox, and for a sandbox that started with an
+  older version of Sandpit.
+- A later version can add states. Treat a state that your client does not
+  know as no state.
+- The data comes from programs in the sandbox. Do not trust it, and escape
+  the message before you show it as HTML.
+- To follow the changes, read the events `agent.state`. Read the sandbox
+  first, or after you open the stream: the stream does not send the present
+  state.
+
+`agent.state` also comes when only the source, the guess or the message of
+a state changed. `previous` is then the same as `state`.
 
 ## Review mode
 
@@ -1667,6 +1704,11 @@ pull, a create, a recreate or an import runs, the answer is `409 conflict`.
   `servers` (the number of MCP server definitions).
 - `org_policy`: the `state` (`none`, `active`, `invalid` or `expired`) and
   the `name` of the organisation policy.
+- `notifications`: how you hear about the agents. `shown_by` tells which
+  program shows the next notification: `app` (the desktop app), `desktop`
+  (the daemon) or `none`. For `none`, `reason` tells why. `events` has the
+  events that cause a notification. An older daemon does not send this
+  field.
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
@@ -1773,6 +1815,60 @@ the daemon removed. When the daemon has no mirror, the answer is
 $ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
+
+### The history of the conversations
+
+The daemon keeps the conversations of the agents after a sandbox stops or
+goes. See [Conversation history](history.md).
+
+| Task | Request |
+| --- | --- |
+| List the conversations | `GET /v1/history`, with the filters `workspace`, `agent` and `sandbox` |
+| Read a conversation as Markdown | `GET /v1/history/{id}/transcript` |
+| Get the files of a conversation | `GET /v1/history/{id}/files` |
+| Copy a conversation to a running sandbox | `POST /v1/history/{id}/restore` with `{"sandbox": "claude-my-app"}` |
+| Remove a conversation | `DELETE /v1/history/{id}` |
+
+- All these operations need the scope `run`, also the list, because a
+  title can have the text of a user. A `run` token can read the
+  conversations of all sandboxes. This includes the sandboxes that are gone,
+  and the sandboxes with a workspace outside the roots of the token.
+- `id` can be the start of an ID, with at least 4 characters. When more
+  than one ID starts with it, the answer is `400 invalid_argument`.
+- The titles, the Markdown and the files come from sandboxes, so do not
+  trust them. The files are a tar stream with the original content.
+- The transcript of an agent that Sandpit cannot read as text gives
+  `501 not_implemented`.
+- `restore` gives `409 conflict` when the sandbox has another agent or has
+  the conversation already.
+- A stopped sandbox has the field `history_gap` when the history can miss
+  conversations of its agent. The value is a sentence for the user. Show it
+  before you remove the sandbox. See
+  [When the history can miss conversations](history.md#when-the-history-can-miss-conversations).
+
+### The tokens and the cost of the agents
+
+The daemon counts the tokens of the agents. See
+[Tokens, cost and budgets](usage.md).
+
+| Task | Request |
+| --- | --- |
+| Get the tokens and the estimated cost | `GET /v1/usage`, with the parameters `since`, `by` (`sandbox`, `agent`, `model` or `day`) and `sandbox` |
+| Get the budget of a sandbox and its use | `GET /v1/sandboxes/{id}/budget` |
+| Give a sandbox its own budget | `PUT /v1/sandboxes/{id}/budget`, for example with `{"tokens": 20000000, "period": "day", "action": "block"}` |
+| Use the budget of the settings again | `DELETE /v1/sandboxes/{id}/budget` |
+
+- The `GET` operations need the scope `read`. The two others need `run`.
+- `cost_usd` is an estimate. It is missing when no request has a price.
+  `unpriced_models` has the models with no price, and
+  `subscription_tokens` the tokens that a subscription paid.
+- `incomplete_requests` counts the answers that did not give all their
+  numbers. `unread` names the sandboxes and the providers whose traffic the
+  gateway does not read.
+- A `PUT` replaces the whole budget. A budget with no limit turns the budget
+  of the settings off for this sandbox.
+- An older daemon answers `404 not_found`. In the Go SDK, use
+  `client.IsUnknownCall`.
 
 ### Builder sandboxes and the build cache
 
@@ -2217,6 +2313,8 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `display.disconnected` | A VNC viewer connection closed: the fields of `display.connected`, and `bytes_in`, `bytes_out`, `duration_ms` and `error`. It never has the data of the connection. |
 | `mcp.server` | An MCP server of a sandbox changed its state: `sandbox`, `server`, `state` and `error`. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
+| `agent.state` | The state of the agent of a sandbox changed: `sandbox`, `agent`, `previous` (the state before it), and the fields of `agent_status`. See [The state of the agent](#the-state-of-the-agent). |
+| `notification` | The daemon tells the user about an agent or an approval: `sandbox`, `agent`, `event` (a value of the setting `notifications.events`), `title`, `message`, `shown_by` (`app`, `desktop` or `none`) and `terminal` (true when a terminal that is attached to the agent must show it). See [Notifications](agent-status.md#notifications). |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
 the approval: `network`, `ssh-sign`, `browser` or `kit`. The
@@ -2246,6 +2344,7 @@ These are the alert kinds:
 | `auto-remove` | The daemon did not remove a sandbox with `auto_remove` after its stop, because of changes of review mode that are not applied, because of work of clone mode that is not on the host, or because of an error. |
 | `auth-blocked` | The daemon blocks a source after 20 failed authentications in one minute. |
 | `credential-rate` | A credential binding of a sandbox is over its rate limit. See [Rate limits](credentials.md#rate-limits). |
+| `usage-budget` | A sandbox used 80% or 100% of its budget, or a cost budget does not count a model with no price. See [Budgets](usage.md#budgets). |
 | `credential-rejected` | A server refused a credential that Sandpit wrote into a request. See [When a server refuses a secret](credentials.md#when-a-server-refuses-a-secret). |
 | `own-credential` | A sandbox used a credential that is not from the secret store, and `credentials.only_injected` is on. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). |
 
@@ -2256,6 +2355,12 @@ value of a login or the content of a file. The `operation` events of a
 
 - The `types` parameter selects event types (comma-separated). The
   `sandbox` parameter selects the events of one sandbox.
+- With `shows_notifications=true`, your client tells the daemon that it
+  shows the notifications to the user. While the stream is open, the
+  daemon shows none on the desktop, and the `notification` events have
+  `shown_by` `app`. Show only the events with this value. The parameter
+  has an effect only on the local socket or named pipe: a client on
+  another computer cannot turn off the notifications of this computer.
 - To continue after a lost connection, send the `Last-Event-ID` header with
   the last `id` that you received. The daemon sends the events that you
   missed from its history.
@@ -2377,7 +2482,8 @@ helpers test the code of an error:
 - `client.IsUnauthenticated`: the request needs a valid token (HTTP 401).
 - `client.IsForbidden`: the daemon refuses the request (HTTP 403).
   `Reason` tells why, for example `insufficient_scope` or `org_locked`.
-- `client.IsNotFound`, `client.IsConflict` and `client.IsNotImplemented`.
+- `client.IsNotFound`, `client.IsConflict`, `client.IsNotImplemented` and
+  `client.IsUnknownCall`.
 
 An `npipe://` host works only on Windows.
 

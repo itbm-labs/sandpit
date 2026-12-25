@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network    4 Secrets    5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  NAME         AGENT        STATE     ACTIVITY                 CPU     MEMORY WORKSPACE
+> web          claude       running   waits for input (3m)       -          - /home/me/src/web      
+  api          codex        running   idle? (2h)                 -          - /home/me/src/api
+  claude-app   claude       running   working (10s)              -  512.0 MiB /home/me/src/app
+  codex-tools  codex        stopped   -                          -          - /home/me/src/tools
+  gemini-docs  gemini       error     -                          -          - …/of/the/docs/project
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 5 sandboxes, 3 running, 1 agent waits for you
+ ↑/k up • ↓/j down • enter details • s start • S stop • x remove • / filter • ? help • q quit

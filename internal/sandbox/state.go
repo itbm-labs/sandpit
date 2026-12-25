@@ -279,6 +279,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	}
 	c.SharedWith = slices.Clone(sb.SharedWith)
 	c.Review = sb.Review.Clone()
+	c.History = sb.History.clone()
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
 		c.Creds = &cr
@@ -286,6 +287,10 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	if sb.AgentSession != nil {
 		x := cloneExec(sb.AgentSession)
 		c.AgentSession = x
+	}
+	if sb.AgentStatus != nil {
+		st := *sb.AgentStatus
+		c.AgentStatus = &st
 	}
 	return &c
 }

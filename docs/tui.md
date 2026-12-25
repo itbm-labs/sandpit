@@ -105,10 +105,18 @@ nothing.
 
 ## The Sandboxes tab
 
-The Sandboxes tab shows the name, the agent, the state, the backend, the
-CPU use, the memory use and the workspace of each sandbox. On a narrow
-terminal, the dashboard removes the backend column first, then the memory
-column.
+The Sandboxes tab shows the name, the agent, the state, the activity, the
+backend, the CPU use, the memory use and the workspace of each sandbox. On
+a narrow terminal, the dashboard removes the backend column first, then
+the memory column.
+
+The activity is what the agent does now, for example `working (40s)` or
+`waits for input (3m)`. A question mark, as in `idle?`, tells that Sandpit
+guesses the state. See [Agent status and notifications](agent-status.md).
+
+The agents that wait for you are at the top of the list, with the longest
+wait first. The info line shows their number. The other sandboxes are in
+the sequence of their names.
 
 The CPU use is a percentage of the CPUs of the sandbox. The dashboard
 calculates it from two lists, so it shows `-` until the second list.
@@ -128,6 +136,7 @@ tells why.
 | `s` | Start the selected sandbox. |
 | `S` | Stop the selected sandbox. |
 | `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. The question gives the work that is lost: changes that you did not apply, and commits and files that only a clone has. |
+| `u` | Show the tokens and the estimated cost of the agents. See [The usage of the agents](#the-usage-of-the-agents). |
 
 ### Create a sandbox
 
@@ -166,7 +175,7 @@ dashboard does not ask. The info line then shows the result.
 The details of a sandbox have these parts:
 
 - Info: the settings and the state of the sandbox. The keys `a`, `c`,
-  `t`, `s` and `S` work as in the Sandboxes tab.
+  `t`, `s`, `S` and `u` work as in the Sandboxes tab.
 - Network: the network log of the sandbox. The keys of the Network tab work
   here.
 - Ports: the published ports of the sandbox. See
@@ -178,6 +187,19 @@ The details of a sandbox have these parts:
 
 `Left` and `Right`, or `h` and `l`, go to the previous or the next part.
 `Esc` closes the details.
+
+### The usage of the agents
+
+The key `u` shows the same table as `sandpit usage`. In the Sandboxes tab,
+it shows all the sandboxes. In the Info part of the details, it shows only
+that sandbox. The text below the table tells which numbers are missing. See
+[Tokens, cost and budgets](usage.md).
+
+| Key | What it does |
+| --- | --- |
+| `b` | Change the group: sandbox, model or day. |
+| `p` | Change the time: 30 days, all days, 24 hours or 7 days. |
+| `Esc` | Close the usage. |
 
 ### Attach to a sandbox
 

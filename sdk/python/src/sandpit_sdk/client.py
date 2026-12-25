@@ -33,6 +33,8 @@ from ._generated.models import (
     AgentInfo,
     Approval,
     ApprovalAnswer,
+    Budget,
+    BudgetStatus,
     BuildCacheClear,
     CustomSecretSpec,
     DaemonSettings,
@@ -46,6 +48,7 @@ from ._generated.models import (
     GuardAlert,
     GuardChange,
     Health,
+    HistoryEntry,
     HostMount,
     Kit,
     KitGrant,
@@ -105,6 +108,7 @@ from ._generated.models import (
     Token,
     TokenCreate,
     TokenCreated,
+    UsageReport,
     Volume,
 )
 from ._generated.types import Unset
@@ -1682,6 +1686,74 @@ class Client(_Common):
         """Remove a volume. sandbox selects a sandbox volume."""
         self._execute(_ops.remove_volume(name, sandbox))
 
+    # The conversations of the agents that the daemon keeps.
+
+    def list_history(
+        self, *, workspace: str | None = None, agent: str | None = None, sandbox: str | None = None
+    ) -> list[HistoryEntry]:
+        """List the conversations of the agents that the daemon keeps on its host, the last one first.
+
+        The titles come from sandboxes: escape the control characters
+        before you show them on a terminal.
+        """
+        return self._execute(_ops.list_history(workspace, agent, sandbox))
+
+    def remove_history(self, id: str) -> None:
+        """Remove a conversation from the host. The call does not change a sandbox."""
+        self._execute(_ops.remove_history(id))
+
+    def history_transcript(self, id: str) -> ByteStream:
+        """Return a conversation as Markdown (UTF-8).
+
+        The text comes from a sandbox, so do not trust it, and it can have
+        secrets. Close the stream at the end.
+        """
+        return self._open_stream(_ops.history_transcript(id))
+
+    def history_files(self, id: str) -> ByteStream:
+        """Return the files of a conversation as a tar stream.
+
+        The names are the paths in the home folder of the agent. Close the
+        stream at the end.
+        """
+        return self._open_stream(_ops.history_files(id))
+
+    def restore_history(self, id: str, sandbox: str) -> None:
+        """Copy a conversation to a running sandbox with the same agent.
+
+        The text can hold instructions of an attacker for the agent, so
+        call it only when the user asks for it.
+        """
+        self._execute(_ops.restore_history(id, sandbox))
+
+    # The tokens and the cost of the agents.
+
+    def usage(
+        self, *, since: datetime.datetime | None = None, by: str | None = None, sandbox: str | None = None
+    ) -> UsageReport:
+        """Return the tokens and the estimated cost of the agents.
+
+        by is sandbox (the default), agent, model or day. The default of
+        since is all days. A cost is an estimate and not an invoice.
+        """
+        return self._execute(_ops.usage(since, by, sandbox))
+
+    def sandbox_budget(self, id: str) -> BudgetStatus:
+        """Return the budget of a sandbox and its use."""
+        return self._execute(_ops.sandbox_budget(id))
+
+    def put_sandbox_budget(self, id: str, budget: Budget | Mapping[str, Any]) -> BudgetStatus:
+        """Give a sandbox its own budget.
+
+        A budget with no limit turns the budget of the settings off for the
+        sandbox.
+        """
+        return self._execute(_ops.put_sandbox_budget(id, budget))
+
+    def delete_sandbox_budget(self, id: str) -> BudgetStatus:
+        """Remove the budget of a sandbox itself. The budget of the settings applies again."""
+        return self._execute(_ops.delete_sandbox_budget(id))
+
     # The alerts of the workspace guards.
 
     def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
@@ -2581,6 +2653,46 @@ class AsyncClient(_Common):
     async def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume."""
         await self._execute(_ops.remove_volume(name, sandbox))
+
+    async def list_history(
+        self, *, workspace: str | None = None, agent: str | None = None, sandbox: str | None = None
+    ) -> list[HistoryEntry]:
+        """List the conversations of the agents that the daemon keeps. See Client.list_history."""
+        return await self._execute(_ops.list_history(workspace, agent, sandbox))
+
+    async def remove_history(self, id: str) -> None:
+        """Remove a conversation from the host. The call does not change a sandbox."""
+        await self._execute(_ops.remove_history(id))
+
+    async def history_transcript(self, id: str) -> AsyncByteStream:
+        """Return a conversation as Markdown (UTF-8). See Client.history_transcript."""
+        return await self._open_stream(_ops.history_transcript(id))
+
+    async def history_files(self, id: str) -> AsyncByteStream:
+        """Return the files of a conversation as a tar stream. See Client.history_files."""
+        return await self._open_stream(_ops.history_files(id))
+
+    async def restore_history(self, id: str, sandbox: str) -> None:
+        """Copy a conversation to a running sandbox with the same agent. See Client.restore_history."""
+        await self._execute(_ops.restore_history(id, sandbox))
+
+    async def usage(
+        self, *, since: datetime.datetime | None = None, by: str | None = None, sandbox: str | None = None
+    ) -> UsageReport:
+        """Return the tokens and the estimated cost of the agents. See Client.usage."""
+        return await self._execute(_ops.usage(since, by, sandbox))
+
+    async def sandbox_budget(self, id: str) -> BudgetStatus:
+        """Return the budget of a sandbox and its use."""
+        return await self._execute(_ops.sandbox_budget(id))
+
+    async def put_sandbox_budget(self, id: str, budget: Budget | Mapping[str, Any]) -> BudgetStatus:
+        """Give a sandbox its own budget. See Client.put_sandbox_budget."""
+        return await self._execute(_ops.put_sandbox_budget(id, budget))
+
+    async def delete_sandbox_budget(self, id: str) -> BudgetStatus:
+        """Remove the budget of a sandbox itself. The budget of the settings applies again."""
+        return await self._execute(_ops.delete_sandbox_budget(id))
 
     async def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
         """Give the new alerts of the workspace guards for a sandbox. See Client.check_sandbox_guards."""

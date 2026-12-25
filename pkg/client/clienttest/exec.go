@@ -136,7 +136,7 @@ func (s *Server) CreateExec(w http.ResponseWriter, r *http.Request, id string, _
 		if !headless {
 			eid = sb.Id + ".agent"
 		}
-		cmd = agentCommand(sb, &req, resume && s.Conversation)
+		cmd = agentCommand(sb, &req, resume && s.hasConversation(sb.Id))
 	} else if req.Cmd != nil {
 		cmd = *req.Cmd
 	}
@@ -165,8 +165,9 @@ func (s *Server) CreateExec(w http.ResponseWriter, r *http.Request, id string, _
 		Sandbox: sb.Name,
 	}
 	if agent && s.hasFeatureLocked(api.FeatureAgentRun) {
-		x.Started, x.Resumed, x.Conversation = ptr(true), ptr(resume && s.Conversation), ptr(s.Conversation)
-		if resume && req.Prompt == nil && !s.Conversation && s.PromptConversation {
+		old := s.hasConversation(sb.Id)
+		x.Started, x.Resumed, x.Conversation = ptr(true), ptr(resume && old), ptr(old)
+		if resume && req.Prompt == nil && !old && s.PromptConversation {
 			x.PromptConversation = ptr(true)
 		}
 	}

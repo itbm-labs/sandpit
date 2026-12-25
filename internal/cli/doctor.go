@@ -254,6 +254,9 @@ The "settings" lines show an error in settings.yaml, each value that is out
 of its limits, and each key that Sandpit does not know, with its line
 number. Such a key has no effect.
 
+The "notifications" line shows which program tells you that an agent needs
+you: the desktop app, the daemon, or only an attached terminal.
+
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not
@@ -1214,6 +1217,9 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	out = append(out, sc)
 	out = append(out, secretChecks(ctx, cl)...)
 	out = append(out, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	if n := info.Notifications; n != nil {
+		out = append(out, checkNotifications(n))
+	}
 	out = append(out, checkNetworkLog(info)...)
 	return append(out, checkRepairs(ctx, cl)...)
 }
@@ -1404,6 +1410,25 @@ func certCheck(name string, notAfter, now time.Time, hint string) check {
 		}
 		c.Status, c.Hint = checkWarn, hint
 		c.Message = fmt.Sprintf("expires at %s, in %s", notAfter.UTC().Format(time.RFC3339), when)
+	}
+	return c
+}
+
+// checkNotifications tells how the user hears of an agent that waits. An
+// older daemon has no notifications.
+func checkNotifications(n *api.NotificationInfo) check {
+	c := check{Name: "notifications", Status: checkOK}
+	switch {
+	case len(n.Events) == 0:
+		c.Status, c.Message = checkInfo, "off"
+		c.Hint = "The list notifications.events is empty. To get the default events, run: sandpit settings unset notifications.events"
+	case n.ShownBy == api.NotificationInfoShownByApp:
+		c.Message = "the desktop app shows them"
+	case n.ShownBy == api.NotificationInfoShownByDesktop:
+		c.Message = "the daemon shows them on this desktop"
+	default:
+		c.Status, c.Message = checkInfo, "only an attached terminal shows them"
+		c.Hint = str(n.Reason)
 	}
 	return c
 }

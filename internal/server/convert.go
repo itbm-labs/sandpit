@@ -59,6 +59,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
 		out.DiskStopBytes = &n
 	}
+	out.HistoryGap = ptrIf(sb.HistoryGap)
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
 	if sb.CPUUsage > 0 {
@@ -75,6 +76,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
 	}
+	out.AgentStatus = apiAgentStatus(sb.AgentStatus)
 	if len(sb.PortStatus) > 0 {
 		ports := make([]api.Port, 0, len(sb.PortStatus))
 		for _, p := range sb.PortStatus {

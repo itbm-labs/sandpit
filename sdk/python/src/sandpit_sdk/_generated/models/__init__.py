@@ -8,6 +8,9 @@ from .agent_info_source import AgentInfoSource
 from .agent_install import AgentInstall
 from .agent_install_user import AgentInstallUser
 from .agent_session import AgentSession
+from .agent_state import AgentState
+from .agent_status import AgentStatus
+from .agent_status_source import AgentStatusSource
 from .agent_update import AgentUpdate
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
@@ -20,6 +23,11 @@ from .backend_info import BackendInfo
 from .backend_info_details import BackendInfoDetails
 from .backend_info_kind import BackendInfoKind
 from .browser_approval import BrowserApproval
+from .budget import Budget
+from .budget_action import BudgetAction
+from .budget_period import BudgetPeriod
+from .budget_status import BudgetStatus
+from .budget_status_source import BudgetStatusSource
 from .build_cache_clear import BuildCacheClear
 from .builder_create import BuilderCreate
 from .builder_lease import BuilderLease
@@ -77,6 +85,9 @@ from .guard_change import GuardChange
 from .guard_info import GuardInfo
 from .health import Health
 from .health_status import HealthStatus
+from .history_entry import HistoryEntry
+from .history_list import HistoryList
+from .history_restore import HistoryRestore
 from .host_mount import HostMount
 from .host_mount_list import HostMountList
 from .import_problem import ImportProblem
@@ -140,6 +151,8 @@ from .network_connection import NetworkConnection
 from .network_log_info import NetworkLogInfo
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
+from .notification_info import NotificationInfo
+from .notification_info_shown_by import NotificationInfoShownBy
 from .operation import Operation
 from .operation_kind import OperationKind
 from .operation_state import OperationState
@@ -275,6 +288,11 @@ from .token_create import TokenCreate
 from .token_created import TokenCreated
 from .token_list import TokenList
 from .token_scope import TokenScope
+from .usage_group import UsageGroup
+from .usage_item import UsageItem
+from .usage_report import UsageReport
+from .usage_tokens import UsageTokens
+from .usage_unread import UsageUnread
 from .volume import Volume
 from .volume_list import VolumeList
 from .volume_storage import VolumeStorage
@@ -291,6 +309,9 @@ __all__ = (
     "AgentInstall",
     "AgentInstallUser",
     "AgentSession",
+    "AgentState",
+    "AgentStatus",
+    "AgentStatusSource",
     "AgentUpdate",
     "Approval",
     "ApprovalAnswer",
@@ -303,6 +324,11 @@ __all__ = (
     "BackendInfoDetails",
     "BackendInfoKind",
     "BrowserApproval",
+    "Budget",
+    "BudgetAction",
+    "BudgetPeriod",
+    "BudgetStatus",
+    "BudgetStatusSource",
     "BuildCacheClear",
     "BuilderCreate",
     "BuilderLease",
@@ -360,6 +386,9 @@ __all__ = (
     "GuardInfo",
     "Health",
     "HealthStatus",
+    "HistoryEntry",
+    "HistoryList",
+    "HistoryRestore",
     "HostMount",
     "HostMountList",
     "ImportProblem",
@@ -423,6 +452,8 @@ __all__ = (
     "NetworkLogInfo",
     "NetworkRecord",
     "NetworkRecordDecision",
+    "NotificationInfo",
+    "NotificationInfoShownBy",
     "Operation",
     "OperationKind",
     "OperationState",
@@ -558,6 +589,11 @@ __all__ = (
     "TokenCreated",
     "TokenList",
     "TokenScope",
+    "UsageGroup",
+    "UsageItem",
+    "UsageReport",
+    "UsageTokens",
+    "UsageUnread",
     "Volume",
     "VolumeList",
     "VolumeStorage",

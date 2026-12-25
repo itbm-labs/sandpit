@@ -1,16 +1,18 @@
 package tray
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/internal/agentstate"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
-// MaxMenuSandboxes is the most sandboxes in the tray menu. The running
-// sandboxes come first.
+// MaxMenuSandboxes is the most sandboxes in the tray menu. The sandboxes
+// whose agent waits for the user come first, then the running ones.
 const MaxMenuSandboxes = 15
 
 // maxLabel is the longest part of a menu label that comes from the
@@ -88,17 +90,57 @@ func countRunning(list []api.Sandbox) int {
 	return n
 }
 
-// menuSandboxes returns the sandboxes of the menu: the running ones
-// first, then by name, at most MaxMenuSandboxes.
-func menuSandboxes(list []api.Sandbox) []api.Sandbox {
-	out := append([]api.Sandbox(nil), list...)
-	sort.SliceStable(out, func(i, j int) bool {
-		ri, rj := isRunning(out[i]), isRunning(out[j])
-		if ri != rj {
-			return ri
+// agentState returns what the agent of a running sandbox does now, or ""
+// when it is not known. An older daemon does not tell it.
+func agentState(sb api.Sandbox) agentstate.State {
+	if sb.AgentStatus == nil || !isRunning(sb) {
+		return ""
+	}
+	return agentstate.State(sb.AgentStatus.State)
+}
+
+// countWaiting returns the number of sandboxes whose agent waits for the
+// user.
+func countWaiting(list []api.Sandbox) int {
+	n := 0
+	for _, sb := range list {
+		if agentState(sb).Waiting() {
+			n++
 		}
-		return out[i].Name < out[j].Name
-	})
+	}
+	return n
+}
+
+// compareMenu orders the sandboxes of the menu. An agent that waits for a
+// permission is first, then one that waits for an answer, and the longest
+// wait is first. Then come the other running sandboxes by name, then the
+// rest by name.
+func compareMenu(a, b api.Sandbox) int {
+	group := func(sb api.Sandbox) int {
+		switch st := agentState(sb); {
+		case st.Waiting():
+			return st.Rank() - 10
+		case isRunning(sb):
+			return 0
+		}
+		return 1
+	}
+	if c := cmp.Compare(group(a), group(b)); c != 0 {
+		return c
+	}
+	if agentState(a).Waiting() {
+		if c := a.AgentStatus.Since.Compare(b.AgentStatus.Since); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(a.Name, b.Name)
+}
+
+// menuSandboxes returns the sandboxes of the menu in the order of
+// compareMenu, at most MaxMenuSandboxes.
+func menuSandboxes(list []api.Sandbox) []api.Sandbox {
+	out := slices.Clone(list)
+	slices.SortStableFunc(out, compareMenu)
 	if len(out) > MaxMenuSandboxes {
 		out = out[:MaxMenuSandboxes]
 	}
@@ -122,12 +164,18 @@ func summaryText(st menuState) string {
 }
 
 // Tooltip returns the tooltip of the tray icon, for example "Sandpit: 2
-// running, 1 approval waits".
-func Tooltip(connected bool, running, pending int) string {
+// running, 1 agent waits for you, 1 approval waits".
+func Tooltip(connected bool, running, waiting, pending int) string {
 	if !connected {
 		return "Sandpit: the daemon does not run"
 	}
 	s := fmt.Sprintf("Sandpit: %d running", running)
+	switch {
+	case waiting == 1:
+		s += ", 1 agent waits for you"
+	case waiting > 1:
+		s += fmt.Sprintf(", %d agents wait for you", waiting)
+	}
 	switch {
 	case pending == 1:
 		s += ", 1 approval waits"
@@ -175,7 +223,7 @@ func sandboxItem(sb api.Sandbox, a Actions, goos string) MenuItem {
 	if name == "" {
 		name = sb.Id
 	}
-	label := MenuLabel(name, goos) + " (" + MenuLabel(string(sb.State), goos) + ")"
+	label := MenuLabel(name, goos) + " (" + stateLabel(sb, goos) + ")"
 	running := isRunning(sb)
 	sub := []MenuItem{
 		{
@@ -192,6 +240,20 @@ func sandboxItem(sb api.Sandbox, a Actions, goos string) MenuItem {
 		sub = append(sub, MenuItem{Label: "Start", Action: func() { call1(a.Start, id) }})
 	}
 	return MenuItem{Label: label, Submenu: sub}
+}
+
+// stateLabel is the state in the label of a sandbox: what its agent does,
+// for example "waits for input", else the state of the sandbox. A question
+// mark tells that the state of the agent is a guess. The label has no
+// time, because each new label makes a new menu.
+func stateLabel(sb api.Sandbox, goos string) string {
+	if text := agentState(sb).Label(); text != "" {
+		if sb.AgentStatus.Guess {
+			text += "?"
+		}
+		return text
+	}
+	return MenuLabel(string(sb.State), goos)
 }
 
 func call1(fn func(string), arg string) {

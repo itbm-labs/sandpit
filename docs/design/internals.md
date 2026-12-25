@@ -107,6 +107,7 @@ self-hosted runner or a person on a real host tests these parts:
 | Credential helper | `sandpit-credential-<name>` | the user of the daemon | one short process for each `get`, `list` or `version` call (see [Credential helpers](#credential-helpers)) |
 | MCP helper sandbox | a sandbox: a helper and a guest, as above | as a sandbox | runs a local MCP server for its parent sandbox (see [Helper sandboxes](#helper-sandboxes)) |
 | Builder sandbox | a sandbox from `--base` | as a sandbox | builds an image with Docker for `sandpit template build` and `sandpit kit build`; the daemon stops it at the end of the build and keeps its disk (see [Builder sandboxes](#builder-sandboxes)) |
+| Agent state command | `sandpit-init` with the program name `sandpit-agent-state` | the guest, as the user of the agent program | one short process for each hook of an agent program (see [Agent status and notifications](#agent-status-and-notifications)) |
 | SFTP server | `sandpit-init` with the program name `sandpit-sftp-server` | the guest, as the SSH user | the SFTP subsystem of one SSH session (see [SSH endpoint and editors](#ssh-endpoint-and-editors)) |
 | Remote bridge | `sandpit system dial-stdio` | the user of the daemon; `sshd` starts it | connects an SSH session to the remote socket (see [Remote daemons](#remote-daemons)) |
 | MCP server | `sandpit mcp serve` | the user | an MCP server for an MCP client on the host; an API client of the daemon (see [MCP server](#mcp-server)) |
@@ -142,6 +143,12 @@ their job object, and Windows ends the job when the daemon ends.
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
   org-policy.json       digest and serial of the last valid organisation bundle
+  notifications.json    states of the agents with a notification in the last minute,
+                        with no text, mode 0600 (package notifier)
+<data>/history/<id>/     a kept conversation of an agent: entry.json and numbered files,
+                        mode 0600 (package history)
+<data>/usage/           tokens of the agents: YYYY-MM-DD.json with one row for each hour,
+                        sandbox and model, and budgets.json, mode 0600 (package usage)
   agent-builds/<name>.log
                         output of the last build of an agent file (at most 8 MiB)
   guard/                alerts of the workspace guards (package guardstore), mode 0700:
@@ -611,8 +618,9 @@ from the network after the daemon starts. The rules are:
     cover this path.
   - `/run/sandpit-browser`: a tmpfs of 64 KiB (`nosuid`, `nodev`,
     `noexec`, mode 755) for the socket and the link of the BROWSER shim,
-    for the same reason (see [OAuth logins](#oauth-logins)). It stays
-    empty while the shim is off.
+    for the same reason (see [OAuth logins](#oauth-logins)). Its folder
+    `state` has the socket and the command of the agent state (see
+    [Agent status and notifications](#agent-status-and-notifications)).
   - `/etc/resolv.conf` and `/etc/hosts` from `guest-files/`, read-only.
   - In review mode: `/run/sandpit-review`, a tmpfs of 64 KiB with mode
     700; `review/upper` of the data folder, read-only at
@@ -1007,6 +1015,12 @@ call:
 | Call | Feature | Use |
 | --- | --- | --- |
 | `quiesce` | `quiesce` | Ends all processes and keeps the guest agent (see [The check at a stop](#the-check-at-a-stop)). |
+
+The agent status adds one optional call:
+
+| Call | Feature | Use |
+| --- | --- | --- |
+| `agent.state` | `agent-state` | A stream with the state of the agent session: the state now, then one frame for each change. |
 
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
@@ -4328,6 +4342,10 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
   agent starts a new one. Then the daemon asks a second time for a
   conversation that only a `prompt` can continue, so that the client can say
   so (`prompt_conversation`).
+- `sandpit run --continue` has one way to open a conversation: `resume`. For
+  a new sandbox, the CLI first copies the last conversation of the agent in
+  the folder from the history (`continueFromHistory`), before it starts the
+  agent session.
 - A headless run (`prompt` or `headless`) is a normal exec with no TTY,
   beside the agent session. The command of a `prompt` comes from
   `agents.Agent.Prompt`, which `agent_run` of the MCP server uses too.
@@ -4354,6 +4372,98 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
   open. It then waits until the client has the bytes that the pipes held at
   the exit (`drainOutput`), also when the client is slow. The SSH server
   does the same.
+
+## Agent status and notifications
+
+The user guide is [Agent status and notifications](../agent-status.md).
+
+### The state of an agent
+
+- Package `agentstate` has the states and the `Tracker`. The Tracker is a
+  state machine with no clock and no input or output. Its inputs are the
+  reports of the hooks, the notifications in the terminal output (a
+  `Filter` finds them), the output, the input of the user, the process and
+  its exit code.
+- The guest agent runs one Tracker for the agent session. It looks at the
+  input of the session only for Enter, Esc, Ctrl-C and a choice key. It
+  does not keep the input.
+- `writeAgentHooks` writes the hook files before each start of the agent
+  session, only for the agent programs in the `PATH`. It writes in system
+  folders or drop-in folders, so that the hooks of the user and of the
+  project stay. In a file that the image can also have, it changes only the
+  entries that have the path of the Sandpit command. Each hook first looks
+  for the command, so that a saved template also works with no Sandpit.
+- OpenCode gets a plug-in of its terminal interface. The variable
+  `OPENCODE_TUI_CONFIG` of the agent session names a configuration with
+  the path of the plug-in. A plug-in of the OpenCode server is not usable:
+  OpenCode then installs npm packages before its first start, which can
+  take minutes.
+- A hook runs `sandpit-agent-state hook EVENT` with the JSON of the agent
+  program on its standard input. The command keeps only the event, the ID
+  of the tool call and one clean line of text. It sends them to
+  `/run/sandpit-browser/state/state.sock`. It writes nothing and always
+  exits with 0, because many agent programs read the output of a hook.
+- The guest agent takes a report only from a process of the agent session.
+  An agent program that another agent program started does not change the
+  state.
+- The hooks of the tool calls run very often. They only look for the file
+  `/run/sandpit-browser/state/waiting`, which exists only while the agent
+  waits for the user, or while only a guess tells that the wait ended.
+- Each runtime of the daemon keeps one `agent.state` call open. The daemon
+  checks each frame: the state and the source must be known values, and
+  the message is clean and short. It reads at most 20 frames in a second.
+  The state is only in memory. After a start of the daemon, the first
+  frame gives it again.
+- The hooks of the user run at the same time as the hooks of Sandpit, and
+  they can change the event. Thus `ParseHook` marks a permission request
+  and the end of a task as `Pending`. The Tracker then waits for the output
+  to stop, for a later report, or for the state in the terminal output. A
+  pending `waiting-permission` is a guess, and it makes no notification
+  (`Status.Pending`).
+- An agent program that runs one prompt (`RunsOnePrompt` reads its command
+  line) stays `working` until it ends. The Tracker keeps the end that the
+  hooks tell, and uses it as the message of the last state.
+- After an answer to a permission request, the Tracker hides the wait. When
+  a later report tells that the agent still waits, the hidden wait comes
+  back with its number.
+- Each occurrence of a state has a number (`Seq`). A wrong guess that ends
+  gives back the old number, so that no one gets a second notification.
+
+### Notifications
+
+- Package `notifier` reads the events `agent.state`,
+  `approval.requested`, `approval.resolved` and `sandbox.state`. It
+  decides if the user gets a notification, and who shows it: the desktop
+  app, the daemon or an attached terminal. It publishes one
+  `notification` event and runs the programs of `hooks.notify`.
+- After a start of the daemon, a state of the last minute gives a
+  notification, but not when `<state>/notifications.json` has it. The state
+  can have started while no daemon ran.
+- The desktop app opens its event stream with `shows_notifications=true`.
+  The daemon counts these streams. It ignores the parameter on the remote
+  socket and on the TLS listener.
+- Package `hostnotify` shows a notification from the daemon. On Linux and
+  BSD, it calls `org.freedesktop.Notifications` on the session bus, only
+  through a Unix socket and with no autolaunch. On macOS, it runs
+  `terminal-notifier` from a fixed path, because macOS shows notifications
+  only for an app with a bundle. It does not use `osascript`: this program
+  shows a notification in the name of the Script Editor, and gives no error
+  when the user did not allow it. Text of the guest goes to the standard
+  input. On Windows, only the desktop app shows notifications.
+- The attach bridge tells the sandbox manager when the user types
+  (`presence`). It keeps only the time of the last key and the focus of the
+  terminal.
+- `agentNotes` in the CLI is between the output of the agent and the
+  terminal. It takes the notification sequences of the agent out of the
+  output. It drops a sequence when the daemon told the user the same
+  thing. While the agent waits, it holds the sequence until the daemon
+  tells the wait. Else it writes it again, with clean text and the name of
+  the sandbox. It writes only between two sequences of the output. It drops
+  the sequences in the first 2 seconds of an attach, because the ring buffer
+  has old ones.
+- The message of the agent can have a part of a conversation. It is in the
+  API and in the notifications of the user, but not in the event sinks and
+  not in the OCSF records.
 
 ## Errors
 

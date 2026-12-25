@@ -15,6 +15,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
+    from ..models.agent_status import AgentStatus
     from ..models.clone_info import CloneInfo
     from ..models.copied_files import CopiedFiles
     from ..models.display_size import DisplaySize
@@ -148,6 +149,10 @@ class Sandbox:
             there is no such process. When the kernel stops the sandbox itself,
             see `stop_reason`.
         agent_session (AgentSession | Unset):
+        agent_status (AgentStatus | Unset): The state of the agent of a running sandbox. It comes from programs
+            in the sandbox, so use it only as information for the user. It is
+            not set when the sandbox does not run, before the agent starts, and
+            when the sandbox started with an older version of Sandpit.
         services (list[str] | Unset): Credential services with a placeholder in this sandbox.
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
         accounts (SandboxAccounts | Unset): The accounts of the sandbox: the name of the account of each
@@ -179,6 +184,11 @@ class Sandbox:
             nanoseconds. On vz and openvmm, the guest reports the time that
             its CPUs did work. Not set when the daemon cannot measure it.
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
+        history_gap (str | Unset): One sentence that tells why the history can miss conversations of
+            the agent. A remove of the sandbox then loses them. To copy them,
+            start the sandbox and stop it again. Only for a sandbox that does
+            not run. Not set when the history has all conversations, and when
+            Sandpit keeps no history for the sandbox.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made.
         builder (SandboxBuilder | Unset): Set only for a builder sandbox, which builds images and can keep the build
@@ -235,6 +245,7 @@ class Sandbox:
     memory_usage_bytes: int | Unset = UNSET
     memory_kill: MemoryKill | Unset = UNSET
     agent_session: AgentSession | Unset = UNSET
+    agent_status: AgentStatus | Unset = UNSET
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
     accounts: SandboxAccounts | Unset = UNSET
@@ -249,6 +260,7 @@ class Sandbox:
     labels: SandboxLabels | Unset = UNSET
     cpu_usage_ns: int | Unset = UNSET
     review: ReviewInfo | Unset = UNSET
+    history_gap: str | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
     builder: SandboxBuilder | Unset = UNSET
@@ -347,6 +359,10 @@ class Sandbox:
         if not isinstance(self.agent_session, Unset):
             agent_session = self.agent_session.to_dict()
 
+        agent_status: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.agent_status, Unset):
+            agent_status = self.agent_status.to_dict()
+
         services: list[str] | Unset = UNSET
         if not isinstance(self.services, Unset):
             services = self.services
@@ -406,6 +422,8 @@ class Sandbox:
         review: dict[str, Any] | Unset = UNSET
         if not isinstance(self.review, Unset):
             review = self.review.to_dict()
+
+        history_gap = self.history_gap
 
         kit: dict[str, Any] | Unset = UNSET
         if not isinstance(self.kit, Unset):
@@ -499,6 +517,8 @@ class Sandbox:
             field_dict["memory_kill"] = memory_kill
         if agent_session is not UNSET:
             field_dict["agent_session"] = agent_session
+        if agent_status is not UNSET:
+            field_dict["agent_status"] = agent_status
         if services is not UNSET:
             field_dict["services"] = services
         if ports is not UNSET:
@@ -527,6 +547,8 @@ class Sandbox:
             field_dict["cpu_usage_ns"] = cpu_usage_ns
         if review is not UNSET:
             field_dict["review"] = review
+        if history_gap is not UNSET:
+            field_dict["history_gap"] = history_gap
         if kit is not UNSET:
             field_dict["kit"] = kit
         if helper is not UNSET:
@@ -557,6 +579,7 @@ class Sandbox:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
+        from ..models.agent_status import AgentStatus  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.copied_files import CopiedFiles  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
@@ -672,6 +695,13 @@ class Sandbox:
         else:
             agent_session = AgentSession.from_dict(_agent_session)
 
+        _agent_status = d.pop("agent_status", UNSET)
+        agent_status: AgentStatus | Unset
+        if isinstance(_agent_status, Unset):
+            agent_status = UNSET
+        else:
+            agent_status = AgentStatus.from_dict(_agent_status)
+
         services = cast(list[str], d.pop("services", UNSET))
 
         _ports = d.pop("ports", UNSET)
@@ -758,6 +788,8 @@ class Sandbox:
             review = UNSET
         else:
             review = ReviewInfo.from_dict(_review)
+
+        history_gap = d.pop("history_gap", UNSET)
 
         _kit = d.pop("kit", UNSET)
         kit: SandboxKitSummary | Unset
@@ -848,6 +880,7 @@ class Sandbox:
             memory_usage_bytes=memory_usage_bytes,
             memory_kill=memory_kill,
             agent_session=agent_session,
+            agent_status=agent_status,
             services=services,
             ports=ports,
             accounts=accounts,
@@ -862,6 +895,7 @@ class Sandbox:
             labels=labels,
             cpu_usage_ns=cpu_usage_ns,
             review=review,
+            history_gap=history_gap,
             kit=kit,
             helper=helper,
             builder=builder,

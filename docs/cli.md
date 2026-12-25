@@ -35,6 +35,7 @@ Do not edit this page. The command `make docs` writes it from the code.
 | --- | --- |
 | 0 | The command was successful. |
 | 1 | The command failed on the host, or you did not confirm a question. |
+| 124 | The time of `wait --timeout` is over. |
 | 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox was not found. |
@@ -305,6 +306,12 @@ PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
 the state of each port. LAST USED is the last time that somebody, or the
 agent, used the sandbox.
 
+The column ACTIVITY is there when Sandpit knows what an agent does. It tells
+what the agent does now, and since when: starting, working, waits for input,
+waits for permission, finished, failed or idle. A question mark, as in
+"idle? (3m)", tells that Sandpit guesses the state from the terminal output
+of the agent.
+
 The column CHANGES is there when a sandbox has work that you did not take.
 For review mode, it is the number of changes that you did not apply. For
 clone mode, it is the number of commits that you did not merge, of files that
@@ -333,7 +340,9 @@ Prune removes all stopped sandboxes and their disks. It asks first. The
 question gives the changes of review mode that are not applied, and the work in
 clone mode that is not on the host: commits, files that are not committed and
 Git stash entries. This work is lost with the disks. The numbers come from the
-last check of each sandbox.
+last check of each sandbox. The question also names the sandboxes whose
+conversations are perhaps not in the history (sandpit history). To copy them,
+start such a sandbox and stop it again.
 
 --filter selects the sandboxes. You can give it more than one time, and a
 sandbox must then agree with all filters:
@@ -462,6 +471,11 @@ that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
 when Sandpit could not count the changes at the stop.
 
+The conversations of the agent stay in the history (sandpit history). To
+remove them too, use --forget-history. When the history can miss
+conversations of a stopped sandbox, for example after a crash, rm asks
+first. To copy them, start the sandbox and stop it again.
+
 The Git worktree of --worktree stays, and rm prints the command that removes
 it. With --worktree, rm removes the worktree that is the workspace, and the
 branch when Sandpit made it. It does this only when no work is lost: the
@@ -480,6 +494,7 @@ Options:
 | --- | --- |
 | `-a, --all` | Remove all sandboxes, also those that run (asks one question). |
 | `-f, --force` | Stop a running sandbox first, and do not ask about work that is only in the sandbox. |
+| `--forget-history` | Also remove the conversations of the sandbox from the history. |
 | `--worktree` | Remove also the Git worktree that is the workspace, when no work is lost. |
 
 Examples:
@@ -511,7 +526,9 @@ keep them. When the agent runs already, it cannot get arguments: run says so
 and offers to attach.
 
 With --continue, the agent goes on with its last conversation, for example
-after a stop of the sandbox. When there is none, it starts a new one.
+after a stop of the sandbox. A new sandbox gets the last conversation of the
+agent in this folder from the history, for example of a sandbox that you
+removed (see sandpit history). When there is none, the agent starts a new one.
 
 With --prompt, the agent does one task and ends. It gets no terminal, so the
 output is clean. Run sends its input to the agent, and returns the exit code
@@ -579,7 +596,7 @@ Options:
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
 | `--context-window N` | Context window of the model in tokens (default from the model server). |
-| `--continue` | Go on with the last conversation of the agent in the sandbox. |
+| `--continue` | Go on with the last conversation of the agent in the sandbox; a new sandbox gets it from the history. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--deny-network STRING` | Do not let the sandbox connect to HOST[:PORT] (repeatable, or separate with commas; see sandpit policy deny). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
@@ -789,6 +806,52 @@ $ sandpit update claude-my-app --mount ~/src/shared:/src/shared:ro --shadow node
 $ sandpit update claude-my-app --shadow .env --shadow '*.pem'
 $ sandpit update claude-my-app --restart unless-stopped --idle-timeout 2h
 $ sandpit update claude-my-app --idle-timeout off --rm=false
+```
+
+### sandpit wait
+
+Wait until the agent of a sandbox finishes or needs you.
+
+```text
+sandpit wait NAME [flags]
+```
+
+Wait blocks until the agent of a sandbox gets to a state. It does not attach
+to the agent, and it changes nothing. If the agent has the state already,
+the command returns immediately.
+
+--for tells what to wait for:
+
+  finished   the agent completed its task (the default)
+  input      the agent waits for your answer or for your permission
+
+Give the two values with a comma to wait for the first one of them.
+
+The command writes the state on stdout: finished, idle, waiting-input,
+waiting-permission or failed. With --format json, it writes the agent_status
+object of the API. While the command waits for finished, it writes a line on
+stderr each time the agent waits for you.
+
+Some agents do not tell Sandpit when they finish. Sandpit then uses the
+silence of the terminal output as a guess, and the state is idle.
+
+The exit code is 0 when the agent got to the state, 1 when the agent failed,
+ended or did not start, or when the sandbox does not run or stopped, 124 when
+the time of --timeout is over, and 125 for a Sandpit error.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--for STRING` | What to wait for: finished, input, or finished,input. The default is `[finished]`. |
+| `--timeout DURATION` | The longest time to wait, for example 30m (default: no limit). |
+
+Examples:
+
+```console
+$ sandpit run --detach claude ~/src/api -- "Fix the failing tests"
+$ sandpit wait claude-api && git -C ~/src/api diff
+$ sandpit wait claude-api --for input,finished --timeout 30m
 ```
 
 ## Commands and files
@@ -1212,6 +1275,185 @@ Show prints an alert and its change. For a file that is still there, the
 change is the difference from the start of the session. For a hook or a value
 that Sandpit removed, it is the removed text. The text comes from the
 sandbox, so show writes control characters as escape sequences.
+
+### sandpit history
+
+List, read and restore the conversations of the agents.
+
+```text
+sandpit history
+```
+
+History shows the conversations of the agents that Sandpit keeps on this
+computer.
+
+Before a sandbox stops, and before "sandpit rm -f" removes it, Sandpit
+copies the conversations of its agent to the history. So you can read them
+and continue them after the sandbox is gone. Sandpit does this for claude,
+codex, gemini and copilot. It does not do it for sandboxes with kits.
+
+A conversation can have secrets, for example the content of a file that the
+agent read. The history stays on this computer. The settings history.keep,
+history.max_size and history.max_age control it.
+
+### sandpit history export
+
+Write a conversation to a file.
+
+```text
+sandpit history export ID [flags]
+```
+
+Export writes a conversation as Markdown, or with --files the files of the
+agent as a tar archive. The archive has the paths of the files in the home
+folder of the agent, for example .claude/projects/...
+
+The content comes from a sandbox, so it is untrusted, and it can have
+secrets. Read it before you share it. Your own agent on this computer never
+reads the history. When you extract the archive in your home folder, your
+agent can open the conversation and see its text as earlier messages.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--files` | Write the files of the agent as a tar archive. |
+| `-o, --output STRING` | The file to write (default: stdout); an existing file is an error. |
+
+Examples:
+
+```console
+$ sandpit history export 3f9a2c41d0be -o conversation.md
+$ sandpit history export 3f9a2c41d0be --files -o conversation.tar
+```
+
+### sandpit history ls
+
+List the conversations.
+
+```text
+sandpit history ls [flags]
+```
+
+Aliases: `list`.
+
+Ls lists the conversations that Sandpit keeps, the last one first.
+
+CONTINUE is "yes" when "sandpit run AGENT --continue" can open the
+conversation in a new sandbox. It is "no" for a conversation of another
+folder in the sandbox, and for one that Claude Code made with no terminal
+(claude -p).
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Only the conversations of this agent. |
+| `--sandbox STRING` | Only the conversations of this sandbox (a name or an ID; the sandbox can be removed already). |
+| `--workspace STRING` | Only the conversations of this workspace folder, for example . for the current folder. |
+
+Examples:
+
+```console
+$ sandpit history ls
+$ sandpit history ls --workspace . --agent claude
+```
+
+### sandpit history prune
+
+Remove many conversations from the history.
+
+```text
+sandpit history prune [flags]
+```
+
+Prune removes the conversations that match all the options that you give. It
+shows their number and asks first. With --all and no other option, it
+removes all conversations.
+
+Sandpit also removes conversations by itself: those that did not change for
+history.max_age (30 days), and the oldest ones when the history is larger
+than history.max_size (1 GiB).
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Only the conversations of this agent. |
+| `--all` | Remove all conversations that match the other options. |
+| `--dry-run` | Only show the IDs of the conversations. |
+| `-f, --force` | Do not ask for a confirmation. |
+| `--older-than STRING` | Only the conversations that did not change for this time, for example 7d or 12h. |
+| `--sandbox STRING` | Only the conversations of this sandbox (a name or an ID; the sandbox can be removed already). |
+| `--workspace STRING` | Only the conversations of this workspace folder, for example . for the current folder. |
+
+Examples:
+
+```console
+$ sandpit history prune --older-than 7d
+$ sandpit history prune --workspace . --dry-run
+$ sandpit history prune --all
+```
+
+### sandpit history restore
+
+Copy a conversation to a sandbox.
+
+```text
+sandpit history restore ID NAME
+```
+
+Restore copies a conversation to the sandbox NAME, so that its agent can
+continue it. The sandbox must have the same agent. Restore starts the
+sandbox when it is stopped. It never replaces a conversation of the sandbox.
+
+The text of the conversation comes from another sandbox. When that sandbox
+read something bad, for example a web page with instructions for the agent,
+the text is in the conversation too.
+
+For a new sandbox, "sandpit run AGENT --continue" does this in one step: it
+takes the last conversation of the agent in the folder.
+
+Examples:
+
+```console
+$ sandpit history restore 3f9a2c41d0be claude-my-app
+```
+
+### sandpit history rm
+
+Remove conversations from the history.
+
+```text
+sandpit history rm ID...
+```
+
+Aliases: `remove`.
+
+Rm removes conversations from the history. It does not change a sandbox. When
+the sandbox of a conversation still exists, its next stop copies the
+conversation again. To stop the copies, set history.keep: false in
+settings.yaml.
+
+### sandpit history show
+
+Show a conversation as Markdown.
+
+```text
+sandpit history show ID
+```
+
+Show writes a conversation as Markdown: the messages, the calls of the
+tools and the start of their results. It works for claude and codex. For
+another agent, get the files with "sandpit history export --files".
+
+The start of an ID is enough when only one ID starts with it.
+
+Examples:
+
+```console
+$ sandpit history show 3f9a2c41d0be | less
+```
 
 ## Network
 
@@ -5073,6 +5315,9 @@ The "settings" lines show an error in settings.yaml, each value that is out
 of its limits, and each key that Sandpit does not know, with its line
 number. Such a key has no effect.
 
+The "notifications" line shows which program tells you that an agent needs
+you: the desktop app, the daemon, or only an attached terminal.
+
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not
@@ -5238,9 +5483,13 @@ Reset asks first. The question gives the changes of review mode that are not
 applied, and the work in clone mode that is not on the host. This work is lost
 with the disks.
 
+The conversations of the agents stay, in the history on this computer. Reset
+first copies the conversations of the running sandboxes there. To remove
+them, run: sandpit history prune --all
+
 With --all, it removes everything: also the templates, the secrets, the
-settings, the user service of the daemon and the folders of Sandpit, as
-sandpit uninstall does.
+settings, the conversations in the history, the user service of the daemon
+and the folders of Sandpit, as sandpit uninstall does.
 
 Options:
 
@@ -5583,7 +5832,8 @@ time, or give a list with commas. The event types are:
   sandbox.state, network.decision, approval.requested, approval.resolved,
   alert, operation, port.state, port.listen, ssh.signature, review,
   oauth.browser, oauth.login, oauth.refresh, token, kit.phase, ssh.session,
-  mcp.server, org.policy, display.connected, display.disconnected.
+  mcp.server, org.policy, display.connected, display.disconnected,
+  agent.state, notification.
 
 Options:
 
@@ -5860,6 +6110,7 @@ Uninstall removes all that Sandpit keeps for your user:
   - the secrets, also the ones in the keychain
   - the settings, the agent files, the policy, the API tokens and the
     saved hosts
+  - the conversation history and the token counts
   - the user service of the daemon, and the Include line of sandpit editor
     in ~/.ssh/config
   - the logs, and the folders of Sandpit
@@ -5940,6 +6191,89 @@ $ sandpit upgrade --check
 $ sandpit upgrade
 $ sandpit upgrade --restart
 $ sandpit upgrade --rollback
+```
+
+### sandpit usage
+
+Show the tokens and the estimated cost of the agents.
+
+```text
+sandpit usage [flags]
+```
+
+Usage shows how many tokens the agents used, and what they cost.
+
+The gateway of Sandpit counts the tokens in the answers of the model APIs. It
+stores only numbers and names, and no text of a request or an answer. The
+numbers stay after you remove a sandbox. INPUT has no tokens of the cache of
+the provider, and OUTPUT includes the reasoning.
+
+COST is an estimate. It comes from the price table of Sandpit and from
+usage.prices in settings.yaml. The invoice of the provider can be different.
+A request with the login of a subscription has tokens and no cost.
+
+--since takes a time such as 24h or 7d, a date such as 2026-01-31, or "all".
+Sandpit counts in whole hours and keeps the numbers for 400 days.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--by STRING` | One line for each: sandbox, agent, model or day. The default is `sandbox`. |
+| `--json` | Print the usage as JSON (the same as --format json). |
+| `--sandbox STRING` | Count only this sandbox (a name or an ID; the sandbox can be removed already). |
+| `--since STRING` | The start of the time: 24h, 7d, a date such as 2026-01-31, or all. The default is `30d`. |
+
+Examples:
+
+```console
+$ sandpit usage
+$ sandpit usage --since 24h --by model
+$ sandpit usage --by day --sandbox claude-my-app
+$ sandpit usage --since all --json
+```
+
+### sandpit usage budget
+
+Show or change the budget of a sandbox.
+
+```text
+sandpit usage budget NAME [flags]
+```
+
+Budget shows the budget of a sandbox and its use. With an option, it changes
+the budget.
+
+A budget has a limit for the tokens, for the estimated cost, or for both. The
+tokens include those of the cache. Sandpit sends an alert when the agent used
+80% and 100% of the budget. With --action block, Sandpit then also refuses
+more requests to the model APIs, and the agent shows the reason. An answer
+that already started goes on, so the use can be a bit over the budget.
+
+A cost budget counts only requests with an API key and a known price. For the
+login of a subscription, use --tokens.
+
+An option changes only its part of the budget. The budget of a sandbox wins
+over usage.budget in settings.yaml, which applies to each other sandbox.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--action STRING` | What happens after the budget: alert or block. |
+| `--cost FLOAT64` | The largest estimated cost in US dollars; 0 means no limit. |
+| `--none` | No budget for this sandbox, also when the settings have one. |
+| `--period STRING` | When the budget starts again: day, month or total (never). |
+| `--reset` | Use the budget of the settings again. |
+| `--tokens STRING` | The largest number of tokens, for example 500k or 20M; 0 means no limit. |
+
+Examples:
+
+```console
+$ sandpit usage budget claude-my-app
+$ sandpit usage budget claude-my-app --tokens 20M --period day
+$ sandpit usage budget claude-my-app --cost 10 --action block
+$ sandpit usage budget claude-my-app --none
 ```
 
 ### sandpit version

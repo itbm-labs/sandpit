@@ -429,6 +429,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/agentstate"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -610,6 +611,14 @@ type Sandbox struct {
 	// discarded changes in another file (see the package documentation),
 	// so Applied and Discarded are always nil here.
 	Review *review.State `json:"review,omitempty"`
+	// History tells if the history of the conversations is complete
+	// (history.go). The create and each stop set it. It is nil while the
+	// sandbox runs, and after an end with no copy.
+	History *HistoryState `json:"history,omitempty"`
+	// HistoryGap is filled by Get, List and the stop operation: one sentence
+	// that tells why a remove of the stopped sandbox loses conversations of
+	// the agent, or "".
+	HistoryGap string `json:"-"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// MemoryUsage is filled by Get, and by List with Usage, when the
@@ -641,6 +650,10 @@ type Sandbox struct {
 	Guard *GuardInfo `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
 	AgentSession *Exec `json:"-"`
+	// AgentStatus is filled by Get and List: what the agent does now. It
+	// is nil when the sandbox does not run, when the agent did not start,
+	// and when the guest agent is too old to tell it.
+	AgentStatus *agentstate.Status `json:"-"`
 	// PortStatus is filled by Get, List and the start and stop
 	// operations: the live state of each port of Ports, in the same order.
 	PortStatus []PortStatus `json:"-"`
@@ -1348,7 +1361,7 @@ func (m *Manager) Get(ctx context.Context, key string) (*Sandbox, error) { retur
 func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCopy(key) }
 
 // List returns copies of the sandboxes, sorted by name. It fills
-// DiskUsage (the last measurement), Services and PortStatus. With
+// DiskUsage (the last measurement), Services, AgentStatus and PortStatus. With
 // f.Usage, it also fills MemoryUsage and CPUUsage of the running
 // sandboxes.
 func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.impl.list(ctx, f) }
@@ -1400,6 +1413,24 @@ func (m *Manager) WaitOperation(ctx context.Context, id string, revision int64, 
 // Exec makes a command session in a running sandbox.
 func (m *Manager) Exec(ctx context.Context, key string, req ExecRequest) (*Exec, error) {
 	return m.impl.exec(ctx, key, req)
+}
+
+// AgentStatus returns what the agent of a running sandbox does now. It is
+// fast: it does not call the guest. ok is false when the sandbox does not
+// run and when the state is not known.
+func (m *Manager) AgentStatus(key string) (st agentstate.Status, ok bool) {
+	return m.impl.agentStatusOf(key)
+}
+
+// AgentInUse tells if a user is at a terminal of the agent of a sandbox:
+// the user typed there a moment ago. It is also true for a user who ended
+// the agent program a moment ago.
+func (m *Manager) AgentInUse(key string) bool { return m.impl.agentInUse(key) }
+
+// NotifyHooks runs the programs of the settings key hooks.notify for a
+// notification about a sandbox, in the background.
+func (m *Manager) NotifyHooks(key, event, title, message string) {
+	m.impl.notifyHooks(key, event, title, message)
 }
 
 // GetExec returns a command session.

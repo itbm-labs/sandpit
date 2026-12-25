@@ -27,7 +27,9 @@ func (a *app) pruneCmd() *cobra.Command {
 question gives the changes of review mode that are not applied, and the work in
 clone mode that is not on the host: commits, files that are not committed and
 Git stash entries. This work is lost with the disks. The numbers come from the
-last check of each sandbox.
+last check of each sandbox. The question also names the sandboxes whose
+conversations are perhaps not in the history (sandpit history). To copy them,
+start such a sandbox and stop it again.
 
 --filter selects the sandboxes. You can give it more than one time, and a
 sandbox must then agree with all filters:
@@ -89,7 +91,8 @@ Prune does not remove templates. See sandpit template prune.`,
 			var gone []*api.Sandbox
 			err = a.eachOperation(names, func(name string) (*api.Operation, error) {
 				return a.removeSandbox(cmd.Context(), c, name, false, c.RemoveSandbox)
-			}, func(name string, _ *api.Operation) {
+			}, func(name string, op *api.Operation) {
+				_ = a.historyAfterRemove(cmd.Context(), c, str(op.Target), name, false)
 				if i := slices.IndexFunc(list, func(sb api.Sandbox) bool { return sb.Name == name }); i >= 0 {
 					gone = append(gone, &list[i])
 				}

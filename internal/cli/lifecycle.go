@@ -1022,7 +1022,9 @@ keep them. When the agent runs already, it cannot get arguments: run says so
 and offers to attach.
 
 With --continue, the agent goes on with its last conversation, for example
-after a stop of the sandbox. When there is none, it starts a new one.
+after a stop of the sandbox. A new sandbox gets the last conversation of the
+agent in this folder from the history, for example of a sandbox that you
+removed (see sandpit history). When there is none, the agent starts a new one.
 
 With --prompt, the agent does one task and ends. It gets no terminal, so the
 output is clean. Run sends its input to the agent, and returns the exit code
@@ -1101,7 +1103,7 @@ sandbox.`,
 	a.completeModelFlags(cmd, &f)
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
 	cmd.Flags().StringVar(&f.prompt, "prompt", "", "give the agent this one task, with no terminal, and end; - reads the task from the input")
-	cmd.Flags().BoolVar(&f.resume, "continue", false, "go on with the last conversation of the agent in the sandbox")
+	cmd.Flags().BoolVar(&f.resume, "continue", false, "go on with the last conversation of the agent in the sandbox; a new sandbox gets it from the history")
 	a.addDetachKeys(cmd)
 	return cmd
 }
@@ -1261,6 +1263,12 @@ PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
 the state of each port. LAST USED is the last time that somebody, or the
 agent, used the sandbox.
 
+The column ACTIVITY is there when Sandpit knows what an agent does. It tells
+what the agent does now, and since when: starting, working, waits for input,
+waits for permission, finished, failed or idle. A question mark, as in
+"idle? (3m)", tells that Sandpit guesses the state from the terminal output
+of the agent.
+
 The column CHANGES is there when a sandbox has work that you did not take.
 For review mode, it is the number of changes that you did not apply. For
 clone mode, it is the number of commits that you did not merge, of files that
@@ -1394,6 +1402,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	if sb.Repair != nil {
 		t.row("Repair:", repairHint(sb))
 	}
+	activityRows(t, sb.AgentStatus)
 	t.row("Mode:", string(sb.Mode))
 	t.row("Workspace:", str(sb.Workspace))
 	t.row("Workdir:", str(sb.Workdir))
@@ -1632,9 +1641,14 @@ Stop works on up to 8 sandboxes at the same time.`,
 			}, func(name string, op *api.Operation) {
 				if op.Sandbox == nil {
 					a.infof("Removed sandbox %s and its disk, because it has --rm.", clean(name))
+					_ = a.historyAfterRemove(cmd.Context(), c, str(op.Target), name, false)
 					return
 				}
 				a.keptWarnings(op.Sandbox)
+				// With a timeout of 0, the user asked for a stop with no copy.
+				if gap := str(op.Sandbox.HistoryGap); gap != "" && (t == nil || *t > 0) {
+					a.warnf("%s", oneLine(gap))
+				}
 				a.guardNotes(cmd.Context(), c, name)
 			})
 		},
@@ -1646,8 +1660,8 @@ Stop works on up to 8 sandboxes at the same time.`,
 
 func (a *app) rmCmd() *cobra.Command {
 	var (
-		force, worktree bool
-		all             allFlag
+		force, worktree, forget bool
+		all                     allFlag
 	)
 	cmd := &cobra.Command{
 		Use:     "rm NAME... | --all",
@@ -1670,6 +1684,11 @@ For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
 when Sandpit could not count the changes at the stop.
+
+The conversations of the agent stay in the history (sandpit history). To
+remove them too, use --forget-history. When the history can miss
+conversations of a stopped sandbox, for example after a crash, rm asks
+first. To copy them, start the sandbox and stop it again.
 
 The Git worktree of --worktree stays, and rm prints the command that removes
 it. With --worktree, rm removes the worktree that is the workspace, and the
@@ -1707,6 +1726,12 @@ question first. The question gives the names and what you lose. With
 					return a.noneLeft("There are no sandboxes to remove.")
 				}
 				if !force {
+					if forget {
+						// The user does not want the conversations.
+						for i := range list {
+							list[i].HistoryGap = nil
+						}
+					}
 					if err := a.confirm(removeQuestion("all "+plural(len(list), "sandbox"), list), "sandpit rm --all -f"); err != nil {
 						return err
 					}
@@ -1715,19 +1740,30 @@ question first. The question gives the names and what you lose. With
 				force = true
 				args = sandboxNames(list)
 			}
-			return a.removeSandboxes(cmd.Context(), c, args, force, worktree)
+			return a.removeSandboxes(cmd.Context(), c, args, removeOptions{force: force, worktree: worktree, forget: forget})
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about work that is only in the sandbox")
 	cmd.Flags().BoolVar(&worktree, "worktree", false, "remove also the Git worktree that is the workspace, when no work is lost")
+	cmd.Flags().BoolVar(&forget, "forget-history", false, "also remove the conversations of the sandbox from the history")
 	all.register(cmd, "remove all sandboxes, also those that run (asks one question)")
 	return cmd
 }
 
+// removeOptions are the options of removeSandboxes.
+type removeOptions struct {
+	// force removes with no question.
+	force bool
+	// worktree also removes the Git worktrees that are the workspaces.
+	worktree bool
+	// forget also removes the conversations from the history.
+	forget bool
+}
+
 // removeSandboxes removes the sandboxes of names for rm. Without force, it
-// first asks for each sandbox that has work that is lost. With worktree, it
-// also removes the Git worktrees that are the workspaces.
-func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []string, force, worktree bool) error {
+// first asks for each sandbox that has work that is lost.
+func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []string, o removeOptions) error {
+	force, worktree := o.force, o.worktree
 	// The sandboxes before the remove, or nil for one that it cannot get.
 	var mu sync.Mutex
 	before := map[string]*api.Sandbox{}
@@ -1738,7 +1774,7 @@ func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []str
 		if !force {
 			sb, err := a.beforeRemove(ctx, c, name, false)
 			if err == nil {
-				err = a.confirmPending(sb, name, worktree)
+				err = a.confirmPending(sb, name, o)
 			}
 			if err != nil {
 				refused[name] = err
@@ -1756,6 +1792,7 @@ func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []str
 		remove = c.RemoveSandboxAndWorktree
 	}
 	var gone []*api.Sandbox
+	kept := false
 	err := a.eachOperation(names, func(name string) (*api.Operation, error) {
 		if err := refused[name]; err != nil {
 			return nil, err
@@ -1779,16 +1816,26 @@ func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []str
 		} else if op.Sandbox == nil || len(strs(op.Sandbox.Warnings)) == 0 {
 			a.worktreeGone(sb)
 		}
+		if err := a.historyAfterRemove(ctx, c, str(op.Target), name, o.forget); err != nil {
+			kept = true
+			_, msg, _ := classify(err)
+			a.warnf("cannot remove the conversations of %s from the history: %s", clean(name), oneLine(msg))
+		}
 	})
 	a.worktreeNotes(ctx, c, gone)
+	if err == nil && kept {
+		return &exitError{code: exitSandpit}
+	}
 	return err
 }
 
 // confirmPending asks before the remove of a sandbox sb in review mode that
 // has changes that are not applied, and of a sandbox in clone mode with work
-// that is not on the host. It asks only when a remove with no --force can
-// work, so not for a running sandbox: the daemon refuses its remove.
-func (a *app) confirmPending(sb *api.Sandbox, name string, worktree bool) error {
+// that is not on the host. It also asks when the history can miss
+// conversations, unless the user does not want them (--forget-history). It
+// asks only when a remove with no --force can work, so not for a running
+// sandbox: the daemon refuses its remove.
+func (a *app) confirmPending(sb *api.Sandbox, name string, o removeOptions) error {
 	if sb.State == api.SandboxStateRunning {
 		return nil
 	}
@@ -1796,14 +1843,25 @@ func (a *app) confirmPending(sb *api.Sandbox, name string, worktree bool) error 
 	if q == "" {
 		q = reviewRemoveQuestion(sb)
 	}
+	note := ""
+	if gap := str(sb.HistoryGap); gap != "" && !o.forget {
+		if q == "" {
+			q = "Remove it and lose them?"
+		}
+		q = oneLine(gap) + " " + q
+		note = " (to copy the conversations first, start the sandbox and stop it again)"
+	}
 	if q == "" {
 		return nil
 	}
 	command := "sandpit rm -f "
-	if worktree {
+	if o.worktree {
 		command += "--worktree "
 	}
-	return a.confirm(q, command+name)
+	if o.forget {
+		command += "--forget-history "
+	}
+	return a.confirm(q, command+name+note)
 }
 
 // reviewRemoveQuestion returns the question before the remove of a stopped

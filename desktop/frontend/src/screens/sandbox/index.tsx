@@ -12,6 +12,7 @@
 // use the ID that the daemon gives back.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AgentBadge } from "../../components/AgentBadge.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
@@ -55,7 +56,7 @@ function Subtitle({ sandbox: sb, busy }: { sandbox: api.Sandbox; busy: string })
   const mode = typeof sb.mode === "string" && Object.hasOwn(modeNames, sb.mode) ? modeNames[sb.mode] : "";
   return (
     <span className="sandbox-sub" data-testid="sandbox-subtitle">
-      <StateBadge state={sb.state} detail={sb.error} /> <Untrusted value={sb.agent} max={64} />
+      <StateBadge state={sb.state} detail={sb.error} /> <AgentBadge sandbox={sb} /> <Untrusted value={sb.agent} max={64} />
       {mode ? ` · ${mode}` : ""} · <Untrusted value={sb.backend} max={64} />
       {busy ? <span className="muted"> · {busy}…</span> : null}
     </span>
@@ -123,7 +124,7 @@ function SandboxDetail({ params }: ScreenProps) {
 
   const refresh = usePoll(load, PollInterval, !gone && (!daemon.known || daemon.connected));
   useEvents(
-    { types: [EventTypes.sandboxState, EventTypes.operation, EventTypes.review] },
+    { types: [EventTypes.sandboxState, EventTypes.agentState, EventTypes.operation, EventTypes.review] },
     (ev) => {
       const target = typeof ev.data.target === "string" ? ev.data.target : "";
       const mine = sb ? isOfSandbox(ev, sb) || target === sb.id || target === sb.name : ev.sandbox === key || target === key;

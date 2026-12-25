@@ -89,6 +89,9 @@ type losses struct {
 	// clones are the names of the sandboxes in clone mode of an older daemon,
 	// which does not tell their work.
 	clones []string
+	// gaps are the names of the sandboxes with conversations that the history
+	// can miss.
+	gaps []string
 }
 
 // lossesOf returns the losses for list.
@@ -107,6 +110,9 @@ func lossesOf(list []api.Sandbox) losses {
 			l.work = append(l.work, text)
 		} else if sb.Mode == api.Clone && (sb.Clone == nil || sb.Clone.Ready && sb.Clone.Unchecked == nil) {
 			l.clones = append(l.clones, name)
+		}
+		if str(sb.HistoryGap) != "" {
+			l.gaps = append(l.gaps, name)
 		}
 		r := sb.Review
 		if r == nil || r.Pending == 0 && !isTrue(r.Unchecked) {
@@ -130,13 +136,17 @@ func lossesOf(list []api.Sandbox) losses {
 	return l
 }
 
-// before is the sentence about the work in clone mode that comes before a
-// question, or "".
+// before are the sentences about the conversations and about the work in clone
+// mode that come before a question, or "".
 func (l losses) before() string {
-	if len(l.work) == 0 {
-		return ""
+	s := ""
+	if len(l.gaps) > 0 {
+		s = "The history can miss conversations of " + strings.Join(l.gaps, ", ") + ". "
 	}
-	return "These sandboxes in clone mode have work that is lost with their disks (" + strings.Join(l.work, "; ") + "). "
+	if len(l.work) > 0 {
+		s += "These sandboxes in clone mode have work that is lost with their disks (" + strings.Join(l.work, "; ") + "). "
+	}
+	return s
 }
 
 // after are the sentences that come after a question, or "".
@@ -163,8 +173,8 @@ func (l losses) lose(lead string) string {
 // removeQuestion returns the question before the remove of the sandboxes of
 // list. what is their number, for example "3 stopped sandboxes". The
 // question tells what goes: the names, the sandboxes that run, the changes
-// of review mode that are not applied, and the work of clone mode that is not
-// on the host.
+// of review mode that are not applied, the work of clone mode that is not on
+// the host, and the conversations that the history can miss.
 func removeQuestion(what string, list []api.Sandbox) string {
 	l := lossesOf(list)
 	disks := "their disks"

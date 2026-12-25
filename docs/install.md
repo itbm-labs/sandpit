@@ -1639,6 +1639,7 @@ keeps the data of all users.
   ones in the keychain
 - the settings, your [agent files](agents.md#your-own-agents), the network
   policy, your hooks, the API tokens and the logs
+- the [conversation history](history.md) and the token counts
 - the user service of the daemon
 - the `Include` line of `sandpit editor` in `~/.ssh/config`
 - the [folders of Sandpit](configuration.md#files-and-folders)

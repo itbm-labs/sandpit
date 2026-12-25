@@ -2130,6 +2130,64 @@ function installStep(steps: Array<() => void>): void {
   });
 }
 
+/** usageOf returns the usage of a sandbox. The numbers come from its place in the list. */
+function usageOf(sb: api.Sandbox): api.UsageItem {
+  const n = state.sandboxes.indexOf(sb) + 1;
+  const tokens = { input: 12_000 * n, output: 3_400 * n, cache_read: 560_000 * n, cache_write: 0, reasoning: 0, total: 575_400 * n };
+  return { sandbox: sb.name, sandbox_id: sb.id, agent: sb.agent, requests: 12 * n, incomplete_requests: 0, tokens, subscription_tokens: tokens.total };
+}
+
+function budgetOf(sandbox: string): api.BudgetStatus {
+  needDaemon();
+  const sb = findSandbox(sandbox);
+  const budget = { period: "total", action: "alert", ...state.budgets[sb.id] } as api.Budget;
+  const used = usageOf(sb).tokens.total;
+  const limited = Boolean(budget.tokens || budget.cost_usd);
+  const exceeded = Boolean(budget.tokens && used >= budget.tokens);
+  return {
+    budget,
+    source: (state.budgets[sb.id] ? "sandbox" : "settings") as api.BudgetStatusSource,
+    limited,
+    used_tokens: used,
+    used_cost_usd: 0,
+    exceeded,
+    blocked: exceeded && budget.action === "block",
+    unpriced_models: [],
+  };
+}
+
+service("UsageService", {
+  Report: (p: api.GetUsageParams) => {
+    needDaemon();
+    const items = state.sandboxes.filter((sb) => !p.sandbox || sb.id === p.sandbox || sb.name === p.sandbox).map(usageOf);
+    const sum = (f: (i: api.UsageItem) => number) => items.reduce((n, i) => n + f(i), 0);
+    const tokens = {
+      input: sum((i) => i.tokens.input),
+      output: sum((i) => i.tokens.output),
+      cache_read: sum((i) => i.tokens.cache_read),
+      cache_write: 0,
+      reasoning: 0,
+      total: sum((i) => i.tokens.total),
+    };
+    const total = { requests: sum((i) => i.requests), incomplete_requests: 0, tokens, subscription_tokens: tokens.total };
+    return {
+      report: { by: "sandbox", since: p.since, items, total, unread: [] },
+      notes: items.length ? ["A subscription paid for these tokens. They have no price of their own."] : [],
+    };
+  },
+  Budget: budgetOf,
+  SetBudget: (sandbox: string, b: api.Budget) => {
+    needDaemon();
+    state.budgets[findSandbox(sandbox).id] = b;
+    return budgetOf(sandbox);
+  },
+  ResetBudget: (sandbox: string) => {
+    needDaemon();
+    delete state.budgets[findSandbox(sandbox).id];
+    return budgetOf(sandbox);
+  },
+});
+
 service("UpdateService", {
   State: () => updateStatus(),
   Check: () => {

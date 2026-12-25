@@ -124,6 +124,7 @@ check of the resource limits. A check that does not apply is not in the list.
 | `secrets` | Each secret that a server refused, or that the daemon cannot get. |
 | `mirror` | The registry mirror. |
 | `proxy` | The proxy that the daemon uses, a proxy that only your shell knows, or a proxy script of the operating system. |
+| `notifications` | The program that shows the [notifications](agent-status.md#notifications) of the agents. |
 | `ssh-agent` | The SSH agent of the host. |
 | `version` | A daemon with another version than the CLI. |
 | `transport`, `scope` | The connection to a remote daemon. |

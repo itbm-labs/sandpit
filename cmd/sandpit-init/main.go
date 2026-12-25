@@ -15,6 +15,10 @@
 // sandpit-init runs as that helper. The helper reads or writes the
 // clipboard of the sandbox, which the daemon keeps on the host.
 //
+// When the program name is "sandpit-agent-state"
+// (guestproto.AgentStateCommand), sandpit-init runs as the command that the
+// hooks of the agent programs use to tell the state of the agent.
+//
 // When the program name is "sandpit-sftp-server"
 // (guestproto.SFTPServerName), sandpit-init runs as the SFTP child of the
 // SSH server of the guest agent. The child changes to the SSH user, then
@@ -45,6 +49,9 @@ func main() {
 		if name := filepath.Base(os.Args[0]); guestproto.IsKitClipboardHelper(name) {
 			os.Exit(agent.ClipboardHelper(name, os.Args[1:]))
 		}
+	}
+	if len(os.Args) > 0 && agent.IsAgentStateCommand(filepath.Base(os.Args[0])) {
+		os.Exit(agent.AgentStateCommand(os.Args[1:]))
 	}
 	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == guestproto.SFTPServerName {
 		os.Exit(agent.SFTPServer(os.Args[1:]))

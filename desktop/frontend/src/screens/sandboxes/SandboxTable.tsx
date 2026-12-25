@@ -9,6 +9,7 @@
 // for the actions over the list (ListBar.tsx).
 
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AgentBadge } from "../../components/AgentBadge.tsx";
 import { jobPath } from "../../components/JobWatch.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { ProgressBar } from "../../components/ProgressBar.tsx";
@@ -337,6 +338,12 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
       ) : null}
       <td className="nowrap">
         {job ? <JobState job={job} /> : isBusy ? <span className="badge info">{busy}…</span> : <StateBadge state={sb.state} detail={sb.error} />}
+        {job ? null : (
+          <>
+            {" "}
+            <AgentBadge sandbox={sb} />
+          </>
+        )}
       </td>
       {columns.includes("cpu") ? (
         <td className="num" title={cpuLimit} data-testid="sandbox-cpu">

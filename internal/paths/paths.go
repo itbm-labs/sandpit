@@ -241,6 +241,14 @@ func (p Paths) OAuthStateFile() string {
 // and blobs, which the mirror finds by their digests.
 func (p Paths) MirrorDir() string { return filepath.Join(p.DataDir, "mirror") }
 
+// HistoryDir returns the folder of the conversations of the agents that the
+// daemon keeps (package history).
+func (p Paths) HistoryDir() string { return filepath.Join(p.DataDir, "history") }
+
+// UsageDir returns the folder of the token numbers of the agents and the
+// budgets of the sandboxes (package usage).
+func (p Paths) UsageDir() string { return filepath.Join(p.DataDir, "usage") }
+
 // EnvTrustFile holds the environment files (sandpit.yaml) that the user
 // trusts: the absolute path and the SHA-256 digest of each file. The file
 // has mode 0600.
@@ -319,6 +327,11 @@ func (p Paths) HostMountsDir() string { return filepath.Join(p.DataDir, "host-mo
 // digest and the serial of the last good bundle, for the expiry and
 // serial checks.
 func (p Paths) OrgPolicyStateFile() string { return filepath.Join(p.StateDir, "org-policy.json") }
+
+// NotificationsFile holds the last notifications about the agents, so that
+// a restart of the daemon does not repeat them. It has no text of an agent.
+// The file has mode 0600.
+func (p Paths) NotificationsFile() string { return filepath.Join(p.StateDir, "notifications.json") }
 
 // SecretHelpersFile holds the credential helper references of the
 // secrets: the helper and the key of each secret that a helper gives. It

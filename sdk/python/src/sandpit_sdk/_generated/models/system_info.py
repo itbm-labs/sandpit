@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.client_access import ClientAccess
     from ..models.mirror_info import MirrorInfo
     from ..models.network_log_info import NetworkLogInfo
+    from ..models.notification_info import NotificationInfo
     from ..models.ssh_agent_info import SSHAgentInfo
     from ..models.system_info_paths import SystemInfoPaths
     from ..models.system_mcp_info import SystemMcpInfo
@@ -58,6 +59,7 @@ class SystemInfo:
             `3.0.0-m.14`.
         mcp (SystemMcpInfo | Unset):
         org_policy (SystemOrgPolicyInfo | Unset):
+        notifications (NotificationInfo | Unset): How the daemon shows the notifications about the agents.
         log_level (LogLevel | Unset):
         settings_error (str | Unset): The error in the settings file. The daemon then uses the settings
             from before the error. Not set when the file is good.
@@ -103,6 +105,7 @@ class SystemInfo:
     kit_spec_version: str | Unset = UNSET
     mcp: SystemMcpInfo | Unset = UNSET
     org_policy: SystemOrgPolicyInfo | Unset = UNSET
+    notifications: NotificationInfo | Unset = UNSET
     log_level: LogLevel | Unset = UNSET
     settings_error: str | Unset = UNSET
     settings_restart_keys: list[str] | Unset = UNSET
@@ -177,6 +180,10 @@ class SystemInfo:
         if not isinstance(self.org_policy, Unset):
             org_policy = self.org_policy.to_dict()
 
+        notifications: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.notifications, Unset):
+            notifications = self.notifications.to_dict()
+
         log_level: str | Unset = UNSET
         if not isinstance(self.log_level, Unset):
             log_level = self.log_level.value
@@ -236,6 +243,8 @@ class SystemInfo:
             field_dict["mcp"] = mcp
         if org_policy is not UNSET:
             field_dict["org_policy"] = org_policy
+        if notifications is not UNSET:
+            field_dict["notifications"] = notifications
         if log_level is not UNSET:
             field_dict["log_level"] = log_level
         if settings_error is not UNSET:
@@ -254,6 +263,7 @@ class SystemInfo:
         from ..models.client_access import ClientAccess  # noqa: PLC0415
         from ..models.mirror_info import MirrorInfo  # noqa: PLC0415
         from ..models.network_log_info import NetworkLogInfo  # noqa: PLC0415
+        from ..models.notification_info import NotificationInfo  # noqa: PLC0415
         from ..models.ssh_agent_info import SSHAgentInfo  # noqa: PLC0415
         from ..models.system_info_paths import SystemInfoPaths  # noqa: PLC0415
         from ..models.system_mcp_info import SystemMcpInfo  # noqa: PLC0415
@@ -345,6 +355,13 @@ class SystemInfo:
         else:
             org_policy = SystemOrgPolicyInfo.from_dict(_org_policy)
 
+        _notifications = d.pop("notifications", UNSET)
+        notifications: NotificationInfo | Unset
+        if isinstance(_notifications, Unset):
+            notifications = UNSET
+        else:
+            notifications = NotificationInfo.from_dict(_notifications)
+
         _log_level = d.pop("log_level", UNSET)
         log_level: LogLevel | Unset
         if isinstance(_log_level, Unset):
@@ -384,6 +401,7 @@ class SystemInfo:
             kit_spec_version=kit_spec_version,
             mcp=mcp,
             org_policy=org_policy,
+            notifications=notifications,
             log_level=log_level,
             settings_error=settings_error,
             settings_restart_keys=settings_restart_keys,

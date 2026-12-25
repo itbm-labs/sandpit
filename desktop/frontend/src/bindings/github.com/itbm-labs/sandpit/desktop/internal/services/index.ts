@@ -15,6 +15,7 @@ import * as SystemService from "./systemservice.js";
 import * as TemplateService from "./templateservice.js";
 import * as TerminalService from "./terminalservice.js";
 import * as UpdateService from "./updateservice.js";
+import * as UsageService from "./usageservice.js";
 export {
     AppService,
     ApprovalService,
@@ -29,7 +30,8 @@ export {
     SystemService,
     TemplateService,
     TerminalService,
-    UpdateService
+    UpdateService,
+    UsageService
 };
 
 export {
@@ -82,5 +84,6 @@ export type {
     ServiceStatus,
     SinkHeader,
     TerminalInfo,
+    UsageData,
     UsagePoint
 } from "./models.js";

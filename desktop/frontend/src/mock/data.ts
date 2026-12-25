@@ -73,6 +73,8 @@ export interface MockState {
    * sandbox ID. A sandbox with no entry has the state ready.
    */
   displayState: Record<string, { state: "starting" | "failed"; error?: string }>;
+  /** budgets are the budgets of the sandboxes themselves, by sandbox ID (UsageService.SetBudget). */
+  budgets: Record<string, api.Budget>;
   /** displayInput are the key and pointer events that the mock VNC servers got. */
   displayInput: RFBInput;
   /**
@@ -406,6 +408,13 @@ export function demoState(now: number): MockState {
       services: ["anthropic", "github"],
       kit: { refs: ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"], phase: "runtime" as api.KitPhase },
       display: { width: 1280, height: 800 },
+      agent_status: {
+        state: "waiting-permission" as api.AgentState,
+        source: "hook" as api.AgentStatusSource,
+        guess: false,
+        message: "Permission to use Bash",
+        since: iso(now, 3),
+      },
     }),
     sandbox(now, {
       id: "sb-2b81d0",
@@ -643,6 +652,7 @@ export function demoState(now: number): MockState {
     conversation: false,
     displays: {},
     displayState: {},
+    budgets: {},
     displayInput: { keys: [], clicks: [], cutText: 0 },
     update: {
       enabled: true,

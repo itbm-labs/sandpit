@@ -27,6 +27,11 @@ const (
 	TypeDuration KeyType = "duration"
 	TypeText     KeyType = "text"
 	TypeRate     KeyType = "rate limit"
+	// TypeDecimal is a number that can have a decimal point, for example a
+	// price.
+	TypeDecimal KeyType = "decimal number"
+	// TypeTokens is a number of tokens, for example 20M.
+	TypeTokens KeyType = "number of tokens"
 	// TypeTexts is a list of texts.
 	TypeTexts KeyType = "list"
 	// TypeEntries is a list of maps, for example event_sinks.
@@ -100,6 +105,11 @@ var keyInfo = map[string]struct {
 	"hooks.create":                    {AppliesNow, "Programs that run when a sandbox is made."},
 	"hooks.start":                     {AppliesNow, "Programs that run when a sandbox starts."},
 	"hooks.stop":                      {AppliesNow, "Programs that run when a sandbox stops."},
+	"hooks.notify":                    {AppliesNow, "Programs that run for each notification."},
+	"agent_hooks":                     {AppliesStart, "Add a hook of Sandpit to each agent program, so that the agent tells when it works, waits or finished."},
+	"notifications.desktop":           {AppliesNow, "auto shows the notifications on the desktop: in the desktop app while it runs, else from the daemon. off shows none there."},
+	"notifications.terminal":          {AppliesNow, "auto shows a notification in an attached terminal only when no desktop shows it. on always shows it there, and off never."},
+	"notifications.events":            {AppliesNow, "The events that cause a notification. An empty list turns the notifications off."},
 	"decision_hooks":                  {AppliesRestart, "Programs or URLs that decide about connections that no rule matches."},
 	"network.upstream_ca_file":        {AppliesRestart, "A PEM file with more trusted CA certificates for upstream TLS."},
 	"network.upstream_proxy":          {AppliesNow, "The HTTP, HTTPS or SOCKS5 proxy for outbound connections. Empty means the proxy variables of the daemon, then the system proxy on macOS and Windows."},
@@ -128,6 +138,14 @@ var keyInfo = map[string]struct {
 	"mirror.max_size":                 {AppliesNow, "The maximum size of the cache of the registry mirror. 0 turns the cache off."},
 	"mirror.host_credentials":         {AppliesNow, "Let the registry mirror use your registry credentials on the host."},
 	"mirror.upstreams":                {AppliesNow, "The registries to pull from in place of others, for example docker.io: https://mirror.example.com/hub."},
+	"history.keep":                    {AppliesNow, "Keep the conversations of the agents on this computer when a sandbox stops or goes."},
+	"history.max_size":                {AppliesNow, "The maximum size of the conversation history. 0 means no limit."},
+	"history.max_age":                 {AppliesNow, "The time to keep a conversation after its last change. 0 means no limit."},
+	"usage.prices":                    {AppliesNow, "The prices of each model in US dollars for one million tokens."},
+	"usage.budget.tokens":             {AppliesNow, "The largest number of tokens of each sandbox, for example 20M. 0 means no limit."},
+	"usage.budget.cost_usd":           {AppliesNow, "The largest estimated cost of each sandbox in US dollars. 0 means no limit."},
+	"usage.budget.period":             {AppliesNow, "When the budget starts again: day, month or total (never)."},
+	"usage.budget.action":             {AppliesNow, "What happens after the budget: alert tells you, and block also refuses more requests to the model APIs."},
 	"remote.ssh":                      {AppliesRestart, "Make the remote socket for clients over SSH."},
 	"remote.tls.listen":               {AppliesRestart, "The address of the TLS listener. Empty means no listener."},
 	"remote.tls.names":                {AppliesRestart, "The names of the server certificate that the daemon makes."},
@@ -159,11 +177,12 @@ var keyInfo = map[string]struct {
 // daemon runs the programs, reads the files and opens the listeners of
 // these keys with the rights of its user. An event sink of the type jsonl
 // writes to a file. guard.host_files is the check of the files that run
-// programs on the host.
+// programs on the host. With agent_hooks off, the user of the host can miss
+// that an agent waits.
 var hostOnlyKeys = []string{
 	"runsc.path", "runsc.extra_flags", "guard.host_files", "hooks", "decision_hooks", "network.upstream_ca_file", "microvm",
 	"ssh_agent.socket", "oauth.open_command", "remote", "event_sinks", "credential_helpers.dirs",
-	"credential_helpers.pass_env", "credential_helpers.commands", "drivers.plugins",
+	"credential_helpers.pass_env", "credential_helpers.commands", "drivers.plugins", "agent_hooks",
 }
 
 func hostOnly(name string) bool {
@@ -222,6 +241,8 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 		return TypeDuration, ""
 	case reflect.TypeFor[RateLimit]():
 		return TypeRate, ""
+	case reflect.TypeFor[TokenCount]():
+		return TypeTokens, ""
 	case reflect.TypeFor[Agent]():
 		return TypeText, "" // The short form: only the template.
 	}
@@ -230,6 +251,8 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 		return TypeBool, ""
 	case reflect.Int:
 		return TypeNumber, ""
+	case reflect.Float64:
+		return TypeDecimal, ""
 	case reflect.String:
 		return TypeText, ""
 	case reflect.Map:
@@ -293,22 +316,34 @@ func FindKey(name string) (Key, error) {
 	return Key{}, &KeyError{Name: name, Near: nearKeys(name)}
 }
 
+// pricesKey is the map with the prices of the models. The name of a model can
+// have dots.
+const pricesKey = "usage.prices"
+
 // entryKey returns the key name of the map k with entries of the type
 // TypeEntry. entry is name with no k.Name: the name of an entry, and perhaps
 // one of its keys.
 func (k Key) entryKey(name, entry string) (Key, error) {
-	entry, field, deep := strings.Cut(entry, ".")
-	out := k.Entry(entry)
-	if !deep && entry != "" {
-		return out, nil
+	good := func(s string) bool {
+		if k.Name == pricesKey {
+			return s != "" && !strings.HasSuffix(s, ".")
+		}
+		return s != "" && !strings.Contains(s, ".")
 	}
-	var near []string
 	for _, f := range k.fields {
-		if f.Name == field && entry != "" {
+		if e, ok := strings.CutSuffix(entry, "."+f.Name); ok && good(e) {
+			out := k.Entry(e)
 			out.Name, out.Type, out.path = name, f.Type, append(out.path, f.path...)
 			return out, nil
 		}
-		near = append(near, k.Name+"."+cmp.Or(entry, "NAME")+"."+f.Name)
+	}
+	if good(entry) {
+		return k.Entry(entry), nil
+	}
+	entry, _, _ = strings.Cut(entry, ".")
+	near := make([]string, len(k.fields))
+	for i, f := range k.fields {
+		near[i] = k.Name + "." + cmp.Or(entry, "NAME") + "." + f.Name
 	}
 	return Key{}, &KeyError{Name: name, Near: near}
 }
@@ -375,6 +410,10 @@ func (s Settings) Resolved() Settings {
 	s.DockerContainerCA = ptrTo(s.DockerContainerCAEnabled())
 	s.AgentContext = ptrTo(s.AgentContextEnabled())
 	s.HostTimeZone = ptrTo(s.HostTimeZoneEnabled())
+	s.AgentHooks = ptrTo(s.AgentHooksEnabled())
+	s.Notifications = s.Notifications.withDefaults()
+	s.History.Keep = ptrTo(s.HistoryKept())
+	s.Usage.Budget = s.Usage.Budget.WithDefaults()
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
 	s.Clone.AutoFetch = ptrTo(s.CloneAutoFetch())
@@ -448,6 +487,9 @@ func (k Key) Value(s Settings) (Value, error) {
 		}
 		if _, err := FindKey(strings.Join(k.path[:len(k.path)-1], ".")); err == nil {
 			return Value{}, nil // An entry that the map does not have.
+		}
+		if k.Type == TypeTokens || k.Type == TypeDecimal {
+			return Value{Any: 0, Text: "0"}, nil
 		}
 		return Value{Any: ""}, nil
 	}
@@ -779,6 +821,19 @@ func (k Key) parse(values []string) (*yaml.Node, error) {
 			return nil, bad("use a number")
 		}
 		return scalar("!!int", v), nil
+	case TypeDecimal:
+		if _, err := strconv.ParseFloat(v, 64); err != nil || strings.Trim(v, "0123456789.") != "" {
+			return nil, bad("use a number, for example 4 or 0.4")
+		}
+		if strings.Contains(v, ".") {
+			return scalar("!!float", v), nil
+		}
+		return scalar("!!int", v), nil
+	case TypeTokens:
+		if _, err := ParseTokenCount(v); err != nil {
+			return nil, err
+		}
+		return numberOrText(v), nil
 	case TypeSize:
 		if _, err := ParseByteSize(v); err != nil {
 			return nil, bad("use a size, for example 512MiB or 4GiB")
@@ -807,6 +862,10 @@ func (k Key) parse(values []string) (*yaml.Node, error) {
 	switch {
 	case k.Type == TypeTexts:
 		example = `'["one", "two"]'`
+	case k.Type == TypeEntry && strings.HasPrefix(k.Name, pricesKey+"."):
+		want, example = yaml.MappingNode, `'{"input": 4, "output": 20}'`
+	case k.Name == pricesKey:
+		want, example = yaml.MappingNode, `'{"MODEL": {"input": 4, "output": 20}}'`
 	case k.Type == TypeEntry:
 		want, example = yaml.MappingNode, `'{"provider": "ollama"}'`
 	case k.Type == TypeMap && k.Elem == TypeEntry:

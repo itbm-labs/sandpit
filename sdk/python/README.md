@@ -136,6 +136,8 @@ Some helpers send or return a tar stream, a file or a stream of lines:
 | `daemon_profile` | Returns a performance profile of the daemon (only on the local socket). |
 | `export_sandbox` | Returns the move bundle of a stopped sandbox. |
 | `export_template` | Returns a template as an image archive. |
+| `history_files` | Returns the files of a conversation in the history as a tar stream. |
+| `history_transcript` | Returns a conversation in the history as Markdown. |
 | `import_sandbox` | Sends a move bundle, and returns the operation. |
 | `import_template` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `policy_log_ocsf` | Returns the network log as OCSF records, one JSON object on each line. |
@@ -174,6 +176,17 @@ Set `reconnect=False` to stop at the first break. `on_reconnect` is
 called before each new connection. Give `last_event_id` to start after a
 known event. The first connection is made in the call, so an error of the
 daemon, for example a missing scope, raises there.
+
+To know what an agent does now, read `agent_status` of a sandbox. It is not
+set when the daemon does not know the state. An `agent.state` event tells
+each change:
+
+```python
+with sp.events(types=["agent.state"], sandbox="my-box") as stream:
+    for event in stream:
+        if event.data["state"] in ("finished", "failed", "waiting-input", "waiting-permission"):
+            break
+```
 
 The stream has no read time limit. A line of the stream can have at most
 1 MiB, an event at most 4 MiB, and an OCSF record at most 4 MiB. Close the

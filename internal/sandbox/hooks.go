@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -17,6 +18,7 @@ const (
 	hookCreate = "create"
 	hookStart  = "start"
 	hookStop   = "stop"
+	hookNotify = "notify"
 )
 
 // lifecycleEnvNames are the variables of the daemon environment that a
@@ -74,6 +76,31 @@ func (m *manager) runHooks(event string, e *entry) {
 	m.goBackground(func() {
 		for _, p := range list {
 			m.runHook(event, sb.Name, p, env)
+		}
+	})
+}
+
+// notifyHooks runs the hooks.notify programs for a notification about a
+// sandbox. message can hold guest data. It never starts with "-", so that a
+// hook that gives it to another program does not give it an option.
+func (m *manager) notifyHooks(name, kind, title, message string) {
+	list := slices.Clone(m.settings().Hooks.Notify)
+	if len(list) == 0 {
+		return
+	}
+	e, xerr := m.lookup(name)
+	if xerr != nil {
+		return
+	}
+	sb, _ := m.snapshot(e)
+	env := append(lifecycleHookEnv(hookNotify, sb),
+		"SANDPIT_NOTIFICATION="+kind,
+		"SANDPIT_TITLE="+title,
+		"SANDPIT_MESSAGE="+strings.TrimLeft(message, "- "),
+	)
+	m.goBackground(func() {
+		for _, p := range list {
+			m.runHook(hookNotify, sb.Name, p, env)
 		}
 	})
 }

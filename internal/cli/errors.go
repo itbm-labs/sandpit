@@ -67,7 +67,8 @@ func (e *sandpitError) Error() string { return e.msg }
 
 // stopError is a command that stopped, and not because of an error of
 // Sandpit. The code is exitFailed for the answer no to a question and for a
-// check that found a problem, and exitInterrupted for Ctrl-C.
+// check that found a problem, exitInterrupted for Ctrl-C, and exitWaitTimeout
+// for the end of the time of sandpit wait.
 type stopError struct {
 	code int
 	msg  string

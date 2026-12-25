@@ -14,6 +14,7 @@ def _get_kwargs(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -31,6 +32,8 @@ def _get_kwargs(
         json_format_ = format_.value
 
     params["format"] = json_format_
+
+    params["shows_notifications"] = shows_notifications
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -69,6 +72,7 @@ def sync_detailed(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Response[Error | str]:
     """Stream events as server-sent events.
@@ -81,7 +85,8 @@ def sync_detailed(
     `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
     `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
-    `org.policy`, `display.connected` and `display.disconnected`.
+    `org.policy`, `display.connected`, `display.disconnected`,
+    `agent.state` and `notification`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -149,6 +154,21 @@ def sync_detailed(
     `viewers` (the open viewers after the change), `bytes_in`,
     `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
+    `agent.state` tells that the agent of a sandbox changed its state.
+    Its data has `sandbox`, `agent`, `state` and `previous` (values of
+    `AgentState`), `since`, `source` and `guess` (see `AgentStatus`), and
+    `message`. `previous` is not set for the first state after a start
+    of the sandbox or of the daemon.
+
+    `notification` tells the user something about an agent, for example
+    that it waits. The settings select the events. Its data has
+    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `finished`, `failed`, `idle` or `approval`), `title`, `message`,
+    `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
+    shows the notification, `desktop` when the daemon showed it on the
+    desktop of its host, and `none` when no desktop shows it. `terminal`
+    is true when a terminal that is attached to the agent must show it.
+
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.
 
@@ -176,6 +196,7 @@ def sync_detailed(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:
@@ -190,6 +211,7 @@ def sync_detailed(
         types=types,
         sandbox=sandbox,
         format_=format_,
+        shows_notifications=shows_notifications,
         last_event_id=last_event_id,
     )
 
@@ -206,6 +228,7 @@ def sync(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Error | str | None:
     """Stream events as server-sent events.
@@ -218,7 +241,8 @@ def sync(
     `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
     `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
-    `org.policy`, `display.connected` and `display.disconnected`.
+    `org.policy`, `display.connected`, `display.disconnected`,
+    `agent.state` and `notification`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -286,6 +310,21 @@ def sync(
     `viewers` (the open viewers after the change), `bytes_in`,
     `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
+    `agent.state` tells that the agent of a sandbox changed its state.
+    Its data has `sandbox`, `agent`, `state` and `previous` (values of
+    `AgentState`), `since`, `source` and `guess` (see `AgentStatus`), and
+    `message`. `previous` is not set for the first state after a start
+    of the sandbox or of the daemon.
+
+    `notification` tells the user something about an agent, for example
+    that it waits. The settings select the events. Its data has
+    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `finished`, `failed`, `idle` or `approval`), `title`, `message`,
+    `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
+    shows the notification, `desktop` when the daemon showed it on the
+    desktop of its host, and `none` when no desktop shows it. `terminal`
+    is true when a terminal that is attached to the agent must show it.
+
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.
 
@@ -313,6 +352,7 @@ def sync(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:
@@ -328,6 +368,7 @@ def sync(
         types=types,
         sandbox=sandbox,
         format_=format_,
+        shows_notifications=shows_notifications,
         last_event_id=last_event_id,
     ).parsed
 
@@ -338,6 +379,7 @@ async def asyncio_detailed(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Response[Error | str]:
     """Stream events as server-sent events.
@@ -350,7 +392,8 @@ async def asyncio_detailed(
     `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
     `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
-    `org.policy`, `display.connected` and `display.disconnected`.
+    `org.policy`, `display.connected`, `display.disconnected`,
+    `agent.state` and `notification`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -418,6 +461,21 @@ async def asyncio_detailed(
     `viewers` (the open viewers after the change), `bytes_in`,
     `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
+    `agent.state` tells that the agent of a sandbox changed its state.
+    Its data has `sandbox`, `agent`, `state` and `previous` (values of
+    `AgentState`), `since`, `source` and `guess` (see `AgentStatus`), and
+    `message`. `previous` is not set for the first state after a start
+    of the sandbox or of the daemon.
+
+    `notification` tells the user something about an agent, for example
+    that it waits. The settings select the events. Its data has
+    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `finished`, `failed`, `idle` or `approval`), `title`, `message`,
+    `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
+    shows the notification, `desktop` when the daemon showed it on the
+    desktop of its host, and `none` when no desktop shows it. `terminal`
+    is true when a terminal that is attached to the agent must show it.
+
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.
 
@@ -445,6 +503,7 @@ async def asyncio_detailed(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:
@@ -459,6 +518,7 @@ async def asyncio_detailed(
         types=types,
         sandbox=sandbox,
         format_=format_,
+        shows_notifications=shows_notifications,
         last_event_id=last_event_id,
     )
 
@@ -473,6 +533,7 @@ async def asyncio(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Error | str | None:
     """Stream events as server-sent events.
@@ -485,7 +546,8 @@ async def asyncio(
     `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
     `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
-    `org.policy`, `display.connected` and `display.disconnected`.
+    `org.policy`, `display.connected`, `display.disconnected`,
+    `agent.state` and `notification`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -553,6 +615,21 @@ async def asyncio(
     `viewers` (the open viewers after the change), `bytes_in`,
     `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
+    `agent.state` tells that the agent of a sandbox changed its state.
+    Its data has `sandbox`, `agent`, `state` and `previous` (values of
+    `AgentState`), `since`, `source` and `guess` (see `AgentStatus`), and
+    `message`. `previous` is not set for the first state after a start
+    of the sandbox or of the daemon.
+
+    `notification` tells the user something about an agent, for example
+    that it waits. The settings select the events. Its data has
+    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `finished`, `failed`, `idle` or `approval`), `title`, `message`,
+    `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
+    shows the notification, `desktop` when the daemon showed it on the
+    desktop of its host, and `none` when no desktop shows it. `terminal`
+    is true when a terminal that is attached to the agent must show it.
+
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.
 
@@ -580,6 +657,7 @@ async def asyncio(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:
@@ -596,6 +674,7 @@ async def asyncio(
             types=types,
             sandbox=sandbox,
             format_=format_,
+            shows_notifications=shows_notifications,
             last_event_id=last_event_id,
         )
     ).parsed

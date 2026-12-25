@@ -11,6 +11,110 @@ export interface AgentSession {
 }
 
 /**
+ * AgentState What the agent of a sandbox does now:
+ * 
+ *   - `starting`: the agent program started.
+ *   - `working`: the agent works on a task.
+ *   - `waiting-input`: the agent asked a question and waits for the
+ *     answer of the user.
+ *   - `waiting-permission`: the agent waits for the permission of the
+ *     user to use a tool.
+ *   - `finished`: the agent completed its task, or its program ended
+ *     with no error.
+ *   - `failed`: an error stopped the task, or the program of the agent
+ *     ended with an error.
+ *   - `idle`: the agent has no task.
+ */
+export enum AgentState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for AgentState.
+     */
+    AgentStateFailed = "failed",
+    AgentStateFinished = "finished",
+    AgentStateIdle = "idle",
+    AgentStateStarting = "starting",
+    AgentStateWaitingInput = "waiting-input",
+    AgentStateWaitingPermission = "waiting-permission",
+    AgentStateWorking = "working",
+};
+
+/**
+ * AgentStatus The state of the agent of a running sandbox. It comes from programs
+ * in the sandbox, so use it only as information for the user. It is
+ * not set when the sandbox does not run, before the agent starts, and
+ * when the sandbox started with an older version of Sandpit.
+ */
+export interface AgentStatus {
+    /**
+     * Guess True when the state can be wrong, for example because the agent
+     * only stopped its output. For `waiting-permission`, a hook of the
+     * user can still allow the tool call.
+     */
+    "guess": boolean;
+
+    /**
+     * Message A short text of the agent in one line, for example its question or the first line of its answer. Sandpit removed the control characters.
+     */
+    "message"?: string | null;
+
+    /**
+     * Since The start of the state.
+     */
+    "since": string;
+
+    /**
+     * Source How Sandpit knows the state. `hook`: a hook of the agent
+     * program. `terminal`: a notification in the terminal output.
+     * `process`: the end of the program or a command of a shell.
+     * `output`: the terminal output goes on, or it stopped.
+     */
+    "source": AgentStatusSource;
+
+    /**
+     * State What the agent of a sandbox does now:
+     * 
+     * - `starting`: the agent program started.
+     * - `working`: the agent works on a task.
+     * - `waiting-input`: the agent asked a question and waits for the
+     *   answer of the user.
+     * - `waiting-permission`: the agent waits for the permission of the
+     *   user to use a tool.
+     * - `finished`: the agent completed its task, or its program ended
+     *   with no error.
+     * - `failed`: an error stopped the task, or the program of the agent
+     *   ended with an error.
+     * - `idle`: the agent has no task.
+     */
+    "state": AgentState;
+}
+
+/**
+ * AgentStatusSource How Sandpit knows the state. `hook`: a hook of the agent
+ * program. `terminal`: a notification in the terminal output.
+ * `process`: the end of the program or a command of a shell.
+ * `output`: the terminal output goes on, or it stopped.
+ */
+export enum AgentStatusSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for AgentStatusSource.
+     */
+    AgentStatusSourceHook = "hook",
+    AgentStatusSourceOutput = "output",
+    AgentStatusSourceProcess = "process",
+    AgentStatusSourceTerminal = "terminal",
+};
+
+/**
  * Approval defines model for Approval.
  */
 export interface Approval {
@@ -185,6 +289,131 @@ export interface BrowserApproval {
      */
     "url": string;
 }
+
+/**
+ * Budget A limit for the tokens or the money of a sandbox.
+ */
+export interface Budget {
+    /**
+     * Action `alert` sends an alert when 80% and 100% of the budget are used.
+     * `block` also refuses more requests to the model APIs. Without
+     * it, it is `alert`.
+     */
+    "action"?: BudgetAction | null;
+
+    /**
+     * CostUsd The largest estimated cost in US dollars.
+     */
+    "cost_usd"?: number | null;
+
+    /**
+     * Period The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+     */
+    "period"?: BudgetPeriod | null;
+
+    /**
+     * Tokens The largest number of tokens, also those of the cache.
+     */
+    "tokens"?: number | null;
+}
+
+/**
+ * BudgetAction `alert` sends an alert when 80% and 100% of the budget are used.
+ * `block` also refuses more requests to the model APIs. Without
+ * it, it is `alert`.
+ */
+export enum BudgetAction {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetAction.
+     */
+    BudgetActionAlert = "alert",
+    BudgetActionBlock = "block",
+};
+
+/**
+ * BudgetPeriod The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+ */
+export enum BudgetPeriod {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetPeriod.
+     */
+    BudgetPeriodDay = "day",
+    BudgetPeriodMonth = "month",
+    BudgetPeriodTotal = "total",
+};
+
+/**
+ * BudgetStatus defines model for BudgetStatus.
+ */
+export interface BudgetStatus {
+    /**
+     * Blocked True when the daemon refuses more requests of the sandbox to the model APIs.
+     */
+    "blocked": boolean;
+
+    /**
+     * Budget A limit for the tokens or the money of a sandbox.
+     */
+    "budget": Budget;
+
+    /**
+     * Exceeded True when the sandbox used its budget.
+     */
+    "exceeded": boolean;
+
+    /**
+     * Limited True when the budget has a limit.
+     */
+    "limited": boolean;
+
+    /**
+     * Since The start of the period. It is missing for `total`.
+     */
+    "since"?: string | null;
+
+    /**
+     * Source Where the budget comes from.
+     */
+    "source": BudgetStatusSource;
+
+    /**
+     * UnpricedModels The models that `used_cost_usd` does not count, because Sandpit has no price for them.
+     */
+    "unpriced_models": string[] | null;
+
+    /**
+     * Until The time when the budget starts again. It is missing for `total`.
+     */
+    "until"?: string | null;
+    "used_cost_usd": number;
+    "used_tokens": number;
+}
+
+/**
+ * BudgetStatusSource Where the budget comes from.
+ */
+export enum BudgetStatusSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetStatusSource.
+     */
+    BudgetStatusSourceSandbox = "sandbox",
+    BudgetStatusSourceSettings = "settings",
+};
 
 /**
  * BuilderCreate Makes the sandbox a builder sandbox for one build of an image. The
@@ -910,6 +1139,26 @@ export enum GetPolicyLogParamsDecision {
     GetPolicyLogParamsDecisionAllow = "allow",
     GetPolicyLogParamsDecisionDeny = "deny",
 };
+
+/**
+ * GetUsageParams defines parameters for GetUsage.
+ */
+export interface GetUsageParams {
+    /**
+     * Since The start of the time, in whole hours. Without it, the answer has all numbers that the daemon keeps.
+     */
+    "since"?: string | null;
+
+    /**
+     * By What one item stands for. Without it, it is `sandbox`.
+     */
+    "by"?: UsageGroup | null;
+
+    /**
+     * Sandbox Count only the sandbox with this ID or name. The sandbox can be removed already.
+     */
+    "sandbox"?: string | null;
+}
 
 /**
  * GuardAlert An alert of a workspace guard. The names of files come from the
@@ -1645,6 +1894,47 @@ export enum NetworkRecordDecision {
      */
     NetworkRecordDecisionAllow = "allow",
     NetworkRecordDecisionDeny = "deny",
+};
+
+/**
+ * NotificationInfo How the daemon shows the notifications about the agents.
+ */
+export interface NotificationInfo {
+    /**
+     * Events The events that cause a notification (`notifications.events` in the settings).
+     */
+    "events": string[] | null;
+
+    /**
+     * Reason Why no desktop shows the notifications, and what to do.
+     */
+    "reason"?: string | null;
+
+    /**
+     * ShownBy The program that shows the next notification. `app`: the desktop
+     * app. `desktop`: the daemon, on the desktop of its host. `none`:
+     * no desktop shows it, so only an attached terminal can.
+     */
+    "shown_by": NotificationInfoShownBy;
+}
+
+/**
+ * NotificationInfoShownBy The program that shows the next notification. `app`: the desktop
+ * app. `desktop`: the daemon, on the desktop of its host. `none`:
+ * no desktop shows it, so only an attached terminal can.
+ */
+export enum NotificationInfoShownBy {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for NotificationInfoShownBy.
+     */
+    NotificationInfoShownByApp = "app",
+    NotificationInfoShownByDesktop = "desktop",
+    NotificationInfoShownByNone = "none",
 };
 
 /**
@@ -3050,6 +3340,14 @@ export interface Sandbox {
     "agent_session"?: AgentSession | null;
 
     /**
+     * AgentStatus The state of the agent of a running sandbox. It comes from programs
+     * in the sandbox, so use it only as information for the user. It is
+     * not set when the sandbox does not run, before the agent starts, and
+     * when the sandbox started with an older version of Sandpit.
+     */
+    "agent_status"?: AgentStatus | null;
+
+    /**
      * Ask True when the agent session keeps the permission prompts of the agent.
      */
     "ask"?: boolean | null;
@@ -3107,6 +3405,15 @@ export interface Sandbox {
      * Helper Set only for a helper sandbox that the daemon made.
      */
     "helper"?: SandboxHelper | null;
+
+    /**
+     * HistoryGap One sentence that tells why the history can miss conversations of
+     * the agent. A remove of the sandbox then loses them. To copy them,
+     * start the sandbox and stop it again. Only for a sandbox that does
+     * not run. Not set when the history has all conversations, and when
+     * Sandpit keeps no history for the sandbox.
+     */
+    "history_gap"?: string | null;
     "id": string;
 
     /**
@@ -4332,6 +4639,11 @@ export interface SystemInfo {
      * NetworkLog The state of the network log. Its file is `paths.audit_log`.
      */
     "network_log"?: NetworkLogInfo | null;
+
+    /**
+     * Notifications How the daemon shows the notifications about the agents.
+     */
+    "notifications"?: NotificationInfo | null;
     "org_policy"?: SystemOrgPolicyInfo | null;
     "os": string;
     "paths": { [_ in string]?: string } | null;
@@ -4561,6 +4873,154 @@ export enum TokenScope {
     TokenScopeRead = "read",
     TokenScopeRun = "run",
 };
+
+/**
+ * UsageGroup What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+ */
+export enum UsageGroup {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for UsageGroup.
+     */
+    UsageGroupAgent = "agent",
+    UsageGroupDay = "day",
+    UsageGroupModel = "model",
+    UsageGroupSandbox = "sandbox",
+};
+
+/**
+ * UsageItem The usage of one sandbox, agent, model or day. It has only the names of its group.
+ */
+export interface UsageItem {
+    "agent"?: string | null;
+
+    /**
+     * CostUsd The estimated cost in US dollars. It is missing when no request has a price.
+     */
+    "cost_usd"?: number | null;
+
+    /**
+     * Day The day, for example `2026-01-31`.
+     */
+    "day"?: string | null;
+
+    /**
+     * IncompleteRequests The part of `requests` with no numbers or not the last ones, for example because the agent stopped the answer.
+     */
+    "incomplete_requests": number;
+
+    /**
+     * Model The name that the API gave. It is untrusted, but it has only the characters of a name. It is missing when the API gave none.
+     */
+    "model"?: string | null;
+
+    /**
+     * Provider The provider of the model, for example `anthropic`, or `other` for a host that Sandpit does not know.
+     */
+    "provider"?: string | null;
+
+    /**
+     * Removed True when the sandbox does not exist now.
+     */
+    "removed"?: boolean | null;
+
+    /**
+     * Requests The requests with an answer.
+     */
+    "requests": number;
+
+    /**
+     * Sandbox The name of the sandbox.
+     */
+    "sandbox"?: string | null;
+    "sandbox_id"?: string | null;
+
+    /**
+     * SubscriptionTokens The part of `tokens.total` that a subscription paid. It has no cost.
+     */
+    "subscription_tokens": number;
+
+    /**
+     * Tokens Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`.
+     */
+    "tokens": UsageTokens;
+
+    /**
+     * UnpricedModels The models that `cost_usd` does not count, because Sandpit has no price for them.
+     */
+    "unpriced_models"?: string[] | null;
+}
+
+/**
+ * UsageReport defines model for UsageReport.
+ */
+export interface UsageReport {
+    /**
+     * By What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+     */
+    "by": UsageGroup;
+
+    /**
+     * Items The items with the most tokens first. Days are in the order of the time.
+     */
+    "items": UsageItem[] | null;
+
+    /**
+     * PricesDate The date of the price table of Sandpit, for example `2026-01-31`. It is missing when no cost comes from this table.
+     */
+    "prices_date"?: string | null;
+    "since"?: string | null;
+
+    /**
+     * Total The usage of one sandbox, agent, model or day. It has only the names of its group.
+     */
+    "total": UsageItem;
+    "unread": UsageUnread[] | null;
+}
+
+/**
+ * UsageTokens Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`.
+ */
+export interface UsageTokens {
+    /**
+     * CacheRead The tokens of the prompts from the cache of the provider.
+     */
+    "cache_read": number;
+
+    /**
+     * CacheWrite The tokens of the prompts that went to the cache.
+     */
+    "cache_write": number;
+
+    /**
+     * Input The tokens of the prompts that did not use the cache.
+     */
+    "input": number;
+
+    /**
+     * Output The tokens that the models wrote, with their reasoning.
+     */
+    "output": number;
+
+    /**
+     * Reasoning The part of `output` that is reasoning.
+     */
+    "reasoning": number;
+    "total": number;
+}
+
+/**
+ * UsageUnread A provider whose answers to a sandbox the daemon cannot count.
+ */
+export interface UsageUnread {
+    "provider": string;
+    "sandbox": string;
+    "sandbox_id": string;
+}
 
 /**
  * Volume defines model for Volume.

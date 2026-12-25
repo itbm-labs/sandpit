@@ -294,6 +294,11 @@ func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 			types = append(types, t)
 		}
 	}
+	// A client on another computer does not show the notifications on this
+	// desktop, and a token must not turn them off here.
+	if deref(params.ShowsNotifications) && s.opts.Notifications != nil && transportOf(r) == TransportLocal {
+		defer s.opts.Notifications.AddApp()()
+	}
 	ctx := r.Context()
 	f := events.Filter{Types: types, Sandbox: s.sandboxName(ctx, deref(params.Sandbox)), AfterSeq: after}
 	ch, unsubscribe := s.opts.Bus.Subscribe(f)
@@ -503,6 +508,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)
 	s.fillSystemInfoOrg(&info)
+	s.fillSystemInfoNotifications(&info, r)
 	info.LogLevel = ptrIf(s.logLevel())
 	info.SettingsError = ptrIf(s.settingsFileError())
 	info.SettingsRestartKeys = slicePtr(s.restartKeys())

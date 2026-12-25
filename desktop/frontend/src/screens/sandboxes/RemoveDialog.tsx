@@ -49,6 +49,11 @@ function RemoveOne({ sandbox: sb, onConfirm, onCancel }: Omit<RemoveDialogProps,
           {line}
         </p>
       ))}
+      {sb.history_gap ? (
+        <p className="muted" data-testid="remove-history">
+          <Untrusted value={sb.history_gap} max={400} /> To copy the conversations first, start the sandbox and stop it again.
+        </p>
+      ) : null}
       {sb.worktree ? (
         <>
           <label className="check">
@@ -75,6 +80,7 @@ function RemoveMore({ sandboxes, onConfirm, onCancel }: Omit<RemoveDialogProps, 
   const running = sandboxes.filter(isRunning).length;
   const review = sandboxes.some((s) => s.mode === "review");
   const direct = sandboxes.some((s) => s.mode === "direct");
+  const gaps = sandboxes.filter((s) => s.history_gap).length;
   // In a long list, the sandboxes with work in a clone come first, so that the
   // question names them.
   const lines = new Map(sandboxes.map((s) => [s.id, cloneRemoveLines(s)]));
@@ -103,6 +109,12 @@ function RemoveMore({ sandboxes, onConfirm, onCancel }: Omit<RemoveDialogProps, 
         {n > MaxNames ? <li>and {n - MaxNames} more{moreLost > 0 ? `, ${moreLost} of them with work in a clone that is lost` : ""}</li> : null}
       </ul>
       {review ? <p className="muted">The changes that you did not apply in review mode go away with the sandboxes.</p> : null}
+      {gaps > 0 ? (
+        <p className="muted" data-testid="remove-history">
+          The history can miss the last conversations of {gaps === 1 ? "one of these sandboxes" : `${gaps} of these sandboxes`}. To copy the
+          conversations first, start each sandbox and stop it again.
+        </p>
+      ) : null}
       {direct ? <p className="muted">The files in the workspace folders on the host stay.</p> : null}
     </ConfirmDialog>
   );

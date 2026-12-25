@@ -249,6 +249,10 @@ const (
 	// credential to another host of its provider. The gateway makes this
 	// decision after the policy.
 	RuleCredentialHost = "builtin:credential-host"
+	// RuleUsageBudget denies a request to a model API of a sandbox that
+	// used its budget (usage.budget in the settings, or the budget of the
+	// sandbox).
+	RuleUsageBudget = "builtin:usage-budget"
 )
 
 // Rule is one policy rule.

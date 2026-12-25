@@ -47,7 +47,8 @@ type agentRun struct {
 	prompt *string
 	// promptInput tells that the prompt came from the input.
 	promptInput bool
-	// resume goes on with the last conversation (--continue).
+	// resume goes on with the last conversation (--continue). In a new
+	// sandbox, it comes from the history (continueFromHistory).
 	resume bool
 }
 
@@ -215,6 +216,12 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	}
 	if sb, err = a.ensureRunningWith(ctx, c, sb, start); err != nil {
 		return err
+	}
+	if !exists && r.resume {
+		// Before the agent session, so that the session finds it.
+		if err := a.continueFromHistory(ctx, c, sb); err != nil {
+			return err
+		}
 	}
 	switch {
 	case req.Ports == nil:

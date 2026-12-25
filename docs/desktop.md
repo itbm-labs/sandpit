@@ -193,7 +193,10 @@ desktop. To select a theme, open **Settings** > **App**.
 ### Sandboxes
 
 The **Sandboxes** screen lists all sandboxes, with their agent, workspace,
-backend, state and resource use. Each row has buttons to open a terminal,
+backend, state and resource use. For a running sandbox, the state also
+tells what the agent does, for example **Waits for permission** (see
+[Agent status and notifications](agent-status.md)). Point to it to see the
+message of the agent. Each row has buttons to open a terminal,
 to start or stop the sandbox, and a **More** menu. The menu opens the
 workspace folder, opens the sandbox in an editor (see
 [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
@@ -995,8 +998,8 @@ only when you changed nothing in it.
 
 The app shows an icon in the tray (the notification area) of your desktop.
 The icon shows the number of sandboxes that run, and a mark when an
-approval waits. The tooltip tells the same, for example "Sandpit: 2
-running, 1 approval waits".
+approval or an agent waits for you. The tooltip tells the same, for example
+"Sandpit: 2 running, 1 agent waits for you, 1 approval waits".
 
 The menu of the icon has these items:
 
@@ -1005,7 +1008,9 @@ The menu of the icon has these items:
   request waits in the window. The number of approvals that wait is in
   brackets.
 - A submenu for each sandbox, with **Open terminal**, **Open folder**, and
-  **Stop** or **Start**.
+  **Stop** or **Start**. The agents that wait for you are first. The name
+  of the submenu tells what the agent does, for example
+  "claude-api (waits for permission)".
 - **Open Sandpit**: shows the main window.
 - **Settings**: shows the settings.
 - **Quit Sandpit**: stops the app. The daemon and the sandboxes keep
@@ -1149,9 +1154,16 @@ network request or an SSH signature has two actions:
 - **Deny** blocks this request.
 
 A notification of a web page or of a kit approval has only **Deny**. To
-allow a web page or kits, open the app. A click on the notification shows the approval window. When more
-than three approvals wait, the app shows one summary notification and no
-notification for each request.
+allow a web page or kits, open the app. A click on the notification shows
+the approval window. When more than three approvals wait, the app shows
+one summary notification and no notification for each request.
+
+The app also shows a notification when an agent waits for you, and when it
+finished or failed. A click on it shows the terminal of the sandbox. The
+notification of a wait goes away when the agent goes on. While the app
+runs, the daemon shows no notification itself. To select the events, use
+the key `notifications.events` in `settings.yaml`. See
+[Agent status and notifications](agent-status.md#notifications).
 
 The notification shows the text from the sandbox as plain text. When the
 approval window has just opened, the app refuses an allow from a
@@ -1160,8 +1172,11 @@ notification and shows the window.
 To turn the notifications off:
 
 1. Go to **Settings** > **App**.
-2. Clear **Show notifications for approvals and alerts**.
+2. Clear **Show notifications for approvals, alerts and agents**.
 3. Select **Save**.
+
+This also turns off the notifications about the agents. The daemon shows
+none in place of the app while the app runs.
 
 ## Updates
 

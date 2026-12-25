@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"runtime"
-	"sort"
 	"sync"
 	"time"
 
@@ -107,7 +106,8 @@ type env struct {
 	c      *client.Client
 	st     *styles
 
-	// rows are the sandboxes of the last list, sorted by name.
+	// rows are the sandboxes of the last list, in the order of
+	// sortSandboxes.
 	rows []row
 	// total is the number of sandboxes of the last list, also those that
 	// rows does not keep.
@@ -132,8 +132,9 @@ type env struct {
 	status string
 	// banner is an error, or "".
 	banner string
-	// bodyHeight is the number of lines of the body of the screen.
-	bodyHeight int
+	// bodyHeight is the number of lines of the body of the screen, and
+	// bodyWidth is the number of cells of a line.
+	bodyHeight, bodyWidth int
 	// prompt is a question that waits for an answer, or nil.
 	prompt *prompt
 	// idle tells if a tab is on the screen and the user types nothing, so
@@ -202,7 +203,7 @@ func (e *env) setSandboxes(msg sandboxesMsg) tea.Cmd {
 		return next
 	}
 	list := msg.list
-	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	sortSandboxes(list)
 	e.total = len(list)
 	if len(list) > maxRows {
 		list = list[:maxRows]
@@ -223,11 +224,16 @@ func (e *env) find(id, name string) int {
 	return -1
 }
 
-// applyEvents changes the rows for the sandbox.state events of a batch. It
-// tells if the batch names a sandbox that the rows do not have, so that
-// the app must list the sandboxes again.
+// applyEvents changes the rows for the sandbox.state and agent.state events
+// of a batch. It tells if the batch names a sandbox that the rows do not
+// have, so that the app must list the sandboxes again.
 func (e *env) applyEvents(evs []api.Event) (unknown bool) {
+	defer e.sortRows()
 	for _, ev := range evs {
+		if ev.Type == events.TypeAgentState {
+			unknown = !e.setAgentStatus(ev) || unknown
+			continue
+		}
 		if ev.Type != events.TypeSandboxState {
 			continue
 		}
@@ -258,6 +264,7 @@ func (e *env) applyEvents(evs []api.Event) (unknown bool) {
 		if r.sb.State != api.SandboxStateRunning {
 			r.cpu = nil
 			r.sb.MemoryUsageBytes = nil
+			r.sb.AgentStatus = nil
 			e.cpu.forget(r.sb.Id)
 		}
 	}

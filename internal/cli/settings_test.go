@@ -152,7 +152,7 @@ agents:
 		Settings []api.Setting
 		Reload   *api.ReloadResult
 	}
-	if err := json.Unmarshal([]byte(h.out()), &out); err != nil || len(out.Settings) != 3 || out.Settings[1].Source != "default" || out.Reload == nil {
+	if err := json.Unmarshal([]byte(h.out()), &out); err != nil || len(out.Settings) != 4 || out.Settings[1].Source != "default" || out.Reload == nil {
 		t.Errorf("json: %v\n%s", err, h.out())
 	}
 	h.mustRun(0, "settings", "unset", "agents.claude", "docker")

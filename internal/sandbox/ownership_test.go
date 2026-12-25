@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/ownership"
@@ -37,7 +38,9 @@ func TestGiveBack(t *testing.T) {
 		{Source: extra, Destination: extra}, {Source: ro, Destination: ro, ReadOnly: true}}, Shadows: []string{"node_modules"}})
 	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
 	te.drv.takeGiveBacks()
-	te.mustOp(te.m.Stop(bg, sb.Name, 0))
+	// With no time, the history misses the conversations, and the remove
+	// warns about them.
+	te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
 	calls := te.drv.takeGiveBacks()
 	if len(calls) != 1 {
 		t.Fatalf("calls at the stop: %+v", calls)
