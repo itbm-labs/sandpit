@@ -122,7 +122,8 @@ cannot connect:
    Some SSH and `su` sessions do not set it. The CLI and the daemon must use
    the same runtime folder. With no `XDG_RUNTIME_DIR`, Sandpit uses
    `/run/user/<uid>/sandpit` if that folder is yours, else
-   `/tmp/sandpit-<uid>`. Set it for your shell:
+   `/tmp/sandpit-<uid>`. (On macOS, Sandpit uses `~/.sandpit/run`, and you do
+   not have to set the variable.) Set it for your shell:
 
    ```console
    $ export XDG_RUNTIME_DIR=/run/user/$(id -u)
@@ -130,6 +131,9 @@ cannot connect:
 
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
+5. If you updated Sandpit, restart the daemon with `sandpit daemon restart`.
+   The daemon of an earlier version can have another runtime folder. See
+   [Update Sandpit](install.md#update-sandpit).
 
 If the CLI says that the path of the runtime folder is too long, the sockets
 in it would have a longer path than the system allows. Set
@@ -166,11 +170,13 @@ that only you can write to.
 If the daemon log says that another daemon owns the socket, stop the other
 daemon first. Run only one daemon for each user.
 
-If the daemon log says that another sandpitd uses the data (or config, or
-state) folder with a socket, a daemon of your user runs with another runtime
-folder, for example the systemd service of another session. Use that daemon:
-set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as the error says.
-Or stop it first. Two daemons on the same sandboxes would damage them.
+If `sandpit daemon start` or the daemon log says that another sandpitd uses
+the data (or config, or state) folder, a daemon of your user runs with
+another runtime folder, for example the systemd service of another session.
+Use that daemon: set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as
+the error says. Or stop it first with the command that
+`sandpit daemon start` shows. Two daemons on the same sandboxes would damage
+them.
 
 ## A setting has no effect
 
@@ -372,6 +378,34 @@ disk limit.
    $ sandpit update NAME --disk 128GiB
    $ sandpit restart NAME
    ```
+
+## macOS does not let Sandpit read a folder
+
+macOS protects the folders Documents, Desktop, Downloads, iCloud Drive and
+the external disks. The first time that a sandbox uses such a folder, macOS
+asks you for permission. When you refuse, or when nobody can see the
+question, the start of the sandbox stops with "macOS does not let Sandpit
+read".
+
+macOS gives the permission to the app that starts the daemon. The name in the
+list depends on how the daemon starts:
+
+| How the daemon starts | Name in the list |
+| --- | --- |
+| `sandpit daemon start` in a terminal | The terminal app, for example Terminal or iTerm, or the editor with the terminal |
+| [At login](desktop.md#start-the-daemon-at-login), as a launchd agent | `sandpitd` |
+| From the desktop app | Sandpit |
+
+To give the permission:
+
+1. Open **System Settings > Privacy & Security > Files and Folders**.
+2. Find the name of the table in the list, and turn on the folder.
+3. If the name is not in the list, open **Full Disk Access** and add the app,
+   or add `sandpitd`.
+4. Restart the daemon with `sandpit daemon restart`.
+
+You can also move the project to a folder that macOS does not protect, for
+example `~/Projects`.
 
 ## The openvmm backend does not work on Windows
 

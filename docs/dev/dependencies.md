@@ -10,8 +10,8 @@ To build Sandpit and to run the unit tests, you need only the first items
 of this list: Go, GNU make, Git and a C compiler.
 
 - Linux on x86-64 or Arm64. To build and test the macOS backend (vz), use
-  a Mac with Apple silicon, macOS 13 or later and the Xcode Command Line
-  Tools. See [Develop on macOS](macos.md).
+  a Mac with macOS 13 or later and the Xcode Command Line Tools. The Mac
+  can have Apple silicon or an Intel processor. See [Develop on macOS](macos.md).
 - Go. The `go` and `toolchain` lines of `go.mod` give the version. With
   `GOTOOLCHAIN=auto` (the default), Go downloads the correct toolchain.
 - GNU make and Git.

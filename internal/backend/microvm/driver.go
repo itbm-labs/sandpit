@@ -148,6 +148,7 @@ var (
 	readyPollInterval = 100 * time.Millisecond
 	powerOffTimeout   = 10 * time.Second
 	killTimeout       = 10 * time.Second
+	unlockTimeout     = 10 * time.Second
 	logTailBytes      = 4 << 10
 )
 
@@ -191,6 +192,10 @@ var systemPaths = []string{"/proc", "/sys", "/dev", guestproto.GuestDir, "/run/s
 // errWrongHelper tells that the helper socket belongs to another helper:
 // another sandbox, or another kind of helper. Start does not wait for it.
 var errWrongHelper = errors.New("wrong helper")
+
+// errUnsafeRun tells that another user can change the runtime folder of a
+// helper (helperproc.Helper.RuntimeDir), so Stop does not use its sockets.
+var errUnsafeRun = errors.New("another user can change the runtime folder of the helper")
 
 type driver struct {
 	opts     Options
@@ -520,7 +525,9 @@ func bootConfig(spec *backend.Spec) *guestproto.BootConfig { return bootConfigFo
 // and BootConfig.Review puts the overlay at the destination of the mount.
 // OpenVMM gives the guest no network card, so for vmmconf.KindOpenVMM the
 // network goes over vsock (guestproto.NetTransportVsock): sandpit-init
-// makes the network card as a TAP device.
+// makes the network card as a TAP device. The virtio-fs server of
+// Virtualization.framework reports no useful owner of a file, so for
+// vmmconf.KindVZ all files of the shares belong to the agent user.
 func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 	b := &guestproto.BootConfig{
 		Mode:       guestproto.BootModeSandbox,
@@ -543,7 +550,10 @@ func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 		b.DockerDir = dockerDir
 	}
 	for i, m := range spec.Mounts {
-		sh := guestproto.Share{Tag: shareTag(i), Path: m.Destination, ReadOnly: m.ReadOnly}
+		sh := guestproto.Share{
+			Tag: shareTag(i), Path: m.Destination, ReadOnly: m.ReadOnly,
+			AgentOwner: kind == vmmconf.KindVZ,
+		}
 		if m.Review {
 			sh.Path, sh.ReadOnly = guestproto.ReviewLowerDir, true
 			b.Review = &guestproto.BootReview{Share: sh.Tag, Path: m.Destination}
@@ -901,6 +911,9 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if st, _ := d.status(spec.ID); st.State == backend.StateRunning {
 		return fmt.Errorf("sandbox %s already runs", spec.ID)
 	}
+	if err := d.waitUnlocked(ctx, data); err != nil {
+		return err
+	}
 	if err := checkBaseDisk(spec.Image.BaseDisk); err != nil {
 		return err
 	}
@@ -1149,18 +1162,19 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 	}
 	unlock := d.lock(id)
 	defer unlock()
-	st, err := d.status(id)
-	if err != nil {
-		return err
-	}
-	if st.State != backend.StateRunning {
+	h, _ := d.find(id)
+	if h.PID == 0 {
 		d.cleanupStopped(run)
 		return nil
 	}
 	timeout = max(timeout, 0)
-	pid := st.HelperPID
+	pid := h.PID
 
-	err = d.shutdownGuest(ctx, run, timeout)
+	err = errUnsafeRun
+	if h.RuntimeDir != "" {
+		run = h.RuntimeDir
+		err = d.shutdownGuest(ctx, run, timeout)
+	}
 	switch {
 	case err == nil:
 		if d.waitExit(ctx, id, pid, powerOffTimeout) {
@@ -1269,23 +1283,48 @@ func (d *driver) waitExit(ctx context.Context, id string, pid int, timeout time.
 }
 
 // alive tells if the helper pid of sandbox id still runs.
-func (d *driver) alive(id string, pid int) bool {
+func (d *driver) alive(id string, pid int) bool { return d.runOf(id, pid) != "" }
+
+// runOf returns the runtime folder of the running helper pid of sandbox
+// id, or "" when pid is not a helper of it (see helperproc.Search).
+func (d *driver) runOf(id string, pid int) string {
+	_, run, err := d.dirs(id)
+	if err != nil {
+		return ""
+	}
 	d.mu.Lock()
 	c := d.children[id]
 	d.mu.Unlock()
 	if c != nil && c.pid == pid {
 		select {
 		case <-c.done:
-			return false
+			return ""
 		default:
-			return true
+			return run
 		}
 	}
-	_, run, err := d.dirs(id)
+	return helperRunDir(pid, id, run)
+}
+
+// find finds the running helper of sandbox id. An earlier daemon with
+// another runtime folder can have started it.
+func (d *driver) find(id string) (helperproc.Helper, error) {
+	data, run, err := d.dirs(id)
 	if err != nil {
-		return false
+		return helperproc.Helper{}, err
 	}
-	return isHelper(pid, filepath.Join(run, vmmconf.ConfigFile))
+	return helperproc.Search{
+		RuntimeDir: run,
+		DataDir:    data,
+		Earlier:    d.opts.Paths.EarlierSandboxRuntimeDirs(id),
+		RunOf:      func(pid int) string { return d.runOf(id, pid) },
+	}.Find()
+}
+
+// waitUnlocked waits a short time until no process has the lock of the
+// data folder data. A helper that ended a moment ago can still have it.
+func (d *driver) waitUnlocked(ctx context.Context, data string) error {
+	return vmmconf.WaitUnlocked(ctx, data, unlockTimeout)
 }
 
 // cleanupStopped removes the files that a stopped or killed helper leaves
@@ -1323,10 +1362,13 @@ func (d *driver) Remove(ctx context.Context, id string) error {
 	if st, _ := d.status(id); st.State == backend.StateRunning {
 		return fmt.Errorf("sandbox %s still runs; stop it first", id)
 	}
+	if err := d.waitUnlocked(ctx, data); err != nil {
+		return err
+	}
 	if err := d.removeJail(id, data); err != nil {
 		return fmt.Errorf("remove sandbox %s: %w", id, err)
 	}
-	for _, p := range []string{data, run} {
+	for _, p := range append([]string{data, run}, d.opts.Paths.EarlierSandboxRuntimeDirs(id)...) {
 		if err := os.RemoveAll(p); err != nil {
 			return fmt.Errorf("remove sandbox %s: %w", id, err)
 		}
@@ -1341,34 +1383,25 @@ func (d *driver) Status(ctx context.Context, id string) (backend.Status, error) 
 	return d.status(id)
 }
 
-// status finds the helper of sandbox id from its PID file. The CPU and
+// status finds the helper of sandbox id from its PID files. The CPU and
 // memory limits are settings of the VM, so they always apply.
 func (d *driver) status(id string) (backend.Status, error) {
-	_, run, err := d.dirs(id)
-	if err != nil {
+	if _, _, err := d.dirs(id); err != nil {
 		return backend.Status{}, err
 	}
-	pid, mtime, err := helperproc.ReadPIDFile(filepath.Join(run, vmmconf.PIDFile))
-	if err != nil {
+	h, err := d.find(id)
+	switch {
+	case err != nil:
 		return backend.Status{State: backend.StateStopped}, nil
-	}
-	if !d.alive(id, pid) {
+	case h.PID == 0:
 		return backend.Status{State: backend.StateStopped, Message: "the helper is not running"}, nil
 	}
 	applied := true
-	return backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime, LimitsApplied: &applied}, nil
+	return backend.Status{State: backend.StateRunning, HelperPID: h.PID, StartedAt: h.Since, LimitsApplied: &applied, Unreachable: h.Lost}, nil
 }
 
 func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
-	_, run, err := d.dirs(id)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := dialSocket(ctx, filepath.Join(run, vmmconf.SocketFile))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
-	}
-	return conn, nil
+	return d.dial(id, func(run string) (net.Conn, error) { return dialSocket(ctx, filepath.Join(run, vmmconf.SocketFile)) })
 }
 
 // DialGuest connects to the agent socket (of libkrun on Linux, of the vz
@@ -1376,15 +1409,27 @@ func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
 // vsock. The helper can write to the folder of the socket, so the dial
 // does not follow a link.
 func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
+	return d.dial(id, func(run string) (net.Conn, error) { return dialSocket(ctx, agentSocket(run)) })
+}
+
+// dial connects to a socket of the helper of sandbox id with connect. run
+// is the runtime folder of the sandbox. When that fails, it is the runtime
+// folder that a helper of an earlier daemon uses.
+func (d *driver) dial(id string, connect func(run string) (net.Conn, error)) (net.Conn, error) {
 	_, run, err := d.dirs(id)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := dialSocket(ctx, agentSocket(run))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
+	conn, err := connect(run)
+	if err == nil {
+		return conn, nil
 	}
-	return conn, nil
+	if h, _ := d.find(id); h.RuntimeDir != "" && h.RuntimeDir != run {
+		if conn, err = connect(h.RuntimeDir); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
 }
 
 // DiskUsage returns the disk space that the read-write disk uses on the

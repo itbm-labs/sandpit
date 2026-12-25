@@ -449,6 +449,11 @@ func TestKrunHelperSignal(t *testing.T) {
 	if _, err := os.Lstat(s.cfg.Path(vmmconf.SocketFile)); err == nil {
 		t.Error("helper.sock is still there")
 	}
+	// The PID goes from the lock too, so that the driver does not take the
+	// end for a loss of the runtime folder.
+	if data, err := os.ReadFile(filepath.Join(s.cfg.DataDir, vmmconf.LockFile)); err != nil || len(data) != 0 {
+		t.Errorf("the lock has %q, %v", data, err)
+	}
 }
 
 // TestKrunHelperErrors checks the errors of the helper before the VM

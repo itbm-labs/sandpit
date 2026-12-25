@@ -2863,7 +2863,12 @@ components:
         memory_usage_bytes:
           type: integer
           format: int64
-          description: The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
+          description: |
+            The memory that the sandbox uses while it runs, in bytes. On
+            gVisor and libkrun, this is the memory on the host. On vz and
+            openvmm, the guest reports the memory that its programs use, and
+            the microVM can use more memory on the host. Not set when the
+            daemon cannot measure it.
         memory_kill: {$ref: "#/components/schemas/MemoryKill"}
         agent_session: {$ref: "#/components/schemas/AgentSession"}
         services:
@@ -2896,8 +2901,9 @@ components:
           format: int64
           readOnly: true
           description: |
-            The CPU time that the sandbox used on the host since it started,
-            in nanoseconds. Not set when the daemon cannot measure it.
+            The CPU time that the sandbox used since it started, in
+            nanoseconds. On vz and openvmm, the guest reports the time that
+            its CPUs did work. Not set when the daemon cannot measure it.
         review: {$ref: "#/components/schemas/ReviewInfo"}
         kit: {$ref: "#/components/schemas/SandboxKitSummary"}
         helper: {$ref: "#/components/schemas/SandboxHelper"}

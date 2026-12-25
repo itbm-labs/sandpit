@@ -32,9 +32,9 @@ func isZero(b []byte) bool { return bytes.Equal(b, zeroBlock[:len(b)]) }
 // extents do not overlap and do not touch: Extents joins adjacent ranges.
 // The ranges between the extents read as zeros.
 //
-// On Linux, macOS and FreeBSD, Extents asks the file system for the data
-// ranges (SEEK_DATA and SEEK_HOLE). When the file system cannot tell, and
-// on Windows, it reads the file and skips the blocks of ExtentAlign bytes
+// On Linux and FreeBSD, Extents asks the file system for the data ranges
+// (SEEK_DATA and SEEK_HOLE). When the file system cannot tell, and on macOS
+// and Windows, it reads the file and skips the blocks of ExtentAlign bytes
 // that have only zeros. An extent can have zero blocks inside it.
 //
 // The file must not change while Extents reads it. An error of fn stops

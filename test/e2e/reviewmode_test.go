@@ -737,9 +737,7 @@ func TestReviewDiscard(t *testing.T) {
 	// The sandbox has no copy of a.txt any more, so it sees the host
 	// changes of the file.
 	writeFile(t, filepath.Join(ws, "a.txt"), "host a2\n")
-	if got := d.Sh(t, name, "cat "+ws+"/a.txt"); got != "host a2\n" {
-		t.Errorf("the guest does not see a host change of a discarded file: %q", got)
-	}
+	wantHostWrite(t, d, name, "cat "+ws+"/a.txt", "host a2\n")
 	// The sandbox also sees a file that the host replaces with a rename, and
 	// a new file with a name that the sandbox looked for before.
 	d.Sh(t, name, "cat "+ws+"/keep.txt && test ! -e "+ws+"/later.txt")

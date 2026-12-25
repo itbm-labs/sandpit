@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,10 +73,17 @@ var (
 
 // The environments of a CLI command. With displayEnv, the CLI sees a
 // display and opens the login URL in the browser. With headlessEnv, it
-// sees no display, and never opens a browser.
+// sees no display, and never opens a browser. On macOS and Windows, the CLI
+// always sees a display, but not in an SSH session.
 var (
 	displayEnv  = []string{"DISPLAY=:99", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "SSH_CLIENT=", "SSH_TTY="}
-	headlessEnv = []string{"DISPLAY=", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "SSH_CLIENT=", "SSH_TTY="}
+	headlessEnv = func() []string {
+		env := []string{"DISPLAY=", "WAYLAND_DISPLAY=", "SSH_CONNECTION=", "SSH_CLIENT=", "SSH_TTY="}
+		if runtime.GOOS != "linux" {
+			env = append(env, "SSH_CONNECTION=192.0.2.1 50000 192.0.2.2 22")
+		}
+		return env
+	}()
 )
 
 // oauthEnv is the set-up of an OAuth test: a FakeNet with a FakeOAuth, and
@@ -107,7 +115,7 @@ func newOAuthEnv(t *testing.T, expiresIn int64, extra map[string]any) *oauthEnv 
 // newOAuthEnvWith makes an oauthEnv on f with the network settings base.
 func newOAuthEnvWith(t *testing.T, f *FakeNet, base map[string]any, expiresIn int64, extra map[string]any) *oauthEnv {
 	t.Helper()
-	browser := staticProgram(t, "fakebrowser")
+	browser := hostProgram(t, "fakebrowser")
 	dir := t.TempDir()
 	e := &oauthEnv{
 		f:          f,

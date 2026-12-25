@@ -420,7 +420,12 @@ func TestHostAddOverSSH(t *testing.T) {
 			made = &list.Items[i]
 		}
 	}
-	if made == nil || made.Scope != api.TokenScopeRun || !strings.HasPrefix(made.Name, strings.ToLower(strings.SplitN(hostname, ".", 2)[0])) {
+	// The CLI cuts the first label of a long host name.
+	label := strings.ToLower(strings.SplitN(hostname, ".", 2)[0])
+	if keep := tokens.MaxNameLength - len("-build"); len(label) > keep {
+		label = strings.TrimRight(label[:keep], "-_")
+	}
+	if made == nil || made.Scope != api.TokenScopeRun || !strings.HasPrefix(made.Name, label) {
 		t.Errorf("the token that host add made: %+v (host name %s)", made, hostname)
 	}
 

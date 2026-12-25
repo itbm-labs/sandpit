@@ -39,16 +39,19 @@ correct the problem, and start again at step 3.
 ## The jobs of the release workflow
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has thirteen jobs:
+(`.github/workflows/release.yml`) has fourteen jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
-2. macOS tarball: this job is off. The repository variable
+2. macOS tarballs: `packaging/macos/build-tarball.sh` makes a tarball for
+   arm64 on an Apple silicon runner, and a tarball for amd64 on an Intel
+   runner. This job is off. The repository variable
    `SANDPIT_RELEASE_DARWIN=true` turns it on. The project publishes no
-   macOS files until `e2e-vz.yml` has passed once on a Mac with Apple
-   silicon. Keep the job off until then. The job builds `sandpitd` and
-   `sandpit-vmm` with `CGO_ENABLED=1` (see
-   [Develop on macOS](macos.md)). `NOTICE` lists
+   macOS files until `e2e-vz.yml` passes on the Intel runners of GitHub.
+   Keep the job off until then. Apple silicon is a preview until
+   `e2e-vz.yml` also passes on a Mac with Apple silicon. Tell this in the
+   release notes. The programs run on macOS 13 and later, and the script
+   checks this. `NOTICE` lists
    `github.com/Code-Hex/vz/v3` and `github.com/Code-Hex/go-infinity-channel`
    (both MIT), because the darwin build of `sandpit-vmm` links them. When
    the macOS modules change, update this list. The job signs with a
@@ -69,8 +72,8 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 5. Desktop app packages: the `.deb` and `.rpm` packages and the tarballs
    of the desktop app for amd64 and arm64, built on Ubuntu 24.04. Ubuntu
    22.04 does not have GTK 4 and WebKitGTK 6.0.
-6. Desktop app disk image: `Sandpit.app` with the CLI, the daemon and
-   `sandpit-vmm`, its update archive and the disk image
+6. Desktop app disk images: for arm64 and amd64, `Sandpit.app` with all
+   programs of the macOS tarball, its update archive and the disk image
    (`packaging/macos/make-dmg.sh`). It signs and notarises as the macOS
    tarball job does. The jobs 5 and 6 are off. The repository variable
    `SANDPIT_RELEASE_DESKTOP=true` turns them on. Job 6 also needs
@@ -106,6 +109,12 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 13. Changelog and documentation (`check`): this job runs before all other
     jobs. It runs `scripts/release-check.sh` for the tag, with `--sdk` when
     the SDK jobs are on.
+14. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
+    `scripts/homebrew-formula.sh` writes the formula `sandpit.rb` from the
+    template `packaging/homebrew/sandpit.rb` and from `checksums.txt`. The
+    job installs and tests the formula on an Apple silicon runner, and adds
+    it to the release. It pushes the formula to a Homebrew tap only when the
+    tap is on. See [Turn on the Homebrew tap](#turn-on-the-homebrew-tap).
 
 The jobs 9 to 11 are off. The repository variable
 `SANDPIT_RELEASE_SDK=true` turns them on. The jobs use trusted publishing,
@@ -150,7 +159,8 @@ an SDK changes.
 The builds are reproducible: the same commit gives the same static
 binaries. `sandpit-vmm` is a cgo build, so its result also depends on the
 versions of the C compiler and of glibc. The project publishes the packages
-only on the GitHub release. Sandpit has no apt or dnf repository yet.
+only on the GitHub release. Sandpit has no apt or dnf repository and no
+Homebrew tap yet.
 
 ## Test the release configuration
 
@@ -170,3 +180,39 @@ agent folders and `templates/docker-bake.hcl` (the Go package in
 `templates/`), and Sandpit builds each agent template on the computer of
 the user. A change to a file of an agent folder (but not its README) or to
 the bake file gives the template a new name, so that users build it again.
+
+## Turn on the Homebrew tap
+
+Each release with macOS files has the formula `sandpit.rb`. Homebrew installs
+a formula only from a tap, which is a Git repository. To give the formula to
+users with one command, the owner of the project turns on a tap:
+
+1. Make a public GitHub repository with the name `homebrew-NAME`, for example
+   `homebrew-tap`. Add a README file, so that the repository has a first
+   commit.
+2. Make a fine-grained personal access token. Give it access only to this
+   repository, with the permission **Contents: Read and write**.
+3. In the Sandpit repository, set the repository variable
+   `SANDPIT_HOMEBREW_TAP` to `OWNER/homebrew-NAME`.
+4. In the Sandpit repository, set the secret `SANDPIT_HOMEBREW_TAP_TOKEN` to
+   the token.
+5. Write a note of the date on which the token expires. Make a new token
+   before that date.
+6. After the first release that uses the tap, change
+   [Install with Homebrew](../install.md#install-with-homebrew). The command
+   for users is then `brew install OWNER/NAME/sandpit`.
+
+The next release writes `Formula/sandpit.rb` in the tap. The job does not
+write a pre-release to the tap. It also does not replace a newer version with
+an older version. Without the variable or the token, the job changes no tap,
+and the release still has the formula.
+
+When GitHub makes the releases of the repository immutable, a job cannot add
+a file after the release. The upload of `sandpit.rb` then fails. Do not turn
+on immutable releases while the job works in this way.
+
+To write the formula of a release by hand, use its `checksums.txt`:
+
+```console
+$ scripts/homebrew-formula.sh -v 1.2.3 -c checksums.txt sandpit.rb
+```

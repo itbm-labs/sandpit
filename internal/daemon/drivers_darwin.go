@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/backend/microvm"
@@ -35,11 +36,11 @@ func makeDrivers(p paths.Paths, settings func() config.Settings, log *slog.Logge
 }
 
 // releaseLibName is the guest kernel in the folder of the files of the vz
-// backend.
-const releaseLibName = "Image"
+// backend: Image on Apple silicon and bzImage on an Intel Mac.
+var releaseLibName = microvm.VZKernelName(runtime.GOARCH)
 
-// releaseLibDir returns the folder of the files of the vz backend (Image
-// and guest/arm64/mke2fs). /usr/lib on macOS belongs to the system, so
+// releaseLibDir returns the folder of the files of the vz backend (the
+// guest kernel and guest/<arch>/mke2fs). /usr/lib on macOS belongs to the system, so
 // each install keeps these files near the daemon binary exe.
 // releaseLibDir tries these folders, in this order:
 //
@@ -48,7 +49,7 @@ const releaseLibName = "Image"
 //   - ../lib/sandpit from the folder of exe (an install in a prefix, for
 //     example /usr/local or /opt/homebrew).
 //
-// It returns the first folder that has Image as a regular file. When no
+// It returns the first folder that has the kernel as a regular file. When no
 // folder has it, it returns "", and the driver uses /usr/lib/sandpit, where
 // the check of the driver then finds no kernel.
 func releaseLibDir(exe string) string {
