@@ -2,6 +2,7 @@ package approvals
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -46,7 +47,13 @@ func TestEventOrder(t *testing.T) {
 					t.Fatalf("the requests ended after %d answers", answered)
 				default:
 				}
-				for _, p := range m.List() {
+				list := m.List()
+				if len(list) == 0 {
+					// With one processor, a loop with no pause stops the
+					// request for 10 ms in each round.
+					runtime.Gosched()
+				}
+				for _, p := range list {
 					if _, err := m.Answer(p.ID, Answer{Decision: policy.Allow, Scope: ScopeOnce}); err != nil {
 						t.Fatal(err)
 					}
