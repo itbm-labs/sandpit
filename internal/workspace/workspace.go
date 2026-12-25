@@ -265,6 +265,11 @@ func (g *GitGuard) Verified() bool { return g.impl.verified() }
 // Run returns nil when ctx ends. A guard runs only once.
 func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 
+// CheckNow makes Run check each Git directory now, and does not wait for the
+// timer. It returns after the check, or when ctx ends. The alerts of the check
+// are sent then. When Run does not run, it does nothing.
+func (g *GitGuard) CheckNow(ctx context.Context) { g.impl.checkNow(ctx) }
+
 // DangerousKeys returns the keys in a Git config file that can run commands
 // on the host, or make Git write files outside the work tree
 // (core.worktree), for example core.fsmonitor, core.hooksPath, core.sshCommand,

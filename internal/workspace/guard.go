@@ -154,6 +154,10 @@ type guard struct {
 	known  map[string]map[string]KnownConfig
 	mu     sync.Mutex
 	state  guardState
+	// now gets the requests of checkNow. The loop of run closes the channel
+	// of a request after its check. ended is closed at the end of run.
+	now   chan chan struct{}
+	ended chan struct{}
 	// checkMu protects dirs and the snapshots in them, and closed. A check
 	// and a search hold it (see GitGuard.Hold).
 	checkMu sync.Mutex
@@ -190,7 +194,8 @@ func newGuard(cfg GuardConfig) *GitGuard {
 		alert = func(Alert) {}
 	}
 	g := &guard{alert: alert, roots: openRoots(cfg.Roots), skip: cleanPaths(cfg.Skip), openFailed: map[string]bool{},
-		keep: cfg.Keep, revert: cfg.RevertConfig, known: cfg.Known}
+		keep: cfg.Keep, revert: cfg.RevertConfig, known: cfg.Known,
+		now: make(chan chan struct{}), ended: make(chan struct{})}
 	for _, d := range cfg.Dirs {
 		g.addDir(d, dirTrusted|dirPrimary)
 	}
@@ -388,6 +393,7 @@ func (g *guard) run(ctx context.Context) error {
 	}
 	g.state = guardRunning
 	g.mu.Unlock()
+	defer close(g.ended)
 	defer func() {
 		g.mu.Lock()
 		g.state = guardDone
@@ -489,7 +495,42 @@ func (g *guard) run(ctx context.Context) error {
 			if g.checked != nil {
 				g.checked()
 			}
+		case done := <-g.now:
+			// The events of the last moment can wait for the timer.
+			g.checkMu.Lock()
+			if len(g.discover(false)) > 0 {
+				g.watch() // before the first check of the new ones
+			}
+			g.checkAll(false)
+			g.watch()
+			g.checkMu.Unlock()
+			close(done)
 		}
+	}
+}
+
+// checkNow makes run check each Git directory now, and waits for the end of
+// the check. It does nothing when run does not run, because its last check
+// finds the changes.
+func (g *guard) checkNow(ctx context.Context) {
+	g.mu.Lock()
+	running := g.state == guardRunning
+	g.mu.Unlock()
+	if !running {
+		return
+	}
+	done := make(chan struct{})
+	select {
+	case g.now <- done:
+	case <-g.ended:
+		return
+	case <-ctx.Done():
+		return
+	}
+	// run always answers a request that it took.
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }
 
