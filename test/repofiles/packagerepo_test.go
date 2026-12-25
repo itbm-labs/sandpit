@@ -430,10 +430,13 @@ func TestDNFRepository(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(top, "sandpit.repo"), []byte(strings.ReplaceAll(string(b), "https://github.com/", srv.URL+"/")), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The server of the test is on this computer.
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	t.Setenv("no_proxy", "127.0.0.1")
 	dnf := func(args ...string) (string, error) {
 		return run(t, "dnf", append([]string{
 			"-y", "--installroot=" + top + "/root", "--releasever=1", "--setopt=reposdir=" + top, "--setopt=cachedir=" + top + "/cache",
-			"--setopt=logdir=" + top, "--setopt=persistdir=" + top + "/state", "--setopt=proxy=_none_", "--forcearch=x86_64",
+			"--setopt=logdir=" + top, "--setopt=persistdir=" + top + "/state", "--forcearch=x86_64",
 		}, args...)...)
 	}
 	if text, err := dnf("install", "--downloadonly", "sandpit"); err != nil || !strings.Contains(text, "1.2.3-1") {
