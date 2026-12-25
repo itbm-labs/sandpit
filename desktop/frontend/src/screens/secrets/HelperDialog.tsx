@@ -317,7 +317,7 @@ export function HelperDialog({ target, services, customs, scopes, onClose, onDon
           ) : null}
           {helperList.find((h) => h.name === selectedHelper)?.problem ? (
             <p className="note warn" data-testid="helper-problem">
-              The daemon does not run this helper: <Untrusted value={helperList.find((h) => h.name === selectedHelper)?.problem} max={Limits.path} />
+              The daemon does not run this helper: <Untrusted value={helperList.find((h) => h.name === selectedHelper)?.problem} max={Limits.message} />
             </p>
           ) : null}
         </div>
