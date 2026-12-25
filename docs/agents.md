@@ -179,7 +179,7 @@ column:
 ```console
 $ sandpit agent add ./my-agent.yaml
 Error: the agent file ./my-agent.yaml is not valid:
-  ./my-agent.yaml:9:11: services[0]: unknown credential service "antropic": use one of anthropic, ...
+  ./my-agent.yaml:10:12: services[0]: unknown credential service "antropic": use one of anthropic, ...
 ```
 
 ### Install the agent
