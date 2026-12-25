@@ -185,6 +185,10 @@ func (p Paths) AuditLog() string { return filepath.Join(p.StateDir, "audit.jsonl
 // DaemonLog is the log file of the daemon.
 func (p Paths) DaemonLog() string { return filepath.Join(p.StateDir, "sandpitd.log") }
 
+// GuardDir holds the alerts of the workspace guards, and the copies of the Git
+// hooks and config values that they removed. The folder has mode 0700.
+func (p Paths) GuardDir() string { return filepath.Join(p.StateDir, "guard") }
+
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }
 
