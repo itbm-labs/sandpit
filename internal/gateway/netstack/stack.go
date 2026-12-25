@@ -38,6 +38,15 @@ var (
 	// daemon stream at the same time. More SYNs are dropped, and the guest
 	// sends them again.
 	tcpMaxInFlight = 256
+	// tcpTimeWait is the time that a closed guest connection keeps its
+	// source port. gVisor uses 60 s, and it opens such a port again only
+	// for a listener. This stack has a forwarder and no listener, so it
+	// drops the SYN of a guest that uses the port again. That guest then
+	// waits until the time ends: up to 63 s with its retries. A gVisor
+	// guest takes its source ports at random, so this occurs often. The
+	// guest is the only peer, on a link that keeps the order of the frames,
+	// so no old segment can come later. The port is free at once.
+	tcpTimeWait time.Duration
 	// maxTCPFlows is the number of open guest TCP connections. A new
 	// connection above it gets a reset.
 	maxTCPFlows int64 = 8192
@@ -241,6 +250,10 @@ func (s *stack) build() (*tstack.Stack, error) {
 	moderate := tcpip.TCPModerateReceiveBufferOption(true)
 	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); e != nil {
 		return fail("enable receive buffer tuning", e)
+	}
+	timeWait := tcpip.TCPTimeWaitTimeoutOption(tcpTimeWait)
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &timeWait); e != nil {
+		return fail("set the TIME_WAIT time", e)
 	}
 
 	// The handlers must be in place before packets come.

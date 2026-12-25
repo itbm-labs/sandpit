@@ -1828,6 +1828,12 @@ filter, the DNS and the TCP paths do not change. `LinkStream` reads and
 writes frames with a length of 2 bytes on a stream, for the network over
 vsock of OpenVMM.
 
+All links share the TCP settings of `stack.build`. A closed connection has
+no `TIME_WAIT` time, because gVisor drops a new SYN on such a port when the
+stack has a forwarder and no listener. With the 60 s of gVisor, a guest that
+used a source port again waited for up to 63 s. The guest link is IPv4 only,
+so there is no second path to set.
+
 ### Stage 0 in the guest
 
 In a microVM, the kernel starts `sandpit-init` on the boot share: a
