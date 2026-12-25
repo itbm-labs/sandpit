@@ -63,3 +63,16 @@ test("the columns with the least value go away in a narrow window", async ({ pag
   await page.setViewportSize({ width: 1400, height: 600 });
   await expect(heads).toHaveText(["Name", "Agent", "Workspace", "Backend", "State", "CPU", "Memory", "Actions"]);
 });
+
+test("the command palette keeps the name of a sandbox in one line beside a long folder", async ({ page }) => {
+  await page.goto("/#/settings/app");
+  await expect(page.getByTestId("settings-tab-app")).toBeVisible();
+  await page.evaluate(() => {
+    window.__sandpitMock!.state().sandboxes[0].workspace = "/home/dev/src/customers/acme-international/platform/services/session-store";
+  });
+  await page.getByTestId("nav-find").click();
+  const item = page.getByTestId("palette-item").filter({ hasText: "claude-sandpit" }).first();
+  await expect(item).toBeVisible();
+  const heights = await page.getByTestId("palette-item").evaluateAll((all) => all.map((x) => Math.round(x.getBoundingClientRect().height)));
+  expect(new Set(heights).size).toBe(1);
+});
