@@ -830,6 +830,8 @@ when one of these conditions is true:
   example `*.example.com`. The rules of a preset, a template, an
   environment file and an approval count too.
 - You allowed the connection one time, in an approval.
+- The host is in the URL of a remote MCP server, and you approved its
+  definition. This is true for the MCP gateway only.
 
 These things do not count, because an agent can then choose the name:
 
