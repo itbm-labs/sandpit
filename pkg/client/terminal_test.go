@@ -19,7 +19,8 @@ func TestWithTerminal(t *testing.T) {
 		want string
 	}{
 		{"terminal", map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "iTerm.app"}, "COLORTERM=truecolor; TERM_PROGRAM=iTerm.app"},
-		{"other names and values", map[string]string{"HOME": "/home/me", "COLORTERM": "a\r\nX: y"}, ""},
+		{"other names and values", map[string]string{"HOME": "/home/me", "COLORTERM": "a\r\nX: y"}, "none"},
+		{"a terminal with no variables", map[string]string{}, "none"},
 		{"nothing", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

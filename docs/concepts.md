@@ -442,7 +442,9 @@ The guest gets these environment variables:
 The terminal variables come from the client:
 
 - The agent session gets the values of the client that starts the agent. The
-  agent keeps them when you attach from another terminal.
+  agent keeps them when you attach from another terminal. When a script with
+  no terminal starts the agent, the agent gets the values of the last
+  terminal.
 - `sandpit exec --tty` and the shell of the dashboard get the values of
   their own terminal.
 - A value of `sandpit run --env` or `sandpit exec --env` has priority.

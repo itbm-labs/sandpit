@@ -287,7 +287,9 @@ func WithUserAgent(ua string) Option { return func(c *Client) { c.userAgent = ua
 //
 // A program with its own terminal window gives the values of that terminal,
 // for example {"COLORTERM": "truecolor"}. A command line program gives the
-// values of its environment.
+// values of its environment. An empty map that is not nil tells the daemon
+// that the terminal has none of the variables, so that a sandbox does not use
+// those of an earlier client. Use nil when there is no terminal.
 func WithTerminal(env map[string]string) Option {
 	return func(c *Client) {
 		c.terminal = nil

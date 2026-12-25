@@ -3,9 +3,12 @@
 package agent
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 func TestBuildEnv(t *testing.T) {
@@ -85,6 +88,38 @@ func TestBuildEnvTerminal(t *testing.T) {
 	}
 	if got := envValue(env, "TERM_PROGRAM_VERSION"); got != "" {
 		t.Errorf("TERM_PROGRAM_VERSION = %q with no TTY", got)
+	}
+}
+
+// TestAgentTerminal checks the terminal of the agent session: the request
+// wins over the boot config, also with a terminal that has no variables.
+func TestAgentTerminal(t *testing.T) {
+	a := newTestAgent("/")
+	a.cfg = guestproto.Config{AgentUser: "0", AgentCommand: []string{"/bin/sh"}, Terminal: map[string]string{"TERM_PROGRAM": "boot"}}
+	for _, tc := range []struct {
+		name     string
+		terminal map[string]string
+		want     string
+	}{
+		{"the daemon knows no terminal", nil, "boot"},
+		{"another terminal", map[string]string{"TERM_PROGRAM": "other"}, "other"},
+		{"a terminal with no variables", map[string]string{}, ""},
+	} {
+		b, err := json.Marshal(guestproto.Request{Op: guestproto.OpExecStart, Terminal: tc.terminal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req guestproto.Request
+		if err := json.Unmarshal(b, &req); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := a.resolveExec(req, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := envValue(spec.env, "TERM_PROGRAM"); got != tc.want {
+			t.Errorf("%s: TERM_PROGRAM %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

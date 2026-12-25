@@ -273,7 +273,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	tty, stdin := req.TTY, req.Stdin
 	terminal := req.Terminal
 	if agentSession {
-		if len(terminal) == 0 {
+		if terminal == nil {
 			terminal = a.cfg.Terminal
 		}
 		if err := a.kitSessionReady(); err != nil {

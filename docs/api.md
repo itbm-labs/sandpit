@@ -252,8 +252,11 @@ Sandpit-Terminal: COLORTERM=truecolor; TERM_PROGRAM=iTerm.app; TERM_PROGRAM_VERS
 - The agent session gets the variables when it starts. A session of `exec`
   gets them when `tty` is `true`.
 - A variable of `env`, of the sandbox or of the session, has priority.
+- With no header, an agent session keeps the variables of the last client.
+  When the terminal of the user has none of the variables, send the value
+  `none`. Then the agent does not get those of an earlier terminal.
 - In the Go SDK, use the option `client.WithTerminal`. The CLI sends the
-  values of its environment.
+  values of its environment, or `none` in a terminal that has none.
 
 ### Idempotency
 

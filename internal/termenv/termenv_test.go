@@ -22,7 +22,7 @@ func TestFromEnv(t *testing.T) {
 	if h := Format(got); h != "COLORTERM=truecolor; TERM_PROGRAM=iTerm.app; TERM_PROGRAM_VERSION=3.5.0beta2" {
 		t.Fatalf("header %q", h)
 	}
-	if got := FromEnv(func(string) string { return "" }); len(got) != 0 || Format(got) != "" {
+	if got := FromEnv(func(string) string { return "" }); len(got) != 0 || Format(got) != None || Format(nil) != "" {
 		t.Fatalf("got %v for an empty environment", got)
 	}
 }
@@ -34,6 +34,9 @@ func TestParse(t *testing.T) {
 		want map[string]string
 	}{
 		{"", nil},
+		{"none", map[string]string{}},
+		{" none ", map[string]string{}},
+		{"none; none", nil},
 		{"COLORTERM=truecolor", map[string]string{"COLORTERM": "truecolor"}},
 		{" COLORTERM=24bit ;TERM_PROGRAM=Apple_Terminal;; ", map[string]string{"COLORTERM": "24bit", "TERM_PROGRAM": "Apple_Terminal"}},
 		{"TERM_PROGRAM=Some Terminal (x86)", map[string]string{"TERM_PROGRAM": "Some Terminal (x86)"}},
@@ -51,7 +54,7 @@ func TestParse(t *testing.T) {
 		{"COLORTERM=" + long + "a", nil},
 		{"COLORTERM=truecolor;" + strings.Repeat(" ", MaxHeader), nil},
 	} {
-		if got := Parse(tc.in); !maps.Equal(got, tc.want) {
+		if got := Parse(tc.in); !maps.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
 			t.Errorf("Parse(%q) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
@@ -63,6 +66,7 @@ func FuzzParse(f *testing.F) {
 	f.Add("COLORTERM=truecolor; TERM_PROGRAM=iTerm.app; TERM_PROGRAM_VERSION=3.5.0")
 	f.Add("TERM_PROGRAM=a;TERM_PROGRAM=b")
 	f.Add("=;==;COLORTERM= x")
+	f.Add("none")
 	f.Fuzz(func(t *testing.T, in string) {
 		got := Parse(in)
 		for k, v := range got {
@@ -70,7 +74,7 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("Parse(%q) gave %q=%q", in, k, v)
 			}
 		}
-		if again := Parse(Format(got)); !maps.Equal(again, got) {
+		if again := Parse(Format(got)); !maps.Equal(again, got) || (again == nil) != (got == nil) {
 			t.Fatalf("Parse(%q) = %v, then %v", in, got, again)
 		}
 	})

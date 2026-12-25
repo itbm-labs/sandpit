@@ -17,18 +17,32 @@ func TestClientTerminal(t *testing.T) {
 		http.Error(w, "stop", http.StatusTeapot)
 	}))
 	defer srv.Close()
-	env := map[string]string{"COLORTERM": "truecolor", "TERM": "xterm-kitty", "TERM_PROGRAM": "WezTerm", "TERM_PROGRAM_VERSION": "20240203-110809"}
-	d := newApp(Deps{Getenv: func(k string) string { return env[k] }}).d
+	full := map[string]string{"COLORTERM": "truecolor", "TERM": "xterm-kitty", "TERM_PROGRAM": "WezTerm", "TERM_PROGRAM_VERSION": "20240203-110809"}
+	all := "COLORTERM=truecolor; TERM_PROGRAM=WezTerm; TERM_PROGRAM_VERSION=20240203-110809"
 	toServer := client.WithHTTPClient(&http.Client{Transport: hostTransport(srv.Listener.Addr().String())})
-	c, err := d.NewClientOptions("unix:///run/x.sock", toServer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.StartSandbox(t.Context(), "box"); err == nil {
-		t.Fatal("no error")
-	}
-	if want := "COLORTERM=truecolor; TERM_PROGRAM=WezTerm; TERM_PROGRAM_VERSION=20240203-110809"; got != want {
-		t.Fatalf("header %q, want %q", got, want)
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		term bool
+		want string
+	}{
+		{"terminal", full, true, all},
+		{"no terminal", full, false, all},
+		{"terminal with no variables", map[string]string{"TERM": "xterm"}, true, "none"},
+		{"script", nil, false, ""},
+	} {
+		d := newApp(Deps{Getenv: func(k string) string { return tc.env[k] }, Terminal: &fakeTerm{isTerm: tc.term}}).d
+		c, err := d.NewClientOptions("unix:///run/x.sock", toServer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = ""
+		if _, err := c.StartSandbox(t.Context(), "box"); err == nil {
+			t.Fatal("no error")
+		}
+		if got != tc.want {
+			t.Errorf("%s: header %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

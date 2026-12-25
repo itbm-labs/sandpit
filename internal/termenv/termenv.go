@@ -17,6 +17,11 @@ import "strings"
 // Header is the name of the request header.
 const Header = "Sandpit-Terminal"
 
+// None is the header of a client whose terminal has none of the variables.
+// Such a client replaces the values of an earlier client. A client that does
+// not send the header, for example a script, keeps them.
+const None = "none"
+
 // Names are the variables, in the order of the header.
 var Names = []string{"COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"}
 
@@ -42,14 +47,20 @@ func FromEnv(getenv func(string) string) map[string]string {
 
 // Format returns the header for the variables, for example
 // "COLORTERM=truecolor; TERM_PROGRAM=iTerm.app". Other names, and values that
-// cannot be in the header, are left out. The result is empty when no
-// variable remains.
+// cannot be in the header, are left out. The result is None when no variable
+// remains, and empty when env is nil.
 func Format(env map[string]string) string {
+	if env == nil {
+		return ""
+	}
 	var parts []string
 	for _, name := range Names {
 		if v := env[name]; validValue(v) {
 			parts = append(parts, name+"="+v)
 		}
+	}
+	if len(parts) == 0 {
+		return None
 	}
 	return strings.Join(parts, "; ")
 }
@@ -57,10 +68,13 @@ func Format(env map[string]string) string {
 // Parse reads the header. It ignores each part that it does not know or that
 // is not valid, because the variables only help a program to draw better:
 // they are never a reason to refuse a request. The result is nil when no
-// variable remains.
+// variable remains, and an empty map that is not nil for None.
 func Parse(header string) map[string]string {
 	if header == "" || len(header) > MaxHeader {
 		return nil
+	}
+	if strings.TrimSpace(header) == None {
+		return map[string]string{}
 	}
 	var out map[string]string
 	for part := range strings.SplitSeq(header, ";") {

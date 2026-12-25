@@ -209,6 +209,7 @@ func TestTerminalHeader(t *testing.T) {
 	}{
 		{"COLORTERM=truecolor; TERM_PROGRAM=iTerm.app", map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "iTerm.app"}},
 		{"", nil},
+		{"none", map[string]string{}},
 		{"LD_PRELOAD=/x.so; COLORTERM=$(id)", nil},
 		{strings.Repeat("COLORTERM=truecolor;", 100), nil},
 	} {
@@ -223,7 +224,7 @@ func TestTerminalHeader(t *testing.T) {
 			mgr.mu.Lock()
 			got := mgr.terminal
 			mgr.mu.Unlock()
-			if !maps.Equal(got, tc.want) {
+			if !maps.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
 				t.Errorf("%s with %.40q: terminal %v, want %v", path, tc.header, got, tc.want)
 			}
 		}

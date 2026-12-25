@@ -38,6 +38,9 @@ func TestTerminal(t *testing.T) {
 	}{
 		{"agent with no terminal", ExecRequest{Agent: true}, nil, term},
 		{"agent", ExecRequest{Agent: true}, other, other},
+		{"agent in a terminal with no variables", ExecRequest{Agent: true}, map[string]string{}, map[string]string{}},
+		{"agent with no terminal after it", ExecRequest{Agent: true}, nil, map[string]string{}},
+		{"agent again", ExecRequest{Agent: true}, other, other},
 		{"command with a tty", ExecRequest{Cmd: []string{"bash"}, TTY: true, Detach: true}, term, term},
 		{"command with no terminal", ExecRequest{Cmd: []string{"bash"}, TTY: true, Detach: true}, nil, nil},
 		{"command with no tty", ExecRequest{Cmd: []string{"make"}, Detach: true}, term, nil},
@@ -45,7 +48,7 @@ func TestTerminal(t *testing.T) {
 		if _, err := te.m.Exec(WithTerminal(bg, tc.terminal), sb.ID, tc.req); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if got := lastStart(); !maps.Equal(got.Terminal, tc.want) || len(got.Env) != 0 {
+		if got := lastStart(); !maps.Equal(got.Terminal, tc.want) || (got.Terminal == nil) != (tc.want == nil) || len(got.Env) != 0 {
 			t.Errorf("%s: terminal %v and env %v, want %v", tc.name, got.Terminal, got.Env, tc.want)
 		}
 	}
@@ -57,4 +60,8 @@ func TestTerminal(t *testing.T) {
 	te.mustOp(te.m.Stop(bg, sb.ID, 0))
 	te.mustOp(te.m.Start(WithTerminal(bg, term), sb.ID))
 	bootTerminal("start", term)
+	// A terminal with no variables removes them.
+	te.mustOp(te.m.Stop(bg, sb.ID, 0))
+	te.mustOp(te.m.Start(WithTerminal(bg, map[string]string{}), sb.ID))
+	bootTerminal("start in a terminal with no variables", nil)
 }

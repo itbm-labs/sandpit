@@ -114,11 +114,15 @@ type app struct {
 }
 
 // clientOptions returns the options of each client of the CLI. getenv reads
-// the environment of the user.
-func clientOptions(getenv func(string) string) []client.Option {
+// the environment of the user, and term is the terminal.
+func clientOptions(getenv func(string) string, term Terminal) []client.Option {
+	env := termenv.FromEnv(getenv)
+	if len(env) == 0 && !term.StdinIsTerminal() && !term.StdoutIsTerminal() {
+		env = nil // A script tells nothing about a terminal.
+	}
 	return []client.Option{
 		client.WithUserAgent("sandpit-cli/" + version.Version),
-		client.WithTerminal(termenv.FromEnv(getenv)),
+		client.WithTerminal(env),
 	}
 }
 
@@ -140,12 +144,12 @@ func newApp(d Deps) *app {
 	}
 	if d.NewClient == nil {
 		d.NewClient = func(host string) (*client.Client, error) {
-			return client.New(host, clientOptions(d.Getenv)...)
+			return client.New(host, clientOptions(d.Getenv, d.Terminal)...)
 		}
 	}
 	if d.NewClientOptions == nil {
 		d.NewClientOptions = func(host string, opts ...client.Option) (*client.Client, error) {
-			return client.New(host, append(clientOptions(d.Getenv), opts...)...)
+			return client.New(host, append(clientOptions(d.Getenv, d.Terminal), opts...)...)
 		}
 	}
 	if d.Terminal == nil {

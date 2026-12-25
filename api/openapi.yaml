@@ -2370,7 +2370,9 @@ components:
         has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
         The daemon ignores other names and values. The agent session and
         each session with `tty` get the variables. A variable in the `env`
-        of the sandbox or of the session wins.
+        of the sandbox or of the session wins. With no header, the agent
+        session keeps the variables of the last client. The value `none`
+        tells that the terminal has no variables, and removes them.
       schema: {type: string, maxLength: 512}
     McpScope:
       name: scope

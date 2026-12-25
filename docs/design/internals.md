@@ -568,7 +568,8 @@ The variables of the terminal (`internal/termenv`: `COLORTERM`,
 - The daemon puts them in `Request.Terminal` of a TTY session. For the agent,
   which starts at boot before a client attaches, it also puts them in
   `Config.Terminal`. The manager keeps the terminal of the last client in
-  memory for this.
+  memory for this. A client whose terminal has no variables sends `none`,
+  and this removes the values of an earlier client.
 - `buildEnv` in the guest agent puts them above the image environment and
   below `Config.Env` and `Request.Env`, so a value of the user wins. An old
   guest agent ignores the fields.

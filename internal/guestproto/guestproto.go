@@ -301,7 +301,7 @@ type Config struct {
 	Display *DisplayConfig `json:"display,omitempty"`
 	// Terminal are the variables of the terminal of the client that starts
 	// the sandbox, for example COLORTERM (package termenv). The agent
-	// session gets them when its request has no Terminal. Env wins.
+	// session gets them when the Terminal of its request is nil. Env wins.
 	Terminal map[string]string `json:"terminal,omitempty"`
 }
 
@@ -322,8 +322,9 @@ type Request struct {
 	Cols   int    `json:"cols,omitempty"`
 	Signal string `json:"signal,omitempty"`
 	// Terminal are the variables of the terminal of the client (package
-	// termenv), for a session with TTY. Config.Env and Env win.
-	Terminal map[string]string `json:"terminal,omitempty"`
+	// termenv), for a session with TTY. Config.Env and Env win. An empty
+	// map that is not nil tells that the terminal has no variables.
+	Terminal map[string]string `json:"terminal,omitzero"`
 	// New asks for a new agent session: the guest refuses the start with
 	// ErrAgentRunning when the session runs. Without it, the answer is the
 	// session that runs. An older guest agent ignores the field.
