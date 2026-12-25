@@ -763,8 +763,8 @@ uninstall:
 	rm -f $(foreach a,$(RELEASE_ARCHES),$(addprefix $(DESTDIR)$(LIBDIR)/guest/$(a)/,$(GUEST_TOOLS)))
 	rm -f $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	@for a in $(RELEASE_ARCHES); do rmdir "$(DESTDIR)$(LIBDIR)/guest/$$a" 2>/dev/null || :; done
-	-rmdir $(DESTDIR)$(LIBDIR)/guest 2>/dev/null
-	-rmdir $(DESTDIR)$(LIBDIR) 2>/dev/null
+	@rmdir "$(DESTDIR)$(LIBDIR)/guest" 2>/dev/null || :
+	@rmdir "$(DESTDIR)$(LIBDIR)" 2>/dev/null || :
 
 ## clean: remove the build output.
 clean:
