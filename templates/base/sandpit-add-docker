@@ -27,8 +27,12 @@ fi
 # The package scripts must not start dockerd: sandpit-init starts it on the
 # first use of the Docker socket.
 made_policy=
+sources=
 finish() {
   rm -f "${key}.new"
+  if [ -n "${sources}" ]; then
+    rm -rf "${sources}"
+  fi
   if [ -n "${made_policy}" ]; then
     rm -f "${policy}"
   fi
@@ -50,6 +54,12 @@ mv "${key}.new" "${key}"
 echo "deb [arch=$(dpkg --print-architecture) signed-by=${key}] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
   > /etc/apt/sources.list.d/docker.list
 
+# Docker does not need the repository of GitHub CLI, and the default network
+# policy of a sandbox does not allow it. So apt-get uses the other sources.
+sources="$(mktemp -d)"
+chmod 0755 "${sources}"
+find /etc/apt/sources.list.d -maxdepth 1 -type f ! -name github-cli.list -exec cp {} "${sources}/" \;
+
 if [ ! -e "${policy}" ]; then
   made_policy=1
   printf '#!/bin/sh\nexit 101\n' > "${policy}"
@@ -57,8 +67,8 @@ if [ ! -e "${policy}" ]; then
 fi
 export DEBIAN_FRONTEND=noninteractive
 {
-  apt-get update \
-    && apt-get install -y --no-install-recommends \
+  apt-get -o "Dir::Etc::SourceParts=${sources}" update \
+    && apt-get -o "Dir::Etc::SourceParts=${sources}" install -y --no-install-recommends \
       docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 } || die "cannot install the Docker packages. Look at the messages of apt-get above." \
   "The network policy of the sandbox must allow download.docker.com:443 and deb.debian.org:80."
