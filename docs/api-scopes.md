@@ -66,6 +66,9 @@ port on a loopback address only.
 | `deleteSandbox` | DELETE | `/v1/sandboxes/{id}` | `run` |
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
+| `deleteSandboxBudget` | DELETE | `/v1/sandboxes/{id}/budget` | `run` |
+| `getSandboxBudget` | GET | `/v1/sandboxes/{id}/budget` | `read` |
+| `putSandboxBudget` | PUT | `/v1/sandboxes/{id}/budget` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
 | `postSandboxPatch` | POST | `/v1/sandboxes/{id}/diff/patch` | `run` |
@@ -114,5 +117,6 @@ port on a loopback address only.
 | `listTokens` | GET | `/v1/tokens` | `admin` |
 | `createToken` | POST | `/v1/tokens` | `admin` |
 | `deleteToken` | DELETE | `/v1/tokens/{id}` | `admin` |
+| `getUsage` | GET | `/v1/usage` | `read` |
 | `listVolumes` | GET | `/v1/volumes` | `read` |
 | `removeVolume` | DELETE | `/v1/volumes/{name}` | `run` |

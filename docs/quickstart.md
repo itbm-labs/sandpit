@@ -573,6 +573,8 @@ the PowerShell prompt.
   which agent needs you.
 - [Conversation history](history.md) explains how to read and continue the
   conversations of an agent after you remove its sandbox.
+- [Tokens, cost and budgets](usage.md) explains what the agents use, and
+  how to set a limit.
 - [Environment files](environment-files.md) explains `sandpit.yaml`.
 - [The desktop app](desktop.md) explains the app for your desktop.
 - [Published ports](ports.md) explains how to reach a server in a sandbox.

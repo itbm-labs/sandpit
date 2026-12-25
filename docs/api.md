@@ -1234,6 +1234,30 @@ goes. See [Conversation history](history.md).
 - `restore` gives `409 conflict` when the sandbox has another agent or has
   the conversation already.
 
+### The tokens and the cost of the agents
+
+The daemon counts the tokens of the agents. See
+[Tokens, cost and budgets](usage.md).
+
+| Task | Request |
+| --- | --- |
+| Get the tokens and the estimated cost | `GET /v1/usage`, with the parameters `since`, `by` (`sandbox`, `agent`, `model` or `day`) and `sandbox` |
+| Get the budget of a sandbox and its use | `GET /v1/sandboxes/{id}/budget` |
+| Give a sandbox its own budget | `PUT /v1/sandboxes/{id}/budget`, for example with `{"tokens": 20000000, "period": "day", "action": "block"}` |
+| Use the budget of the settings again | `DELETE /v1/sandboxes/{id}/budget` |
+
+- The `GET` operations need the scope `read`. The two others need `run`.
+- `cost_usd` is an estimate. It is missing when no request has a price.
+  `unpriced_models` has the models with no price, and
+  `subscription_tokens` the tokens that a subscription paid.
+- `incomplete_requests` counts the answers that did not give all their
+  numbers. `unread` names the sandboxes and the providers whose traffic the
+  gateway does not read.
+- A `PUT` replaces the whole budget. A budget with no limit turns the budget
+  of the settings off for this sandbox.
+- An older daemon answers `404 not_found`. In the Go SDK, use
+  `client.IsNoEndpoint`.
+
 ### Daemon settings
 
 `GET /v1/system/settings` gives the defaults of new sandboxes: `backend`,
@@ -1580,6 +1604,7 @@ These are the alert kinds:
 | `driver-plugin` | A driver plug-in stopped or failed its health check. |
 | `auth-blocked` | The daemon blocks a source after 20 failed authentications in one minute. |
 | `credential-rate` | A credential binding of a sandbox is over its rate limit. See [Rate limits](credentials.md#rate-limits). |
+| `usage-budget` | A sandbox used 80% or 100% of its budget, or a cost budget does not count a model with no price. See [Budgets](usage.md#budgets). |
 
 No event has a token, an authorisation code, a PKCE verifier, the state
 value of a login or the content of a file. The `operation` events of a
@@ -1715,7 +1740,8 @@ helpers test the code of an error:
 - `client.IsUnauthenticated`: the request needs a valid token (HTTP 401).
 - `client.IsForbidden`: the daemon refuses the request (HTTP 403).
   `Reason` tells why, for example `insufficient_scope` or `org_locked`.
-- `client.IsNotFound`, `client.IsConflict` and `client.IsNotImplemented`.
+- `client.IsNotFound`, `client.IsConflict`, `client.IsNotImplemented` and
+  `client.IsNoEndpoint`.
 
 An `npipe://` host works only on Windows.
 

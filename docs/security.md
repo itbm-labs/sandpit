@@ -1088,6 +1088,26 @@ Risks that stay:
   it, the agent of the new sandbox reads them.
 - A program in the sandbox can change a conversation before the copy.
 
+## Tokens and budgets
+
+The gateway counts the tokens in the answers of the model APIs. See
+[Tokens, cost and budgets](usage.md).
+
+- The daemon stores only numbers, times and names. It never stores or logs
+  the text of a request or an answer.
+- The counter reads a copy of the bytes with a fixed amount of memory. It
+  does not change the answer and does not wait for its end.
+- The name of a model comes from the answer. Sandpit keeps it only when it
+  has the form of a name.
+
+A budget protects you from a high cost by mistake. It is not a wall
+against a hostile program:
+
+- The gateway counts and blocks only the traffic that it decrypts. A
+  program with its own key can send requests that Sandpit does not count.
+- A program can send a request with a wrong form, so that its numbers are
+  missing. Set a limit in the account of the provider too.
+
 ## What Sandpit protects against
 
 - The agent deletes or changes files outside the workspace and the mounts.

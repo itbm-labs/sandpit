@@ -4077,6 +4077,89 @@ expiry of the server certificate. Compare the CA fingerprint with the one
 in the client bundle. Compare the server fingerprint with the certificate
 that the listener shows to a client.
 
+### sandpit usage
+
+Show the tokens and the estimated cost of the agents.
+
+```text
+sandpit usage [flags]
+```
+
+Usage shows how many tokens the agents used, and what they cost.
+
+The gateway of Sandpit counts the tokens in the answers of the model APIs. It
+stores only numbers and names, and no text of a request or an answer. The
+numbers stay after you remove a sandbox. INPUT has no tokens of the cache of
+the provider, and OUTPUT includes the reasoning.
+
+COST is an estimate. It comes from the price table of Sandpit and from
+usage.prices in settings.yaml. The invoice of the provider can be different.
+A request with the login of a subscription has tokens and no cost.
+
+--since takes a time such as 24h or 7d, a date such as 2026-01-31, or "all".
+Sandpit counts in whole hours and keeps the numbers for 400 days.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--by STRING` | One line for each: sandbox, agent, model or day. The default is `sandbox`. |
+| `--json` | Print the usage as JSON (the same as --format json). |
+| `--sandbox STRING` | Count only this sandbox (a name or an ID; the sandbox can be removed already). |
+| `--since STRING` | The start of the time: 24h, 7d, a date such as 2026-01-31, or all. The default is `30d`. |
+
+Examples:
+
+```console
+$ sandpit usage
+$ sandpit usage --since 24h --by model
+$ sandpit usage --by day --sandbox claude-my-app
+$ sandpit usage --since all --json
+```
+
+### sandpit usage budget
+
+Show or change the budget of a sandbox.
+
+```text
+sandpit usage budget NAME [flags]
+```
+
+Budget shows the budget of a sandbox and its use. With an option, it changes
+the budget.
+
+A budget has a limit for the tokens, for the estimated cost, or for both. The
+tokens include those of the cache. Sandpit sends an alert when the agent used
+80% and 100% of the budget. With --action block, Sandpit then also refuses
+more requests to the model APIs, and the agent shows the reason. An answer
+that already started goes on, so the use can be a bit over the budget.
+
+A cost budget counts only requests with an API key and a known price. For the
+login of a subscription, use --tokens.
+
+An option changes only its part of the budget. The budget of a sandbox wins
+over usage.budget in settings.yaml, which applies to each other sandbox.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--action STRING` | What happens after the budget: alert or block. |
+| `--cost FLOAT64` | The largest estimated cost in US dollars; 0 means no limit. |
+| `--none` | No budget for this sandbox, also when the settings have one. |
+| `--period STRING` | When the budget starts again: day, month or total (never). |
+| `--reset` | Use the budget of the settings again. |
+| `--tokens STRING` | The largest number of tokens, for example 500k or 20M; 0 means no limit. |
+
+Examples:
+
+```console
+$ sandpit usage budget claude-my-app
+$ sandpit usage budget claude-my-app --tokens 20M --period day
+$ sandpit usage budget claude-my-app --cost 10 --action block
+$ sandpit usage budget claude-my-app --none
+```
+
 ### sandpit version
 
 Show the versions of the CLI and the daemon.

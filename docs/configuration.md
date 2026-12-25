@@ -118,6 +118,16 @@ history:
   keep: true
   max_size: 1GiB
   max_age: 720h
+usage:
+  prices:
+    example-large*:
+      input: 4
+      output: 20
+      cache_read: 0.4
+  budget:
+    tokens: 50M
+    period: day
+    action: alert
 remote:
   ssh: true
   tls:
@@ -184,6 +194,11 @@ drivers:
 | `history.keep` | `true` | Keep the conversations of the agents on this computer when a sandbox stops or goes. `false` stops the copies, and does not remove the conversations that are there. A change has an effect at once. See [Conversation history](history.md). |
 | `history.max_size` | `1GiB` | The maximum size of the history: `0`, or at least `16MiB`. Above it, the daemon removes the oldest conversations. `0` means no limit. A change has an effect at the next check, at most one hour later. |
 | `history.max_age` | `720h` | How long the daemon keeps a conversation after its last change. The default is 30 days. `0` means no limit. A change has an effect at the next check, at most one hour later. |
+| `usage.prices` | empty | A map from a model to its prices in US dollars for one million tokens: `input`, `output`, and the optional `cache_read`, `cache_write` and `cache_write_1h`. A name with `*` at the end is the start of a name. A change has an effect at once, also for old numbers. See [Prices](usage.md#prices). |
+| `usage.budget.tokens` | `0` | The largest number of tokens of each sandbox, for example `20M`. The tokens of the cache count too. `0` means no limit. A budget that you give to a sandbox wins over `usage.budget`. A change of a `usage.budget` key has an effect at once. See [Budgets](usage.md#budgets). |
+| `usage.budget.cost_usd` | `0` | The largest estimated cost of each sandbox in US dollars. `0` means no limit. |
+| `usage.budget.period` | `total` | When the budget starts again: `day`, `month` or `total` (never). |
+| `usage.budget.action` | `alert` | What happens after the budget. `alert` sends an alert. `block` also refuses more requests to the model APIs. |
 | `remote.ssh` | `true` | Make the remote socket, `<runtime>/sandpitd-remote.sock` (on Windows, a named pipe). A client on another host connects to it over SSH. Each request on the remote socket needs a token. A change applies at the next start of the daemon. See [Remote access](#remote-access). |
 | `remote.tls.listen` | empty | The address of the TLS listener of the daemon, for example `0.0.0.0:7443`. The host part is empty (all addresses), an IP address or a DNS name. The port is from 1 to 65535. Empty means no TLS listener. The listener uses TLS 1.3, and each request needs a client certificate and a token. A change applies at the next start of the daemon. |
 | `remote.tls.names` | empty | The DNS names and IP addresses of the server certificate that the daemon makes, at most 32. Empty means the host name. A change applies at the next start of the daemon. |
@@ -583,7 +598,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `history/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `history/`, `usage/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
@@ -655,6 +670,7 @@ read the XDG variables there.
 | `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image, `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image. All sandboxes of a template share its base disk. See [Base disks](templates.md#base-disks). |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
 | `<data>/history/` | The conversations of the agents that Sandpit keeps: one folder for each conversation, with `entry.json` and the files. They can have secrets. Mode 0600. See [Conversation history](history.md). |
+| `<data>/usage/` | The tokens of the agents: one file for each day, and `budgets.json` with the budgets of the sandboxes. They have only numbers and names. Mode 0600. Sandpit removes a file after 400 days. See [Tokens, cost and budgets](usage.md). |
 | `<data>/mirror/` | The cache of the registry mirror: image manifests and blobs, which the mirror finds by their digests. `mirror.max_size` sets the maximum size. |
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |

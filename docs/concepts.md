@@ -202,6 +202,9 @@ in the workspace folder.
 - When the sandbox stops, Sandpit copies the conversations of the agent to
   a history on the host. You can read them and continue them after you
   remove the sandbox. See [Conversation history](history.md).
+- The gateway counts the tokens of the agent. `sandpit usage` shows them and
+  an estimate of the cost, and you can give a sandbox a budget. See
+  [Tokens, cost and budgets](usage.md).
 
 ## Template
 

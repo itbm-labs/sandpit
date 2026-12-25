@@ -272,6 +272,8 @@ their job object, and Windows ends the job when the daemon ends.
   org-policy.json       digest and serial of the last valid organisation bundle
 <data>/history/<id>/     a kept conversation of an agent: entry.json and numbered files,
                         mode 0600 (package history)
+<data>/usage/           tokens of the agents: YYYY-MM-DD.json with one row for each hour,
+                        sandbox and model, and budgets.json, mode 0600 (package usage)
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports

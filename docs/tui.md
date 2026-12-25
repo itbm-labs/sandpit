@@ -125,19 +125,33 @@ calculates it from two lists, so it shows `-` until the second list.
 | `s` | Start the selected sandbox. |
 | `S` | Stop the selected sandbox. |
 | `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. |
+| `u` | Show the tokens and the estimated cost of the agents. See [The usage of the agents](#the-usage-of-the-agents). |
 
 ### The details of a sandbox
 
 The details of a sandbox have three parts:
 
-- Info: the settings and the state of the sandbox. The keys `a`, `t`, `s`
-  and `S` work as in the Sandboxes tab.
+- Info: the settings and the state of the sandbox. The keys `a`, `t`, `s`,
+  `S` and `u` work as in the Sandboxes tab.
 - Network: the network log of the sandbox. The keys of the Network tab work
   here.
 - Ports: the published ports of the sandbox.
 
 `Left` and `Right`, or `h` and `l`, go to the previous or the next part.
 `Esc` closes the details.
+
+### The usage of the agents
+
+The key `u` shows the same table as `sandpit usage`. In the Sandboxes tab,
+it shows all the sandboxes. In the Info part of the details, it shows only
+that sandbox. The text below the table tells which numbers are missing. See
+[Tokens, cost and budgets](usage.md).
+
+| Key | What it does |
+| --- | --- |
+| `b` | Change the group: sandbox, model or day. |
+| `p` | Change the time: 30 days, all days, 24 hours or 7 days. |
+| `Esc` | Close the usage. |
 
 ### Attach to a sandbox
 
