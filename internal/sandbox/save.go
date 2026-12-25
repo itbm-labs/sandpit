@@ -159,7 +159,7 @@ func (m *manager) saveRef(ref string) (string, *Error) {
 		return "", errInvalid(hint, "the reference of a saved template must not have a digest: %q", cleanText(r, 256))
 	}
 	if _, _, ok := officialtemplates.ParseRef(norm); ok || strings.HasPrefix(norm, officialtemplates.Registry+"/") {
-		return "", errInvalid("The CLI builds the official templates. Give another name, such as my-template:1.",
+		return "", errInvalid("The daemon makes the official templates. Give another name, such as my-template:1.",
 			"%q is the name of an official template", cleanText(r, 256))
 	}
 	if base, err := templates.NormaliseRef(m.settings().BaseImage()); err == nil && norm == base {

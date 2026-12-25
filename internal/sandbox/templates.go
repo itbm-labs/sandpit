@@ -22,7 +22,7 @@ func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, err
 			"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
 	}
 	return m.runOp(OpTemplatePull, norm, "", func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		t, err := m.pull(ctx, nil, norm, m.progress(opID, ""))
+		t, err := m.pull(ctx, nil, norm, true, m.progress(opID, ""))
 		if err != nil {
 			return nil, nil, err
 		}

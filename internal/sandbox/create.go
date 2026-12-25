@@ -30,6 +30,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/workspace"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Limits of a create request.
@@ -262,8 +263,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 
 	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, move: mv}
-	// A missing official agent template stops a new sandbox, not the
-	// reuse of an existing one.
+	// An official agent template that the daemon cannot make stops a new
+	// sandbox, not the reuse of an existing one.
 	var missing *Error
 	if kitReq == nil && mv == nil {
 		missing = m.checkOfficial(tplRef, s.BaseImage())
@@ -718,8 +719,8 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
 		return t, release, nil
 	}
-	progress("pulling the template " + ref)
-	pulled, err := m.pull(ctx, e, ref, progress)
+	progress(fetchText(ref))
+	pulled, err := m.pull(ctx, e, ref, false, progress)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -731,16 +732,20 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 	return t, release, nil
 }
 
-// pull pulls a template. It stops after pullTimeout, because a registry
-// can accept a connection and then send nothing. When e is not nil, a
-// forced remove of e stops the pull, because the operation that pulls
-// holds the operation lock of e.
+// pull pulls a template, or makes it when ref is the name of an official
+// agent template (makeOfficial). With refresh, it looks for a new base
+// image of an official template; a pull always asks the registry. It stops
+// after pullTimeout, because a registry can accept a connection and then
+// send nothing. When e is not nil, a forced remove of e stops the pull,
+// because the operation that pulls holds the operation lock of e.
 //
 // The pull makes the artefact that the backend of e starts a sandbox from
 // (pullOptions).
-func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
-	if xerr := refuseOfficialPull(ref, m.settings().BaseImage()); xerr != nil {
-		return nil, xerr
+func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (*templates.Template, error) {
+	base := m.settings().BaseImage()
+	_, _, official := officialtemplates.ParseRef(ref)
+	if official && !officialtemplates.IsCurrent(ref, base) {
+		return nil, officialStale(ref)
 	}
 	cctx, done, ok := m.stopOnRemove(ctx, e)
 	if !ok {
@@ -749,7 +754,13 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(
 	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
 	defer cancel()
-	t, err := m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
+	var t *templates.Template
+	var err error
+	if official {
+		t, err = m.makeOfficial(pctx, ref, base, refresh, m.pullOptions(ctx, e), progress)
+	} else {
+		t, err = m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
+	}
 	if err == nil {
 		return t, nil
 	}
@@ -760,6 +771,9 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(
 	case errors.Is(pctx.Err(), context.DeadlineExceeded):
 		return nil, newError(CodeUnavailable, "Check the network and the registry, then try again: sandpit template pull "+ref,
 			"the pull of the template %s did not finish in %s", ref, m.pullTimeout)
+	}
+	if official {
+		return nil, asError(err, CodeUnavailable)
 	}
 	return nil, pullError(ref, err)
 }

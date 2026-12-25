@@ -34,6 +34,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/templates/agentlayer"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -240,6 +241,9 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// layers makes the layers of the official agent templates
+	// (official.go).
+	layers layerMaker
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
 }
@@ -287,6 +291,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskFree,
+		layers:         agentlayer.New(nil),
 		helperLocks:    map[string]*keyLock{},
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),

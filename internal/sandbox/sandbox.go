@@ -32,11 +32,14 @@
 //
 // # Official agent templates
 //
-// The CLI builds an official agent template on the host at its first use.
-// The manager never pulls a reference with an official name, because the
-// registry host of the name does not resolve. A create for an official
-// name that the template store does not have gives CodeNotFound with a
-// build hint.
+// The manager makes an official agent template on the host at its first
+// use, with no Docker: a create or PullTemplate downloads the base image
+// and the pinned files of the agent, and adds one layer to the base image
+// (official.go). PullTemplate also looks for a new base image. The manager
+// never pulls a reference with an official name, because the registry host
+// of the name does not resolve. An official name of another Sandpit version
+// or of another base image that the template store does not have gives
+// CodeNotFound with a hint.
 //
 // # Published ports
 //
