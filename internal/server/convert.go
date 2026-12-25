@@ -107,15 +107,32 @@ func fillSandboxLifecycle(out *api.Sandbox, sb *sandbox.Sandbox) {
 		return
 	}
 	out.Pending = &api.SandboxPending{Env: slicePtr(p.EnvNames)}
-	if p.Resources != sb.Resources {
-		out.Pending.Resources = ptr(apiResources(p.Resources))
-	}
+	out.Pending.Resources = changedResources(sb.Resources, p.Resources)
 	if !slices.Equal(p.Mounts, sb.Mounts) {
 		out.Pending.Mounts = ptr(apiMounts(p.Mounts))
 	}
 	if !slices.Equal(p.Shadows, sb.Shadows) {
 		out.Pending.Shadows = ptr(append([]string{}, p.Shadows...))
 	}
+}
+
+// changedResources returns the limits of next that are not the same in now,
+// or nil when all are the same.
+func changedResources(now, next backend.Resources) *api.Resources {
+	if now == next {
+		return nil
+	}
+	out := &api.Resources{}
+	if next.CPUs != now.CPUs {
+		out.Cpus = ptr(next.CPUs)
+	}
+	if next.MemoryBytes != now.MemoryBytes {
+		out.MemoryBytes = ptr(next.MemoryBytes)
+	}
+	if next.DiskBytes != now.DiskBytes {
+		out.DiskBytes = ptr(next.DiskBytes)
+	}
+	return out
 }
 
 // apiReviewInfo converts the summary of the review state of a sandbox in

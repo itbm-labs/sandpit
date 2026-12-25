@@ -263,10 +263,10 @@ paths:
       x-sandpit-scope: run
       summary: Stop a sandbox. The disk stays.
       description: |
-        Stops the sandbox. When the sandbox has `auto_remove`, the operation
-        also removes it, and then has no `sandbox` at its end. When the
-        daemon keeps such a sandbox, a warning of the `sandbox` of the
-        operation tells why.
+        Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+        operation also removes it, and then has no `sandbox` at its end. When
+        the daemon keeps such a sandbox, a warning of the `sandbox` of the
+        operation tells why. A sandbox that does not run stays.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: timeout
@@ -2720,7 +2720,8 @@ components:
       type: object
       description: |
         Settings of an update that wait for the next start of the sandbox. A
-        field that is not set does not change.
+        field that is not set does not change. `resources` has only the limits
+        that change. `mounts` and `shadows` have the full new lists.
       properties:
         resources: {$ref: "#/components/schemas/Resources"}
         mounts:

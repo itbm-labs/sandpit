@@ -3,11 +3,13 @@ package cli
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
@@ -54,7 +56,7 @@ func TestUpdate(t *testing.T) {
 func TestUpdateRestartNote(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", State: api.SandboxStateStopped})
-	h.srv.AddSandbox(api.Sandbox{Name: "live", Agent: "claude"})
+	h.srv.AddSandbox(api.Sandbox{Name: "live", Agent: "claude", Resources: api.Resources{Cpus: ptr(2), MemoryBytes: ptr(int64(4 << 30)), DiskBytes: ptr(int64(64 << 30))}})
 
 	// A sandbox that is stopped has the settings at once.
 	h.mustRun(0, "update", "box", "--memory", "8GiB")
@@ -71,6 +73,15 @@ func TestUpdateRestartNote(t *testing.T) {
 	h.mustRun(0, "inspect", "live")
 	if got := inspectRow(h.out(), "After a restart:"); got != "1 CPU, 8.0 GiB memory, environment variables TOKEN (run: sandpit restart live)" {
 		t.Errorf("inspect: %q", got)
+	}
+	// The other limits do not wait.
+	h.mustRun(0, "inspect", "live", "--format", "json")
+	var sbs []api.Sandbox
+	if err := json.Unmarshal([]byte(h.out()), &sbs); err != nil || len(sbs) != 1 {
+		t.Fatalf("%v: %q", err, h.out())
+	}
+	if r := client.AfterStart(sbs[0]).Resources; *r.Cpus != 1 || *r.MemoryBytes != 8<<30 || *r.DiskBytes != 64<<30 {
+		t.Errorf("after the start: %+v", r)
 	}
 	h.mustRun(0, "restart", "live")
 	h.mustRun(0, "inspect", "live")
@@ -209,7 +220,26 @@ func TestCreateLifecycleFlags(t *testing.T) {
 	}
 	// The daemon removes the sandbox at a stop.
 	h.mustRun(0, "stop", "y")
+	if h.out() != "y\n" || !strings.Contains(h.errs(), "Removed sandbox y and its disk, because it has --rm.") {
+		t.Errorf("stop = %q, %q", h.out(), h.errs())
+	}
 	if got := h.names(); !reflect.DeepEqual(got, []string{"x"}) {
+		t.Errorf("sandboxes = %q", got)
+	}
+	// Stop --all names only the sandboxes that are gone.
+	h.srv.AddSandbox(api.Sandbox{Name: "keep", Agent: "shell", State: api.SandboxStateRunning})
+	h.srv.AddSandbox(api.Sandbox{Name: "tmp", Agent: "shell", State: api.SandboxStateRunning, AutoRemove: ptr(true)})
+	h.mustRun(0, "stop", "--all")
+	if !strings.Contains(h.errs(), "Removed sandbox tmp and its disk") || strings.Contains(h.errs(), "Removed sandbox keep") {
+		t.Errorf("stop --all = %q, %q", h.out(), h.errs())
+	}
+	// A sandbox that does not run stays.
+	h.srv.AddSandbox(api.Sandbox{Name: "limit", Agent: "shell", State: api.SandboxStateStopped, AutoRemove: ptr(true)})
+	h.mustRun(0, "stop", "limit")
+	if !strings.Contains(h.errs(), "Warning: The daemon did not remove sandbox limit") {
+		t.Errorf("stop = %q", h.errs())
+	}
+	if got := h.names(); !slices.Contains(got, "limit") {
 		t.Errorf("sandboxes = %q", got)
 	}
 	// Changes of review mode keep it.

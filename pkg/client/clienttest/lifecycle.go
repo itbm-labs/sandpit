@@ -1,6 +1,7 @@
 package clienttest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -27,10 +28,15 @@ func (s *Server) createLifecycle(req *api.SandboxCreate, sb *api.Sandbox) {
 }
 
 // autoRemoveLocked removes a sandbox with auto_remove after its stop. As in
-// the daemon, a sandbox with changes of review mode that are not applied
-// stays, with a warning. The caller holds s.mu.
+// the daemon, a sandbox that did not run stays, and so does a sandbox with
+// changes of review mode that are not applied. They get a warning. The caller
+// holds s.mu.
 func (s *Server) autoRemoveLocked(sb *api.Sandbox) bool {
 	if sb.AutoRemove == nil || !*sb.AutoRemove {
+		return false
+	}
+	if sb.State == api.SandboxStateStopped || sb.State == api.SandboxStateError {
+		sb.Warnings = &[]string{fmt.Sprintf("The daemon did not remove sandbox %s, because it did not run.", sb.Name)}
 		return false
 	}
 	if sb.Review != nil && sb.Review.Pending > 0 {
@@ -133,8 +139,10 @@ func applyPending(sb *api.Sandbox) {
 	if p == nil {
 		return
 	}
-	if p.Resources != nil {
-		sb.Resources = *p.Resources
+	if r := p.Resources; r != nil {
+		sb.Resources.Cpus = cmp.Or(r.Cpus, sb.Resources.Cpus)
+		sb.Resources.MemoryBytes = cmp.Or(r.MemoryBytes, sb.Resources.MemoryBytes)
+		sb.Resources.DiskBytes = cmp.Or(r.DiskBytes, sb.Resources.DiskBytes)
 	}
 	if p.Mounts != nil {
 		sb.Mounts = *p.Mounts
@@ -172,16 +180,20 @@ func (s *Server) UpdateSandbox(w http.ResponseWriter, r *http.Request, id string
 		p = *sb.Pending
 	}
 	if res := req.Resources; res != nil {
-		if deref(res.Cpus) > 0 {
-			next.Resources.Cpus = res.Cpus
+		// As in the daemon, only the limits that change wait.
+		wait := deref(p.Resources)
+		if n := deref(res.Cpus); n > 0 && n != deref(sb.Resources.Cpus) {
+			wait.Cpus = &n
 		}
-		if deref(res.MemoryBytes) > 0 {
-			next.Resources.MemoryBytes = res.MemoryBytes
+		if n := deref(res.MemoryBytes); n > 0 && n != deref(sb.Resources.MemoryBytes) {
+			wait.MemoryBytes = &n
 		}
-		if deref(res.DiskBytes) > 0 {
-			next.Resources.DiskBytes = res.DiskBytes
+		if n := deref(res.DiskBytes); n > 0 && n != deref(sb.Resources.DiskBytes) {
+			wait.DiskBytes = &n
 		}
-		p.Resources = &next.Resources
+		if wait != (api.Resources{}) {
+			p.Resources = &wait
+		}
 	}
 	for _, dst := range deref(req.RemoveMounts) {
 		i := slices.IndexFunc(next.Mounts, func(m api.Mount) bool { return m.Destination == dst })

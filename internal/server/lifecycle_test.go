@@ -14,6 +14,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // TestRestartSandbox checks the restart call and its timeout.
@@ -107,16 +108,24 @@ func TestAuthorizeUpdate(t *testing.T) {
 func TestSandboxLifecycleFields(t *testing.T) {
 	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	mounts := []backend.Mount{{Source: "/w", Destination: "/w"}}
-	sb := &sandbox.Sandbox{Name: "box", State: sandbox.StateRunning, Mounts: mounts, Resources: backend.Resources{CPUs: 1},
+	sb := &sandbox.Sandbox{Name: "box", State: sandbox.StateRunning, Mounts: mounts, Resources: backend.Resources{CPUs: 1, MemoryBytes: 1 << 30, DiskBytes: 1 << 34},
 		IdleTimeout: time.Hour, AutoRemove: true, LastUsedAt: used, NetReceived: 10, NetSent: 0,
-		Pending: &sandbox.Settings{Resources: backend.Resources{CPUs: 2}, Mounts: mounts, EnvNames: []string{"TOKEN"}, Env: map[string]string{"TOKEN": "s3cret"}}}
+		Pending: &sandbox.Settings{Resources: backend.Resources{CPUs: 2, MemoryBytes: 1 << 30, DiskBytes: 1 << 34}, Mounts: mounts, EnvNames: []string{"TOKEN"}, Env: map[string]string{"TOKEN": "s3cret"}}}
 	got := apiSandbox(sb)
 	if *got.RestartPolicy != api.RestartNo || *got.IdleTimeoutSeconds != 3600 || !*got.AutoRemove || !got.LastUsedAt.Equal(used) ||
 		*got.NetworkReceivedBytes != 10 || got.NetworkSentBytes == nil {
 		t.Errorf("sandbox %+v", got)
 	}
-	if p := got.Pending; p == nil || *p.Resources.Cpus != 2 || p.Mounts != nil || p.Shadows != nil || !slices.Equal(*p.Env, []string{"TOKEN"}) {
+	if p := got.Pending; p == nil || *p.Resources.Cpus != 2 || p.Resources.MemoryBytes != nil || p.Resources.DiskBytes != nil || p.Mounts != nil || p.Shadows != nil || !slices.Equal(*p.Env, []string{"TOKEN"}) {
 		t.Errorf("pending %+v", got.Pending)
+	}
+	// Only the limits that change wait.
+	if after := client.AfterStart(got).Resources; *after.Cpus != 2 || *after.MemoryBytes != 1<<30 || *after.DiskBytes != 1<<34 {
+		t.Errorf("after the start: %+v", after)
+	}
+	sb.Pending.Resources = sb.Resources
+	if p := apiSandbox(sb).Pending; p == nil || p.Resources != nil {
+		t.Errorf("pending %+v with the same limits", p)
 	}
 	sb.State, sb.Pending, sb.IdleTimeout, sb.AutoRemove, sb.LastUsedAt = sandbox.StateStopped, nil, 0, false, time.Time{}
 	sb.RestartPolicy = sandbox.RestartUnlessStopped

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 
@@ -117,8 +118,11 @@ func AfterStart(sb api.Sandbox) api.Sandbox {
 	if p == nil {
 		return sb
 	}
-	if p.Resources != nil {
-		sb.Resources = *p.Resources
+	if r := p.Resources; r != nil {
+		// It has only the limits that change.
+		sb.Resources.Cpus = cmp.Or(r.Cpus, sb.Resources.Cpus)
+		sb.Resources.MemoryBytes = cmp.Or(r.MemoryBytes, sb.Resources.MemoryBytes)
+		sb.Resources.DiskBytes = cmp.Or(r.DiskBytes, sb.Resources.DiskBytes)
 	}
 	if p.Mounts != nil {
 		sb.Mounts = *p.Mounts
