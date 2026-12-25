@@ -80,6 +80,9 @@ before:
 
 env:
   - CGO_ENABLED=0
+  # The digests of the base templates (make base-digests), which release.yml
+  # sets. A build without them has no pinned base templates.
+  - BASE_DIGESTS={{ envOrDefault "BASE_DIGESTS" "" }}
 
 builds:
   - id: sandpit
@@ -93,6 +96,7 @@ builds:
       - -s -w -buildid=
       - -X github.com/itbm-labs/sandpit/internal/version.Version={{ .Version }}
       - -X github.com/itbm-labs/sandpit/internal/version.Commit={{ slice .FullCommit 0 12 }}
+      - -X github.com/itbm-labs/sandpit/templates.defaultBaseDigests={{ .Env.BASE_DIGESTS }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
   - id: sandpitd

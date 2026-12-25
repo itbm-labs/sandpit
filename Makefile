@@ -12,6 +12,7 @@
 #   make generate-proto check the driver plug-in protocol and generate its Go code
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
 #   make agent-pins  update the checksums of the agents after a change of a version (AGENTS)
+#   make base-digests print the digests of the published base templates, for BASE_DIGESTS
 #   make lint        check gofmt and go vet
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make actionlint  check the GitHub workflows with actionlint
@@ -55,9 +56,14 @@ VERSION := 0.1.0-dev
 endif
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
 
+# BASE_DIGESTS pins the base templates in the build (the output of make
+# base-digests). Without it, a build uses the images that the tags name.
+BASE_DIGESTS ?=
+
 LDFLAGS := -s -w \
 	-X $(MODULE)/internal/version.Version=$(VERSION) \
-	-X $(MODULE)/internal/version.Commit=$(COMMIT)
+	-X $(MODULE)/internal/version.Commit=$(COMMIT) \
+	-X $(MODULE)/templates.defaultBaseDigests=$(BASE_DIGESTS)
 GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 
 # sandpit, sandpitd, sandpit-init and the credential helpers are static:
@@ -310,7 +316,7 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
-	generate generate-proto docs agent-pins lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
+	generate generate-proto docs agent-pins base-digests lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -470,6 +476,13 @@ docs:
 # is an error.
 agent-pins:
 	$(GO) run ./internal/templates/agentpins $(AGENT_PINS_FLAGS) $(AGENTS)
+
+## base-digests: print the digests of the published base templates, for BASE_DIGESTS of a build.
+# The release workflow runs it. Use make -s, so that the output has only the
+# digests. With BASE_DIGESTS_FLAGS=-allow-missing, the output is empty when
+# the registry does not have the images.
+base-digests:
+	@$(GO) run ./internal/templates/basedigests $(BASE_DIGESTS_FLAGS)
 
 ## lint: check the format and run go vet.
 lint: fmt vet

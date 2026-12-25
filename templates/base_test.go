@@ -2,10 +2,13 @@ package officialtemplates
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // testDigests returns a value of defaultBaseDigests. Each digest is
@@ -190,5 +193,81 @@ func TestBaseDockerfile(t *testing.T) {
 	}
 	if !slices.Equal(stages, baseNames) {
 		t.Errorf("stages %q, want %q", stages, baseNames)
+	}
+}
+
+// TestReleasePins checks that each release build sets the pinned digests of
+// the base templates. The linker ignores a -X flag with a wrong name, so a
+// build with a typing error has no pins and gives no error.
+func TestReleasePins(t *testing.T) {
+	files := []string{"../Makefile", "../.goreleaser.yaml", "../.github/workflows/release.yml"}
+	scripts, err := filepath.Glob("../packaging/*/*.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A line that sets the commit of the build sets all the -X flags, or
+	// starts the list of them.
+	commit := regexp.MustCompile(`-X \S+/internal/version\.Commit=`)
+	pin := regexp.MustCompile(`-X (github\.com/itbm-labs/sandpit|\$\(MODULE\))/templates\.defaultBaseDigests=\S*BASE_DIGESTS`)
+	for _, f := range append(files, scripts...) {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		builds, pins := len(commit.FindAll(data, -1)), len(pin.FindAll(data, -1))
+		// GoReleaser has spaces in its templates.
+		pins += strings.Count(string(data), "-X github.com/itbm-labs/sandpit/templates.defaultBaseDigests={{ .Env.BASE_DIGESTS }}")
+		if builds != pins {
+			t.Errorf("%s: %d builds set the version and %d builds set templates.defaultBaseDigests to BASE_DIGESTS", f, builds, pins)
+		}
+		if slices.Contains(files, f) && builds == 0 {
+			t.Errorf("%s has no build", f)
+		}
+	}
+}
+
+// TestBaseWorkflow checks that the workflow tests, publishes and signs all
+// the base templates.
+func TestBaseWorkflow(t *testing.T) {
+	data, err := os.ReadFile("../.github/workflows/templates.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Needs any `yaml:"needs"`
+			Steps []struct {
+				Name string `yaml:"name"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatal(err)
+	}
+	run := func(job, step string) string {
+		for _, s := range wf.Jobs[job].Steps {
+			if s.Name == step {
+				return s.Run
+			}
+		}
+		t.Errorf("the job %s has no step %q", job, step)
+		return ""
+	}
+	if wf.Jobs["base"].Needs != "base-test" {
+		t.Errorf("the job base needs %v, not base-test: it must not publish images that no test has checked", wf.Jobs["base"].Needs)
+	}
+	for _, s := range []string{run("base-test", "Build"), run("base", "Build, and push if possible")} {
+		if !regexp.MustCompile(`(?m)"\$@" base-slim base-docker base$`).MatchString(s) {
+			t.Errorf("the build does not make all the base templates:\n%s", s)
+		}
+	}
+	for _, b := range baseNames {
+		if !strings.Contains(run("base-test", "Test the base templates"), b+"=${dir}/") {
+			t.Errorf("the job base-test does not test %s", b)
+		}
+		if !strings.Contains(run("base", "Sign"), "@${"+strings.ToUpper(b)+"}") {
+			t.Errorf("the job base does not sign %s", b)
+		}
 	}
 }
