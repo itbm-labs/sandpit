@@ -231,6 +231,20 @@ archives:
       - src: "bin/guest/{{ .Arch }}/lib"
         dst: lib
         info: *file_info
+      # gVisor runsc and its helper binaries (scripts/fetch-runsc.sh), in
+      # the same layout: lib/sandpit/runsc and lib/sandpit/gvisor-bin. The
+      # daemon finds them there (internal/backend/gvisor/runscpath). So the
+      # tarball works on a host with no Sandpit package and no gVisor.
+      - src: "bin/runsc/{{ .Arch }}/runsc"
+        dst: lib/sandpit/runsc
+        info: *file_info
+      - src: "bin/runsc/{{ .Arch }}/gvisor-bin"
+        dst: lib/sandpit/gvisor-bin
+        info: *file_info
+      # The complete licence file of gVisor. NOTICE has the other licences.
+      - src: packaging/licenses/*.txt
+        dst: licenses
+        info: *file_info
 
 nfpms:
   - id: packages
@@ -388,6 +402,11 @@ nfpms:
           mtime: "{{ .CommitDate }}"
       - src: NOTICE
         dst: /usr/share/doc/sandpit/NOTICE
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: packaging/licenses/*.txt
+        dst: /usr/share/doc/sandpit/licenses/
         file_info:
           mode: 0644
           mtime: "{{ .CommitDate }}"

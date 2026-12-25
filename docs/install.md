@@ -15,7 +15,7 @@ own packages (see [Install the desktop app](#install-the-desktop-app)).
 | Operating system | Linux on x86-64 (amd64) or Arm64 (aarch64). |
 | Landlock | Recommended: Linux 5.13 or later with `landlock` in the list of security modules. Without it, `sandpit doctor` shows `helper-jail` as a limited feature. |
 | Virtualisation | Not necessary for the gVisor backend. It uses the systrap platform, which needs no KVM. The libkrun backend needs `/dev/kvm`, and your user must be able to open it for reading and writing. See [Prepare the host for the libkrun backend](#prepare-the-host-for-the-libkrun-backend). |
-| gVisor | `runsc`. The `.deb` and `.rpm` packages contain it. |
+| gVisor | `runsc`. The packages and the tarball contain it. |
 | User namespaces | The `newuidmap` and `newgidmap` helpers: package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora and RHEL. |
 | Subordinate IDs | A range of at least 65536 IDs for your user in `/etc/subuid` and `/etc/subgid`. |
 | Service manager | A systemd user session is recommended. Without it, use `sandpit daemon start`. |
@@ -492,62 +492,50 @@ package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 
 ## Install from the tarball
 
-The tarball has the binaries in one folder: `sandpit`, `sandpitd`,
-`sandpit-vmm`, `sandpit-init` and the five built-in credential helpers
-`sandpit-credential-<name>`. It also has the link `git-remote-sandpit` to
-`sandpit`. The daemon finds `sandpit-vmm`, `sandpit-init` and the
-credential helpers next to its own binary. Keep them in the same folder as
-`sandpitd`. The files of the libkrun backend are in the `lib/sandpit`
-folder of the tarball. For the folders where the daemon looks for them,
-see [The files of the libkrun backend](#the-files-of-the-libkrun-backend).
-The tarball does not contain `runsc`.
+The tarball has the complete release in one folder. The files need no
+administrator, but the first setup can: see
+[Commands that need sudo](#commands-that-need-sudo).
+
+| Path in the tarball | Contents |
+| --- | --- |
+| `sandpit`, `sandpitd` | The CLI and the daemon. |
+| `sandpit-vmm`, `sandpit-init` | The helper process of each sandbox, and the guest agent. |
+| `sandpit-credential-<name>` | The five [built-in credential helpers](credentials.md#built-in-helpers). |
+| `git-remote-sandpit` | A link to `sandpit`: the Git remote helper of clone mode. |
+| `lib/sandpit/runsc` and `lib/sandpit/gvisor-bin/` | gVisor `runsc` and its helper binaries. |
+| `lib/sandpit/libkrun.so.1`, `lib/sandpit/libkrunfw.so.5` and `lib/sandpit/guest/<arch>/mke2fs` | The [files of the libkrun backend](#the-files-of-the-libkrun-backend). |
+| `packaging/` | The systemd user unit and the AppArmor profiles. |
+| `LICENSE`, `NOTICE` and `licenses/` | The licences. |
+| `README.md` and `docs/` | This documentation. |
+
+The daemon finds the other files from the place of its own binary. So keep
+all files of the tarball together, and put only links into your `PATH`.
 
 1. Download `sandpit_0.1.0_linux_amd64.tar.gz` (or `_arm64`) and verify it.
    See [Verify a release](#verify-a-release).
-2. Extract the tarball:
+2. Extract the tarball into `~/.local/lib/sandpit`:
 
    ```console
-   $ tar -xzf sandpit_0.1.0_linux_amd64.tar.gz
+   $ mkdir -p ~/.local/lib ~/.local/bin
+   $ tar -xzf sandpit_0.1.0_linux_amd64.tar.gz -C ~/.local/lib
+   $ mv ~/.local/lib/sandpit_0.1.0_linux_amd64 ~/.local/lib/sandpit
    ```
 
-3. Copy the binaries to a folder in your `PATH`, for example `~/.local/bin`:
+3. Make the links to the commands:
 
    ```console
-   $ install -m 0755 sandpit_0.1.0_linux_amd64/sandpit* ~/.local/bin/
+   $ ln -sf ../lib/sandpit/sandpit ~/.local/bin/sandpit
+   $ ln -sf ../lib/sandpit/sandpit ~/.local/bin/git-remote-sandpit
    ```
 
-   Then add the Git remote helper of clone mode in the same folder:
+   If `~/.local/bin` is not in your `PATH`, add it in the start file of your
+   shell.
 
-   ```console
-   $ ln -sf sandpit ~/.local/bin/git-remote-sandpit
-   ```
-
-4. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
-5. Optional: for the libkrun backend, install the two libraries in
-   `/usr/lib/sandpit`:
-
-   ```console
-   $ sudo install -D -m 0644 sandpit_0.1.0_linux_amd64/lib/sandpit/libkrun.so.1 \
-       /usr/lib/sandpit/libkrun.so.1
-   $ sudo install -D -m 0644 sandpit_0.1.0_linux_amd64/lib/sandpit/libkrunfw.so.5 \
-       /usr/lib/sandpit/libkrunfw.so.5
-   ```
-
-6. Optional: for the libkrun backend, install `mke2fs`. On Arm64, use
-   `arm64` in place of `amd64`:
-
-   ```console
-   $ sudo install -D -m 0755 sandpit_0.1.0_linux_amd64/lib/sandpit/guest/amd64/mke2fs \
-       /usr/lib/sandpit/guest/amd64/mke2fs
-   ```
-
-7. Prepare the computer and start the daemon with `sandpit setup`. See
+4. Prepare the computer and start the daemon with `sandpit setup`. See
    [Set up Sandpit](#set-up-sandpit).
 
-Use `install` and not `cp` for the files of a new version. `install`
-replaces each file with a new file. `cp` writes into the old file. A
-running sandbox uses `sandpit-init` and the libkrun files, so it can stop
-when `cp` changes them.
+Keep the folder `~/.local/lib/sandpit` for each new version. The AppArmor
+profiles and the service of the daemon have the paths of the programs in it.
 
 ## Install from source
 
@@ -732,16 +720,20 @@ The next sections tell you how to do each step yourself.
 
 ## Install gVisor runsc
 
-The packages contain `runsc`. For a tarball or a source install, install it
-yourself.
+The packages and the tarball contain `runsc`. For a source install, install
+it yourself.
 
 The daemon looks for `runsc` in this sequence:
 
 1. The path in `runsc.path` of [settings.yaml](configuration.md). If this
    key is set, the daemon looks nowhere else.
 2. `runsc` in the `PATH` of the daemon.
-3. `/usr/lib/sandpit/runsc`.
-4. `/usr/local/bin/runsc`.
+3. The folder of `sandpitd`.
+4. `lib/sandpit` in the folder of `sandpitd`, as in the tarball.
+5. `../lib/sandpit` from the folder of `sandpitd`, for example
+   `~/.local/lib/sandpit` for `~/.local/bin/sandpitd`.
+6. `/usr/lib/sandpit/runsc`, as in the packages.
+7. `/usr/local/bin/runsc`.
 
 The `gvisor-bin` folder of the gVisor release must be next to `runsc`. The
 daemon skips a `runsc` with no `gvisor-bin` folder, for example an older

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/userns"
@@ -350,8 +349,7 @@ func (a *app) sandpitBinaries() (binaries, error) {
 		b.vmm = p
 	}
 	explicit, _ := a.settingsRunsc()
-	h := runscpath.Host{LookPath: a.probes.lookPath, Stat: a.probes.stat, EvalSymlinks: a.probes.evalSymlinks}
-	if p, err := runscpath.Find(h, explicit, runscpath.Fallbacks); err == nil {
+	if p, err := a.findRunsc(explicit); err == nil {
 		b.runsc = a.realPath(p)
 	}
 	for _, p := range []string{b.daemon, b.vmm, b.runsc} {

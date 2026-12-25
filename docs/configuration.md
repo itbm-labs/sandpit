@@ -216,7 +216,7 @@ drivers:
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
-| `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
+| `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then in the [folders of Sandpit](install.md#install-gvisor-runsc), then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
 | `microvm.libkrun_path` | empty | The libkrun library, for development builds only. Empty means `libkrun.so.1` of the Sandpit release. See [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend) for the folders that the daemon examines. Give an absolute path. A change applies at the next start of a sandbox. |

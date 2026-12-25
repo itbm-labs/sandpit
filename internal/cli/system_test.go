@@ -68,7 +68,7 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// runsc is an executable file, the other paths are folders.
+	// runsc and sandpitd are executable files, the other paths are folders.
 	exe := filepath.Join(t.TempDir(), "runsc")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.stats[p] {
-				if filepath.Base(p) == "runsc" {
+				if b := filepath.Base(p); b == "runsc" || b == "sandpitd" {
 					return exeFi, nil
 				}
 				return fi, nil
@@ -291,6 +291,29 @@ func TestDoctorRunscSearch(t *testing.T) {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
 		}
+	}
+}
+
+// TestDoctorRunscTarball checks that doctor finds the runsc of a release
+// tarball: it is in lib/sandpit next to sandpitd.
+func TestDoctorRunscTarball(t *testing.T) {
+	h := newHarness(t)
+	noSocket(t, h)
+	host := newFakeHost(t)
+	host.mu.Lock()
+	delete(host.stats, "/dev/kvm")
+	delete(host.stats, "/usr/bin/runsc")
+	delete(host.stats, "/usr/bin/gvisor-bin")
+	const dir = "/home/user/.local/lib/sandpit"
+	host.stats[dir+"/sandpitd"] = true
+	host.stats[dir+"/lib/sandpit/runsc"] = true
+	host.stats[dir+"/lib/sandpit/gvisor-bin"] = true
+	host.mu.Unlock()
+	h.probes = host.probes(t)
+	h.probes.executable = func() (string, error) { return dir + "/sandpit", nil }
+	h.mustRun(0, "doctor")
+	if want := "ok    runsc            " + dir + "/lib/sandpit/runsc (runsc version release-20261101.0)\n"; !strings.Contains(h.out(), want) {
+		t.Errorf("doctor output has no %q:\n%s", want, h.out())
 	}
 }
 

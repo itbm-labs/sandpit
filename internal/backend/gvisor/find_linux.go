@@ -17,12 +17,22 @@ const libDir = runscpath.LibDir
 const sidecarDir = runscpath.SidecarDir
 
 // Places to look for runsc after the settings and PATH. Tests change it.
-var runscFallbacks = runscpath.Fallbacks
+var runscFallbacks = runscpath.Places(daemonExe())
 
-// findRunsc finds runsc: the settings path, then PATH, then the package
-// folder, then /usr/local/bin. It returns the real path (no links) of the
-// first runsc that has the sidecar folder next to it (runscpath.Find).
-// sandpit doctor uses the same search.
+// daemonExe returns the program of this process, or "".
+func daemonExe() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return exe
+}
+
+// findRunsc finds runsc: the settings path, then PATH, then the library
+// folder of a tarball or a prefix, then the package folder, then
+// /usr/local/bin. It returns the real path (no links) of the first runsc
+// that has the sidecar folder next to it (runscpath.Find). sandpit doctor
+// uses the same search.
 func (d *driver) findRunsc() (string, error) {
 	return runscpath.Find(runscpath.OS(), d.settings().Runsc.Path, runscFallbacks)
 }
@@ -74,9 +84,8 @@ func findBinary(name, explicit string) (string, error) {
 }
 
 func exeName() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "the daemon"
+	if exe := daemonExe(); exe != "" {
+		return exe
 	}
-	return exe
+	return "the daemon"
 }

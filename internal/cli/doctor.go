@@ -385,26 +385,37 @@ func (a *app) checkRunsc() check {
 	c := check{Name: "runsc"}
 	// The search is the one of the gVisor backend: runsc.path in the
 	// settings (and nothing else when it is set), then PATH, then the
-	// package folder, then /usr/local/bin. The first runsc with the
-	// gvisor-bin folder next to it wins.
+	// library folder of a tarball, then the package folder, then
+	// /usr/local/bin. The first runsc with the gvisor-bin folder next to it
+	// wins.
 	explicit, _ := a.settingsRunsc()
-	h := runscpath.Host{LookPath: a.probes.lookPath, Stat: a.probes.stat, EvalSymlinks: a.probes.evalSymlinks}
-	path, err := runscpath.Find(h, explicit, runscpath.Fallbacks)
+	path, err := a.findRunsc(explicit)
 	if err != nil {
 		c.Status, c.Message = checkFail, clean(err.Error())
 		var nse *runscpath.NoSidecarError
 		switch {
 		case explicit != "":
-			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use runsc from PATH, " + runscpath.LibDir + " or /usr/local/bin."
+			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use the runsc of Sandpit, or runsc from PATH or /usr/local/bin."
 		case errors.As(err, &nse):
 			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or set runsc.path in settings.yaml."
 		default:
-			c.Message = "gVisor (runsc) is not in PATH, " + runscpath.LibDir + " or /usr/local/bin"
-			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml."
+			c.Message = "gVisor (runsc) is not in PATH, the lib/sandpit folder next to sandpitd, " + runscpath.LibDir + " or /usr/local/bin"
+			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml. The packages and the tarball of a Sandpit release have it."
 		}
 		return c
 	}
 	return a.runscVersion(c, path)
+}
+
+// findRunsc finds runsc as the daemon does. explicit is runsc.path of the
+// settings.
+func (a *app) findRunsc(explicit string) (string, error) {
+	daemon, err := a.daemonBinary()
+	if err != nil {
+		daemon = ""
+	}
+	h := runscpath.Host{LookPath: a.probes.lookPath, Stat: a.probes.stat, EvalSymlinks: a.probes.evalSymlinks}
+	return runscpath.Find(h, explicit, runscpath.Places(a.realPath(daemon)))
 }
 
 // settingsRunsc returns runsc.path from settings.yaml, if it is set.

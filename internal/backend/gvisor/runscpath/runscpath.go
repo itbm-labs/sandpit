@@ -25,6 +25,29 @@ const SidecarDir = "gvisor-bin"
 // folder, then /usr/local/bin.
 var Fallbacks = []string{LibDir + "/runsc", "/usr/local/bin/runsc"}
 
+// Places returns the places to look for runsc after PATH for the daemon
+// program exe: the folders of an install that does not use LibDir, then
+// Fallbacks. The folders are the ones where the daemon also looks for the
+// files of the microVM backend:
+//
+//   - the folder of exe (make install with LIBDIR equal to BINDIR);
+//   - lib/sandpit in the folder of exe (the release tarball);
+//   - ../lib/sandpit from the folder of exe (an install in a prefix).
+//
+// With an empty exe, it returns only Fallbacks.
+func Places(exe string) []string {
+	var out []string
+	if exe != "" {
+		dir := filepath.Dir(exe)
+		for _, d := range []string{dir, filepath.Join(dir, "lib", "sandpit"), filepath.Join(dir, "..", "lib", "sandpit")} {
+			if p := filepath.Join(d, "runsc"); !slices.Contains(Fallbacks, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return append(out, Fallbacks...)
+}
+
 // ErrNotInstalled tells that no candidate is an executable file.
 var ErrNotInstalled = errors.New("runsc (gVisor) is not installed; install it from https://gvisor.dev/docs/user_guide/install/ " +
 	"or set runsc.path in settings.yaml")
@@ -59,11 +82,11 @@ func OS() Host {
 //
 // When explicit (runsc.path of the settings) is set, it is the only
 // candidate, and it must have the SidecarDir folder next to its real path.
-// Else the candidates are runsc in PATH, then fallbacks, and Find takes the
-// first that is an executable file with the SidecarDir folder next to its
+// Else the candidates are runsc in PATH, then places (see Places), and Find
+// takes the first that is an executable file with the SidecarDir folder next to its
 // real path. So an older runsc in PATH, for example the runsc of the
 // distribution in /usr/bin, does not hide the runsc of the package.
-func Find(h Host, explicit string, fallbacks []string) (string, error) {
+func Find(h Host, explicit string, places []string) (string, error) {
 	if explicit != "" {
 		p, err := realExecutable(h, explicit)
 		if err == nil && !hasSidecar(h, p) {
@@ -80,7 +103,7 @@ func Find(h Host, explicit string, fallbacks []string) (string, error) {
 			candidates = append(candidates, p)
 		}
 	}
-	candidates = append(candidates, fallbacks...)
+	candidates = append(candidates, places...)
 	var noSidecar []string
 	for _, c := range candidates {
 		p, err := realExecutable(h, c)

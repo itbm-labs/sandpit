@@ -22,9 +22,14 @@ Licensed under the Apache License, Version 2.0.
 
 The Linux packages (.deb and .rpm) contain the gVisor runsc binary and its
 helper binaries in /usr/lib/sandpit/runsc and /usr/lib/sandpit/gvisor-bin.
-These binaries are the unchanged release files from the official gVisor
-release bucket. The Sandpit binaries also contain gVisor Go packages (the
-user-space network stack, gvisor.dev/gvisor/pkg/tcpip).
+The Linux tarballs contain them in lib/sandpit. These binaries are the
+unchanged release files from the official gVisor release bucket. The Sandpit
+binaries also contain gVisor Go packages (the user-space network stack,
+gvisor.dev/gvisor/pkg/tcpip). The complete licence file of gVisor, with the
+licences of the files that are not under the Apache License, is
+packaging/licenses/gvisor.txt in the Sandpit repository, licenses/gvisor.txt
+in the tarballs and /usr/share/doc/sandpit/licenses/gvisor.txt in the
+packages.
 
 -------------------------------------------------------------------------------
 libkrun

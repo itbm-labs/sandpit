@@ -193,12 +193,17 @@ template makes the base disk again.
 ## runsc is not found
 
 The daemon looks for `runsc` in `runsc.path` of `settings.yaml`. If that
-key is empty, it looks in its `PATH`, then in `/usr/lib/sandpit/runsc`,
-then in `/usr/local/bin/runsc`, and takes the first `runsc` with the
-`gvisor-bin` folder next to it. `sandpit doctor` shows the `runsc` that it
-finds, or each `runsc` that has no `gvisor-bin` folder.
+key is empty, it looks in its `PATH`, then in the folders of Sandpit, then
+in `/usr/local/bin`, and takes the first `runsc` with the `gvisor-bin`
+folder next to it. `sandpit doctor` shows the `runsc` that it finds, or each
+`runsc` that has no `gvisor-bin` folder.
 
-1. Install `runsc`. See [Install gVisor runsc](install.md#install-gvisor-runsc).
+The packages and the tarball have `runsc`. If you copied only the programs
+of the tarball to another folder, use the complete tarball. See
+[Install from the tarball](install.md#install-from-the-tarball).
+
+1. For a source install, install `runsc`. See
+   [Install gVisor runsc](install.md#install-gvisor-runsc).
 2. Make sure that the `gvisor-bin` folder is next to `runsc`.
 3. If `runsc` is in another place, set its path:
 

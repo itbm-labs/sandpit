@@ -653,8 +653,8 @@ type Approvals struct {
 
 // Runsc configures gVisor.
 type Runsc struct {
-	// Path is the runsc binary. Empty means "runsc" in PATH, then
-	// /usr/lib/sandpit/runsc.
+	// Path is the runsc binary. Empty means "runsc" in PATH, then the
+	// places of runscpath.Places.
 	Path string `yaml:"path" json:"path"`
 	// Platform is the gVisor platform. The default is "systrap".
 	Platform string `yaml:"platform" json:"platform"`
