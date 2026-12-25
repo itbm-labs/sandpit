@@ -320,10 +320,12 @@ package sandbox
 
 import (
 	"context"
+	"crypto/x509"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
@@ -518,6 +520,12 @@ type Sandbox struct {
 	// (useragents.go), or nil for a built-in agent. It does not change
 	// after the create, and nobody changes the value that it points to.
 	Definition *agentdef.Definition `json:"definition,omitempty"`
+	// Model is the model server of the agent (model.go). It is fixed at
+	// create. Nil means the model service of the agent.
+	Model *ModelConfig `json:"model,omitempty"`
+	// Ask keeps the permission prompts of the agent in its agent session
+	// (ask.go).
+	Ask bool `json:"ask,omitempty"`
 	// AgentChanged tells that the agent file of the agent changed after the
 	// create, so a new sandbox gets other values. Only Get sets it.
 	AgentChanged bool `json:"-"`
@@ -597,6 +605,15 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// Model is the model server of the agent. Nil means the server of the
+	// setting agent_models, or else the model service of the agent. When a
+	// sandbox for the same workspace and agent exists, the values that are
+	// not zero must be the same as the values of that sandbox.
+	Model *ModelRequest
+	// Ask keeps the permission prompts of the agent in its agent session.
+	// Nil means the setting agent_ask for a new sandbox, and no change for a
+	// sandbox that exists.
+	Ask *bool
 
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).
@@ -813,6 +830,13 @@ type Options struct {
 	// Agents holds the agent files of the user (paths.AgentsDir). Nil means
 	// no such files.
 	Agents *agentdef.Store
+	// UpstreamProxy returns the proxy for a connection of the daemon to a
+	// URL, or nil for no proxy. The check of a model server uses it. Nil
+	// means no proxy.
+	UpstreamProxy func(*url.URL) (*url.URL, error)
+	// UpstreamRoots are the roots for the TLS certificate of a model server.
+	// Nil means the roots of the system.
+	UpstreamRoots *x509.CertPool
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.

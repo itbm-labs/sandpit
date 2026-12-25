@@ -125,7 +125,7 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 		return &Exec{
 			ID:        sb.ID + "." + guestproto.AgentExecID,
 			SandboxID: sb.ID,
-			Cmd:       append(slices.Clone(ag.Command), sb.AgentArgs...),
+			Cmd:       sb.agentCommand(ag),
 			TTY:       true,
 			Running:   resp.Running,
 			ExitCode:  resp.ExitCode,
@@ -224,7 +224,7 @@ func (m *manager) getExec(ctx context.Context, id string) (*Exec, error) {
 	out := &Exec{ID: sb.ID + "." + gid, SandboxID: sb.ID, Cmd: []string{}}
 	switch {
 	case gid == guestproto.AgentExecID:
-		out.Cmd = append(slices.Clone(ag.Command), sb.AgentArgs...)
+		out.Cmd = sb.agentCommand(ag)
 		out.TTY = true
 		out.CreatedAt = sb.StartedAt
 	case x != nil:
@@ -300,7 +300,7 @@ func (m *manager) agentStatus(ctx context.Context, e *entry, sb *Sandbox, ag age
 	x := &Exec{
 		ID:        sb.ID + "." + guestproto.AgentExecID,
 		SandboxID: sb.ID,
-		Cmd:       append(slices.Clone(ag.Command), sb.AgentArgs...),
+		Cmd:       sb.agentCommand(ag),
 		TTY:       true,
 		Running:   resp.Running,
 		CreatedAt: sb.StartedAt,

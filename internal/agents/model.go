@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+
+	"github.com/itbm-labs/sandpit/internal/modelserver"
 )
 
 // Model servers of the agents.
@@ -106,6 +108,30 @@ func (a Agent) ModelSettings(s ModelServer) (ModelSettings, bool) {
 	return a.Model.Settings(s), true
 }
 
+// CanUse tells if the agent can use a model server of the provider: the agent
+// has a model adapter, and the server has the API of the adapter.
+func (a Agent) CanUse(p modelserver.Provider) bool {
+	if a.Model == nil {
+		return false
+	}
+	if a.Model.API == APIAnthropic {
+		return p.Anthropic
+	}
+	return p.OpenAI
+}
+
+// ModelProviders returns the names of the providers that the agent can use
+// (see CanUse), or nil.
+func (a Agent) ModelProviders() []string {
+	var out []string
+	for _, name := range modelserver.Names() {
+		if p, ok := modelserver.Lookup(name); ok && a.CanUse(p) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // modelServices are the credential services of model providers. A sandbox
 // with a model server does not get them. The services that also have another
 // use, for example aws and github, are not in the list.
@@ -126,6 +152,7 @@ var sharedRules = []string{"api.github.com:443"}
 func (a Agent) WithModelServer() Agent {
 	a = a.clone()
 	a.Services = slices.DeleteFunc(a.Services, IsModelService)
+	a.KeyOnly = slices.DeleteFunc(a.KeyOnly, IsModelService)
 	a.Rules = slices.DeleteFunc(a.Rules, func(rule string) bool {
 		return !slices.Contains(sharedRules, rule) && slices.ContainsFunc(builtins, func(b Agent) bool { return slices.Contains(b.Rules, rule) })
 	})

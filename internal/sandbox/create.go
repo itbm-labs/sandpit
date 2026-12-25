@@ -78,6 +78,8 @@ type createPlan struct {
 	// move is the move import that makes the sandbox, or nil
 	// (move_import.go).
 	move *moveCreate
+	// model is the plan of the model server, or nil (model.go).
+	model *modelPlan
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
@@ -191,6 +193,21 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
+	// The model server and the permission prompts of the agent. A helper
+	// sandbox runs no agent.
+	var (
+		model     *modelPlan
+		modelNote string
+		ask       bool
+	)
+	if req.helper == nil {
+		if model, modelNote, xerr = planModel(ag, req.Model, s); xerr != nil {
+			return nil, xerr
+		}
+		if ask, xerr = planAsk(ag, kitReq != nil || mv.hasKits(), req.Ask, s); xerr != nil {
+			return nil, xerr
+		}
+	}
 	tplRef := ""
 	var build *agentBuild
 	if mv != nil {
@@ -257,6 +274,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			} else if xerr := m.checkOfficialWorktree(m.neededTemplate(tplRef, build), s.BaseImage(), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
+			// Before the worktree exists.
+			next := ws
+			next.Path = predictWorktree(ws, req.Worktree)
+			next.RealPath = next.Path
+			if xerr := m.checkNewModel(ctx, model, req.Name, ag.Name, mode, next, kitReq); xerr != nil {
+				return nil, xerr
+			}
 			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
 				return nil, xerr
 			}
@@ -284,7 +308,16 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, def: def, build: build, kits: kitReq, move: mv}
+	if mv != nil {
+		xerr = m.assumeModel(ctx, model)
+	} else {
+		xerr = m.checkNewModel(ctx, model, req.Name, ag.Name, mode, ws, kitReq)
+	}
+	if xerr != nil {
+		return nil, xerr
+	}
+
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, def: def, build: build, kits: kitReq, move: mv, model: model}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	var missing *Error
@@ -350,12 +383,23 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// The model server is also fixed at create.
+		if xerr := checkReuseModel(reuse.sb, req.Model); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
-		start := req.Start
+		start, ask := req.Start, req.Ask
 		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(ctx, reuse, def, start, opID)
+			return m.runReuse(ctx, reuse, def, ask, start, opID)
 		})
+	}
+	if model != nil && !model.checked {
+		// A sandbox for the workspace existed, and somebody removed it
+		// after checkNewModel.
+		m.mu.Unlock()
+		return nil, newError(CodeConflict, "Try again.", "the sandbox for the workspace was removed during the create")
 	}
 	if missing != nil {
 		m.mu.Unlock()
@@ -404,6 +448,14 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		// The store made the definition for this request, so nobody else
 		// changes it.
 		Definition: def,
+		Ask:        ask,
+	}
+	if model != nil {
+		sb.Model = model.cfg.clone()
+		sb.Warnings = append(sb.Warnings, model.warnings...)
+	}
+	if modelNote != "" {
+		sb.Warnings = append(sb.Warnings, modelNote)
 	}
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
@@ -545,6 +597,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 			ag = ag.WithLabels(tpl.Config.Labels)
 		}
 	}
+	ag = snap.Model.apply(ag)
 	services, skipped := availableServices(ag.Services)
 	if p.helper != nil {
 		// A helper binds only the services of the secrets of its server.
@@ -589,9 +642,17 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if p.helper != nil {
 		rules = helperRules(rules, p.helper.allow)
 	}
-	if err := m.setTemplateRules(name, rules); err != nil {
+	if err := m.setTemplateRules(name, rules, snap.Model); err != nil {
 		warnings = append(warnings, "The network rules of the template are not valid, so the sandbox has no template rules: "+cleanText(err.Error(), maxErrText))
 		rules = nil
+		if snap.Model != nil {
+			if err := m.setTemplateRules(name, nil, snap.Model); err != nil {
+				return fail(newError(CodeInternal, "", "cannot set the network rules of the model server: %s", cleanText(err.Error(), maxErrText)))
+			}
+		}
+	}
+	if xerr := m.checkModelPolicy(ctx, name, snap.Model); xerr != nil {
+		return fail(xerr)
 	}
 	if cp != nil {
 		if err := m.createKits(ctx, e, snap, p.kits, cp); err != nil {
@@ -640,13 +701,16 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 }
 
 // runReuse is the create operation for a sandbox that exists. def is the
-// definition that the agent has now, or nil.
-func (m *manager) runReuse(ctx context.Context, e *entry, def *agentdef.Definition, start bool, opID string) (*Sandbox, *templates.Template, error) {
+// definition that the agent has now, or nil. ask is Ask of the request.
+func (m *manager) runReuse(ctx context.Context, e *entry, def *agentdef.Definition, ask *bool, start bool, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
 	defer unlockEntry(e)
 	if xerr := m.checkGone(e); xerr != nil {
+		return nil, nil, xerr
+	}
+	if xerr := m.reuseAsk(e, ask); xerr != nil {
 		return nil, nil, xerr
 	}
 	if start {
@@ -658,6 +722,11 @@ func (m *manager) runReuse(ctx context.Context, e *entry, def *agentdef.Definiti
 	sb, _ := m.snapshot(e)
 	if w := definitionWarning(sb, def); w != "" {
 		sb.Warnings = append(sb.Warnings, w)
+	}
+	if start {
+		if w := m.modelWarning(ctx, sb); w != "" {
+			sb.Warnings = append(sb.Warnings, w)
+		}
 	}
 	return sb, nil, nil
 }
@@ -710,7 +779,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 			m.log.Warn("cannot remove the policy rules of a sandbox whose create failed", "sandbox", name, "err", err)
 		}
 	}
-	_ = m.setTemplateRules(name, nil)
+	_ = m.setTemplateRules(name, nil, nil)
 	// As in doRemove, the OAuth placeholders go before the secrets: a
 	// client can start a host login for a sandbox that is being created,
 	// and Forget cancels it, so that a new sandbox with the same name

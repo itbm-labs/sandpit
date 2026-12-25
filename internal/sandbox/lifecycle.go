@@ -148,6 +148,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if tpl, err = m.templateArtefact(ctx, e, drv, tpl, progress); err != nil {
 		return fail(err)
 	}
+	if m.refreshModel(ctx, e) {
+		sb, ag = m.snapshot(e)
+	}
 	if m.ensureServices(e, tpl) {
 		sb, ag = m.snapshot(e)
 	}
@@ -188,6 +191,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// and Prepare at a create does not need the files.
 	spec.Guest.Files = m.startFiles(sb)
 	spec.Guest.Seeds = m.seedFiles(sb)
+	m.modelFiles(sb, spec)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		m.kitStopped(e)
@@ -253,8 +257,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 // the sandbox got a binding. The caller holds the operation lock.
 func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	m.mu.Lock()
-	// The definition does not change after the create.
-	who := &Sandbox{Agent: e.sb.Agent, Definition: e.sb.Definition}
+	// The definition and the model server do not change after the create.
+	who := &Sandbox{Agent: e.sb.Agent, Definition: e.sb.Definition, Model: e.sb.Model.clone()}
 	helper, kit := e.sb.Helper, e.sb.Kit != nil
 	m.mu.Unlock()
 	if tpl == nil {
@@ -456,7 +460,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	if m.gitIdentity != nil {
 		gitName, gitEmail = m.gitIdentity(ctx)
 	}
-	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
+	cmd := sb.agentCommand(ag)
 	user, home, uid, gid := m.agentIdentity(sb)
 	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil
 	// In clone mode, the agent starts after the clone (finishClone). A
@@ -573,6 +577,7 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 		env["BROWSER"] = guestproto.BrowserShim
 	}
 	maps.Copy(env, ag.Env)
+	maps.Copy(env, modelEnv(sb, env, custom))
 	maps.Copy(env, sb.Env)
 	maps.Copy(env, helperSecretEnv(sb))
 	maps.Copy(env, mcp)
@@ -874,7 +879,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if err := m.pol.ForgetSandbox(sb.Name); err != nil {
 			return nil, policyFail(err)
 		}
-		_ = m.setTemplateRules(sb.Name, nil)
+		_ = m.setTemplateRules(sb.Name, nil, nil)
 	}
 	// The OAuth placeholders go with the secrets, so that a new sandbox
 	// with the same name never gets them. They go before the secrets:

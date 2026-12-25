@@ -3,6 +3,7 @@ package modelserver
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,8 +46,9 @@ type Client struct {
 	Proxy func(*http.Request) (*url.URL, error)
 	// Timeout limits one request. Zero means listTimeout.
 	Timeout time.Duration
-	// tls is the TLS configuration of a test.
-	tls *tls.Config
+	// RootCAs are the roots for the certificate of a server. Nil means the
+	// roots of the system.
+	RootCAs *x509.CertPool
 }
 
 // The errors of Models. A caller can use errors.Is and errors.As.
@@ -100,7 +102,7 @@ func (c *Client) Models(ctx context.Context, e Endpoint) ([]Model, error) {
 	if !e.Provider.OpenAI {
 		req.Header.Set("Anthropic-Version", "2023-06-01")
 	}
-	tr := &http.Transport{DisableKeepAlives: true, TLSClientConfig: c.tls, ForceAttemptHTTP2: true}
+	tr := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: c.RootCAs, MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: true}
 	if e.Local {
 		// The address that the gateway uses for a host service, so that the
 		// check gives the same result as a request of the sandbox.

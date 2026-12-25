@@ -83,14 +83,15 @@ func agentFileText(err error) string {
 
 // adapter returns the adapter of the agent of the sandbox: the one of the
 // agent file that the sandbox was made with, else the built-in one. labels
-// are the labels of its template, or nil.
+// are the labels of its template, or nil. The model server of the sandbox
+// changes the credential services and the rules of the adapter.
 func (sb *Sandbox) adapter(labels map[string]string) (agents.Agent, bool) {
 	if sb.Definition != nil {
-		return sb.Definition.Adapter(labels), true
+		return sb.Model.apply(sb.Definition.Adapter(labels)), true
 	}
 	ag, ok := agents.Lookup(sb.Agent)
 	if ok {
-		ag = ag.WithLabels(labels)
+		ag = sb.Model.apply(ag.WithLabels(labels))
 	}
 	return ag, ok
 }
