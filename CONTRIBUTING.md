@@ -267,6 +267,32 @@ $ go test ./internal/policy/...
 $ go test -run '^$' -fuzz '^FuzzParsePattern$' -fuzztime 30s ./internal/policy
 ```
 
+### Waits in tests
+
+A busy host can stop a goroutine or a process for seconds. A test must pass
+there too. Obey these rules:
+
+- Do not sleep for a fixed time and then take for granted that another
+  goroutine is ready. Wait for a signal of the code under test: a channel, a
+  hook, a log line or an answer.
+- Use `testing/synctest` for code with timers and no network, files or other
+  processes. Its clock is a fake one, so the test is quick and each time
+  limit is exact.
+- Use `waittest.Until` of `internal/waittest` for a condition that the test
+  can read. Use `waittest.Blocked` to wait until callers wait in a function.
+- Use a long limit for a wait. The limit counts only when the test fails.
+- A fixed sleep is correct only when the test shows that nothing happens. A
+  slow host can then hide an error, but it cannot make the test fail.
+- When a test fails one time, find the cause. The cause can be an error in
+  Sandpit. Do not run the test again until it passes.
+
+To find a test that fails sometimes, run it many times with few and with
+many threads:
+
+```console
+$ go test -race -count=100 -cpu 1,4 -run 'TestTimeout' ./internal/approvals
+```
+
 ### Unit tests with the real libkrun
 
 The unit tests of `internal/vmm` and `internal/vmm/krun` use a fake libkrun
