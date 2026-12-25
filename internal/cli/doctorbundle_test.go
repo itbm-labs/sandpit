@@ -292,6 +292,24 @@ func TestDoctorBadSettings(t *testing.T) {
 	}
 }
 
+// TestReportProxyHost checks that a report hides the name of the proxy, and
+// keeps a loopback address, which other servers of this computer have too.
+func TestReportProxyHost(t *testing.T) {
+	for host, want := range map[string]string{
+		"proxy.corp": "connect to [proxy]:8080 failed",
+		"10.1.2.3":   "connect to [proxy]:8080 failed",
+		"127.0.0.1":  "connect to 127.0.0.1:8080 failed",
+		"::1":        "connect to ::1:8080 failed",
+		"localhost":  "connect to localhost:8080 failed",
+	} {
+		a := newApp(newHarness(t).deps())
+		a.proxyHost = host
+		if got := a.scrubber(&report{}).Text("connect to " + host + ":8080 failed"); got != want {
+			t.Errorf("%s: %q, want %q", host, got, want)
+		}
+	}
+}
+
 // TestDoctorBundleRemote checks that a bundle for a remote daemon has no logs
 // of this computer.
 func TestDoctorBundleRemote(t *testing.T) {
