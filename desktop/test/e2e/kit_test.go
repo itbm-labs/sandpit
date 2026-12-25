@@ -68,9 +68,9 @@ func demoKitApproval(id string) api.Approval {
 	}
 }
 
-// TestDesktopKits checks the Kits tab of the Templates screen and a kit
+// TestDesktopKits checks the Kits screen and a kit
 // approval in the approval window against the fake daemon: the lists of
-// the tab, the kit texts as text, Deny with the focus, the deny-only
+// the screen, the kit texts as text, Deny with the focus, the deny-only
 // notification, and an allow with an optional capability turned off.
 func TestDesktopKits(t *testing.T) {
 	bus := dbustest.StartBus(t)
@@ -81,8 +81,8 @@ func TestDesktopKits(t *testing.T) {
 	a := StartApp(t, AppOptions{Host: f.Host(), Bus: bus})
 	a.WaitWindow(t, "approval", false, 5*time.Second)
 
-	// 1. The Kits tab lists the kits, the volume and the host folder.
-	a.Go(t, "/templates/kits", "screen-kits")
+	// 1. The Kits screen lists the kits, the volume and the host folder.
+	a.Go(t, "/kits", "screen-kits")
 	var tab struct {
 		Kits    []string `json:"kits"`
 		Volumes int      `json:"volumes"`
@@ -97,10 +97,10 @@ return {
   error: norm(($('[data-testid="error-note"]') || {}).textContent || ""),
 };`, &tab)
 	if want := []string{"ghcr.io/acme/kits/docker:2", "ghcr.io/acme/kits/node-tools:1.4"}; !slices.Equal(tab.Kits, want) {
-		t.Errorf("the Kits tab lists %q, want %q", tab.Kits, want)
+		t.Errorf("the Kits screen lists %q, want %q", tab.Kits, want)
 	}
 	if tab.Volumes != 1 || tab.Mounts != 1 || tab.Error != "" {
-		t.Errorf("the Kits tab shows %d volumes, %d host folders and the error %q", tab.Volumes, tab.Mounts, tab.Error)
+		t.Errorf("the Kits screen shows %d volumes, %d host folders and the error %q", tab.Volumes, tab.Mounts, tab.Error)
 	}
 	screenshot(t, a, "main", "kits")
 

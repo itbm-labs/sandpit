@@ -131,8 +131,8 @@ func (d *demo) load() {
 	for i, h := range demoHosts {
 		d.fake.LogRecords = append(d.fake.LogRecords, d.record(h.host, h.port, h.decision, h.rule, d.now.Add(time.Duration(i-len(demoHosts))*time.Minute)))
 	}
-	d.fake.Secrets["user/anthropic"] = api.Secret{Scope: "user", Name: "anthropic", Kind: api.SecretKindService, Env: &[]string{"ANTHROPIC_API_KEY"}, Hosts: &[]string{"api.anthropic.com"}, Store: ptr("file"), UpdatedAt: ptr(d.now.Add(-24 * time.Hour))}
-	d.fake.Secrets["user/github"] = api.Secret{Scope: "user", Name: "github", Kind: api.SecretKindService, Env: &[]string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: &[]string{"api.github.com", "github.com"}, Store: ptr("file"), UpdatedAt: ptr(d.now.Add(-24 * time.Hour))}
+	d.fake.Secrets["global/anthropic"] = api.Secret{Scope: "global", Name: "anthropic", Kind: api.SecretKindService, Env: &[]string{"ANTHROPIC_API_KEY"}, Hosts: &[]string{"api.anthropic.com"}, Store: ptr("file"), UpdatedAt: ptr(d.now.Add(-24 * time.Hour))}
+	d.fake.Secrets["global/github"] = api.Secret{Scope: "global", Name: "github", Kind: api.SecretKindService, Env: &[]string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: &[]string{"api.github.com", "github.com"}, Store: ptr("file"), UpdatedAt: ptr(d.now.Add(-24 * time.Hour))}
 	d.fake.Policy.Approvals = api.ApprovalSettings{Enabled: true, TimeoutSeconds: 60}
 	d.fake.Info.Approvals = d.fake.Policy.Approvals
 }

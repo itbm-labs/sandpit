@@ -56,6 +56,7 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 		Mounts:           []api.Mount{{Source: "/home/demo/src/my-app", Destination: "/home/demo/src/my-app"}},
 		Resources:        api.Resources{Cpus: ptr(4), MemoryBytes: ptr(8 * gib), DiskBytes: ptr(20 * gib)},
 		MemoryUsageBytes: ptr(int64(1536) << 20),
+		DiskUsageBytes:   ptr(int64(2300) << 20),
 		Services:         &[]string{"anthropic", "github"},
 		Template:         api.TemplateRef{Ref: agentTemplate("claude-code")},
 		Ports: &[]api.Port{{
@@ -139,15 +140,39 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 			Sandbox: nameClaude, Host: h.host, Port: 443, Decision: h.decision, RuleId: h.rule,
 			PathType: api.PathTypeIntercepted, Time: now.Add(time.Duration(i-6) * time.Minute),
 		}
+		if h.decision == api.NetworkRecordDecisionAllow {
+			r.BytesSent, r.BytesReceived = ptr(int64(i+1)*48<<10), ptr(int64(i+2)*310<<10)
+		}
 		if h.decision == api.NetworkRecordDecisionDeny {
 			r.Reason = ptr("No rule allows this host.")
 		}
 		f.LogRecords = append(f.LogRecords, r)
 	}
-	f.Secrets["user/anthropic"] = api.Secret{Scope: "user", Name: "anthropic", Kind: api.SecretKindService, Env: &[]string{"ANTHROPIC_API_KEY"}, Hosts: &[]string{"api.anthropic.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
-	f.Secrets["user/github"] = api.Secret{Scope: "user", Name: "github", Kind: api.SecretKindService, Env: &[]string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: &[]string{"api.github.com", "github.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
+	f.Secrets["global/anthropic"] = api.Secret{Scope: "global", Name: "anthropic", Kind: api.SecretKindService, Env: &[]string{"ANTHROPIC_API_KEY"}, Hosts: &[]string{"api.anthropic.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
+	f.Secrets["global/github"] = api.Secret{Scope: "global", Name: "github", Kind: api.SecretKindService, Env: &[]string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: &[]string{"api.github.com", "github.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
 	f.Policy.Approvals = api.ApprovalSettings{Enabled: true, TimeoutSeconds: 60}
 	f.Info.Approvals = f.Policy.Approvals
+}
+
+// addDemoMCP adds MCP servers to a fake daemon: one with a secret, one that
+// needs a login, and one of an environment file that waits for approval.
+func addDemoMCP(f *clienttest.Server) {
+	f.AddMCPServer(api.McpServer{
+		Name: ptr("github"), Scope: ptr("global"), Transport: api.McpTransportHTTP,
+		Url:  ptr("https://api.githubcopilot.com/mcp/"),
+		Auth: &api.McpAuth{Secret: ptr("github"), Kind: ptr(api.McpAuthKindBearer)},
+	})
+	f.AddMCPServer(api.McpServer{
+		Name: ptr("linear"), Scope: ptr("global"), Transport: api.McpTransportHTTP,
+		Url:  ptr("https://mcp.linear.app/mcp"),
+		Auth: &api.McpAuth{Oauth: ptr(true)},
+	})
+	f.AddMCPServer(api.McpServer{
+		Name: ptr("files"), Scope: ptr(nameClaude), Source: ptr(api.McpServerSourceEnv), Approved: ptr(false),
+		Transport: api.McpTransportStdio,
+		Command:   &[]string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/home/demo/src/my-app"},
+		Secrets:   &map[string]string{"API_TOKEN": "files-token"},
+	})
 }
 
 // demoPatch is the patch of the review changes of the demo.

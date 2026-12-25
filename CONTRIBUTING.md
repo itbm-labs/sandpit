@@ -46,9 +46,9 @@ Follow [SECURITY.md](SECURITY.md).
   or later) with npm, and the development packages of GTK 4 and WebKitGTK
   6.0. On Debian and Ubuntu 24.04 or later, install `libgtk-4-dev` and
   `libwebkitgtk-6.0-dev`. See [Build the desktop app](#build-the-desktop-app).
-- For the end-to-end tests of the desktop app: Xvfb, `xauth` and
-  `dbus-daemon` (packages `xvfb`, `xauth` and `dbus` on Debian and
-  Ubuntu).
+- For the end-to-end tests of the desktop app: Xvfb, `xauth`,
+  `dbus-daemon`, `xdotool` and `xclip` (packages `xvfb`, `xauth`, `dbus`,
+  `xdotool` and `xclip` on Debian and Ubuntu).
 - For the Linux packages of the desktop app: GNU tar. To make the PNG icons
   again after a change of `packaging/desktop/icons/sandpit.svg`:
   `rsvg-convert` (package `librsvg2-bin`) and
@@ -637,7 +637,7 @@ These variables change the tests:
 | `SANDPIT_DESKTOP_E2E_BIN` | A folder with `sandpit-desktop`, `sandpit-desktop-e2e` and `sandpit-desktop-fake`. The tests then build none of them. |
 | `SANDPIT_DESKTOP_E2E_SHOTS` | A folder for the screenshots of the tests. The screenshots of `docs/desktop.md` come from this folder (`docs/images/desktop`). |
 | `SANDPIT_DESKTOP_E2E_ROOT` | Set it to `1` to run `TestDesktopRealDaemon` and `TestDesktopRealDisplay` as root, with a daemon that runs as root. Without it, the test runs only as a user that is not root, with a rootless daemon, because the app never runs as root. |
-| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon` or `runsc` a failure. |
+| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon`, `xdotool`, `xclip` or `runsc` a failure. |
 | `SANDPIT_TEST_REQUIRE_DBUS` | Set it to `1` to make a missing `dbus-daemon` a failure in the tests of the private bus. |
 | `SANDPIT_E2E_RUNSC`, `SANDPIT_E2E_UPSTREAM_CA`, `SANDPIT_E2E_TEMPLATE`, `SANDPIT_E2E_BIN` | The same as for the end-to-end tests. `TestDesktopRealDaemon` and `TestDesktopRealDisplay` use them. Without `SANDPIT_E2E_BIN`, the test builds `sandpit`, `sandpitd`, `sandpit-init` and `sandpit-vmm`. |
 

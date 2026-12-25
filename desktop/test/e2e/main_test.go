@@ -11,8 +11,9 @@
 //	cd desktop && go test -tags desktope2e -v -count=1 -timeout 30m ./test/e2e/...
 //
 // The tests need Xvfb and dbus-daemon, GTK 4 and WebKitGTK 6.0, and the
-// built front end (make desktop-frontend). The test package starts its own
-// Xvfb server, so it does not need xvfb-run. Each test starts its own
+// built front end (make desktop-frontend). TestDesktopTerminalClipboard
+// also needs xdotool and xclip. The test package starts its own Xvfb
+// server, so it does not need xvfb-run. Each test starts its own
 // private bus (package dbustest), with a fake tray watcher and a fake
 // notification server where the test needs them.
 //
@@ -33,8 +34,8 @@
 //   - SANDPIT_DESKTOP_E2E_SHOTS: a folder for the screenshots of the
 //     tests (PNG files). The screenshots of docs/desktop.md come from
 //     this folder (docs/images/desktop).
-//   - SANDPIT_E2E_REQUIRE: when it is 1, a missing Xvfb, dbus-daemon or
-//     runsc is a failure and not a skip.
+//   - SANDPIT_E2E_REQUIRE: when it is 1, a missing Xvfb, dbus-daemon,
+//     xdotool, xclip or runsc is a failure and not a skip.
 //   - SANDPIT_TEST_REQUIRE_DBUS: when it is 1, a missing dbus-daemon is a
 //     failure (package dbustest).
 //

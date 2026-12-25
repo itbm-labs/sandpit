@@ -443,15 +443,13 @@ await waitFor(() => norm(($('[data-testid="screen-sandbox"]') || {}).textContent
 	t.Log("the terminal ran the commands")
 
 	// 3. The Network tab shows the denied lookup and the denied
-	// connection. A network rule does not change a DNS query, so Allow on
-	// the row of the lookup shows an error. Allow on the row of the
+	// connection. A network rule does not change a DNS query, so the row
+	// of the lookup has no Allow button. Allow on the row of the
 	// connection makes a rule for the sandbox.
 	a.Go(t, "/sandboxes/"+sb.Id+"/network", "screen-sandbox")
 	a.Eval(t, "main", `const denied = (dns) => $$('[data-testid="network-row"][data-decision="deny"]').find((r) => norm(r.textContent).includes("example.com") && (norm(r.cells[3].textContent) === "dns") === dns);
 const lookup = await waitFor(() => denied(true), 30000, "a denied lookup of example.com");
-click($$("button", lookup).find((b) => norm(b.textContent) === "Allow"));
-await waitFor(() => norm($('[data-testid="network-tab"]').textContent).includes("Cannot add the rule"), 10000, "the error of a rule for a lookup");
-if ($('[data-testid="rule-made"]')) throw new Error("a rule for a lookup was made");
+if ($("button", lookup)) throw new Error("the row of a lookup has a button: " + norm(lookup.textContent));
 const conn = await waitFor(() => denied(false), 30000, "a denied connection to example.com");
 click($$("button", conn).find((b) => norm(b.textContent) === "Allow"));
 await waitFor(() => $('[data-testid="rule-made"]'), 10000, "the note of the new rule");
@@ -475,7 +473,7 @@ return true;`)
 
 	// 4. The Changes tab shows the new file. Apply copies it to the host.
 	a.Go(t, "/sandboxes/"+sb.Id+"/diff", "screen-sandbox")
-	a.Eval(t, "main", `const row = () => $$('[data-testid="change-row"]').find((r) => norm(r.textContent).includes("desktop-e2e.txt"));
+	a.Eval(t, "main", `const row = () => $$('[data-testid="change-row"]').find((r) => (r.dataset.path || "").endsWith("desktop-e2e.txt"));
 await waitFor(async () => {
   if (row()) return true;
   const refresh = byText("button", "Refresh", $('[data-testid="diff-tab"]'));
@@ -483,9 +481,9 @@ await waitFor(async () => {
   await sleep(1000);
   return row();
 }, 60000, "the change of desktop-e2e.txt");
-click($('input[type="checkbox"]', row()));
+click($('[data-testid="change-tick"]', row()));
 await sleep(100);
-click(byText("button", "Show the patch of the selection"));
+click(row());
 await waitFor(() => norm(($('[data-testid="patch"]') || {}).textContent).includes("+hello from the sandbox"), 15000, "the patch");
 click(byText("button", "Apply selected"));
 const dialog = await waitFor(() => $$("[role=dialog], dialog[open]").find((d) => byText("button", "Apply", d)), 5000, "the dialog of the apply");
