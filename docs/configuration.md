@@ -47,9 +47,16 @@ you.
 | `sandpit settings ls` | Lists the keys, their values and the source of each value. `--changed` lists only the keys with a value that is not the default. `--wide` also shows the default and when a change applies. |
 | `sandpit settings get KEY` | Prints one value, for example for a script. |
 | `sandpit settings set KEY VALUE...` | Changes one key. Give the items of a list as more than one `VALUE`. |
+| `sandpit settings set KEY --value-stdin` | Changes one key to the value on stdin. In a terminal, the command asks for the value with no echo. |
 | `sandpit settings unset KEY...` | Removes keys or groups of keys from the file. |
 | `sandpit settings edit` | Opens the file in your editor (`$VISUAL` or `$EDITOR`). The command checks the file before it saves it. |
 | `sandpit settings path` | Prints the path of the file. |
+
+For a value with a password, for example a proxy URL such as
+`http://user:password@proxy.example.com:3128`, use `--value-stdin` or
+`sandpit settings edit`. A value on the command line stays in the history
+of your shell, and the other users of the computer can see it in the list
+of the processes.
 
 The source of a value is one of these:
 
@@ -736,6 +743,7 @@ read the XDG variables there.
 | `<runtime>/sandpitd-remote.sock` | The remote socket (`remote.ssh`). Each request on it needs a token. On Windows, it is the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>`. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |
 | `<config>/sandpitd.lock`, `<data>/sandpitd.lock`, `<state>/sandpitd.lock` | The locks of the running daemon, with its process ID and its socket. They stay, empty, after the daemon stops. |
+| `<config>/.settings.yaml.lock` | The lock of `settings.yaml`. The daemon and the `sandpit settings` commands take it for each change, so that no change gets lost. It stays, empty, after a change. |
 | `<runtime>/sb/<id>/` | The sockets, the logs and the runtime files of each running sandbox. |
 | The organisation policy folder | The signed policy bundle of your organisation and the public keys that the daemon trusts. An administrator owns this folder, and it is not in the folders of the user: `/etc/sandpit/org-policy` on Linux, `/Library/Application Support/Sandpit/org-policy` on macOS and `%ProgramData%\Sandpit\org-policy` on Windows. In a release build, no variable changes it. |
 

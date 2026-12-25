@@ -201,6 +201,37 @@ func TestSettingsSetErrors(t *testing.T) {
 	has(t, h.errs(), "Warning: settings: unknown backend. The old state stays in use.", "the daemon did not accept the settings file")
 }
 
+// TestSettingsSetStdin checks a value that must not be on the command line.
+func TestSettingsSetStdin(t *testing.T) {
+	const proxy = "http://bob:hunter2@proxy.example.com:3128"
+	h := localHarness(t)
+	h.stdin = strings.NewReader(proxy + "\r\n")
+	h.mustRun(0, "settings", "set", "network.upstream_proxy", "--value-stdin")
+	has(t, h.settingsText(), "upstream_proxy: "+proxy+"\n")
+	h.stdin = strings.NewReader("[/bin/a, /bin/b]\n")
+	h.mustRun(0, "settings", "set", "hooks.start", "--value-stdin")
+	has(t, h.out(), "hooks.start: /bin/a, /bin/b")
+	h.mustRun(125, "settings", "set", "docker", "true", "--value-stdin")
+	has(t, h.errs(), "with --value-stdin, give only the KEY")
+	h.mustRun(125, "settings", "set", "--value-stdin", "dokcer")
+	has(t, h.errs(), `the settings have no key "dokcer"`)
+	h.stdin = strings.NewReader(strings.Repeat("x", 300<<10))
+	h.mustRun(1, "settings", "set", "backend", "--value-stdin")
+	has(t, h.errs(), "the value is longer than")
+
+	h = localHarness(t)
+	h.term.isTerm, h.term.password = true, proxy
+	h.mustRun(0, "settings", "set", "network.upstream_proxy", "--value-stdin")
+	has(t, h.settingsText(), "upstream_proxy: "+proxy+"\n")
+	has(t, h.errs(), "Value for network.upstream_proxy (no echo): ")
+	if strings.Contains(h.out()+h.errs(), "hunter2") {
+		t.Errorf("the output has the password:\n%s%s", h.out(), h.errs())
+	}
+	h.term.password = ""
+	h.mustRun(1, "settings", "set", "docker", "--value-stdin")
+	has(t, h.errs(), "no value: the settings file did not change")
+}
+
 // The commands work when the daemon does not run, and they make the folder.
 func TestSettingsNoDaemon(t *testing.T) {
 	h := newHarness(t)

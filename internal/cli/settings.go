@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +198,8 @@ func settingsError(err error) error {
 			hint = "Use " + strings.Join(ke.Near, " or ") + "."
 		}
 		return &sandpitError{msg: ke.Error(), hint: hint}
+	case errors.Is(err, config.ErrFileChanged), errors.Is(err, config.ErrLocked):
+		return &sandpitError{msg: err.Error(), hint: "Run the command again."}
 	}
 	return &sandpitError{msg: err.Error()}
 }
@@ -335,8 +338,9 @@ not have the passwords and the tokens.`,
 }
 
 func (a *app) settingsSetCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "set KEY VALUE...",
+	var fromStdin bool
+	cmd := &cobra.Command{
+		Use:   "set KEY {VALUE... | --value-stdin}",
 		Short: "Change a setting",
 		Long: `Set writes the value of one key to the settings file, and makes the daemon
 read the file again.
@@ -345,29 +349,85 @@ Give the items of a list as more than one VALUE. Put -- before a VALUE that
 starts with "-". A list of entries, for example event_sinks, is one VALUE in
 YAML or JSON. For a long value, use "sandpit settings edit".
 
+A VALUE on the command line stays in the history of your shell, and the other
+users of this computer can see it in the list of the processes. So for a value
+with a password, for example the URL of a proxy, use --value-stdin: the
+command then reads the VALUE from stdin. In a terminal, it asks for the VALUE
+with no echo.
+
 An entry of a map has its name after the key: agents.claude, or
 credentials.rate_limits.anthropic.`,
 		Example: `  sandpit settings set approvals.enabled true
   sandpit settings set resources.memory 8GiB
   sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
   sandpit settings set agents.claude registry.example.com/team/claude-code:1
-  sandpit settings set event_sinks '[{"name": "local", "type": "jsonl", "path": "/home/me/events.jsonl"}]'`,
+  sandpit settings set event_sinks '[{"name": "local", "type": "jsonl", "path": "/home/me/events.jsonl"}]'
+  sandpit settings set network.upstream_proxy --value-stdin`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				if k, v, ok := strings.Cut(args[0], "="); ok {
 					return usagef(cmd, "put a space between the key and the value: sandpit settings set %s %s", shellWord(k), shellWord(v))
 				}
 			}
-			if len(args) < 2 {
+			switch {
+			case fromStdin && len(args) != 1:
+				return usagef(cmd, "with --value-stdin, give only the KEY")
+			case !fromStdin && len(args) < 2:
 				return usagef(cmd, "give a KEY and a VALUE; to remove a key, use sandpit settings unset")
 			}
 			return nil
 		},
 		ValidArgsFunction: completeSettings(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.changeSettings(cmd, api.SettingsChange{Set: &[]api.SettingValue{{Key: args[0], Values: args[1:]}}})
+			values := args[1:]
+			if fromStdin {
+				// Look at the name before the question.
+				if _, err := config.FindKey(args[0]); err != nil {
+					return settingsError(err)
+				}
+				v, err := a.readSetting(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				values = []string{v}
+			}
+			return a.changeSettings(cmd, api.SettingsChange{Set: &[]api.SettingValue{{Key: args[0], Values: values}}})
 		},
 	}
+	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the VALUE from stdin, or ask for it with no echo in a terminal")
+	return cmd
+}
+
+// maxSettingInput is the largest VALUE that settings set reads from stdin.
+// Package config has a lower limit for one key.
+const maxSettingInput = 256 << 10
+
+// readSetting reads the value of the key from stdin, or from a prompt with no
+// echo in a terminal.
+func (a *app) readSetting(ctx context.Context, key string) (string, error) {
+	if a.canAsk() {
+		ctx, cancel := a.signalContext(ctx)
+		defer cancel()
+		b, err := a.readNoEcho(ctx, "Value for "+key+" (no echo): ")
+		defer wipe(b)
+		if err != nil {
+			return "", err
+		}
+		v := strings.TrimSpace(string(b))
+		if v == "" {
+			return "", &cmdError{msg: "no value: the settings file did not change"}
+		}
+		return v, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(a.stdin, maxSettingInput+1))
+	defer wipe(b)
+	switch {
+	case err != nil:
+		return "", &cmdError{msg: "read the value from stdin: " + err.Error()}
+	case len(b) > maxSettingInput:
+		return "", &cmdError{msg: fmt.Sprintf("the value is longer than %d bytes", maxSettingInput)}
+	}
+	return string(bytes.TrimSuffix(bytes.TrimSuffix(b, []byte("\n")), []byte("\r"))), nil
 }
 
 func (a *app) settingsUnsetCmd() *cobra.Command {
