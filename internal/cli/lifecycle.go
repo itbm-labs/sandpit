@@ -362,6 +362,16 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	return req, a.buildKitFolders(cmd, deref(req.Kits))
 }
 
+// workspaceHint returns the hint for a PATH that is not a folder. Many
+// users give the task for the agent as an argument.
+func workspaceHint(cmd *cobra.Command) string {
+	hint := "The argument after the agent is the folder for the sandbox. Give a folder that exists."
+	if cmd.Flags().Lookup("prompt") != nil {
+		hint += " To give the agent a task, use --prompt."
+	}
+	return hint
+}
+
 // parseCreate is buildCreate without the build of the kit folders: the kits
 // of the request have the references that the user gave.
 func (a *app) parseCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
@@ -440,10 +450,10 @@ func (a *app) parseCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		}
 		fi, err := os.Stat(p)
 		if err != nil {
-			return req, &cmdError{msg: fmt.Sprintf("workspace %s: %v", p, errors.Unwrap(err))}
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s: %v", p, errors.Unwrap(err)), hint: workspaceHint(cmd)}
 		}
 		if !fi.IsDir() {
-			return req, &cmdError{msg: fmt.Sprintf("workspace %s is not a folder", p)}
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s is not a folder", p), hint: workspaceHint(cmd)}
 		}
 		req.Workspace = &p
 		var mounts []api.Mount
