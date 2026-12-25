@@ -303,9 +303,9 @@ func checkIgnore(t *testing.T, files map[string]string, paths []string, fold boo
 		return string(out)
 	}
 	run("", "init", "-q")
-	if fold {
-		run("", "config", "core.ignoreCase", "true")
-	}
+	// git init sets core.ignoreCase on a disk that ignores the case, for
+	// example on macOS.
+	run("", "config", "core.ignoreCase", strconv.FormatBool(fold))
 	for p, data := range files {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
 			t.Fatal(err)

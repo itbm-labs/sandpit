@@ -170,6 +170,48 @@ func TestCheckSensitiveSystems(t *testing.T) {
 }
 
 // A user with no home folder has "/" or nothing as home.
+func TestHoldsSystems(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("the paths of Linux and macOS do not have the separator of this system")
+	}
+	for _, tc := range []struct {
+		goos, dir, p string
+		want         bool
+	}{
+		{"linux", "/Users/sam", "/Users/sam/x", true},
+		{"linux", "/Users/sam", "/Users/samuel", false},
+		{"linux", "/Users/sam", "/users/sam/x", false},
+		{"linux", "/Users/sam", "/System/Volumes/Data/Users/sam", false},
+		{"darwin", "/Users/sam", "/users/SAM/x", true},
+		{"darwin", "/Users/sam", "/System/Volumes/Data/Users/sam", true},
+		{"darwin", "/system/volumes/data/Users/sam", "/Users/sam/x", true},
+		{"darwin", "/System/Volumes/Data", "/Users/sam", true},
+		{"darwin", "/System/Volumes/Data/", "/Users/sam", true},
+		{"darwin", "/Users/sam/x", "/System/Volumes/Data/Users/sam", false},
+		{"darwin", "/System/Volumes/Database", "/Users/sam", false},
+	} {
+		if got := holds(tc.goos, tc.dir, tc.p); got != tc.want {
+			t.Errorf("%s: holds(%q, %q) = %v, want %v", tc.goos, tc.dir, tc.p, got, tc.want)
+		}
+	}
+}
+
+// A folder that does not exist yet can be below a link.
+func TestHoldsMissing(t *testing.T) {
+	base := realOr(t.TempDir())
+	home, link := filepath.Join(base, "home"), filepath.Join(base, "link")
+	if err := os.Mkdir(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	none := filepath.Join(link, "none", "sandpit")
+	if !Holds(home, none) || !Holds(none, filepath.Join(home, "none", "sandpit", "x")) || Holds(filepath.Join(home, "other"), none) {
+		t.Error("the link in the path of a folder that does not exist is not found")
+	}
+}
+
 func TestCheckSensitiveNoHome(t *testing.T) {
 	dir := t.TempDir()
 	if s := CheckSensitive(dir, []string{"", "/", "relative"}); s != nil {

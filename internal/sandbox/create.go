@@ -2203,11 +2203,11 @@ func (m *manager) checkProtected(real string) *Error {
 			"the folder %s has a network path or a device path, which a sandbox cannot use", cleanText(real, 256))
 	}
 	for _, d := range m.protected {
-		if within(real, d) {
+		if workspace.Holds(d, real) {
 			return newError(CodeForbidden, "Use a folder outside the Sandpit folders.",
 				"the folder %s is in the Sandpit folder %s, which a sandbox must not see", real, d)
 		}
-		if within(d, real) {
+		if workspace.Holds(real, d) {
 			return m.holdsProtected(real, d)
 		}
 	}

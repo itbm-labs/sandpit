@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -721,6 +722,28 @@ func TestWgetTerminal(t *testing.T) {
 	})
 }
 
+// TestFunctionNames checks that a shell has no alias and no command of its own
+// with the name of a function of the script: an alias wins over a function.
+// The ksh of macOS has the alias redirect, for example.
+func TestFunctionNames(t *testing.T) {
+	names := regexp.MustCompile(`(?m)^([a-z_0-9]+)\(\) \{$`)
+	each(t, func(t *testing.T, sh []string) {
+		h := newHost(t, newServer(t), sh)
+		found := names.FindAllStringSubmatch(h.script, -1)
+		if len(found) < 20 {
+			t.Fatalf("the script has %d functions", len(found))
+		}
+		text := ""
+		for _, f := range found {
+			// A command in PATH gives its path: a function wins over it.
+			text += "command -v " + f[1] + " | grep -v '^/'\n"
+		}
+		if out, _ := h.runText(text + "exit\n"); out != "" {
+			t.Errorf("the shell has these names already:\n%s", out)
+		}
+	})
+}
+
 // TestRedirectAddress checks the addresses that a redirect can have.
 func TestRedirectAddress(t *testing.T) {
 	each(t, func(t *testing.T, sh []string) {
@@ -749,7 +772,7 @@ func TestRedirectAddress(t *testing.T) {
 		} {
 			text := functions + "\nLC_ALL=C log=$HOME/log protocols='" + c.protocols + "'\n" +
 				"printf '  HTTP/1.1 302 Found\\r\\n  Location: %s\\r\\n0 redirections exceeded.\\n' " + quote(c.to) + " >\"$log\"\n" +
-				"redirect " + quote(c.from) + " 2>/dev/null || echo refused\nexit\n"
+				"next_address " + quote(c.from) + " 2>/dev/null || echo refused\nexit\n"
 			want := c.want
 			if want == "" {
 				want = "refused\n"

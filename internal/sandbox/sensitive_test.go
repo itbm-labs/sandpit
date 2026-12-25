@@ -16,7 +16,8 @@ import (
 // the home folder of the process.
 func testHome(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
+	// The messages have real paths.
+	home := realTempDir(t)
 	for _, d := range []string{".ssh", "code/app"} {
 		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
 			t.Fatal(err)
@@ -113,13 +114,20 @@ func TestSensitiveMountWorktree(t *testing.T) {
 // accept it, and the message says so.
 func TestHomeHoldsSandpit(t *testing.T) {
 	home := testHome(t)
-	te := newTestEnv(t)
-	te.mi.protected = append(te.mi.protected, filepath.Join(home, ".local", "share", "sandpit"))
-	_, err := te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: home, AllowSensitive: true})
-	xerr := wantCode(t, err, CodeForbidden)
-	if xerr.Reason != "" || !strings.Contains(xerr.Message, "is your home folder") || !strings.Contains(xerr.Message, "It also holds the Sandpit folder") ||
-		!strings.Contains(xerr.Hint, "--mode mountless") || strings.Contains(xerr.Hint, "allow") {
-		t.Errorf("error = %+v", xerr)
+	link := filepath.Join(realTempDir(t), "home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	// The Sandpit folder does not exist yet, and its path can have a link.
+	for _, h := range []string{home, link} {
+		te := newTestEnv(t)
+		te.mi.protected = append(te.mi.protected, filepath.Join(h, ".local", "share", "sandpit"))
+		_, err := te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: home, AllowSensitive: true})
+		xerr := wantCode(t, err, CodeForbidden)
+		if xerr.Reason != "" || !strings.Contains(xerr.Message, "is your home folder") || !strings.Contains(xerr.Message, "It also holds the Sandpit folder") ||
+			!strings.Contains(xerr.Hint, "--mode mountless") || strings.Contains(xerr.Hint, "allow") {
+			t.Errorf("%s: error = %+v", h, xerr)
+		}
 	}
 }
 

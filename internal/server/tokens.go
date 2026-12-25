@@ -589,6 +589,13 @@ func worktreeInRoots(roots []string, ws, branch string) bool {
 	if err != nil {
 		return false
 	}
+	if info.CommonDir != info.GitDir {
+		// The .git file of a linked worktree can have a path with a symbolic
+		// link. Git makes the new folder next to the real main work tree.
+		if info.CommonDir, err = realPath(info.CommonDir); err != nil {
+			return false
+		}
+	}
 	// A part of the branch name can be a symbolic link in the folder.
 	folder := workspace.WorktreeFolder(info, branch)
 	if !insideRoots(roots, filepath.Dir(workspace.WorktreeFolder(info, "x"))) || !insideRoots(roots, folder) {

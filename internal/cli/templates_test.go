@@ -413,8 +413,8 @@ func TestTemplateLsNames(t *testing.T) {
 // sends an absolute path.
 func TestTemplateRelativePath(t *testing.T) {
 	h := newHarness(t)
-	dir := h.workspace("out")
-	tar := filepath.Join(h.wd, "image.tar")
+	h.workspace("out")
+	dir, tar := filepath.Join(h.wd, "out"), filepath.Join(h.wd, "image.tar")
 	if err := os.WriteFile(tar, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
