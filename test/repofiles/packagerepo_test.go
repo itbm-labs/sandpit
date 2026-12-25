@@ -105,6 +105,13 @@ func mustRun(t *testing.T, name string, args ...string) string {
 // the private key.
 func packageKey(t *testing.T) string {
 	t.Helper()
+	return packageKeyOf(t, false)
+}
+
+// packageKeyOf is packageKey. With extended, the private key is expired, and
+// only the public key has a later date.
+func packageKeyOf(t *testing.T, extended bool) string {
+	t.Helper()
 	// gpg-agent cannot use a long path for its socket.
 	dir, err := os.MkdirTemp("", "spkey")
 	if err != nil {
@@ -120,8 +127,20 @@ func packageKey(t *testing.T) string {
 	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mustRun(t, "gpg", "--homedir", home, "--batch", "--quiet", "--passphrase", "", "--quick-generate-key", "Test <test@example.com>", "rsa3072", "sign", "1y")
+	generate := []string{"--homedir", home, "--batch", "--quiet", "--passphrase", "", "--quick-generate-key", "Test <test@example.com>", "rsa3072", "sign", "1y"}
+	if extended {
+		generate = append([]string{"--faked-system-time", "20200101T000000"}, generate...)
+	}
+	mustRun(t, "gpg", generate...)
 	private := mustRun(t, "gpg", "--homedir", home, "--batch", "--armor", "--export-secret-keys")
+	if extended {
+		keys := mustRun(t, "gpg", "--homedir", home, "--batch", "--with-colons", "--list-keys")
+		m := regexp.MustCompile(`(?m)^fpr:+([0-9A-F]+):`).FindStringSubmatch(keys)
+		if m == nil {
+			t.Fatalf("no fingerprint in\n%s", keys)
+		}
+		mustRun(t, "gpg", "--homedir", home, "--batch", "--quiet", "--quick-set-expire", m[1], "2y")
+	}
 	public := filepath.Join(dir, "public.asc")
 	if err := os.WriteFile(public, []byte(mustRun(t, "gpg", "--homedir", home, "--batch", "--armor", "--export")), 0o644); err != nil {
 		t.Fatal(err)
@@ -179,6 +198,22 @@ func TestPackageKey(t *testing.T) {
 		if code != 1 || out != "" || !strings.Contains(errOut, tc.want) {
 			t.Errorf("%s: exit %d, output %q, error %q", tc.name, code, out, errOut)
 		}
+	}
+}
+
+// TestExtendedPackageKey checks that a new expiry date in packages.asc is
+// sufficient: the secret stays the same, and the users get the new date.
+func TestExtendedPackageKey(t *testing.T) {
+	needTools(t, "gpg", "gpgconf", "dpkg-deb")
+	packageKeyOf(t, true)
+	dir := t.TempDir()
+	deb := buildDeb(t, dir, "1.2.3", "amd64")
+	if code, _, errOut := script(t, dir, "package-repository.sh", "apt", "out", deb); code != 0 {
+		t.Fatalf("exit %d\n%s", code, errOut)
+	}
+	keys := mustRun(t, "gpg", "--batch", "--with-colons", "--show-keys", filepath.Join(dir, "out", "sandpit-packages.asc"))
+	if !strings.Contains(keys, "pub:-:") {
+		t.Errorf("the public key for the users is not good:\n%s", keys)
 	}
 }
 
@@ -437,27 +472,31 @@ func TestCompareSignedPackage(t *testing.T) {
 		}
 		return string(b) + content
 	}
-	build := func(data string) string {
+	// The SBOM of a package has the SHA-256 of the package (packaging/sbom).
+	build := func(data, module string) string {
 		dir := t.TempDir()
-		list := fmt.Sprintf("%x  a.rpm\n", sha256.Sum256([]byte(data)))
-		for name, text := range map[string]string{"a.rpm": data, "checksums.txt": list} {
+		sbom := fmt.Sprintf("{\"documentNamespace\": \"a.rpm-%x\", \"name\": \"%s\"}\n", sha256.Sum256([]byte(data)), module)
+		list := fmt.Sprintf("%x  a.rpm\n%x  a.rpm.sbom.json\n", sha256.Sum256([]byte(data)), sha256.Sum256([]byte(sbom)))
+		for name, text := range map[string]string{"a.rpm": data, "a.rpm.sbom.json": sbom, "checksums.txt": list} {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
 		return dir
 	}
-	published := build(rpm("a long signature with 41 bytes in its data", "content"))
+	published := build(rpm("a long signature with 41 bytes in its data", "content"), "cobra")
 	for _, tt := range []struct {
-		data string
-		code int
-		want string
+		data, module string
+		code         int
+		want         string
 	}{
-		{rpm("x", "content"), 0, "same       a.rpm (without the signature)"},
-		{rpm("x", "Content"), 1, "DIFFERENT  a.rpm"},
-		{"not a package", 1, "DIFFERENT  a.rpm"},
+		{rpm("x", "content"), "cobra", 0, "same       a.rpm (without the signature)"},
+		{rpm("x", "content"), "cobra", 0, "all 2 files are the same"},
+		{rpm("x", "content"), "other", 1, "DIFFERENT  a.rpm.sbom.json"},
+		{rpm("x", "Content"), "cobra", 1, "DIFFERENT  a.rpm\n"},
+		{"not a package", "cobra", 1, "DIFFERENT  a.rpm\n"},
 	} {
-		code, out, errOut := script(t, t.TempDir(), "release-compare.sh", published, build(tt.data))
+		code, out, errOut := script(t, t.TempDir(), "release-compare.sh", published, build(tt.data, tt.module))
 		if code != tt.code || !strings.Contains(out, tt.want) {
 			t.Errorf("exit %d, want %d and the text %q\n%s%s", code, tt.code, tt.want, out, errOut)
 		}

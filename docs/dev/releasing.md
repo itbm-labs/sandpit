@@ -162,7 +162,8 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 16. AUR package (`aur`): after a final release, `scripts/aur-package.sh`
     writes the files of `sandpit-bin`. The run keeps them as the artefact
     `sandpit-bin-aur`. The job pushes them only with the secret
-    `SANDPIT_AUR_KEY`. See [Turn on the AUR package](#turn-on-the-aur-package).
+    `SANDPIT_AUR_KEY`, and only when the AUR has no newer version. See
+    [Turn on the AUR package](#turn-on-the-aur-package).
 
 The jobs 9 to 11 are off. The repository variable
 `SANDPIT_RELEASE_SDK=true` turns them on. The jobs use trusted publishing,
@@ -265,8 +266,9 @@ Linux with Docker or Podman, Go, `syft` at the version of `release.yml`,
    ```
 
 The script tells which files are the same. Your build has no key, so its `.rpm`
-packages have no signature. The script compares them without the signature. For a file that is different, it
-names the parts that differ. `not built` is not an error: it is the name of a
+packages have no signature. The script compares them without the signature, and
+their SBOMs without the SHA-256 of the package. For a file that is different,
+it names the parts that differ. `not built` is not an error: it is the name of a
 file that this build does not make, for example a macOS file. Without `syft`,
 your build has no `.sbom.json` files.
 
@@ -305,8 +307,8 @@ sandbox runs.
 
 The workflow `release-dry-run.yml` does the same each week, and when a file of
 the release changes. It uses the real guest artefacts, and it tests the
-packages on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora and Rocky Linux 9,
-for amd64 and arm64. To run it now:
+packages on Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora and Rocky
+Linux 9, for amd64 and arm64. To run it now:
 
 ```console
 $ gh workflow run release-dry-run.yml --ref my-branch
@@ -360,6 +362,13 @@ belong to the public key, the release stops too.
 
 Do not change the key without a need. Users with the old `sandpit.sources` or
 the old key in `rpm` must get the new one by hand.
+
+The key of the first step does not expire. When your key has an expiry date, the
+release shows a warning 120 days before it. To extend the key, import the
+private key, run the command `gpg --quick-set-expire FINGERPRINT 2y`, and write
+and commit `packages.asc` again as in step 2. You do not need to change the
+secret. Users with the old `sandpit.sources` must download the file again before
+the old date.
 
 The job `dnf-repository` replaces files in the pre-release with the tag
 `dnf/repodata`. Do not delete this release. When GitHub makes the releases of

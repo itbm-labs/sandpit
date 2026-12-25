@@ -194,10 +194,10 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     env:
-      # The oldest and the newest version of each distribution in
-      # docs/install.md. The images are tags and not digests: a package must
-      # install on the present state of each distribution.
-      IMAGES: ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 fedora:latest rockylinux:9
+      # Versions of each distribution in docs/install.md, also the oldest one.
+      # The images are tags and not digests: a package must install on the
+      # present state of each distribution.
+      IMAGES: ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13 fedora:latest rockylinux:9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -254,4 +254,4 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends createrepo-c dnf gpg gpg-agent rpm
       - name: Make the repositories and install from them
-        run: SANDPIT_REPOSITORY_TESTS=1 go test ./test/repofiles -v -run 'TestPackageKey|TestAptRepository|TestDNFRepository|TestCompareSignedPackage|TestAURPackage'
+        run: SANDPIT_REPOSITORY_TESTS=1 go test ./test/repofiles -v -run 'TestPackageKey|TestExtendedPackageKey|TestAptRepository|TestDNFRepository|TestCompareSignedPackage|TestAURPackage'

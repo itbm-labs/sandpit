@@ -85,7 +85,9 @@ prepare_key() {
 	want=$(gpg --batch --with-colons --show-keys "$PUBLIC_KEY" | fingerprint)
 	[ "$got" = "$want" ] || die "the key of the secret SANDPIT_PACKAGE_KEY has the fingerprint $got, but $PUBLIC_KEY has $want." \
 		"Users could not install the packages."
-	# The public key in the repository tells the users how long the key is good.
+	# The public key in the repository tells how long the key is good. The secret
+	# can have an earlier date.
+	gpg --batch --quiet --import "$PUBLIC_KEY" </dev/null
 	expires=$(gpg --batch --with-colons --show-keys "$PUBLIC_KEY" | awk -F: '$1 == "pub" { print $7; exit }')
 	now=$(date +%s)
 	if [ -n "$expires" ] && [ "$expires" -le "$now" ]; then
