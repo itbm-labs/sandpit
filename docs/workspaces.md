@@ -940,6 +940,10 @@ directory that the sandbox can write:
 - each other Git repository in the workspace folders and in read-write
   mounts, also a repository that the agent makes while the sandbox runs.
 
+The disks of macOS and Windows usually ignore the letter case of a name. Git on
+the host then opens a folder with the name `.GIT` as `.git`, so the daemon also
+guards such a folder.
+
 In clone mode, the sandbox cannot write the host repository. The host
 makes the mount at `/run/sandbox/source` read-only, and root in the
 sandbox cannot change it. So only the Git repositories in read-write extra

@@ -1157,6 +1157,12 @@ Rules:
   Git directory, then gives the content to `GuardConfig.Keep`, and removes the
   renamed file only when `Keep` has the copy. A stop of the daemon between two
   steps leaves the file under the new name.
+- The search compares names as the file system does. When a folder has no `.git`,
+  but an entry that differs only in the letter case or that has a character
+  outside ASCII, `gitEntry` asks the file system for `.git`. It does the same for
+  `HEAD`, `objects` and `refs` of a bare repository. The guard opens all other
+  names through the file system, and compares the names of file events with no
+  regard to the letter case.
 - The guard edits a config file only with `editGitConfig`. It reads its own
   result again, and gives up when a variable is not as it must be. It writes a
   temporary file and renames it.

@@ -578,15 +578,18 @@ func (g *guard) match(name string) (d *dirGuard, sub bool) {
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
+		// The event has the name on disk, which can be "Hooks" on a file
+		// system that ignores the letter case.
 		rel = filepath.ToSlash(rel)
-		if rel == "." || rel == hooksName || strings.HasPrefix(rel, hooksName+"/") {
+		first, _, _ := strings.Cut(rel, "/")
+		if rel == "." || strings.EqualFold(first, hooksName) {
 			return d, false
 		}
-		if rel == "modules" || rel == "worktrees" {
+		if strings.EqualFold(rel, "modules") || strings.EqualFold(rel, "worktrees") {
 			return d, true
 		}
 		for _, c := range configFiles {
-			if rel == c || strings.HasPrefix(rel, c+".") {
+			if strings.EqualFold(rel, c) || len(rel) > len(c) && strings.EqualFold(rel[:len(c)+1], c+".") {
 				return d, false
 			}
 		}
