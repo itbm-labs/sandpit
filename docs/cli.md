@@ -769,6 +769,41 @@ $ sandpit policy check https://api.github.com/user --method POST
 $ sandpit policy check registry.npmjs.org:443 --sandbox claude-my-app
 ```
 
+### sandpit policy connections
+
+List the open network connections.
+
+```text
+sandpit policy connections [flags]
+```
+
+Aliases: `conns`.
+
+Connections lists the network connections that are open now, oldest first,
+with the time since the start and the bytes until now. SENT is the data from
+the sandbox, and RECEIVED is the data to the sandbox.
+
+The policy log (sandpit policy log) shows an allowed connection only after its
+end. Use this command to find a connection that runs for a long time, for
+example a WebSocket, a download or the answer of a model.
+
+For a TLS connection that the gateway decrypts, the list has the connection
+and each request that runs in it. A request has its method and its path in
+DETAILS.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Show only the connections of this sandbox. |
+
+Examples:
+
+```console
+$ sandpit policy connections
+$ sandpit policy connections --sandbox claude-my-app --format json
+```
+
 ### sandpit policy deny
 
 Deny hosts with a policy rule.

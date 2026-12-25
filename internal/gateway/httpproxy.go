@@ -748,7 +748,7 @@ func hostLabel(ri *reqInfo) string {
 type countWriter struct {
 	http.ResponseWriter
 	status int
-	n      int64
+	n      atomic.Int64
 	// busy is the time (Unix nanoseconds) when the write or the flush that
 	// runs began, or 0.
 	busy atomic.Int64
@@ -775,7 +775,7 @@ func (w *countWriter) Write(b []byte) (int, error) {
 	w.begin()
 	n, err := w.ResponseWriter.Write(b)
 	w.end()
-	w.n += int64(n)
+	w.n.Add(int64(n))
 	return n, err
 }
 
@@ -1048,23 +1048,34 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = &countBody{ReadCloser: r.Body}
 		r.Body = body
 	}
-	// The record is written also when the reverse proxy aborts the
-	// handler with a panic.
-	defer func() {
+	// live writes the state of the request into its record.
+	live := func(rec *audit.Record) {
 		ri.mu.Lock()
-		p.pins.release(ri.pin)
+		defer ri.mu.Unlock()
 		if ri.addrDec != nil {
 			rec.RuleID = ri.addrDec.RuleID
 			rec.Reason = ri.addrDec.Reason
 		}
+		if ri.remote.IsValid() {
+			rec.IP = ri.remote.String()
+		}
+		if body != nil {
+			rec.BytesSent = body.n.Load()
+		}
+		rec.BytesSent += ri.upSent.Load()
+		rec.BytesReceived = cw.n.Load() + ri.upRecv.Load()
+	}
+	// The record is written also when the reverse proxy aborts the
+	// handler with a panic.
+	defer func() {
+		live(&rec)
+		ri.mu.Lock()
+		p.pins.release(ri.pin)
 		denied := ri.denied != nil
 		if denied {
 			rec.Decision = string(policy.Deny)
 			rec.RuleID = ri.denied.ruleID
 			rec.Reason = ri.denied.reason
-		}
-		if ri.remote.IsValid() {
-			rec.IP = ri.remote.String()
 		}
 		if ri.scrubE != nil {
 			rec.Reason = cleanText(rec.Reason+" "+ri.scrubE.Error(), 1000)
@@ -1074,11 +1085,6 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rec.Status == 0 && ri.upgraded.Load() {
 			rec.Status = http.StatusSwitchingProtocols
 		}
-		if body != nil {
-			rec.BytesSent = body.n.Load()
-		}
-		rec.BytesSent += ri.upSent.Load()
-		rec.BytesReceived = cw.n + ri.upRecv.Load()
 		rec.DurationMS = time.Since(start).Milliseconds()
 		if ri.oauth.Load() && !denied {
 			rec.Reason = cleanText(rec.Reason+" The gateway handled the OAuth endpoint, so the guest got no real token.", 1000)
@@ -1092,6 +1098,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.audit(rec)
 	}()
+	defer f.opened(rec, start, live)()
 	ctx, cancel := f.requestContext(r)
 	defer cancel()
 	stopWatch := cw.watch(guestWriteStall, cancel)
@@ -1239,8 +1246,11 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	var protos http.Protocols
 	protos.SetHTTP1(true)
 	protos.SetHTTP2(true)
+	live := func(r *audit.Record) { r.BytesSent, r.BytesReceived = cc.read.Load(), cc.written.Load() }
+	remove := f.opened(rec, f.start, live)
 	f.serveHTTP(tc, tracked.done, p, protos)
-	rec.BytesSent, rec.BytesReceived = cc.read.Load(), cc.written.Load()
+	remove()
+	live(&rec)
 	rec.DurationMS = time.Since(f.start).Milliseconds()
 	f.audit(rec)
 }

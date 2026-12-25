@@ -69,6 +69,7 @@ const cases: Case[] = [
   { op: "checkPolicy", status: 200, call: (s) => s.checkPolicy({ host: "x.test" } as never), path: "/v1/policy/check", body: { host: "x.test" } },
   { op: "getPolicyLogOCSF", status: 200, call: (s) => s.policyLogOCSF({ sandbox: "sb1", decision: "deny", limit: 2 }).then(readAll), path: "/v1/policy/log/ocsf", query: "sandbox=sb1&decision=deny&limit=2" },
   { op: "getPolicyLog", status: 200, call: (s) => s.policyLog({ limit: 3 }), path: "/v1/policy/log", query: "limit=3" },
+  { op: "listPolicyConnections", status: 200, call: (s) => s.policyConnections({ sandbox: "sb1" }), path: "/v1/policy/connections", query: "sandbox=sb1" },
   { op: "listSecrets", status: 200, call: (s) => s.listSecrets(), path: "/v1/secrets" },
   { op: "putSecret", status: 200, call: (s) => s.putSecret("global", "anthropic", "v1"), path: "/v1/secrets/global/anthropic", body: { value: "v1" } },
   { op: "deleteSecret", status: 204, call: (s) => s.deleteSecret("global", "anthropic"), path: "/v1/secrets/global/anthropic" },

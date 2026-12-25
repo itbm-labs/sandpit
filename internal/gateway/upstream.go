@@ -611,7 +611,9 @@ func (t *UpstreamTransport) track(c net.Conn, u *upstream, start time.Time, remo
 		who = " The MCP gateway of the daemon opened this connection, not the guest."
 	}
 	r.Reason = cleanText(strings.TrimSpace(r.Reason+who), 1000)
-	return &upstreamConn{Conn: c, t: t, rec: r, start: start}
+	uc := &upstreamConn{Conn: c, t: t, rec: r, start: start}
+	uc.remove = t.g.state(t.sb.ID).open.add(r, start, uc.live)
+	return uc
 }
 
 // upstreamConn is an upstream connection of an UpstreamTransport. It
@@ -625,6 +627,12 @@ type upstreamConn struct {
 
 	read, written atomic.Int64
 	once          sync.Once
+	// remove takes the connection out of the open connections.
+	remove func()
+}
+
+func (c *upstreamConn) live(r *audit.Record) {
+	r.BytesSent, r.BytesReceived = c.written.Load(), c.read.Load()
 }
 
 func (c *upstreamConn) Read(p []byte) (int, error) {
@@ -642,9 +650,9 @@ func (c *upstreamConn) Write(p []byte) (int, error) {
 func (c *upstreamConn) Close() error {
 	err := c.Conn.Close()
 	c.once.Do(func() {
+		c.remove()
 		r := c.rec
-		r.BytesSent = c.written.Load()
-		r.BytesReceived = c.read.Load()
+		c.live(&r)
 		r.DurationMS = time.Since(c.start).Milliseconds()
 		// A record of an allowed connection has no rate limit, as for
 		// the other paths: the upstream connection limit bounds them.

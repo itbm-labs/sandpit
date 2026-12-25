@@ -747,6 +747,7 @@ through the API. See [Show the screen of a sandbox](display.md).
 | Remove all user rules of a scope | `DELETE /v1/policy/rules?sandbox=NAME` |
 | Check a destination | `POST /v1/policy/check` |
 | Read the policy log | `GET /v1/policy/log?sandbox=NAME&decision=deny&limit=100` |
+| List the open connections | `GET /v1/policy/connections?sandbox=NAME` |
 | Read the policy log as OCSF records | `GET /v1/policy/log/ocsf?sandbox=NAME&decision=deny&limit=1000` |
 | Get the organisation policy | `GET /v1/policy/org` |
 | Read the organisation policy bundle again | `POST /v1/policy/org/reload` |
@@ -1679,6 +1680,7 @@ endpoints:
 | Export and import a sandbox | `ExportManifest(ctx, id)`, `ExportSandbox(ctx, id, client.ExportOptions{...})`, `CheckImport(ctx, api.SandboxImportCheck{...})`, `ImportSandbox(ctx, r, client.ImportOptions{...})` |
 | Move a sandbox to another daemon | `client.Move(ctx, src, dst, name, client.MoveOptions{...})` |
 | Get or load again the organisation policy | `OrgPolicy(ctx)`, `ReloadOrgPolicy(ctx)` |
+| List the open connections | `PolicyConnections(ctx, sandbox)` |
 | Read the policy log or the events as OCSF | `PolicyLogOCSF(ctx, params)`, `OCSFEvents(ctx, filter)` |
 | List the event sinks, or set the credential of a sink | `EventSinks(ctx)`, `PutEventSinkCredential(ctx, name, api.EventSinkCredential{...})` |
 | Use a credential helper | `SetSecretHelper(ctx, scope, name, api.SecretHelperRef{...})`, `SecretHelpers(ctx)`, `SecretHelperKeys(ctx, name)` |

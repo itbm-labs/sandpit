@@ -833,6 +833,33 @@ paths:
                 type: array
                 items: {$ref: "#/components/schemas/NetworkRecord"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/policy/connections:
+    get:
+      tags: [policy]
+      operationId: listPolicyConnections
+      x-sandpit-scope: read
+      summary: List the open connections of the sandboxes, oldest first.
+      description: |
+        The policy log has an allowed connection only after its end. This
+        list has the connections and the HTTP requests that the gateway
+        allowed and that did not end yet. For a TLS connection that the
+        gateway decrypts, it has the connection and each request that runs.
+        It does not have the connections of `host-port@1` and of published
+        ports. For each sandbox, it has at most 1000 connections, the oldest
+        ones.
+      parameters:
+        - name: sandbox
+          in: query
+          schema: {type: string}
+      responses:
+        "200":
+          description: The open connections.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/NetworkConnection"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/secrets:
     get:
       tags: [secrets]
@@ -2902,6 +2929,25 @@ components:
         mcp_server: {type: string, description: "The MCP server of an `mcp` record, as `<scope>/<name>`."}
         mcp_tool: {type: string, description: "The tool of a `tools/call` request of an `mcp` record."}
         mcp_method: {type: string, description: "The MCP method of an `mcp` record, for example `tools/call`."}
+    NetworkConnection:
+      type: object
+      description: |
+        An open connection of a sandbox, or an HTTP request that runs. The
+        host name, the method and the path come from the sandbox.
+      required: [started_at, sandbox, host, port, path_type, rule_id, bytes_sent, bytes_received, duration_ms]
+      properties:
+        started_at: {type: string, format: date-time}
+        sandbox: {type: string}
+        host: {type: string, description: "The host name, or the address when the gateway does not know the name."}
+        ip: {type: string, description: The address of the server. It is not set when the gateway does not know it.}
+        port: {type: integer}
+        path_type: {$ref: "#/components/schemas/PathType"}
+        rule_id: {type: string, description: "The rule that allowed the connection, or a built-in ID."}
+        bytes_sent: {type: integer, format: int64, description: The bytes from the sandbox until now.}
+        bytes_received: {type: integer, format: int64, description: The bytes to the sandbox until now.}
+        duration_ms: {type: integer, format: int64, description: The time since the start.}
+        method: {type: string, description: The HTTP method. Set only for a request.}
+        path: {type: string, description: The HTTP path. Set only for a request.}
     Secret:
       type: object
       required: [scope, name, kind]

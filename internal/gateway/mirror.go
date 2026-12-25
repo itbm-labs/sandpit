@@ -117,6 +117,18 @@ func (rq *mirrorReq) setRemote(label string, port uint16, ip netip.Addr) {
 	rq.mu.Unlock()
 }
 
+// live writes the registry of the request into the record of an open
+// connection, when the mirror asked one.
+func (rq *mirrorReq) live(r *audit.Record) {
+	rq.mu.Lock()
+	defer rq.mu.Unlock()
+	if rq.allow == nil {
+		return
+	}
+	r.Host, r.Port, r.RuleID = cleanText(rq.allow.label, 260), rq.allow.port, rq.allow.dec.RuleID
+	r.IP = addrString(rq.remote)
+}
+
 // setAccess keeps the Access that the mirror gives at the end of the
 // request.
 func (rq *mirrorReq) setAccess(a mirror.Access) {
@@ -420,6 +432,13 @@ func (f *flow) serveMirrorRequest(w http.ResponseWriter, r *http.Request, h http
 	defer stopWatch()
 	// The record is written also when the handler panics.
 	defer f.auditMirror(rq, r, cw)
+	open := f.record(audit.PathMirror, netconf.MirrorName, netip.Addr{}, netconf.MirrorPort, policy.Decision{Action: policy.Allow, RuleID: ruleMirror})
+	open.Method = cleanText(r.Method, 32)
+	open.Path = cleanText(requestPath(r), 2048)
+	defer f.opened(open, rq.start, func(rec *audit.Record) {
+		rq.live(rec)
+		rec.BytesReceived = cw.n.Load()
+	})()
 	h.ServeHTTP(cw, r.WithContext(ctx))
 }
 
@@ -574,7 +593,7 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 	rec.Method = cleanText(r.Method, 32)
 	rec.Path = cleanText(requestPath(r), 2048)
 	rec.Status = cw.status
-	rec.BytesReceived = cw.n
+	rec.BytesReceived = cw.n.Load()
 	rec.DurationMS = time.Since(rq.start).Milliseconds()
 	if hops > 0 {
 		rec = f.audit(rec)

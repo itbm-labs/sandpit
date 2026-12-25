@@ -243,8 +243,11 @@ func (f *flow) splice(guest, up net.Conn, u *upstream, pt audit.PathType) {
 		lg.upData = func() bool { return cc.read.Load() > 0 }
 		up = cc
 	}
-	sent, received := splice(f.ctx, guest, up, spliceIdle)
-	r.BytesSent, r.BytesReceived = sent, received
+	var n byteCount
+	remove := f.opened(r, f.start, n.live)
+	splice(f.ctx, guest, up, spliceIdle, &n)
+	remove()
+	n.live(&r)
 	r.DurationMS = time.Since(f.start).Milliseconds()
 	if lg != nil && lg.blocked.Load() {
 		r.Decision = string(policy.Deny)

@@ -25,7 +25,7 @@ Host patterns: example.com, example.com:443, *.example.com (one level),
 **.example.com (any depth), 10.1.2.3:22, 192.168.50.0/24:5432,
 host.sandpit.internal:8080.`
 	cmd.AddCommand(a.policyInitCmd(), a.policyLsCmd(), a.policyRuleCmd(api.RuleDecisionAllow), a.policyRuleCmd(api.RuleDecisionDeny),
-		a.policyRmCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyResetCmd(), a.policyOrgCmd())
+		a.policyRmCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyConnectionsCmd(), a.policyResetCmd(), a.policyOrgCmd())
 	return cmd
 }
 

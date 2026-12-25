@@ -231,6 +231,13 @@ CASES = [
         [("sandbox", "sb1"), ("decision", "deny"), ("limit", "2")],
     ),
     Case("get_policy_log", 200, lambda s: s.policy_log(limit=3), "/v1/policy/log", [("limit", "3")]),
+    Case(
+        "list_policy_connections",
+        200,
+        lambda s: s.policy_connections(sandbox="sb1"),
+        "/v1/policy/connections",
+        [("sandbox", "sb1")],
+    ),
     Case("list_secrets", 200, lambda s: s.list_secrets(), "/v1/secrets"),
     Case(
         "put_secret",

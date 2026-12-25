@@ -202,9 +202,9 @@ func (gatewayAddr) String() string  { return "gateway" }
 // error, the end of ctx, or no data in either direction for idle, ends
 // both. When the guest has ended its side, one write to the guest that
 // waits for guestWriteStall also ends both: a half-closed guest that takes
-// no data, or a guest connection that the helper closed. It returns the
-// bytes sent from the guest to the upstream and the bytes received.
-func splice(ctx context.Context, guest, up net.Conn, idle time.Duration) (sent, received int64) {
+// no data, or a guest connection that the helper closed. n counts the bytes
+// sent from the guest to the upstream and the bytes received.
+func splice(ctx context.Context, guest, up net.Conn, idle time.Duration, n *byteCount) {
 	s := &spliceState{}
 	s.last.Store(time.Now().UnixNano())
 	s.abortFn = func() {
@@ -221,18 +221,17 @@ func splice(ctx context.Context, guest, up net.Conn, idle time.Duration) (sent, 
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		sent = s.copy(up, guest, idle, nil)
+		s.copy(up, guest, idle, nil, &n.sent)
 		s.guestEnded.Store(true)
 		_ = guest.SetWriteDeadline(time.Now().Add(min(idle, guestWriteStall)))
 	}()
 	go func() {
 		defer wg.Done()
-		received = s.copy(guest, up, idle, &s.guestEnded)
+		s.copy(guest, up, idle, &s.guestEnded, &n.received)
 	}()
 	wg.Wait()
 	_ = guest.Close()
 	_ = up.Close()
-	return sent, received
 }
 
 type spliceState struct {
@@ -249,10 +248,10 @@ func (s *spliceState) abort() { s.once.Do(s.abortFn) }
 
 // copy copies from src to dst until the end of src. A read that waits for
 // idle with no data in either direction ends the copy with abort. A write
-// waits at most idle, or guestWriteStall once stall is set.
-func (s *spliceState) copy(dst, src net.Conn, idle time.Duration, stall *atomic.Bool) int64 {
+// waits at most idle, or guestWriteStall once stall is set. total counts the
+// bytes that dst took.
+func (s *spliceState) copy(dst, src net.Conn, idle time.Duration, stall *atomic.Bool, total *atomic.Int64) {
 	buf := make([]byte, 32<<10)
-	var total int64
 	writeLimit := func() time.Duration {
 		if stall != nil && stall.Load() {
 			return min(idle, guestWriteStall)
@@ -271,17 +270,17 @@ func (s *spliceState) copy(dst, src net.Conn, idle time.Duration, stall *atomic.
 				_ = dst.SetWriteDeadline(time.Now().Add(writeLimit()))
 			}
 			w, werr := dst.Write(buf[:n])
-			total += int64(w)
+			total.Add(int64(w))
 			if werr != nil {
 				s.abort()
-				return total
+				return
 			}
 		}
 		if err == nil {
 			continue
 		}
 		if s.aborted.Load() {
-			return total
+			return
 		}
 		if isTimeout(err) && time.Since(time.Unix(0, s.last.Load())) < idle {
 			continue // The other direction has data.
@@ -290,10 +289,10 @@ func (s *spliceState) copy(dst, src net.Conn, idle time.Duration, stall *atomic.
 			if closeWrite(dst) != nil {
 				s.abort()
 			}
-			return total
+			return
 		}
 		s.abort()
-		return total
+		return
 	}
 }
 

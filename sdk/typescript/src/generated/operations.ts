@@ -79,6 +79,7 @@ export const operations = {
   listKitGrants: { method: "GET", path: "/v1/kits/grants", scope: "read", idempotencyKey: false },
   listKits: { method: "GET", path: "/v1/kits", scope: "read", idempotencyKey: false },
   listMcpServers: { method: "GET", path: "/v1/mcp/servers", scope: "read", idempotencyKey: false },
+  listPolicyConnections: { method: "GET", path: "/v1/policy/connections", scope: "read", idempotencyKey: false },
   listPolicyRules: { method: "GET", path: "/v1/policy/rules", scope: "read", idempotencyKey: false },
   listPorts: { method: "GET", path: "/v1/sandboxes/{id}/ports", scope: "read", idempotencyKey: false },
   listSandboxes: { method: "GET", path: "/v1/sandboxes", scope: "read", idempotencyKey: false },

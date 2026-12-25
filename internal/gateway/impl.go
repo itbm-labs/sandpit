@@ -127,6 +127,8 @@ type sbState struct {
 	limiter auditLimiter
 	// records limits the lookups of DNS records other than addresses.
 	records tokenBucket
+	// open holds the open connections.
+	open openConns
 
 	dropMu    sync.Mutex
 	lastDrop  time.Time

@@ -500,6 +500,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/policy/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the open connections of the sandboxes, oldest first.
+         * @description The policy log has an allowed connection only after its end. This
+         *     list has the connections and the HTTP requests that the gateway
+         *     allowed and that did not end yet. For a TLS connection that the
+         *     gateway decrypts, it has the connection and each request that runs.
+         *     It does not have the connections of `host-port@1` and of published
+         *     ports. For each sandbox, it has at most 1000 connections, the oldest
+         *     ones.
+         */
+        get: operations["listPolicyConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/secrets": {
         parameters: {
             query?: never;
@@ -2388,6 +2414,42 @@ export interface components {
             mcp_tool?: string;
             /** @description The MCP method of an `mcp` record, for example `tools/call`. */
             mcp_method?: string;
+        };
+        /**
+         * @description An open connection of a sandbox, or an HTTP request that runs. The
+         *     host name, the method and the path come from the sandbox.
+         */
+        NetworkConnection: {
+            /** Format: date-time */
+            started_at: string;
+            sandbox: string;
+            /** @description The host name, or the address when the gateway does not know the name. */
+            host: string;
+            /** @description The address of the server. It is not set when the gateway does not know it. */
+            ip?: string;
+            port: number;
+            path_type: components["schemas"]["PathType"];
+            /** @description The rule that allowed the connection, or a built-in ID. */
+            rule_id: string;
+            /**
+             * Format: int64
+             * @description The bytes from the sandbox until now.
+             */
+            bytes_sent: number;
+            /**
+             * Format: int64
+             * @description The bytes to the sandbox until now.
+             */
+            bytes_received: number;
+            /**
+             * Format: int64
+             * @description The time since the start.
+             */
+            duration_ms: number;
+            /** @description The HTTP method. Set only for a request. */
+            method?: string;
+            /** @description The HTTP path. Set only for a request. */
+            path?: string;
         };
         Secret: {
             scope: string;
@@ -4746,6 +4808,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetworkRecord"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPolicyConnections: {
+        parameters: {
+            query?: {
+                sandbox?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkConnection"][];
                 };
             };
             default: components["responses"]["Error"];

@@ -578,6 +578,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The OAuth logins on the host (secret login) and the revoke of
 		// an OAuth record at secret rm.
 		OAuth: om,
+		// GET /v1/policy/connections.
+		Connections: gw,
 		// The size of the cache of the mirror (system info, df) and
 		// DELETE /v1/system/mirror.
 		Mirror: d.mirror,

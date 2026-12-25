@@ -321,6 +321,15 @@ func (g *Gateway) HandleStream(ctx context.Context, sb *Sandbox, h helperproto.S
 	g.impl.handleStream(ctx, sb, h, conn)
 }
 
+// Connections returns the open connections of a sandbox, or of all sandboxes
+// when sandbox is empty, oldest first: the connections and the HTTP requests
+// that the gateway allowed and that did not end yet. The audit log has them
+// after their end. Each record has the start as its time, and the bytes and
+// the duration until now. A TLS connection that the gateway decrypts is in
+// the list, and also each of its requests that runs. For each sandbox, the
+// list has at most MaxOpenListed connections.
+func (g *Gateway) Connections(sandbox string) []audit.Record { return g.impl.connections(sandbox) }
+
 // Forget drops the DNS map of a sandbox.
 func (g *Gateway) Forget(sandboxID string) { g.impl.forget(sandboxID) }
 

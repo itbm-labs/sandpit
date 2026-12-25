@@ -183,7 +183,7 @@ func (f *flow) serveMCPRequest(w http.ResponseWriter, r *http.Request, h http.Ha
 		// No header value and no path: the path can name a server, and
 		// the log has no guest data that it does not need.
 		f.log.Debug("gateway: MCP gateway request", "method", cleanText(r.Method, 32), "status", cw.status,
-			"bytes", cw.n, "stalled", cw.stalled.Load(), "duration", time.Since(start).Round(time.Millisecond))
+			"bytes", cw.n.Load(), "stalled", cw.stalled.Load(), "duration", time.Since(start).Round(time.Millisecond))
 	}()
 	h.ServeHTTP(cw, r.WithContext(ctx))
 }

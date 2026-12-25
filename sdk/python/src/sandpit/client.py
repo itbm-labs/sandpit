@@ -49,6 +49,7 @@ from ._generated.models import (
     McpLoginRequest,
     McpServer,
     McpServerSpec,
+    NetworkConnection,
     NetworkRecord,
     Operation,
     OrgPolicy,
@@ -1117,6 +1118,13 @@ class Client(_Common):
         """
         return self._execute(_ops.policy_log(sandbox, decision, since, limit))
 
+    def policy_connections(self, *, sandbox: str | None = None) -> list[NetworkConnection]:
+        """List the open connections of a sandbox, or of all sandboxes, oldest first.
+
+        The policy log has a connection only after its end.
+        """
+        return self._execute(_ops.policy_connections(sandbox))
+
     def policy_log_ocsf(
         self,
         *,
@@ -1854,6 +1862,10 @@ class AsyncClient(_Common):
     ) -> list[NetworkRecord]:
         """List the network decision records, newest last."""
         return await self._execute(_ops.policy_log(sandbox, decision, since, limit))
+
+    async def policy_connections(self, *, sandbox: str | None = None) -> list[NetworkConnection]:
+        """List the open connections, oldest first. See Client.policy_connections."""
+        return await self._execute(_ops.policy_connections(sandbox))
 
     async def policy_log_ocsf(
         self,

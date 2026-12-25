@@ -53,6 +53,7 @@ from ._generated.api.policy import delete_policy_rules as _delete_policy_rules
 from ._generated.api.policy import get_policy as _get_policy
 from ._generated.api.policy import get_policy_log as _get_policy_log
 from ._generated.api.policy import get_policy_log_ocsf as _get_policy_log_ocsf
+from ._generated.api.policy import list_policy_connections as _list_policy_connections
 from ._generated.api.policy import list_policy_rules as _list_policy_rules
 from ._generated.api.policy import update_policy as _update_policy
 from ._generated.api.ports import list_ports as _list_ports
@@ -133,6 +134,7 @@ from ._generated.models import (
     McpServerList,
     McpServerSpec,
     MirrorClear,
+    NetworkConnection,
     NetworkRecord,
     Operation,
     OrgPolicy,
@@ -461,6 +463,11 @@ def policy_log(
         limit=_u(limit),
     )
     return _json(kw, 200, _list(NetworkRecord.from_dict))
+
+
+def policy_connections(sandbox: str | None) -> Call[list[NetworkConnection]]:
+    kw = _list_policy_connections._get_kwargs(sandbox=_u(sandbox))
+    return _json(kw, 200, _list(NetworkConnection.from_dict))
 
 
 def policy_log_ocsf(

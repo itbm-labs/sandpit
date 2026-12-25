@@ -275,6 +275,23 @@ func (c *Client) PolicyLog(ctx context.Context, params *api.GetPolicyLogParams) 
 	return *resp.JSON200, nil
 }
 
+// PolicyConnections lists the open connections of a sandbox, or of all sandboxes
+// when sandbox is empty, oldest first.
+func (c *Client) PolicyConnections(ctx context.Context, sandbox string) ([]api.NetworkConnection, error) {
+	params := &api.ListPolicyConnectionsParams{}
+	if sandbox != "" {
+		params.Sandbox = &sandbox
+	}
+	resp, err := c.api.ListPolicyConnectionsWithResponse(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
 // ListSecrets lists secret names and scopes. No call returns a value.
 func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
 	resp, err := c.api.ListSecretsWithResponse(ctx)

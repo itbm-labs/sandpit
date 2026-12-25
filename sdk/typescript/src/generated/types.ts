@@ -194,6 +194,9 @@ export type MirrorInfo = components["schemas"]["MirrorInfo"];
 /** The schema Mount of the API. */
 export type Mount = components["schemas"]["Mount"];
 
+/** The schema NetworkConnection of the API. */
+export type NetworkConnection = components["schemas"]["NetworkConnection"];
+
 /** The schema NetworkRecord of the API. */
 export type NetworkRecord = components["schemas"]["NetworkRecord"];
 

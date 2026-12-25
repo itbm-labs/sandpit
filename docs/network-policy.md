@@ -970,6 +970,24 @@ stream sends a `network.decision` event for each record. See
 [API](api.md#events). For a SIEM, Sandpit also gives the records in the
 OCSF format. See [OCSF export](#ocsf-export).
 
+### Open connections
+
+The policy log has an allowed connection only after its end, because the
+record has the bytes and the duration. To see the connections that are open
+now, use this command:
+
+```console
+$ sandpit policy connections --sandbox NAME
+```
+
+The table has the host, the rule that allowed the connection, the time since
+the start, and the bytes until now. For a TLS connection that the gateway
+decrypts, the table has the connection and also each request that runs. It
+does not have the connections of published ports and of `host-port@1`. For
+each sandbox, the list has at most 1000 connections, the oldest ones.
+
+The API gives the same list at `GET /v1/policy/connections`.
+
 ## OCSF export
 
 Sandpit can give the policy log and the events of the daemon as

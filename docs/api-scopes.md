@@ -47,6 +47,7 @@ port on a loopback address only.
 | `getPolicy` | GET | `/v1/policy` | `read` |
 | `updatePolicy` | PUT | `/v1/policy` | `admin` |
 | `checkPolicy` | POST | `/v1/policy/check` | `read` |
+| `listPolicyConnections` | GET | `/v1/policy/connections` | `read` |
 | `getPolicyLog` | GET | `/v1/policy/log` | `read` |
 | `getPolicyLogOCSF` | GET | `/v1/policy/log/ocsf` | `read` |
 | `getOrgPolicy` | GET | `/v1/policy/org` | `read` |

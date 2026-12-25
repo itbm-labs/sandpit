@@ -42,8 +42,9 @@ type spliceResult struct{ sent, received int64 }
 func startSplice(ctx context.Context, guest, up net.Conn, idle time.Duration) <-chan spliceResult {
 	ch := make(chan spliceResult, 1)
 	go func() {
-		s, r := splice(ctx, guest, up, idle)
-		ch <- spliceResult{s, r}
+		var n byteCount
+		splice(ctx, guest, up, idle, &n)
+		ch <- spliceResult{n.sent.Load(), n.received.Load()}
 	}()
 	return ch
 }

@@ -72,6 +72,10 @@ type Options struct {
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login
 	// endpoints answer 503 unavailable.
 	OAuth *oauth.Manager
+	// Connections gives the open connections of the sandboxes. The gateway
+	// implements it. With nil, GET /v1/policy/connections answers 503
+	// unavailable.
+	Connections ConnectionLister
 	// Mirror is the registry mirror of the daemon: GET /v1/system/info
 	// and GET /v1/system/df give the size of its cache, and DELETE
 	// /v1/system/mirror empties it. With nil, the system info has no

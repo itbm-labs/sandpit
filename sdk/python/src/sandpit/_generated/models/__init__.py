@@ -100,6 +100,7 @@ from .mcp_transport import McpTransport
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
 from .mount import Mount
+from .network_connection import NetworkConnection
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
 from .operation import Operation
@@ -310,6 +311,7 @@ __all__ = (
     "MirrorClear",
     "MirrorInfo",
     "Mount",
+    "NetworkConnection",
     "NetworkRecord",
     "NetworkRecordDecision",
     "Operation",

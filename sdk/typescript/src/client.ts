@@ -36,6 +36,7 @@ import type {
   McpLoginRequest,
   McpServer,
   McpServerSpec,
+  NetworkConnection,
   NetworkRecord,
   Operation,
   OrgPolicy,
@@ -215,6 +216,8 @@ export type ListPolicyRulesParams = Query<"listPolicyRules">;
 export type DeletePolicyRulesParams = Query<"deletePolicyRules">;
 /** The filters of policyLog. */
 export type PolicyLogParams = Query<"getPolicyLog">;
+/** The filter of policyConnections. */
+export type PolicyConnectionsParams = Query<"listPolicyConnections">;
 /** The filters of listHostMounts. */
 export type ListHostMountsParams = Query<"listHostMounts">;
 /** The filters of listVolumes. */
@@ -1044,6 +1047,15 @@ export class Sandpit {
   /** policyLog gets network decision records, newest last. */
   async policyLog(params: PolicyLogParams = {}, o: CallOptions = {}): Promise<NetworkRecord[]> {
     return this.#json(200, this.api.GET("/v1/policy/log", { params: { query: params }, signal: o.signal }));
+  }
+
+  /**
+   * policyConnections lists the open connections of a sandbox, or of all
+   * sandboxes, oldest first. The policy log has a connection only after its
+   * end.
+   */
+  async policyConnections(params: PolicyConnectionsParams = {}, o: CallOptions = {}): Promise<NetworkConnection[]> {
+    return this.#json(200, this.api.GET("/v1/policy/connections", { params: { query: params }, signal: o.signal }));
   }
 
   /**

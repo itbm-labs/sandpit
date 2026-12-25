@@ -101,6 +101,8 @@ type Server struct {
 	CheckResult *api.PolicyCheckResult
 	// LogRecords are the network decision records.
 	LogRecords []api.NetworkRecord
+	// Connections are the open connections.
+	Connections []api.NetworkConnection
 	// SecretValues hold the secret values by "<scope>/<name>". The fake
 	// never returns them in an answer.
 	SecretValues map[string]string
@@ -1046,6 +1048,19 @@ func (s *Server) GetPolicyLog(w http.ResponseWriter, _ *http.Request, params api
 			continue
 		}
 		out = append(out, rec)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ListPolicyConnections implements api.ServerInterface.
+func (s *Server) ListPolicyConnections(w http.ResponseWriter, _ *http.Request, params api.ListPolicyConnectionsParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.NetworkConnection{}
+	for _, c := range s.Connections {
+		if params.Sandbox == nil || c.Sandbox == *params.Sandbox {
+			out = append(out, c)
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
