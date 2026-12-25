@@ -18,9 +18,8 @@ import (
 )
 
 // The builder makes an image in a builder sandbox, so that the host needs
-// no Docker. template build and the first use of an official agent
-// template use it. The steps are the same for the local daemon and for a
-// remote daemon:
+// no Docker. template build and kit build use it. The steps are the same for
+// the local daemon and for a remote daemon:
 //
 //  1. The CLI makes a mountless builder sandbox from a base template that
 //     has Docker.

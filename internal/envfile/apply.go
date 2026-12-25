@@ -52,9 +52,9 @@ type ApplyOptions struct {
 	// Yes answers yes to each confirmation. It does not answer the
 	// questions for secret values.
 	Yes bool
-	// BeforeCreate, when set, runs before each create. For example, the
-	// CLI builds an official agent template that the host does not have.
-	BeforeCreate func(ctx context.Context, req api.SandboxCreate) error
+	// beforeCreate, when set, runs before each create. The tests use it to
+	// change the host between the plan and the create.
+	beforeCreate func(ctx context.Context, req api.SandboxCreate) error
 }
 
 // DownOptions change Down.
@@ -348,8 +348,8 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 	if err := checkPaths(it); err != nil {
 		return nil, err
 	}
-	if a.o.BeforeCreate != nil {
-		if err := a.o.BeforeCreate(ctx, it.Request); err != nil {
+	if a.o.beforeCreate != nil {
+		if err := a.o.beforeCreate(ctx, it.Request); err != nil {
 			return nil, err
 		}
 	}

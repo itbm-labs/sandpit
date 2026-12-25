@@ -582,7 +582,7 @@ func TestPlanDigestLinks(t *testing.T) {
 		t.Fatalf("sensitive %q", after.Item("web").Sensitive)
 	}
 	creates := 0
-	res, err := Apply(context.Background(), e.c, before, ApplyOptions{BeforeCreate: func(context.Context, api.SandboxCreate) error {
+	res, err := Apply(context.Background(), e.c, before, ApplyOptions{beforeCreate: func(context.Context, api.SandboxCreate) error {
 		creates++
 		return nil
 	}})
@@ -626,7 +626,7 @@ func TestApplyLinkDuringCreate(t *testing.T) {
 				return os.Symlink(outside, dir)
 			}
 			out := &fakeOutput{}
-			res, err := Apply(context.Background(), e.c, p, ApplyOptions{BeforeCreate: swap, Output: out})
+			res, err := Apply(context.Background(), e.c, p, ApplyOptions{beforeCreate: swap, Output: out})
 			if err == nil || !strings.Contains(err.Error(), "a symbolic link changed during the create") {
 				t.Fatalf("Apply: %v", err)
 			}

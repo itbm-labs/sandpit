@@ -717,19 +717,23 @@ and back.`,
 	}
 	cmd.Long += `
 
-With --official NAME, build builds the official agent template NAME from
-the files in the Sandpit binary, with no CONTEXT. The image gets the name
-of the official template, for example sandpit.invalid/claude-code:<hash>,
-and an older image with that name loses it. The first use of an agent does
-the same build. --base then sets the base image of the build, and -t and
---build-arg make a custom template from the official Dockerfile.`
+With --official NAME, build makes the official agent template NAME, with
+no CONTEXT. The daemon makes this template itself, with no builder sandbox,
+as at the first use of the agent. It also looks for a new base image. The
+image gets the name of the official template, for example
+sandpit.invalid/claude-code:<hash>, and an older image with that name loses
+it.
+
+With --official and -t, --build-arg, --keep or another --base, build builds
+the official Dockerfile in a builder sandbox. -t and --build-arg make a
+custom template, and --base sets the base image of the build.`
 	fs := cmd.Flags()
 	fs.StringVarP(&o.tag, "tag", "t", "", "name and tag of the image, for example my-template:1")
 	fs.StringVarP(&o.dockerfile, "file", "f", "", "path of the Dockerfile (default CONTEXT/Dockerfile)")
 	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default")
 	fs.StringArrayVar(&o.buildArgs, "build-arg", nil, "build argument K=V (repeatable)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
-	fs.StringVar(&o.official, "official", "", "build the official agent template NAME ("+officialNames()+")")
+	fs.StringVar(&o.official, "official", "", "make the official agent template NAME ("+officialNames()+")")
 	return cmd
 }
 

@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,10 +12,8 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/paths"
-	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // fakeTerm is a terminal for tests.
@@ -97,10 +94,6 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	srv := clienttest.New(t)
-	// The fake host has the official agent templates of this version, so
-	// that run and create do not build them. The tests of the first use
-	// remove them.
-	srv.Templates = builtOfficialTemplates(t)
 	base := t.TempDir()
 	h := &harness{
 		t:      t,
@@ -232,20 +225,4 @@ func (h *harness) workspace(name string) string {
 		h.t.Fatal(err)
 	}
 	return r
-}
-
-// builtOfficialTemplates returns the templates of a host that has built
-// each official agent template for the default base image.
-func builtOfficialTemplates(t *testing.T) []api.Template {
-	t.Helper()
-	var out []api.Template
-	for i, tp := range officialtemplates.All() {
-		ref, err := tp.Ref(officialtemplates.DefaultBaseImage())
-		if err != nil {
-			t.Fatal(err)
-		}
-		agent := tp.Agent
-		out = append(out, api.Template{Id: fmt.Sprintf("0fc1a1%06d", i), Ref: ref, Digest: fmt.Sprintf("sha256:%064x", i+1), SizeBytes: 1 << 30, Agent: &agent})
-	}
-	return out
 }

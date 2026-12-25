@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
-	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
@@ -228,9 +227,6 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 		Output:   out,
 		Recreate: o.recreate,
 		Yes:      o.yes,
-		BeforeCreate: func(ctx context.Context, req api.SandboxCreate) error {
-			return a.ensureOfficial(ctx, c, req)
-		},
 	})
 	out.flush()
 	if res != nil {

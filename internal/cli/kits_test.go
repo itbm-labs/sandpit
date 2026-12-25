@@ -779,10 +779,6 @@ func TestKitHostMounts(t *testing.T) {
 
 func TestCreateKits(t *testing.T) {
 	h := newHarness(t)
-	// The host has no official template. A sandbox with kits needs none.
-	h.srv.Lock()
-	h.srv.Templates = nil
-	h.srv.Unlock()
 	h.mustRun(0, "create", "claude", "--name", "box",
 		"--kit", "acme/kit:1,region=eu,tags=a,b", "--kit", "acme/tools:2",
 		"--reject-capability", "volume@1",

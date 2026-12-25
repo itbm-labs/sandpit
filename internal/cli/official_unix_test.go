@@ -12,9 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/itbm-labs/sandpit/pkg/api"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 func TestLockFile(t *testing.T) {
@@ -37,13 +34,13 @@ func TestLockFile(t *testing.T) {
 	unlock2()
 }
 
-// A second command waits for the build of the first one, and then does
-// not build.
-func TestFirstUseWaitsForLock(t *testing.T) {
+// A second builder of the same official template waits for the end of the
+// first one.
+func TestOfficialBuilderWaitsForLock(t *testing.T) {
 	h := newHarness(t)
-	base := officialtemplates.DefaultBaseImage()
+	base := "registry.example.com/sandpit/base:7"
 	ref := mustOfficialRef(t, "claude-code", base)
-	b, _ := firstUse(t, h, base, ref)
+	b, _ := officialHost(t, h, base, ref)
 
 	// The other command holds the lock.
 	if err := os.MkdirAll(h.paths.RuntimeDir, 0o700); err != nil {
@@ -56,14 +53,14 @@ func TestFirstUseWaitsForLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan int, 1)
-	go func() { done <- h.run("create", "claude", "--mode", "mountless", "--name", "c1", "--no-start") }()
+	go func() { done <- h.run("template", "build", "--official", "claude-code", "--base", base) }()
 	waitUntil(t, "the wait message", func() bool {
 		return strings.Contains(h.errs(), "Another sandpit command builds the claude-code template. This command waits until that build ends.")
 	})
-	// The other command imports the template and ends.
-	h.srv.Lock()
-	h.srv.Templates = append(h.srv.Templates, api.Template{Id: "0fc1a1000001", Ref: ref, Digest: "sha256:" + strings.Repeat("cd", 32)})
-	h.srv.Unlock()
+	if len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 {
+		t.Errorf("the command does not wait: %q", h.errs())
+	}
+	// The other command ends.
 	unlock()
 	select {
 	case code := <-done:
@@ -71,15 +68,10 @@ func TestFirstUseWaitsForLock(t *testing.T) {
 			t.Fatalf("exit %d: %s", code, h.errs())
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the create does not end")
+		t.Fatal("the build does not end")
 	}
-	if len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 {
-		t.Errorf("the create builds: %q", h.errs())
-	}
-	var got api.SandboxCreate
-	h.body("POST", "/v1/sandboxes", &got)
-	if got.Name == nil || *got.Name != "c1" {
-		t.Errorf("create body = %+v", got)
+	if len(b.commands()) != 2 || len(builderCreates(t, h)) != 1 {
+		t.Errorf("commands %q", b.commands())
 	}
 
 	// A signal stops the wait.
@@ -88,7 +80,7 @@ func TestFirstUseWaitsForLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	go func() { done <- h.run("create", "codex", "--mode", "mountless", "--name", "x1", "--no-start") }()
+	go func() { done <- h.run("template", "build", "--official", "codex", "--base", base) }()
 	waitUntil(t, "the wait message", func() bool { return strings.Contains(h.errs(), "builds the codex template") })
 	waitUntil(t, "the signal", func() bool { return h.signal(os.Interrupt) })
 	select {
@@ -97,7 +89,7 @@ func TestFirstUseWaitsForLock(t *testing.T) {
 			t.Fatalf("exit %d: %s", code, h.errs())
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the create does not end")
+		t.Fatal("the build does not end")
 	}
 }
 

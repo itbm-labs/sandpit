@@ -127,7 +127,7 @@ func TestApplyTwice(t *testing.T) {
 	pr := &fakePrompter{value: secretValue}
 	out := &fakeOutput{}
 	var before []api.SandboxCreate
-	opts := ApplyOptions{Prompter: pr, Output: out, BeforeCreate: func(_ context.Context, req api.SandboxCreate) error {
+	opts := ApplyOptions{Prompter: pr, Output: out, beforeCreate: func(_ context.Context, req api.SandboxCreate) error {
 		before = append(before, req)
 		return nil
 	}}
@@ -144,7 +144,7 @@ func TestApplyTwice(t *testing.T) {
 		t.Fatalf("result item %+v", ri)
 	}
 	if len(before) != 1 || str(before[0].Name) != "web-dev" {
-		t.Fatalf("BeforeCreate calls %+v", before)
+		t.Fatalf("beforeCreate calls %+v", before)
 	}
 	if got := rec.list(); !slices.Equal(got, []string{"sh -c npm ci", "sh -c make build"}) {
 		t.Fatalf("commands %q", got)
@@ -525,7 +525,7 @@ func TestApplyBeforeCreateFails(t *testing.T) {
 	e := newTestEnv(t)
 	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude}\n")
 	boom := errors.New("no template")
-	_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{BeforeCreate: func(context.Context, api.SandboxCreate) error { return boom }})
+	_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{beforeCreate: func(context.Context, api.SandboxCreate) error { return boom }})
 	if !errors.Is(err, boom) {
 		t.Fatalf("Apply: %v", err)
 	}

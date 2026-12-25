@@ -127,23 +127,22 @@ func TestBuilderRemoteImport(t *testing.T) {
 	}
 }
 
-// The first use of an official agent template on a remote host builds it
-// the same way. The CLI cannot read the template store of the server, so
-// the build downloads the base image.
-func TestBuilderRemoteFirstUse(t *testing.T) {
+// A build of an official Dockerfile on a remote host works the same way.
+// The CLI cannot read the template store of the server, so the build
+// downloads the base image.
+func TestBuilderRemoteOfficial(t *testing.T) {
 	tmp := tempDir(t)
 	mh := newMappedHarness(t)
 	base := officialtemplates.DefaultBaseImage()
-	ref := mustOfficialRef(t, "claude-code", base)
-	b, _ := firstUse(t, mh.harness, base, ref)
-	mh.mustRun(0, "create", "claude", "--name", "c1", "--no-start")
+	b, _ := officialHost(t, mh.harness, base, "my-claude:1")
+	mh.mustRun(0, "template", "build", "--official", "claude-code", "-t", "my-claude:1")
 	if !strings.Contains(mh.errs(), "The build downloads the base image "+base+" again: the template store is on the server") {
 		t.Errorf("stderr = %q", mh.errs())
 	}
 	if cmds := b.commands(); len(cmds) != 2 || cmds[1][8] != "docker-image://"+base {
 		t.Errorf("commands = %q", cmds)
 	}
-	if imports := mh.srv.Imports(); len(imports) != 1 || imports[0].Tag != ref {
+	if imports := mh.srv.Imports(); len(imports) != 1 || imports[0].Tag != "my-claude:1" {
 		t.Fatalf("imports %+v", imports)
 	}
 	// The CLI asked the daemon for its settings, and read no settings

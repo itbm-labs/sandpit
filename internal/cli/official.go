@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,19 +25,24 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
-// The official agent templates are not published. The CLI builds an
-// official agent template at its first use: before run or create makes a
-// sandbox with the template, and with template build --official. The build
-// uses the machinery of template build: a builder sandbox from the base
-// image, BuildKit in the sandbox, the archive check and the import. The
-// builder runs the target of the template in the embedded bake file, as CI
-// does, and gives the copy of the base image in the template store to the
-// build as the build context "sandpit-base".
+// The official agent templates are not published. The daemon makes an
+// official agent template at its first use, with no Docker (see
+// internal/sandbox/official.go), so run and create do nothing special.
+// template build --official asks the daemon to make the template again.
+//
+// With a change that the daemon cannot make (a build argument, a name,
+// another base image) or with --keep, template build --official builds the
+// Dockerfile of the template with the machinery of template build: a
+// builder sandbox from the base image, BuildKit in the sandbox, the archive
+// check and the import. The builder runs the target of the template in the
+// embedded bake file, as CI does, and gives the copy of the base image in
+// the template store to the build as the build context "sandpit-base".
 
 // bakeScript builds one target of the embedded bake file and saves the
 // image. The values go as arguments of sh, not into the script, so that no
@@ -77,6 +83,11 @@ type daemonView struct {
 	settings config.Settings
 	arch     string
 	storeDir string
+	// version is the version of the daemon, or "" when it is not known.
+	version string
+	// noOfficial tells that the daemon is too old to make the official
+	// templates.
+	noOfficial bool
 }
 
 // daemonView asks the daemon for its system information and for its
@@ -95,6 +106,8 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 		if !c.Remote() {
 			v.storeDir = info.Paths["templates"]
 		}
+		v.version = info.Version
+		v.noOfficial = !slices.Contains(strs(info.Features), api.FeatureOfficialTemplates)
 	}
 	ds, err := c.DaemonSettings(ctx)
 	if err != nil {
@@ -118,96 +131,6 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 // settingsFor returns the settings of the daemon (see daemonView).
 func (a *app) settingsFor(ctx context.Context, c *client.Client) config.Settings {
 	return a.daemonView(ctx, c).settings
-}
-
-// ensureOfficial builds the official agent template that a create request
-// needs, when the template store does not have it. It finds the template
-// as the daemon does: the template of the request, the agents setting, or
-// the official agent template of the agent for templates.base_image. Only
-// the official template of this Sandpit version and base image can be
-// built; for any other reference, and for an existing sandbox, it does
-// nothing, and the daemon reports what is wrong.
-func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.SandboxCreate) error {
-	if req.Agent == "" {
-		return nil
-	}
-	// The cheap checks first: system info runs the backend checks of the
-	// daemon.
-	if req.Template != nil && strings.TrimSpace(*req.Template) != "" {
-		if _, _, ok := officialtemplates.ParseRef(*req.Template); !ok {
-			return nil
-		}
-	}
-	if sb, err := a.findSandbox(ctx, c, req); err != nil || sb != nil {
-		return nil
-	}
-	v := a.daemonView(ctx, c)
-	base := v.settings.BaseImage()
-	ref := ""
-	switch {
-	case req.Template != nil && strings.TrimSpace(*req.Template) != "":
-		ref = *req.Template
-	case strings.TrimSpace(v.settings.Agents[req.Agent]) != "":
-		ref = v.settings.Agents[req.Agent]
-	default:
-		tp, ok := officialtemplates.ForAgent(req.Agent)
-		if !ok {
-			return nil
-		}
-		r, err := tp.Ref(base)
-		if err != nil {
-			return nil
-		}
-		ref = r
-	}
-	name, _, ok := officialtemplates.ParseRef(ref)
-	if !ok || !officialtemplates.IsCurrent(ref, base) {
-		return nil
-	}
-	tp, _ := officialtemplates.Lookup(name)
-	if have, err := a.hasTemplate(ctx, c, ref); err != nil || have {
-		return err
-	}
-
-	ctx, cancel := a.signalContext(ctx)
-	defer cancel()
-	unlock, err := a.lockBuild(ctx, ref, tp.Name)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	// Another command can have built it while this one waited.
-	if have, err := a.hasTemplate(ctx, c, ref); err != nil || have {
-		return err
-	}
-	a.infof("Building the %s template. This happens once for each Sandpit version and can take some minutes.", tp.Name)
-	op, err := a.buildOfficial(ctx, c, v, tp, base, ref, nil, false)
-	if err != nil {
-		return err
-	}
-	if t := op.Template; t != nil {
-		a.infof("Built %s (template %s, %s).", clean(ref), clean(t.Id), humanSize(t.SizeBytes))
-	}
-	return nil
-}
-
-// hasTemplate tells if the template store has a template with the
-// reference ref.
-func (a *app) hasTemplate(ctx context.Context, c *client.Client, ref string) (bool, error) {
-	want, err := imageref.Normalise(strings.TrimSpace(ref))
-	if err != nil {
-		return false, nil
-	}
-	list, err := c.ListTemplates(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, t := range list {
-		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // templateDigest returns the digest of the template with the reference
@@ -300,6 +223,9 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	} else if err := checkTag(cmd, tag); err != nil {
 		return err
 	}
+	if !o.keep && officialtemplates.IsCurrent(tag, v.settings.BaseImage()) {
+		return a.makeOfficial(ctx, c, v, tp, tag)
+	}
 	if _, _, official := officialtemplates.ParseRef(tag); official {
 		unlock, err := a.lockBuild(ctx, tag, tp.Name)
 		if err != nil {
@@ -313,6 +239,35 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 		return err
 	}
 	return a.printBuilt(op, tag)
+}
+
+// makeOfficial asks the daemon to make the official agent template tp, with
+// the name ref, on the newest base image.
+func (a *app) makeOfficial(ctx context.Context, c *client.Client, v daemonView, tp officialtemplates.Template, ref string) error {
+	otherVersion := func() error {
+		e := &cmdError{
+			msg:  fmt.Sprintf("the daemon has version %s, which cannot make the official templates of this CLI (version %s)", clean(v.version), version.Version),
+			hint: "Start the daemon again, so that it has the version of the CLI: sandpit daemon stop, then sandpit daemon start",
+		}
+		if c.Remote() {
+			e.hint = "Install the Sandpit version of this CLI on the server, and start its daemon again."
+		}
+		return e
+	}
+	if v.noOfficial {
+		return otherVersion()
+	}
+	a.infof("Making the %s template.", tp.Name)
+	op, err := a.pullTemplate(ctx, c, ref)
+	if err != nil {
+		// The name is a hash of the template, so a daemon with another
+		// version does not know it.
+		if client.IsNotFound(err) && v.version != "" && v.version != version.Version {
+			return otherVersion()
+		}
+		return err
+	}
+	return a.printBuilt(op, ref)
 }
 
 // checkTag checks the -t value of template build. The registry host of

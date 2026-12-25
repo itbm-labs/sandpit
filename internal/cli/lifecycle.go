@@ -642,20 +642,11 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 	}
 }
 
-// createSandbox makes a sandbox, waits for it and shows its warnings. It
-// first builds the official agent template that the sandbox needs, when
-// the host does not have it (see ensureOfficial).
-//
-// The image of a sandbox with kits comes from its workload kit, so it
-// needs no official template. When its kits need a kit approval, the wait
-// shows the new permissions and asks (see waitKitOp).
+// createSandbox makes a sandbox, waits for it and shows its warnings. When
+// its kits need a kit approval, the wait shows the new permissions and asks
+// (see waitKitOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	hasKits := req.Kits != nil && len(*req.Kits) > 0
-	if !hasKits {
-		if err := a.ensureOfficial(ctx, c, req); err != nil {
-			return nil, err
-		}
-	}
 	what := "Creating the sandbox"
 	if req.Name != nil {
 		what = "Creating sandbox " + *req.Name
