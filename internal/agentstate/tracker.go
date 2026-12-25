@@ -318,10 +318,15 @@ func (t *Tracker) end(s State, msg string, now time.Time) {
 	t.set(s, SourceHook, false, msg, now)
 }
 
+// ending tells if the agent told the end of its task and can have more work.
+func (t *Tracker) ending() bool {
+	return t.fallback != nil && (t.fallback.State == Finished || t.fallback.State == Failed)
+}
+
 // stop ends the wait for more work of an agent that told the end of its
 // task.
 func (t *Tracker) stop(now time.Time) {
-	if t.fallback != nil && (t.fallback.State == Finished || t.fallback.State == Failed) {
+	if t.ending() {
 		t.goBack(now)
 	}
 }
@@ -369,7 +374,7 @@ func (t *Tracker) Notify(n Note, now time.Time) {
 			t.waits()
 			return
 		}
-		if t.st.State == Working && t.note == nil {
+		if t.st.State == Working && t.note == nil && !t.ending() {
 			t.note, t.noteDue = &n, now.Add(noteDelay)
 		}
 		return

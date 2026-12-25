@@ -543,6 +543,9 @@ func TestTrackerPendingStop(t *testing.T) {
 	if got := s.tr.Status(); got.Seq != working.Seq+1 {
 		t.Errorf("the end has the number %d after %d", got.Seq, working.Seq)
 	}
+	// The notification of the same end tells less than the hook.
+	s.event(EventPrompt).report(stop).note("Claude: ready").wait(3*time.Second).want(Finished, SourceHook, false).message("Done.")
+	s.event(EventPrompt).note("Claude: ready").report(stop).wait(3*time.Second).want(Finished, SourceHook, false).message("Done.")
 	// The user gives the next task at once.
 	s.event(EventPrompt).report(stop).wait(time.Second).event(EventPrompt).works(time.Second).want(Working, SourceHook, false)
 	s.wait(time.Minute).want(Working, SourceHook, false)
