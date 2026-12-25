@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..models.port import Port
     from ..models.resources import Resources
     from ..models.review_info import ReviewInfo
+    from ..models.sandbox_caches import SandboxCaches
     from ..models.sandbox_helper import SandboxHelper
     from ..models.sandbox_kit_summary import SandboxKitSummary
     from ..models.sandbox_labels import SandboxLabels
@@ -103,6 +104,7 @@ class Sandbox:
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
         forked_from (ForkSource | Unset): The sandbox from which a fork comes. It can be gone.
+        caches (SandboxCaches | Unset): The package caches of a sandbox. Not set for none.
         checkpoints (int | Unset): The number of checkpoints of the sandbox. Not set for none.
     """
 
@@ -137,6 +139,7 @@ class Sandbox:
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
     forked_from: ForkSource | Unset = UNSET
+    caches: SandboxCaches | Unset = UNSET
     checkpoints: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -243,6 +246,10 @@ class Sandbox:
         if not isinstance(self.forked_from, Unset):
             forked_from = self.forked_from.to_dict()
 
+        caches: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.caches, Unset):
+            caches = self.caches.to_dict()
+
         checkpoints = self.checkpoints
 
         field_dict: dict[str, Any] = {}
@@ -303,6 +310,8 @@ class Sandbox:
             field_dict["helper"] = helper
         if forked_from is not UNSET:
             field_dict["forked_from"] = forked_from
+        if caches is not UNSET:
+            field_dict["caches"] = caches
         if checkpoints is not UNSET:
             field_dict["checkpoints"] = checkpoints
 
@@ -318,6 +327,7 @@ class Sandbox:
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
         from ..models.review_info import ReviewInfo  # noqa: PLC0415
+        from ..models.sandbox_caches import SandboxCaches  # noqa: PLC0415
         from ..models.sandbox_helper import SandboxHelper  # noqa: PLC0415
         from ..models.sandbox_kit_summary import SandboxKitSummary  # noqa: PLC0415
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
@@ -459,6 +469,13 @@ class Sandbox:
         else:
             forked_from = ForkSource.from_dict(_forked_from)
 
+        _caches = d.pop("caches", UNSET)
+        caches: SandboxCaches | Unset
+        if isinstance(_caches, Unset):
+            caches = UNSET
+        else:
+            caches = SandboxCaches.from_dict(_caches)
+
         checkpoints = d.pop("checkpoints", UNSET)
 
         sandbox = cls(
@@ -493,6 +510,7 @@ class Sandbox:
             kit=kit,
             helper=helper,
             forked_from=forked_from,
+            caches=caches,
             checkpoints=checkpoints,
         )
 

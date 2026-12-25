@@ -254,6 +254,18 @@ export type OrgPolicyState = components["schemas"]["OrgPolicyState"];
 /** The schema OrgSwitch of the API. */
 export type OrgSwitch = components["schemas"]["OrgSwitch"];
 
+/** The schema PackageCache of the API. */
+export type PackageCache = components["schemas"]["PackageCache"];
+
+/** The schema PackageCacheList of the API. */
+export type PackageCacheList = components["schemas"]["PackageCacheList"];
+
+/** The schema PackageCacheName of the API. */
+export type PackageCacheName = components["schemas"]["PackageCacheName"];
+
+/** The schema PackageCacheScope of the API. */
+export type PackageCacheScope = components["schemas"]["PackageCacheScope"];
+
 /** The schema PathType of the API. */
 export type PathType = components["schemas"]["PathType"];
 
@@ -358,6 +370,9 @@ export type Sandbox = components["schemas"]["Sandbox"];
 
 /** The schema SandboxBundleManifest of the API. */
 export type SandboxBundleManifest = components["schemas"]["SandboxBundleManifest"];
+
+/** The schema SandboxCaches of the API. */
+export type SandboxCaches = components["schemas"]["SandboxCaches"];
 
 /** The schema SandboxCreate of the API. */
 export type SandboxCreate = components["schemas"]["SandboxCreate"];

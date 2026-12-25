@@ -1651,6 +1651,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/caches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the package caches.
+         * @description A package cache keeps the downloads of a package manager on the
+         *     host, and sandboxes share it (see `caches` in the create request).
+         *     It stays when you remove its sandboxes. The daemon reads each file
+         *     name to find the size, so this call can take some seconds.
+         */
+        get: operations["listPackageCaches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/caches/{cache}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the package cache. */
+                cache: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a package cache and its files.
+         * @description A cache that a running sandbox uses gives `conflict`. A stopped
+         *     sandbox that has the cache gets an empty one at its next start.
+         */
+        delete: operations["removePackageCache"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tokens": {
         parameters: {
             query?: never;
@@ -2177,6 +2224,16 @@ export interface components {
             mounts?: components["schemas"]["Mount"][];
             /** @description Workspace-relative paths that get a sandbox-local folder, for example `node_modules`. */
             shadows?: string[];
+            /**
+             * @description The package managers that keep their downloads in a cache on the
+             *     host. The caches are fixed at create. A sandbox with kits cannot
+             *     have package caches. Each sandbox that shares a cache can change
+             *     its files, so code in one sandbox can change a package that
+             *     another sandbox uses.
+             */
+            caches?: components["schemas"]["PackageCacheName"][];
+            /** @description The sandboxes that share the caches. `all` needs a token with the admin scope. */
+            cache_scope?: components["schemas"]["PackageCacheScope"];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description Turns on the virtual display with this screen size. The display is fixed at create. */
             display?: components["schemas"]["DisplaySize"];
@@ -2321,8 +2378,61 @@ export interface components {
             kit?: components["schemas"]["SandboxKitSummary"];
             helper?: components["schemas"]["SandboxHelper"];
             forked_from?: components["schemas"]["ForkSource"];
+            caches?: components["schemas"]["SandboxCaches"];
             /** @description The number of checkpoints of the sandbox. Not set for none. */
             readonly checkpoints?: number;
+        };
+        /**
+         * @description A package manager. Only one running sandbox can use a cache of
+         *     `cargo`, `maven` or `gradle` at the same time.
+         * @enum {string}
+         */
+        PackageCacheName: "npm" | "pip" | "uv" | "go" | "cargo" | "maven" | "gradle";
+        /**
+         * @description The sandboxes that share a package cache. `project` (the default):
+         *     the sandboxes of the same workspace folder or of the same Git
+         *     repository with its worktrees. `all`: each sandbox with this scope.
+         * @enum {string}
+         */
+        PackageCacheScope: "project" | "all";
+        /** @description The package caches of a sandbox. Not set for none. */
+        SandboxCaches: {
+            names: components["schemas"]["PackageCacheName"][];
+            scope: components["schemas"]["PackageCacheScope"];
+            /** @description The host folder of the project. Only in the scope `project`. */
+            project?: string;
+            /** @description The caches that the last start did not give to the sandbox. `warnings` has the same information as text. */
+            skipped?: {
+                name: components["schemas"]["PackageCacheName"];
+                reason: string;
+            }[];
+        };
+        PackageCache: {
+            /** @description The ID, for example `npm-0123456789abcdef`. */
+            id: string;
+            name: components["schemas"]["PackageCacheName"];
+            scope: components["schemas"]["PackageCacheScope"];
+            /** @description The host folder of the project. Only in the scope `project`. */
+            project?: string;
+            /**
+             * Format: int64
+             * @description The size of the files. Not set when the daemon cannot find it.
+             */
+            size_bytes?: number;
+            /** @description A running sandbox uses the cache. */
+            in_use: boolean;
+            /** @description The names of the sandboxes that have the cache. */
+            sandboxes: string[];
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The time of the last start of a sandbox with the cache.
+             */
+            used_at: string;
+        };
+        PackageCacheList: {
+            items: components["schemas"]["PackageCache"][];
         };
         TemplateRef: {
             ref: string;
@@ -3007,6 +3117,11 @@ export interface components {
              * @description The size of the cache of the registry mirror. `total_bytes` includes it.
              */
             mirror_bytes?: number;
+            /**
+             * Format: int64
+             * @description The size of the package caches. `total_bytes` includes it.
+             */
+            package_cache_bytes?: number;
             /** Format: int64 */
             total_bytes: number;
         };
@@ -6387,6 +6502,49 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The volume is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPackageCaches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The package caches, sorted by project and name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageCacheList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removePackageCache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the package cache. */
+                cache: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The package cache is removed. */
             204: {
                 headers: {
                     [name: string]: unknown;

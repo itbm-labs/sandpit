@@ -57,6 +57,7 @@ from ._generated.models import (
     NetworkRecord,
     Operation,
     OrgPolicy,
+    PackageCache,
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,
@@ -1424,6 +1425,14 @@ class Client(_Common):
         """Remove a volume. sandbox selects a sandbox volume."""
         self._execute(_ops.remove_volume(name, sandbox))
 
+    def list_package_caches(self) -> list[PackageCache]:
+        """List the package caches that sandboxes share."""
+        return self._execute(_ops.list_package_caches())
+
+    def remove_package_cache(self, id: str) -> None:
+        """Remove a package cache and its files. No running sandbox can use it."""
+        self._execute(_ops.remove_package_cache(id))
+
     # API tokens.
 
     def list_tokens(self) -> list[Token]:
@@ -2205,6 +2214,14 @@ class AsyncClient(_Common):
     async def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume."""
         await self._execute(_ops.remove_volume(name, sandbox))
+
+    async def list_package_caches(self) -> list[PackageCache]:
+        """List the package caches that sandboxes share."""
+        return await self._execute(_ops.list_package_caches())
+
+    async def remove_package_cache(self, id: str) -> None:
+        """Remove a package cache and its files."""
+        await self._execute(_ops.remove_package_cache(id))
 
     async def list_tokens(self) -> list[Token]:
         """List the API tokens, with no values."""

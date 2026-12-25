@@ -374,6 +374,8 @@ CASES = [
     Case("list_host_mounts", 200, lambda s: s.list_host_mounts(ref="k"), "/v1/kits/host-mounts", [("ref", "k")]),
     Case("remove_host_mount", 204, lambda s: s.remove_host_mount("m1"), "/v1/kits/host-mounts/m1"),
     Case("list_volumes", 200, lambda s: s.list_volumes(sandbox="sb1"), "/v1/volumes", [("sandbox", "sb1")]),
+    Case("list_package_caches", 200, lambda s: s.list_package_caches(), "/v1/caches"),
+    Case("remove_package_cache", 204, lambda s: s.remove_package_cache("npm-1"), "/v1/caches/npm-1"),
     Case("remove_volume", 204, lambda s: s.remove_volume("v1", sandbox="sb1"), "/v1/volumes/v1", [("sandbox", "sb1")]),
     Case("list_tokens", 200, lambda s: s.list_tokens(), "/v1/tokens"),
     Case(

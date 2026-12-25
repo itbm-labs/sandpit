@@ -113,6 +113,8 @@ const cases: Case[] = [
   { op: "listHostMounts", status: 200, call: (s) => s.listHostMounts({ ref: "k" }), path: "/v1/kits/host-mounts", query: "ref=k" },
   { op: "removeHostMount", status: 204, call: (s) => s.removeHostMount("m1"), path: "/v1/kits/host-mounts/m1" },
   { op: "listVolumes", status: 200, call: (s) => s.listVolumes({ sandbox: "sb1" }), path: "/v1/volumes", query: "sandbox=sb1" },
+  { op: "listPackageCaches", status: 200, call: (s) => s.listPackageCaches(), path: "/v1/caches" },
+  { op: "removePackageCache", status: 204, call: (s) => s.removePackageCache("npm-1"), path: "/v1/caches/npm-1" },
   { op: "removeVolume", status: 204, call: (s) => s.removeVolume("v1", { sandbox: "sb1" }), path: "/v1/volumes/v1", query: "sandbox=sb1" },
   { op: "listTokens", status: 200, call: (s) => s.listTokens(), path: "/v1/tokens" },
   { op: "createToken", status: 201, call: (s) => s.createToken({ name: "ci", scope: "read" } as never), path: "/v1/tokens" },

@@ -97,7 +97,9 @@ from ._generated.api.system import get_health as _get_health
 from ._generated.api.system import get_system_info as _get_system_info
 from ._generated.api.system import list_driver_plugins as _list_driver_plugins
 from ._generated.api.system import list_event_sinks as _list_event_sinks
+from ._generated.api.system import list_package_caches as _list_package_caches
 from ._generated.api.system import put_event_sink_credential as _put_event_sink_credential
+from ._generated.api.system import remove_package_cache as _remove_package_cache
 from ._generated.api.system import shutdown_daemon as _shutdown_daemon
 from ._generated.api.system import update_daemon_settings as _update_daemon_settings
 from ._generated.api.templates import delete_template as _delete_template
@@ -149,6 +151,8 @@ from ._generated.models import (
     NetworkRecord,
     Operation,
     OrgPolicy,
+    PackageCache,
+    PackageCacheList,
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,
@@ -733,6 +737,14 @@ def list_volumes(sandbox: str | None, name: str | None) -> Call[list[Volume]]:
 
 def remove_volume(name: str, sandbox: str | None) -> Call[None]:
     return _empty(_remove_volume._get_kwargs(name, sandbox=_u(sandbox)))
+
+
+def list_package_caches() -> Call[list[PackageCache]]:
+    return _json(_list_package_caches._get_kwargs(), 200, _items(PackageCacheList.from_dict))
+
+
+def remove_package_cache(id: str) -> Call[None]:
+    return _empty(_remove_package_cache._get_kwargs(id))
 
 
 # API tokens.

@@ -123,6 +123,10 @@ from .org_policy import OrgPolicy
 from .org_policy_mode import OrgPolicyMode
 from .org_policy_state import OrgPolicyState
 from .org_switch import OrgSwitch
+from .package_cache import PackageCache
+from .package_cache_list import PackageCacheList
+from .package_cache_name import PackageCacheName
+from .package_cache_scope import PackageCacheScope
 from .path_type import PathType
 from .policy import Policy
 from .policy_check_request import PolicyCheckRequest
@@ -162,6 +166,8 @@ from .rule_kind import RuleKind
 from .sandbox import Sandbox
 from .sandbox_bundle_manifest import SandboxBundleManifest
 from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
+from .sandbox_caches import SandboxCaches
+from .sandbox_caches_skipped_item import SandboxCachesSkippedItem
 from .sandbox_create import SandboxCreate
 from .sandbox_create_env import SandboxCreateEnv
 from .sandbox_create_labels import SandboxCreateLabels
@@ -347,6 +353,10 @@ __all__ = (
     "OrgPolicyMode",
     "OrgPolicyState",
     "OrgSwitch",
+    "PackageCache",
+    "PackageCacheList",
+    "PackageCacheName",
+    "PackageCacheScope",
     "PathType",
     "Policy",
     "PolicyCheckRequest",
@@ -386,6 +396,8 @@ __all__ = (
     "Sandbox",
     "SandboxBundleManifest",
     "SandboxBundleManifestFormat",
+    "SandboxCaches",
+    "SandboxCachesSkippedItem",
     "SandboxCreate",
     "SandboxCreateEnv",
     "SandboxCreateLabels",

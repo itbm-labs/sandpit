@@ -23,12 +23,14 @@ class DiskUsage:
         sandboxes (list[SandboxUsage]):
         total_bytes (int):
         mirror_bytes (int | Unset): The size of the cache of the registry mirror. `total_bytes` includes it.
+        package_cache_bytes (int | Unset): The size of the package caches. `total_bytes` includes it.
     """
 
     templates_bytes: int
     sandboxes: list[SandboxUsage]
     total_bytes: int
     mirror_bytes: int | Unset = UNSET
+    package_cache_bytes: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +45,8 @@ class DiskUsage:
 
         mirror_bytes = self.mirror_bytes
 
+        package_cache_bytes = self.package_cache_bytes
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +58,8 @@ class DiskUsage:
         )
         if mirror_bytes is not UNSET:
             field_dict["mirror_bytes"] = mirror_bytes
+        if package_cache_bytes is not UNSET:
+            field_dict["package_cache_bytes"] = package_cache_bytes
 
         return field_dict
 
@@ -75,11 +81,14 @@ class DiskUsage:
 
         mirror_bytes = d.pop("mirror_bytes", UNSET)
 
+        package_cache_bytes = d.pop("package_cache_bytes", UNSET)
+
         disk_usage = cls(
             templates_bytes=templates_bytes,
             sandboxes=sandboxes,
             total_bytes=total_bytes,
             mirror_bytes=mirror_bytes,
+            package_cache_bytes=package_cache_bytes,
         )
 
         disk_usage.additional_properties = d

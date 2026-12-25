@@ -44,6 +44,7 @@ import type {
   NetworkRecord,
   Operation,
   OrgPolicy,
+  PackageCache,
   Policy,
   PolicyCheckRequest,
   PolicyCheckResult,
@@ -1528,6 +1529,16 @@ export class Sandpit {
         signal: o.signal,
       }),
     );
+  }
+
+  /** listPackageCaches lists the package caches that sandboxes share. */
+  async listPackageCaches(o: CallOptions = {}): Promise<PackageCache[]> {
+    return (await this.#json(200, this.api.GET("/v1/caches", { signal: o.signal }))).items;
+  }
+
+  /** removePackageCache removes a package cache that no running sandbox uses, and its files. */
+  async removePackageCache(cache: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/caches/{cache}", { params: { path: { cache } }, signal: o.signal }));
   }
 
   // API tokens.
