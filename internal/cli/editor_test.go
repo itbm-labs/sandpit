@@ -11,9 +11,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -455,6 +457,9 @@ func TestEditorNewSandboxSSH(t *testing.T) {
 	prog, err := exec.LookPath("ssh")
 	if err != nil {
 		t.Skip("no ssh program")
+	}
+	if _, err := user.LookupId(strconv.Itoa(os.Getuid())); err != nil {
+		t.Skip("the ssh program needs an account for the user ID: ", err)
 	}
 	self, err := os.Executable()
 	if err != nil {
