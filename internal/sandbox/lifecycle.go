@@ -203,6 +203,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// and keeps it as the baseline for a reconnect.
 	guard := m.startGuard(sb)
 	progress("starting the sandbox")
+	began := time.Now()
 	sctx, cancel := context.WithTimeout(ctx, m.startTimeout)
 	err = drv.Start(sctx, spec)
 	cancel()
@@ -227,6 +228,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		s.StartedAt = time.Now().UTC()
 		s.Limited = runLimited(s.Limited, st)
 	})
+	m.reviewStarted(ctx, e, began)
 	m.startRuntime(e, guard)
 	m.warnPluginGuest(e, spec.Guest.Files)
 	if kr != nil {

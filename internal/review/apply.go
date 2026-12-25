@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -64,6 +65,9 @@ type ApplyOptions struct {
 	MaxBytes int64
 	// Now gives the time of the records. Nil means time.Now.
 	Now func() time.Time
+	// Save keeps the content of the written text files, which are the new
+	// base records. Nil means that Apply saves no content.
+	Save SaveFunc
 }
 
 // ApplyItem is the result of one change of an Apply call.
@@ -393,6 +397,9 @@ func Apply(ctx context.Context, d *Diff, root *os.Root, f Fetcher, req ApplyRequ
 	if a.maxBytes <= 0 {
 		a.maxBytes = DefaultMaxApplyBytes
 	}
+	if a.st != nil {
+		a.keep = &keeper{s: a.st, save: o.Save}
+	}
 	a.now = time.Now()
 	if o.Now != nil {
 		a.now = o.Now()
@@ -425,8 +432,10 @@ type item struct {
 	// synth tells that the change is not in the diff: Apply made it for a
 	// parent folder.
 	synth bool
-	// sum is the hex SHA-256 of the written file.
-	sum string
+	// sum is the hex SHA-256 of the written file. saved tells that
+	// ApplyOptions.Save kept its content.
+	sum   string
+	saved bool
 	// host is the host entry at the path at the end of phase 1, for a
 	// change of a host entry that is not a folder. Phase 2 compares it
 	// with the host entry then, to find a host change during the apply.
@@ -481,6 +490,7 @@ type applier struct {
 	st       *State
 	maxBytes int64
 	now      time.Time
+	keep     *keeper
 	h        *hostFS
 
 	// all tells that the request selects all changes.
@@ -755,7 +765,7 @@ func (a *applier) discardStatus(it *item) {
 		return
 	}
 	e, ok := a.d.entries[src]
-	if !ok || entryDigest(&e) == "" {
+	if !ok || entryDigest(e) == "" {
 		it.refuse(refusedDiscardHash)
 		return
 	}
@@ -780,7 +790,7 @@ func (a *applier) keepReason(src string) string {
 			break
 		}
 	}
-	if e := a.d.entries[src]; e.RawName {
+	if e, ok := a.d.entries[src]; ok && e.RawName {
 		return keepRawName
 	}
 	return ""
@@ -835,7 +845,7 @@ func (a *applier) parentChange(q string) (*Change, error) {
 	if fi != nil && fi.IsDir() {
 		return nil, nil
 	}
-	c := &Change{Path: q, Kind: KindAdded, New: entrySide(&e), entry: &e, src: q}
+	c := &Change{Path: q, Kind: KindAdded, New: entrySide(e), entry: e, src: q}
 	if fi != nil {
 		c.Kind = KindTypeChanged
 		if c.Old, err = a.hostSide(q, fi); err != nil {
@@ -845,17 +855,7 @@ func (a *applier) parentChange(q string) (*Change, error) {
 	c.OldDigest = sideDigest(c.Old)
 	c.NewDigest = sideDigest(c.New)
 	c.Notes = notes(c)
-	if r, ok := a.st.applied(q); ok {
-		switch {
-		case c.OldDigest == r.Host:
-		case r.Host == DigestAbsent:
-			c.Conflict = conflictHostNew
-		default:
-			c.Conflict = conflictAfterApply
-		}
-	} else if fi != nil && changeTime(fi).After(time.Unix(0, e.Since).Add(DefaultSkew)) {
-		c.Conflict = conflictHostChanged
-	}
+	c.Conflict = a.st.conflictOf(c, fi, e.Since, DefaultSkew)
 	return c, nil
 }
 
@@ -1804,6 +1804,10 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 		return hostError("make a file in", parentPath(it.path), err)
 	}
 	h := sha256.New()
+	var text bytes.Buffer
+	if a.keep != nil && it.c.New.Size <= MaxBaseFileBytes {
+		data = io.TeeReader(data, &text)
+	}
 	readErr, err := copyTo(a.ctx, f, h, data)
 	if err != nil {
 		err = hostError("write", it.path, err)
@@ -1838,6 +1842,9 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 		return err
 	}
 	it.sum = hex.EncodeToString(h.Sum(nil))
+	if a.keep != nil && it.c.New.Size <= MaxBaseFileBytes {
+		it.saved = a.keep.content(it.sum, text.Bytes())
+	}
 	a.done(it)
 	return nil
 }
@@ -1965,7 +1972,36 @@ func (a *applier) recordApply(it *item) {
 		a.st.Applied = map[string]Record{}
 	}
 	a.st.Applied[it.c.Path] = r
+	a.st.rev++
 	delete(a.st.Discarded, it.c.Path)
+	a.recordBase(it)
+}
+
+// recordBase makes the version that apply wrote the base of the path of the
+// item. The host and the sandbox have the same version now.
+func (a *applier) recordBase(it *item) {
+	c := it.c
+	old, own, _ := a.st.base(c.Path)
+	b := Base{Digest: DigestAbsent, After: nanos(a.now)}
+	if n := c.New; n != nil {
+		b.Type, b.Mode, b.Size = n.Type, UnixMode(n.Mode.Perm()), n.Size
+		if !hostModes && c.Old != nil {
+			b.Mode = UnixMode(c.Old.Mode)
+		}
+		switch n.Type {
+		case TypeFile:
+			b.Digest = a.st.Applied[c.Path].Host
+			b.Saved = it.saved || own && old.Saved && old.Digest == b.Digest
+		default:
+			b.Digest = sideDigest(n)
+		}
+		b.Made = n.Type == TypeDir && (makesDir(c) || old.made())
+		b.Hides = n.Type == TypeDir && c.entry.Opaque
+	}
+	if a.st.Base == nil {
+		a.st.Base = map[string]Base{}
+	}
+	a.st.Base[c.Path] = b
 }
 
 // recordDiscard records the upper entry of a discarded item in
@@ -1973,7 +2009,7 @@ func (a *applier) recordApply(it *item) {
 func (a *applier) recordDiscard(it *item) {
 	src := it.c.src
 	e := a.d.entries[src]
-	r := Record{Type: e.Type, Guest: entryDigest(&e), RawName: e.RawName, At: a.now}
+	r := Record{Type: e.Type, Guest: entryDigest(e), RawName: e.RawName, At: a.now}
 	if e.Type == guestproto.ReviewSymlink {
 		r.Link = e.Link
 	}
@@ -1981,6 +2017,7 @@ func (a *applier) recordDiscard(it *item) {
 		a.st.Discarded = map[string]Record{}
 	}
 	a.st.Discarded[src] = r
+	a.st.rev++
 }
 
 // updateState updates Pending and AppliedAt of the state after phase 2.

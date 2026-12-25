@@ -666,7 +666,7 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.browser.serve(st)
-	case guestproto.OpReviewList, guestproto.OpReviewGet:
+	case guestproto.OpReviewList, guestproto.OpReviewGet, guestproto.OpReviewBoot:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeatureReview)
 		g.mu.Unlock()

@@ -280,7 +280,10 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/sandboxes/<id>/
   sandbox.json          sandbox state (manager), with ports, ssh_agent,
                         file_events, clone, labels, mirror and the review summary
-  review-state.json     applied and discarded changes of review mode (manager)
+  review-state.json     applied and discarded changes and base records of review
+                        mode (manager)
+  review-base/          content of base files of review mode, by digest (manager),
+                        mode 0700
   kit.json              kit state with the argument values (kit sandbox), mode 0600
   ssh_host_ed25519_key  host key of the SSH endpoint, mode 0600
   upper/  work/         overlay upper and work folders (the sandbox disk)
@@ -1215,12 +1218,12 @@ and package `review` compares it with the host workspace.
 
 - A diff, a patch and an apply open a review run (`openReview`): the
   upper layer and an `os.Root` of the host workspace. The upper layer
-  comes from the guest agent of a running sandbox, or from the driver of a
-  stopped sandbox (`backend.ReviewReader`).
+  comes from the driver (`backend.ReviewReader`), or from the guest agent of
+  a running sandbox when the driver cannot read it on the host.
 - `review.Compare` compares each upper entry with the host entry, and
   gives a `Diff`. An upper entry that is the same as the host entry is not
-  a change (`Diff.Hidden`). A change is in conflict when the host changed
-  after the sandbox read the path.
+  a change (`Diff.Hidden`). A change is in conflict when the host entry is
+  not the base record of the path (see [The base records](#the-base-records)).
 - Compare refuses a symbolic link that points out of the workspace, an
   entry that is not a file, a folder or a link, an entry with an overlay
   redirect or metacopy attribute, a name that is not valid UTF-8, a name
@@ -1241,12 +1244,48 @@ and package `review` compares it with the host workspace.
   workspace folder.
 - A discard records the selected upper entries, and copies nothing.
 
+### The base records
+
+The conflict check needs the version of each host entry that the sandbox
+started from. The upper layer does not tell it. The birth time of an upper
+file is not the time of the first write, because a program that saves a
+file with a new file and a rename makes a new upper file each time.
+
+- `review.State.Base` has one record (`review.Base`) for each path: the
+  type, the digest, the mode, the size and the change time of the host entry
+  when a list first had the path. Later lists do not change the record. A
+  path under a folder that the sandbox made has no record of its own.
+- The runtime of a sandbox in review mode scans the upper layer
+  (`reviewLoop` in `internal/sandbox/reviewbase.go`). A scan is a list with
+  no SHA-256. The time between two scans is 3 seconds, and up to 30 seconds
+  while nothing new shows. It is at least 20 times the duration of a scan. A
+  host file event gives a scan after 100 milliseconds. A diff, a patch, an
+  apply and a stop also record their list first.
+- `State.ScannedAt` is the start of the last complete scan. When a new path
+  shows and its host entry changed after that time, nobody knows the order
+  of the two changes. The record then has `Changed`, and the change is in
+  conflict. The state file keeps `ScannedAt`, so the rule also covers the
+  time when no daemon ran.
+- After a start, the manager first reads the list of that start
+  (`State.Boot`, `review.boot`). It drops the records of the paths that the
+  prune removed. Without this step, a new edit of an applied file would be
+  in conflict with the host edits that the sandbox saw. A guest agent with
+  no such list keeps the old records, so it can show a conflict that is
+  none.
+- When the host and the sandbox have the same entry again, that entry is the
+  new base (`State.Observe`). An apply also sets the base.
+- The content of a text file of at most 1 MiB goes to the folder
+  `review-base` in the data folder, under its SHA-256: at most 128 MiB for
+  one sandbox. The merge of an apply needs it.
+- A state file of an earlier version has no records. The first scan then
+  uses the create time of the sandbox as `ScannedAt`.
+
 ### The review state and the prune list
 
 - `review-state.json` in the data folder keeps the upper entries that
-  apply copied (`Applied`) and that the user discarded (`Discarded`). The
-  manager writes it before the state file. `sandbox.json` keeps only a
-  summary.
+  apply copied (`Applied`) and that the user discarded (`Discarded`), and
+  the base records (`Base`). The manager writes it before the state file.
+  `sandbox.json` keeps only a summary.
 - At each start, the driver writes the prune list `review-prune.json`
   (`Spec.ReviewPrune`) to the guest files (gVisor) or to the boot share
   (microVM). Before the helper or stage 0 mounts the overlay, it removes

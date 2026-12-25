@@ -26,13 +26,19 @@
 //
 // # Conflicts
 //
-// A change is in conflict with the host when the host changed after the
-// sandbox read the path. For a path that apply wrote before, the host digest
-// must still be the digest that apply wrote. For another path, the change
-// time of the host entry (the modification time on Windows) must not be
-// later than ReviewEntry.Since plus a skew of 2 seconds. Since comes from
-// the guest, so a false value can only hide a conflict. The patch always
-// shows the real host content.
+// A change is in conflict with the host when the host entry is not the
+// version that the sandbox started from. State.Base holds that version for
+// each path: the daemon scans the upper layer while the sandbox runs, and
+// State.Record reads the host entry when a path first appears. After an apply,
+// the base is the entry that apply wrote. When the host changed a path
+// between two scans, nobody knows if the sandbox wrote the path before or
+// after the change, so the change is in conflict.
+//
+// With no record, the change time of the host entry (the modification time on
+// Windows) must not be later than ReviewEntry.Since plus a skew of 2 seconds.
+// Since comes from the guest, and it is the birth time of the last file at the
+// path, so this rule can miss a conflict. Only a caller that keeps no base
+// records gets it. The patch always shows the real host content.
 //
 // # Refused changes
 //
@@ -131,6 +137,10 @@ const (
 	// NoteHostCode tells that host tools can run the file, for example
 	// "Makefile", ".envrc" or a file in ".vscode".
 	NoteHostCode = "host-code"
+	// NoteHostEdited tells that the host changed the file while the sandbox
+	// ran, before the sandbox wrote it. The sandbox can have read the file
+	// before that change, and the change is then not in the sandbox file.
+	NoteHostEdited = "host-edited"
 	// NoteLarge tells that the sandbox file is larger than
 	// DefaultMaxFileBytes. The patch shows it as a binary file.
 	NoteLarge = "large"
@@ -246,7 +256,9 @@ type Diff struct {
 
 	// entries holds all upper entries by path, also the entries that the
 	// path filter skipped.
-	entries map[string]guestproto.ReviewEntry
+	entries map[string]*guestproto.ReviewEntry
+	// converged holds the base records that Observe replaces.
+	converged map[string]converged
 	// filtered tells that CompareOptions.Paths was not empty.
 	filtered bool
 	// listTruncated is CompareOptions.Truncated.

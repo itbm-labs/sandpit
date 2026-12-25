@@ -352,6 +352,7 @@ func (rt *runtime) fsLoop() {
 	}
 	var w *fsevents.Watch
 	defer func() {
+		rt.hostWatched.Store(false)
 		if w != nil {
 			_ = w.Close()
 		}
@@ -429,6 +430,9 @@ func (rt *runtime) fsSession(plan *fsPlan, w **fsevents.Watch, pending *[]guestp
 			return false, fmt.Errorf("%w: %w", errFSWatch, err)
 		}
 		*w = nw
+		// A scan now ends the time that nobody watched.
+		rt.hostWatched.Store(true)
+		rt.hostEvent()
 		rt.setFSLimited(nw.Limited)
 		rt.m.log.Debug("file event watch started", "sandbox", rt.name, "roots", len(plan.roots), "watches", nw.Watches())
 	}
@@ -464,6 +468,7 @@ func (rt *runtime) refreshReview(w *fsevents.Watch, plan *fsPlan) (served bool, 
 		batch, err := nextBatch(rt.ctx, w, plan.again)
 		switch {
 		case err == nil:
+			rt.hostEvent()
 			if changesNames(batch) {
 				plan.due, plan.again = true, time.Now().Add(fsRefreshAgain)
 			}
@@ -571,6 +576,7 @@ func (rt *runtime) replayStream(w *fsevents.Watch, plan *fsPlan, pending *[]gues
 				}
 				return served, fmt.Errorf("%w: %w", errFSWatch, err)
 			}
+			rt.hostEvent()
 			if *pending = validFSEvents(batch, len(plan.roots)); len(*pending) == 0 {
 				continue
 			}

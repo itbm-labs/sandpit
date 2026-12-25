@@ -48,6 +48,10 @@ type CompareOptions struct {
 	// Truncated tells that the guest list stopped at
 	// guestproto.MaxReviewEntries (guestproto.ReviewBatch.Truncated).
 	Truncated bool
+	// Started is the time of the last start of the sandbox. A change of a
+	// file that the host changed after it gets NoteHostEdited. The zero time
+	// gives no such note.
+	Started time.Time
 }
 
 // hostModes tells that the host keeps Unix permission bits. Windows does
@@ -79,6 +83,8 @@ const (
 	conflictHostChanged = "the host file changed after the sandbox read it"
 	conflictHostNew     = "the host has a new file at this path"
 	conflictAfterApply  = "the host file changed after the last apply"
+	conflictHostGone    = "the host removed the file after the sandbox read it"
+	conflictHostMaybe   = "the host file changed at about the same time, so Sandpit cannot tell if the sandbox read the new version"
 )
 
 // The refusal reasons.
@@ -138,6 +144,7 @@ func Compare(ctx context.Context, entries []guestproto.ReviewEntry, o CompareOpt
 		paths:    paths,
 		maxWalk:  o.MaxHostWalk,
 		skew:     o.Skew,
+		started:  o.Started,
 		ents:     make(map[string]*guestproto.ReviewEntry, len(entries)),
 		info:     make(map[string]entryInfo, len(entries)),
 		linkMemo: map[string]string{},
@@ -228,6 +235,7 @@ type comparer struct {
 	paths   []string
 	maxWalk int
 	skew    time.Duration
+	started time.Time
 
 	ents map[string]*guestproto.ReviewEntry
 	info map[string]entryInfo
@@ -268,9 +276,8 @@ func (c *comparer) load(entries []guestproto.ReviewEntry) ([]*guestproto.ReviewE
 	slices.SortFunc(sorted, func(a, b *guestproto.ReviewEntry) int {
 		return strings.Compare(pathKey(a.Path), pathKey(b.Path))
 	})
-	c.d.entries = make(map[string]guestproto.ReviewEntry, len(sorted))
+	c.d.entries = c.ents
 	for _, e := range sorted {
-		c.d.entries[e.Path] = *e
 		var pi entryInfo
 		if parent := parentPath(e.Path); parent != "" {
 			pe, ok := c.ents[parent]
@@ -378,7 +385,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 	switch {
 	case e.Type == guestproto.ReviewWhiteout:
 		if old == nil {
-			c.hide(p)
+			c.same(p, nil, nil)
 			return nil
 		}
 		base.c.Kind = KindDeleted
@@ -398,7 +405,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 		}
 		return nil
 	case sameSide(old, newSide):
-		c.hide(p)
+		c.same(p, fi, old)
 	default:
 		base.c.Kind = KindModified
 		c.add(base)
@@ -414,6 +421,26 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 func (c *comparer) hide(p string) {
 	if c.selected(p) {
 		c.d.Hidden++
+	}
+}
+
+// same is hide for an entry that exists on the host as fi with the side old,
+// or that the host does not have and the sandbox removed. Its version is the
+// new base of the path.
+func (c *comparer) same(p string, fi fs.FileInfo, old *Side) {
+	c.hide(p)
+	if c.state == nil {
+		return
+	}
+	b, ok := c.state.Base[p]
+	if !ok {
+		return
+	}
+	if n, ok := b.converge(fi, old, time.Time{}); ok {
+		if c.d.converged == nil {
+			c.d.converged = map[string]converged{}
+		}
+		c.d.converged[p] = converged{old: b, new: n}
 	}
 }
 
@@ -515,6 +542,14 @@ func (c *comparer) deleteOne(q, src string, since int64, in entryInfo) error {
 	if err != nil || fi == nil {
 		return err
 	}
+	if c.state.hostOnly(q) {
+		// The sandbox never saw the entry, so it did not remove it. An
+		// entry under it can come from an apply.
+		if fi.IsDir() {
+			return c.deleteTree(q, src, since, in)
+		}
+		return nil
+	}
 	old, err := c.hostSide(q, fi)
 	if err != nil {
 		return err
@@ -586,6 +621,9 @@ func (c *comparer) finish() *Diff {
 			ch.Conflict = c.conflict(p)
 		}
 		ch.Notes = notes(ch)
+		if ch.Conflict == "" && c.hostEdited(ch) {
+			ch.Notes = append(ch.Notes, NoteHostEdited)
+		}
 		ch.Binary = ch.New != nil && ch.New.Type == TypeFile && ch.New.Size > DefaultMaxFileBytes ||
 			ch.Old != nil && ch.Old.Type == TypeFile && ch.Old.Size > DefaultMaxFileBytes
 		d.Changes = append(d.Changes, *ch)
@@ -632,25 +670,40 @@ func (c *comparer) discarded(ch *Change) bool {
 
 // conflict gives the conflict reason of a change, or "".
 func (c *comparer) conflict(p *pending) string {
-	ch := &p.c
-	if c.state != nil {
-		if r, ok := c.state.Applied[ch.Path]; ok {
-			if ch.OldDigest == r.Host {
-				return ""
-			}
-			if r.Host == DigestAbsent {
-				return conflictHostNew
-			}
-			return conflictAfterApply
+	return c.state.conflictOf(&p.c, p.host, p.since, c.skew)
+}
+
+// conflictOf gives the conflict reason of the change ch, or "". host is the
+// host entry, or nil. since and skew are for a path with no record: the
+// ReviewEntry.Since of the upper entry that makes the change, and the time
+// skew.
+func (s *State) conflictOf(ch *Change, host fs.FileInfo, since int64, skew time.Duration) string {
+	if reason, ok := s.conflict(ch.Path, host, ch.Old, ch.New); ok {
+		return reason
+	}
+	if r, ok := s.applied(ch.Path); ok {
+		if ch.OldDigest == r.Host {
+			return ""
 		}
+		if r.Host == DigestAbsent {
+			return conflictHostNew
+		}
+		return conflictAfterApply
 	}
-	if p.host == nil {
-		return ""
-	}
-	if changeTime(p.host).After(time.Unix(0, p.since).Add(c.skew)) {
+	if host != nil && changeTime(host).After(time.Unix(0, since).Add(skew)) {
 		return conflictHostChanged
 	}
 	return ""
+}
+
+// hostEdited tells if the host changed the file of the change ch after the
+// last start of the sandbox, and before the sandbox wrote it.
+func (c *comparer) hostEdited(ch *Change) bool {
+	if c.state == nil || c.started.IsZero() || ch.Old == nil || ch.New == nil {
+		return false
+	}
+	b, ok := c.state.Base[ch.Path]
+	return ok && b.Type == TypeFile && b.Time > c.started.UnixNano()
 }
 
 // refusal gives the refusal reason of a change, or "".

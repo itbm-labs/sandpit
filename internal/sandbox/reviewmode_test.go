@@ -39,9 +39,13 @@ type fakeUpper struct {
 	listFail  string
 	cut       bool
 	truncated bool
-	// lists counts the lists. gets holds the paths of each get. prunes
-	// holds the prune list of each start.
+	// boot are the entries of the last start, after the prune.
+	boot []guestproto.ReviewEntry
+	// lists counts the lists with the SHA-256, and scans the other lists.
+	// gets holds the paths of each get. prunes holds the prune list of each
+	// start.
 	lists  int
+	scans  int
 	gets   [][]string
 	prunes [][]guestproto.ReviewPrune
 }
@@ -123,9 +127,34 @@ func (u *fakeUpper) list() []guestproto.ReviewEntry {
 func (u *fakeUpper) writeList(w io.Writer) error {
 	u.mu.Lock()
 	u.lists++
+	u.mu.Unlock()
+	return u.write(w, u.list())
+}
+
+// writeScan is writeList with no SHA-256.
+func (u *fakeUpper) writeScan(w io.Writer) error {
+	u.mu.Lock()
+	u.scans++
+	u.mu.Unlock()
+	list := u.list()
+	for i := range list {
+		list[i].SHA256 = ""
+	}
+	return u.write(w, list)
+}
+
+// writeBoot writes the list of the last start.
+func (u *fakeUpper) writeBoot(w io.Writer) error {
+	u.mu.Lock()
+	boot := slices.Clone(u.boot)
+	u.mu.Unlock()
+	return u.write(w, boot)
+}
+
+func (u *fakeUpper) write(w io.Writer, rest []guestproto.ReviewEntry) error {
+	u.mu.Lock()
 	cut, truncated := u.cut, u.truncated
 	u.mu.Unlock()
-	rest := u.list()
 	if cut {
 		// One batch that is not the last one, then the end of the stream.
 		_, err := guestproto.WriteReviewBatch(w, rest[:min(1, len(rest))], false, false)
@@ -194,17 +223,26 @@ func (u *fakeUpper) serve(req guestproto.Request, st net.Conn) {
 	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
 		return
 	}
-	if req.Op == guestproto.OpReviewList {
+	switch {
+	case req.Op == guestproto.OpReviewBoot:
+		_ = u.writeBoot(st)
+	case req.Op == guestproto.OpReviewList && req.NoHash:
+		_ = u.writeScan(st)
+	case req.Op == guestproto.OpReviewList:
 		_ = u.writeList(st)
-		return
+	default:
+		_ = u.writeTar(st, req.Paths)
 	}
-	_ = u.writeTar(st, req.Paths)
 }
 
 // prune applies a prune list as a backend does before it mounts the
 // overlay: it removes each upper entry that is still the same. It removes
 // a folder only when the folder has no entries.
 func (u *fakeUpper) prune(list []guestproto.ReviewPrune) {
+	defer func() {
+		boot := u.list()
+		u.set(func(u *fakeUpper) { u.boot = boot })
+	}()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.prunes = append(u.prunes, slices.Clone(list))
@@ -280,7 +318,11 @@ func withReviewReader(te *testEnv, o *Options) {
 	o.Drivers = map[string]backend.Driver{"gvisor": te.rr}
 }
 
-var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview}
+var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview, guestproto.FeatureReviewScan}
+
+// oldReviewFeatures are the features of a guest agent that cannot scan with
+// no SHA-256, and has no list of its start.
+var oldReviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview}
 
 func writeText(t *testing.T, p, s string) {
 	t.Helper()
@@ -310,6 +352,9 @@ func reviewBox(te *testEnv, name string, features ...string) (*Sandbox, string, 
 	ws := workspaceDir(te.t, name)
 	writeText(te.t, filepath.Join(ws, "a.txt"), "hello\n")
 	writeText(te.t, filepath.Join(ws, "b.txt"), "old\n")
+	// The host files are older than the sandbox, also with the slack of the
+	// base records.
+	time.Sleep(60 * time.Millisecond)
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview})
 	g := te.drv.guest(sb.ID)
 	if features == nil {
@@ -740,6 +785,7 @@ func TestReviewStopped(t *testing.T) {
 	if guestLists != 1 {
 		t.Fatalf("%d lists before the stop", guestLists)
 	}
+	guestOps := len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList))
 
 	d, err := te.m.Diff(bg, sb.Name, DiffOptions{Stat: true})
 	if err != nil {
@@ -770,7 +816,7 @@ func TestReviewStopped(t *testing.T) {
 		// the diff, the patch and the apply.
 		t.Fatalf("%d lists", guestLists2)
 	}
-	if len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList)) != 1 {
+	if len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList)) != guestOps {
 		t.Fatal("a guest call while the sandbox was stopped")
 	}
 	te.mustOp(te.m.Start(bg, sb.Name))

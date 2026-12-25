@@ -184,8 +184,10 @@ $ sandpit run claude --mode review --shadow node_modules
 
 In both cases, the sandbox sees the upper layer read-only at
 `/run/sandpit-review/upper`. Only root in the sandbox can read this folder.
-The guest agent reads the changes there and sends them to the daemon. The
-daemon compares them with the host workspace.
+On the `gvisor` backend, the daemon reads the changes from the upper layer
+on the host. On the other backends, the guest agent reads the changes and
+sends them to the daemon. The daemon compares the changes with the host
+workspace.
 
 #### See the changes
 
@@ -246,6 +248,7 @@ with care before you apply it:
 | `executable` | The change adds an execute bit to a file. |
 | `setuid-dropped` | The sandbox file has the set-user-ID or set-group-ID bit. Apply removes these bits. |
 | `host-code` | Host tools can run the file, for example `Makefile`, `package.json`, `.envrc`, `.npmrc` or a file in `.vscode/`, `.githooks/` or `.devcontainer/`. |
+| `host-edited` | The host changed the file while the sandbox ran, before the sandbox wrote it. See [Conflicts with the host](#conflicts-with-the-host). |
 | `large` | The file is larger than 8 MiB. The patch shows it as a binary file. |
 
 #### Apply the changes
@@ -331,17 +334,27 @@ diff does not show them, because they are the same as the host files.
 
 #### Conflicts with the host
 
-A change is in conflict with the host when the host entry changed after the
-sandbox read it:
+While the sandbox runs, the daemon looks for new entries in the upper layer
+every few seconds, and after each host change in the workspace. When the
+sandbox writes a path for the first time, the daemon records the host
+version of the path: the base. A change is in conflict with the host when
+the host entry is not the base any more. The base does not change when the
+sandbox writes the path again.
 
-- The change time of the host entry is later than the time of the sandbox
-  version, with a tolerance of 2 seconds. The reason is "the host file
-  changed after the sandbox read it".
-- For a path that apply wrote before, the host entry is not the version
-  that apply wrote. The reason is "the host file changed after the last
-  apply". When apply removed the host entry, the reason is "the host has a
-  new file at this path". Without this check, a later apply would undo
-  your host change.
+| Reason | Meaning |
+| --- | --- |
+| the host file changed after the sandbox read it | The host entry is not the base. |
+| the host file changed after the last apply | The host entry is not the version that apply wrote. The last apply is the base. |
+| the host has a new file at this path | The host had no entry at this path, or apply removed it. |
+| the host removed the file after the sandbox read it | The base is gone. |
+| the host file changed at about the same time, so Sandpit cannot tell if the sandbox read the new version | The sandbox and the host changed the path between two looks of the daemon, or while no daemon ran. |
+
+The last reason can show a conflict where there is none. Examine the patch.
+When the sandbox version has your host change, add `--overwrite`.
+
+A sandbox of an earlier version of Sandpit has no bases. The daemon records
+them when it looks at the sandbox for the first time. A host file that
+changed after the create is then in conflict.
 
 When a selected change is in conflict, apply writes nothing. To continue:
 
@@ -363,9 +376,17 @@ When a selected change is in conflict, apply writes nothing. To continue:
    $ sandpit apply claude-my-app README.md --overwrite
    ```
 
-The conflict check uses times from the sandbox. A wrong time can hide a
-conflict, but it cannot change the patch: the patch always shows the real
-host content.
+The patch always shows the real host content. On the `libkrun`, `vz` and
+`openvmm` backends, the list of the upper layer comes from the sandbox. A
+sandbox that sends a false list can hide a conflict, but it cannot change
+the host side of the patch.
+
+An agent can read a file, then you edit the file on the host, and then the
+agent writes its version. The base is then your version, so there is no
+conflict, but your edit can be missing in the sandbox version. Such a change
+has the note `host-edited` in the JSON output, and `sandpit diff` and
+`sandpit apply` show a warning. Examine the patch before you apply the
+change.
 
 #### Discard changes
 
@@ -389,7 +410,8 @@ file and the target of a link must not change. An entry that the sandbox
 changed again stays.
 
 After the start, the sandbox sees the host version of these files again,
-also the host changes that you make later.
+also the host changes that you make later. When the sandbox writes such a
+file again, the base is the host version of that time.
 
 #### Review a stopped sandbox
 

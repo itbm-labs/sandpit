@@ -106,6 +106,12 @@ type runtime struct {
 	sessOnce sync.Once
 	stopOnce sync.Once
 
+	// hostEvents tells the reviewLoop of a change of the host workspace
+	// (reviewbase.go). hostWatched is true while the fsLoop watches the
+	// workspace of a sandbox in review mode.
+	hostEvents  chan struct{}
+	hostWatched atomic.Bool
+
 	// stopping is true from the start of a stop of the sandbox (doStop).
 	// The guest can close its streams before the sessions stop, so the
 	// SSH connections read it to report the stop (sshserver.go).
@@ -200,7 +206,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		}
 		return
 	}
-	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1)}
+	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), hostEvents: make(chan struct{}, 1)}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
 	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
@@ -235,6 +241,10 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if watchDisk {
 		n++
 	}
+	_, inReview := reviewMount(sb)
+	if inReview {
+		n++
+	}
 	m.rtWG.Add(n)
 	rt.wg.Add(n)
 	m.mu.Unlock()
@@ -258,6 +268,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	if inReview {
+		rt.goRun(rt.reviewLoop)
+	}
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)

@@ -21,12 +21,38 @@ type State struct {
 	// Compare hides their changes, and the next start removes the entries
 	// from the upper layer.
 	Discarded map[string]Record `json:"discarded,omitempty"`
+	// Base holds the version of the host entry that the sandbox started
+	// from, for each path in the upper layer (see Record). The conflict
+	// check compares the host with it.
+	Base map[string]Base `json:"base,omitempty"`
+	// ScannedAt is the start of the last complete scan of the upper layer
+	// that Record used. Before the first scan, it is the time when the
+	// sandbox was made.
+	ScannedAt time.Time `json:"scanned_at,omitzero"`
+	// Boot is the time before the last start of the sandbox, when nobody
+	// read the list of the upper layer of that start yet
+	// (guestproto.OpReviewBoot). The start pruned the upper layer, so the
+	// records of the pruned paths must go before the next Compare.
+	Boot time.Time `json:"boot,omitzero"`
 	// Pending is the number of changes at the last check.
 	Pending int `json:"pending"`
 	// CheckedAt is the time of the last check of the changes.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	// AppliedAt is the time of the last apply or discard.
 	AppliedAt time.Time `json:"applied_at,omitzero"`
+
+	// rev counts the changes of the records (see Rev).
+	rev uint64
+}
+
+// Rev gives a number that changes with each change of the records of s. Clone
+// keeps it, so the caller can tell if a copy still has the same records. It
+// is not in the JSON form.
+func (s *State) Rev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.rev
 }
 
 // Record tells what apply or discard did with one upper entry.
@@ -57,6 +83,7 @@ func (s *State) Clone() *State {
 	c := *s
 	c.Applied = maps.Clone(s.Applied)
 	c.Discarded = maps.Clone(s.Discarded)
+	c.Base = maps.Clone(s.Base)
 	return &c
 }
 
@@ -164,9 +191,12 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 
 // Observe updates s after a Compare that gave d, at the time at:
 //
-//   - When the guest list was complete, it drops each record of Applied
-//     and Discarded whose path has no upper entry: the prune removed the
-//     entry, or the sandbox removed it.
+//   - When the guest list was complete, it drops each record of Applied,
+//     Discarded and Base whose path has no upper entry: the prune removed
+//     the entry, or the sandbox removed it. It keeps the records under a
+//     removed folder.
+//   - When the host and the sandbox have the same entry at a path now, that
+//     entry is the new Base.
 //   - When the diff has all paths (no CompareOptions.Paths), it sets
 //     Pending to the number of changes and CheckedAt to at.
 func (s *State) Observe(d *Diff, at time.Time) {
@@ -174,15 +204,13 @@ func (s *State) Observe(d *Diff, at time.Time) {
 		return
 	}
 	if !d.listTruncated {
-		for p := range s.Applied {
-			if _, ok := d.entries[p]; !ok {
-				delete(s.Applied, p)
-			}
-		}
-		for p := range s.Discarded {
-			if _, ok := d.entries[p]; !ok {
-				delete(s.Discarded, p)
-			}
+		s.dropGone(d.entries)
+	}
+	for p, c := range d.converged {
+		if b, ok := s.Base[p]; ok && b == c.old {
+			c.new.After = at.UnixNano()
+			s.Base[p] = c.new
+			s.rev++
 		}
 	}
 	if !d.filtered {

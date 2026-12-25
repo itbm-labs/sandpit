@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -320,6 +321,14 @@ func checkReviewState(st *review.State) error {
 	if st.Pending < 0 {
 		return errors.New("the review state has a negative number of changes")
 	}
+	for p, b := range st.Base {
+		if q, err := guestproto.CleanReviewPath(p); err != nil || q != p {
+			return errors.New("the review state has a base record with a path that is not valid")
+		}
+		if err := review.CheckBase(b); err != nil {
+			return fmt.Errorf("the review state has a base record that is not valid: %w", err)
+		}
+	}
 	for _, recs := range []map[string]review.Record{st.Applied, st.Discarded} {
 		for p := range recs {
 			if q, err := guestproto.CleanReviewPath(p); err != nil || q != p {
@@ -360,40 +369,54 @@ func lockReview(ctx context.Context, e *entry) error {
 
 func unlockReview(e *entry) { <-e.reviewLock }
 
-// updateReview makes st the review state of e when it is not the same as
-// old, the state that st is a copy of. It writes the review state file,
-// then the state file. st must not change after the call. The caller holds
-// the review lock of e.
+// updateReview makes st the review state of e. old is the state that st is a
+// copy of. When the two are not the same, updateReview writes the review
+// state file, then the state file when its summary changed. It keeps a new
+// State.ScannedAt alone only in memory. st must not change after the call.
+// The caller holds the review lock of e.
 func (m *manager) updateReview(e *entry, old, st *review.State) {
-	if sameReview(old, st) {
-		return
-	}
 	m.mu.Lock()
 	if e.gone || e.sb.Mode != ModeReview {
 		m.mu.Unlock()
 		return
 	}
 	e.review = st
-	e.sb.Review = reviewSummary(st)
+	summary := sameSummary(e.sb.Review, st)
+	if !summary {
+		e.sb.Review = reviewSummary(st)
+	}
 	id, name := e.sb.ID, e.sb.Name
 	m.mu.Unlock()
-	if err := m.saveReview(id, st); err != nil {
-		m.log.Warn("cannot write the review state of a sandbox", "sandbox", name, "err", err)
+	if !sameReview(old, st) {
+		if err := m.saveReview(id, st); err != nil {
+			m.log.Warn("cannot write the review state of a sandbox", "sandbox", name, "err", err)
+		} else {
+			m.dropBase(id, old, st)
+		}
+	}
+	if summary {
+		return
 	}
 	if err := m.save(e); err != nil {
 		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
 	}
 }
 
-// sameReview tells if the state b, a changed copy of a, is still the same.
-// Observe only removes records, and Apply only adds records and sets
-// AppliedAt, so the sizes of the record maps tell a change.
+// sameSummary tells if a and b have the same summary (reviewSummary).
+func sameSummary(a, b *review.State) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Pending == b.Pending && a.CheckedAt.Equal(b.CheckedAt) && a.AppliedAt.Equal(b.AppliedAt)
+}
+
+// sameReview tells if the state b, a changed copy of a, is still the same,
+// except for the time of the last scan.
 func sameReview(a, b *review.State) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Pending == b.Pending && a.CheckedAt.Equal(b.CheckedAt) && a.AppliedAt.Equal(b.AppliedAt) &&
-		len(a.Applied) == len(b.Applied) && len(a.Discarded) == len(b.Discarded)
+	return sameSummary(a, b) && a.Boot.Equal(b.Boot) && a.Rev() == b.Rev()
 }
 
 // observeReview updates the review state of e after a Compare that gave d
@@ -440,6 +463,14 @@ type reviewSource interface {
 	// list returns the entries of the upper layer, and tells if the list
 	// stopped at guestproto.MaxReviewEntries.
 	list(ctx context.Context) ([]guestproto.ReviewEntry, bool, error)
+	// scan is list with no SHA-256 of the files. When the source cannot
+	// make such a list, it makes a list with the SHA-256, and hashed is
+	// true.
+	scan(ctx context.Context) (entries []guestproto.ReviewEntry, truncated, hashed bool, err error)
+	// boot is the list of the upper layer at the last start, after the
+	// prune, with no SHA-256. The error is errNoBootList when there is no
+	// such list.
+	boot(ctx context.Context) ([]guestproto.ReviewEntry, bool, error)
 }
 
 // guestReview reads the upper layer of a running sandbox from its guest
@@ -450,10 +481,20 @@ type guestReview struct {
 }
 
 func (g *guestReview) list(ctx context.Context) ([]guestproto.ReviewEntry, bool, error) {
-	st, resp, err := g.rt.stream(ctx, guestproto.Request{Op: guestproto.OpReviewList})
+	return g.read(ctx, guestproto.Request{Op: guestproto.OpReviewList})
+}
+
+// read sends a list request and reads its stream.
+func (g *guestReview) read(ctx context.Context, req guestproto.Request) ([]guestproto.ReviewEntry, bool, error) {
+	st, resp, err := g.rt.stream(ctx, req)
 	if err != nil {
 		return nil, false, reviewCallError(g.name, "list the changes", resp, err)
 	}
+	return readGuestList(ctx, st)
+}
+
+// readGuestList reads the list of the stream st, and closes st.
+func readGuestList(ctx context.Context, st net.Conn) ([]guestproto.ReviewEntry, bool, error) {
 	cs := newCtxStream(ctx, st)
 	defer cs.Close()
 	entries, truncated, _, err := readReviewList(cs, maxReviewListBytes)
@@ -493,20 +534,26 @@ func reviewCallError(name, what string, resp guestproto.Response, err error) *Er
 	return guestError(name, err)
 }
 
-// readerReview reads the upper layer of a stopped sandbox with its driver
-// (backend.ReviewReader).
+// readerReview reads the upper layer of a sandbox with its driver
+// (backend.ReviewReader). The sandbox can run when the driver is a
+// backend.LiveReviewReader.
 type readerReview struct {
 	r  backend.ReviewReader
 	id string
 }
 
 func (s *readerReview) list(ctx context.Context) ([]guestproto.ReviewEntry, bool, error) {
+	return s.read(ctx, s.r.ReviewList)
+}
+
+// read reads the list that write, a function of the driver, writes.
+func (s *readerReview) read(ctx context.Context, write func(ctx context.Context, id string, w io.Writer) error) ([]guestproto.ReviewEntry, bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pr, pw := io.Pipe()
 	errc := make(chan error, 1)
 	go func() {
-		err := s.r.ReviewList(ctx, s.id, pw)
+		err := write(ctx, s.id, pw)
 		pw.CloseWithError(err)
 		errc <- err
 	}()
@@ -689,6 +736,8 @@ type reviewRun struct {
 	skip []string
 	// base is the review state that the last compare used.
 	base *review.State
+	// locked tells that the caller holds the review lock.
+	locked bool
 	// unlock releases the operation lock that openReview took for a
 	// stopped sandbox, or is nil.
 	unlock func()
@@ -707,8 +756,10 @@ func (r *reviewRun) close() {
 }
 
 // openReview opens the upper layer and the host workspace of the sandbox
-// e. The upper layer comes from the guest agent of a running sandbox, or
-// from the driver of a stopped sandbox (backend.ReviewReader). For a
+// e. The upper layer of a running sandbox comes from its driver when the
+// driver can read it on the host (backend.LiveReviewReader), else from the
+// guest agent. The upper layer of a stopped sandbox comes from its driver
+// (backend.ReviewReader). For a
 // stopped sandbox, the run holds the operation lock of e until close, so
 // that no start changes the upper layer, unless the caller holds the lock
 // (locked). With running, openReview refuses a sandbox that does not run.
@@ -736,11 +787,14 @@ func (m *manager) openReview(ctx context.Context, e *entry, locked, running bool
 			return fail(xerr)
 		}
 		if sb.State == StateRunning && rt != nil {
-			// The guest agent reads the upper layer of a running
-			// sandbox, so the run needs no lock.
+			// The run reads the upper layer while the sandbox runs, so it
+			// needs no lock.
 			if unlock != nil {
 				unlock()
 				unlock = nil
+			}
+			if lr, ok := m.drivers[sb.Backend].(backend.LiveReviewReader); ok {
+				return m.newReviewRun(e, sb, mt, &readerReview{r: lr, id: sb.ID}, nil)
 			}
 			src, xerr := guestSource(ctx, rt, sb.Name)
 			if xerr != nil {
@@ -907,14 +961,18 @@ func reviewPaths(mt backend.Mount, in []string) ([]string, *Error) {
 	return out, nil
 }
 
-// compare lists the upper layer and compares it with the host workspace.
-// paths are paths of reviewPaths. compare reads the review state of the
-// sandbox, and does not change it. It keeps that state in r.base.
+// compare lists the upper layer, updates the base records with the list
+// (reviewRun.record), and compares it with the host workspace. paths are
+// paths of reviewPaths. compare keeps the review state that it used in
+// r.base.
 func (r *reviewRun) compare(ctx context.Context, paths []string) (*review.Diff, *Error) {
-	r.base = r.m.reviewState(r.e)
+	started := time.Now().UTC()
 	entries, truncated, err := r.src.list(ctx)
 	if err != nil {
 		return nil, r.fail(ctx, "list the changes", err)
+	}
+	if r.base, err = r.record(ctx, entries, truncated, started); err != nil {
+		return nil, r.fail(ctx, "read the host files", err)
 	}
 	d, err := review.Compare(ctx, entries, review.CompareOptions{
 		Root:      r.root,
@@ -922,6 +980,7 @@ func (r *reviewRun) compare(ctx context.Context, paths []string) (*review.Diff, 
 		Skip:      r.skip,
 		Paths:     paths,
 		Truncated: truncated,
+		Started:   r.sb.StartedAt,
 	})
 	if err != nil {
 		return nil, r.fail(ctx, "compare the changes", err)
@@ -1106,6 +1165,7 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 		return nil, asError(err, CodeUnavailable)
 	}
 	defer unlockReview(e)
+	r.locked = true
 	// Apply needs a diff with no paths or with exactly the paths of the
 	// request.
 	d, xerr := r.compare(ctx, req.Paths)
@@ -1122,13 +1182,10 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 	res, err := review.Apply(ctx, d, r.root, r.src, req, review.ApplyOptions{
 		State: st,
 		Now:   func() time.Time { return time.Now().UTC() },
+		Save:  m.baseSaver(sb),
 	})
 	// After an error, st still has the records of the items that Apply
-	// did. A record of an apply can replace a record of the same path, so
-	// write the state after each apply that did something.
-	if res != nil && res.Applied > 0 && !req.DryRun {
-		old = nil
-	}
+	// did.
 	m.updateReview(e, old, st)
 	if res != nil && !req.DryRun {
 		m.log.Info("applied the review changes of a sandbox", "sandbox", sb.Name, "discard", req.Discard,
