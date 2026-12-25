@@ -43,7 +43,7 @@ var wantScopes = map[string][]string{
 		"deleteTemplate",
 		"pullKit", "removeKit", "removeHostMount", "removeVolume", "recreateSandbox", "importTemplate",
 		"connectSandboxSSH",
-		"connectSandboxDisplay",
+		"connectSandboxDisplay", "connectSandboxPort",
 	},
 	"admin": {
 		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret", "verifySecret",
