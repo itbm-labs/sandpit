@@ -1193,14 +1193,14 @@ func (m *manager) recreate(ctx context.Context, key string, req RecreateRequest)
 		// failed, can lose its last sandbox. The prune starts after
 		// runRecreate released its lease on the new image.
 		defer m.goBackground(func() { m.pruneTemplatesAfter(opID) })
-		return m.runRecreate(ctx, e, kr, opID)
+		return m.runRecreate(ctx, e, kr, req.Kits != nil, opID)
 	}))
 }
 
 // runRecreate is the recreate operation. The new composition, the approval
 // and the image come first, while the sandbox can still run: an error
-// there changes nothing.
-func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opID string) (*Sandbox, *templates.Template, error) {
+// there changes nothing. newKits tells that the request gave the kits.
+func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, newKits bool, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
@@ -1319,6 +1319,11 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: composedRef(cp), Digest: cp.tpl.Digest}
 	e.sb.History = &HistoryState{Complete: true} // a new disk
+	if newKits {
+		// The arguments of the environment file do not apply now.
+		e.sb.Labels = maps.Clone(e.sb.Labels)
+		delete(e.sb.Labels, envKitArgsLabel)
+	}
 	if cp.base != nil {
 		e.sb.Template.Base = baseOf(cp.base.Template)
 	}

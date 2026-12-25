@@ -572,7 +572,8 @@ $ sandpit env up --setup web
 
 `sandpit recreate` makes the root disk of a sandbox with kits again, but it
 keeps the labels. So `env up` does not run the setup lines after it. Use
-`--setup` then too.
+`--setup` then too. After `sandpit recreate --kit`, `env up` compares the
+references of the kits with the file, but not their arguments.
 
 The label `io.sandpit.env.setup` of the sandbox keeps how many lines ran. A
 daemon of an older version cannot change a label. Then the setup does not run

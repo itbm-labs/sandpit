@@ -43,6 +43,9 @@ const (
 	// envLabelPrefix starts the keys of the labels of an environment file.
 	// These labels do not move.
 	envLabelPrefix = "io.sandpit.env."
+	// envKitArgsLabel holds the version of the arguments of the kits in the
+	// environment file (see envfile.LabelKitArgs).
+	envKitArgsLabel = envLabelPrefix + "kit-args"
 	// taskLabelPrefix starts the keys of the labels of a task (package
 	// tasks). A copy of a sandbox of a task is not a part of the task.
 	taskLabelPrefix = "io.sandpit.task"
