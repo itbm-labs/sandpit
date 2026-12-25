@@ -15,8 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
+
+// configFile is the settings file in a report.
+const configFile = "<config>" + string(filepath.Separator) + "settings.yaml"
 
 // readBundle returns the files of a bundle by their names, and checks the
 // headers of the archive.
@@ -128,12 +132,13 @@ network:
   upstream_proxy: "http://zoe:Pr0xyLEAK'Tail99LEAK@proxy.example.com:3128"
 drivers:
   plugins:
-    - {name: one, path: /opt/one, sha256: ` + strings.Repeat("a", 64) + `, args: ["--api-token", "opaque-LEAK-plugin"]}
+    - {name: one, path: ` + hosttest.Path("/opt/one") + `, sha256: ` + strings.Repeat("a", 64) + `, args: ["--api-token", "opaque-LEAK-plugin"]}
 `)
 
 	ws := filepath.Join(home, "work", "secret-client", "moon-launch")
+	// The report has the sandboxes in the order of their creation.
 	started := time.Now()
-	h.srv.AddSandbox(api.Sandbox{Name: "claude-moon-launch", Id: "0123456789ab", Agent: "claude", Workspace: &ws, State: api.SandboxStateError,
+	h.srv.AddSandbox(api.Sandbox{Name: "claude-moon-launch", Id: "0123456789ab", CreatedAt: started.Add(-time.Hour), Agent: "claude", Workspace: &ws, State: api.SandboxStateError,
 		Error:     ptr("open " + ws + "/.env: token " + leaks[1] + "\x1b[2J"),
 		StartedAt: &started,
 		Labels:    &map[string]string{"client": "secret-client"},
@@ -185,6 +190,9 @@ func checkNoLeak(t *testing.T, name, text string) {
 			t.Errorf("%s has the private value %q:\n%s", name, l, text)
 		}
 	}
+	if regexp.MustCompile(`S-1-5-21-\d`).MatchString(text) {
+		t.Errorf("%s has the ID of the Windows account:\n%s", name, text)
+	}
 	if regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f]`).MatchString(text) {
 		t.Errorf("%s has a control character: %q", name, text)
 	}
@@ -211,7 +219,7 @@ func TestDoctorBundle(t *testing.T) {
 	}
 	has(t, h.out(), "FILE", "SIZE", "CONTENT", "The bundle is "+file+". Sandpit sent it to nobody.", "Look at the files before you share them:", "tar -xzf "+file)
 	has(t, files["README.txt"], "Look at the files before you share them")
-	has(t, files["doctor.txt"], "Client: ", "Daemon: 0.1.0-fake", "ok    backend gvisor", "Ready: new sandboxes use gVisor.", "65536 IDs for [user]", "<config>/settings.yaml")
+	has(t, files["doctor.txt"], "Client: ", "Daemon: 0.1.0-fake", "ok    backend gvisor", "Ready: new sandboxes use gVisor.", "65536 IDs for [user]", configFile)
 	has(t, files["doctor.json"], `"id": "ready"`)
 	has(t, files["system.json"], "Example Linux 12, kernel 6.8.0-45-generic", `"HTTPS_PROXY"`, `"default_backend": "gvisor"`, `"runsc": "~/[hidden]"`)
 	has(t, files["settings.json"], `"key": "resources.memory"`, "https://hooks.example.com/[hidden]", `"value": "~/.ssh/agent.sock"`)
@@ -261,9 +269,27 @@ func TestDoctorBundleNoDaemon(t *testing.T) {
 	h.mustRun(0, "doctor", "--bundle", file)
 	files := readBundle(t, file)
 	has(t, files["doctor.txt"], "Daemon: not reachable", "fail  settings")
-	has(t, files["settings.json"], `"error": "the settings file <config>/settings.yaml has an error`)
+	has(t, files["settings.json"], `"error": "the settings file `+strings.ReplaceAll(configFile, `\`, `\\`)+` has an error`)
 	has(t, files["system.json"], `"daemon": null`)
 	has(t, files["logs/sandpitd.log"], "There is no log file.")
+}
+
+// TestDoctorBadSettings checks that the report has no password of the proxy
+// when the settings file has an error, so that the CLI cannot load it.
+func TestDoctorBadSettings(t *testing.T) {
+	for name, text := range map[string]string{
+		"a wrong value":       "network:\n  upstream_proxy: \"http://zoe:Pr0xyLEAK'Tail99LEAK@proxy.example.com:3128\"\nbackend: 7up\n",
+		"no YAML":             "network:\n  upstream_proxy: 'http://zoe:Pr0xyLEAK''Tail99LEAK@proxy.example.com:3128' # x\nbackend: [\n",
+		"no quotes, one line": "{network: {upstream_proxy: http://zoe:Pr0xyLEAK'Tail99LEAK@proxy.example.com:3128, x: y}, backend: 7up}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := leakHarness(t)
+			h.writeSettingsFile(text)
+			h.mustRun(0, "doctor", "--format", "markdown")
+			checkNoLeak(t, "the bug report", h.out())
+			has(t, h.out(), "fail  settings", "the proxy refused the login [hidden] and ")
+		})
+	}
 }
 
 // TestDoctorBundleRemote checks that a bundle for a remote daemon has no logs

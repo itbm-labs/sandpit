@@ -9,12 +9,14 @@ import (
 	"net/url"
 	"os"
 	"os/user"
-	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/daemonlog"
@@ -29,6 +31,9 @@ import (
 // identity are the names of the user and of this computer.
 type identity struct {
 	user, fullName, host, home string
+	// domain is the domain of the login name on Windows, for example of a
+	// company. It is empty on other systems.
+	domain string
 	// environ is the environment of the CLI.
 	environ []string
 }
@@ -37,7 +42,8 @@ func hostIdentity() identity {
 	id := identity{environ: os.Environ()}
 	if u, err := user.Current(); err == nil {
 		// On Windows, the login name has the domain in front.
-		id.user = u.Username[strings.LastIndexByte(u.Username, '\\')+1:]
+		i := strings.LastIndexByte(u.Username, '\\')
+		id.domain, id.user = u.Username[:max(i, 0)], u.Username[i+1:]
 		id.fullName, id.home = u.Name, u.HomeDir
 	}
 	if h, err := os.UserHomeDir(); err == nil {
@@ -91,17 +97,34 @@ func proxyPasswords(raw string) []string {
 	return out
 }
 
-// settingsProxy returns network.upstream_proxy of settings.yaml, or "".
-func (a *app) settingsProxy() string {
+// upstreamProxy is network.upstream_proxy in the text of settings.yaml. Group 1
+// is its value, with the quotes.
+var upstreamProxy = regexp.MustCompile(`upstream_proxy["']?[ \t]*:[ \t]*("(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'|[^\r\n]+)`)
+
+// settingsProxies returns the values of network.upstream_proxy in
+// settings.yaml. It reads the text and not only the settings: a file with an
+// error is a frequent reason for a report, and the CLI has no settings then.
+func (a *app) settingsProxies() []string {
 	p, err := a.d.Paths()
 	if err != nil {
-		return ""
+		return nil
 	}
-	s, err := config.Load(p.SettingsFile())
+	data, err := os.ReadFile(p.SettingsFile())
 	if err != nil {
-		return ""
+		return nil
 	}
-	return s.Network.UpstreamProxy
+	var out []string
+	if s, err := config.Load(p.SettingsFile()); err == nil && s.Network.UpstreamProxy != "" {
+		out = append(out, s.Network.UpstreamProxy)
+	}
+	for _, m := range upstreamProxy.FindAllSubmatch(data, -1) {
+		var v string
+		if err := yaml.Unmarshal(m[1], &v); err != nil {
+			v = string(m[1])
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 // scrubber returns a scrubber that knows the private values of this user, of
@@ -117,6 +140,11 @@ func (a *app) scrubber(r *report) *scrub.Scrubber {
 	if short, _, ok := strings.Cut(id.host, "."); ok {
 		o.Names[short] = "[host]"
 	}
+	switch strings.ToLower(id.domain) {
+	case "", "azuread", "microsoftaccount", "workgroup", strings.ToLower(id.host):
+	default:
+		o.Names[id.domain] = "[domain]"
+	}
 	for _, kv := range id.environ {
 		k, v, ok := strings.Cut(kv, "=")
 		switch {
@@ -127,7 +155,9 @@ func (a *app) scrubber(r *report) *scrub.Scrubber {
 			o.Secrets = append(o.Secrets, proxyPasswords(v)...)
 		}
 	}
-	o.Secrets = append(o.Secrets, proxyPasswords(a.settingsProxy())...)
+	for _, v := range a.settingsProxies() {
+		o.Secrets = append(o.Secrets, proxyPasswords(v)...)
+	}
 	// A path can be a link, for example /tmp on macOS.
 	add := func(m map[string]string, path, text string) {
 		if path == "" {
@@ -167,7 +197,7 @@ func (a *app) scrubber(r *report) *scrub.Scrubber {
 				add(o.Private, dir, text)
 			}
 			// The name of a project is private too.
-			if base := filepath.Base(dir); o.Names[base] == "" {
+			if base := dir[strings.LastIndexAny(dir, `/\`)+1:]; o.Names[base] == "" {
 				o.Names[base] = "[folder]"
 			}
 		}
