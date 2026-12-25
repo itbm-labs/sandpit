@@ -227,7 +227,7 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return a.printPR(b, prOpened{})
 	}
 	if remoteErr != nil {
-		return remoteErr
+		return branchStays(remoteErr, b)
 	}
 	remote := p.remote
 	if err := p.checkExpected(o); err != nil {
@@ -611,6 +611,20 @@ func (a *app) showBranchPatch(ctx context.Context, store *workspace.ObjectStore,
 // prNotPushed is the hint when the user does not push.
 func prNotPushed(b *api.SandboxBranch) string {
 	return "The branch " + clean(b.Branch) + " is in your repository. Nothing was pushed."
+}
+
+// branchStays adds to the error of prRemote that the branch is in the
+// repository already, and how to go on.
+func branchStays(err error, b *api.SandboxBranch) error {
+	var e *cmdError
+	if !errors.As(err, &e) {
+		return err
+	}
+	hint := prNotPushed(b) + " Correct the remote, then run the same command again."
+	if e.hint != "" {
+		hint = e.hint + "\n" + hint
+	}
+	return &cmdError{msg: e.msg, hint: hint}
 }
 
 // confirmPR asks for the push. The answer d shows the patch. again is the

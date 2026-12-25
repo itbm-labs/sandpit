@@ -283,7 +283,9 @@ The command does these steps:
    `--base`, it checks first that the remote has this branch. If not, it pushes
    nothing. When Git must ask you for a login or for a host key, `sandpit pr`
    does not make this check, and a message tells you. Thus Git asks only one
-   time, at the push.
+   time, at the push. When the repository has no remote for the push, the
+   command stops with an error, and the branch of step 1 stays. Add the remote,
+   then run the command again.
 4. It opens the pull request with [`gh`](https://cli.github.com), when `gh` is
    installed and has a login for the host. Else, it prints the URL of the page
    for a new pull request on GitHub, GitLab or Bitbucket.

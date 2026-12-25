@@ -374,7 +374,8 @@ func TestPRRefusedRemote(t *testing.T) {
 	e.git(e.repo, "remote", "remove", "fork")
 	e.git(e.repo, "remote", "remove", "origin")
 	e.mustRun(125, "pr", "box", "--yes")
-	wantTexts(t, "pr", e.errs(), "there is no remote for the push", "git remote add origin URL")
+	// The branch is there already, so the error names it.
+	wantTexts(t, "pr", e.errs(), "there is no remote for the push", "git remote add origin URL", "The branch sandpit/box is in your repository. Nothing was pushed.", "run the same command again")
 }
 
 func TestPRWithoutGH(t *testing.T) {
