@@ -1292,6 +1292,29 @@ func TestApplyRemovedThenStopped(t *testing.T) {
 	noTemp(t, h.dir)
 }
 
+// The next apply after one that stopped at a file has no conflict at the
+// folders that the first one made.
+func TestApplyAgainAfterStop(t *testing.T) {
+	needUnix(t)
+	for _, state := range []*State{nil, {}} { // no state: the daemon ended before it saved it
+		h := newHost(t).file("a", "a\n", 0o644)
+		u := newUpper().dir("d", 0o755).dir("d/e", 0o750).file("d/e/f", strings.Repeat("new\n", 200), 0o644)
+		d := compare(t, h, u, CompareOptions{State: state})
+		if _, err := Apply(context.Background(), d, h.root, &truncFetcher{u: u}, ApplyRequest{}, applyOpts(state)); err == nil {
+			t.Fatal("the apply did not stop")
+		}
+		if h.mode("d") != 0o755 || h.mode("d/e") != 0o750 || h.exists("d/e/f") {
+			t.Errorf("after the stop: modes %04o %04o", h.mode("d"), h.mode("d/e"))
+		}
+		d = compare(t, h, u, CompareOptions{State: state})
+		res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{}, applyOpts(state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkItems(t, res, map[string]string{"d/e/f": "write applied"})
+	}
+}
+
 func TestApplyFolderModeOrder(t *testing.T) {
 	needUnix(t)
 	h := newHost(t).file("ro/a", "a\n", 0o644).mkdir("ro", 0o555).file("w/a", "a\n", 0o644)

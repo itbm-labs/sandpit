@@ -1401,13 +1401,21 @@ func (a *applier) run() error {
 			return err
 		}
 	}
-	// Set the mode of each host folder whose new mode lets its owner
-	// write in it, shallowest first. Then step 4 can write in a folder
-	// that the sandbox made writable. The other folders get their mode in
-	// step 5.
-	early := planned(func(it *item) bool {
-		return it.action == ActionChmod && it.c.New.Type == TypeDir && it.c.New.Mode&0o300 == 0o300
-	})
+	// Set the mode of each folder whose new mode lets its owner write in
+	// it, shallowest first. Then step 4 can write in a folder that the
+	// sandbox made writable. A new folder that has its mode is also no
+	// conflict for the next apply when this one stops in step 4, for
+	// example because the disk is full or the daemon ends. The other
+	// folders get their mode in step 5.
+	var early []*item
+	for _, it := range a.items {
+		if it.c == nil || it.c.New == nil || it.c.New.Type != TypeDir || it.c.New.Mode&0o300 != 0o300 {
+			continue
+		}
+		if it.status == StatusPlanned && it.action == ActionChmod || it.status == StatusApplied && it.action == ActionMkdir {
+			early = append(early, it)
+		}
+	}
 	slices.SortFunc(early, func(x, y *item) int { return -deeperFirst(x.path, y.path) })
 	for _, it := range early {
 		if err := a.step(it, a.dirMode); err != nil {
@@ -1662,8 +1670,8 @@ func hasName(r *os.Root, name string) bool {
 	}
 }
 
-// mkdir makes the folder of the item (step 3). The folder gets its mode in
-// step 5. On a host that ignores case, a folder with another name is not the
+// mkdir makes the folder of the item (step 3). The folder gets its mode after
+// step 3 or in step 5. On a host that ignores case, a folder with another name is not the
 // folder of the item: the item is then in conflict. That folder is new, or
 // step 2 could not remove it because it got a new entry. The files of the
 // item go into it, so that the host does not lose the files that step 1
