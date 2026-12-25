@@ -229,8 +229,9 @@ Git does not ignore them. To leave out all files that are not in a commit, add
   `sandpit task stop TASK ATTEMPT` stops one attempt. The logs and the
   sandboxes stay.
 - `sandpit task rm TASK` removes the task, its logs, its results and its
-  sandboxes. The branches stay. With `--force`, it asks no question and first
-  stops the attempts that did not end.
+  sandboxes. The branches that `sandpit task pick` and `sandpit pr` made stay.
+  With `--force`, it asks no question and first stops the attempts that did not
+  end.
 
 ## Open a pull request with the work of a sandbox
 

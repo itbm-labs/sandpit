@@ -222,6 +222,13 @@ func (f *fakeBoxes) ImportWork(_ context.Context, id string, w sandbox.Work, pac
 	return &sandbox.BranchResult{Work: w, Branch: branch, Created: true}, nil
 }
 
+func (f *fakeBoxes) ForgetWork(name string, w sandbox.Work) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log = append(f.log, "forget "+name+" "+w.Commit[:2])
+	return nil
+}
+
 func (f *fakeBoxes) DiffWork(_ context.Context, w io.Writer, a, b sandbox.WorkPack) error {
 	x, _ := io.ReadAll(a.Pack)
 	y, _ := io.ReadAll(b.Pack)
@@ -360,6 +367,9 @@ func TestTaskRun(t *testing.T) {
 	if _, err := os.Stat(s.dir(task.ID)); !os.IsNotExist(err) {
 		t.Errorf("the folder stays: %v", err)
 	}
+	if log := f.logged(); !slices.Contains(log, "forget fix-the-login-3 bb") {
+		t.Errorf("the branches of the attempts stay: %q", log)
+	}
 }
 
 // The agent and the check run in the folder of the user, also in a clone.
@@ -420,6 +430,14 @@ func TestTaskAgentHint(t *testing.T) {
 	}
 }
 
+func TestLimit(t *testing.T) {
+	for d, want := range map[time.Duration]string{2 * time.Hour: "2h", 90 * time.Second: "1m30s", 20 * time.Second: "20s", 10 * time.Minute: "10m", 100 * time.Minute: "1h40m"} {
+		if got := limit(d); got != want {
+			t.Errorf("limit(%s) = %s, want %s", d, got, want)
+		}
+	}
+}
+
 func TestTaskFailures(t *testing.T) {
 	f := newBoxes()
 	f.code = func(argv []string, _ string) (int, bool) { return 7, argv[0] != "codex" }
@@ -430,7 +448,7 @@ func TestTaskFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	task = waitFor(t, s, task.ID, ended)
-	for i, want := range []string{"exit code 7", "time limit"} {
+	for i, want := range []string{"exit code 7", "the agent did not end in the time limit of 1s"} {
 		a := task.Attempts[i]
 		// The work of an agent that failed stays, and there is no check.
 		if a.State != StateFailed || !strings.Contains(a.Error, want) || a.Result == nil || a.Check != nil {

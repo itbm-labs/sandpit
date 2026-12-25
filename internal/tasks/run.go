@@ -114,7 +114,10 @@ func (s *Service) steps(ctx context.Context, t *Task, a *Attempt) error {
 		}
 		s.update(t, a, func(a *Attempt) {
 			a.EndedAt, a.ExitCode = time.Now().UTC(), code
-			if err != nil {
+			switch {
+			case errors.Is(err, errTimeLimit):
+				a.Error = fmt.Sprintf("the agent did not end in the time limit of %s, and Sandpit stopped it", limit(t.Timeout))
+			case err != nil:
 				a.Error = shorten(err.Error(), 1000)
 			}
 		})
@@ -238,6 +241,18 @@ func (s *Service) wait(ctx context.Context, op *sandbox.Operation) error {
 
 // errTimeLimit tells that a command did not end in time.
 var errTimeLimit = errors.New("the command did not end in the time limit")
+
+// limit writes a time limit with no zero units, such as 2h or 1m30s.
+func limit(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
 
 // follow writes the output of an exec to the log file name until the exec
 // ends, and returns its exit code. At the end of the time it stops the exec.
@@ -413,7 +428,10 @@ func (s *Service) check(ctx context.Context, t *Task, a *Attempt) error {
 		return ctx.Err()
 	}
 	c := &Check{ExitCode: code, Duration: time.Since(began).Round(time.Millisecond)}
-	if err != nil {
+	switch {
+	case errors.Is(err, errTimeLimit):
+		c.ExitCode, c.Error = nil, fmt.Sprintf("the check did not end in the time limit of %s, and Sandpit stopped it", limit(t.Timeout))
+	case err != nil:
 		c.ExitCode, c.Error = nil, shorten(err.Error(), 1000)
 	}
 	s.update(t, a, func(a *Attempt) { a.Check = c })

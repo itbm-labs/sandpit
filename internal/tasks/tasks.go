@@ -277,6 +277,7 @@ type Sandboxes interface {
 	Attach(ctx context.Context, execID string) (net.Conn, error)
 	CollectWork(ctx context.Context, key string, req sandbox.WorkRequest, fn func(w *sandbox.Work, pack, patch func(context.Context, io.Writer) error) error) error
 	ImportWork(ctx context.Context, sandboxID string, w sandbox.Work, pack io.Reader, branch string) (*sandbox.BranchResult, error)
+	ForgetWork(name string, w sandbox.Work) error
 	DiffWork(ctx context.Context, w io.Writer, a, b sandbox.WorkPack) error
 }
 
@@ -829,6 +830,13 @@ func (s *Service) Remove(ctx context.Context, key string, force bool) error {
 		}
 		if err != nil && !hasCode(err, sandbox.CodeNotFound) {
 			return err
+		}
+		if t.Sandbox.Mode == sandbox.ModeClone && a.Result != nil && !a.Result.Work.Empty() {
+			// The result goes, so its commits must not stay in the
+			// repository of the user. Later commits of the sandbox stay.
+			if err := s.o.Sandboxes.ForgetWork(a.Sandbox, a.Result.Work); err != nil {
+				s.log.Warn("cannot delete the branches of an attempt", "task", t.Name, "sandbox", a.Sandbox, "err", err)
+			}
 		}
 	}
 	s.mu.Lock()

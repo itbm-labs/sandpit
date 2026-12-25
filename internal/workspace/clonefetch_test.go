@@ -292,6 +292,21 @@ func TestRemoveRemoteKeepsCommits(t *testing.T) {
 		t.Errorf("remotes after the remove: %q", got)
 	}
 
+	// DropRemoteRefs deletes only the refs at the commits, and none while a
+	// remote has the name.
+	git(t, repo, "update-ref", "refs/remotes/sandpit-x/later", one)
+	git(t, repo, "remote", "add", "sandpit-x", "sandpit::x")
+	if n, err := DropRemoteRefs(ctx, repo, "sandpit-x", []string{one}); err != nil || n != 0 {
+		t.Errorf("DropRemoteRefs with a remote = %d, %v", n, err)
+	}
+	git(t, repo, "config", "--remove-section", "remote.sandpit-x")
+	if n, err := DropRemoteRefs(ctx, repo, "sandpit-x", []string{one, strings.Repeat("a", 40)}); err != nil || n != 1 {
+		t.Errorf("DropRemoteRefs = %d, %v", n, err)
+	}
+	if got := refNames(t, repo, "refs/remotes"); !slices.Equal(got, []string{"refs/remotes/sandpit-x/work"}) {
+		t.Errorf("refs after DropRemoteRefs: %v", got)
+	}
+
 	// A new remote with the name: the kept branch moves out of its way.
 	name, moved, err := KeepRemoteRefs(ctx, repo, "sandpit-x")
 	if err != nil || name != "sandpit-x_1" || len(moved) != 1 || moved[0].Branch != "work" {
