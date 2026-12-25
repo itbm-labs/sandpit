@@ -215,8 +215,8 @@ checkpoints:
 - `before_run: true` makes a checkpoint of the disk and the workspace each
   time that the agent starts. This is off by default, because a copy of a
   large disk needs time and space on some file systems. When the daemon
-  cannot make the checkpoint, the agent starts, and the sandbox shows a
-  warning.
+  cannot make the checkpoint, the agent starts all the same. The daemon log
+  tells why, and a start of the sandbox shows a warning.
 - `before_apply` makes a checkpoint of the workspace before `sandpit apply`
   writes to it. The daemon waits at most 30 seconds for this checkpoint.
   When it cannot make the checkpoint, the apply goes on and prints no
