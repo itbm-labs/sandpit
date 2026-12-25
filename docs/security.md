@@ -475,6 +475,45 @@ token that you or the agent typed into the sandbox, an SSH key that you
 made there, or a value in another encoding. Examine a sandbox before you
 save it, and before you give a saved template to other people.
 
+## Checkpoints and forks
+
+A [checkpoint](checkpoints.md) is a copy of the disk of a sandbox and of the
+files of its workspace. It stays in the data folder of the daemon.
+
+- The disk part has untrusted data of the guest. The copy never follows a
+  symbolic link of the guest. On gVisor with no root, `sandpit-vmm` makes the
+  copy in the user namespace of the sandbox. The host never mounts the disk
+  image of a microVM: an export VM reads it.
+- The daemon does not run Git in your repository for the workspace part. It
+  uses a private repository with a fixed configuration: no hooks, no
+  filters, no attributes and no configuration of the workspace, the user or
+  the system. The agent can change your repository, but these changes have no
+  effect on the copy.
+- A restore writes the files with no symbolic link in the path, and never
+  writes a path that a host can read as `.git`. It does not change a branch,
+  the index or the stash.
+- A restore of the workspace brings back the files that the agent wrote
+  before the checkpoint, also files that can run code on the host. In direct
+  mode, these files were in your workspace before.
+- The guest agent pauses the writes of the sandbox for at most 5 minutes. The
+  pause ends by itself when the daemon stops.
+- A fork gets new credential placeholders and its own policy scope. It has
+  the network rules of its source. It does not get the secrets that only the
+  source has.
+- An API token needs the scope `run`. A token with roots can make the new
+  folder or the worktree of a fork only in its roots.
+
+Risks that stay:
+
+- A checkpoint has all the files on the disk of the sandbox, also a token
+  that you or the agent typed into it. The copy of the workspace has the
+  files that Git does not ignore, for example a `.env` file that is not in
+  `.gitignore`. When you delete such a file, the checkpoint keeps it. Remove
+  the checkpoint too.
+- A fork has the same disk as its source. When the agent of the source ran
+  harmful code, the fork has it too. To go back, use a checkpoint from
+  before.
+
 ## Registry mirror
 
 The registry mirror lets Docker Engine in a sandbox pull images through the

@@ -120,13 +120,15 @@ calculates it from two lists, so it shows `-` until the second list.
 
 ### The details of a sandbox
 
-The details of a sandbox have three parts:
+The details of a sandbox have four parts:
 
 - Info: the settings and the state of the sandbox. The keys `a`, `t`, `s`
   and `S` work as in the Sandboxes tab.
 - Network: the network log of the sandbox. The keys of the Network tab work
   here.
 - Ports: the published ports of the sandbox.
+- Checkpoints: the saved states of the sandbox. See
+  [Use the checkpoints of a sandbox](#use-the-checkpoints-of-a-sandbox).
 
 `Left` and `Right`, or `h` and `l`, go to the previous or the next part.
 `Esc` closes the details.
@@ -145,6 +147,27 @@ the dashboard starts it first. A shell also ends when you exit it.
 If an end signal, for example `SIGINT` or `SIGTERM`, stops an attach, the
 dashboard also stops. The exit code of the command is the exit code of
 that signal.
+
+### Use the checkpoints of a sandbox
+
+A checkpoint is a saved state of a sandbox. See
+[Checkpoints and forks](checkpoints.md).
+
+1. In the Sandboxes tab, select the sandbox and press `Enter`.
+2. Press `Left` one time to go to the Checkpoints part. It lists the
+   checkpoints, the newest first.
+
+| Key | What it does |
+| --- | --- |
+| `n` | Make a checkpoint. |
+| `Enter` | Restore the selected checkpoint. The dashboard tells what changes and asks first. |
+| `f` | Make a fork from the selected checkpoint. The dashboard asks first. |
+| `x` | Remove the selected checkpoint. The dashboard asks first. |
+
+A restore first keeps the state of now in a new checkpoint. The info line
+shows its ID. To compare checkpoints, to restore only one part of a
+checkpoint, or to give a fork its own files, use the commands
+`sandpit checkpoint` and `sandpit fork`.
 
 ### Open a sandbox in an editor
 
@@ -307,8 +330,8 @@ The tab has these sections:
   the secret store, the registry mirror, the MCP gateway, the SSH agent
   and the kit spec.
 - Paths: the paths that the daemon uses, for example its socket.
-- Disk use: the disk space of the templates, of each sandbox and of the
-  registry mirror, and the total.
+- Disk use: the disk space of the templates, of each sandbox, of its
+  checkpoints and of the registry mirror, and the total.
 - Settings: the settings file, the default backend, CPUs, memory and disk,
   the MCP gateway, the base image of the templates and the agent images.
 

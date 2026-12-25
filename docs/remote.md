@@ -415,6 +415,9 @@ target. `--drop-mounts` leaves them out.
   them on the target host. A sandbox can have secrets in its own scope:
   the move removes them with the sandbox on the source. So the move shows
   their names and asks first. `--force` does not ask.
+- The [checkpoints](checkpoints.md) of the sandbox. The move removes them
+  with the sandbox on the source. When you made some of them, the move asks
+  first. `--force` does not ask. To keep them, use `--keep`.
 - The MCP servers of the sandbox scope. Add them again on the target.
 - The host folders: the workspace of a direct or review sandbox and the
   extra mounts.

@@ -184,6 +184,33 @@ with sandpit.Client.from_env() as sp:
 The async client of the Python SDK has the same helpers. Use it with
 `async with sandpit.AsyncClient.from_env() as sp:`.
 
+## Checkpoints and forks
+
+A checkpoint is a saved state of a sandbox. A fork is a new sandbox that
+starts from the state of another one. See
+[Checkpoints and forks](checkpoints.md).
+
+These programs save a state, run a command, go back to the state, and make a
+fork.
+
+TypeScript:
+
+```ts
+await sp.wait((await sp.createCheckpoint("sdk-demo", { name: "before" })).id);
+await sp.createExec("sdk-demo", { cmd: ["rm", "-rf", "/home/agent/work"], detach: true });
+await sp.wait((await sp.restoreCheckpoint("sdk-demo", "before")).id);
+await sp.wait((await sp.forkSandbox("sdk-demo", { name: "sdk-try", start: true })).id);
+```
+
+Python:
+
+```python
+sp.wait(sp.create_checkpoint("sdk-demo", {"name": "before"}).id)
+sp.create_exec("sdk-demo", {"cmd": ["rm", "-rf", "/home/agent/work"], "detach": True})
+sp.wait(sp.restore_checkpoint("sdk-demo", "before").id)
+sp.wait(sp.fork_sandbox("sdk-demo", {"name": "sdk-try", "start": True}).id)
+```
+
 ## Text and files from a sandbox
 
 Some data comes from the guest, for example the output of a command, the

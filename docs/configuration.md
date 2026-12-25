@@ -130,6 +130,10 @@ credential_helpers:
   cache_ttl: 5m
 drivers:
   plugins: []
+checkpoints:
+  before_run: false
+  before_apply: true
+  keep: 10
 ```
 
 ### Keys
@@ -198,6 +202,9 @@ drivers:
 | `drivers.plugins[].path` | none | The absolute path of the program. |
 | `drivers.plugins[].sha256` | none | The SHA-256 digest of the program, as 64 hex digits. The daemon does not start a program with another digest. |
 | `drivers.plugins[].args` | empty | The arguments of the program, at most 64. Errors do not show the arguments. |
+| `checkpoints.before_run` | `false` | Make a checkpoint of a sandbox before its agent starts. The checkpoint has the disk and the workspace. A change has an effect at once. See [Automatic checkpoints](checkpoints.md#automatic-checkpoints). |
+| `checkpoints.before_apply` | `true` | Make a checkpoint of the host workspace before `sandpit apply` writes the changes of a sandbox in review mode. A change has an effect at once. See [Automatic checkpoints](checkpoints.md#automatic-checkpoints). |
+| `checkpoints.keep` | `10` | The number of automatic checkpoints that a sandbox keeps, from 1 to 100. The daemon removes the oldest ones. It never removes a checkpoint that you made. A change has an effect at the next checkpoint. |
 
 ### Sizes and durations
 
@@ -626,6 +633,7 @@ read the XDG variables there.
 | `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend. |
 | `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image, `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image. All sandboxes of a template share its base disk. See [Base disks](templates.md#base-disks). |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
+| `<data>/checkpoints/<id>/` | The checkpoints of each sandbox: one folder for each checkpoint, and `workspace.git`, the private Git repository with the copies of the workspace. See [Checkpoints and forks](checkpoints.md). |
 | `<data>/mirror/` | The cache of the registry mirror: image manifests and blobs, which the mirror finds by their digests. `mirror.max_size` sets the maximum size. |
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |

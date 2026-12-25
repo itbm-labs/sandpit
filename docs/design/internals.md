@@ -230,6 +230,7 @@ only CI, a self-hosted runner or a person on a real host tests them:
 | Builder VM | `sandpit-vmm krun`, `vz` or `openvmm` | the user (rootless) or root | one VM that makes the base disk of a template; it stops with the daemon |
 | Export VM | the same as a builder VM | the same as a builder VM | one VM that reads the upper layer of a stopped microVM sandbox for a template save (see [Template save](#template-save)) |
 | Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a stopped sandbox; one short process for each call |
+| Checkpoint copier (gVisor, rootless) | `sandpit-vmm disk-copy` and `disk-place` | root in the outer user namespace of the sandbox | copy the disk of a sandbox for a checkpoint, and put a copy in its place (see [Checkpoints and forks](#checkpoints-and-forks)) |
 | Review refresher (gVisor, review mode) | `sandpit-vmm review-refresh` | as the helper, with only `CAP_SYS_ADMIN` | a child of the helper that refreshes the review overlay (see [File event replay](#file-event-replay)) |
 | Desktop app | `sandpit-desktop` | the user | Wails app; an API client of the daemon, like the CLI (see [Desktop app](#desktop-app)) |
 | Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
@@ -290,6 +291,15 @@ their job object, and Windows ends the job when the daemon ends.
   shadow/<n>/           shadow folders
   guest-files/          config.json, ca.pem, resolv.conf, hosts and
                         review-prune.json (driver writes)
+<data>/checkpoints/<id>/
+  cp-<hex>/             one checkpoint: checkpoint.json (written last), disk/ (the
+                        copy of the driver) and review-state.json
+  workspace.git/        private bare Git repository with the copies of the workspace
+  restore.json          journal of a restore that did not finish
+  .new-*  .del-*  .restore/
+                        parts of an operation; the next start of the daemon removes them
+<data>/checkpoints/.fork-<id>/
+                        copy of a disk for a new fork
 <runtime>/sb/<id>/
   vmm.json              helper configuration (driver writes, package vmm/vmmconf)
   vmm.log               helper stdout and stderr (at most 8 MiB)
@@ -656,6 +666,12 @@ Kits, the SSH endpoint and the display add six more optional calls:
 | `ssh-server.serve` | `ssh-server` | One SSH connection. The guest agent is the SSH server. |
 | `display.status` | `display` | The state of the virtual display (`DisplayStatus`). |
 | `display.connect` | `display` | One RFB connection to the VNC server of the guest. |
+
+Checkpoints add one more optional call:
+
+| Call | Feature | Use |
+| --- | --- | --- |
+| `disk.freeze` | `disk-freeze` | Stops the writes of the guest to its disk for the last step of a copy. |
 
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
@@ -1415,6 +1431,110 @@ its root file system. The user guide is
   succeeded. With an error, it removes the part of the layer that it
   wrote. A free space of less than the disk usage of the sandbox plus
   1 GiB in the templates folder gives `unavailable`.
+
+## Checkpoints and forks
+
+A checkpoint is a copy of the disk of a sandbox and of the files of its host
+workspace (`internal/sandbox/checkpoint.go`). A fork is a new sandbox from
+such a copy (`fork.go`). The user guide is
+[Checkpoints and forks](../checkpoints.md).
+
+### The copy of the disk
+
+- The driver makes the copy (`backend.Snapshotter`). The form of the copy is
+  private to the driver. On gVisor, it has the folders `upper`,
+  `review/upper`, `docker` and `shadow`. On a microVM backend, it has
+  `disk.img`. A driver plug-in has no snapshots.
+- `internal/diskcopy` copies a disk image (`CopyImage`) or folders
+  (`CopyTrees`). It uses `FICLONE` on Linux and `clonefile` on macOS where
+  the file system can. Else it reads the data and keeps the holes of sparse
+  files.
+- The copy of a running sandbox has two passes. The first pass copies the
+  disk while the guest writes. Then the guest agent stops the writes
+  (`disk.freeze`), and the second pass copies only what changed: the changed
+  blocks of an image, and the entries with a new change time of a folder.
+- In a microVM, the guest agent calls `FIFREEZE` on the file system of
+  `disk.img`. gVisor has no such call, and keeps written data in its memory.
+  There, the guest agent stops all processes with `SIGSTOP`, the parents
+  before the children, and calls `sync`. The pause ends when the daemon
+  sends a byte, when the stream ends, or after at most 5 minutes. So a daemon
+  that stops cannot leave a guest that waits.
+- With a clone on the host, the manager checks no free space. Else it needs
+  the size of the disk and 1 GiB (`checkpointSpace`).
+
+### The copy of the workspace
+
+- `internal/gitsnap` saves the workspace as one commit with no parent in
+  `workspace.git`, under the ref `refs/checkpoints/<checkpoint ID>`. Equal
+  files use the space of one file.
+- No Git command uses the repository of the workspace. Go code reads and
+  writes the files of the workspace with `os.Root`. It only reads a copy of
+  the index of the user, so that a file that Git tracks and `.gitignore`
+  names is in the copy too.
+- A cache of the last copy has the state of each file (size, times and
+  inode). The next copy reads only the files with another state.
+- A restore compares the copy with a copy of now, and changes only the files
+  that differ. It writes a temporary file and renames it. It changes a file
+  only when the file is still the file of the copy of now, so no change of
+  the user is lost.
+
+### The restore
+
+1. The manager copies the disk of the checkpoint to `.restore/disk`. Then it
+   stops the sandbox.
+2. It starts a safety checkpoint with the state of now, and writes the
+   journal `restore.json`. Until here, a cancel or an error changes nothing.
+3. The driver moves the disk of the sandbox to the safety checkpoint, and the
+   copy to its place (`PlaceSnapshot`). Each move is a rename, and a second
+   call completes the first one. The manager also sets the review state, the
+   clone and the kit phase of the checkpoint.
+4. It restores the workspace, removes the journal, and starts the sandbox
+   again when it ran.
+
+A daemon that finds a journal at its start completes step 3. For step 4, it
+sets an error with the two commands that complete the restore or go back,
+because the user can have changed files since then. A sandbox with a journal
+of step 3 refuses each operation that uses its disk, except a start, a
+checkpoint operation and a remove.
+
+After a restore of the workspace in review mode, `review.State.Undo` makes
+the applied changes wait for a review again, when the workspace does not have
+them any more.
+
+### Locks
+
+An operation takes the locks in this order: the operation lock of the
+sandbox, the checkpoint lock (`entry.cpLock`), the review lock, and the mutex
+of the manager. A removal and a comparison take only the checkpoint lock. A
+forced remove of the sandbox cancels a copy, and then waits for the lock.
+
+### Automatic checkpoints
+
+- `checkpoints.before_run` makes a checkpoint in a start of the sandbox, and
+  before the agent of a running sandbox starts again. An error gives a
+  warning.
+- `checkpoints.before_apply` makes a checkpoint of the workspace in an apply,
+  for at most 30 seconds. An error goes to the log, and the apply goes on. An
+  apply that changes nothing removes its checkpoint.
+- After each automatic checkpoint, `pruneCheckpoints` keeps the newest
+  `checkpoints.keep` of them. It never removes a checkpoint with the reason
+  `manual`.
+
+### The fork
+
+A fork uses the code of an import (`createWith` with `moveCreate`), with the
+settings of the source in the place of a manifest:
+
+1. It copies the disk to `.fork-<id>`, as a checkpoint does. For a fork with
+   its own folder, it also copies the workspace to the repository of the
+   source.
+2. It makes the sandbox, its worktree or its folder, its rules and its kits.
+3. `runCreate` moves the disk to its place, before it records the template.
+   So a sandbox with no error always has its disk.
+
+An error removes the new sandbox and the new folder. A worktree stays,
+because it has a branch. A stop of the daemon in step 1 leaves only the
+staging folder. In step 2 or 3, it leaves a sandbox in the error state.
 
 ## Registry mirror
 
@@ -2832,6 +2952,12 @@ the same rule:
   `backend/microvm`) boot libkrun VMs for the review overlay and the
   export VM. They run only with `SANDPIT_TEST_KVM_SMOKE=1` and the real
   libraries, in the `kvm-smoke` job of `guest.yml`.
+- The unit tests of checkpoints stop a restore and a fork at each step
+  (`manager.cpHook`), open the data folder with a new manager, and check that
+  the old or the new state is complete. `TestCheckpointDaemonKill` in
+  `test/e2e` kills a real daemon during a restore. `TestFreezeDisk` freezes a
+  real file system when `SANDPIT_TEST_FREEZE_DIR` names a folder on it. No
+  test boots a microVM for a checkpoint.
 - The end-to-end tests of review mode, OAuth logins, template save, the
   registry mirror, environment files, labels, the daemon settings and the
   shutdown call are in `test/e2e`. The OAuth tests use fake providers

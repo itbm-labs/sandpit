@@ -291,6 +291,9 @@ with an operation object:
 | `kit.pull` | `POST /v1/kits/pull` | The kit reference. |
 | `sandbox.recreate` | `POST /v1/sandboxes/{id}/recreate` | The sandbox ID. |
 | `sandbox.import` | `POST /v1/sandboxes/import` | The name of the new sandbox. |
+| `checkpoint.create` | `POST /v1/sandboxes/{id}/checkpoints` | The sandbox ID. |
+| `checkpoint.restore` | `POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore` | The sandbox ID. |
+| `sandbox.fork` | `POST /v1/sandboxes/{id}/fork` | The name of the new sandbox. |
 | `mcp.login` | `POST /v1/mcp/servers/{scope}/{name}/login` | The server, as `<scope>/<name>`. |
 
 The `state` of an operation is `pending`, `running`, `succeeded` or
@@ -300,14 +303,16 @@ the event stream. The daemon keeps a finished operation for 1 hour.
 - A failed operation has `error`, with the fields of an error answer.
 - When it ends, an operation has `sandbox` with the sandbox, and a
   `template.pull`, a `template.save` or a `template.import` has `template`
-  with the template.
+  with the template. A `checkpoint.create` or a `checkpoint.restore` has
+  `checkpoint`. See [Checkpoints and forks](#checkpoints-and-forks).
 - A `secret.login` or an `mcp.login` has `login`, which tells you what to
   do. Only the answers of the API have `login`, and only for a caller with
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
   has not ended: `secret.login`, `mcp.login`, `template.save`,
-  `template.import`, `kit.pull` and `sandbox.import`. A cancel of a login
+  `template.import`, `kit.pull`, `sandbox.import`, `checkpoint.create`,
+  `checkpoint.restore` and `sandbox.fork`. A cancel of a login
   needs the `admin` scope. The answer is `202` with the operation. The
   operation then ends in the state `failed`, with the code `conflict` and
   the message "the operation was cancelled". An operation of another kind,
@@ -435,6 +440,8 @@ A sandbox object has these fields, and others:
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
+| `checkpoints` | The number of the [checkpoints](#checkpoints-and-forks) of the sandbox. The field is not there when the sandbox has none. |
+| `forked_from` | Only for a fork: the `id` and the `name` of its source, and `checkpoint` when the fork started from a checkpoint. The source can be gone. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
@@ -525,7 +532,9 @@ $ curl --unix-socket "$SOCK" -X POST \
   conflict. Each item has `path`, `action` (`write`, `delete`, `mkdir`,
   `symlink`, `chmod` or `discard`), `status` (`applied`, `planned`,
   `skipped`, `refused` or `conflict`) and `reason`. The answer also has
-  the counts `applied`, `refused` and `conflicts`.
+  the counts `applied`, `refused` and `conflicts`. When the setting
+  `checkpoints.before_apply` is on, `checkpoint` is the ID of the checkpoint
+  of the workspace from before the apply. A restore of it undoes the apply.
 - With no `overwrite`, one change in conflict stops the apply: the daemon
   writes nothing, and the other items have the status `skipped`.
 - `dry_run` checks the changes and writes nothing. The items then have the
@@ -1087,7 +1096,8 @@ base disk of the microVM backends. A template with no base disk has no
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
-the registry mirror. `total_bytes` includes it.
+the registry mirror. `checkpoint_bytes` of a sandbox is the size of its
+checkpoints. `total_bytes` includes both.
 
 ### Save a sandbox as a template
 
@@ -1410,10 +1420,75 @@ $ curl --unix-socket "$SOCK" -X POST \
 
 See [Remote daemons](remote.md).
 
+## Checkpoints and forks
+
+A checkpoint is a saved state of a sandbox: its disk, and the files of its
+host workspace. A fork is a new sandbox with a copy of the disk of another
+one. See [Checkpoints and forks](checkpoints.md).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| List the checkpoints of a sandbox, the oldest first | `GET /v1/sandboxes/{id}/checkpoints` | `read` |
+| Make a checkpoint | `POST /v1/sandboxes/{id}/checkpoints` | `run` |
+| Get a checkpoint | `GET /v1/sandboxes/{id}/checkpoints/{checkpoint}` | `read` |
+| Remove a checkpoint | `DELETE /v1/sandboxes/{id}/checkpoints/{checkpoint}` | `run` |
+| Go back to a checkpoint | `POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore` | `run` |
+| Compare a checkpoint with another state | `GET /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff` (parameters: `to`, `parts` and `patch`) | `run` |
+| Make a fork | `POST /v1/sandboxes/{id}/fork` | `run` |
+
+Make a checkpoint, then go back to it:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"name": "before-refactor"}' \
+    http://sandpitd/v1/sandboxes/claude-my-app/checkpoints
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' -d '{}' \
+    http://sandpitd/v1/sandboxes/claude-my-app/checkpoints/before-refactor/restore
+```
+
+- `{checkpoint}` is the ID of a checkpoint, its name, or `latest` for the
+  newest one.
+- `parts` is a list of `disk` and `workspace`. With no `parts`, a request
+  uses each part that it can. But a restore in review mode then changes only
+  the disk, when the checkpoint has one.
+- A checkpoint has `id`, `name`, `created_at`, `reason` (`manual`, `run`,
+  `apply` or `restore`), `disk` (`bytes`, `shared` and `paused_ms`),
+  `workspace` (`path`, `files`, `bytes`, `head`, `branch` and `skipped`) and
+  `warnings`.
+- A create, a restore and a fork start a [long operation](#long-operations).
+  You can cancel it. A restore that changes the sandbox already goes on to
+  its end.
+- A create that ends gives the new checkpoint in `checkpoint`. A restore
+  gives the checkpoint with the state from before the restore. To undo the
+  restore, restore that checkpoint.
+- The `warnings` of the `sandbox` of the operation tell what a restore or a
+  fork did not do, for example a file that changed during the restore.
+- The comparison has `disk`, `review` and `workspace`. Each has `changes`,
+  with at most 2000 paths, and `truncated`. `to` is another checkpoint or
+  `current`, the default. With `patch=true`, `patch` has the changes of the
+  workspace in the format of `git diff`, at most 4 MiB. The paths and the
+  patch are untrusted data.
+- A fork takes `name`, `checkpoint`, `workspace`, `worktree` and `start`
+  (default `false`). `workspace` is an absolute path of a new or empty
+  folder on the host. `worktree` is the name of a new branch. A token with
+  roots can only make a folder or a worktree in its roots.
+
+Errors:
+
+| Case | Answer |
+| --- | --- |
+| A part that the sandbox or the checkpoint does not have, or a name that is not valid. | `400 invalid_argument` |
+| No sandbox or no checkpoint with this ID or name. | `404 not_found` |
+| A name in use, 100 checkpoints of a user already, a disk of another template or backend, or a folder or a branch that exists. | `409 conflict` |
+| A backend that cannot copy a disk, for example a driver plug-in. | `501 not_implemented` |
+| Too little disk space, a template that is not on the host, or an old guest agent. | `503 unavailable`, or an operation that fails with this code |
+
 ## Move a sandbox
 
 A move copies a stopped sandbox to another daemon: its disk, its template,
-its rules and its settings. Secrets do not move. `sandpit move` and
+its rules and its settings. Secrets and checkpoints do not move. `sandpit move` and
 `client.Move` use these calls. See
 [Move a sandbox to another host](remote.md#move-a-sandbox-to-another-host).
 
@@ -1678,6 +1753,10 @@ endpoints:
 | Get the remote access state, or make a TLS client bundle | `RemoteAccess(ctx)`, `CreateTLSClient(ctx, api.TLSClientCreate{...})` |
 | Export and import a sandbox | `ExportManifest(ctx, id)`, `ExportSandbox(ctx, id, client.ExportOptions{...})`, `CheckImport(ctx, api.SandboxImportCheck{...})`, `ImportSandbox(ctx, r, client.ImportOptions{...})` |
 | Move a sandbox to another daemon | `client.Move(ctx, src, dst, name, client.MoveOptions{...})` |
+| List, get and remove checkpoints | `ListCheckpoints(ctx, sandbox)`, `GetCheckpoint(ctx, sandbox, client.CheckpointLatest)`, `RemoveCheckpoint(ctx, sandbox, checkpoint)` |
+| Make a checkpoint, or go back to one | `CreateCheckpoint(ctx, sandbox, api.CheckpointCreate{...})`, `RestoreCheckpoint(ctx, sandbox, checkpoint, api.CheckpointRestore{...})` |
+| Compare a checkpoint with another state | `DiffCheckpoint(ctx, sandbox, checkpoint, &api.DiffCheckpointParams{...})` |
+| Fork a sandbox | `ForkSandbox(ctx, sandbox, api.SandboxFork{...})` |
 | Get or load again the organisation policy | `OrgPolicy(ctx)`, `ReloadOrgPolicy(ctx)` |
 | Read the policy log or the events as OCSF | `PolicyLogOCSF(ctx, params)`, `OCSFEvents(ctx, filter)` |
 | List the event sinks, or set the credential of a sink | `EventSinks(ctx)`, `PutEventSinkCredential(ctx, name, api.EventSinkCredential{...})` |
@@ -1703,7 +1782,9 @@ of [Move a sandbox](#move-a-sandbox) in order. A move to the same daemon
 gives an error that matches `client.ErrSameDaemon`. A problem of the
 import check gives a `*client.MoveCheckError`. A sandbox with secrets in
 its own scope gives an error that matches `client.ErrSecretsStay`, unless
-`MoveOptions` keeps the source or forces the move.
+`MoveOptions` keeps the source or forces the move. In the same way, a sandbox
+with checkpoints that a user made gives an error that matches
+`client.ErrCheckpointsStay`.
 
 See the package documentation for all helpers:
 

@@ -282,6 +282,7 @@ tests:
 | `SANDPIT_TEST_KVM_SMOKE` | Set it to `1` to run `TestKVMSmoke`. The test boots the guest kernel in the libkrun helper with a test init. It needs `/dev/kvm` and the two variables above. The `kvm-smoke` job of `.github/workflows/guest.yml` runs it. |
 | `SANDPIT_TEST_KVM_SECCOMP_LOG` | Set it to `1` to run `TestKVMSmoke` with the seccomp log mode of the helper. The kernel then logs each system call that the filter would refuse, and the call does not fail. |
 | `SANDPIT_TEST_MKE2FS` | A static `mke2fs` for the stage 0 test of the guest agent (`internal/guest/agent`). The default is `/usr/lib/sandpit/guest/<arch>/mke2fs`, then the `mke2fs` of the host. |
+| `SANDPIT_TEST_FREEZE_DIR` | A folder on a file system that nothing else uses, for example a loop device with ext4. `TestFreezeDisk` (`internal/guest/agent`) then freezes this file system with `FIFREEZE`. It needs root. |
 
 For example, with the artefacts of `packaging/guest` in `out/amd64`:
 
@@ -545,6 +546,7 @@ phase 2. Some tests need more than a gVisor host. The variables of
 | MCP server (`sandpit mcp serve`) | `internal/mcpserve`, `internal/agents`, `internal/cli` | `TestMCPServe`, `TestMCPServeHTTP` |
 | Remote daemons, API tokens and scopes | `internal/tokens`, `internal/remotetls`, `internal/hostcreds`, `internal/daemon`, `internal/server`, `api`, `pkg/client`, `internal/cli` | `TestRemoteSSH`, `TestRemoteTLS`, `TestRemoteSocketNeedsToken`, `TestHostAddOverSSH`, `TestToken`, `TestTokenScopes`, `TestLocalToken`. The tests over SSH need `SANDPIT_E2E_SSHD`. |
 | Move of a sandbox and template import | `internal/move`, `internal/templates`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli` | `TestMove`, `TestMoveDirect`, `TestMoveKeep`, `TestMoveKit`, `TestMoveMountless`, `TestMoveOverSSH`, `TestMoveOverTLS`, `TestMoveReviewPending`, `TestTemplateImport`, `TestTemplateImportErrors`, `TestTemplateImportRemote` |
+| Checkpoints and forks | `internal/diskcopy`, `internal/gitsnap`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/vmm`, `internal/guestproto`, `internal/guest/agent`, `internal/review`, `internal/config`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli`, `internal/tui`, `desktop/internal/services` | `TestCheckpoint`, `TestCheckpointApply`, `TestCheckpointDaemonKill`, `TestFork`, `TestForkClone` |
 | Organisation policy | `internal/orgpolicy`, `internal/policy`, `internal/config`, `internal/daemon`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestOrg`, `TestOrgPolicy`, `TestOrgPolicyFailClosed`, `TestOrgApprovalsOff`, `TestOrgDecisionHook`, `TestOrgPrepareBundles`. They need `SANDPIT_E2E_ORG` and a test build of `bin/`. |
 | Hooks | `internal/policy`, `internal/config`, `internal/daemon`, `internal/sandbox` | `TestHooks`, `TestHooksOnlyFromSettings` |
 | Event sinks and OCSF | `internal/sinks`, `internal/ocsf`, `internal/events`, `internal/server`, `pkg/client`, `internal/cli` | `TestEventSinks`, `TestPolicyLogOCSF`, `TestSystemEventsOCSF`. The organisation subtest of `TestEventSinks` needs root. |
@@ -571,7 +573,8 @@ These are the fuzz targets of the features in the table:
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
-| `internal/guest/agent` | `FuzzConfineConfig`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFileUnder`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSetGitIdentity`, `FuzzTOMLTableGuard` |
+| `internal/gitsnap` | `FuzzParseCache`, `FuzzParseChanges` |
+| `internal/guest/agent` | `FuzzConfineConfig`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFileUnder`, `FuzzParseTaskStat`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSetGitIdentity`, `FuzzTOMLTableGuard` |
 | `internal/guestproto` | `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |
@@ -587,7 +590,7 @@ These are the fuzz targets of the features in the table:
 | `internal/portfwd` | `FuzzReverseFrame` |
 | `internal/recordrule` | `FuzzRule` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
-| `internal/sandbox` | `FuzzCheckImport`, `FuzzGitIdentitySource`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzMovedRef`, `FuzzPlanKits`, `FuzzReadKitState`, `FuzzRedactText`, `FuzzVolumeName` |
+| `internal/sandbox` | `FuzzCheckImport`, `FuzzGitIdentitySource`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzMovedRef`, `FuzzParseJournal`, `FuzzPlanKits`, `FuzzReadKitState`, `FuzzReadManifest`, `FuzzRedactText`, `FuzzVolumeName` |
 | `internal/secrets` | `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer` |
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |

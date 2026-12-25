@@ -297,6 +297,10 @@ reads, so the daemon checks the files against these digests:
 Thus apply writes only the content that you saw. The Changes tab of the
 desktop app works the same way.
 
+Before an apply writes, the daemon makes a checkpoint of the workspace. To
+undo the apply, restore the checkpoint that apply prints. See
+[Undo an apply in review mode](checkpoints.md#undo-an-apply-in-review-mode).
+
 Apply checks each change again before it writes:
 
 - It writes each file to a temporary name in the target folder. It checks
@@ -742,6 +746,13 @@ in the worktree on the host when you need them. Sandpit also refuses to
 make the worktree when the repository configuration has a key of the list
 in [Protected Git paths](#protected-git-paths), other than `core.fsmonitor`
 and `core.hooksPath`.
+
+To start more than one agent from the same state, with the same installed
+packages, make a [fork](checkpoints.md#fork-a-sandbox) of a sandbox:
+
+```console
+$ sandpit fork claude-my-app try-sqlite --worktree try-sqlite --start
+```
 
 When the work is done, remove the sandbox, then remove the worktree on the
 host:

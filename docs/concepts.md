@@ -56,6 +56,9 @@ A sandbox is an isolated Linux environment for one agent and one workspace.
 - **Disk.** A sandbox keeps its disk until you remove it with `sandpit rm`.
   The disk holds all changes outside the workspace, for example installed
   packages and Docker images.
+- **Checkpoints and forks.** A checkpoint is a saved state of a sandbox, so
+  that you can go back to it. A fork is a new sandbox that starts from the
+  state of another one. See [Checkpoints and forks](checkpoints.md).
 - **Limits.** Each sandbox has CPU, memory and disk limits. The defaults
   come from [settings.yaml](configuration.md). `sandpit run --cpus
   --memory --disk` changes them for a new sandbox.
@@ -677,9 +680,9 @@ plug-ins that you trust. See [Driver plug-ins](plugins.md).
 
 Create, start, stop, remove, recreate, template pull, template save,
 template import, kit pull, sandbox import and an OAuth login on the host
-are long operations. The OAuth login of an MCP server is a long operation
-too. The API returns an operation object at once, and the work runs in the
+are long operations. The OAuth login of an MCP server, a create or a restore
+of a checkpoint and a fork are long operations too. The API returns an operation object at once, and the work runs in the
 background. The CLI waits for the operation and shows its progress. You
 can cancel a template save, a template import, a kit pull, a sandbox
-import or a login that has not ended. See
+import, a checkpoint, a restore, a fork or a login that has not ended. See
 [Long operations](api.md#long-operations).
