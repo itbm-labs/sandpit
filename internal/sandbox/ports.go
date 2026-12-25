@@ -444,6 +444,7 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 	}
 	m.log.Info("port published", "sandbox", name, "port", rec.String(), "state", string(st.State))
 	m.publishPort(name, rec, string(st.State), st.Error)
+	m.forkGotPort(e, rec)
 	return st, nil
 }
 

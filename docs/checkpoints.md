@@ -334,7 +334,9 @@ credential placeholders. A file on the disk with a placeholder of the source
 does not work in the fork.
 
 The command shows a warning for the published ports, the kit volumes, the
-secrets and the MCP servers that the fork does not get.
+secrets and the MCP servers that the fork does not get. `sandpit inspect` shows
+the warnings again. The warning about a port, a secret or an MCP server goes
+away when you add it to the fork.
 
 ### Remove a fork
 

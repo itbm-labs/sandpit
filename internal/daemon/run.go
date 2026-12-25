@@ -585,6 +585,21 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 			svc := mcpLink.Load()
 			return svc == nil || svc.Serves(sandbox, agent)
 		},
+		MCPServerNames: func(scope string) []string {
+			svc := mcpLink.Load()
+			if svc == nil {
+				return nil
+			}
+			list, err := svc.List(scope, "")
+			if err != nil {
+				log.Warn("cannot list the MCP servers", "scope", scope, "error", err)
+			}
+			var names []string
+			for _, srv := range list {
+				names = append(names, srv.Name)
+			}
+			return names
+		},
 		// A template save looks for the OAuth placeholders of all
 		// sandboxes in the files of a sandbox.
 		OAuthPlaceholders: ostate.KnownAll,

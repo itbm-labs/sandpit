@@ -22,6 +22,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -46,6 +47,70 @@ func (te *testEnv) noStage() {
 		ents, err := os.ReadDir(te.paths.CheckpointsDir())
 		return os.IsNotExist(err) || err == nil && !slices.ContainsFunc(ents, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), ".") })
 	})
+}
+
+// TestForkWarningsEnd checks that a warning about a port, a secret or an MCP
+// server goes away when the fork gets it.
+func TestForkWarningsEnd(t *testing.T) {
+	te := newSnapEnv(t)
+	te.create(CreateRequest{Agent: "claude", Name: "box"})
+	for _, n := range []string{"github", "npm"} {
+		if err := te.sec.Set("box", n, []byte("token")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish := func(name string, host, guest uint16) {
+		t.Helper()
+		if _, err := te.m.PublishPort(bg, name, portfwd.Mapping{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: host, GuestPort: guest}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("box", 18080, 80)
+	publish("box", 18081, 81)
+	te.fork(ForkRequest{Sandbox: "box", Name: "copy", MCPServers: []string{"docs"}})
+	want := func(warnings ...string) {
+		t.Helper()
+		var got []string
+		for _, w := range te.get("copy").Warnings {
+			if strings.HasPrefix(w, "The fork") {
+				got = append(got, w)
+			}
+		}
+		if len(got) != len(warnings) {
+			t.Fatalf("warnings %q, want %q", got, warnings)
+		}
+		for i, w := range warnings {
+			if !strings.Contains(got[i], w) {
+				t.Errorf("warning %q, want %q", got[i], w)
+			}
+		}
+	}
+	want("127.0.0.1:18080, 127.0.0.1:18081", "box has: github, npm.", "box has: docs.")
+	publish("copy", 28080, 80)
+	want("of sandbox box: 127.0.0.1:18081.", "github, npm", "docs")
+	publish("copy", 28081, 81)
+	want("github, npm", "docs")
+	// Another sandbox gets the secret.
+	te.m.PushCredential(bg, CredentialChange{Scope: "box", Name: "github"})
+	want("github, npm", "docs")
+	if err := te.sec.Set("copy", "github", []byte("token")); err != nil {
+		t.Fatal(err)
+	}
+	te.m.PushCredential(bg, CredentialChange{Scope: "copy", Name: "github"})
+	want("box has: npm.", "docs")
+	if err := te.sec.Set(secrets.ScopeGlobal, "npm", []byte("token")); err != nil {
+		t.Fatal(err)
+	}
+	te.m.PushCredential(bg, CredentialChange{Scope: secrets.ScopeGlobal, Name: "npm"})
+	want("docs")
+	te.m.impl.mcpServerNames = func(scope string) []string { return map[string][]string{"copy": {"docs"}}[scope] }
+	te.m.MCPServersChanged("box")
+	want("docs")
+	te.m.MCPServersChanged("copy")
+	want()
+	if te.get("copy").ForkMissing != nil {
+		t.Errorf("missing %+v", te.get("copy").ForkMissing)
+	}
 }
 
 // TestFork checks that a fork has the disk and the settings of its source,

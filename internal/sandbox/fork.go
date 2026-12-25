@@ -373,6 +373,7 @@ type forkRun struct {
 	stage    string
 	progress func(string)
 	warnings []string
+	missing  ForkMissing
 
 	// The state that belongs to the disk.
 	review     *review.State
@@ -755,6 +756,7 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 	}
 	m.mu.Lock()
 	e.sb.Warnings = append(e.sb.Warnings, r.warnings...)
+	e.sb.setForkMissing(&r.missing)
 	m.mu.Unlock()
 	return mv, nil
 }
@@ -833,24 +835,11 @@ func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
 	for _, mt := range extraMounts(sb) {
 		req.Mounts = append(req.Mounts, backend.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: mt.ReadOnly, Review: mt.Review})
 	}
-	if n := len(sb.Ports); n > 0 {
-		var ports []string
-		for _, p := range sb.Ports {
-			ports = append(ports, p.HostAddr().String())
-		}
-		r.warnings = append(r.warnings, fmt.Sprintf("The fork does not publish the ports of sandbox %s: %s. Publish a port with: sandpit port publish %s PORT",
-			sb.Name, listNames(ports), r.p.name))
-	}
-	if _, _, own, xerr := m.secretNames(sb); xerr != nil {
+	_, _, secretNames, xerr := m.secretNames(sb)
+	if xerr != nil {
 		r.warnings = append(r.warnings, xerr.Message+".")
-	} else if len(own) > 0 {
-		r.warnings = append(r.warnings, fmt.Sprintf("The fork does not have the secrets that only sandbox %s has: %s. Set a secret with: sandpit secret set NAME --sandbox %s",
-			sb.Name, listNames(own), r.p.name))
 	}
-	if names := r.p.req.MCPServers; len(names) > 0 {
-		r.warnings = append(r.warnings, fmt.Sprintf("The fork does not have the MCP servers that only sandbox %s has: %s. Add a server with: sandpit mcp add NAME --sandbox %s",
-			sb.Name, listNames(names), r.p.name))
-	}
+	r.missing = ForkMissing{Ports: slices.Clone(sb.Ports), Secrets: secretNames, MCPServers: slices.Clone(r.p.req.MCPServers)}
 	rules, _ := moveRules(m.scopeRules(sb.Name), r.p.name)
 	switch {
 	case r.p.req.Worktree != "":
