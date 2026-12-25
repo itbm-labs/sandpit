@@ -186,9 +186,9 @@ func TestRunStopped(t *testing.T) {
 		drop        bool
 		code        int
 	}{
-		{"claude", "Sandbox claude-app was stopped. Start it again with: sandpit run claude --continue\n", api.SandboxStateStopping, false, 143},
-		{"claude", "Sandbox claude-app was stopped. Start it again with: sandpit run claude --continue\n", api.SandboxStateStopped, true, 125},
-		{"shell", "Sandbox claude-app was stopped. Start it again with: sandpit run shell\n", api.SandboxStateStopped, false, 143},
+		{"claude", "\nSandbox claude-app was stopped. Start it again with: sandpit run claude --continue\n", api.SandboxStateStopping, false, 143},
+		{"claude", "\nSandbox claude-app was stopped. Start it again with: sandpit run claude --continue\n", api.SandboxStateStopped, true, 125},
+		{"shell", "\nSandbox claude-app was stopped. Start it again with: sandpit run shell\n", api.SandboxStateStopped, false, 143},
 	} {
 		h := runBox(t, api.Sandbox{Agent: tc.agent})
 		h.term.isTerm = true

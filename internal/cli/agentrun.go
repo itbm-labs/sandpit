@@ -339,7 +339,8 @@ func (a *app) tellEnd(ctx context.Context, c *client.Client, sb *api.Sandbox, en
 		if canResume(sb) {
 			command += " --continue"
 		}
-		a.infof("Sandbox %s was stopped. Start it again with: %s", name, command)
+		// The stop ended the agent, so the cursor can be in its last line.
+		a.infof("\nSandbox %s was stopped. Start it again with: %s", name, command)
 	case api.SandboxStateRunning:
 		if !ended {
 			return
