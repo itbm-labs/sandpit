@@ -840,6 +840,11 @@ package `ca-certificates`.
   "bind-mount /proc/PID/ns/net -> /var/run/docker/netns/ID: no such file or
   directory". Start the container again. `docker compose up` starts only
   the services that do not run.
+- On gVisor, `docker build` can stay at "exporting layers" for some time.
+  gVisor does not have the file attributes that BuildKit needs for its fast
+  method. BuildKit then compares all the files of the image for each new
+  layer. Use a small base image and few `RUN` and `COPY` steps, or use a
+  microVM backend.
 
 ## A sandbox uses more CPU or memory than its limits
 
