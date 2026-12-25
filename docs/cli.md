@@ -66,6 +66,184 @@ sandpit attach NAME
 
 Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.
 
+### sandpit checkpoint
+
+Save the state of a sandbox, compare it and go back to it.
+
+```text
+sandpit checkpoint
+```
+
+Aliases: `checkpoints`.
+
+Checkpoint saves the state of a sandbox, so that you can go back to it. A
+checkpoint has two parts:
+
+  disk        what the sandbox wrote to its own disk: packages, the home
+              folder, the changes of review mode, the clone of clone mode
+              and the Docker data
+  workspace   the files of the host workspace in direct and review mode,
+              without the files that Git ignores
+
+A checkpoint has no memory state: a program that runs in the sandbox is not
+part of it. The volumes of a kit are also not part of it.
+
+The daemon keeps the copy of the workspace in a private Git repository in
+its data folder. It does not change your branches, your index or your
+stash, and git log does not show the copy.
+
+In each command, CHECKPOINT is the ID or the name of a checkpoint, or
+"latest" for the newest one. The daemon can also make checkpoints itself:
+see the settings checkpoints.before_run and checkpoints.before_apply.
+
+### sandpit checkpoint create
+
+Make a checkpoint of a sandbox.
+
+```text
+sandpit checkpoint create SANDBOX [NAME] [flags]
+```
+
+Create saves the state of the sandbox SANDBOX. The sandbox can run on: the
+daemon copies the disk, then it pauses the writes of the sandbox for a short
+time and copies what changed. The programs in the sandbox do not stop.
+
+NAME is a name for the checkpoint: 2 to 63 letters, digits, hyphens and
+periods. Without NAME, the checkpoint has only an ID. The daemon never
+removes a checkpoint that you make. Remove it with sandpit checkpoint rm.
+
+When the file system of the host can share blocks (APFS, Btrfs, XFS), the
+copy needs almost no time and no space. On another file system, the copy
+needs as much space as the sandbox uses. Create stops before the copy when
+the disk of the host has too little space.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--only STRING` | Copy only one part: disk or workspace. |
+
+Examples:
+
+```console
+$ sandpit checkpoint create claude-my-app
+$ sandpit checkpoint create claude-my-app before-refactor
+$ sandpit checkpoint create claude-my-app --only workspace
+```
+
+### sandpit checkpoint diff
+
+Show what changed since a checkpoint.
+
+```text
+sandpit checkpoint diff SANDBOX CHECKPOINT [OTHER] [flags]
+```
+
+Diff lists the files that changed from CHECKPOINT to OTHER. OTHER is another
+checkpoint of the sandbox, or "current" for the state of now. The default is
+"current".
+
+The list has up to three parts: the disk of the sandbox, the changes that
+wait for a review (review mode), and the workspace on the host. Each line
+starts with A (added), M (modified) or D (deleted). With --patch, diff
+prints only the changes of the workspace, as a patch in the format of git
+diff.
+
+Diff does not show the files that Git ignores, empty folders, shadow folders
+and Docker data. For the state of now of a running microVM, the daemon makes
+a short copy of the disk first. This can need some time.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--color STRING` | Colour of the patch: auto, always or never. The default is `auto`. |
+| `--only STRING` | Compare only one part: disk or workspace. |
+| `-p, --patch` | Print the changes of the workspace as a patch. |
+
+Examples:
+
+```console
+$ sandpit checkpoint diff claude-my-app latest
+$ sandpit checkpoint diff claude-my-app before-refactor after-refactor --only disk
+$ sandpit checkpoint diff claude-my-app before-refactor --patch
+```
+
+### sandpit checkpoint ls
+
+List the checkpoints of a sandbox.
+
+```text
+sandpit checkpoint ls SANDBOX
+```
+
+Aliases: `list`.
+
+Ls lists the checkpoints of the sandbox SANDBOX, the oldest first.
+
+REASON tells who made the checkpoint. "manual" is a checkpoint that you
+made. The daemon made the others: "run" before a run of the agent, "apply"
+before an apply, and "restore" before a restore. The daemon keeps only the
+newest ones of these (setting checkpoints.keep).
+
+DISK is the size of the copy of the disk. "(shared)" tells that the copy
+shares its blocks with the sandbox, so that it needs less space on the host
+than its size. With -q, ls prints only the IDs.
+
+### sandpit checkpoint restore
+
+Put a sandbox back to the state of a checkpoint.
+
+```text
+sandpit checkpoint restore SANDBOX CHECKPOINT [flags]
+```
+
+Restore puts the sandbox SANDBOX back to the state of CHECKPOINT. The daemon
+first saves the state of now in a new checkpoint, so you can also go back
+from a restore. Restore prints the command for that.
+
+A restore of the disk stops a running sandbox, and starts it again after the
+restore. The agent and the other programs in the sandbox stop.
+
+A restore of the workspace changes the files on the host. It writes the
+files of the checkpoint, and removes the files that came after it. It does
+not touch the files that Git ignores, your branches or your index. A file
+that you change during the restore stays as it is, and restore shows a
+warning.
+
+In direct mode, clone mode and mountless mode, the default is each part of
+the checkpoint. In review mode, the default is only the disk, because the
+workspace has your own files. Use --only workspace to restore them.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--only STRING` | Restore only one part: disk or workspace. |
+
+Examples:
+
+```console
+$ sandpit checkpoint restore claude-my-app latest
+$ sandpit checkpoint restore claude-my-app before-refactor --only workspace
+```
+
+### sandpit checkpoint rm
+
+Remove checkpoints of a sandbox.
+
+```text
+sandpit checkpoint rm SANDBOX CHECKPOINT...
+```
+
+Aliases: `remove`.
+
+Rm removes checkpoints of the sandbox SANDBOX. The sandbox and its
+workspace do not change. A fork of a checkpoint also does not change. To
+remove all checkpoints of a sandbox:
+
+  sandpit checkpoint rm NAME $(sandpit checkpoint ls -q NAME)
+
 ### sandpit create
 
 Create a sandbox and do not attach.
@@ -180,6 +358,57 @@ $ sandpit display claude-myproject
 $ sandpit display claude-myproject --listen 127.0.0.1:5901 --open
 ```
 
+### sandpit fork
+
+Make a new sandbox from the state of a sandbox.
+
+```text
+sandpit fork SANDBOX [NAME] [flags]
+```
+
+Fork makes the sandbox NAME with a copy of the disk of the sandbox SANDBOX.
+The two sandboxes are then independent. SANDBOX does not change, and it can
+run on. The default name is SANDBOX-fork.
+
+The fork gets the agent, the mode, the backend, the resources, the mounts,
+the network rules and the kits of SANDBOX. It does not get the published
+ports, the kit volumes and the secrets that only SANDBOX has. Fork shows a
+warning for each of these.
+
+In direct and review mode, the fork uses the same host folder as SANDBOX. In
+direct mode, the two agents then change the same files. To give the fork its
+own files, use one of these options:
+
+  --worktree BRANCH   Make a Git worktree with the new branch BRANCH, and
+                      copy the files of the workspace to it.
+  --workspace DIR     Copy the files of the workspace to the new folder DIR.
+                      The copy has no Git repository.
+
+The copy has the changes that are not in a commit, but not the files that Git
+ignores, for example node_modules. The new workspace has another path in the
+sandbox. Some agents keep their conversations for each path, so the fork can
+start with no earlier conversation.
+
+With --checkpoint, the fork starts from a checkpoint of SANDBOX and not from
+its state of now.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--checkpoint STRING` | Start from this checkpoint of SANDBOX: an ID, a name or latest (default: the state of now). |
+| `--start` | Start the fork. |
+| `--workspace STRING` | Copy the files of the workspace to this new or empty host folder, and use it as the workspace of the fork. |
+| `--worktree STRING` | Make a Git worktree with a new branch of this name, copy the files of the workspace to it, and use it as the workspace of the fork. |
+
+Examples:
+
+```console
+$ sandpit fork claude-my-app
+$ sandpit fork claude-my-app try-sqlite --worktree try-sqlite --start
+$ sandpit fork claude-my-app old --checkpoint before-refactor
+```
+
 ### sandpit inspect
 
 Show the details of sandboxes.
@@ -283,8 +512,9 @@ sandpit rm NAME... [flags]
 
 Aliases: `remove`.
 
-Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force.
+Rm removes sandboxes, their disks, their checkpoints, their sandbox rules
+and their sandbox secrets. A running sandbox needs --force. A fork of the
+sandbox stays.
 
 For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
 the host repository, but only when its URL is still sandpit::NAME. Commits
@@ -3352,7 +3582,7 @@ process (TerminateProcess), but only when its program is sandpitd.exe.
 
 ### sandpit df
 
-Show the disk usage of templates, sandboxes and the registry mirror.
+Show the disk usage of templates, sandboxes, checkpoints and the registry mirror.
 
 ```text
 sandpit df

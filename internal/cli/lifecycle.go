@@ -1172,6 +1172,12 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	if r := sb.Review; r != nil {
 		t.row("Review:", reviewText(sb.Name, r))
 	}
+	if cp := checkpointsText(sb); cp != "" {
+		t.row("Checkpoints:", cp)
+	}
+	if f := sb.ForkedFrom; f != nil {
+		t.row("Forked from:", forkText(f))
+	}
 	for _, s := range strs(sb.Shadows) {
 		t.row("Shadow:", s)
 	}
@@ -1318,8 +1324,9 @@ func (a *app) rmCmd() *cobra.Command {
 		Use:     "rm NAME...",
 		Aliases: []string{"remove"},
 		Short:   "Remove sandboxes and their disks",
-		Long: `Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force.
+		Long: `Rm removes sandboxes, their disks, their checkpoints, their sandbox rules
+and their sandbox secrets. A running sandbox needs --force. A fork of the
+sandbox stays.
 
 For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
 the host repository, but only when its URL is still sandpit::NAME. Commits

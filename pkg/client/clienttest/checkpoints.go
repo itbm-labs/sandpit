@@ -27,8 +27,9 @@ import (
 //     workspace of the request, and it has the state stopped when start is
 //     not true.
 //
-// With SetFailCheckpoint, the operations of the three kinds fail at their
-// end. CancelOperation cancels one that has not ended.
+// With SetApplyCheckpoints, an apply that writes changes makes a checkpoint
+// with the reason apply. With SetFailCheckpoint, the operations of the three
+// kinds fail at their end. CancelOperation cancels one that has not ended.
 
 // checkpointState is the checkpoint state of a fake. Server.mu guards it.
 type checkpointState struct {
@@ -36,6 +37,8 @@ type checkpointState struct {
 	lists map[string][]api.Checkpoint
 	diff  api.CheckpointDiff
 	fail  *api.Error
+	// apply tells that an apply makes a checkpoint first.
+	apply bool
 }
 
 // SetCheckpoints sets the checkpoints of the sandbox with the name or the ID
@@ -77,6 +80,14 @@ func (s *Server) SetFailCheckpoint(e *api.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.checkpoints.fail = e
+}
+
+// SetApplyCheckpoints sets if an apply in review mode first makes a
+// checkpoint of the workspace, as the setting checkpoints.before_apply does.
+func (s *Server) SetApplyCheckpoints(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checkpoints.apply = on
 }
 
 func (s *Server) setCheckpointsLocked(sb *api.Sandbox, list []api.Checkpoint) {

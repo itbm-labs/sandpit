@@ -589,7 +589,7 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 func (a *app) dfCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
+		Short: "Show the disk usage of templates, sandboxes, checkpoints and the registry mirror",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -608,6 +608,9 @@ func (a *app) dfCmd() *cobra.Command {
 			t.row("templates", "", humanSize(du.TemplatesBytes))
 			for _, s := range du.Sandboxes {
 				t.row("sandbox", s.Name, humanSize(s.Bytes))
+				if s.CheckpointBytes != nil && *s.CheckpointBytes > 0 {
+					t.row("checkpoints", s.Name, humanSize(*s.CheckpointBytes))
+				}
 			}
 			if du.MirrorBytes != nil {
 				t.row("mirror", "", humanSize(*du.MirrorBytes))

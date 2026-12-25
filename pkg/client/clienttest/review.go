@@ -509,6 +509,11 @@ func (s *Server) ApplySandboxChanges(w http.ResponseWriter, r *http.Request, id 
 	rd.applies = append(rd.applies, copyApply(req))
 	dryRun := req.DryRun != nil && *req.DryRun
 	discard := req.Discard != nil && *req.Discard
+	if !dryRun && !discard && len(done) > 0 && s.checkpoints.apply && hostFiles(sb) {
+		cp := s.newCheckpointLocked(sb, "", api.CheckpointReasonApply, []api.CheckpointPart{api.CheckpointPartWorkspace})
+		s.setCheckpointsLocked(sb, append(s.checkpoints.lists[sb.Id], cp))
+		res.Checkpoint = &cp.Id
+	}
 	if !dryRun && len(done) > 0 {
 		kept := rd.diff.Changes[:0]
 		for _, c := range rd.diff.Changes {
