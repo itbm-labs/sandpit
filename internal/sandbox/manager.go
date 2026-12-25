@@ -842,8 +842,8 @@ func (m *manager) removeOrphanRootfs() {
 	}
 }
 
-// close stops the background work and the sessions. It does not stop the
-// sandboxes.
+// close stops the background work and the sessions, and saves the last use of
+// the sandboxes that run. It does not stop the sandboxes.
 func (m *manager) close() error {
 	m.mu.Lock()
 	if m.closed {
@@ -877,6 +877,9 @@ func (m *manager) close() error {
 		rt.stop(0)
 	}
 	m.rtWG.Wait()
+	for _, rt := range rts {
+		rt.saveUse()
+	}
 	return nil
 }
 
