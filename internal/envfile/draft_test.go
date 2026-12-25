@@ -1,0 +1,104 @@
+package envfile
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestDraft(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+		// want are texts of the file, and tools are the tools that it found.
+		want  []string
+		tools []string
+	}{
+		{"empty", nil, []string{"# setup:", "#     - api.example.com"}, nil},
+		{"node", map[string]string{"package.json": `{"packageManager": "pnpm@9.1.0"}`, "yarn.lock": ""},
+			[]string{"shadows: [node_modules]", "- pnpm install --frozen-lockfile", "#     - registry.npmjs.org"}, []string{"Node.js (pnpm)"}},
+		{"npm with no lock", map[string]string{"package.json": `{}`}, []string{"- npm install"}, []string{"Node.js (npm)"}},
+		{"compose", map[string]string{
+			"go.mod":       "module x\n",
+			"compose.yaml": "services:\n  web:\n    ports: [\"127.0.0.1:8080:80\", 5432]\n  db:\n    ports: [{published: \"5432\", target: 5432}]\n",
+		}, []string{"template: docker", "# compose.yaml (db, web).", `- "8080:8080"`, `- "5432:5432"`, "- go mod download"}, []string{"Go"}},
+		{"dev container", map[string]string{".devcontainer/devcontainer.json": `{"image": "x"}`, "uv.lock": ""},
+			[]string{"devcontainer: true", ".devcontainer/devcontainer.json", "#     - pypi.org"}, []string{"Python (uv)"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range tt.files {
+				p := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			found := Look(dir)
+			text := string(found.Draft("claude"))
+			for _, w := range tt.want {
+				if !strings.Contains(text, w) {
+					t.Errorf("no %q in:\n%s", w, text)
+				}
+			}
+			if !slices.Equal(found.Tools, tt.tools) {
+				t.Errorf("tools %q, want %q", found.Tools, tt.tools)
+			}
+			p := filepath.Join(dir, FileName)
+			if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f, err := Load(p)
+			if err != nil {
+				t.Fatalf("the file is not valid: %v\n%s", err, text)
+			}
+			// The file never opens the network without the user.
+			s := f.Lookup("dev")
+			if len(s.Network.Allow)+len(s.Network.HTTP) != 0 {
+				t.Errorf("the file opens the network: %+v", s.Network)
+			}
+			for _, sp := range desiredPorts(s) {
+				if !sp.Mapping().HostIP.IsLoopback() {
+					t.Errorf("a port for other computers: %v", sp)
+				}
+			}
+		})
+	}
+}
+
+// The schema has exactly the keys of the loader.
+func TestSchema(t *testing.T) {
+	type node struct {
+		Properties  map[string]json.RawMessage `json:"properties"`
+		Definitions map[string]struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"definitions"`
+		ID string `json:"$id"`
+	}
+	var s node
+	if err := json.Unmarshal(Schema, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.ID != SchemaURL {
+		t.Errorf("$id %s", s.ID)
+	}
+	for name, tt := range map[string]struct {
+		have map[string]json.RawMessage
+		want []string
+	}{
+		"top":        {s.Properties, topKeys},
+		"sandbox":    {s.Definitions["sandbox"].Properties, specKeys},
+		"mcp server": {s.Definitions["mcpServer"].Properties, mcpServerKeys},
+	} {
+		have := slices.Sorted(maps.Keys(tt.have))
+		if want := slices.Sorted(slices.Values(tt.want)); !slices.Equal(have, want) {
+			t.Errorf("%s: the schema has the keys %q, the loader has %q", name, have, want)
+		}
+	}
+}

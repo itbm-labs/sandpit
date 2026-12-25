@@ -59,7 +59,7 @@ See docs/environment-files.md for the keys of the file.
 
 On a remote host (--host), the env commands stop with an error: the file
 and its folders are on this computer. Run them on the server.`
-	cmd.AddCommand(a.envUpCmd(), a.envDownCmd(), a.envExecCmd(), a.envLogsCmd())
+	cmd.AddCommand(a.envUpCmd(), a.envDownCmd(), a.envExecCmd(), a.envLogsCmd(), a.envSchemaCmd())
 	return cmd
 }
 
