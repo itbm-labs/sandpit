@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -65,7 +66,8 @@ func TestVersions(t *testing.T) {
 	if r, err := first.Release(); err != nil || r.Version != "99.1.2" || ref(t, first) == ref(t, tp) {
 		t.Fatalf("release %v, %v, name %s", r, err, ref(t, first))
 	}
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+	// A file of Windows has no mode.
+	if fi, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 || !fi.Mode().IsRegular() {
 		t.Fatalf("file %v, %v", fi, err)
 	}
 
