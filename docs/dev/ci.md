@@ -33,10 +33,11 @@ commit SHAs.
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
 | `e2e-vz.yml` | Programs for macOS, Round 1 to Round 4, End-to-end tests (vz) | Pushes to `main` and pull requests that change the vz backend or its packaging: the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on Intel macOS runners of GitHub (`macos-15-intel`). It leaves out the end-to-end tests of the SDKs. The first job builds the programs. Each round (`e2e-vz-round.yml`) runs the tests that have no result yet in small groups, one group on each Mac. The last job reads all results: see [The end-to-end tests on a Mac](testing.md#the-end-to-end-tests-on-a-mac). On a manual run, the input `run` is a `-run` pattern, and the input `runner` selects the runner. For Apple silicon, select `self-hosted`: a Mac with the labels `self-hosted`, `macOS` and `ARM64`. At the end, each job stops the programs of the run that still run, because the helper of a sandbox keeps running when the daemon stops. A pull request never uses the self-hosted runner. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](testing.md#benchmarks). |
-| `templates.yml` | Build all templates | Pull requests only: builds the three base templates and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
+| `templates.yml` | Build all templates (amd64 and arm64) | Pull requests only: builds the three base templates and all agent templates with `templates/docker-bake.hcl`, for each architecture on its own runner. It pushes no image. |
 | `templates.yml` | Test the base templates | On all events: builds the base templates for amd64 to Docker archives, and runs `TestBaseTemplates` on them. |
-| `templates.yml` | Build base | On `main`, each week and on a manual run, after the test of the base templates: builds, pushes and signs the base templates. The summary of the run shows their sizes. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the templates and shows a warning. |
-| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new docker image, the default base template, or on a docker image that it builds itself when the base job pushed no image. It pushes no image. |
+| `templates.yml` | Build base (amd64 and arm64) | On `main`, each week and on a manual run, after the test of the base templates: builds the base templates for each architecture on its own runner, and pushes them with no tag. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the templates and shows a warning. |
+| `templates.yml` | Publish base | After the base job, when it pushed the images: makes one image index of the two architectures for each base template, gives it the tags, and signs it. The summary of the run shows the sizes. |
+| `templates.yml` | Check `<template>` (amd64 and arm64) | After the base jobs: builds each agent template, for each architecture on its own runner, on the digest of the new docker image, the default base template, or on a docker image that it builds itself when the base job pushed no image. It pushes no image. |
 | `templates.yml` | Check the pinned checksums | Pull requests only: `make agent-pins AGENT_PINS_FLAGS=-check`. |
 | `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive. It compares the image with the layer that the daemon makes (`TestDockerfileImage`), and runs `TestAgentSmoke`, `TestAgentSmokeTerminal` and `TestAgentOAuth` on the image. A pull request that changes `internal/agents` also starts this workflow. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
@@ -74,9 +75,10 @@ commit SHAs.
 
 `guest.yml` also runs when `internal/vmm`, `internal/backend/microvm`,
 `internal/guestproto` or `internal/guest/agent` changes, for the KVM smoke
-test. `templates.yml` runs when `templates/` changes. All end-to-end jobs
-on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. `desktop.yml` runs when
-the desktop app, or the Go code or packaging that it uses, changes.
+test. `templates.yml` runs when `templates/` changes. It builds for Arm64 on
+Arm64 runners, because Node.js crashes at times in the emulation of QEMU. All
+end-to-end jobs on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. `desktop.yml` runs
+when the desktop app, or the Go code or packaging that it uses, changes.
 `security.yml` runs when source code, a package file, a workflow or the
 `Makefile` changes, and each week. The weekly run finds the
 vulnerabilities that become known when the code does not change. The

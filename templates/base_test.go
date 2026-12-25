@@ -260,10 +260,18 @@ func TestBaseWorkflow(t *testing.T) {
 	}
 	var wf struct {
 		Jobs map[string]struct {
-			Needs   any               `yaml:"needs"`
-			Outputs map[string]string `yaml:"outputs"`
-			Steps   []struct {
+			Needs    any               `yaml:"needs"`
+			RunsOn   string            `yaml:"runs-on"`
+			Env      map[string]string `yaml:"env"`
+			Outputs  map[string]string `yaml:"outputs"`
+			Strategy struct {
+				Matrix struct {
+					Include []struct{ Arch, Runner string }
+				}
+			} `yaml:"strategy"`
+			Steps []struct {
 				Name string `yaml:"name"`
+				Uses string `yaml:"uses"`
 				Run  string `yaml:"run"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
@@ -284,8 +292,33 @@ func TestBaseWorkflow(t *testing.T) {
 		t.Errorf("the job base needs %v, not base-test: it must not publish images that no test has checked", wf.Jobs["base"].Needs)
 	}
 	// The agents job builds the agent templates on this image.
-	if got := wf.Jobs["base"].Outputs["digest"]; got != "${{ steps.build.outputs."+DefaultBase+" }}" {
-		t.Errorf("the job base gives the digest %s, not the one of the default base template %s", got, DefaultBase)
+	if got := wf.Jobs["base-index"].Outputs["digest"]; got != "${{ steps.index.outputs."+DefaultBase+" }}" {
+		t.Errorf("the job base-index gives the digest %s, not the one of the default base template %s", got, DefaultBase)
+	}
+	// Node.js crashes at times in the emulation of QEMU.
+	for name, job := range wf.Jobs {
+		for _, s := range job.Steps {
+			if strings.HasPrefix(s.Uses, "docker/setup-qemu-action@") {
+				t.Errorf("the job %s builds in the emulation of QEMU", name)
+			}
+		}
+	}
+	for _, name := range []string{"pull-request", "base", "agents"} {
+		job := wf.Jobs[name]
+		var archs []string
+		for _, i := range job.Strategy.Matrix.Include {
+			archs = append(archs, i.Arch)
+			if strings.HasSuffix(i.Runner, "-arm") != (i.Arch == "arm64") {
+				t.Errorf("the job %s builds for %s on the runner %s", name, i.Arch, i.Runner)
+			}
+		}
+		if !slices.Equal(archs, baseArchs) || job.RunsOn != "${{ matrix.runner }}" || job.Env["PLATFORMS"] != "linux/${{ matrix.arch }}" {
+			t.Errorf("the job %s builds %q for %s on %s, not each of %q on its own runner", name, archs, job.Env["PLATFORMS"], job.RunsOn, baseArchs)
+		}
+	}
+	if s := run("base-index", "Make the image indexes"); !strings.Contains(s, "for name in "+strings.Join(baseNames, " ")+"; do") ||
+		!strings.Contains(s, "for arch in "+strings.Join(baseArchs, " ")+"; do") {
+		t.Errorf("the job base-index does not make an index of all the images:\n%s", s)
 	}
 	for _, s := range []string{run("base-test", "Build"), run("base", "Build, and push if possible")} {
 		if !regexp.MustCompile(`(?m)"\$@" base-slim base-docker base$`).MatchString(s) {
@@ -296,8 +329,8 @@ func TestBaseWorkflow(t *testing.T) {
 		if !strings.Contains(run("base-test", "Test the base templates"), b+"=${dir}/") {
 			t.Errorf("the job base-test does not test %s", b)
 		}
-		if !strings.Contains(run("base", "Sign"), "@${"+strings.ToUpper(b)+"}") {
-			t.Errorf("the job base does not sign %s", b)
+		if !strings.Contains(run("base-index", "Sign"), "@${"+strings.ToUpper(b)+"}") {
+			t.Errorf("the job base-index does not sign %s", b)
 		}
 	}
 }

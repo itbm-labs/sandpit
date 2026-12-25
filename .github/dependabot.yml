@@ -8,7 +8,7 @@
 #   - sdk/typescript/go.mod has no dependency. It only keeps the Go files of
 #     node_modules out of the root module.
 #   - The Dockerfile of an agent template starts from the base template. It
-#     gets a new base image from the "Build base" job of templates.yml.
+#     gets a new base image from the "Publish base" job of templates.yml.
 #     agents-latest.yml tells when a new version of an agent is out.
 #
 # The minor and patch updates of an npm or Python folder come in one pull
