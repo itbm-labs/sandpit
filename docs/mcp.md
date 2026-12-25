@@ -196,11 +196,11 @@ These rules apply:
 
 ### Edit the file by hand
 
-The daemon reads `mcp.yaml` at the start, on `SIGHUP` and at the next
-change through the API. For example, reload the daemon with this command:
+The daemon reads `mcp.yaml` at the start, at a reload and at the next
+change through the API. After you change the file, reload the daemon:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit daemon reload
 ```
 
 A file that is not valid stops each change until you correct or remove

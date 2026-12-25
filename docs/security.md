@@ -722,10 +722,15 @@ TLS listener. See [Remote daemons](remote.md).
   the same rule. No kit approval can allow it.
 - The client keeps the tokens and the client bundles of the saved hosts in
   the keychain of the user. `hosts.yaml` holds no token or private key.
+- A remote client cannot change the settings that name a program or a file of
+  the host, or that open the host to other computers, also not with the
+  `admin` scope. See
+  [Change the settings of a remote daemon](configuration.md#change-the-settings-of-a-remote-daemon).
 
 Risks that stay:
 
-- A token with the `admin` scope can do all that the local user can do.
+- A token with the `admin` scope can do almost all that the local user can
+  do. For example, it can make a sandbox with a folder of the daemon user.
   A stolen token or client bundle works until it expires or you revoke it.
 - The `builtin:daemon-api` rule covers the loopback addresses, the
   unspecified address and the addresses of the host interfaces. It does

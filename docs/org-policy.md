@@ -371,7 +371,7 @@ The daemon reads the bundle:
 - when a file in the folder changes,
 - every 30 seconds, because file events can miss a change of a device
   management system,
-- on SIGHUP, for example `systemctl --user reload sandpitd`,
+- when a user runs `sandpit daemon reload`, or on the signal `SIGHUP`,
 - when a user runs `sandpit policy org reload`. This needs the `admin`
   scope.
 

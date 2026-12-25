@@ -1118,17 +1118,10 @@ To forward the agent of your shell, for example an agent that
    $ echo "$SSH_AUTH_SOCK"
    ```
 
-2. Put the path in `~/.config/sandpit/settings.yaml`:
-
-   ```yaml
-   ssh_agent:
-     socket: /tmp/ssh-XXXXXXabcdef/agent.1234
-   ```
-
-3. Tell the daemon to read the settings again:
+2. Put the path in the settings:
 
    ```console
-   $ systemctl --user reload sandpitd
+   $ sandpit settings set ssh_agent.socket /tmp/ssh-XXXXXXabcdef/agent.1234
    ```
 
 The daemon reads `ssh_agent.socket` for each new guest connection, so the
@@ -1254,9 +1247,10 @@ How a limit works:
 - A request that the gateway blocks for misuse in its URL or in its
   headers does not count. The gateway finds a misuse in the body only
   after the count, so such a request counts.
-- The gateway reads the limits at each request. After you change the
-  settings file, reload the daemon. The new limit then applies at the next
-  request. The requests that a sandbox used stay used.
+- The gateway reads the limits at each request. A new limit applies at the
+  next request. To change a limit, use for example
+  `sandpit settings set credentials.rate_limits.anthropic 60/m`. The
+  requests that a sandbox used stay used.
 - The limits are in the memory of the daemon. A restart of the daemon
   gives each binding its full limit again. The removal of a sandbox
   removes its limits.

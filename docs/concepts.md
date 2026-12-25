@@ -334,8 +334,8 @@ root.
 - It applies the [organisation policy](#organisation-policy), runs the
   [credential helpers](#credential-helpers) and starts the
   [driver plug-ins](#driver-plug-ins).
-- It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`. Windows has
-  no `SIGHUP`, so restart the daemon there.
+- It reads `policy.yaml` and `settings.yaml` again when you run
+  `sandpit daemon reload`, or on the signal `SIGHUP`.
 - It sends no telemetry.
 
 The sandboxes keep running when the daemon stops or restarts. A new daemon
@@ -613,7 +613,7 @@ The daemon reads it from a fixed folder:
   the credential helpers, the driver plug-ins and other features.
 - It can add event sinks.
 - The daemon checks the minisign signature of the policy. It reads the
-  folder again when a file changes, every 30 seconds and on `SIGHUP`.
+  folder again when a file changes, every 30 seconds and at a reload.
 - When the policy is not valid or has expired, Sandpit fails closed. It
   refuses new sandboxes and denies all network traffic.
 

@@ -1486,6 +1486,30 @@ is [Templates](../templates.md).
   of 0 removes the key, and the default of the host applies. The server
   refuses more than 256 CPUs, a memory of less than 256 MiB and a disk of
   less than 1 GiB.
+- `sandpit settings` changes the same file. The package `config` has a table
+  of all keys (`config.Keys`) with the time when a change applies. A test
+  compares the table with the struct and with `docs/configuration.md`. A
+  change edits the YAML nodes, checks the result with the parser of the
+  daemon, and replaces the file by rename. It starts again when another
+  program changed the file in the meantime (`config.ChangeFile`).
+- For the local daemon, the CLI reads and writes the file itself, so that it
+  can repair the settings of a daemon that does not start. For another
+  daemon, it uses `/v1/system/settings/keys`. The package `settings` makes
+  the list for both. `settings.Effective` adds the values of the environment
+  and of the organisation policy, and `settings.Hide` removes the passwords
+  and the tokens from an answer of the API (package `scrub`).
+- `Key.HostOnly` marks the keys that only a client on the local socket can
+  change: the daemon runs their programs, reads their files or opens their
+  listeners. Think about it for each new key. A test looks for names such as
+  `path` and `command`.
+- `POST /v1/system/reload` and `SIGHUP` run the same code. Each part (the
+  settings, the policy, the organisation policy, the event sinks, the MCP
+  servers) reloads on its own, so an error in one part does not stop the
+  others. The answer has the error of each part, and the changed keys that
+  need a restart. The API answers 200 also when a part has an error.
+- `PUT /v1/system/log-level` changes the `slog.LevelVar` of the daemon log.
+  The settings have no log level: the flag `-log-level` of `sandpitd` gives
+  the first level.
 - `POST /v1/system/shutdown` stops the daemon as `SIGTERM` does. The
   server answers 202, then the daemon closes the API. The sandboxes keep
   running. Windows has no `SIGTERM`, so `sandpit daemon stop` uses this

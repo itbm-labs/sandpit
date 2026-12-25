@@ -67,13 +67,13 @@ The `sandpit policy allow`, `deny` and `rm` commands change this file. You
 can also edit the file. After you edit it, tell the daemon to read it again:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit daemon reload
 ```
 
-If the file has an error, the daemon keeps the old policy. The error message
-gives the line of the problem. Until you correct the file, the commands that
-change the rules fail, and so does `sandpit rm`, because it removes the rules
-of the sandbox.
+If the file has an error, the daemon keeps the old policy, and the command
+shows the error with the line of the problem. Until you correct the file, the
+commands that change the rules fail, and so does `sandpit rm`, because it
+removes the rules of the sandbox.
 
 When a command changes the rules, the daemon writes the file again with its
 own comment at the top. It does not keep your comments.
@@ -493,18 +493,16 @@ With approvals on, the gateway holds a connection that no rule matches and
 asks you to decide. The question replaces the default deny of the preset.
 Approvals are off by default. Keep them off for unattended runs.
 
-1. Turn on approvals in `~/.config/sandpit/settings.yaml`:
-
-   ```yaml
-   approvals:
-     enabled: true
-     timeout: 30s
-   ```
-
-2. Tell the daemon to read the settings again:
+1. Turn on approvals:
 
    ```console
-   $ systemctl --user reload sandpitd
+   $ sandpit settings set approvals.enabled true
+   ```
+
+2. If you need more time for an answer, change the time:
+
+   ```console
+   $ sandpit settings set approvals.timeout 2m
    ```
 
 3. List the connections that wait:

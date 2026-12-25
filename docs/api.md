@@ -232,6 +232,7 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_approval_required` | The kits ask for more than their grant, and the daemon cannot ask for an approval. The hint gives the kits to approve. |
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
 | `display_off` | The sandbox has no display. The code is `conflict`. |
+| `host_only` | Only a client on the computer of the daemon can change the setting. The code is `forbidden`. |
 
 ### Idempotency
 
@@ -1030,6 +1031,10 @@ An approval has a `kind`:
 | Empty the cache of the registry mirror | `DELETE /v1/system/mirror` |
 | Get the defaults of new sandboxes | `GET /v1/system/settings` |
 | Change the defaults of new sandboxes | `PUT /v1/system/settings` |
+| List all keys of the settings file | `GET /v1/system/settings/keys` |
+| Change keys of the settings file | `PATCH /v1/system/settings/keys` |
+| Read the settings and the policy again | `POST /v1/system/reload` |
+| Change the level of the daemon log | `PUT /v1/system/log-level` |
 | List the event sinks and their state | `GET /v1/system/sinks` |
 | Set the credential headers of an event sink | `PUT /v1/system/sinks/{name}/credential` |
 | List the driver plug-ins and their state | `GET /v1/system/plugins` |
@@ -1208,6 +1213,52 @@ $ curl --unix-socket "$SOCK" -X PUT \
 | `disk_bytes` that is not 0 and is below 1 GiB | `400 invalid_argument` |
 | `memory_bytes` or `disk_bytes` above 1 PiB (1125899906842624 bytes) | `400 invalid_argument` |
 | A settings file that has an error | `409 conflict`, with the hint "Fix the error in the settings file, then try again." The daemon does not change the file. |
+
+### Keys of the settings file
+
+`GET /v1/system/settings/keys` gives each key of
+[`settings.yaml`](configuration.md): its value, its default, the source of
+the value, and the time at which a change applies. `PATCH` changes keys:
+
+```console
+$ curl --unix-socket "$SOCK" -X PATCH \
+    -H 'Content-Type: application/json' \
+    -d '{"set": [{"key": "approvals.timeout", "values": ["2m"]}], "unset": ["docker"]}' \
+    http://sandpitd/v1/system/settings/keys
+```
+
+- Both requests need the `admin` scope.
+- The daemon writes all changes in one step, and keeps the comments and the
+  order of the file. When one value is not valid, no key changes.
+- `values` has one text, or the items of a list. A list or a map can also be
+  one text in YAML or JSON.
+- The daemon then reads its files again, as with `POST /v1/system/reload`.
+  The answer has the new values, and the result in `reload`.
+- No answer has a password or a token. The daemon writes `[hidden]` in their
+  place. Do not send such a value back.
+- The daemon refuses a change of a key with `host_only` when the client is
+  on another computer.
+- When `settings.yaml` has an error, `GET` gives the error in `error`, and
+  the settings from before the error. `GET /v1/system/info` has the same
+  error in `settings_error`.
+
+### Reload the daemon
+
+`POST /v1/system/reload` makes the daemon read these files again: the
+settings, the policy, the organisation policy and the MCP server
+definitions. It also applies the event sinks. `SIGHUP` does the same.
+
+- The answer is `200` also when a part has an error. Then `ok` is false, and
+  the part in `parts` has `error`. The old state of that part stays, and the
+  other parts have their new state.
+- `restart_keys` has the settings with a new value that applies only after a
+  restart of the daemon.
+
+### Level of the daemon log
+
+`PUT /v1/system/log-level` with `{"level": "debug"}` changes the level of the
+daemon log until the daemon stops. The levels are `debug`, `info`, `warn` and
+`error`. `GET /v1/system/info` has the present level in `log_level`.
 
 ### Event sinks
 
@@ -1663,6 +1714,9 @@ endpoints:
 | Save a sandbox as a template | `SaveTemplate(ctx, api.TemplateSave{...})` |
 | Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
+| List or change the keys of the settings file | `Settings(ctx)`, `ChangeSettings(ctx, api.SettingsChange{...})` |
+| Read the settings and the policy again | `ReloadDaemon(ctx)` |
+| Change the level of the daemon log | `SetLogLevel(ctx, api.LogLevelDebug)` |
 | Stop the daemon | `ShutdownDaemon(ctx)` |
 | Import a template from a tar stream | `ImportTemplate(ctx, r, client.ImportTemplateOptions{Format: ..., Tag: ...})` |
 | List, pull, inspect and remove kits | `ListKits(ctx)`, `PullKit(ctx, ref)`, `InspectKit(ctx, api.KitInspectRequest{...})`, `RemoveKit(ctx, id)` |
