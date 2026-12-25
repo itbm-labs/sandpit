@@ -252,7 +252,7 @@ the progress, and then makes the sandbox:
 $ sandpit create claude
 Creating sandbox claude-my-app for the agent claude...
 create: looking for the base image ghcr.io/itbm-labs/sandpit/base:1-slim
-create: downloading @anthropic-ai/claude-code-linux-x64 2.1.332 (177.5 MiB)
+create: downloading the base image: 60.0 MiB of 144.9 MiB (41%); downloading @anthropic-ai/claude-code-linux-x64 2.1.332: 88.8 MiB of 177.5 MiB (50%)
 ...
 create: starting the sandbox
 Sandbox claude-my-app is ready (running).

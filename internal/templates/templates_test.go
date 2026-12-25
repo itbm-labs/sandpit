@@ -227,7 +227,7 @@ func TestPullLayout(t *testing.T) {
 		t.Errorf("size %d usage %d", tmpl.SizeBytes, s.Usage())
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"pulling oci-layout:", "copying layer 1/2", "unpacking 2 layers", "pulled "} {
+	for _, want := range []string{"pulling oci-layout:", "copying the image (", "unpacking 2 layers", "pulled "} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("progress has no %q:\n%s", want, joined)
 		}

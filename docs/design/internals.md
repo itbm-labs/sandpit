@@ -1293,6 +1293,9 @@ digest of its template, so a new setting never changes it.
   store there, and does not connect to its registry. A template with the
   same layer key uses the layer again, for example on a new base image.
 - A pull (`Refresh`) looks for a new base image first. A create does not.
+- An operation shows only its last status line. So `jointProgress` puts the
+  amounts of the two downloads in one line, and the line of the agent goes
+  when its layer is ready.
 - Concurrent calls for one template share one run. The run stops when all
   callers stop.
 

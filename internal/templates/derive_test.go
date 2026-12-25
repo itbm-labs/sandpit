@@ -125,7 +125,8 @@ func TestDerive(t *testing.T) {
 	}
 	mu.Lock()
 	for _, want := range []string{"looking for the base image " + baseRef, "making one", "made sandpit.invalid/one:abc (" + tp.ID + ")"} {
-		if !slices.Contains(lines, want) {
+		// A line can also have the text of the base image (jointProgress).
+		if !slices.ContainsFunc(lines, func(l string) bool { return slices.Contains(strings.Split(l, "; "), want) }) {
 			t.Errorf("no status line %q in %q", want, lines)
 		}
 	}

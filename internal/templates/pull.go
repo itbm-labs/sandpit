@@ -260,11 +260,11 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	}
 
 	// Blobs: the layers, then the config, then the manifest.
-	verb := "downloading"
+	what := "downloading the image"
 	if src.kind != kindRegistry {
-		verb = "copying"
+		what = "copying the image"
 	}
-	if err := s.writeLayers(ctx, img, mf.Layers, verb, emit); err != nil {
+	if err := s.writeLayers(ctx, img, mf.Layers, what, emit); err != nil {
 		return nil, nil, err
 	}
 	if err := s.writeBlob(ctx, mf.Config.Digest, int64(len(rawCfg)), func() (io.ReadCloser, error) {
@@ -390,15 +390,13 @@ func imageConfig(cfg *v1.ConfigFile) ImageConfig {
 	}
 }
 
-// writeLayers downloads the layer blobs, a few at a time.
-func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, verb string, emit func(string)) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	sem := make(chan struct{}, downloadJobs)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var firstErr error
-	for i, l := range layers {
+// writeLayers downloads the layer blobs that the store does not have, a few
+// at a time. what starts the status lines, for example "downloading the
+// image".
+func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, what string, emit func(string)) error {
+	missing := map[v1.Hash]bool{}
+	var total int64
+	for _, l := range layers {
 		p, err := s.blobPath(l.Digest)
 		if err != nil {
 			return err
@@ -406,6 +404,28 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() == l.Size {
 			continue
 		}
+		if !missing[l.Digest] {
+			missing[l.Digest] = true
+			total += max(l.Size, 0)
+		}
+	}
+	if len(missing) == 0 {
+		return ctx.Err()
+	}
+	progress := newByteProgress(what, total, emit)
+	defer progress.close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sem := make(chan struct{}, downloadJobs)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for i, l := range layers {
+		if !missing[l.Digest] {
+			continue
+		}
+		// An image can have the same layer two times.
+		delete(missing, l.Digest)
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -417,13 +437,16 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			emit(fmt.Sprintf("%s layer %d/%d (%s)", verb, i+1, len(layers), formatBytes(l.Size)))
 			err := s.writeBlob(ctx, l.Digest, l.Size, func() (io.ReadCloser, error) {
 				layer, err := img.LayerByDigest(l.Digest)
 				if err != nil {
 					return nil, err
 				}
-				return layer.Compressed()
+				rc, err := layer.Compressed()
+				if err != nil {
+					return nil, err
+				}
+				return progress.reader(rc), nil
 			})
 			if err != nil {
 				mu.Lock()

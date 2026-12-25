@@ -451,22 +451,27 @@ func (s *store) deriveLayers(ctx context.Context, base *deriveBase, o DeriveOpti
 		emit(fmt.Sprintf("the store has %s (%s)", o.Title, formatBytes(l.desc.Size)))
 		return l, s.writeBase(ctx, base, hold, emit)
 	}
+	progress := jointProgress{emit: emit}
+	const baseJob, layerJob = 0, 1
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var layer *derivedLayer
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		var err error
-		if layer, err = s.makeLayer(ctx, o, hold, emit); err != nil {
+		if layer, err = s.makeLayer(ctx, o, hold, progress.job(layerJob)); err != nil {
 			cancel(err)
 			if base.img != nil {
 				base.release()
 			}
+			return
 		}
+		progress.done(layerJob, fmt.Sprintf("wrote %s (%s)", o.Title, formatBytes(layer.desc.Size)))
 	})
-	if err := s.writeBase(ctx, base, hold, emit); err != nil {
+	if err := s.writeBase(ctx, base, hold, progress.job(baseJob)); err != nil {
 		cancel(err)
 	}
+	progress.done(baseJob, "")
 	wg.Wait()
 	// The cause is the first error, or the reason why the caller ended.
 	if err := context.Cause(ctx); err != nil {
@@ -484,7 +489,7 @@ func (s *store) writeBase(ctx context.Context, b *deriveBase, hold *blobHold, em
 	// As in a pull, no GC may run while the blobs have no record.
 	s.blobMu.RLock()
 	defer s.blobMu.RUnlock()
-	if err := s.writeLayers(ctx, b.img, b.mf.Layers, "downloading base", emit); err != nil {
+	if err := s.writeLayers(ctx, b.img, b.mf.Layers, "downloading the base image", emit); err != nil {
 		return fmt.Errorf("the base image: %w", err)
 	}
 	if err := s.writeBlob(ctx, b.mf.Config.Digest, int64(len(b.rawCfg)), bytesOpener(b.rawCfg)); err != nil {
@@ -528,7 +533,6 @@ func (s *store) makeLayer(ctx context.Context, o DeriveOptions, hold *blobHold, 
 		return nil, err
 	}
 	hold.add(lb.digest)
-	emit(fmt.Sprintf("wrote %s (%s, %s compressed)", o.Title, formatBytes(lb.raw), formatBytes(lb.size)))
 	return &derivedLayer{desc: v1.Descriptor{MediaType: types.OCILayerZStd, Size: lb.size, Digest: lb.digest}, diffID: lb.diffID}, nil
 }
 
