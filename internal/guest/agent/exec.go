@@ -225,12 +225,15 @@ func (m *execManager) attach(id string, st net.Conn) {
 		_ = guestproto.WriteJSON(st, errResp("no exec %s", id))
 		return
 	}
+	// The client is known before it gets the answer. So of two clients, the
+	// one that got its answer first is the one that the command waits for.
 	resp := s.statusResp()
+	sub := s.subscribe()
 	if err := guestproto.WriteJSON(st, resp); err != nil {
+		s.unsubscribe(sub)
 		return
 	}
 	s.watch.resized() // the program can write its screen for the client
-	sub := s.subscribe()
 	inDone := make(chan struct{})
 	inStop := make(chan struct{})
 	go func() {
