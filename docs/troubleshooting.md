@@ -337,7 +337,8 @@ does not work. `sandpit inspect NAME` shows the backend of a sandbox.
    ```
 
 The daemon keeps the result of the check of a backend for 15 seconds when
-the backend does not work, and for 10 minutes when it works.
+the backend does not work, and for 10 minutes when it works. `sandpit
+doctor` starts a new check, and the next create uses its result.
 
 A sandbox keeps the backend of its create. A sandbox that the daemon made
 on gVisor stays on gVisor. To use libkrun for the same workspace and agent,

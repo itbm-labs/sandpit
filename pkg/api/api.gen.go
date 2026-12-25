@@ -5799,8 +5799,9 @@ type ClientInterface interface {
 	//
 	// Lists each key of the settings file with its value, its default, the
 	// source of the value, and the time at which a change applies. The
-	// answer has no password and no token: it hides them in URLs and in
-	// keys with a name such as `token`.
+	// answer has no password and no token: it hides them in URLs, in keys
+	// with a name such as `token` and after flags such as `--token`. It
+	// also hides each argument of a driver plug-in.
 	//
 	// Corresponds with GET /v1/system/settings/keys (the `ListSettings` operationId).
 	ListSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -5813,8 +5814,8 @@ type ClientInterface interface {
 	//
 	// The daemon checks the new file first. A name that is not a key, or a
 	// value that the daemon cannot read, gives `invalid_argument`, and the
-	// file does not change. When the file has an error already, the answer
-	// is `conflict`.
+	// file does not change. A change can correct the bad value of a key in
+	// the file. When the file is not valid YAML, the answer is `conflict`.
 	//
 	// Some keys name a program or a file of the computer of the daemon, or
 	// open it to other computers (`host_only`). Only a client of that
@@ -5834,8 +5835,8 @@ type ClientInterface interface {
 	//
 	// The daemon checks the new file first. A name that is not a key, or a
 	// value that the daemon cannot read, gives `invalid_argument`, and the
-	// file does not change. When the file has an error already, the answer
-	// is `conflict`.
+	// file does not change. A change can correct the bad value of a key in
+	// the file. When the file is not valid YAML, the answer is `conflict`.
 	//
 	// Some keys name a program or a file of the computer of the daemon, or
 	// open it to other computers (`host_only`). Only a client of that
@@ -8245,8 +8246,9 @@ func (c *Client) UpdateDaemonSettings(ctx context.Context, body UpdateDaemonSett
 //
 // Lists each key of the settings file with its value, its default, the
 // source of the value, and the time at which a change applies. The
-// answer has no password and no token: it hides them in URLs and in
-// keys with a name such as `token`.
+// answer has no password and no token: it hides them in URLs, in keys
+// with a name such as `token` and after flags such as `--token`. It
+// also hides each argument of a driver plug-in.
 //
 // Corresponds with GET /v1/system/settings/keys (the `ListSettings` operationId).
 func (c *Client) ListSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -8269,8 +8271,8 @@ func (c *Client) ListSettings(ctx context.Context, reqEditors ...RequestEditorFn
 //
 // The daemon checks the new file first. A name that is not a key, or a
 // value that the daemon cannot read, gives `invalid_argument`, and the
-// file does not change. When the file has an error already, the answer
-// is `conflict`.
+// file does not change. A change can correct the bad value of a key in
+// the file. When the file is not valid YAML, the answer is `conflict`.
 //
 // Some keys name a program or a file of the computer of the daemon, or
 // open it to other computers (`host_only`). Only a client of that
@@ -8300,8 +8302,8 @@ func (c *Client) ChangeSettingsWithBody(ctx context.Context, contentType string,
 //
 // The daemon checks the new file first. A name that is not a key, or a
 // value that the daemon cannot read, gives `invalid_argument`, and the
-// file does not change. When the file has an error already, the answer
-// is `conflict`.
+// file does not change. A change can correct the bad value of a key in
+// the file. When the file is not valid YAML, the answer is `conflict`.
 //
 // Some keys name a program or a file of the computer of the daemon, or
 // open it to other computers (`host_only`). Only a client of that
@@ -14643,8 +14645,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Lists each key of the settings file with its value, its default, the
 	// source of the value, and the time at which a change applies. The
-	// answer has no password and no token: it hides them in URLs and in
-	// keys with a name such as `token`.
+	// answer has no password and no token: it hides them in URLs, in keys
+	// with a name such as `token` and after flags such as `--token`. It
+	// also hides each argument of a driver plug-in.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -14659,8 +14662,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// The daemon checks the new file first. A name that is not a key, or a
 	// value that the daemon cannot read, gives `invalid_argument`, and the
-	// file does not change. When the file has an error already, the answer
-	// is `conflict`.
+	// file does not change. A change can correct the bad value of a key in
+	// the file. When the file is not valid YAML, the answer is `conflict`.
 	//
 	// Some keys name a program or a file of the computer of the daemon, or
 	// open it to other computers (`host_only`). Only a client of that
@@ -14680,8 +14683,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// The daemon checks the new file first. A name that is not a key, or a
 	// value that the daemon cannot read, gives `invalid_argument`, and the
-	// file does not change. When the file has an error already, the answer
-	// is `conflict`.
+	// file does not change. A change can correct the bad value of a key in
+	// the file. When the file is not valid YAML, the answer is `conflict`.
 	//
 	// Some keys name a program or a file of the computer of the daemon, or
 	// open it to other computers (`host_only`). Only a client of that
@@ -21253,8 +21256,9 @@ func (c *ClientWithResponses) UpdateDaemonSettingsWithResponse(ctx context.Conte
 //
 // Lists each key of the settings file with its value, its default, the
 // source of the value, and the time at which a change applies. The
-// answer has no password and no token: it hides them in URLs and in
-// keys with a name such as `token`.
+// answer has no password and no token: it hides them in URLs, in keys
+// with a name such as `token` and after flags such as `--token`. It
+// also hides each argument of a driver plug-in.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -21275,8 +21279,8 @@ func (c *ClientWithResponses) ListSettingsWithResponse(ctx context.Context, reqE
 //
 // The daemon checks the new file first. A name that is not a key, or a
 // value that the daemon cannot read, gives `invalid_argument`, and the
-// file does not change. When the file has an error already, the answer
-// is `conflict`.
+// file does not change. A change can correct the bad value of a key in
+// the file. When the file is not valid YAML, the answer is `conflict`.
 //
 // Some keys name a program or a file of the computer of the daemon, or
 // open it to other computers (`host_only`). Only a client of that
@@ -21302,8 +21306,8 @@ func (c *ClientWithResponses) ChangeSettingsWithBodyWithResponse(ctx context.Con
 //
 // The daemon checks the new file first. A name that is not a key, or a
 // value that the daemon cannot read, gives `invalid_argument`, and the
-// file does not change. When the file has an error already, the answer
-// is `conflict`.
+// file does not change. A change can correct the bad value of a key in
+// the file. When the file is not valid YAML, the answer is `conflict`.
 //
 // Some keys name a program or a file of the computer of the daemon, or
 // open it to other computers (`host_only`). Only a client of that
@@ -29183,37 +29187,38 @@ var swaggerSpec = []string{
 	"Ty290Gda7PSVNjfazdc0iKt9/vU34uXHn+1UpM7gjCmDKMwd3r5X33GIEnmP12+fiR/Ud/0qeVH7Rp1A",
 	"mpVU23D1YjwVphBPAScENmEwWsMTqjqcqf6MUU+RPfLwjLHZCDX8pW/147Yo7pcH26bBtf5xduogaxx2",
 	"i3+HkIUoBwfSRZMA8RrivcModp0H4tJk4QDc1y3Hw0pt0JGM4tF9fnXe9nwhCiQeTGFn7Y0D8dSGTg+M",
-	"VVwrjsHEnAw/f3pHcrbSCw3jdO4d5ILGobsJfp70+9w//sng2vjSTvb960l3bkZTP4zOQO7iBLfRQyFI",
-	"+xk9FAQataSwldy2vH0W2p0QnnxMmdfJw+FzzprRgLdIczpf4L1llCGEFiaHozK4viZt7CWf15H2PfaQ",
-	"fH7EGRFSkCVJpDCxlCSJRe2ONp6FXOjVtPc48PtjobHF9lFVnwadQ0CkBadqCmX2Nqdf6LnZMBngKFKP",
-	"NwJVULXuNmE2211VTzMNBEaJmBCaAf9Jq+AKW/GEwI/AXyJ5yp6hXgZkD9eFduVhXtzmhw089UHyDBOc",
-	"FnyHg7hgbotx3tEvYzDHVd2T6NUBm33k881VT419eT+rsPVhDUjIG5zkFHAF2AbEGaYBgJdTmtAv2FAP",
-	"41/K6AnXAyzrfgfhelfl5kb3X9vnPtrQmYOsj9lEXPLwMl272PCZ5fwDzxvCK96py53WSq+iBhTu1aPp",
-	"1B7OHcJ1dZimGraqh4nWDJyQ7kUAmJNhKBVFO06v7SCYwhHkQ4+6IsTra6mrOad+eLQd7lsZkiJCXfPD",
-	"CRNBrQ+psccKnc9kPeN7HScbzos66F2bezy2A/VH5wYf0oiNexhi/zz32LDDG4reDocQ8DDQ4CUSqtAm",
-	"wlz8p8yqBoRXPVMQLbfQnXA5L4X3pVTwpPSynvS/ai68SFfvk7Ah2NjKCiurhznFOkHPuHwdAr0bI/OO",
-	"M4PWxHNf6kt4arnWxrpq+TE8IFvydfahzvkCI3iSL3usNi5h4JAhMdWU762TLDBUefFLrtpZ/6hcJ7PR",
-	"aTcBu4MEWkkO3gJ902zYG9m3RuNIXHgXCuAXMvRPjXAHSuR1Xifge2B4jfM6j6Jj1jgdpyLJEf/uKC2z",
-	"tbqWnJrP7KotgXHye2HTa8iFCHEgJlOQ+c7sKsjFp8WHl295UegpuU7Xa/O0DzqDejR4JriEe81ewvz5",
-	"ToxMudecYkqn9z12gBAAz3zV/SU/ZOodt9nj3e/zsrh5BrHe0UbLmX9ze+TeDKC6V+lqP6L7n5mj588D",
-	"LKGtZhtc6f6MjpY/YCBM3BzEEs+VtY/n7SLnyvF2VxT9DO/jrihspxucd2EcZjJE1Hr3mpo0lRUeMxmk",
-	"n2BHnyaof2hxhdOE8nKZhgYIfff6oDiiIlBRPBiLeyw7otv1sDR/cfLf7hwi0sMRP4y7S3P3JXQ4PPYb",
-	"8ENW6XYb3+1Ph7LbTiGQfmdRvYkZWWtFlY9av2wDzznFJXtk8ulOnzftWU4diLWw78A0SKNdC6DWQwCj",
-	"b/A2zaR4stOFtKiMzIpdLpf+lc/p/TRUdSy0y0FHHb6WQSwM9g7io9rgHKwaDfEEKLiflSF+5O3gy6lw",
-	"/bOV2fouEZdZaHo67fjFNmaTspcGKcYdNjwZDxfajWQmmlTcI0GhqOHD4xfav3GBXe67BsG40FYJAEcx",
-	"3U96Lf+7cB/o61+d+8AqPTT3gXF3clP62u/JhCCcbT/wTEAi4662Nat8DPAZXzvOeYC1Dizi0CnZB9bk",
-	"2gKsbL79mLKWG3r0Oiq/EywThYoeqiHEr4a0gudU7SNqBLGFIW0gjewBb9xnH9/6Sg/NMLzfZY7t4aTE",
-	"8hZn4NXKsu8qo76oTW13W2g+D+hE8covNBjTRdyQaWqd2nXUM26hWz5wYq8LXL+DGozkL8vWoXN/kmNa",
-	"3XQ+SK9NNJqH8k3TNe3ezeUMP43x7r5hkHjiw3ow0QlhheO6soPTzkqgU21uulyEzwEmqJGHALaNJ8C1",
-	"uXqYE+Da3G8G93F77HKYqOMhuTunWehl72fiAnLUcjoGggMlEQ58z9g0CeTYhA4NEjd5FPhQFCWbewN8",
-	"C4bjQsJbiUpAKwgf4Fc1hBd1iSRY7JLReOWA7mA6Cp8aArwRuHRVR5mH7ZIN4h8c3rBxYPbwo9psL+1C",
-	"s9WE8J8upK/G41OwIx5GvTt4sCHnMjg2fuHp30MDmI+0RvSij+iyFCRBaVBHSztlPSDwATAY8WabWFZ9",
-	"DeI/h2U4fLijn6Z16OznwTzg4R+sChDfIbl+m3sxir3Y3pVU1uGEtm+PeC/t4PdEAldg+9JkTUYghDZ2",
-	"r/Nnw69n4icpc5nTPqw9Ro2uvyLBkDs+jojGUO3oTJnc8qOI/1y3O5sxSc34BB8jpp4bGDgA7oC7CmOR",
-	"2a5U1S00CwwAD7DJ6d9/g3nlPMmRLr1DhySXJQ/E/lT8rNVnF2ditNik2Yc5zsg7pXefkU26zIA4jlxs",
-	"FSgiF4vFYrZYwI/FwsXiMkAWJt2av32FvyQ//Fas5WcHmmW0+FXp3NzYIO0OEqiynOcuhxnblcXkdLKu",
-	"qu3p8bFr5fj6GQqTvE6/t+hOWjTR8EP5WWaNB5Q9PnhAaZyCB367tYpBzFP4xMElBI9cqqLGw/ryGDxE",
-	"+2njCdtOgydIgMFvFkuCJ5ts2+h5uYL8BP//AQA=",
+	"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",
+	"gydIgMFvFkuCJ5ts2+h5uYI0Cf//AQA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

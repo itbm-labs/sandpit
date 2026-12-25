@@ -3895,7 +3895,7 @@ file does not exist until something changes a setting.
 Change a setting.
 
 ```text
-sandpit settings set KEY VALUE...
+sandpit settings set KEY {VALUE... | --value-stdin} [flags]
 ```
 
 Set writes the value of one key to the settings file, and makes the daemon
@@ -3905,8 +3905,20 @@ Give the items of a list as more than one VALUE. Put -- before a VALUE that
 starts with "-". A list of entries, for example event_sinks, is one VALUE in
 YAML or JSON. For a long value, use "sandpit settings edit".
 
+A VALUE on the command line stays in the history of your shell, and the other
+users of this computer can see it in the list of the processes. So for a value
+with a password, for example the URL of a proxy, use --value-stdin: the
+command then reads the VALUE from stdin. In a terminal, it asks for the VALUE
+with no echo.
+
 An entry of a map has its name after the key: agents.claude, or
 credentials.rate_limits.anthropic.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--value-stdin` | Read the VALUE from stdin, or ask for it with no echo in a terminal. |
 
 Examples:
 
@@ -3916,6 +3928,7 @@ $ sandpit settings set resources.memory 8GiB
 $ sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
 $ sandpit settings set agents.claude registry.example.com/team/claude-code:1
 $ sandpit settings set event_sinks '[{"name": "local", "type": "jsonl", "path": "/home/me/events.jsonl"}]'
+$ sandpit settings set network.upstream_proxy --value-stdin
 ```
 
 ### sandpit settings unset
@@ -3950,6 +3963,8 @@ Setup prepares this computer, step by step:
   - host: look for problems that stop the sandboxes. Show the command that
     corrects each problem, and offer to run it.
   - service: install the daemon as a service of your user, and start it.
+  - proxy: when your shell uses a proxy, give it to the daemon. A service
+    does not get the variables of your shell.
   - linger: on a Linux server, keep the sandboxes after you log out.
   - preset: select the network access of the sandboxes.
   - credentials: find your API keys, and offer to import each one.
@@ -3997,7 +4012,7 @@ Options:
 | `--import` | Import each API key that setup finds, also the GitHub token. |
 | `--linger` | Keep the daemon and the sandboxes running after you log out (Linux with systemd). |
 | `--preset STRING` | The network preset: allow-all, balanced or deny-all. |
-| `--skip STRING` | Steps to skip: host, service, linger, preset, credentials, agent, template, completion, updates, test. |
+| `--skip STRING` | Steps to skip: host, service, proxy, linger, preset, credentials, agent, template, completion, updates, test. |
 | `-y, --yes` | Take the default answer of each question. |
 
 Examples:
@@ -4300,8 +4315,6 @@ Install the latest version of Sandpit on this computer.
 ```text
 sandpit upgrade [--check | --rollback] [--restart] [flags]
 ```
-
-Aliases: `update`.
 
 Upgrade asks GitHub for the latest release of Sandpit, and updates this
 computer when the release is newer. The request has no data about you or

@@ -49,8 +49,9 @@ def sync_detailed(
 
      Lists each key of the settings file with its value, its default, the
     source of the value, and the time at which a change applies. The
-    answer has no password and no token: it hides them in URLs and in
-    keys with a name such as `token`.
+    answer has no password and no token: it hides them in URLs, in keys
+    with a name such as `token` and after flags such as `--token`. It
+    also hides each argument of a driver plug-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -77,8 +78,9 @@ def sync(
 
      Lists each key of the settings file with its value, its default, the
     source of the value, and the time at which a change applies. The
-    answer has no password and no token: it hides them in URLs and in
-    keys with a name such as `token`.
+    answer has no password and no token: it hides them in URLs, in keys
+    with a name such as `token` and after flags such as `--token`. It
+    also hides each argument of a driver plug-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -101,8 +103,9 @@ async def asyncio_detailed(
 
      Lists each key of the settings file with its value, its default, the
     source of the value, and the time at which a change applies. The
-    answer has no password and no token: it hides them in URLs and in
-    keys with a name such as `token`.
+    answer has no password and no token: it hides them in URLs, in keys
+    with a name such as `token` and after flags such as `--token`. It
+    also hides each argument of a driver plug-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -127,8 +130,9 @@ async def asyncio(
 
      Lists each key of the settings file with its value, its default, the
     source of the value, and the time at which a change applies. The
-    answer has no password and no token: it hides them in URLs and in
-    keys with a name such as `token`.
+    answer has no password and no token: it hides them in URLs, in keys
+    with a name such as `token` and after flags such as `--token`. It
+    also hides each argument of a driver plug-in.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
