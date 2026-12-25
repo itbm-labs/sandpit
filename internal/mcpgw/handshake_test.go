@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -202,6 +203,43 @@ func TestHandshakeSlowModern(t *testing.T) {
 	}
 	if u.r.failures() != 0 {
 		t.Errorf("failures = %d", u.r.failures())
+	}
+}
+
+// TestHandshakeRefusalFirst checks a slow server of the present protocol
+// whose refusal of initialize comes before its answer to server/discover.
+func TestHandshakeRefusalFirst(t *testing.T) {
+	h := newStdioHarness(t)
+	var discover json.RawMessage
+	h.setStart(func(_ context.Context, n int) (StdioProcess, error) {
+		if n == 0 {
+			return newScriptProc(nil, func(method string, id json.RawMessage) string {
+				switch method {
+				case methodDiscover:
+					discover = slices.Clone(id)
+				case methodInitialize:
+					return fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32600,"message":"no"}}`+"\n"+`{"jsonrpc":"2.0","id":%s,"result":{}}`, id, discover)
+				}
+				return ""
+			}), nil
+		}
+		p := newFakeProc()
+		go func() {
+			ss, err := h.srv.Connect(context.Background(), &mcp.IOTransport{Reader: p.stdinR, Writer: p.stdoutW}, nil)
+			if err == nil {
+				_ = ss.Wait()
+			}
+			p.end(0, false)
+		}()
+		return p, nil
+	})
+	known := &handshakes{}
+	res, err := h.handshakeUpstream(known, 20*time.Millisecond).ListTools(testCtx(t), "")
+	if err != nil || len(res.Tools) == 0 {
+		t.Fatalf("tools = %+v, %v", res, err)
+	}
+	if hs := known.get(stdioDef()); hs != handshakeModern {
+		t.Errorf("handshake = %d", hs)
 	}
 }
 

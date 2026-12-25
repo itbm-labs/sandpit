@@ -31,6 +31,10 @@ const (
 	// discoverWait is the time that a stdio server has to answer
 	// server/discover.
 	discoverWait = 4 * time.Second
+	// refusalWait is the time that a server that refused initialize still
+	// has to answer server/discover. A server can work on both requests at
+	// the same time, and give the two answers in any order.
+	refusalWait = time.Second
 	// legacyVersion is the version for a server that ignores
 	// server/discover. The go-sdk sends no server/discover for it.
 	legacyVersion = "2025-11-25"
@@ -183,6 +187,13 @@ type discoverConn struct {
 	// the server answered it with a result, and answered that it answered
 	// it in any way.
 	skipped, answered, result bool
+	// refused tells that the server refused initialize.
+	refused bool
+
+	// next is a message for the next Read, or nil, and held tells that a
+	// Read held a refusal of initialize. Only Read uses them.
+	next *readResult
+	held bool
 }
 
 // pump reads the messages of the server until an error, so that Read can
@@ -203,6 +214,14 @@ func (c *discoverConn) pump() {
 
 // Read implements mcp.Connection.
 func (c *discoverConn) Read(ctx context.Context) (jsonrpc.Message, error) {
+	if r := c.next; r != nil {
+		c.next = nil
+		return r.msg, r.err
+	}
+	// held is a refusal of initialize that came before the answer to
+	// server/discover. The go-sdk ends the session when it gets it.
+	var held jsonrpc.Message
+	var end <-chan time.Time
 	for {
 		c.mu.Lock()
 		expired := c.expired
@@ -212,10 +231,22 @@ func (c *discoverConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 		c.mu.Unlock()
 		select {
 		case r := <-c.msgs:
-			if r.err == nil && c.drop(r.msg) {
-				continue
+			drop := r.err == nil && c.drop(r.msg)
+			switch {
+			case held != nil:
+				if !drop {
+					c.next = &r
+				}
+				return held, nil
+			case drop:
+			case r.err == nil && !c.held && c.refusedFirst():
+				c.held = true
+				held, end = r.msg, time.After(refusalWait)
+			default:
+				return r.msg, r.err
 			}
-			return r.msg, r.err
+		case <-end:
+			return held, nil
 		case <-expired:
 			c.mu.Lock()
 			c.skipped = true
@@ -231,6 +262,14 @@ func (c *discoverConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// refusedFirst tells if the server refused initialize and has not answered
+// server/discover.
+func (c *discoverConn) refusedFirst() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.refused && c.skipped && !c.answered
 }
 
 // drop looks at a message of the server, and tells if the go-sdk must not
@@ -255,19 +294,26 @@ func (c *discoverConn) drop(msg jsonrpc.Message) bool {
 		if c.result {
 			c.learn(handshakeModern)
 		}
+		c.setLate()
 		return c.skipped
 	case c.initialize:
-		switch {
-		case !c.skipped:
-		case resp.Error == nil && !c.answered:
+		c.refused = resp.Error != nil
+		if c.skipped && !c.refused && !c.answered {
 			c.learn(handshakeLegacy)
-		case resp.Error != nil && c.result:
-			c.t.mu.Lock()
-			c.t.late = true
-			c.t.mu.Unlock()
 		}
+		c.setLate()
 	}
 	return false
+}
+
+// setLate sets late of the transport when the server gave a result for
+// server/discover too late, and refused initialize. The caller holds mu.
+func (c *discoverConn) setLate() {
+	if c.skipped && c.refused && c.result {
+		c.t.mu.Lock()
+		c.t.late = true
+		c.t.mu.Unlock()
+	}
 }
 
 // learn passes the handshake of the server on.
