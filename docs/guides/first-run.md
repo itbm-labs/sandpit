@@ -55,18 +55,23 @@ more or less.
 
 ## Set up your computer
 
+This build has no files for microVMs. So gVisor isolates the sandboxes, also on
+a computer with KVM.
+
 1. Run setup in the same folder, as your own user and not with `sudo`:
 
    ```console
    $ sandpit setup
    ```
 
-2. Answer the questions. You can run setup again at any time, and change each
-   answer later.
+2. Answer the questions. Setup asks only the questions that your computer
+   needs. You can run setup again at any time, and change each answer later.
 
    | Question | Answer for this page |
    | --- | --- |
    | A command that corrects a problem, for example the download of gVisor | Read the command, then type `y`. |
+   | Start the daemon at each login, or keep it after you log out | Your choice. With `n`, the daemon still runs now. |
+   | Write the proxy of your terminal to the settings | Press Enter for yes. |
    | Which hosts can the sandboxes open? | Press Enter for `balanced`. |
    | Import an API key that setup finds | Your choice. This page needs no key. |
    | Which agent do you want to prepare? | Type the number of `none`. |
@@ -185,6 +190,8 @@ more or less.
    applied   write    title.html
    Applied 2 changes to /home/me/hello-web.
    ```
+
+   One more line can show the command that undoes the apply.
 
 4. Remove the sandbox. Your files stay:
 

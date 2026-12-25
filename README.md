@@ -16,8 +16,8 @@ prompts, and it sees only the folders that you give it.
 </picture>
 
 *The commands and their output are real. The times are not, and a small script
-stands in for the agent. [Read the session as
-text](docs/images/demo/session.txt).*
+stands in for the agent. The demo leaves out the progress of the new sandbox.
+[Read the session as text](docs/images/demo/session.txt).*
 
 **[Your first run](docs/guides/first-run.md)** ·
 **[Documentation](docs/index.md)** ·
@@ -26,7 +26,8 @@ text](docs/images/demo/session.txt).*
 ## What Sandpit does
 
 - **It isolates the agent.** Each sandbox is a microVM with its own Linux
-  kernel. On a Linux computer with no KVM, gVisor isolates the sandbox.
+  kernel. On a Linux computer with no KVM, and in a build from source with no
+  microVM files, gVisor isolates the sandbox.
 - **It keeps your keys on the host.** The sandbox gets a placeholder. A gateway
   writes the real key into the requests to the correct host only.
 - **It controls the network, and keeps a log.** The default policy allows known
