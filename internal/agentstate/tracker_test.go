@@ -128,6 +128,15 @@ func TestTrackerNextQuestion(t *testing.T) {
 	}
 }
 
+// TestTrackerLastOutput: the agent shows its answer and its prompt after
+// the report of the end.
+func TestTrackerLastOutput(t *testing.T) {
+	s := newSim(t, false).event(EventStart).event(EventPrompt).works(time.Minute)
+	s.event(EventStop).works(4*time.Second).want(Finished, SourceHook, false)
+	s.wait(time.Minute).works(6*time.Second).want(Working, SourceOutput, true)
+	s.wait(6*time.Second).want(Finished, SourceHook, false)
+}
+
 // TestTrackerUnsureWait: Claude Code tells first only that it waits, and
 // some seconds later that it waits for a permission.
 func TestTrackerUnsureWait(t *testing.T) {

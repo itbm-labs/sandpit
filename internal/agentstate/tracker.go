@@ -354,6 +354,8 @@ func (t *Tracker) Output(now time.Time) {
 			t.guessUntil(Working, t.st, answerTime, now)
 		}
 	case t.st.State == Starting && t.hooks:
+	case now.Sub(t.st.Since) < activeTime:
+		// The output can be the end of the last task.
 	default:
 		t.guessUntil(Working, t.st, activeTime, now)
 	}
