@@ -1,0 +1,150 @@
+package sandbox
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/review"
+)
+
+// waitUpper waits until the sandbox has the content want in the file p. An
+// empty want is a file that is gone.
+func waitUpper(t *testing.T, u *fakeUpper, p, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if want == "" && !u.has(p) || want != "" && u.has(p) && u.text(p) == want {
+			return
+		}
+	}
+	t.Fatalf("the sandbox has %q in %s, want %q", u.text(p), p, want)
+}
+
+// After an apply, a running sandbox gets the later host versions of the files,
+// and the result of a merge. Its next change has no conflict with them.
+func TestReviewHostVersions(t *testing.T) {
+	for name, opt := range map[string]func(*testEnv, *Options){"guest": withReviewReader, "host": withLiveReader} {
+		t.Run(name, func(t *testing.T) {
+			te := newTestEnv(t, opt)
+			sb, ws, u := reviewBox(te, "proj")
+			u.file("a.txt", "agent\n")
+			u.file("b.txt", "agent b\n")
+			u.file("new.txt", "new\n")
+			te.waitBase(sb.ID, "new.txt")
+			if res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{}); err != nil || res.Applied != 3 {
+				t.Fatalf("apply %+v, %v", res, err)
+			}
+			settleHost()
+			writeText(t, filepath.Join(ws, "a.txt"), "agent\nhost\n")
+			if err := os.Remove(filepath.Join(ws, "new.txt")); err != nil {
+				t.Fatal(err)
+			}
+			te.scanNow(sb.ID)
+			waitUpper(t, u, "a.txt", "agent\nhost\n")
+			waitUpper(t, u, "new.txt", "")
+			te.scanNow(sb.ID)
+			d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+			if err != nil || len(d.Changes) != 0 {
+				t.Errorf("changes after the host versions %v, %v", changePaths(d), err)
+			}
+			st := te.reviewRecords(sb.ID)
+			if _, ok := st.Applied["new.txt"]; ok || st.Applied["a.txt"].Guest != "sha256:"+hexSum("agent\nhost\n") {
+				t.Errorf("the records %+v", st.Applied)
+			}
+			// The sandbox goes on from the host version.
+			u.file("a.txt", "agent\nhost\nagent\n")
+			if c := te.oneChange(sb.Name, "a.txt"); c.Conflict != "" {
+				t.Errorf("a conflict: %q", c.Conflict)
+			}
+			// The host edits the file again. The sandbox has a change now, so
+			// the daemon does not touch it.
+			settleHost()
+			writeText(t, filepath.Join(ws, "a.txt"), "HOST\nhost\n")
+			te.scanNow(sb.ID)
+			te.scanNow(sb.ID)
+			waitUpper(t, u, "a.txt", "agent\nhost\nagent\n")
+			if c := te.oneChange(sb.Name, "a.txt"); c.Conflict == "" {
+				t.Error("no conflict after a host change")
+			}
+			var tries int
+			u.set(func(u *fakeUpper) {
+				for _, it := range u.synced {
+					if it.Path == "a.txt" && it.SHA256 == hexSum("HOST\nhost\n") {
+						tries++
+					}
+				}
+			})
+			if tries != 1 {
+				t.Errorf("the daemon sent the version %d times to a sandbox that has a change", tries)
+			}
+			res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Merge: true})
+			if err != nil || res.Conflicts != 0 || readText(t, filepath.Join(ws, "a.txt")) != "HOST\nhost\nagent\n" {
+				t.Fatalf("merge %+v, %v", res, err)
+			}
+			// The apply starts a scan at once.
+			waitUpper(t, u, "a.txt", "HOST\nhost\nagent\n")
+			te.scanNow(sb.ID)
+			te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+			te.mustOp(te.m.Start(bg, sb.Name))
+			if u.has("a.txt") || u.has("b.txt") {
+				t.Errorf("the start did not remove the applied files: %+v", u.list())
+			}
+		})
+	}
+}
+
+// An older guest agent does not get host versions, and a file that a program
+// has open for writing waits.
+func TestReviewHostVersionsNotNow(t *testing.T) {
+	te := newTestEnv(t, withReviewReader)
+	sb, ws, u := reviewBox(te, "old", guestproto.FeaturePortForward, guestproto.FeatureReview, guestproto.FeatureReviewScan)
+	u.file("a.txt", "agent\n")
+	te.waitBase(sb.ID, "a.txt")
+	if _, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(ws, "a.txt"), "host\n")
+	te.scanNow(sb.ID)
+	te.scanNow(sb.ID)
+	if n := len(te.drv.guest(sb.ID).ops(guestproto.OpReviewSync)); n != 0 || u.text("a.txt") != "agent\n" {
+		t.Errorf("%d calls of an operation that the guest agent does not know", n)
+	}
+
+	sb, ws, u = reviewBox(te, "busy")
+	u.set(func(u *fakeUpper) { u.syncResult = guestproto.SyncBusy })
+	u.file("a.txt", "agent\n")
+	te.waitBase(sb.ID, "a.txt")
+	if _, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(ws, "a.txt"), "host\n")
+	for range 4 {
+		te.scanNow(sb.ID)
+	}
+	n := 0
+	u.set(func(u *fakeUpper) { n = len(u.synced) })
+	if n != 1 || u.text("a.txt") != "agent\n" {
+		t.Errorf("%d tries for a file that a program writes, want 1", n)
+	}
+	// The conflict check still has the base of the apply.
+	if c := te.oneChange(sb.Name, "a.txt"); c.Conflict == "" {
+		t.Errorf("no conflict: %+v", c)
+	}
+}
+
+func TestHostSyncKnown(t *testing.T) {
+	var h hostSync
+	var k review.HostKey
+	if h.known("a", k) {
+		t.Error("an empty record knows a path")
+	}
+	h.note("a", k, 0)
+	h.note("b", k, time.Hour)
+	h.note("c", k, time.Nanosecond)
+	time.Sleep(time.Millisecond)
+	if !h.known("a", k) || !h.known("b", k) || h.known("c", k) || h.known("d", k) {
+		t.Errorf("the records %+v", h.seen)
+	}
+}

@@ -730,7 +730,7 @@ packages in `desktop/` are in the desktop module. To fuzz one of them, run
 | `internal/fsevents` | `FuzzParseNotify` |
 | `internal/gateway/netstack` | `FuzzStreamLink` |
 | `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzMergeAgentFile` |
-| `internal/guestproto` | `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune` |
+| `internal/guestproto` | `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReviewSync` |
 | `internal/mirror` | `FuzzManifestCheck`, `FuzzParseRequest` |
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzDeviceAnswer`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
 | `internal/overlay` | `FuzzOverlayWalk`, `FuzzWriteLayer` |

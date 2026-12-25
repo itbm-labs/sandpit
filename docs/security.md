@@ -323,6 +323,9 @@ only when you apply a change. See [Review mode](workspaces.md#review-mode).
 - On the `gvisor` backend, the helper program `sandpit-vmm` reads the upper
   layer on the host, also while the sandbox runs. It never follows a
   symbolic link.
+- When the host changes a file that you applied, the daemon sends the new
+  file to the guest agent. The sandbox can read each file of the workspace,
+  so it gets no data that it could not read before.
 - Apply never copies a symbolic link with an absolute target or a target
   out of the workspace, a FIFO, a socket or a device file. It refuses a
   name that is not valid UTF-8 or that has a backslash.

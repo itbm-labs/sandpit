@@ -111,6 +111,9 @@ type runtime struct {
 	// workspace of a sandbox in review mode.
 	hostEvents  chan struct{}
 	hostWatched atomic.Bool
+	// hostSync keeps the results of the host versions that the reviewLoop
+	// sent to the guest agent (reviewsync.go).
+	hostSync hostSync
 
 	// stopping is true from the start of a stop of the sandbox (doStop).
 	// The guest can close its streams before the sessions stop, so the

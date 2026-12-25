@@ -54,7 +54,7 @@ const (
 	reviewBaseDir = "review-base"
 	// reviewScanMin and reviewScanMax limit the time between two scans.
 	reviewScanMin = 3 * time.Second
-	reviewScanMax = 30 * time.Second
+	reviewScanMax = 10 * time.Second
 	// reviewScanBlind is the longest time between two scans when nobody
 	// watches the host files.
 	reviewScanBlind = 5 * time.Second
@@ -157,7 +157,8 @@ type scanResult struct {
 	hashed bool
 }
 
-// reviewScan scans the upper layer one time and updates the base records.
+// reviewScan scans the upper layer one time and updates the base records. It
+// then sends the host versions of applied files to the sandbox (reviewsync.go).
 func (rt *runtime) reviewScan() (scanResult, error) {
 	r, xerr := rt.m.openReview(rt.ctx, rt.e, false, true)
 	if xerr != nil {
@@ -174,8 +175,11 @@ func (rt *runtime) reviewScan() (scanResult, error) {
 	}
 	defer unlockReview(rt.e)
 	before := rt.m.reviewState(rt.e).Rev()
-	st, err := r.recordLocked(rt.ctx, entries, truncated, started)
-	return scanResult{changed: st.Rev() != before, hashed: hashed}, err
+	if _, err := r.recordLocked(rt.ctx, entries, truncated, started); err != nil {
+		return scanResult{hashed: hashed}, err
+	}
+	more := !truncated && r.syncHostLogged(rt.ctx, rt, entries)
+	return scanResult{changed: more || rt.m.reviewState(rt.e).Rev() != before, hashed: hashed}, nil
 }
 
 // record updates the base records with a list of the upper layer that

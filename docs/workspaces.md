@@ -386,8 +386,22 @@ each refused change. Apply refuses:
 
 To remove a refused change from the diff, discard it.
 
-After an apply, the sandbox still has its version of the files. A later
-diff does not show them, because they are the same as the host files.
+After an apply, the host and the sandbox have the same files, so a later
+diff does not show them. When you then change, remove or restore an applied
+file on the host, a running sandbox gets the host version within some
+seconds. This is also true for the result of a merge. Sandpit does not
+change the file in the sandbox in these conditions:
+
+- The sandbox changed the file after the apply. The change is then in the
+  diff.
+- A program in the sandbox has the file open for writing. Sandpit tries
+  again some seconds later.
+- The host file has more than 8 MiB, or the change is a folder or a symbolic
+  link.
+- The sandbox started with an older version of Sandpit.
+
+In the last two conditions, the sandbox sees the host version after its next
+start.
 
 #### Conflicts with the host
 
@@ -452,10 +466,9 @@ Apply can merge a file only in these conditions:
   of at most 1 MiB, and at most 128 MiB for one sandbox. Without the base,
   only `--conflict-markers` helps. Each difference is then a conflict.
 
-After a merge, the sandbox still has its own version of the file until its
-next start. The diff does not show the file while the sandbox does not
-change it. When the sandbox changes the file again, the change is in
-conflict. The next `--merge` puts it into the host file.
+After a merge, the running sandbox gets the merged file, as after a host
+change of an applied file. When the sandbox writes the file before that, the
+change is in conflict. The next `--merge` puts it into the host file.
 
 The patch always shows the real host content. On the `libkrun`, `vz` and
 `openvmm` backends, the list of the upper layer comes from the sandbox. A

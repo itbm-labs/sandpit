@@ -39,6 +39,10 @@
 //     review overlay (see review.go). OpReviewList and OpReviewBoot write
 //     ReviewBatch frames, and OpReviewGet writes a tar stream of the
 //     entries of Request.Paths.
+//   - OpReviewSync: after an OK Response frame, the daemon writes the host
+//     versions of applied files as ReviewSync frames with their content,
+//     and the guest answers each one with a ReviewSynced frame (see
+//     reviewsync.go).
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.
@@ -67,9 +71,9 @@
 //     display (see display.go).
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
-// OpReviewBoot, OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpReviewBoot, OpReviewGet, OpReviewSync, OpBrowserAccept, OpAgentFiles,
+// OpLayerExport, OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe,
+// OpDisplayStatus and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest

@@ -639,13 +639,14 @@ The guest protocol version stays 1. Phase 2 adds four optional calls:
 | `fs.events` | `fs-events` | A stream of batches of host file events for the replay. |
 | `disk.build` | `disk-build` | Only a builder VM: the layers of a new base disk. |
 
-Review mode, OAuth logins and template save add six more optional calls:
+Review mode, OAuth logins and template save add seven more optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
 | `review.list` | `review` | The entries of the upper layer of the review overlay, as `ReviewBatch` frames. With `no_hash` (feature `review-scan`), the entries have no SHA-256. |
 | `review.boot` | `review-scan` | The entries that the upper layer had at the start of the sandbox, after the prune, in the same frames. |
 | `review.get` | `review` | A tar stream of the named entries of the upper layer. |
+| `review.sync` | `review-sync` | The host versions of applied files (`ReviewSync`), with one answer for each file (`ReviewSynced`). |
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
@@ -1281,7 +1282,7 @@ file with a new file and a rename makes a new upper file each time.
   path under a folder that the sandbox made has no record of its own.
 - The runtime of a sandbox in review mode scans the upper layer
   (`reviewLoop` in `internal/sandbox/reviewbase.go`). A scan is a list with
-  no SHA-256. The time between two scans is 3 seconds, and up to 30 seconds
+  no SHA-256. The time between two scans is 3 seconds, and up to 10 seconds
   while nothing new shows. It is at least 20 times the duration of a scan. A
   host file event gives a scan after 100 milliseconds. A diff, a patch, an
   apply and a stop also record their list first.
@@ -1308,6 +1309,31 @@ file with a new file and a rename makes a new upper file each time.
   `Base.Guest`.
 - A state file of an earlier version has no records. The first scan then
   uses the create time of the sandbox as `ScannedAt`.
+
+### The host versions of applied files
+
+An applied entry stays in the upper layer until the next start, and it hides
+the host file. A later host change of the file would thus not show in the
+running sandbox. Nobody can remove the entry from the upper layer below a
+mounted overlay: the kernel does not define the result. So the guest agent
+writes the host version in the merged view, as a program of the sandbox does.
+
+- After each scan, `reviewRun.syncHost` looks for applied files whose host
+  version is not the version of the sandbox (`State.HostVersions`). It sends
+  at most 256 files and 32 MiB in one round, and no file of more than 8 MiB.
+- Each item has the SHA-256 of the file that the sandbox must still have. The
+  guest agent changes nothing when the sandbox has another file, when the
+  file has two hard links, or when a process has the file open for writing.
+- The guest agent writes a temporary file in the same folder and renames it
+  over the file. It keeps the old file under a second name, and then looks for
+  writers again. When a process opened the old file in the meantime, the
+  process gets its file back.
+- For each file that the sandbox took, `State.TakeHost` sets the applied
+  record and the base record to the host version. The next start then removes
+  the entry from the upper layer, as before.
+- The daemon removes a file in the sandbox only while the host still has the
+  folder of the file, and while the workspace is not empty. An empty
+  workspace can be the mount point of a volume that is not there.
 
 ### The review state and the prune list
 

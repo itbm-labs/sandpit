@@ -52,6 +52,10 @@ type fakeUpper struct {
 	scans  int
 	gets   [][]string
 	prunes [][]guestproto.ReviewPrune
+	// synced are the items of OpReviewSync. syncResult is the answer to each
+	// one, or empty.
+	synced     []guestproto.ReviewSync
+	syncResult string
 }
 
 func newFakeUpper() *fakeUpper {
@@ -230,6 +234,8 @@ func (u *fakeUpper) serve(req guestproto.Request, st net.Conn) {
 	switch {
 	case req.Op == guestproto.OpReviewBoot:
 		_ = u.writeBoot(st)
+	case req.Op == guestproto.OpReviewSync:
+		u.sync(st)
 	case req.Op == guestproto.OpReviewList && req.NoHash:
 		_ = u.writeScan(st)
 	case req.Op == guestproto.OpReviewList:
@@ -237,6 +243,50 @@ func (u *fakeUpper) serve(req guestproto.Request, st net.Conn) {
 	default:
 		_ = u.writeTar(st, req.Paths)
 	}
+}
+
+// sync takes host versions as the guest agent does.
+func (u *fakeUpper) sync(st net.Conn) {
+	for {
+		it, data, err := guestproto.ReadReviewSync(st)
+		if err != nil {
+			return
+		}
+		res := guestproto.SyncDone
+		u.mu.Lock()
+		u.synced = append(u.synced, it)
+		e, ok := u.entries[it.Path]
+		have := ""
+		if ok && e.Type == guestproto.ReviewFile {
+			have = e.SHA256
+		}
+		mode := e.Mode
+		switch {
+		case u.syncResult != "":
+			res = u.syncResult
+		case have != it.Have:
+			res = guestproto.SyncChanged
+		case it.Remove:
+			delete(u.entries, it.Path)
+		}
+		u.mu.Unlock()
+		if res == guestproto.SyncDone && !it.Remove {
+			if it.Mode != 0 {
+				mode = it.Mode
+			}
+			u.put(guestproto.ReviewEntry{Path: it.Path, Type: guestproto.ReviewFile, Mode: mode, Size: it.Size, SHA256: it.SHA256}, data)
+		}
+		if guestproto.WriteJSON(st, guestproto.ReviewSynced{Result: res}) != nil {
+			return
+		}
+	}
+}
+
+// text gives the content of the file p in the upper layer.
+func (u *fakeUpper) text(p string) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return string(u.data[p])
 }
 
 // prune applies a prune list as a backend does before it mounts the
@@ -322,7 +372,7 @@ func withReviewReader(te *testEnv, o *Options) {
 	o.Drivers = map[string]backend.Driver{"gvisor": te.rr}
 }
 
-var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview, guestproto.FeatureReviewScan}
+var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview, guestproto.FeatureReviewScan, guestproto.FeatureReviewSync}
 
 // oldReviewFeatures are the features of a guest agent that cannot scan with
 // no SHA-256, and has no list of its start.

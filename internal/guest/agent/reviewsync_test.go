@@ -1,0 +1,283 @@
+//go:build linux
+
+package agent
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+)
+
+// syncStream opens an OpReviewSync stream of g.
+func syncStream(t *testing.T, g *testGuest) net.Conn {
+	t.Helper()
+	st, _, err := g.client.Stream(guestproto.Request{Op: guestproto.OpReviewSync})
+	if err != nil {
+		t.Fatalf("review.sync: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	_ = st.SetDeadline(time.Now().Add(30 * time.Second))
+	return st
+}
+
+// syncOne sends one item and returns the result.
+func syncOne(t *testing.T, st net.Conn, it guestproto.ReviewSync, body string) string {
+	t.Helper()
+	if !it.Remove {
+		it.Size, it.SHA256 = int64(len(body)), sha256Hex(body)
+	}
+	if err := guestproto.WriteReviewSync(st, it, []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := guestproto.ReadReviewSynced(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Result
+}
+
+// syncWork starts a guest in review mode, and returns the real path of the
+// workspace.
+func syncWork(t *testing.T) (*testGuest, string) {
+	t.Helper()
+	g, _ := reviewGuest(t, false)
+	work := filepath.Join(g.root, "work")
+	if err := os.Mkdir(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return g, work
+}
+
+// checkNoTemp checks that no temporary file stays in dir.
+func checkNoTemp(t *testing.T, dir string) {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), syncPrefix) {
+			t.Errorf("%s stays in the workspace", e.Name())
+		}
+	}
+}
+
+func TestReviewSync(t *testing.T) {
+	g, work := syncWork(t)
+	for p, s := range map[string]string{"a.txt": "one\n", "run.sh": "#!/bin/sh\n", "dir/b.txt": "b\n", "gone.txt": "gone\n", "agent.txt": "agent's\n", "same.txt": "host\n"} {
+		writeTestFile(t, filepath.Join(work, p), s, 0o640)
+	}
+	st := syncStream(t, g)
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+
+	reader, err := os.Open(filepath.Join(work, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	for _, c := range []struct {
+		name string
+		it   guestproto.ReviewSync
+		body string
+		want string
+	}{
+		{"a new version", guestproto.ReviewSync{Path: "a.txt", Have: sha256Hex("one\n"), Time: at.UnixNano()}, "two\n", guestproto.SyncDone},
+		{"a new mode", guestproto.ReviewSync{Path: "run.sh", Have: sha256Hex("#!/bin/sh\n"), Mode: 0o755}, "#!/bin/sh\n", guestproto.SyncDone},
+		{"in a folder", guestproto.ReviewSync{Path: "dir/b.txt", Have: sha256Hex("b\n")}, "", guestproto.SyncDone},
+		{"a removal", guestproto.ReviewSync{Path: "gone.txt", Have: sha256Hex("gone\n"), Remove: true}, "", guestproto.SyncDone},
+		{"the removal again", guestproto.ReviewSync{Path: "gone.txt", Have: sha256Hex("gone\n"), Remove: true}, "", guestproto.SyncDone},
+		{"a new file", guestproto.ReviewSync{Path: "dir/new.txt", Mode: 0o600}, "new\n", guestproto.SyncDone},
+		{"the sandbox has the version", guestproto.ReviewSync{Path: "same.txt", Have: sha256Hex("old\n")}, "host\n", guestproto.SyncDone},
+		{"the sandbox changed the file", guestproto.ReviewSync{Path: "agent.txt", Have: sha256Hex("one\n")}, "two\n", guestproto.SyncChanged},
+		{"the sandbox changed a file that the host removed", guestproto.ReviewSync{Path: "agent.txt", Have: sha256Hex("one\n"), Remove: true}, "", guestproto.SyncChanged},
+		{"the sandbox made a file", guestproto.ReviewSync{Path: "agent.txt"}, "two\n", guestproto.SyncChanged},
+		{"the sandbox removed the file", guestproto.ReviewSync{Path: "none.txt", Have: sha256Hex("one\n")}, "two\n", guestproto.SyncChanged},
+		{"the sandbox removed the folder", guestproto.ReviewSync{Path: "none/a.txt"}, "two\n", guestproto.SyncChanged},
+		{"a folder", guestproto.ReviewSync{Path: "dir", Have: sha256Hex("one\n")}, "two\n", guestproto.SyncChanged},
+	} {
+		if got := syncOne(t, st, c.it, c.body); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	for p, want := range map[string]string{"a.txt": "two\n", "run.sh": "#!/bin/sh\n", "dir/b.txt": "", "dir/new.txt": "new\n", "agent.txt": "agent's\n"} {
+		if got := readTestFile(t, filepath.Join(work, p)); got != want {
+			t.Errorf("%s has %q, want %q", p, got, want)
+		}
+	}
+	for p, want := range map[string]os.FileMode{"a.txt": 0o640, "run.sh": 0o755, "dir/new.txt": 0o600} {
+		if fi, err := os.Stat(filepath.Join(work, p)); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("the mode of %s: %v, %v; want %v", p, fi.Mode(), err, want)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(work, "a.txt")); err != nil || !fi.ModTime().Equal(at) {
+		t.Errorf("the time of a.txt: %v, %v; want %v", fi.ModTime(), err, at)
+	}
+	if _, err := os.Lstat(filepath.Join(work, "gone.txt")); !os.IsNotExist(err) {
+		t.Errorf("gone.txt: %v", err)
+	}
+	checkNoTemp(t, work)
+	checkNoTemp(t, filepath.Join(work, "dir"))
+	// A program that has the file open keeps a complete old version.
+	b := make([]byte, 10)
+	if n, _ := reader.Read(b); string(b[:n]) != "one\n" {
+		t.Errorf("the open file has %q", b[:n])
+	}
+}
+
+// The agent never writes through a symbolic link, and it leaves a file with
+// two names alone.
+func TestReviewSyncLinks(t *testing.T) {
+	g, work := syncWork(t)
+	writeTestFile(t, filepath.Join(work, "real/a.txt"), "one\n", 0o644)
+	writeTestFile(t, filepath.Join(g.root, "out.txt"), "one\n", 0o644)
+	writeTestFile(t, filepath.Join(work, "h1"), "one\n", 0o644)
+	for _, err := range []error{
+		os.Symlink("real", filepath.Join(work, "dirlink")),
+		os.Symlink("real/a.txt", filepath.Join(work, "filelink")),
+		os.Symlink("../out.txt", filepath.Join(work, "outlink")),
+		os.Link(filepath.Join(work, "h1"), filepath.Join(work, "h2")),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := syncStream(t, g)
+	for _, p := range []string{"dirlink/a.txt", "filelink", "outlink", "h1"} {
+		for _, remove := range []bool{false, true} {
+			body := "two\n"
+			if remove {
+				body = ""
+			}
+			if got := syncOne(t, st, guestproto.ReviewSync{Path: p, Have: sha256Hex("one\n"), Remove: remove}, body); got != guestproto.SyncChanged {
+				t.Errorf("%s: %q", p, got)
+			}
+		}
+	}
+	if got := syncOne(t, st, guestproto.ReviewSync{Path: "dirlink/new.txt"}, "x"); got != guestproto.SyncChanged {
+		t.Errorf("a new file under a link: %q", got)
+	}
+	for _, p := range []string{"work/real/a.txt", "out.txt", "work/h1", "work/h2"} {
+		if got := readTestFile(t, filepath.Join(g.root, p)); got != "one\n" {
+			t.Errorf("%s has %q", p, got)
+		}
+	}
+}
+
+// A file that a program has open for writing stays as it is, also when the
+// program opens it at the same time as the agent changes it.
+func TestReviewSyncBusy(t *testing.T) {
+	g, work := syncWork(t)
+	p := filepath.Join(work, "a.txt")
+	writeTestFile(t, p, "one\n", 0o644)
+	st := syncStream(t, g)
+	w, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := sha256Hex("one\n")
+	if got := syncOne(t, st, guestproto.ReviewSync{Path: "a.txt", Have: have}, "two\n"); got != guestproto.SyncBusy {
+		t.Errorf("an open file: %q", got)
+	}
+	if got := syncOne(t, st, guestproto.ReviewSync{Path: "a.txt", Have: have, Remove: true}, ""); got != guestproto.SyncBusy {
+		t.Errorf("the removal of an open file: %q", got)
+	}
+	w.Close()
+
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, remove := range []bool{false, true} {
+		for name, closed := range map[string]bool{"open": false, "closed": true} {
+			// A program opens the file after the first check, and writes it.
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			early, err := os.OpenFile(p, os.O_RDWR|os.O_APPEND, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &reviewSyncer{root: root, procRoot: t.TempDir()}
+			s.between = func() {
+				if _, err := early.WriteString("late\n"); err != nil {
+					t.Error(err)
+				}
+				if closed {
+					early.Close()
+				} else {
+					s.procRoot = "/proc"
+				}
+			}
+			it := guestproto.ReviewSync{Path: "a.txt", Have: sha256Hex(readTestFile(t, p)), Remove: remove}
+			data := []byte("two\n")
+			if !remove {
+				it.SHA256, it.Size = sha256Hex("two\n"), 4
+			}
+			before := readTestFile(t, p)
+			want := errSyncBusy
+			if closed {
+				want = errSyncChanged
+			}
+			if err := s.sync(it, data); err != want {
+				t.Errorf("remove %v, %s: %v, want %v", remove, name, err, want)
+			}
+			if got := readTestFile(t, p); got != before+"late\n" {
+				t.Errorf("remove %v, %s: the file has %q", remove, name, got)
+			}
+			if now, err := os.Stat(p); err != nil || !os.SameFile(now, fi) || now.Sys().(*syscall.Stat_t).Nlink != 1 {
+				t.Errorf("remove %v, %s: the program does not have the file of the workspace: %v", remove, name, err)
+			}
+			early.Close()
+			checkNoTemp(t, work)
+		}
+	}
+}
+
+func TestReviewSyncErrors(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	if _, _, err := g.client.Stream(guestproto.Request{Op: guestproto.OpReviewSync}); err == nil || !strings.Contains(err.Error(), "not in review mode") {
+		t.Errorf("a sandbox that is not in review mode: %v", err)
+	}
+	g, work := syncWork(t)
+	writeTestFile(t, filepath.Join(work, "a.txt"), "one\n", 0o644)
+	// Content that does not have its SHA-256.
+	st := syncStream(t, g)
+	if err := guestproto.WriteReviewSync(st, guestproto.ReviewSync{Path: "a.txt", Have: sha256Hex("one\n"), SHA256: sha256Hex("x"), Size: 1}, []byte("y")); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := guestproto.ReadReviewSynced(st); err != nil || r.Result != guestproto.SyncFailed {
+		t.Errorf("bad content: %+v, %v", r, err)
+	}
+	// An item that is not valid ends the stream.
+	if err := guestproto.WriteJSON(st, guestproto.ReviewSync{Path: "../a", SHA256: sha256Hex("")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := guestproto.ReadReviewSynced(st); err == nil {
+		t.Error("the agent took a path out of the workspace")
+	}
+	waitLog(t, g, "review.sync: ")
+	if got := readTestFile(t, filepath.Join(work, "a.txt")); got != "one\n" {
+		t.Errorf("a.txt has %q", got)
+	}
+}
+
+func TestFDFlags(t *testing.T) {
+	for in, want := range map[string]int{"pos:\t0\nflags:\t0100001\nmnt_id:\t2\n": 0o100001, "flags:\t02": 2} {
+		if got, ok := fdFlags(in); !ok || got != want {
+			t.Errorf("%q: %o, %v", in, got, ok)
+		}
+	}
+	for _, in := range []string{"", "pos:\t0\n", "flags:\tx\n"} {
+		if _, ok := fdFlags(in); ok {
+			t.Errorf("%q: no error", in)
+		}
+	}
+}

@@ -549,6 +549,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.reviewBoot(st)
 	case guestproto.OpReviewGet:
 		a.reviewGet(req, st)
+	case guestproto.OpReviewSync:
+		a.reviewSync(st)
 	case guestproto.OpBrowserAccept:
 		a.browserAccept(req, st)
 	case guestproto.OpAgentFiles:

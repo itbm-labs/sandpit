@@ -631,4 +631,35 @@ func reviewRealOverlay(t *testing.T, userXattr bool) {
 		t.Fatalf("the stream of a whiteout has %d bytes", len(data))
 	}
 	waitLog(t, g, "review.get: ")
+
+	// The host versions of an apply, after changes on the host.
+	st := syncStream(t, g)
+	for _, c := range []struct {
+		it   guestproto.ReviewSync
+		body string
+	}{
+		{guestproto.ReviewSync{Path: "change.txt", Have: sha256Hex("new\n"), Mode: 0o644}, "host\n"},
+		{guestproto.ReviewSync{Path: "gone.txt", Mode: 0o644}, "back\n"},
+		{guestproto.ReviewSync{Path: "new.txt", Have: sha256Hex("added\n"), Remove: true}, ""},
+	} {
+		if got := syncOne(t, st, c.it, c.body); got != guestproto.SyncDone {
+			t.Errorf("%s: %q", c.it.Path, got)
+		}
+	}
+	for p, want := range map[string]string{"change.txt": "host\n", "gone.txt": "back\n"} {
+		if got := readTestFile(t, filepath.Join(merged, p)); got != want {
+			t.Errorf("%s has %q, want %q", p, got, want)
+		}
+	}
+	got = reviewItems(t, reviewEntries(reviewBatches(t, g)))
+	want = []reviewItem{
+		{Path: "change.txt", Type: guestproto.ReviewFile, Mode: 0o644, Size: 5, SHA256: sha256Hex("host\n")},
+		{Path: "dir", Type: guestproto.ReviewDirectory, Mode: 0o755, Opaque: true},
+		{Path: "dir/new.txt", Type: guestproto.ReviewFile, Mode: 0o644, Size: 7, SHA256: sha256Hex("in dir\n")},
+		{Path: "gone.txt", Type: guestproto.ReviewFile, Mode: 0o644, Size: 5, SHA256: sha256Hex("back\n")},
+		{Path: "newlink", Type: guestproto.ReviewSymlink, Link: "change.txt"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("entries after the host versions:\n%+v\nwant:\n%+v", got, want)
+	}
 }

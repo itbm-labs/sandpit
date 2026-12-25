@@ -315,6 +315,8 @@ func TestWireValues(t *testing.T) {
 		{FeatureReview, "review"},
 		{FeatureReviewScan, "review-scan"},
 		{OpReviewBoot, "review.boot"},
+		{OpReviewSync, "review.sync"},
+		{FeatureReviewSync, "review-sync"},
 		{ReviewDir, "/run/sandpit-review"},
 		{ReviewUpperDir, "/run/sandpit-review/upper"},
 		{ReviewLowerDir, "/run/sandpit-review/lower"},

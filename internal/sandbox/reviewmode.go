@@ -1243,6 +1243,10 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 	// After an error, st still has the records of the items that Apply
 	// did.
 	m.updateReview(e, old, st)
+	if res != nil && !req.DryRun && !req.Discard {
+		// After a merge, the host has a newer version than the sandbox.
+		m.hostChanged(e)
+	}
 	if res != nil && !req.DryRun {
 		m.log.Info("applied the review changes of a sandbox", "sandbox", sb.Name, "discard", req.Discard,
 			"applied", res.Applied, "refused", res.Refused, "conflicts", res.Conflicts)
