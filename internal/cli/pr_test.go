@@ -157,6 +157,153 @@ func TestPRQuestion(t *testing.T) {
 	}
 }
 
+// The question shows what the push publishes: also the commits of the user
+// that the remote does not have.
+func TestPRLocalCommits(t *testing.T) {
+	e := newPREnv(t)
+	e.gh("[]")
+	e.git(e.repo, "update-ref", "refs/remotes/origin/main", e.base)
+	e.git(e.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	writeFileT(t, filepath.Join(e.repo, "mine.txt"), "mine\n", 0o644)
+	e.git(e.repo, "add", "-A")
+	e.git(e.repo, "commit", "-q", "-m", "A commit of the user")
+	start := e.git(e.repo, "rev-parse", "HEAD")
+	e.git(e.repo, "checkout", "-q", "-B", "sandpit/box")
+	writeFileT(t, filepath.Join(e.repo, "b.txt"), "b\n", 0o644)
+	e.git(e.repo, "add", "-A")
+	e.git(e.repo, "commit", "-q", "-m", "Fix the login")
+	e.tip = e.git(e.repo, "rev-parse", "HEAD")
+	e.git(e.repo, "checkout", "-q", "main")
+	work := api.SandboxWork{Repository: e.repo, Base: start, Commit: e.tip, CommitCount: 1, Commits: []api.WorkCommit{{Id: e.tip, Author: "T", Subject: "Fix the login"}}}
+	e.srv.SetBranch(api.SandboxBranch{Created: true, Work: work}, nil)
+	e.term.isTerm = true
+	e.stdin = strings.NewReader("d\nn\n")
+	if code := e.run("pr", "box"); code == 0 {
+		t.Fatal("the answer n did not stop the command")
+	}
+	out := e.stdout.String()
+	for _, want := range []string{"2 commits after " + e.base[:10], "Fix the login (T)\n", "A commit of the user (T), not from the sandbox\n", "mine.txt (+1 -0)", "+mine"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in the output:\n%s", want, out)
+		}
+	}
+	if s := e.stderr.String(); !strings.Contains(s, "also has 1 commit that is not from the sandbox, because the branch main of the remote origin does not have it") || !strings.Contains(s, "Title:  Fix the login\n") {
+		t.Errorf("messages:\n%s", s)
+	}
+	// Only the work, when the base has the commit of the user.
+	e.git(e.repo, "update-ref", "refs/remotes/origin/next", start)
+	if code := e.run("pr", "box", "--yes", "--base", "next"); code != 0 || strings.Contains(e.stdout.String(), "mine.txt") || strings.Contains(e.stderr.String(), "not from the sandbox") {
+		t.Errorf("--base next: exit %d\n%s%s", code, e.stdout, e.stderr)
+	}
+}
+
+// taskSandbox makes the sandbox of the attempt 1 of a task. The attempt has
+// the result tip.
+func (e *prEnv) taskSandbox() api.Task {
+	id := "0123456789ab"
+	sb := e.srv.AddSandbox(api.Sandbox{Name: "fix-1", Agent: "claude", Workspace: &e.repo, Mode: api.Clone, Labels: &map[string]string{taskLabel: id, attemptLabel: "1"}})
+	return api.Task{Id: id, Name: "fix", Prompt: "Fix the login\nwith a test", Attempts: []api.TaskAttempt{{Number: 1, Agent: "claude", Sandbox: "fix-1", SandboxId: &sb.Id, State: api.TaskStateSucceeded,
+		Result: &api.TaskResult{Work: api.SandboxWork{Repository: e.repo, Base: e.base, Commit: e.tip, CommitCount: 1, Uncommitted: 1, Warnings: []string{},
+			Commits: []api.WorkCommit{{Id: e.tip, Author: "Agent", Subject: "The result", Time: time.Now()}}}}}}}
+}
+
+// The sandbox of a task also has the files of the check. They are not in the
+// pull request.
+func TestPROfTask(t *testing.T) {
+	e := newPREnv(t)
+	task := e.taskSandbox()
+	e.srv.SetTasks(task)
+	run := func(args ...string) string {
+		t.Helper()
+		if code := e.run(append([]string{"pr", "fix-1", "--no-push"}, args...)...); code != 0 {
+			t.Fatalf("exit %d: %s", code, e.stderr)
+		}
+		return e.stdout.String() + e.stderr.String()
+	}
+	if out := run(); !strings.Contains(out, "The result (Agent)") || !strings.Contains(out, "sandpit/fix-1") || !strings.Contains(out, "saved result of attempt 1 of task fix") {
+		t.Errorf("default:\n%s", out)
+	}
+	if out := run("--from", "sandbox"); !strings.Contains(out, "Fix the login (Agent)") || strings.Contains(out, "saved result") {
+		t.Errorf("--from sandbox:\n%s", out)
+	}
+	for args, want := range map[string]string{
+		"pr fix-1 --committed":  "--from sandbox",
+		"pr fix-1 --message x":  "--from sandbox",
+		"pr fix-1 --from x":     "must be result or sandbox",
+		"pr box --from result":  "has no saved result",
+		"pr fix-1 --from=other": "must be result or sandbox",
+	} {
+		if code := e.run(strings.Fields(args)...); code == 0 || !strings.Contains(e.stderr.String(), want) {
+			t.Errorf("%s: exit %d: %s", args, code, e.stderr)
+		}
+	}
+	// The agent changed no file.
+	task.Attempts[0].Result.Work.Commit = e.base
+	task.Attempts[0].Result.Work.Warnings = []string{"The branch does not have the changes in \"sub\"."}
+	e.srv.SetTasks(task)
+	if code := e.run("pr", "fix-1"); code == 0 || !strings.Contains(e.stderr.String(), "attempt 1 of task fix changed no file") || !strings.Contains(e.stderr.String(), `changes in "sub"`) {
+		t.Errorf("empty result: exit %d: %s", code, e.stderr)
+	}
+	// There is no result yet, and the task can be gone.
+	task.Attempts[0].Result = nil
+	e.srv.SetTasks(task)
+	if out := run(); !strings.Contains(out, "Fix the login (Agent)") {
+		t.Errorf("no result yet:\n%s", out)
+	}
+	e.srv.SetTasks()
+	if out := run(); !strings.Contains(out, "Fix the login (Agent)") {
+		t.Errorf("no task:\n%s", out)
+	}
+}
+
+// When the agent made no commit, the message of the commit of Sandpit is not a
+// good title.
+func TestPRTitle(t *testing.T) {
+	e := newPREnv(t)
+	e.gh("[]")
+	e.srv.SetBranch(api.SandboxBranch{Created: true, Work: api.SandboxWork{Repository: e.repo, Base: e.base, Commit: e.tip, CommitCount: 1, Uncommitted: 1,
+		Commits: []api.WorkCommit{{Id: e.tip, Author: "T", Subject: "Changes of sandbox box", Time: time.Now()}}}}, nil)
+	if code := e.run("pr", "box", "--yes"); code != 0 || !strings.Contains(e.stderr.String(), "Set the title with: --title TEXT") {
+		t.Errorf("--yes: exit %d: %s", code, e.stderr)
+	}
+	e.term.isTerm = true
+	for in, want := range map[string]string{"A better title\ny\n": "--title=A better title", "\ny\n": "--title=Changes of sandbox box"} {
+		_ = os.Remove(e.log)
+		e.stdin = strings.NewReader(in)
+		if code := e.run("pr", "box"); code != 0 || !strings.Contains(e.calls(), want+" ") {
+			t.Errorf("answer %q: exit %d: %s\n%s", in, code, e.stderr, e.calls())
+		}
+	}
+	for _, args := range [][]string{{"--title", "Mine"}, {"--message", "A message"}} {
+		e.stdin = strings.NewReader("y\n")
+		if code := e.run(append([]string{"pr", "box"}, args...)...); code != 0 || strings.Contains(e.stderr.String(), "made no commit") {
+			t.Errorf("%q: exit %d: %s", args, code, e.stderr)
+		}
+	}
+}
+
+func TestPRAgainCommand(t *testing.T) {
+	e := newPREnv(t)
+	e.gh("[]")
+	for want, args := range map[string][]string{
+		`sandpit pr --yes --base=main --branch=fix/x --draft --title='It'\''s $HOME' box`: {"--branch", "fix/x", "--base", "main", "--title", "It's $HOME", "--draft"},
+		"run the same command again with --yes":                                           {"--body", strings.Repeat("long ", 100)},
+	} {
+		if code := e.run(append([]string{"pr", "box"}, args...)...); code == 0 || !strings.Contains(e.stderr.String(), want) {
+			t.Errorf("no %q: exit %d: %s", want, code, e.stderr)
+		}
+	}
+}
+
+// An empty work can still have a warning, for example for a submodule.
+func TestPRNoWorkWarning(t *testing.T) {
+	e := newPREnv(t)
+	e.srv.SetBranch(api.SandboxBranch{Work: api.SandboxWork{Repository: e.repo, Base: e.base, Commit: e.base, Warnings: []string{"The branch does not have the changes in \"sub\"."}}}, nil)
+	if code := e.run("pr", "box", "--yes"); code == 0 || !strings.Contains(e.stderr.String(), `Warning: The branch does not have the changes in "sub".`) || !strings.Contains(e.stderr.String(), "has no work") {
+		t.Errorf("exit %d: %s", code, e.stderr)
+	}
+}
+
 func TestPRWithoutGH(t *testing.T) {
 	e := newPREnv(t)
 	// Only git is in PATH.

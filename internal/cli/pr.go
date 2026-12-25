@@ -6,25 +6,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The command "sandpit pr": a pull request from the work of a sandbox.
 //
 //  1. The daemon makes a branch of the host repository from the work
-//     (createSandboxBranch).
-//  2. The CLI shows the commits and the changes, and asks.
+//     (createSandboxBranch). For the sandbox of a task, it uses the saved
+//     result of the attempt (pickTaskAttempt).
+//  2. The CLI shows the commits and the changes that the base branch of the
+//     remote does not have, and asks.
 //  3. The CLI pushes the branch with git on the host, with the credentials
 //     of the user (workspace.ObjectStore.Push). No hook and no command from
 //     the repository runs, and the push never forces.
@@ -40,11 +46,19 @@ const (
 	ghTimeout = 2 * time.Minute
 	// maxPRTitle is the longest default title.
 	maxPRTitle = 200
+	// maxPRCommits is the largest number of commits that pr reads. The daemon
+	// gives the same number.
+	maxPRCommits = 100
+	// maxAgainCommand is the longest command of a hint.
+	maxAgainCommand = 300
+	// taskLabel and attemptLabel are the labels of the sandbox of an attempt.
+	taskLabel    = "io.sandpit.task"
+	attemptLabel = "io.sandpit.task.attempt"
 )
 
 type prOpts struct {
-	branch, base, title, body, bodyFile, remote, message string
-	draft, committed, yes, noPush, patch                 bool
+	branch, base, title, body, bodyFile, remote, message, from string
+	draft, committed, yes, noPush, patch                       bool
 }
 
 func (a *app) prCmd() *cobra.Command {
@@ -61,6 +75,11 @@ request. The sandbox never gets your credentials.
 The branch has the commits of the agent, and one more commit with the files
 that are not in a commit. In review mode, it has the changes that wait for a
 review. Pr does not change your files or the branch that you use.
+
+For the sandbox of a task, the branch has the saved result of the attempt, as
+with "sandpit task pick". The result does not have the files that the check
+made, or later work in the sandbox. To use the files that the sandbox has now,
+give --from sandbox.
 
 The push does not run the hooks of the repository and does not use its
 settings for connections, because an agent can change them. It uses your own
@@ -82,6 +101,7 @@ commits.`,
 	fs.StringVar(&o.bodyFile, "body-file", "", "file with the text of the pull request; - reads stdin")
 	fs.StringVar(&o.remote, "remote", "", "Git remote for the push (default: remote.pushDefault, then origin)")
 	fs.StringVar(&o.message, "message", "", "message for the commit with the files that are not in a commit")
+	fs.StringVar(&o.from, "from", "", "for the sandbox of a task: result (the saved result) or sandbox (the files that the sandbox has now) (default: the result when there is one)")
 	fs.BoolVar(&o.committed, "committed", false, "leave out the files that are not in a commit")
 	fs.BoolVar(&o.draft, "draft", false, "open the pull request as a draft")
 	fs.BoolVar(&o.patch, "patch", false, "show the changes as a patch and not as a list")
@@ -101,6 +121,8 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return usagef(cmd, "give --body or --body-file, not both")
 	case o.bodyFile == "-" && !o.yes:
 		return usagef(cmd, "--body-file - needs --yes, because stdin cannot also answer a question")
+	case flagChanged(fs, "from") && o.from != "result" && o.from != "sandbox":
+		return usagef(cmd, "--from must be result or sandbox, not %q", o.from)
 	}
 	for _, f := range []struct{ name, value string }{{"branch", o.branch}, {"base", o.base}} {
 		if flagChanged(fs, f.name) && !workspace.ValidBranch(f.value) {
@@ -119,29 +141,9 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 	if err != nil {
 		return err
 	}
-	req := api.SandboxBranchCreate{}
-	if o.branch != "" {
-		req.Branch = &o.branch
-	}
-	if o.committed {
-		req.Committed = ptr(true)
-	}
-	if o.message != "" {
-		req.Message = &o.message
-	}
-	op, err := a.runCheckpointOp(ctx, c, "branch", sb.Name, func(ctx context.Context) (*api.Operation, error) {
-		op, err := c.CreateBranch(ctx, sb.Id, req)
-		return op, a.oldDaemonErr(err, "no branches from a sandbox")
-	})
+	b, named, err := a.prBranch(cmd, c, sb, o)
 	if err != nil {
 		return err
-	}
-	b := op.Branch
-	if b == nil {
-		return &sandpitError{msg: "the daemon did not return the branch"}
-	}
-	if b.Branch == "" {
-		return &cmdError{msg: "sandbox " + clean(sb.Name) + " has no work: there is no new commit and no changed file", hint: "Look at its files with: sandpit exec " + clean(sb.Name) + " -- git status"}
 	}
 	if !workspace.ValidBranch(b.Branch) || !workspace.ValidObjectID(b.Work.Commit) || !workspace.ValidObjectID(b.Work.Base) {
 		return &sandpitError{msg: "the daemon returned a branch that is not valid"}
@@ -151,24 +153,47 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return &cmdError{msg: "cannot read the repository: " + err.Error()}
 	}
 	defer store.Close()
+	p := prPlan{branch: b.Branch, base: o.base, body: body, draft: o.draft}
+	v := newPRView(b)
+	var remoteErr error
+	if !o.noPush {
+		if p.remote, p.target, remoteErr = a.prRemote(ctx, b.Work.Repository, o); remoteErr == nil {
+			if p.base == "" {
+				p.base = p.target.Head
+			}
+			if err := v.compare(ctx, store, b, p.target.Name, p.base); err != nil {
+				return &cmdError{msg: "cannot compare the branch with the remote " + clean(p.target.Name) + ": " + err.Error()}
+			}
+		}
+	}
 	if !a.jsonOut() && !a.quiet {
-		if err := a.showBranch(ctx, store, b, o.patch); err != nil {
+		if err := a.showBranch(ctx, store, b, v, o.patch); err != nil {
 			return err
 		}
+	}
+	if v.local > 0 {
+		what := "The pull request also has 1 commit that is not from the sandbox, because %s does not have it. The push publishes this commit."
+		if v.local > 1 {
+			what = fmt.Sprintf("The pull request also has %d commits that are not from the sandbox, because %%s does not have them. The push publishes these commits.", v.local)
+		}
+		where := "the remote " + clean(p.target.Name)
+		if p.base != "" {
+			where = "the branch " + clean(p.base) + " of " + where
+		}
+		a.warnf(what, where)
 	}
 	if o.noPush {
 		return a.printPR(b, "")
 	}
-	remote, target, err := a.prRemote(ctx, b.Work.Repository, o)
-	if err != nil {
+	if remoteErr != nil {
+		return remoteErr
+	}
+	remote, target := p.remote, p.target
+	if p.title, err = a.prTitle(o, b, v, named); err != nil {
 		return err
 	}
-	p := prPlan{branch: b.Branch, base: o.base, title: prTitle(o, b), body: body, draft: o.draft, remote: remote, target: target}
 	if body == "" && !flagChanged(fs, "body") && !flagChanged(fs, "body-file") {
-		p.body = prCommitList(b)
-	}
-	if p.base == "" {
-		p.base = target.Head
+		p.body = prCommitList(v)
 	}
 	if p.base == p.branch && remote.URL == target.URL {
 		return &cmdError{msg: fmt.Sprintf("the branch %s is the base of the pull request", clean(p.branch)), hint: "Give another branch with --branch."}
@@ -176,7 +201,7 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 	a.infof("Title:  %s", clean(p.title))
 	a.infof("Push:   %s to %s (%s)", clean(p.branch), clean(remote.Name), clean(hideUserInfo(remote.URL)))
 	if !o.yes {
-		if err := a.confirmPR(ctx, store, b, sb.Name); err != nil {
+		if err := a.confirmPR(ctx, store, b, v, againCommand(cmd, []string{key})); err != nil {
 			return err
 		}
 	}
@@ -191,6 +216,190 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return err
 	}
 	return a.printPR(b, link)
+}
+
+// prBranch makes the branch with the work of sb. named tells that the commit
+// with the files of the sandbox has a message that describes the work.
+//
+// The sandbox of a task also has the files that the check made. So prBranch
+// uses the saved result of the attempt, when the user does not want the files
+// of the sandbox.
+func (a *app) prBranch(cmd *cobra.Command, c *client.Client, sb *api.Sandbox, o prOpts) (b *api.SandboxBranch, named bool, err error) {
+	ctx, name := cmd.Context(), clean(sb.Name)
+	t, at, err := a.prAttempt(ctx, c, sb)
+	if err != nil {
+		return nil, false, err
+	}
+	saved := at != nil && at.Result != nil
+	switch {
+	case o.from == "result" && !saved:
+		return nil, false, &cmdError{msg: "sandbox " + name + " has no saved result", hint: "Leave out --from. Only the sandbox of a task has a saved result, after its agent ended."}
+	case saved && o.from != "sandbox":
+		if o.committed || o.message != "" {
+			return nil, false, usagef(cmd, "sandbox %s has the saved result of a task, and its commits do not change: use --committed and --message only with --from sandbox", name)
+		}
+		which := fmt.Sprintf("attempt %d of task %s", at.Number, clean(t.Name))
+		if at.Result.Work.Base == at.Result.Work.Commit {
+			for _, w := range at.Result.Work.Warnings {
+				a.warnf("%s", clean(w))
+			}
+			return nil, false, &cmdError{msg: which + " changed no file", hint: "To use the files that the sandbox has now, add: --from sandbox"}
+		}
+		a.infof("The branch has the saved result of %s. To use the files that the sandbox has now, add: --from sandbox", which)
+		if b, err = c.PickTaskAttempt(ctx, t.Id, at.Number, o.branch); err != nil {
+			return nil, false, a.taskErr(err)
+		}
+		return b, true, nil
+	}
+	req := api.SandboxBranchCreate{}
+	if o.branch != "" {
+		req.Branch = &o.branch
+	}
+	if o.committed {
+		req.Committed = ptr(true)
+	}
+	switch {
+	case o.message != "":
+		req.Message = &o.message
+	case t != nil:
+		// The daemon uses the same text for the commit of a result.
+		line, _, _ := strings.Cut(strings.TrimSpace(t.Prompt), "\n")
+		req.Message = ptr(shortText(line, 72))
+	}
+	op, err := a.runCheckpointOp(ctx, c, "branch", sb.Name, func(ctx context.Context) (*api.Operation, error) {
+		op, err := c.CreateBranch(ctx, sb.Id, req)
+		return op, a.oldDaemonErr(err, "no branches from a sandbox")
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if b = op.Branch; b == nil {
+		return nil, false, &sandpitError{msg: "the daemon did not return the branch"}
+	}
+	if b.Branch == "" {
+		for _, w := range b.Work.Warnings {
+			a.warnf("%s", clean(w))
+		}
+		return nil, false, &cmdError{msg: "sandbox " + name + " has no work: there is no new commit and no changed file", hint: "Look at its files with: sandpit exec " + name + " -- git status"}
+	}
+	return b, req.Message != nil, nil
+}
+
+// prAttempt returns the task and the attempt of the sandbox sb, or nil.
+func (a *app) prAttempt(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Task, *api.TaskAttempt, error) {
+	if sb.Labels == nil || (*sb.Labels)[taskLabel] == "" {
+		return nil, nil, nil
+	}
+	t, err := c.GetTask(ctx, (*sb.Labels)[taskLabel])
+	if client.IsNotFound(err) || client.IsNotImplemented(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, at := range t.Attempts {
+		if strconv.Itoa(at.Number) == (*sb.Labels)[attemptLabel] && at.SandboxId != nil && *at.SandboxId == sb.Id {
+			return t, &t.Attempts[i], nil
+		}
+	}
+	return nil, nil, nil
+}
+
+// prView is what a pull request shows: the commits and the changes of the
+// branch that the base branch of the remote does not have. With no push, these
+// are the commits and the changes of the sandbox.
+type prView struct {
+	// from is the commit that the changes start from.
+	from  string
+	count int
+	// commits are the newest commits, and own the ones from the sandbox.
+	commits, own []api.WorkCommit
+	// local is the number of commits that are not from the sandbox.
+	local int
+}
+
+func newPRView(b *api.SandboxBranch) *prView {
+	return &prView{from: b.Work.Base, count: b.Work.CommitCount, commits: b.Work.Commits, own: b.Work.Commits}
+}
+
+// compare finds the commits that the branch base of remote does not have. The
+// repository knows the state of the remote at the last fetch. When it does not
+// know the branch, compare uses all branches of the remote.
+func (v *prView) compare(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, remote, base string) error {
+	refs, err := workspace.Refs(ctx, b.Work.Repository)
+	if err != nil {
+		return err
+	}
+	var one, all []string
+	for _, r := range refs {
+		if name, ok := strings.CutPrefix(r.Name, "refs/remotes/"+remote+"/"); ok {
+			all = append(all, r.Object)
+			if name == base {
+				one = append(one, r.Object)
+			}
+		}
+	}
+	if len(one) > 0 {
+		all = one
+	}
+	have, err := store.HasCommits(ctx, all)
+	if err != nil {
+		return err
+	}
+	tips := slices.Sorted(maps.Keys(have))
+	from, err := store.MergeBase(ctx, b.Work.Commit, tips)
+	if err != nil || from == "" {
+		return err
+	}
+	count, err := store.CountCommits(ctx, []string{b.Work.Commit}, tips)
+	if err != nil || count == 0 {
+		// The remote has all commits. Then the user sees the work.
+		return err
+	}
+	if v.local, err = store.CountCommits(ctx, []string{b.Work.Base}, tips); err != nil {
+		return err
+	}
+	list, err := store.Log(ctx, b.Work.Commit, tips, maxPRCommits)
+	if err != nil {
+		return err
+	}
+	v.from, v.count, v.commits, v.own = from, count, nil, nil
+	for _, c := range list {
+		wc := api.WorkCommit{Id: c.ID, Author: c.Author, Subject: c.Subject, Time: c.Time}
+		v.commits = append(v.commits, wc)
+		if isOwn(b, c.ID) {
+			v.own = append(v.own, wc)
+		}
+	}
+	return nil
+}
+
+// isOwn tells if a commit is from the sandbox.
+func isOwn(b *api.SandboxBranch, id string) bool {
+	return slices.ContainsFunc(b.Work.Commits, func(c api.WorkCommit) bool { return c.Id == id })
+}
+
+// againCommand is the command line of cmd with --yes, for a hint. It is "" when
+// the command is long or has text that a terminal does not show.
+func againCommand(cmd *cobra.Command, args []string) string {
+	words := append(strings.Fields(cmd.CommandPath()), "--yes")
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		switch {
+		case f.Name == "yes":
+		case f.Value.Type() == "bool" && f.Value.String() == "true":
+			words = append(words, "--"+f.Name)
+		default:
+			words = append(words, "--"+f.Name+"="+shellWord(f.Value.String()))
+		}
+	})
+	for _, arg := range args {
+		words = append(words, shellWord(arg))
+	}
+	s := strings.Join(words, " ")
+	if len(s) > maxAgainCommand || clean(s) != s || strings.Contains(s, "\n") {
+		return ""
+	}
+	return s
 }
 
 // prBody reads the text of the pull request.
@@ -214,35 +423,53 @@ func (a *app) prBody(o prOpts) (string, error) {
 	return string(b), nil
 }
 
-// prTitle returns the title: the subject of the oldest commit that the
-// daemon gave.
-func prTitle(o prOpts, b *api.SandboxBranch) string {
+// prTitle returns the title: the subject of the oldest commit from the
+// sandbox. When the agent made no commit, Sandpit made this commit, and its
+// message does not describe the work. named tells that it does. Then prTitle
+// asks for a title.
+func (a *app) prTitle(o prOpts, b *api.SandboxBranch, v *prView, named bool) (string, error) {
 	if t := strings.TrimSpace(o.title); t != "" {
-		return t
+		return t, nil
 	}
-	if n := len(b.Work.Commits); n > 0 {
-		if t := strings.TrimSpace(oneLine(b.Work.Commits[n-1].Subject)); t != "" {
-			return shortText(t, maxPRTitle)
+	title := b.Branch
+	if n := len(v.own); n > 0 {
+		if t := strings.TrimSpace(oneLine(v.own[n-1].Subject)); t != "" {
+			title = shortText(t, maxPRTitle)
 		}
 	}
-	return b.Branch
+	if named || o.committed || b.Work.Uncommitted == 0 || b.Work.CommitCount != 1 {
+		return title, nil
+	}
+	if o.yes || !a.canAsk() {
+		a.infof("The agent made no commit, so the title is a standard text. Set the title with: --title TEXT")
+		return title, nil
+	}
+	fmt.Fprintf(a.errOut, "The agent made no commit. Title of the pull request [%s]: ", clean(title))
+	ans, err := a.readLine()
+	if err != nil {
+		return "", &cmdError{msg: "no answer: " + err.Error(), hint: prNotPushed(b)}
+	}
+	if ans != "" {
+		title = ans
+	}
+	return title, nil
 }
 
 // prCommitList is the default text of a pull request with more than one
 // commit.
-func prCommitList(b *api.SandboxBranch) string {
-	if len(b.Work.Commits) < 2 {
+func prCommitList(v *prView) string {
+	if len(v.own) < 2 {
 		return ""
 	}
 	var s strings.Builder
-	for _, c := range slices.Backward(b.Work.Commits) {
+	for _, c := range slices.Backward(v.own) {
 		s.WriteString("- " + shortText(oneLine(c.Subject), maxPRTitle) + "\n")
 	}
 	return s.String()
 }
 
 // showBranch prints the commits and the changes of a branch.
-func (a *app) showBranch(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, patch bool) error {
+func (a *app) showBranch(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, v *prView, patch bool) error {
 	state := "has the work already"
 	switch {
 	case b.Created:
@@ -250,20 +477,24 @@ func (a *app) showBranch(ctx context.Context, store *workspace.ObjectStore, b *a
 	case b.Moved:
 		state = "moved forward"
 	}
-	fmt.Fprintf(a.out, "Repository: %s\nBranch:     %s (%s)\n\n%s after %.10s:\n", clean(b.Work.Repository), clean(b.Branch), state, plural(b.Work.CommitCount, "commit"), clean(b.Work.Base))
-	for i, c := range b.Work.Commits {
+	fmt.Fprintf(a.out, "Repository: %s\nBranch:     %s (%s)\n\n%s after %.10s:\n", clean(b.Work.Repository), clean(b.Branch), state, plural(v.count, "commit"), clean(v.from))
+	for i, c := range v.commits {
 		if i == prShown {
-			fmt.Fprintf(a.out, "  ... and %d more\n", b.Work.CommitCount-prShown)
+			fmt.Fprintf(a.out, "  ... and %d more\n", v.count-prShown)
 			break
 		}
-		fmt.Fprintf(a.out, "  %.10s %s (%s)\n", clean(c.Id), oneLine(c.Subject), oneLine(c.Author))
+		other := ""
+		if v.local > 0 && !isOwn(b, c.Id) {
+			other = ", not from the sandbox"
+		}
+		fmt.Fprintf(a.out, "  %.10s %s (%s)%s\n", clean(c.Id), oneLine(c.Subject), oneLine(c.Author), other)
 	}
 	fmt.Fprintln(a.out)
 	if patch {
-		if err := a.showBranchPatch(ctx, store, b); err != nil {
+		if err := a.showBranchPatch(ctx, store, b, v); err != nil {
 			return err
 		}
-	} else if err := a.showBranchFiles(ctx, store, b); err != nil {
+	} else if err := a.showBranchFiles(ctx, store, b, v); err != nil {
 		return err
 	}
 	for _, w := range b.Work.Warnings {
@@ -272,10 +503,10 @@ func (a *app) showBranch(ctx context.Context, store *workspace.ObjectStore, b *a
 	return nil
 }
 
-func (a *app) showBranchFiles(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch) error {
+func (a *app) showBranchFiles(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, v *prView) error {
 	pr, pw := io.Pipe()
 	go func() {
-		pw.CloseWithError(store.Diff(ctx, pw, workspace.CloneDiffOptions{List: true}, b.Work.Base, b.Work.Commit, nil))
+		pw.CloseWithError(store.Diff(ctx, pw, workspace.CloneDiffOptions{List: true}, v.from, b.Work.Commit, nil))
 	}()
 	d, err := review.ParseGitDiff(pr)
 	pr.CloseWithError(io.ErrClosedPipe)
@@ -307,21 +538,30 @@ func (a *app) showBranchFiles(ctx context.Context, store *workspace.ObjectStore,
 	return nil
 }
 
-func (a *app) showBranchPatch(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch) error {
+func (a *app) showBranchPatch(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, v *prView) error {
 	pr, pw := io.Pipe()
 	go func() {
-		pw.CloseWithError(store.Diff(ctx, pw, workspace.CloneDiffOptions{Context: review.DefaultContext}, b.Work.Base, b.Work.Commit, nil))
+		pw.CloseWithError(store.Diff(ctx, pw, workspace.CloneDiffOptions{Context: review.DefaultContext}, v.from, b.Work.Commit, nil))
 	}()
 	err := a.copyPatch(pr, a.useColor("auto"))
 	pr.CloseWithError(io.ErrClosedPipe)
 	return err
 }
 
-// confirmPR asks for the push. The answer d shows the patch.
-func (a *app) confirmPR(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, name string) error {
-	local := "The branch " + clean(b.Branch) + " is in your repository. Nothing was pushed."
+// prNotPushed is the hint when the user does not push.
+func prNotPushed(b *api.SandboxBranch) string {
+	return "The branch " + clean(b.Branch) + " is in your repository. Nothing was pushed."
+}
+
+// confirmPR asks for the push. The answer d shows the patch. again is the
+// command that pushes with no question, or "".
+func (a *app) confirmPR(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, v *prView, again string) error {
+	local := prNotPushed(b)
 	if !a.canAsk() {
-		return &cmdError{msg: "this command needs a confirmation", hint: local + " To push it, run: sandpit pr --yes " + clean(name)}
+		if again == "" {
+			return &cmdError{msg: "this command needs a confirmation", hint: local + " To push it, run the same command again with --yes."}
+		}
+		return &cmdError{msg: "this command needs a confirmation", hint: local + " To push it, run: " + again}
 	}
 	for {
 		fmt.Fprint(a.errOut, "Push the branch and open a pull request? [y/N/d, d shows the patch] ")
@@ -333,7 +573,7 @@ func (a *app) confirmPR(ctx context.Context, store *workspace.ObjectStore, b *ap
 		case "y", "yes":
 			return nil
 		case "d", "diff":
-			if err := a.showBranchPatch(ctx, store, b); err != nil {
+			if err := a.showBranchPatch(ctx, store, b, v); err != nil {
 				return err
 			}
 		default:

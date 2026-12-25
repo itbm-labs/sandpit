@@ -1055,6 +1055,11 @@ The branch has the commits of the agent, and one more commit with the files
 that are not in a commit. In review mode, it has the changes that wait for a
 review. Pr does not change your files or the branch that you use.
 
+For the sandbox of a task, the branch has the saved result of the attempt, as
+with "sandpit task pick". The result does not have the files that the check
+made, or later work in the sandbox. To use the files that the sandbox has now,
+give --from sandbox.
+
 The push does not run the hooks of the repository and does not use its
 settings for connections, because an agent can change them. It uses your own
 Git configuration. Pr never pushes with force. Run pr again after more work of
@@ -1071,6 +1076,7 @@ Options:
 | `--branch STRING` | Name of the branch (default sandpit/<sandbox name>, or the branch of a linked worktree in direct mode). |
 | `--committed` | Leave out the files that are not in a commit. |
 | `--draft` | Open the pull request as a draft. |
+| `--from STRING` | For the sandbox of a task: result (the saved result) or sandbox (the files that the sandbox has now) (default: the result when there is one). |
 | `--message STRING` | Message for the commit with the files that are not in a commit. |
 | `--no-push` | Only make the branch. |
 | `--patch` | Show the changes as a patch and not as a list. |

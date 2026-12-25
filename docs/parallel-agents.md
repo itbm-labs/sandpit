@@ -81,8 +81,9 @@ the four results, takes the best one, and opens a pull request.
    $ sandpit pr fix-login-1 --branch fix-login
    ```
 
-   `sandpit pr` shows the commits and the files, then asks you. When you
-   answer `y`, it pushes the branch and opens the pull request. When you want
+   `sandpit pr` takes the saved result of the attempt. It shows the commits and
+   the files, then asks you. When you answer `y`, it pushes the branch and opens
+   the pull request. When you want
    only a local branch, use this command in place of `sandpit pr`:
 
    ```console
@@ -187,7 +188,8 @@ attempts, and their logs have the full output.
   comparison while the attempts run.
 
 The daemon takes the result before it runs the check. So the files that a
-check makes, for example a build folder, are not in the result. The check runs
+check makes, for example a build folder, are not in the result. They stay in
+the sandbox. The check runs
 in the sandbox, with the rules of the sandbox. A check that passes does not
 tell that the changes are correct or safe: the agent can change the tests. Read
 the changes.
@@ -202,13 +204,18 @@ default name is `sandpit/` and the name of the sandbox. The branch has the
 commits of the agent, and one more commit with the files that are not in a
 commit. Pick does not change your files or the branch that you use.
 
-To give the agent more work in the same sandbox, attach to the sandbox, then
-use `sandpit pr`:
+To give the agent more work in the same sandbox, attach to the sandbox. The
+saved result does not get this work. So tell `sandpit pr` to use the files that
+the sandbox has now:
 
 ```console
 $ sandpit attach fix-login-1
-$ sandpit pr fix-login-1 --branch fix-login
+$ sandpit pr fix-login-1 --branch fix-login --from sandbox
 ```
+
+With `--from sandbox`, the branch also has the files that the check made, when
+Git does not ignore them. To leave out all files that are not in a commit, add
+`--committed`.
 
 ## Stop and remove a task
 
@@ -250,11 +257,19 @@ The command does these steps:
    | `review` | One commit with the changes that wait for a review. |
    | `direct` | The commits after the branch started, and one commit with the files that are not in a commit. |
 
-2. It shows the commits and the changes. Answer `d` to see the patch.
+   For the sandbox of a task, the branch has the
+   [saved result](#take-a-result) of the attempt.
+2. It shows the commits and the changes that the pull request gets. Answer `d`
+   to see the patch. When your local branch has commits that the remote does not
+   have, the pull request gets these commits too. A warning tells you. The
+   comparison uses the state of the remote at your last `git fetch`.
 3. After your yes, it pushes the branch with your Git credentials.
 4. It opens the pull request with [`gh`](https://cli.github.com), when `gh` is
    installed and has a login for the host. Else, it prints the URL of the page
    for a new pull request on GitHub, GitLab or Bitbucket.
+
+When the agent made no commit, there is no good text for the title. Then
+`sandpit pr` asks you for a title.
 
 When the agent did more work, run the command again. The branch moves forward,
 and an open pull request gets the new commits. `sandpit pr` never pushes with
@@ -266,10 +281,12 @@ These options are useful:
 | Option | What it does |
 | --- | --- |
 | `--title`, `--body`, `--body-file` | Set the text of the pull request. The default comes from the commits. |
+| `--message` | Sets the message of the commit with the files that are not in a commit. |
 | `--base` | Sets the branch that gets the changes. |
 | `--draft` | Opens the pull request as a draft. |
 | `--remote` | Selects the Git remote for the push, for example your fork. |
 | `--committed` | Leaves out the files that are not in a commit. |
+| `--from` | For the sandbox of a task: `result` (the saved result) or `sandbox` (the files that the sandbox has now). |
 | `--no-push` | Only makes the branch. |
 | `--yes` | Asks no question. Use it only when you trust the work. |
 
