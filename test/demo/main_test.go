@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +213,27 @@ func TestStep(t *testing.T) {
 		change(&bad)
 		if _, err := r.step(t.Context(), bad); err == nil {
 			t.Errorf("%+v: no error", bad)
+		}
+	}
+}
+
+// TestEnvironment checks that the commands get no daemon, no token and no
+// folder of the user.
+func TestEnvironment(t *testing.T) {
+	t.Setenv("SANDPIT_HOST", "ssh://server")
+	t.Setenv("SANDPIT_TOKEN", "secret")
+	t.Setenv("HTTPS_PROXY", "http://proxy.example:3128")
+	home := t.TempDir()
+	env := environment("bin", home)
+	for _, want := range []string{"HOME=" + home, "SANDPIT_AUTOSTART=0", "HTTPS_PROXY=http://proxy.example:3128"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("the environment does not have %s", want)
+		}
+	}
+	for _, v := range env {
+		name, value, _ := strings.Cut(v, "=")
+		if name == "SANDPIT_HOST" || name == "SANDPIT_TOKEN" || strings.HasSuffix(name, "_DIR") && !strings.HasPrefix(value, home) {
+			t.Errorf("the environment has %s", v)
 		}
 	}
 }

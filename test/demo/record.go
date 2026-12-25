@@ -117,6 +117,9 @@ func environment(bin, home string) []string {
 		// An address with no bus: the daemon must not write its keys into the
 		// keychain of the user, where the keys of the real daemon are.
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(home, "no-bus"),
+		// The recorder starts the daemon itself. A command that starts one could
+		// start the service of the user.
+		"SANDPIT_AUTOSTART=0",
 		"SANDPIT_CONFIG_DIR=" + filepath.Join(home, "config"),
 		"SANDPIT_DATA_DIR=" + filepath.Join(home, "data"),
 		"SANDPIT_STATE_DIR=" + filepath.Join(home, "state"),
@@ -171,6 +174,7 @@ func (r *recorder) startDaemon(ctx context.Context, bin, home string) (stop func
 	// which first removes the sandboxes.
 	daemon := exec.Command(filepath.Join(bin, "sandpitd"))
 	daemon.Dir, daemon.Env, daemon.Stdout, daemon.Stderr = home, r.env, log, log
+	ownGroup(daemon)
 	if err := daemon.Start(); err != nil {
 		return nil, fmt.Errorf("start the daemon: %w. Run make build first", err)
 	}
@@ -183,7 +187,9 @@ func (r *recorder) startDaemon(ctx context.Context, bin, home string) (stop func
 		defer cancel()
 		// The folders of the environment tell uninstall what to remove. It also
 		// removes the files of the subordinate IDs, which os.RemoveAll cannot.
-		out, err := r.command(ctx, "sandpit uninstall --force").CombinedOutput()
+		uninstall := r.command(ctx, "sandpit uninstall --force")
+		ownGroup(uninstall) // A second Ctrl-C must not stop it.
+		out, err := uninstall.CombinedOutput()
 		if err != nil {
 			err = fmt.Errorf("remove the sandboxes: %w\n%s", err, out)
 		}
