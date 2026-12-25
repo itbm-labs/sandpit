@@ -120,6 +120,18 @@ func TestErrorMapping(t *testing.T) {
 	if e := toAPIError(fmt.Errorf("write policy file: %w", syscall.ENOSPC)); e.Hint != diskspace.Hint || !strings.HasPrefix(e.Message, diskspace.Message) {
 		t.Errorf("a full disk: %+v", e)
 	}
+	if e := toAPIError(fmt.Errorf("x: %w", &policy.ConflictError{ID: "r-1a2b3c4d"})); e.Status != 409 || !strings.HasSuffix(e.Hint, "sandpit policy rm r-1a2b3c4d") {
+		t.Errorf("a rule conflict: %+v", e)
+	}
+	for err, cmd := range map[error]string{
+		policy.ErrRuleNotFound: "sandpit policy ls",
+		approvals.ErrNotFound:  "sandpit approvals",
+		secrets.ErrNotFound:    "sandpit secret ls",
+	} {
+		if e := toAPIError(fmt.Errorf("x: %w", err)); !strings.HasSuffix(e.Hint, cmd) {
+			t.Errorf("%v: hint %q, want the command %q", err, e.Hint, cmd)
+		}
+	}
 	e := toAPIError(&sandbox.Error{Code: sandbox.CodeNotFound, Message: "m", Hint: "h"})
 	if e.Hint != "h" {
 		t.Errorf("hint %q", e.Hint)

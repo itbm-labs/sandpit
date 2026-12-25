@@ -164,6 +164,30 @@ func TestRuleWarningsOtherScope(t *testing.T) {
 	}
 }
 
+// A rule for an address can open a host name with this address. It does not
+// hide that no rule names the host of an http rule.
+func TestRuleWarningsAddressRule(t *testing.T) {
+	e := adviceEngine(t, Options{})
+	http := func(host string) string {
+		r := mustAdd(t, e, Rule{Action: Allow, Kind: KindHTTP, Hosts: []string{host}, Methods: []string{"GET"}, Sandbox: "sb"})
+		return strings.Join(e.RuleWarnings(r), "\n")
+	}
+	mustAdd(t, e, Rule{Action: Allow, Kind: KindNetwork, Hosts: []string{"127.0.0.1:9123"}})
+	if got := http("a.unknown.example"); !strings.Contains(got, "No rule names a.unknown.example,") || !strings.Contains(got, "sandpit policy allow network a.unknown.example --sandbox sb") {
+		t.Errorf("a name with an address rule: %q", got)
+	}
+	if got := http("b.unknown.example:443"); !strings.HasPrefix(got, "No rule allows connections to b.unknown.example:443,") {
+		t.Errorf("an address rule for another port: %q", got)
+	}
+	if got := http("127.0.0.1"); got != "" {
+		t.Errorf("the address of the rule: %q", got)
+	}
+	mustAdd(t, e, Rule{Action: Allow, Kind: KindNetwork, Hosts: []string{"c.unknown.example"}})
+	if got := http("c.unknown.example"); got != "" {
+		t.Errorf("a name with its own rule: %q", got)
+	}
+}
+
 // A group rule has a warning for each deny rule that blocks hosts of it. The
 // hosts are also the ones of which a group allows only downloads.
 func TestRuleWarningsGroup(t *testing.T) {

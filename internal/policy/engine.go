@@ -292,8 +292,7 @@ func (e *engine) addRule(r Rule) (_ Rule, existed bool, _ error) {
 				return false, fmt.Errorf("%w: a rule with ID %q already exists", ErrConflict, c.ID)
 			}
 			if x.Kind == c.Kind && x.Sandbox == c.Sandbox && x.hostsKey == c.hostsKey && x.Action != c.Action {
-				return false, fmt.Errorf("%w: rule %s already %s %s access to the same hosts in the same scope; remove that rule first",
-					ErrConflict, x.ID, verb(x.Action), x.Kind)
+				return false, &ConflictError{ID: x.ID, action: x.Action, kind: x.Kind}
 			}
 		}
 		st.file = append(st.file, c)

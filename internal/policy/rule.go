@@ -25,6 +25,22 @@ var (
 	ErrRuleNotFound = errors.New("policy rule not found")
 )
 
+// A ConflictError is an ErrConflict with the rule that a new rule conflicts
+// with.
+type ConflictError struct {
+	// ID is the ID of the existing rule.
+	ID     string
+	action Action
+	kind   Kind
+}
+
+func (e *ConflictError) Error() string {
+	return fmt.Sprintf("%v: rule %s already %s %s access to the same hosts in the same scope; remove that rule first",
+		ErrConflict, e.ID, verb(e.action), e.kind)
+}
+
+func (e *ConflictError) Unwrap() error { return ErrConflict }
+
 // RuleInvalidRequest is the rule ID of a decision for a request that has no
 // valid destination, for example a host name that is not valid.
 const RuleInvalidRequest = "builtin:invalid-request"
