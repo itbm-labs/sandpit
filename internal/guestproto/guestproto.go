@@ -372,6 +372,10 @@ type Response struct {
 	// health before its boot steps end, and a boot step can add a name.
 	// Thus a later answer can have more names than the first hello.
 	Limited []string `json:"limited,omitempty"`
+	// CPUNanos is the CPU time in nanoseconds that the guest used since its
+	// boot. Zero means that the guest does not know it. An older guest
+	// agent does not send it. The value is untrusted.
+	CPUNanos int64 `json:"cpu_nanos,omitempty"`
 
 	// Exec status.
 	Running  bool `json:"running,omitempty"`

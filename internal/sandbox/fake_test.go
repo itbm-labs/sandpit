@@ -385,6 +385,8 @@ type fakeGuest struct {
 	reqs      []guestproto.Request
 	put       []string
 	shutdowns int
+	// cpu is the CPUNanos of the hello and health answers.
+	cpu atomic.Int64
 	// limited is the Limited of the hello and health answers.
 	limited []string
 	// features is the Features of the hello and health answers. An
@@ -556,7 +558,7 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		limited := slices.Clone(g.limited)
 		features := slices.Clone(g.features)
 		g.mu.Unlock()
-		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features})
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features, CPUNanos: g.cpu.Load()})
 	case guestproto.OpPortForward:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeaturePortForward)

@@ -132,7 +132,9 @@ These uses keep a sandbox running:
 - Work in the sandbox. Each 30 seconds, the daemon measures the sandbox. The
   sandbox works when it uses more than 10 percent of one CPU, or sends and
   receives more than 512 bytes each second, or when the agent writes more
-  than 64 bytes each second to its terminal.
+  than 64 bytes each second to its terminal. When the daemon cannot measure
+  the CPU time, it does not stop the sandbox. Restart the sandbox after an
+  update of Sandpit to get a guest that tells its CPU time.
 
 An agent that waits for your answer is not work, and a server that waits for
 connections is not work. A long task that only waits, for example `sleep
@@ -152,12 +154,18 @@ $ sandpit run claude --rm --mode mountless
 ```
 
 The daemon removes the sandbox after `sandpit stop`, after the idle timeout,
-and when the agent ends and nobody uses the sandbox. The daemon keeps the
-sandbox in these cases, and tells why:
+and when the agent ends and nobody uses the sandbox. A connected client and
+work in the sandbox are uses, as for the [idle timeout](#idle-timeout). So a
+build that you started with `sandpit exec -d` can end first. The daemon keeps
+the sandbox in these cases:
 
-- It is in review mode and has changes that you did not apply. Apply them
-  with `sandpit apply NAME`, or remove the sandbox with `sandpit rm NAME`.
+- It is in review mode and has changes that you did not apply. The daemon
+  tells how many. Apply them with `sandpit apply NAME`.
 - It stopped because of an error or a limit, or because the computer stopped.
+  Its files can be useful to you. `sandpit stop` does not remove a sandbox
+  that stopped before.
+
+To remove a sandbox that the daemon kept, run `sandpit rm NAME`.
 
 In clone mode, the commits that you did not fetch are lost with the disk.
 `--rm` does not work with `--restart unless-stopped`.

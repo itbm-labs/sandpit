@@ -491,6 +491,7 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 			Agent:    version.String(),
 			Features: a.featureList(),
 			Limited:  a.limited.list(),
+			CPUNanos: int64(guestCPUTime()),
 		})
 		return
 	case guestproto.OpShutdown:

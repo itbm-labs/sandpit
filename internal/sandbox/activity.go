@@ -19,7 +19,9 @@ import (
 // manager measures the work each useInterval (useLoop), and compares it with
 // the limits below: the CPU time, the bytes of the network connections, and
 // the output of the agent session. So an agent that waits for its user does
-// not count, and neither does a server that waits for a connection.
+// not count, and neither does a server that waits for a connection. The
+// helpers of some microVM backends (vz, openvmm) cannot measure the CPU time
+// on the host, so the manager then uses the CPU time that the guest tells.
 //
 // Sandbox.LastUsedAt is the time of the last use. A start and a stop of a
 // user are a use too. The idle time of a run
@@ -32,7 +34,8 @@ import (
 //
 // The manager removes a sandbox with Sandbox.AutoRemove after a stop of a
 // user, after an idle stop, and when its agent ended and nobody uses the
-// sandbox. In review mode, it first counts the changes that the user did not
+// sandbox: no client is connected, and the sandbox did not work for a
+// useInterval. In review mode, it first counts the changes that the user did not
 // apply. When there are changes, or when it cannot count them, the sandbox
 // stays, and the user gets a warning. The sandbox also stays when it ended
 // with an error or at a limit, or because the computer stopped: the user can
@@ -105,9 +108,10 @@ func (c *useConn) Close() error {
 // grow during a run.
 type useSample struct {
 	at time.Time
-	// cpu is the CPU time in nanoseconds. Zero means that the helper cannot
-	// tell.
-	cpu int64
+	// cpu is the CPU time in nanoseconds. Zero means that nobody can tell.
+	// With guestCPU, it is the value of the guest and not of the helper.
+	cpu      int64
+	guestCPU bool
 	// net is the number of bytes of the network connections.
 	net int64
 	// output is the number of bytes that the agent session wrote. It counts
@@ -117,22 +121,20 @@ type useSample struct {
 }
 
 // worked tells if the work between a and b counts as use. It is false when
-// a is the zero value: there is no earlier sample. A sandbox whose
-// work nobody can measure counts as used, so that the idle timeout does not
-// stop an agent that works.
+// a is the zero value: there is no earlier sample. A sandbox whose CPU time
+// nobody can measure counts as used, so that the idle timeout does not stop
+// a quiet task that works.
 func worked(a, b useSample) bool {
 	sec := b.at.Sub(a.at).Seconds()
 	if a.at.IsZero() || sec <= 0 {
 		return false
 	}
-	hasCPU := a.cpu > 0 && b.cpu > 0
-	hasOutput := a.hasOutput && b.hasOutput
 	switch {
-	case !hasCPU && !hasOutput:
+	case a.cpu <= 0 || b.cpu <= 0 || a.guestCPU != b.guestCPU:
 		return true
-	case hasCPU && float64(b.cpu-a.cpu)/1e9 >= minUseCPU*sec:
+	case float64(b.cpu-a.cpu)/1e9 >= minUseCPU*sec:
 		return true
-	case hasOutput && float64(b.output-a.output) >= minUseOutput*sec:
+	case a.hasOutput && b.hasOutput && float64(b.output-a.output) >= minUseOutput*sec:
 		return true
 	}
 	return float64(b.net-a.net) >= minUseNetwork*sec
@@ -143,8 +145,24 @@ func (rt *runtime) sampleUse() useSample {
 	_, cpu := rt.m.helperUsage(rt.ctx, rt.e)
 	t := rt.gsb.Traffic
 	s := useSample{at: time.Now(), cpu: cpu, net: t.Received() + t.Sent()}
+	if cpu == 0 {
+		s.cpu, s.guestCPU = rt.guestCPU(), true
+	}
 	s.output, s.hasOutput = rt.output.Load(), rt.hasOutput.Load()
 	return s
+}
+
+// guestCPU returns the CPU time in nanoseconds that the guest tells, or 0.
+// The answer is untrusted: a wrong value only changes how long the sandbox
+// itself runs.
+func (rt *runtime) guestCPU() int64 {
+	ctx, cancel := context.WithTimeout(rt.ctx, statusTimeout)
+	defer cancel()
+	resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpHealth})
+	if err != nil || resp.CPUNanos < 0 || resp.CPUNanos > maxCPUUsage {
+		return 0
+	}
+	return resp.CPUNanos
 }
 
 // portsInUse tells if a client is connected to a published port.
@@ -199,10 +217,10 @@ func (rt *runtime) useLoop() {
 			m.goBackground(func() { m.stopIdle(e, rt) })
 			continue
 		}
-		// The agent must be at its end at two measurements, so that a user
-		// who starts it again or connects is in time.
+		// The agent must be at its end at two measurements with no use, so
+		// that a user who starts it again or connects is in time.
 		wasEnded := ended
-		ended = autoRemove && idle > 0 && rt.agentEnded()
+		ended = autoRemove && !busy && idle >= m.useInterval && rt.agentEnded()
 		if ended && wasEnded {
 			m.goBackground(func() { m.stopEnded(e, rt) })
 		}
@@ -278,7 +296,7 @@ func (m *manager) stopEnded(e *entry, rt *runtime) {
 	m.mu.Lock()
 	current := e.rt == rt && !e.gone && e.sb.State == StateRunning && e.sb.AutoRemove
 	m.mu.Unlock()
-	if !current || rt.idleTime() == 0 || !rt.agentEnded() {
+	if !current || rt.idleTime() < m.useInterval || !rt.agentEnded() {
 		return
 	}
 	reviewed := m.reviewAtStop(m.ctx, e)

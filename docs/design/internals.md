@@ -739,6 +739,11 @@ partial feature with `a.limited.add(name)`. A guest agent with no such
 feature answers "<op> is not supported by this guest agent". An older
 guest agent answers "unknown operation".
 
+The hello and health answers also have the CPU time of the guest since its
+boot (`cpu_nanos`, from `/proc/stat`). The daemon uses it for the idle
+timeout and the automatic removal when the helper cannot measure the CPU
+time on the host (the vz and openvmm backends).
+
 The daemon uses an optional call only when hello lists its feature. It
 also treats "unknown operation" as an old guest. For an old guest, the hint
 is the same for all features: "Restart the sandbox to use <feature>."
