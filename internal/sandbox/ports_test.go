@@ -23,6 +23,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/neterr"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // freeHostPort returns a TCP port of 127.0.0.1 that is free now.
@@ -930,12 +931,22 @@ func TestDialGuestPortContext(t *testing.T) {
 	rt := te.mi.byID[sb.ID].rt
 	te.mi.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	start := time.Now()
-	_, err := rt.DialGuestPort(ctx, 3000)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
-		t.Fatalf("dial: %v after %s", err, time.Since(start))
+	dialed := make(chan error, 1)
+	go func() {
+		_, err := rt.DialGuestPort(ctx, 3000)
+		dialed <- err
+	}()
+	eventually(t, "the guest has the request", func() bool { return len(g.ops(guestproto.OpPortForward)) == 1 })
+	cancel()
+	select {
+	case err := <-dialed:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("dial: %v", err)
+		}
+	case <-time.After(waittest.Limit):
+		t.Fatal("the dial goes on after the end of its context")
 	}
 	close(hold)
 	// The late stream is closed, and the guest sees the abort.
