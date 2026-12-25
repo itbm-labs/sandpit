@@ -881,15 +881,23 @@ sandboxes and templates. `sandpit doctor` shows the free space in the line
 1. See what Sandpit uses:
 
    ```console
-   $ sandpit df
+   $ sandpit df --verbose
    ```
 
-2. Free some space. These commands remove data that you cannot get back:
+2. Free some space. These commands do not remove your work:
+
+   - `sandpit template prune` removes the files that a pull left when it
+     stopped. With `--all`, it also removes each template that no sandbox uses.
+     The next sandbox that needs such a template pulls or builds it again.
+   - `sandpit template rm REF` removes one template that no sandbox uses.
+
+   These commands remove data that you cannot get back:
 
    - `sandpit rm NAME` removes a sandbox with its disk.
    - `sandpit prune` removes all stopped sandboxes with their disks. It
-     shows their names and asks first.
-   - `sandpit template rm REF` removes a template that no sandbox uses.
+     shows their names and asks first. `sandpit prune --filter until=7d`
+     removes only the sandboxes that nobody used for 7 days. `--dry-run` shows
+     what goes, and removes nothing.
 
    You can also delete files in a sandbox that runs, or free space outside
    Sandpit.

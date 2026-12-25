@@ -305,9 +305,15 @@ version, and the builder sandbox does not have the image.
 | Build an official agent template | `sandpit template build --official claude-code` |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
+| Remove all templates that no sandbox uses | `sandpit template prune --all` |
 | Show the disk use | `sandpit df` |
+| Show the disk use of each template | `sandpit df --verbose` |
 
 `sandpit df` counts the base disks in the disk use of the templates.
+
+A pull that stops, for example because you press Ctrl+C, keeps the layers that
+it has. A new pull of the same template goes on from there. The daemon removes
+these files after one hour. `sandpit template prune` removes them at once.
 
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it

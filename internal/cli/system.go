@@ -526,38 +526,6 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 	}
 }
 
-func (a *app) dfCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
-		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			du, err := c.DiskUsage(cmd.Context())
-			if err != nil {
-				return err
-			}
-			if a.jsonOut() {
-				return a.printJSON(du)
-			}
-			sort.Slice(du.Sandboxes, func(i, j int) bool { return du.Sandboxes[i].Name < du.Sandboxes[j].Name })
-			t := newTable(a.out, "TYPE", "NAME", "SIZE")
-			t.row("templates", "", humanSize(du.TemplatesBytes))
-			for _, s := range du.Sandboxes {
-				t.row("sandbox", s.Name, humanSize(s.Bytes))
-			}
-			if du.MirrorBytes != nil {
-				t.row("mirror", "", humanSize(*du.MirrorBytes))
-			}
-			t.row("total", "", humanSize(du.TotalBytes))
-			return t.flush()
-		},
-	}
-}
-
 func (a *app) resetCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{

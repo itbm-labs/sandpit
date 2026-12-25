@@ -282,11 +282,35 @@ Prune removes all stopped sandboxes and their disks. It asks first. The
 question gives the number of changes of review mode that are not applied:
 these changes are lost with the disks.
 
+--filter selects the sandboxes. You can give it more than one time, and a
+sandbox must then agree with all filters:
+
+  until=TIME      the sandboxes that nobody used since TIME. TIME is an age such
+                  as 24h or 7d, or a date such as 2026-05-01 or
+                  2026-05-01T12:00:00Z. For a sandbox that never ran, the time of
+                  its create counts.
+  label=KEY       the sandboxes with this label
+  label=KEY=VALUE the sandboxes with this value of the label
+
+--dry-run shows what prune removes, and removes nothing.
+
+Prune does not remove templates. See sandpit template prune.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--dry-run` | Show what prune removes, and remove nothing. |
+| `--filter FILTER` | Remove only the sandboxes that agree: until=TIME, label=KEY or label=KEY=VALUE. |
 | `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit prune
+$ sandpit prune --dry-run
+$ sandpit prune --filter until=7d
+```
 
 ### sandpit recreate
 
@@ -2252,6 +2276,41 @@ sandpit template ls
 
 Aliases: `list`.
 
+### sandpit template prune
+
+Remove templates and files that no sandbox uses.
+
+```text
+sandpit template prune [flags]
+```
+
+Prune frees the disk space of templates. It removes:
+
+  - the files that a pull left when it stopped
+  - the templates that lost their reference, because a newer image has it now
+  - with --all, also each other template that no sandbox uses
+
+It asks first when it removes templates. The next sandbox that needs a removed
+template pulls it again. An official agent template that you remove is built
+again, and this can take some minutes.
+
+Prune does not remove kits. See sandpit kit rm.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Also remove the templates that have a reference, when no sandbox uses them. |
+| `--dry-run` | Show what prune removes, and remove nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit template prune
+$ sandpit template prune --all --dry-run
+```
+
 ### sandpit template pull
 
 Pull a template image.
@@ -3594,8 +3653,23 @@ process (TerminateProcess), but only when its program is sandpitd.exe.
 Show the disk usage of templates, sandboxes and the registry mirror.
 
 ```text
-sandpit df
+sandpit df [flags]
 ```
+
+Df shows the disk space that Sandpit uses on the host.
+
+--verbose also shows each template, the volumes of kits, and the state, the disk
+limit and the last use of each sandbox. It helps to find what you can remove:
+
+  sandpit prune                 the stopped sandboxes
+  sandpit template prune        the files of pulls that stopped
+  sandpit template prune --all  the templates that no sandbox uses
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-v, --verbose` | Show each template and volume, and details of the sandboxes. |
 
 ### sandpit doctor
 

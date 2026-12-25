@@ -37,7 +37,7 @@ templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/ba
 The official agent templates are not published. The CLI builds each one
 from the files in the Sandpit binary the first time that a sandbox needs it,
 or with template build --official NAME.`
-	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd())
+	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templatePruneCmd(), a.templateBuildCmd(), a.templateSaveCmd())
 	return cmd
 }
 

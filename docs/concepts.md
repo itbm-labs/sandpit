@@ -230,7 +230,22 @@ claude-my-app   running   12.4% of 4 CPUs  1.2 GiB / 8.0 GiB  3.1 GiB / 64.0 GiB
 - `--no-stream` shows one table and ends. `--json` gives the numbers for a
   script.
 
-`sandpit df` shows the disk use of all sandboxes and templates.
+`sandpit df` shows the disk use of all sandboxes and templates. With
+`--verbose`, it also shows each template, the volumes of kits, and the last use
+of each sandbox.
+
+### Remove what you do not use
+
+| Command | What it removes |
+| --- | --- |
+| `sandpit prune` | All stopped sandboxes, with their disks. |
+| `sandpit prune --filter until=7d` | The stopped sandboxes that nobody used for 7 days. |
+| `sandpit prune --filter label=KEY=VALUE` | The stopped sandboxes with a label. |
+| `sandpit template prune` | The files of pulls that stopped, and the old templates that have no reference. |
+| `sandpit template prune --all` | Also each template that no sandbox uses. |
+
+`--dry-run` shows what goes, and removes nothing. Each command asks before it
+removes a sandbox or a template. `-f` does not ask.
 
 ## Backend
 
@@ -396,7 +411,7 @@ an agent template on your computer the first time that you use the agent,
 once for each Sandpit version. The daemon never pulls or builds an official
 agent template.
 
-`sandpit template ls`, `pull`, `build`, `save` and `rm` manage the
+`sandpit template ls`, `pull`, `build`, `save`, `rm` and `prune` manage the
 templates on the host. `sandpit template save` makes a template from a
 sandbox. See [Templates](templates.md) and
 [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
