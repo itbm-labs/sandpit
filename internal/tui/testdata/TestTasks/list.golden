@@ -1,0 +1,30 @@
+ Sandpit  1 Sandboxes  2 Approvals  3 Network  4 Secrets  5 Templates  6 System  [7 Tasks]     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  NAME         STATE   ATTEMPTS                        CREATED          PROMPT
+> fix-login    running 1 succeeded, 1 failed, 1 queued 2026-12-02 10:15 Fix the login test          
+  dark-mode    ended   1 succeeded                     2026-12-02 09:15 Add a dark mode
+────────────────────────────────────────────────────────────────────────────────────────────────────
+    # SANDBOX            STATE          TIME COMMITS  FILES         LINES  CHECK        BRANCH
+    1 fix-login-1-claude succeeded     4m12s       2      3        +40 -8  passed
+    2 fix-login-2-codex  failed        1m30s       0      0         +0 -0  failed (2)
+    3 fix-login-3-claude queued            -       -      -             -  -
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 2 tasks.
+ enter open • s stop • x remove • / filter • ? help • q quit

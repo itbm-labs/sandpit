@@ -1,4 +1,4 @@
- Sandpit   1 Sandboxes    2 Approvals   [3 Network]   4 Secrets    5 Templates    6 System     live 
+ Sandpit  1 Sandboxes  2 Approvals  [3 Network]  4 Secrets  5 Templates  6 System  7 Tasks     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   TIME     SANDBOX     DECISION TARGET                            PATH        RULE DETAILS
   11:59:02 codex-tools deny     evil\x1b[2J\u202e.example.com:443 transparent -    no rule allows …

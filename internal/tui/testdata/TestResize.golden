@@ -1,4 +1,4 @@
- [1 Sandboxes] 2 3 4 5 6                                   live 
+ [1 Sandboxes] 2 3 4 5 6 7                                 live 
 ────────────────────────────────────────────────────────────────
   NAME         AGENT        STATE        CPU WORKSPACE
 > claude-app   claude       running        - /home/me/src/app   

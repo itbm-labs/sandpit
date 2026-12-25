@@ -58,7 +58,7 @@ The screen has these parts, from the top to the bottom:
 - The help line. It shows the keys that work now. Press `?` to see all the
   keys.
 
-The dashboard has six tabs:
+The dashboard has seven tabs:
 
 | Tab | What it shows |
 | --- | --- |
@@ -68,6 +68,7 @@ The dashboard has six tabs:
 | 4 Secrets | The names, the scopes and the kinds of the secrets. It never shows a value. |
 | 5 Templates | The templates on the host, and the pulls that run. |
 | 6 System | The information, the health, the disk use and the settings of the daemon. |
+| 7 Tasks | The tasks, and the comparison of their attempts. |
 
 On a narrow terminal, the tab bar first removes the time of the last list,
 then the word `Sandpit`, then the state of the stream. If the tabs still do
@@ -337,6 +338,33 @@ The tab has these sections:
 
 If a part of the read fails, the tab shows the error in that section. The
 other sections still show their data.
+
+## The Tasks tab
+
+The Tasks tab lists the tasks of `sandpit task run`, the newest first. Below
+the list, it compares the attempts of the selected task: the state, the time
+of the agent, the commits, the files, the lines, the result of the check and
+the branch. See [Parallel agents](parallel-agents.md).
+
+| Key | What it does |
+| --- | --- |
+| `Enter` | Opens the task. |
+| `s` | Stops all the attempts of the task that did not end, after a question. |
+| `x` | Removes the task, its results and its sandboxes, after a question. |
+
+In an open task, select an attempt with `Up` and `Down`. The lower part shows
+its error, its warnings and its commits. It also shows the commands for its
+log and its patch. These keys work:
+
+| Key | What it does |
+| --- | --- |
+| `p` | Makes the branch `sandpit/<sandbox name>` from the result of the attempt, after a question. |
+| `s` | Stops the attempt, after a question. |
+| `x` | Removes the task, after a question. |
+| `Esc` | Goes back to the list. |
+
+The tab reads the tasks again at each refresh while an attempt runs. To start
+a task, use the command `sandpit task run`.
 
 ## Colours and terminals
 
