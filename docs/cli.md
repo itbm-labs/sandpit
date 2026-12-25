@@ -1931,6 +1931,11 @@ Git configuration. Pr never pushes with force. Run pr again after more work of
 the agent: the branch moves forward, and an open pull request gets the new
 commits.
 
+A program can ask the user itself. With --no-push --json, pr makes the branch
+and gives the preview of the pull request in the field pull_request. With --yes
+and --expect, pr pushes only the commit of this preview (the field
+work.commit).
+
 Options:
 
 | Option | Description |
@@ -1941,6 +1946,7 @@ Options:
 | `--branch STRING` | Name of the branch (default sandpit/<sandbox name>, or the branch of a linked worktree in direct mode). |
 | `--committed` | Leave out the files that are not in a commit. |
 | `--draft` | Open the pull request as a draft. |
+| `--expect STRING` | ID of the commit that the branch must have; with another commit, pr pushes nothing. |
 | `--from STRING` | For the sandbox of a task: result (the saved result) or sandbox (the files that the sandbox has now) (default: the result when there is one). |
 | `--message STRING` | Message for the commit with the files that are not in a commit. |
 | `--no-push` | Only make the branch. |
@@ -1955,6 +1961,7 @@ Examples:
 $ sandpit pr claude-my-app
 $ sandpit pr claude-my-app --branch fix-login --title "Fix the login" --draft
 $ sandpit pr claude-my-app --no-push
+$ sandpit pr claude-my-app --no-push --json
 ```
 
 ## Network
