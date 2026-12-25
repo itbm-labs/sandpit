@@ -45,7 +45,7 @@ const devImageFile = `{
 func (r *setupRecorder) lines() []string {
 	var out []string
 	for _, c := range r.list() {
-		if line, ok := strings.CutPrefix(c, "sh -c "); ok && !strings.HasPrefix(line, "set -") {
+		if line, ok := strings.CutPrefix(c, "sh -c "); ok && !strings.HasPrefix(line, "set -") && !strings.HasPrefix(line, "id -un") {
 			out = append(out, line)
 		}
 	}
@@ -55,6 +55,8 @@ func (r *setupRecorder) lines() []string {
 func TestRunDevcontainer(t *testing.T) {
 	h, rec := devHarness(t, map[string]string{".devcontainer/devcontainer.json": devImageFile})
 	rec.fail["sh -c make tools"] = 2
+	const askUser = `sh -c id -un && printf '%s\n' "$HOME"`
+	rec.out = map[string]string{askUser: "root\n/root\n"}
 	h.mustRun(1, "run", "claude", "--devcontainer", "--env", "EDITOR=nano", "--detach")
 	if e := h.errs(); !strings.Contains(e, "Ignored: initializeCommand") || !strings.Contains(e, "the command 2 of the dev container (postCreateCommand) exited with code 2") ||
 		!strings.Contains(e, "Published the port 127.0.0.1:8080.") {
@@ -66,8 +68,9 @@ func TestRunDevcontainer(t *testing.T) {
 		(*req.Labels)[envfile.LabelDevcontainer] == "" {
 		t.Errorf("request %+v", req)
 	}
-	// The files of the user of the image come first.
-	if got := rec.list(); len(got) == 0 || !strings.HasSuffix(got[0], " sh vscode") {
+	// The files of the user of the image come first. They go to the user
+	// that runs the agent.
+	if got := rec.list(); len(got) < 2 || got[0] != askUser || !strings.HasSuffix(got[1], " sh vscode root /root") {
 		t.Errorf("commands %q", got)
 	}
 

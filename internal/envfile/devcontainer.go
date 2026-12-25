@@ -155,18 +155,20 @@ func devSettings(c *devcontainer.Config) []Change {
 	return out
 }
 
-// adoptUser is the shell script that gives the user agent the groups of the
-// user $1 of the image, and a copy of the files in the home folder of that
-// user. The tools of a dev container image often belong to such a user. The
+// adoptUser is the shell script that gives the user $2, which runs the agent,
+// the groups of the user $1 of the image, and a copy of the files in the home
+// folder of that user in the home folder $3. The tools of a dev container image often belong to such a user. The
 // script runs as root in the sandbox. It never changes a file that exists in
 // the home folder of the agent, because that folder can have a mount.
 const adoptUser = `set -u
-u="$1"; to=/home/agent
+u="$1"; agent="$2"; to="$3"
+[ -d "$to" ] || { echo "The user $agent has no home folder $to." >&2; exit 3; }
+[ "$u" != "$agent" ] || exit 0
 line=$(grep "^$u:" /etc/passwd) || { echo "The image has no user $u." >&2; exit 3; }
 from=$(printf '%s' "$line" | cut -d: -f6)
 for g in $(id -Gn "$u"); do
-  [ "$g" = root ] && continue
-  usermod -aG "$g" agent 2>/dev/null || addgroup agent "$g" >/dev/null 2>&1 || true
+  [ "$g" = root ] || [ "$agent" = root ] && continue
+  usermod -aG "$g" "$agent" 2>/dev/null || addgroup "$agent" "$g" >/dev/null 2>&1 || true
 done
 [ -d "$from" ] && [ "$from" != / ] && [ "$from" != "$to" ] || exit 0
 for dir in "" /.config /.cache /.local /.local/bin /.local/lib /.local/share; do
@@ -175,19 +177,36 @@ for dir in "" /.config /.cache /.local /.local/bin /.local/lib /.local/share; do
     { [ -e "$f" ] || [ -L "$f" ]; } || continue
     new="$to$dir/${f##*/}"
     { [ -e "$new" ] || [ -L "$new" ]; } && continue
-    cp -a "$f" "$new" && chown -hR agent: "$new"
+    cp -a "$f" "$new" && chown -hR "$agent": "$new"
   done
 done
 exit 0`
 
-// AdoptUser gives the agent user of the running sandbox the groups and the
-// files of the user user of the image.
+// AdoptUser gives the user that runs the agent in the running sandbox the
+// groups and the files of the user user of the image.
 func AdoptUser(ctx context.Context, c *client.Client, sandbox, user string, stderr io.Writer) error {
-	x, err := c.CreateExec(ctx, sandbox, api.ExecCreate{Cmd: &[]string{"sh", "-c", adoptUser, "sh", user}, User: ptr("root")})
+	// The agent runs as the user agent, or as root when the daemon runs as
+	// root. The answer of the guest is only an argument of the script, which
+	// runs in the guest too.
+	who := &limitedBuffer{max: 8 << 10}
+	if err := runGuest(ctx, c, sandbox, api.ExecCreate{Cmd: &[]string{"sh", "-c", `id -un && printf '%s\n' "$HOME"`}}, who, stderr); err != nil {
+		return err
+	}
+	agent, rest, _ := strings.Cut(who.String(), "\n")
+	home, _, ok := strings.Cut(rest, "\n")
+	if !ok || agent == "" || !strings.HasPrefix(home, "/") {
+		agent, home = "agent", "/home/agent"
+	}
+	return runGuest(ctx, c, sandbox, api.ExecCreate{Cmd: &[]string{"sh", "-c", adoptUser, "sh", user, agent, home}, User: ptr("root")}, nil, stderr)
+}
+
+// runGuest runs a command in the running sandbox, and waits for its end.
+func runGuest(ctx context.Context, c *client.Client, sandbox string, req api.ExecCreate, stdout, stderr io.Writer) error {
+	x, err := c.CreateExec(ctx, sandbox, req)
 	if err != nil {
 		return err
 	}
-	sess, err := c.Attach(ctx, x.Id, client.AttachOptions{Stderr: stderr})
+	sess, err := c.Attach(ctx, x.Id, client.AttachOptions{Stdout: stdout, Stderr: stderr})
 	if err != nil {
 		return err
 	}
@@ -199,6 +218,17 @@ func AdoptUser(ctx context.Context, c *client.Client, sandbox, user string, stde
 		return fmt.Errorf("the command in the sandbox exited with code %d", code)
 	}
 	return nil
+}
+
+// limitedBuffer keeps the first max bytes, and drops the rest.
+type limitedBuffer struct {
+	strings.Builder
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.Builder.Write(p[:min(len(p), max(b.max-b.Len(), 0))])
+	return len(p), nil
 }
 
 // SetupLabel returns the value of LabelSetup for a new sandbox with the setup
