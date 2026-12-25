@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 )
@@ -152,7 +153,28 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 			sb.SSHAgent = &c
 		}
 	}
+	upgradeShell(sb, &f.Agent)
 	return sb, f.Agent, nil
+}
+
+// oldShellCommand is the command of the shell agent in the state files of
+// earlier versions. It gave no argument to the shell.
+var oldShellCommand = []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
+
+// upgradeShell replaces the command of the shell agent of an earlier version.
+// With the old command, a run with arguments would start a shell that ignores
+// them and gives the exit code 0. The arguments that the sandbox keeps had no
+// effect before. The user gave them for this shell, so they have an effect
+// from now on, as in a new sandbox, and a warning tells it.
+func upgradeShell(sb *Sandbox, ag *agentState) {
+	if !slices.Equal(ag.Command, oldShellCommand) {
+		return
+	}
+	ag.Command = agents.ShellCommand()
+	if len(sb.AgentArgs) > 0 {
+		sb.Warnings = append(sb.Warnings, "The shell now gets the agent arguments of the sandbox at each start. An earlier version of Sandpit ignored them. "+
+			"To see them, run: sandpit inspect "+sb.Name+". To remove them, make the sandbox again with no arguments.")
+	}
 }
 
 // readState reads the state file of a sandbox folder. It returns an error
