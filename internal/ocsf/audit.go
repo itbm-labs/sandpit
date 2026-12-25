@@ -19,7 +19,8 @@ import (
 //   - every other record (forward, transparent, tcp, mirror, host-port, udp,
 //     icmp): 4001 Network Activity.
 //
-// A record with a decision other than "allow" maps as a deny.
+// A record with a decision other than "allow" maps as a deny. A summary record
+// has the attributes count, start_time and end_time of an aggregate record.
 func FromAudit(r audit.Record, m Meta) Record {
 	return fromAudit(r, m, source{logName: LogPolicy})
 }
@@ -63,6 +64,13 @@ func fromAudit(r audit.Record, m Meta, src source) Record {
 		rec = newRecord(ClassNetworkActivity, activity, "", r.Time, m, src)
 		networkFields(&rec, r, m, allow)
 		rec.Unmapped = &Unmapped{Sandpit: baseExtra(r)}
+	}
+	if r.Count > 0 {
+		// A summary record is an aggregate record of OCSF.
+		rec.Count = r.Count
+		if start := r.Since.UnixMilli(); start > 0 && start <= rec.Time {
+			rec.StartTime, rec.EndTime = start, rec.Time
+		}
 	}
 	return rec.finish()
 }

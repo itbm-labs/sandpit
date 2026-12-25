@@ -101,6 +101,34 @@ func TestPolicyRuleWarnings(t *testing.T) {
 	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/policy/rules", map[string]any{"decision": "allow", "kind": "network", "hosts": []string{"localhost:3000"}})
 }
 
+// The history and the events have the count of the summary records, and an
+// ordinary record has no such field.
+func TestPolicyLogSummaryRecords(t *testing.T) {
+	h := newHarness(t)
+	h.withFakeManager()
+	since := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	lim := audit.NewLimiter(h.aud, audit.DefaultLimits(), nil)
+	h.aud.Write(audit.Record{Time: since, Sandbox: "sb1", Host: "a.example.com", Port: 443, PathType: audit.PathForward, Decision: "deny", RuleID: "preset:default-deny"})
+	for range 60 {
+		lim.Write(audit.Record{Sandbox: "sb1", Host: "loop.example", Port: 443, PathType: audit.PathForward, Decision: "deny", RuleID: "preset:default-deny"})
+	}
+	// The query writes the open summary first.
+	var recs []map[string]any
+	h.expect(http.StatusOK, "GET", "/v1/policy/log", nil, &recs)
+	if len(recs) != 12 {
+		t.Fatalf("%d records, want 12", len(recs))
+	}
+	if _, ok := recs[0]["count"]; ok || recs[0]["since"] != nil {
+		t.Errorf("record %v", recs[0])
+	}
+	if last := recs[11]; last["host"] != "loop.example" || last["count"] != float64(50) || last["since"] == nil {
+		t.Errorf("summary %v", last)
+	}
+	if ocsf := getOCSFLog(t, h, ""); len(ocsf) != 12 {
+		t.Errorf("%d OCSF records", len(ocsf))
+	}
+}
+
 func TestPolicyLogFilter(t *testing.T) {
 	h := newHarness(t)
 	h.withFakeManager()

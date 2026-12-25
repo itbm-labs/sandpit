@@ -160,7 +160,7 @@ var approvalShape = fields("id", "kind", "sandbox", "host", "ip", "port", "path_
 var shapes = map[string]shape{
 	events.TypeSandboxState: fields("id", "name", "state", "error"),
 	events.TypeNetworkDecision: fields("time", "sandbox", "host", "ip", "port", "path_type", "decision", "rule_id", "reason", "kind",
-		"bytes_sent", "bytes_received", "duration_ms", "method", "path", "status", "mcp_server", "mcp_tool", "mcp_method"),
+		"bytes_sent", "bytes_received", "duration_ms", "method", "path", "status", "count", "since", "mcp_server", "mcp_tool", "mcp_method"),
 	events.TypeApprovalRequested: approvalShape,
 	events.TypeApprovalResolved:  approvalShape,
 	events.TypeAlert:             fields("kind", "message").with("details", field{kind: dict}),

@@ -116,6 +116,9 @@ type Record struct {
 	TypeUID       int64  `json:"type_uid"`
 	TypeName      string `json:"type_name"`
 	Time          int64  `json:"time"`
+	Count         int    `json:"count,omitempty"`
+	StartTime     int64  `json:"start_time,omitempty"`
+	EndTime       int64  `json:"end_time,omitempty"`
 	SeverityID    int    `json:"severity_id"`
 	Severity      string `json:"severity"`
 	Message       string `json:"message,omitempty"`

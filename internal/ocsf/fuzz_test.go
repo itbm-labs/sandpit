@@ -57,18 +57,19 @@ func walkStrings(v any, fn func(string)) {
 func FuzzFromAudit(f *testing.F) {
 	for _, r := range goldenAudit {
 		f.Add(r.Sandbox, r.Host, r.IP, r.Port, string(r.PathType), r.Decision, r.RuleID, r.Reason, r.Kind,
-			r.BytesSent, r.BytesReceived, r.DurationMS, r.Method, r.Path, r.Status, r.MCPServer, r.MCPTool, r.MCPMethod)
+			r.BytesSent, r.BytesReceived, r.DurationMS, r.Method, r.Path, r.Status, r.MCPServer, r.MCPTool, r.MCPMethod, r.Count, int64(r.Time.Sub(r.Since)))
 	}
 	f.Add("", "\xff\x00", "::ffff:1.2.3.4%eth0", uint16(65535), "dns", "allow", "org:x", "‮", "credential-misuse",
-		int64(-1), int64(1<<62), int64(-5), "get", "/a?b#c", 99999, "", "", "")
+		int64(-1), int64(1<<62), int64(-5), "get", "/a?b#c", 99999, "", "", "", -1, int64(-1))
 	f.Fuzz(func(t *testing.T, sandbox, host, ip string, port uint16, pathType, decision, ruleID, reason, kind string,
-		sent, received, duration int64, method, path string, status int, server, tool, mcpMethod string) {
+		sent, received, duration int64, method, path string, status int, server, tool, mcpMethod string, count int, age int64) {
 		r := audit.Record{
 			Time: time.Unix(1772359200, 5).UTC(), Sandbox: sandbox, Host: host, IP: ip, Port: port,
 			PathType: audit.PathType(pathType), Decision: decision, RuleID: ruleID, Reason: reason, Kind: kind,
 			BytesSent: sent, BytesReceived: received, DurationMS: duration, Method: method, Path: path, Status: status,
-			MCPServer: server, MCPTool: tool, MCPMethod: mcpMethod,
+			MCPServer: server, MCPTool: tool, MCPMethod: mcpMethod, Count: count,
 		}
+		r.Since = r.Time.Add(-time.Duration(age))
 		rec := FromAudit(r, testMeta)
 		checkFuzzRecord(t, rec)
 		if rec.HTTPRequest != nil && rec.HTTPRequest.URL != nil && strings.ContainsAny(rec.HTTPRequest.URL.Path, "?#") {

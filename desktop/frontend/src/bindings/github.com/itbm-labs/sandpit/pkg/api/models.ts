@@ -1019,13 +1019,26 @@ export interface Mount {
 }
 
 /**
- * NetworkRecord defines model for NetworkRecord.
+ * NetworkRecord A decision about a connection, a request or a DNS query. For a sandbox
+ * that makes the same denied connection again and again, the log has the
+ * first records of each minute, and then one summary record with
+ * `count`.
  */
 export interface NetworkRecord {
     "bytes_received"?: number | null;
     "bytes_sent"?: number | null;
+
+    /**
+     * Count The number of records that this summary record stands for. A record
+     * with no `count` is one decision.
+     */
+    "count"?: number | null;
     "decision": NetworkRecordDecision;
     "duration_ms"?: number | null;
+
+    /**
+     * Host The host name. `*` in a summary record for more than one host.
+     */
     "host": string;
     "ip"?: string | null;
 
@@ -1068,6 +1081,11 @@ export interface NetworkRecord {
     "reason"?: string | null;
     "rule_id": string;
     "sandbox": string;
+
+    /**
+     * Since The time of the first record that a summary record stands for.
+     */
+    "since"?: string | null;
     "status"?: number | null;
     "time": string;
 }

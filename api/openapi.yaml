@@ -3107,11 +3107,18 @@ components:
       enum: [forward, intercepted, transparent, tcp, dns, mirror, mcp, host-port, udp, icmp]
     NetworkRecord:
       type: object
+      description: |
+        A decision about a connection, a request or a DNS query. For a sandbox
+        that makes the same denied connection again and again, the log has the
+        first records of each minute, and then one summary record with
+        `count`.
       required: [time, sandbox, host, port, path_type, decision, rule_id]
       properties:
         time: {type: string, format: date-time}
         sandbox: {type: string}
-        host: {type: string}
+        host:
+          type: string
+          description: "The host name. `*` in a summary record for more than one host."
         ip: {type: string}
         port: {type: integer}
         path_type: {$ref: "#/components/schemas/PathType"}
@@ -3125,6 +3132,12 @@ components:
         method: {type: string}
         path: {type: string}
         status: {type: integer}
+        count:
+          type: integer
+          description: |
+            The number of records that this summary record stands for. A record
+            with no `count` is one decision.
+        since: {type: string, format: date-time, description: "The time of the first record that a summary record stands for."}
         mcp_server: {type: string, description: "The MCP server of an `mcp` record, as `<scope>/<name>`."}
         mcp_tool: {type: string, description: "The tool of a `tools/call` request of an `mcp` record."}
         mcp_method: {type: string, description: "The MCP method of an `mcp` record, for example `tools/call`."}

@@ -2543,10 +2543,17 @@ export interface components {
          * @enum {string}
          */
         PathType: "forward" | "intercepted" | "transparent" | "tcp" | "dns" | "mirror" | "mcp" | "host-port" | "udp" | "icmp";
+        /**
+         * @description A decision about a connection, a request or a DNS query. For a sandbox
+         *     that makes the same denied connection again and again, the log has the
+         *     first records of each minute, and then one summary record with
+         *     `count`.
+         */
         NetworkRecord: {
             /** Format: date-time */
             time: string;
             sandbox: string;
+            /** @description The host name. `*` in a summary record for more than one host. */
             host: string;
             ip?: string;
             port: number;
@@ -2566,6 +2573,16 @@ export interface components {
             method?: string;
             path?: string;
             status?: number;
+            /**
+             * @description The number of records that this summary record stands for. A record
+             *     with no `count` is one decision.
+             */
+            count?: number;
+            /**
+             * Format: date-time
+             * @description The time of the first record that a summary record stands for.
+             */
+            since?: string;
             /** @description The MCP server of an `mcp` record, as `<scope>/<name>`. */
             mcp_server?: string;
             /** @description The tool of a `tools/call` request of an `mcp` record. */

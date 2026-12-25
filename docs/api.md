@@ -825,6 +825,12 @@ reached the gateway:
 - `host-port` is a connection from a guest port to a host port of a kit
   (`host-port@1`).
 
+A record with `count` is a summary record. It stands for `count` records
+since the time `since`, that the log does not have. Its host is `*` when
+these records are for more than one host. A client that does not know these
+fields can show the record as usual, because the `reason` also tells the
+number. See [Many records](network-policy.md#many-records).
+
 `GET /v1/policy/log/ocsf` gives the same records as JSON lines
 (`application/x-ndjson`), one OCSF 1.10.0 record on each line, oldest
 first. It takes `sandbox`, `decision`, `since`, `until`, `host`, `rule` and

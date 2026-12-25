@@ -538,6 +538,8 @@ func apiRecord(r audit.Record) api.NetworkRecord {
 		Method:        ptrIf(r.Method),
 		Path:          ptrIf(r.Path),
 		Status:        ptrIf(r.Status),
+		Count:         ptrIf(r.Count),
+		Since:         ptrIf(r.Since),
 	}
 	fillRecordMCP(&out, r)
 	return out

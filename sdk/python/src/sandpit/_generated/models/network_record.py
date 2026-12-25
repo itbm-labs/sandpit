@@ -16,36 +16,43 @@ T = TypeVar("T", bound="NetworkRecord")
 
 @_attrs_define
 class NetworkRecord:
-    """
-    Attributes:
-        time (datetime.datetime):
-        sandbox (str):
-        host (str):
-        port (int):
-        path_type (PathType): How the connection reached the gateway. `mirror` is a request of the
-            guest to the registry mirror (`registry.sandpit.internal:5000`).
-            `mcp` is a record of the MCP gateway: a connection of the daemon to
-            a remote MCP server for the sandbox, or a record of the kind
-            `mcp-call` for a tool call, a prompt or a resource read. A guest
-            request to `mcp.sandpit.internal:8811` itself gets no record. A
-            refused one has the path type `tcp` or `forward`. `host-port` is a
-            connection from a guest port to a host port of a kit
-            (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
-            `icmp` is dropped ICMP echo requests (`ping`).
-        decision (NetworkRecordDecision):
-        rule_id (str):
-        ip (str | Unset):
-        reason (str | Unset):
-        kind (str | Unset): `network`, or `credential-misuse` for a blocked secret.
-        bytes_sent (int | Unset):
-        bytes_received (int | Unset):
-        duration_ms (int | Unset):
-        method (str | Unset):
-        path (str | Unset):
-        status (int | Unset):
-        mcp_server (str | Unset): The MCP server of an `mcp` record, as `<scope>/<name>`.
-        mcp_tool (str | Unset): The tool of a `tools/call` request of an `mcp` record.
-        mcp_method (str | Unset): The MCP method of an `mcp` record, for example `tools/call`.
+    """A decision about a connection, a request or a DNS query. For a sandbox
+    that makes the same denied connection again and again, the log has the
+    first records of each minute, and then one summary record with
+    `count`.
+
+        Attributes:
+            time (datetime.datetime):
+            sandbox (str):
+            host (str): The host name. `*` in a summary record for more than one host.
+            port (int):
+            path_type (PathType): How the connection reached the gateway. `mirror` is a request of the
+                guest to the registry mirror (`registry.sandpit.internal:5000`).
+                `mcp` is a record of the MCP gateway: a connection of the daemon to
+                a remote MCP server for the sandbox, or a record of the kind
+                `mcp-call` for a tool call, a prompt or a resource read. A guest
+                request to `mcp.sandpit.internal:8811` itself gets no record. A
+                refused one has the path type `tcp` or `forward`. `host-port` is a
+                connection from a guest port to a host port of a kit
+                (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+                `icmp` is dropped ICMP echo requests (`ping`).
+            decision (NetworkRecordDecision):
+            rule_id (str):
+            ip (str | Unset):
+            reason (str | Unset):
+            kind (str | Unset): `network`, or `credential-misuse` for a blocked secret.
+            bytes_sent (int | Unset):
+            bytes_received (int | Unset):
+            duration_ms (int | Unset):
+            method (str | Unset):
+            path (str | Unset):
+            status (int | Unset):
+            count (int | Unset): The number of records that this summary record stands for. A record
+                with no `count` is one decision.
+            since (datetime.datetime | Unset): The time of the first record that a summary record stands for.
+            mcp_server (str | Unset): The MCP server of an `mcp` record, as `<scope>/<name>`.
+            mcp_tool (str | Unset): The tool of a `tools/call` request of an `mcp` record.
+            mcp_method (str | Unset): The MCP method of an `mcp` record, for example `tools/call`.
     """
 
     time: datetime.datetime
@@ -64,6 +71,8 @@ class NetworkRecord:
     method: str | Unset = UNSET
     path: str | Unset = UNSET
     status: int | Unset = UNSET
+    count: int | Unset = UNSET
+    since: datetime.datetime | Unset = UNSET
     mcp_server: str | Unset = UNSET
     mcp_tool: str | Unset = UNSET
     mcp_method: str | Unset = UNSET
@@ -102,6 +111,12 @@ class NetworkRecord:
 
         status = self.status
 
+        count = self.count
+
+        since: str | Unset = UNSET
+        if not isinstance(self.since, Unset):
+            since = self.since.isoformat()
+
         mcp_server = self.mcp_server
 
         mcp_tool = self.mcp_tool
@@ -139,6 +154,10 @@ class NetworkRecord:
             field_dict["path"] = path
         if status is not UNSET:
             field_dict["status"] = status
+        if count is not UNSET:
+            field_dict["count"] = count
+        if since is not UNSET:
+            field_dict["since"] = since
         if mcp_server is not UNSET:
             field_dict["mcp_server"] = mcp_server
         if mcp_tool is not UNSET:
@@ -183,6 +202,15 @@ class NetworkRecord:
 
         status = d.pop("status", UNSET)
 
+        count = d.pop("count", UNSET)
+
+        _since = d.pop("since", UNSET)
+        since: datetime.datetime | Unset
+        if isinstance(_since, Unset):
+            since = UNSET
+        else:
+            since = datetime.datetime.fromisoformat(_since)
+
         mcp_server = d.pop("mcp_server", UNSET)
 
         mcp_tool = d.pop("mcp_tool", UNSET)
@@ -206,6 +234,8 @@ class NetworkRecord:
             method=method,
             path=path,
             status=status,
+            count=count,
+            since=since,
             mcp_server=mcp_server,
             mcp_tool=mcp_tool,
             mcp_method=mcp_method,
