@@ -735,7 +735,7 @@ These are the fuzz targets of phase 1:
 | `internal/guestproto` | `FuzzReadTyped` |
 | `internal/helperproto` | `FuzzReadJSON` |
 | `internal/policy` | `FuzzDecide`, `FuzzParseFile`, `FuzzParsePattern` |
-| `internal/sandbox` | `FuzzCheckGuestPath`, `FuzzCleanText`, `FuzzParseExecID`, `FuzzParseState`, `FuzzPlausibleBranch`, `FuzzSanitizeName`, `FuzzValidateName` |
+| `internal/sandbox` | `FuzzCheckGuestPath`, `FuzzCleanText`, `FuzzParseExecID`, `FuzzParseState`, `FuzzPlausibleBranch`, `FuzzReadLoose`, `FuzzSanitizeName`, `FuzzValidateName` |
 | `internal/server` | `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit` |
 | `internal/templates/unpack` | `FuzzCleanName`, `FuzzTar` |
 | `internal/userns` | `FuzzParseSubIDs` |

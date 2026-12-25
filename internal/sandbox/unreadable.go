@@ -1,16 +1,23 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"iter"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // A sandbox whose state file the manager cannot read, for example because
@@ -30,18 +37,83 @@ var errNoStateFile = errors.New("the state file is missing, but the sandbox runs
 // errStateUnreadable refuses a change of the state of such a sandbox.
 var errStateUnreadable = errors.New("the daemon cannot read the state file, so it does not change it")
 
-// looseState has the fields of a state file that help the user to know a
-// sandbox. The decoder fills the fields that it can read.
-type looseState struct {
-	Sandbox struct {
-		Name      string      `json:"name"`
-		Agent     string      `json:"agent"`
-		Workspace string      `json:"workspace"`
-		Mode      Mode        `json:"mode"`
-		Backend   string      `json:"backend"`
-		Template  TemplateRef `json:"template"`
-		CreatedAt time.Time   `json:"created_at"`
-	} `json:"sandbox"`
+// looseSandbox has the fields of a state file that help the user to know a
+// sandbox.
+type looseSandbox struct {
+	Name      string      `json:"name"`
+	Agent     string      `json:"agent"`
+	Workspace string      `json:"workspace"`
+	Mode      Mode        `json:"mode"`
+	Backend   string      `json:"backend"`
+	Template  TemplateRef `json:"template"`
+	CreatedAt time.Time   `json:"created_at"`
+}
+
+// stateNameLine is the line with the name of the sandbox in a state file
+// that encodeState made. No other name has this indentation.
+var stateNameLine = regexp.MustCompile(`(?m)^    "name": "([^"\\\n]*)",?\r?$`)
+
+// readLoose returns the fields of a state file that it can read. A field
+// with another type stays empty. When the file is damaged or cut, readLoose
+// uses the fields before the damage, and it finds the name also after the
+// damage: the policy rules and the secrets of the sandbox have that name.
+func readLoose(data []byte) looseSandbox {
+	var f struct {
+		Sandbox looseSandbox `json:"sandbox"`
+	}
+	var serr *json.SyntaxError
+	if err := json.Unmarshal(data, &f); !errors.As(err, &serr) {
+		return f.Sandbox
+	}
+	var out looseSandbox
+	d := json.NewDecoder(bytes.NewReader(data))
+	for key := range objectKeys(d) {
+		var v json.RawMessage
+		if key != "sandbox" {
+			if d.Decode(&v) != nil {
+				break
+			}
+			continue
+		}
+		fields := map[string]json.RawMessage{}
+		for key := range objectKeys(d) {
+			if d.Decode(&v) != nil {
+				break
+			}
+			fields[key] = slices.Clone(v)
+		}
+		if b, err := json.Marshal(fields); err == nil {
+			_ = json.Unmarshal(b, &out)
+		}
+		break
+	}
+	// The damage can be in the digest too. With no digest, the manager
+	// keeps all templates.
+	out.Template.Digest = ""
+	if validateName(out.Name) != nil {
+		if g := stateNameLine.FindSubmatch(data); g != nil {
+			out.Name = string(g[1])
+		}
+	}
+	return out
+}
+
+// objectKeys reads the start of a JSON object from d, then each key. The
+// loop body reads the value of the key. The loop ends at the end of the
+// object or at an error.
+func objectKeys(d *json.Decoder) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if t, err := d.Token(); err != nil || t != json.Delim('{') {
+			return
+		}
+		for d.More() {
+			t, err := d.Token()
+			key, ok := t.(string)
+			if err != nil || !ok || !yield(key) {
+				return
+			}
+		}
+	}
 }
 
 // unreadableSandbox returns the sandbox of the state file in dir that
@@ -72,10 +144,7 @@ func unreadableSandbox(dir, id string, cause error) *Sandbox {
 	if err != nil {
 		return sb
 	}
-	var l looseState
-	// The error is cause, or a part of it.
-	_ = json.Unmarshal(data, &l)
-	s := &l.Sandbox
+	s := readLoose(data)
 	if validateName(s.Name) == nil {
 		sb.Name = s.Name
 	}
@@ -115,13 +184,14 @@ func (m *manager) addUnreadable(id string, cause error) {
 }
 
 // removeUnreadable is doRemove for a sandbox whose state file the manager
-// cannot read. The caller holds the operation lock of e.
-func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) error {
+// cannot read. It returns the warnings of a remove that succeeds. The caller
+// holds the operation lock of e.
+func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) ([]string, error) {
 	m.setState(e, StateRemoving, "")
-	fail := func(format string, args ...any) error {
+	fail := func(format string, args ...any) ([]string, error) {
 		xerr := newError(CodeInternal, "Try again: sandpit rm -f "+sb.ID, format, args...)
 		m.setState(e, StateError, xerr.Message)
-		return xerr
+		return nil, xerr
 	}
 	// The file does not always tell the backend.
 	drvs := m.drivers
@@ -175,5 +245,59 @@ func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) e
 	m.publishState(sb.ID, sb.Name, stateRemoved, "")
 	// The template of the sandbox was perhaps not known.
 	m.goBackground(m.pruneTemplates)
-	return nil
+	if sb.Name != sb.ID {
+		return nil, nil
+	}
+	return m.lostScopesWarning(sb.ID), nil
+}
+
+// maxLostScopes limits the names in the warning of lostScopesWarning.
+const maxLostScopes = 10
+
+// lostScopesWarning returns a warning after the remove of the sandbox id,
+// whose name the manager does not know, or nil. Its rules and secrets are
+// perhaps in one of the scopes that belong to no sandbox. A new sandbox with
+// that name would get them, so the user must decide.
+func (m *manager) lostScopesWarning(id string) []string {
+	scopes := map[string]bool{}
+	if m.pol != nil {
+		for _, r := range m.pol.Rules("", false) {
+			scopes[r.Sandbox] = true
+		}
+	}
+	if m.custom != nil {
+		for _, c := range m.custom.List() {
+			scopes[c.Scope] = true
+		}
+	}
+	if m.sec != nil {
+		list, err := m.sec.List()
+		if err != nil {
+			m.log.Warn("cannot list the secrets after the remove of a sandbox with an unknown name", "id", id, "err", cleanText(err.Error(), maxErrText))
+		}
+		for _, en := range list {
+			scopes[en.Scope] = true
+		}
+	}
+	delete(scopes, "")
+	delete(scopes, secrets.ScopeGlobal)
+	m.mu.Lock()
+	for name := range m.byName {
+		delete(scopes, name)
+	}
+	m.mu.Unlock()
+	if len(scopes) == 0 {
+		return nil
+	}
+	names := slices.Sorted(maps.Keys(scopes))
+	for i, n := range names {
+		names[i] = cleanText(n, maxNameLen)
+	}
+	list := strings.Join(names[:min(len(names), maxLostScopes)], ", ")
+	if n := len(names) - maxLostScopes; n > 0 {
+		list += fmt.Sprintf(" and %d more", n)
+	}
+	return []string{"The daemon could not read the name of sandbox " + id + ", so it did not remove the policy rules and the secrets of that name. " +
+		"These names have rules or secrets, but no sandbox: " + list + ". A new sandbox with such a name gets them. " +
+		"To remove them, run: sandpit policy rm --sandbox NAME, and: sandpit secret rm SECRET --sandbox NAME"}
 }

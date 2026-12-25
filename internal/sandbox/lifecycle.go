@@ -790,7 +790,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if !force {
 			return nil, checkRepair(sb)
 		}
-		return nil, m.removeUnreadable(ctx, e, sb)
+		return m.removeUnreadable(ctx, e, sb)
 	}
 	m.mu.Lock()
 	rt := e.rt

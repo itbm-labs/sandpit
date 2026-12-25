@@ -528,9 +528,12 @@ the sandboxes.
 The manager lists a sandbox whose state file it cannot read
 (`internal/sandbox/unreadable.go`). It never writes that file, because a
 newer version or a person can still read it. It keeps the templates while it
-does not know which template such a sandbox uses. A folder with no state
-file whose helper runs is in the list too. A folder with no state file and
-no helper is left over, and the manager removes it.
+does not know which template such a sandbox uses. It reads the name also
+from a file that is damaged or cut (`readLoose`), because the policy rules
+and the secrets have that name. When it finds no name, a forced remove gives
+a warning with the names that have rules or secrets, but no sandbox. A folder
+with no state file whose helper runs is in the list too. A folder with no
+state file and no helper is left over, and the manager removes it.
 
 ### Left-over files
 

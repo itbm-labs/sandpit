@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -559,6 +562,132 @@ func TestUnreadableState(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A forced remove of a sandbox with a damaged state file removes the policy
+// rules and the secrets of its name. When the file has no name any more, the
+// remove tells which rules and secrets belong to no sandbox.
+func TestUnreadableScope(t *testing.T) {
+	nameLine := []byte(`    "name": "leak",`)
+	for _, tc := range []struct {
+		name   string
+		damage func([]byte) []byte
+		known  bool
+	}{
+		{"cut after the name", func(b []byte) []byte { return b[:bytes.Index(b, nameLine)+len(nameLine)+30] }, true},
+		{"cut near the end", func(b []byte) []byte { return b[:len(b)-20] }, true},
+		{"bad byte near the end", func(b []byte) []byte { b[len(b)-10] = 0; return b }, true},
+		{"bad bytes before the name", func(b []byte) []byte { clear(b[:20]); return b }, true},
+		{"cut in the name", func(b []byte) []byte { return b[:bytes.Index(b, nameLine)+len(nameLine)-3] }, false},
+		{"zero bytes", func(b []byte) []byte { clear(b); return b }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			custom, err := credentials.OpenCustomStore("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			withCustom := func(_ *testEnv, o *Options) { o.CustomSecrets = custom }
+			te := newTestEnv(t, withCustom)
+			te.create(CreateRequest{Agent: "shell", Name: "good", Workspace: workspaceDir(t, "good")})
+			sb := te.create(CreateRequest{Agent: "shell", Name: "leak"})
+			for _, name := range []string{"good", "leak"} {
+				if _, err := te.pol.AddRule(policy.Rule{Sandbox: name, Action: policy.Allow, Kind: policy.KindNetwork, Hosts: []string{"x.example"}}); err != nil {
+					t.Fatal(err)
+				}
+				if err := te.sec.Set(name, "openai", []byte("value")); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := custom.Put(credentials.Custom{Scope: name, Name: "mykey", Host: "api.example.com", Prefix: credentials.DefaultCustomPrefix}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := te.sec.Set(secrets.ScopeGlobal, "openai", []byte("value")); err != nil {
+				t.Fatal(err)
+			}
+			if err := te.m.Close(); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(te.paths.SandboxDataDir(sb.ID), stateFileName)
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, tc.damage(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			o := te.options()
+			withCustom(te, &o)
+			te.open(o)
+			got := te.get(sb.ID)
+			if (got.Name == "leak") != tc.known || got.Template.Digest != "" {
+				t.Errorf("the sandbox has the name %q and the template %+v", got.Name, got.Template)
+			}
+
+			op := te.mustOp(te.m.Remove(bg, sb.ID, true))
+			var warnings []string
+			if op.Sandbox != nil {
+				warnings = op.Sandbox.Warnings
+			}
+			left := func(name string) (n int) {
+				for _, r := range te.pol.Rules("", false) {
+					if r.Sandbox == name {
+						n++
+					}
+				}
+				for _, c := range custom.List() {
+					if c.Scope == name {
+						n++
+					}
+				}
+				if _, err := te.sec.Get(name, "openai"); err == nil {
+					n++
+				}
+				return n
+			}
+			if left("good") != 3 || left(secrets.ScopeGlobal) != 1 {
+				t.Error("the remove changed the rules or the secrets of another scope")
+			}
+			switch {
+			case tc.known && (len(warnings) != 0 || left("leak") != 0):
+				t.Errorf("%d rules and secrets stay, warnings %q", left("leak"), warnings)
+			case !tc.known && (len(warnings) != 1 || !strings.Contains(warnings[0], "no sandbox: leak. ") || strings.Contains(warnings[0], "good")):
+				t.Errorf("warnings %q", warnings)
+			}
+		})
+	}
+}
+
+func FuzzReadLoose(f *testing.F) {
+	sb := &Sandbox{ID: "0123456789ab", Name: "web", Agent: "claude", Mode: ModeDirect, Workspace: "/w", Template: TemplateRef{Ref: "x:1", Digest: "sha256:1"}}
+	data, err := encodeState(sb, agentState{Env: map[string]string{"name": "other"}})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(data)
+	f.Add(data[:120])
+	f.Add([]byte(`{"sandbox": {"name": "a", "name": 7, "template": []}, "x`))
+	f.Add([]byte(`{"sandbox": [{"name": "a"}]} {`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		got := readLoose(data)
+		if !json.Valid(data) && got.Template.Digest != "" {
+			t.Errorf("a damaged file gives the digest %q", got.Template.Digest)
+		}
+		// Each cut after the line of the name keeps the name.
+		if sb, _, err := parseState(data, "0123456789ab"); err == nil {
+			if got.Name != sb.Name || got.Agent != sb.Agent {
+				t.Errorf("name %q, agent %q, want %q, %q", got.Name, got.Agent, sb.Name, sb.Agent)
+			}
+			good, err := encodeState(sb, agentState{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := bytes.Index(good, []byte("\n    \"name\": ")) + 1
+			at += bytes.IndexByte(good[at:], '\n')
+			if got := readLoose(good[:at]); got.Name != sb.Name {
+				t.Errorf("the cut file gives the name %q, want %q", got.Name, sb.Name)
+			}
+		}
+	})
 }
 
 // The daemon keeps the templates while it does not know which one a sandbox

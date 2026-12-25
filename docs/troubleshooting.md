@@ -269,11 +269,23 @@ the sandbox runs, it keeps running with no network.
   install that version again.
 - When a disk error damaged the file, restore it from a backup, and restart
   the daemon.
-- Else, remove the sandbox. This stops the sandbox, and removes its disk:
+- Else, remove the sandbox. This stops the sandbox, and removes its disk,
+  its policy rules and its secrets:
 
   ```console
   $ sandpit rm -f ID
   ```
+
+When the file has no name that the daemon can read, the remove keeps the
+rules and the secrets of that name. A warning then lists the names that have
+rules or secrets, but no sandbox. A new sandbox with such a name gets them.
+To remove them, run:
+
+```console
+$ sandpit policy rm --sandbox NAME
+$ sandpit secret ls
+$ sandpit secret rm SECRET --sandbox NAME
+```
 
 ## The libkrun backend does not work
 
