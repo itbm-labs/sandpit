@@ -15,11 +15,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/neterr"
 	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
@@ -628,6 +630,20 @@ func TestReverserUDPSmallBuffer(t *testing.T) {
 	}
 }
 
+// refusedConn counts the reads that fail because no service listens.
+type refusedConn struct {
+	net.Conn
+	refused *atomic.Int32
+}
+
+func (c *refusedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if neterr.Is(err, syscall.ECONNREFUSED) {
+		c.refused.Add(1)
+	}
+	return n, err
+}
+
 // A UDP flow with no service on the host port stays open: a later
 // datagram reaches the service when it runs.
 func TestReverserUDPNoService(t *testing.T) {
@@ -640,14 +656,30 @@ func TestReverserUDPNoService(t *testing.T) {
 
 	g := newRevGuest()
 	res := newResults()
-	r := newReverser(t, reverseSession(t, g), ReverseOptions{Done: res.done})
+	var refused atomic.Int32
+	r := newReverser(t, reverseSession(t, g), ReverseOptions{
+		Done: res.done,
+		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			var d net.Dialer
+			c, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &refusedConn{Conn: c, refused: &refused}, nil
+		},
+	})
 	openReverse(t, r, ReverseMapping{Proto: guestproto.ReverseUDP, GuestPort: 53, HostPort: port})
 	c := g.nextCall(t)
 	c.accept(t)
-	if err := WriteDatagram(c.st, []byte("lost")); err != nil {
-		t.Fatal(err)
-	}
-	// The ICMP error of the first datagram does not end the flow.
+	// The ICMP error of a datagram does not end the flow. The kernel can
+	// give the error to the next write in place of the read, so the guest
+	// sends until the read fails. On Windows, Go turns the error off.
+	waittest.Until(t, "the host refuses a datagram", func() bool {
+		if err := WriteDatagram(c.st, []byte("lost")); err != nil {
+			t.Fatal(err)
+		}
+		return refused.Load() > 0 || runtime.GOOS == "windows"
+	})
 	pc2, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
 	if err != nil {
 		t.Skipf("cannot listen on the port again: %v", err)
