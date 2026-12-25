@@ -473,6 +473,8 @@ func TestAgentLogLateReplay(t *testing.T) {
 	}{
 		{"late", []part{{3 * logReplayWait, "one\r\ntwo\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
 		{"in parts", []part{{0, "one\r\n"}, {3 * logReplayWait, "two\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
+		{"slow", []part{{0, "one\r\n"}, {logReplayMax * 2 / 3, "two"}, {logReplayMax * 2 / 3, "\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
+		{"not at all", []part{{2 * logReplayMax, "one\r\n"}}, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
 		{"closed", []part{{0, "one\r\n"}}, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
 		{"closed at once", nil, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
 		{"another session", []part{{0, "new\r\n"}}, errAgentEnded, "", []string{"one", "two", "new"}},
@@ -485,16 +487,25 @@ func TestAgentLogLateReplay(t *testing.T) {
 				defer func() { _ = b.remove() }()
 				connect := func(end error, parts ...part) {
 					t.Helper()
-					frames, readErr := make(chan []byte), make(chan error, 1)
+					frames, readErr, done := make(chan []byte), make(chan error, 1), make(chan struct{})
+					defer close(done)
 					go func() {
 						defer close(frames)
 						for _, p := range parts {
-							time.Sleep(p.after)
-							frames <- []byte(p.data)
+							select {
+							case <-time.After(p.after):
+							case <-done:
+								return
+							}
+							select {
+							case frames <- []byte(p.data):
+							case <-done:
+								return
+							}
 						}
 						readErr <- end
 					}()
-					if err := rt.recordFrames(b, pid, frames, readErr); err != nil && err != end {
+					if err := rt.recordFrames(b, pid, frames, readErr); (err == nil) != (end == errAgentEnded) {
 						t.Fatal(err)
 					}
 				}

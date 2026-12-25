@@ -57,8 +57,9 @@ const (
 	// logTail is the number of the last bytes in logState.
 	logTail = 4 << 10
 	// logReplayWait and logReplayMax limit the wait for the output that the
-	// guest agent kept: the time with no output, and the time in all. The
-	// first one starts when the output has all that the log has already.
+	// guest agent kept: the time with no output, and the time in all. Before
+	// the output has all that the log has already, logReplayMax is the time
+	// with no output.
 	logReplayWait = 300 * time.Millisecond
 	logReplayMax  = 3 * time.Second
 
@@ -324,7 +325,7 @@ func (b *logBook) kept(run time.Time, pid int) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.loadLocked()
-	if !b.st.Run.Equal(run) || b.st.PID != pid {
+	if !b.st.Run.Equal(run) || b.st.PID != pid || b.st.Done {
 		return 0
 	}
 	return int(min(b.st.Total, agentRing))
@@ -791,9 +792,11 @@ func (rt *runtime) recordAgent(b *logBook) (done bool, err error) {
 
 	frames := make(chan []byte, 16)
 	readErr := make(chan error, 1)
+	readCtx, stop := context.WithCancel(rt.ctx)
+	defer stop()
 	go func() {
 		defer close(frames)
-		readErr <- readFrames(rt.ctx, st, frames)
+		readErr <- readFrames(readCtx, st, frames)
 	}()
 	err = rt.recordFrames(b, cmp.Or(resp.PID, pid), frames, readErr)
 	return err == nil, err
@@ -826,12 +829,18 @@ func readFrames(ctx context.Context, st net.Conn, out chan<- []byte) error {
 // recordFrames writes the output of one session to the log.
 func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readErr <-chan error) error {
 	// First the output that the guest agent kept. A guest or a host with much
-	// work can send it late or in parts, so a quiet time ends the wait only
-	// when all the output that the log has is there. The log would get these
+	// work can send it late or in parts, so the wait goes on until all the
+	// output that the log has is there. Without it, the log would get these
 	// lines two times.
 	var replay []byte
 	open, kept := true, b.kept(rt.run, pid)
-	quiet, latest := time.NewTimer(logReplayWait), time.After(logReplayMax)
+	pause := func() time.Duration {
+		if len(replay) < kept {
+			return logReplayMax
+		}
+		return logReplayWait
+	}
+	quiet, latest := time.NewTimer(pause()), time.After(logReplayMax)
 	defer quiet.Stop()
 	for wait := true; wait && open; {
 		select {
@@ -839,13 +848,16 @@ func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readE
 			if open = ok; ok {
 				replay = append(replay, p...)
 				wait = len(replay) < 2*agentRing
-				quiet.Reset(logReplayWait)
+				quiet.Reset(pause())
 			}
 		case <-quiet.C:
-			wait = len(replay) < kept
-		case <-latest:
 			wait = false
+		case <-latest:
+			wait = len(replay) < kept
 		}
+	}
+	if open && kept > 0 && len(replay) == 0 {
+		return errors.New("the guest agent did not send the output that it kept")
 	}
 	var err error
 	if !open {
