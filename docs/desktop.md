@@ -191,7 +191,7 @@ backend, state and resource use. Each row has buttons to open a terminal,
 to start or stop the sandbox, and a **More** menu. The menu opens the
 workspace folder, opens the sandbox in an editor (see
 [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
-the sandbox.
+the sandbox. While the app cannot reach the daemon, these actions are off.
 
 To find a sandbox in a long list:
 

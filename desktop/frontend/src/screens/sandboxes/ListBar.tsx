@@ -4,6 +4,7 @@
 import type { api, SandboxRow } from "../../lib/services.ts";
 import { plural } from "../../lib/format.ts";
 import { type BulkAction, bulkTargets, countStates, type ListView, MaxQuery, setListView, type StateFilter, StateFilters } from "./list.ts";
+import { Offline } from "./model.ts";
 
 export interface ListBarProps {
   /** rows are all sandboxes, before the filter. */
@@ -14,9 +15,11 @@ export interface ListBarProps {
   busy: Readonly<Record<string, string>>;
   onBulk: (action: BulkAction, targets: api.Sandbox[]) => void;
   onClear: () => void;
+  /** offline tells that the daemon does not answer: then no action can work. */
+  offline?: boolean;
 }
 
-export function ListBar({ rows, view, selected, busy, onBulk, onClear }: ListBarProps) {
+export function ListBar({ rows, view, selected, busy, onBulk, onClear, offline = false }: ListBarProps) {
   const counts = countStates(rows);
   return (
     <div className="list-bar">
@@ -54,7 +57,7 @@ export function ListBar({ rows, view, selected, busy, onBulk, onClear }: ListBar
           </option>
         ))}
       </select>
-      {selected.length > 0 ? <Bulk selected={selected} busy={busy} onBulk={onBulk} onClear={onClear} /> : null}
+      {selected.length > 0 ? <Bulk selected={selected} busy={busy} onBulk={onBulk} onClear={onClear} offline={offline} /> : null}
     </div>
   );
 }
@@ -66,7 +69,9 @@ const reasons: Record<BulkAction, string> = {
   remove: "Wait until the selected sandboxes are ready",
 };
 
-function Bulk({ selected, busy, onBulk, onClear }: Pick<ListBarProps, "selected" | "busy" | "onBulk" | "onClear">) {
+type BulkProps = Pick<ListBarProps, "selected" | "busy" | "onBulk" | "onClear"> & { offline: boolean };
+
+function Bulk({ selected, busy, onBulk, onClear, offline }: BulkProps) {
   const button = (action: BulkAction, verb: string, dots = "") => {
     const targets = bulkTargets(action, selected, busy);
     const what = plural(targets.length, "sandbox", "sandboxes");
@@ -74,9 +79,9 @@ function Bulk({ selected, busy, onBulk, onClear }: Pick<ListBarProps, "selected"
       <button
         type="button"
         className={action === "remove" ? "btn small danger" : "btn small"}
-        disabled={targets.length === 0}
+        disabled={offline || targets.length === 0}
         onClick={() => onBulk(action, targets)}
-        title={targets.length === 0 ? reasons[action] : `${verb} ${what}`}
+        title={offline ? Offline : targets.length === 0 ? reasons[action] : `${verb} ${what}`}
         data-testid={`bulk-${action}`}
       >
         {verb}

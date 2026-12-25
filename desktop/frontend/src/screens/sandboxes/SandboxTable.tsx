@@ -20,7 +20,7 @@ import { href, pathFor } from "../../lib/router.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { columnsFor, type ListView, nextSort, setListView, type SortKey } from "./list.ts";
-import { type Action, canDo, editorTitle, hostFolder, startOrStop } from "./model.ts";
+import { type Action, canDo, editorTitle, hostFolder, Offline, startOrStop } from "./model.ts";
 import "./sandboxes.css";
 
 /** JobAction is an action of the row of a job. */
@@ -50,6 +50,8 @@ export interface SandboxTableProps {
    * is on: then a sandbox with no host folder can open in an editor.
    */
   ssh?: boolean;
+  /** offline tells that the daemon does not answer: then no action can work. */
+  offline?: boolean;
 }
 
 const modeLabels: Record<string, string> = {
@@ -85,7 +87,7 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
 }
 
 export function SandboxTable(props: SandboxTableProps) {
-  const { rows, jobs, onJob, loaded, busy, onAction, view, filtered, onClearFilter, selected, onSelect, onSelectAll, ssh = false } = props;
+  const { rows, jobs, onJob, loaded, busy, onAction, view, filtered, onClearFilter, selected, onSelect, onSelectAll, ssh = false, offline = false } = props;
   const alone = jobs.filter((j) => !j.sandbox || !rows.some((r) => r.sandbox.id === j.sandbox));
   const count = rows.filter((r) => selected.has(r.sandbox.id)).length;
   const wrap = useRef<HTMLDivElement>(null);
@@ -117,7 +119,7 @@ export function SandboxTable(props: SandboxTableProps) {
         </thead>
         <tbody>
           {alone.map((j) => (
-            <JobRow key={j.id} job={j} columns={columns} onJob={onJob} />
+            <JobRow key={j.id} job={j} columns={columns} onJob={onJob} offline={offline} />
           ))}
           {rows.map((row) => (
             <Row
@@ -131,6 +133,7 @@ export function SandboxTable(props: SandboxTableProps) {
               selected={selected.has(row.sandbox.id)}
               onSelect={onSelect}
               ssh={ssh}
+              offline={offline}
             />
           ))}
           {rows.length === 0 && alone.length === 0 ? (
@@ -204,9 +207,10 @@ interface JobRowProps {
   job: JobItem;
   columns: readonly SortKey[];
   onJob: SandboxTableProps["onJob"];
+  offline: boolean;
 }
 
-function JobRow({ job, columns, onJob }: JobRowProps) {
+function JobRow({ job, columns, onJob, offline }: JobRowProps) {
   const label = jobName(job);
   const name = cleanText(label, 64);
   return (
@@ -245,7 +249,14 @@ function JobRow({ job, columns, onJob }: JobRowProps) {
         <div className="actions">
           {isDone(job) ? (
             <>
-              <button type="button" className="btn small" onClick={() => onJob("retry", job)} aria-label={`Try to create ${name} again`}>
+              <button
+                type="button"
+                className="btn small"
+                disabled={offline}
+                onClick={() => onJob("retry", job)}
+                aria-label={`Try to create ${name} again`}
+                title={offline ? Offline : undefined}
+              >
                 Try again
               </button>
               <button type="button" className="btn small" onClick={() => onJob("dismiss", job)} aria-label={`Remove ${name} from the list`}>
@@ -272,9 +283,10 @@ interface RowProps {
   selected: boolean;
   onSelect: SandboxTableProps["onSelect"];
   ssh: boolean;
+  offline: boolean;
 }
 
-function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh }: RowProps) {
+function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh, offline }: RowProps) {
   const sb = row.sandbox;
   const name = cleanText(sb.name, 64);
   const folder = hostFolder(sb);
@@ -284,6 +296,7 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
   const memLimit = sb.resources?.memory_bytes ? `Limit: ${formatBytes(sb.resources.memory_bytes)}` : undefined;
   const cpuLimit = sb.resources?.cpus ? `Limit: ${sb.resources.cpus} CPUs` : undefined;
   const act = (a: Action) => () => onAction(a, sb);
+  const can = (a: Action, viaSSH = false) => !offline && canDo(a, sb, isBusy, viaSSH);
   return (
     <tr data-testid="sandbox-row" data-id={sb.id} className={selected ? "selected" : undefined}>
       <td>
@@ -344,10 +357,10 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
           <button
             type="button"
             className="btn small"
-            disabled={!canDo("terminal", sb, isBusy)}
+            disabled={!can("terminal")}
             onClick={act("terminal")}
             aria-label={`Open a terminal in ${name}`}
-            title={canDo("terminal", sb, isBusy) ? "Open a terminal" : job ? "Wait until the sandbox runs" : "Start the sandbox first"}
+            title={offline ? Offline : can("terminal") ? "Open a terminal" : job ? "Wait until the sandbox runs" : "Start the sandbox first"}
           >
             Terminal
           </button>
@@ -357,8 +370,9 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
             <button
               type="button"
               className="btn small"
-              disabled={!canDo(toggle, sb, isBusy)}
+              disabled={!can(toggle)}
               onClick={act(toggle)}
+              title={offline ? Offline : undefined}
               aria-label={`${toggle === "stop" ? "Stop" : "Start"} ${name}`}
             >
               {toggle === "stop" ? "Stop" : "Start"}
@@ -371,16 +385,16 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
               {
                 label: "Open the folder",
                 onSelect: act("folder"),
-                disabled: !canDo("folder", sb, isBusy),
-                title: folder ? undefined : "The sandbox has no folder on the host",
+                disabled: !can("folder"),
+                title: offline ? Offline : folder ? undefined : "The sandbox has no folder on the host",
               },
               {
                 label: "Open in an editor",
                 onSelect: act("editor"),
-                disabled: !canDo("editor", sb, isBusy, ssh),
-                title: editorTitle(sb, ssh),
+                disabled: !can("editor", ssh),
+                title: offline ? Offline : editorTitle(sb, ssh),
               },
-              { label: "Remove…", onSelect: act("remove"), disabled: !canDo("remove", sb, isBusy), danger: true },
+              { label: "Remove…", onSelect: act("remove"), disabled: !can("remove"), danger: true, title: offline ? Offline : undefined },
             ]}
           />
         </div>

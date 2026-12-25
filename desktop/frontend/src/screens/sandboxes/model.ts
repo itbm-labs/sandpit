@@ -6,6 +6,9 @@ import { plural } from "../../lib/format.ts";
 
 export { defaultName } from "../../lib/names.ts";
 
+/** Offline tells why an action is not possible while the daemon does not answer. */
+export const Offline = "The Sandpit daemon is not reachable";
+
 /** PollInterval is the time between two lists of the sandboxes. */
 export const PollInterval = 3000;
 

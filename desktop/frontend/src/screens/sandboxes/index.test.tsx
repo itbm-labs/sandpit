@@ -2,6 +2,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { checkDaemon, startDaemonWatch } from "../../lib/daemon.ts";
 import { startEvents } from "../../lib/events.ts";
 import { sendEvents, mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
@@ -92,6 +93,52 @@ describe("Sandboxes screen", () => {
     expect(note.dataset.code).toBe("not_found");
     fireEvent.click(within(note).getByRole("button", { name: "Close the error message" }));
     expect(screen.queryByTestId("error-note")).toBeNull();
+  });
+
+  it("has no action while the daemon is not reachable, and forgets the error of an action after it answers", async () => {
+    startDaemonWatch();
+    renderScreen();
+    await rows();
+    fireEvent.click(box("claude-sandpit"));
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    await waitFor(() => expect(button("Refresh").disabled).toBe(false));
+    // The app does not know yet that the daemon ended.
+    mockState().daemonUp = false;
+    fireEvent.click(button("Stop claude-sandpit"));
+    const note = await screen.findByTestId("error-note");
+    expect(note.textContent).toContain("Cannot stop the sandbox");
+    expect(note.dataset.code).toBe("unavailable");
+    // The failed action makes the app look for the daemon at once.
+    await waitFor(() => expect(button("Stop claude-sandpit").disabled).toBe(true));
+    for (const name of ["Open a terminal in claude-sandpit", "Start gemini-docs", "Stop 1", "Remove 1…"]) {
+      expect(button(name).disabled, name).toBe(true);
+      expect(button(name).title, name).toBe("The Sandpit daemon is not reachable");
+    }
+    fireEvent.click(button("More actions for claude-sandpit"));
+    for (const item of screen.getAllByRole("menuitem")) {
+      expect(item.getAttribute("aria-disabled") ?? String((item as HTMLButtonElement).disabled), item.textContent).toBe("true");
+      expect(item.title).toBe("The Sandpit daemon is not reachable");
+    }
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    mockState().daemonUp = true;
+    await act(() => checkDaemon());
+    expect(screen.queryByTestId("error-note")).toBeNull();
+    expect(button("Stop claude-sandpit").disabled).toBe(false);
+    expect(button("Remove 1…").disabled).toBe(false);
+  });
+
+  it("keeps another error after the daemon answers again", async () => {
+    startDaemonWatch();
+    renderScreen();
+    await rows();
+    mockState().sandboxes = mockState().sandboxes.filter((s) => s.id !== "sb-7f3a9c");
+    fireEvent.click(within(row("sb-7f3a9c")).getByRole("button", { name: "Stop claude-sandpit" }));
+    expect((await screen.findByTestId("error-note")).dataset.code).toBe("not_found");
+    mockState().daemonUp = false;
+    await act(() => checkDaemon());
+    mockState().daemonUp = true;
+    await act(() => checkDaemon());
+    expect(screen.getByTestId("error-note").dataset.code).toBe("not_found");
   });
 
   it("lists again after a state event", async () => {

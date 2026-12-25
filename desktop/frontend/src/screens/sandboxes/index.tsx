@@ -95,6 +95,7 @@ function failureOf(action: BulkAction, total: number, failed: ReadonlyArray<{ na
 
 export default function SandboxesScreen(_props: ScreenProps) {
   const daemon = useDaemon();
+  const offline = daemon.known && !daemon.connected;
   const [rows, setRows] = useState<SandboxRow[] | null>(null);
   const [loadError, setLoadError] = useState<AppError | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -117,6 +118,14 @@ export default function SandboxesScreen(_props: ScreenProps) {
       live.current = false;
     };
   }, []);
+
+  // An action that found no daemon tells nothing new after the daemon
+  // answers again: the list then shows the state of each sandbox.
+  useEffect(() => {
+    if (daemon.connected) {
+      setFailure((f) => (f?.error.code === Codes.unavailable ? null : f));
+    }
+  }, [daemon.connected]);
 
   // The preference "Open VS Code and Cursor in the sandbox" lets a sandbox
   // with no host folder open in an editor. The Go side decides again.
@@ -151,7 +160,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
 
   // While the daemon is down, the list waits: the banner shows, and the
   // poll starts again when the daemon answers.
-  const refresh = usePoll(load, PollInterval, !daemon.known || daemon.connected);
+  const refresh = usePoll(load, PollInterval, !offline);
   useEvents(
     { types: [EventTypes.sandboxState, EventTypes.operation] },
     (ev) => {
@@ -187,7 +196,11 @@ export default function SandboxesScreen(_props: ScreenProps) {
       }
       return null;
     } catch (err) {
-      return toAppError(err);
+      const e = toAppError(err);
+      if (e.code === Codes.unavailable) {
+        void checkDaemon();
+      }
+      return e;
     } finally {
       setBusyFor(sb.id, null);
       refresh();
@@ -385,7 +398,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
       ) : (
         <>
           {rows && rows.length > 0 ? (
-            <ListBar rows={rows} view={view} selected={selected} busy={busy} onBulk={onBulk} onClear={() => setPicked(new Set())} />
+            <ListBar rows={rows} view={view} selected={selected} busy={busy} onBulk={onBulk} onClear={() => setPicked(new Set())} offline={offline} />
           ) : null}
           <SandboxTable
             rows={shown}
@@ -401,6 +414,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
             onSelect={onSelect}
             onSelectAll={onSelectAll}
             ssh={ssh}
+            offline={offline}
           />
         </>
       )}
