@@ -116,7 +116,7 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	pre, post := splitDash(cmd, args)
 	agent, paths := "", pre
 	if len(pre) > 0 && !looksLikePath(pre[0]) {
-		agent, paths = pre[0], pre[1:]
+		agent, paths = agentName(pre[0]), pre[1:]
 	}
 	req, err := a.buildCreate(cmd, f, agent, paths, nil)
 	if err != nil {
@@ -134,6 +134,11 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		return err
 	}
 	ctx := cmd.Context()
+	if agent != "" {
+		if err := a.checkAgent(ctx, c, cmd, agent); err != nil {
+			return err
+		}
+	}
 	sb, err := a.findSandbox(ctx, c, req)
 	if err != nil {
 		return err

@@ -65,7 +65,7 @@ func TestSensitiveFolderAsks(t *testing.T) {
 func TestSensitiveFolderNoInput(t *testing.T) {
 	h, home, project := sensitiveHarness(t)
 	keys := filepath.Join(home, ".ssh")
-	h.mustRun(1, "create", "claude", project, "--mount", keys+":/keys:ro")
+	h.mustRun(125, "create", "claude", project, "--mount", keys+":/keys:ro")
 	if !strings.Contains(h.errs(), "the mount "+keys) || !strings.Contains(h.errs(), "--allow-sensitive-folders") || !strings.Contains(h.errs(), "--mode mountless") {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -91,7 +91,7 @@ func TestSensitiveFolderOfDaemon(t *testing.T) {
 	h.setSecret("anthropic", nil)
 	ws := h.workspace("srv")
 	h.srv.SensitiveFolders = map[string]string{ws: "the workspace /srv has private data"}
-	h.mustRun(1, "create", "claude", ws)
+	h.mustRun(125, "create", "claude", ws)
 	if !strings.Contains(h.errs(), "the workspace /srv has private data") || !strings.Contains(h.errs(), "--allow-sensitive-folders") {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -111,7 +111,7 @@ func TestHomeHoldsSandpitFolders(t *testing.T) {
 	h.term.isTerm = true
 	h.paths.DataDir = filepath.Join(home, ".local", "share", "sandpit")
 	h.stdin = strings.NewReader("y\n")
-	h.mustRun(1, "create", "claude", home, "--allow-sensitive-folders=false")
+	h.mustRun(125, "create", "claude", home, "--allow-sensitive-folders=false")
 	if !strings.Contains(h.errs(), "It also holds the Sandpit folder") || strings.Contains(h.errs(), "[y/N]") {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -125,7 +125,7 @@ func TestEnvUpSensitiveFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wd = project
-	h.mustRun(1, "env", "up", "--yes")
+	h.mustRun(125, "env", "up", "--yes")
 	if !strings.Contains(h.errs(), "~/.ssh (SSH keys)") || len(h.srv.RequestsTo("POST", "/v1/sandboxes")) != 0 {
 		t.Errorf("stderr = %q", h.errs())
 	}

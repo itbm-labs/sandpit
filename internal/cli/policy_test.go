@@ -145,7 +145,7 @@ func TestPolicyLsRmReset(t *testing.T) {
 	}
 
 	// No terminal: the command stops and names the -f form.
-	if code := h.run("policy", "rm", "--sandbox", "box"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy rm --sandbox box -f") {
+	if code := h.run("policy", "rm", "--sandbox", "box"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy rm --sandbox box -f") {
 		t.Errorf("rm --sandbox with no terminal: exit %d, %q", code, h.errs())
 	}
 	// A terminal and a "y" answer.
@@ -165,7 +165,7 @@ func TestPolicyLsRmReset(t *testing.T) {
 	}
 	h.term.isTerm = false
 
-	if code := h.run("--no-input", "policy", "reset"); code != 1 || !strings.Contains(h.errs(), "Run: sandpit policy reset -f") {
+	if code := h.run("--no-input", "policy", "reset"); code != 125 || !strings.Contains(h.errs(), "Run: sandpit policy reset -f") {
 		t.Errorf("reset --no-input: exit %d, %q", code, h.errs())
 	}
 	// reset also removes the env rules of a scope that has no other rules.
@@ -207,11 +207,11 @@ func TestPolicyInit(t *testing.T) {
 		t.Errorf("empty answer: %s", *got.Default)
 	}
 	h.stdin = strings.NewReader("9\n")
-	if code := h.run("policy", "init"); code != 1 {
+	if code := h.run("policy", "init"); code != 125 {
 		t.Errorf("bad answer: exit %d", code)
 	}
 
-	if code := h.run("--no-input", "policy", "init"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy init --preset balanced") {
+	if code := h.run("--no-input", "policy", "init"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy init --preset balanced") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("policy", "init", "--preset", "open"); code != 125 {

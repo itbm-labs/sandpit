@@ -281,7 +281,7 @@ func TestPrune(t *testing.T) {
 
 	// With no terminal, prune needs -f.
 	r := d.Run(t, "prune")
-	if r.Code != 1 || !strings.Contains(r.Stderr, "sandpit prune -f") {
+	if r.Code != 125 || !strings.Contains(r.Stderr, "sandpit prune -f") {
 		t.Errorf("prune with no confirmation: %s", r)
 	}
 	if n := len(listJSON(t, d, "-a")); n != 3 {

@@ -153,10 +153,10 @@ func TestPolicyOrgKeygenNoPassword(t *testing.T) {
 	noSecretOutput(t, h, secretKeyLine(t, sec))
 
 	// Keygen never writes over a file.
-	if code := h.run("policy", "org", "keygen", "--no-password", "--public-key", "other.pub", "--secret-key", "acme.key"); code != 1 || !strings.Contains(h.errs(), "exists") {
+	if code := h.run("policy", "org", "keygen", "--no-password", "--public-key", "other.pub", "--secret-key", "acme.key"); code != 125 || !strings.Contains(h.errs(), "exists") {
 		t.Errorf("existing secret key: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("policy", "org", "keygen", "--no-password", "--public-key", "acme.pub", "--secret-key", "other.key"); code != 1 || !strings.Contains(h.errs(), "exists") {
+	if code := h.run("policy", "org", "keygen", "--no-password", "--public-key", "acme.pub", "--secret-key", "other.key"); code != 125 || !strings.Contains(h.errs(), "exists") {
 		t.Errorf("existing public key: exit %d, %q", code, h.errs())
 	}
 	if after, _ := os.ReadFile(secFile); string(after) != string(sec) {
@@ -184,7 +184,7 @@ func TestPolicyOrgKeygenNoPassword(t *testing.T) {
 func TestPolicyOrgKeygenErrors(t *testing.T) {
 	h := newHarness(t)
 	// No terminal and no password flag: keygen cannot ask.
-	if code := h.run("policy", "org", "keygen"); code != 1 || !strings.Contains(h.errs(), "--password-file") || !strings.Contains(h.errs(), "--no-password") {
+	if code := h.run("policy", "org", "keygen"); code != 125 || !strings.Contains(h.errs(), "--password-file") || !strings.Contains(h.errs(), "--no-password") {
 		t.Errorf("no password: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("policy", "org", "keygen", "--no-password", "--password-file", "pw"); code != 125 {
@@ -199,15 +199,15 @@ func TestPolicyOrgKeygenErrors(t *testing.T) {
 	// A password file that is empty, or has two lines, is an error that
 	// does not show the content.
 	writeTestFile(t, filepath.Join(h.wd, "empty"), []byte("\n"), 0o600)
-	if code := h.run("policy", "org", "keygen", "--password-file", "empty"); code != 1 || !strings.Contains(h.errs(), "is empty") {
+	if code := h.run("policy", "org", "keygen", "--password-file", "empty"); code != 125 || !strings.Contains(h.errs(), "is empty") {
 		t.Errorf("empty password file: exit %d, %q", code, h.errs())
 	}
 	writeTestFile(t, filepath.Join(h.wd, "two"), []byte("pw-line-one\npw-line-two\n"), 0o600)
-	if code := h.run("policy", "org", "keygen", "--password-file", "two"); code != 1 || !strings.Contains(h.errs(), "more than one line") {
+	if code := h.run("policy", "org", "keygen", "--password-file", "two"); code != 125 || !strings.Contains(h.errs(), "more than one line") {
 		t.Errorf("two lines: exit %d, %q", code, h.errs())
 	}
 	noSecretOutput(t, h, "pw-line-one", "pw-line-two")
-	if code := h.run("policy", "org", "keygen", "--password-file", "missing"); code != 1 || !strings.Contains(h.errs(), "missing") {
+	if code := h.run("policy", "org", "keygen", "--password-file", "missing"); code != 125 || !strings.Contains(h.errs(), "missing") {
 		t.Errorf("missing password file: exit %d, %q", code, h.errs())
 	}
 	entries, _ := os.ReadDir(h.wd)
@@ -304,7 +304,7 @@ func TestPolicyOrgSign(t *testing.T) {
 
 	// A document that is not valid gets no signature.
 	writeTestFile(t, filepath.Join(h.wd, "bad.yaml"), []byte("kind: OrgPolicy\nunknown: 1\n"), 0o644)
-	if code := h.run("policy", "org", "sign", "bad.yaml"); code != 1 || !strings.Contains(h.errs(), "not a valid organisation policy") {
+	if code := h.run("policy", "org", "sign", "bad.yaml"); code != 125 || !strings.Contains(h.errs(), "not a valid organisation policy") {
 		t.Errorf("bad document: exit %d, %q", code, h.errs())
 	}
 	if _, err := os.Stat(filepath.Join(h.wd, "bad.yaml.minisig")); err == nil {
@@ -316,7 +316,7 @@ func TestPolicyOrgSign(t *testing.T) {
 	if !strings.Contains(h.errs(), "expired") {
 		t.Errorf("no warning for an expired policy: %q", h.errs())
 	}
-	if code := h.run("policy", "org", "sign", "policy.yaml", "--secret-key", "missing.key"); code != 1 || !strings.Contains(h.errs(), "missing.key") {
+	if code := h.run("policy", "org", "sign", "policy.yaml", "--secret-key", "missing.key"); code != 125 || !strings.Contains(h.errs(), "missing.key") {
 		t.Errorf("missing key: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("policy", "org", "sign", "policy.yaml", "-o", "policy.yaml"); code != 125 {
@@ -346,7 +346,7 @@ func TestPolicyOrgSignEncrypted(t *testing.T) {
 	}
 
 	// No terminal and no password file: sign cannot ask.
-	if code := h.run("policy", "org", "sign", orgpolicy.PolicyFile); code != 1 || !strings.Contains(h.errs(), "--password-file") {
+	if code := h.run("policy", "org", "sign", orgpolicy.PolicyFile); code != 125 || !strings.Contains(h.errs(), "--password-file") {
 		t.Errorf("no password: exit %d, %q", code, h.errs())
 	}
 	writeTestFile(t, filepath.Join(h.wd, "pw"), []byte(password+"\r\n"), 0o600)
@@ -376,7 +376,7 @@ func TestPolicyOrgSignEncrypted(t *testing.T) {
 		t.Errorf("terminal mode: raw %d, restored %d", h.term.raw, h.term.restored)
 	}
 	h.term.password = "wrong-pw-2718"
-	if code := h.run("policy", "org", "sign", orgpolicy.PolicyFile); code != 1 || !strings.Contains(h.errs(), "password is wrong") {
+	if code := h.run("policy", "org", "sign", orgpolicy.PolicyFile); code != 125 || !strings.Contains(h.errs(), "password is wrong") {
 		t.Errorf("wrong password: exit %d, %q", code, h.errs())
 	}
 	noSecretOutput(t, h, "wrong-pw-2718", password, secretKeyLine(t, sec))

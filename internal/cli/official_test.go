@@ -236,7 +236,7 @@ func TestFirstUseFails(t *testing.T) {
 	h.wd = h.workspace("proj")
 	code := h.run("run", "claude", "-d")
 	want := "Hint: Look at the build output above. To keep the builder sandbox and look for the cause, run: sandpit template build --official claude-code --keep\n"
-	if code != 1 || !strings.Contains(h.errs(), want) {
+	if code != 125 || !strings.Contains(h.errs(), want) {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	// The command of the hint works.
@@ -281,7 +281,7 @@ func TestFirstUsePolicyDenies(t *testing.T) {
 	h.srv.CheckResult = nil
 	h.srv.Rules = []api.PolicyRule{{Id: "r-0001", Decision: api.RuleDecisionAllow, Hosts: []string{"registry-1.docker.io", "auth.docker.io"}}}
 	h.srv.Unlock()
-	h.mustRun(1, "create", "codex", "--mode", "mountless", "--name", "c1")
+	h.mustRun(125, "create", "codex", "--mode", "mountless", "--name", "c1")
 	for _, want := range []string{
 		"Error: the network policy does not allow production.cloudflare.docker.com:443, production.cloudfront.docker.com:443, registry.npmjs.org:443, which the build of the codex template needs\n",
 		"Hint: Allow the hosts, then run the command again: sandpit policy allow network production.cloudflare.docker.com:443 production.cloudfront.docker.com:443 registry.npmjs.org:443\n",
@@ -323,7 +323,7 @@ func TestFirstUseBaseFallback(t *testing.T) {
 	h.srv.Rules = []api.PolicyRule{{Id: "r-0001", Decision: api.RuleDecisionAllow, Hosts: []string{
 		"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "production.cloudfront.docker.com", "registry.npmjs.org"}}}
 	h.srv.Unlock()
-	h.mustRun(1, "create", "gemini", "--mode", "mountless", "--name", "g1")
+	h.mustRun(125, "create", "gemini", "--mode", "mountless", "--name", "g1")
 	for _, want := range []string{
 		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1 again: the CLI cannot read the template store: no such file or directory.\n",
 		"Error: the network policy does not allow ghcr.io:443, pkg-containers.githubusercontent.com:443, which the download of the base image needs\n",

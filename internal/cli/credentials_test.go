@@ -271,7 +271,7 @@ func TestCreateOfferCancelled(t *testing.T) {
 	go func() { done <- h.runWithTerm(term, "run", "claude", ws) }()
 	waitUntil(t, "the prompt", func() bool { return term.readCount() == 1 })
 	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-	if code := <-done; code != 125 || !strings.Contains(h.errs(), "Error: the login was cancelled, so Sandpit did not make a sandbox") {
+	if code := <-done; code != 130 || !strings.Contains(h.errs(), "Error: the login was cancelled, so Sandpit did not make a sandbox") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 	if n := h.creates(); n != 0 {

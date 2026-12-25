@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -99,12 +100,17 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
-	// features are the names of api.SystemInfo.Features, or nil before
-	// hasFeature read them.
-	features *[]string
+	// info is the answer of the daemon to daemonInfo, or nil before the
+	// first call.
+	info *api.SystemInfo
+	// args are the arguments of the command line, with no program name.
+	args []string
 	// noCredential is the service whose missing credential ensureCredential
 	// told, or "".
 	noCredential string
+	// stopSignal is the signal that ended a context of signalContext, or
+	// nil. It gives the exit code of a command that a signal stopped.
+	stopSignal *atomic.Pointer[os.Signal]
 }
 
 // clientOptions returns the options of each client of the CLI. getenv reads
@@ -154,7 +160,7 @@ func newApp(d Deps) *app {
 	if d.Paths == nil {
 		d.Paths = paths.Default
 	}
-	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
+	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes(), stopSignal: new(atomic.Pointer[os.Signal])}
 }
 
 // NewRootCommand returns the sandpit command tree.
@@ -163,6 +169,7 @@ func NewRootCommand(d Deps) *cobra.Command { return newApp(d).rootCmd() }
 // Run runs the CLI with args and returns the exit code.
 func Run(d Deps, args []string) int {
 	a := newApp(d)
+	a.args = args
 	root := a.rootCmd()
 	root.SetArgs(args)
 	err := root.ExecuteContext(context.Background())
@@ -200,7 +207,7 @@ the credentials on the host.`,
 	root.SetOut(a.out)
 	root.SetErr(a.errOut)
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return &usageError{msg: err.Error(), cmd: cmd.CommandPath()}
+		return &usageError{msg: err.Error(), cmd: cmd.CommandPath(), hint: a.agentFlagHint(cmd, err)}
 	})
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
@@ -282,7 +289,8 @@ func (a *app) signalContext(parent context.Context) (context.Context, context.Ca
 	a.d.Notify(ch, os.Interrupt, sigTerm)
 	go func() {
 		select {
-		case <-ch:
+		case sig := <-ch:
+			a.stopSignal.Store(&sig)
 			cancel()
 		case <-ctx.Done():
 		}
@@ -338,7 +346,7 @@ func (a *app) confirm(question, command string) error {
 	case "y", "yes":
 		return nil
 	}
-	return &cmdError{msg: "cancelled"}
+	return errDeclined
 }
 
 // waitOp waits for an operation and prints its progress to stderr.

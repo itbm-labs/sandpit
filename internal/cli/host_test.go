@@ -186,12 +186,12 @@ func TestHostAddTokenStdin(t *testing.T) {
 	}
 	// Not a token.
 	rh.stdin = strings.NewReader("hunter2-not-a-token")
-	if code := rh.run("host", "add", "bad", rh.fake.sshURL(), "--token-stdin"); code != 1 || strings.Contains(rh.errs(), "hunter2") {
+	if code := rh.run("host", "add", "bad", rh.fake.sshURL(), "--token-stdin"); code != 125 || strings.Contains(rh.errs(), "hunter2") {
 		t.Errorf("not a token: exit %d\n%s", code, rh.errs())
 	}
 	// Too much input.
 	rh.stdin = strings.NewReader(strings.Repeat("a", maxTokenInput+1))
-	if code := rh.run("host", "add", "bad", rh.fake.sshURL(), "--token-stdin"); code != 1 || !strings.Contains(rh.errs(), "longer than 4096 bytes") {
+	if code := rh.run("host", "add", "bad", rh.fake.sshURL(), "--token-stdin"); code != 125 || !strings.Contains(rh.errs(), "longer than 4096 bytes") {
 		t.Errorf("long input: exit %d\n%s", code, rh.errs())
 	}
 	// In a terminal, add asks with no echo.
@@ -201,7 +201,7 @@ func TestHostAddTokenStdin(t *testing.T) {
 	if !strings.Contains(rh.errs(), "Token for host ci2 (no echo)") {
 		t.Errorf("prompt: %q", rh.errs())
 	}
-	if code := rh.run("--no-input", "host", "add", "ci3", rh.fake.sshURL(), "--token-stdin"); code != 1 || !strings.Contains(rh.errs(), "--no-input") {
+	if code := rh.run("--no-input", "host", "add", "ci3", rh.fake.sshURL(), "--token-stdin"); code != 125 || !strings.Contains(rh.errs(), "--no-input") {
 		t.Errorf("--no-input: exit %d\n%s", code, rh.errs())
 	}
 }
@@ -229,8 +229,8 @@ func TestHostAddRefuses(t *testing.T) {
 		{[]string{"host", "add", "lab", "ssh://me@b", "--bundle", "f", "--token-stdin"}, 125, "cannot go together"},
 		{[]string{"host", "add", "lab", "ssh://me@b", "--token-stdin", "--scope", "admin"}, 125, "--scope is only"},
 		{[]string{"host", "add", "lab", "ssh://me@b", "--scope", "root"}, 125, "the token scope must be read, run or admin"},
-		{[]string{"host", "rm", "nope"}, 1, `no saved host has the name "nope"`},
-		{[]string{"host", "use", "nope"}, 1, `no saved host has the name "nope"`},
+		{[]string{"host", "rm", "nope"}, 125, `no saved host has the name "nope"`},
+		{[]string{"host", "use", "nope"}, 125, `no saved host has the name "nope"`},
 	} {
 		code := rh.run(tc.args...)
 		if code != tc.code || !strings.Contains(rh.errs(), tc.want) {
@@ -253,7 +253,7 @@ func TestHostAddRefuses(t *testing.T) {
 		t.Errorf("host use local: current %q, output %q", cur, rh.out())
 	}
 	// Two names to rm: one error does not stop the other.
-	if code := rh.run("host", "rm", "nope", "build"); code != 1 || rh.out() != "build\n" {
+	if code := rh.run("host", "rm", "nope", "build"); code != 125 || rh.out() != "build\n" {
 		t.Errorf("host rm nope build: exit %d, %q %q", code, rh.out(), rh.errs())
 	}
 }

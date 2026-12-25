@@ -207,7 +207,7 @@ func (a *app) offerCredential(ctx context.Context, c *client.Client, ag agents.A
 		}
 		if err := do(); err != nil {
 			if errors.Is(err, errLoginCancelled) {
-				return &sandpitError{msg: "the login was cancelled, so Sandpit did not make a sandbox"}
+				return &stopError{code: exitInterrupted, msg: "the login was cancelled, so Sandpit did not make a sandbox"}
 			}
 			if ctx.Err() != nil {
 				return err

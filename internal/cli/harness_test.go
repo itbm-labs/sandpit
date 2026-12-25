@@ -162,6 +162,7 @@ func (h *harness) run(args ...string) int {
 	h.stderr.buf.Reset()
 	h.stderr.mu.Unlock()
 	a := newApp(h.deps())
+	a.args = args
 	if h.probes != nil {
 		a.probes = h.probes
 	}

@@ -121,6 +121,8 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
 			return false
 		}
+		// The removal takes some seconds, also after Ctrl-C.
+		a.infof("Removing the builder sandbox %s...", name)
 		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer ccancel()
 		rop, err := c.RemoveSandbox(cctx, name, true)

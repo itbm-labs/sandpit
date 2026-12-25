@@ -6,14 +6,19 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
-// Exit codes.
+// Exit codes. Each error of Sandpit itself has the code exitSandpit, so that
+// the user of run and exec sees the difference between an error of Sandpit
+// and an exit code of the agent or the command. exitFailed is only for a
+// command that worked and has no good result (see stopError).
 const (
-	exitOK      = 0
-	exitFailed  = 1
-	exitSandpit = 125
+	exitOK          = 0
+	exitFailed      = 1
+	exitSandpit     = 125
+	exitInterrupted = 130
 )
 
 // unavailableError is a feature that this version of Sandpit does not
@@ -36,11 +41,14 @@ func unavailable(feature string) error { return &unavailableError{feature: featu
 type usageError struct {
 	msg string
 	cmd string
+	// hint comes before the hint to run --help.
+	hint string
 }
 
 func (e *usageError) Error() string { return e.msg }
 
-// cmdError is a command that failed (exit 1), with an optional hint.
+// cmdError is a command that failed on the host (exit 125), with an optional
+// hint.
 type cmdError struct {
 	msg  string
 	hint string
@@ -56,6 +64,20 @@ type sandpitError struct {
 }
 
 func (e *sandpitError) Error() string { return e.msg }
+
+// stopError is a command that stopped, and not because of an error of
+// Sandpit. The code is exitFailed for the answer no to a question and for a
+// check that found a problem, and exitInterrupted for Ctrl-C.
+type stopError struct {
+	code int
+	msg  string
+	hint string
+}
+
+func (e *stopError) Error() string { return e.msg }
+
+// errDeclined is the answer no to a question.
+var errDeclined = &stopError{code: exitFailed, msg: "cancelled"}
 
 // exitError carries the exit code of an agent or a command. The CLI prints
 // nothing for it.
@@ -139,6 +161,11 @@ func (a *app) report(err error) int {
 		return exitOK
 	}
 	code, msg, hint := classify(err)
+	if code == exitInterrupted && a.stopSignal != nil {
+		if sig := a.stopSignal.Load(); sig != nil {
+			code = signalExit(*sig)
+		}
+	}
 	if msg != "" {
 		fmt.Fprintf(a.errOut, "Error: %s\n", clean(strings.TrimSuffix(msg, "\n")))
 		if hint != "" {
@@ -157,6 +184,8 @@ func classify(err error) (code int, msg, hint string) {
 		ua  *unavailableError
 		ue  *usageError
 		ce  *cmdError
+		sp  *stopError
+		sl  *envfile.SetupError
 		se  *sandpitError
 		ae  *client.Error
 		un  *client.UnreachableError
@@ -178,7 +207,11 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &ua):
 		return exitSandpit, ua.Error(), ""
 	case errors.As(err, &ue):
-		return exitSandpit, ue.msg, fmt.Sprintf("Run '%s --help'.", ue.cmd)
+		hint := fmt.Sprintf("Run '%s --help'.", ue.cmd)
+		if ue.hint != "" {
+			hint = ue.hint + " " + hint
+		}
+		return exitSandpit, ue.msg, hint
 	case errors.As(err, &un):
 		var fd *client.ForeignDaemonError
 		if errors.As(err, &fd) {
@@ -197,17 +230,21 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &se):
 		return exitSandpit, err.Error(), se.hint
 	case errors.As(err, &ce):
-		return exitFailed, err.Error(), ce.hint
+		return exitSandpit, err.Error(), ce.hint
+	case errors.As(err, &sp):
+		return sp.code, err.Error(), sp.hint
+	case errors.As(err, &sl):
+		return exitFailed, err.Error(), ""
 	case errors.As(err, &ref):
 		hint := "The tar stream from the sandbox has an unsafe entry. Nothing was written out of the target folder."
 		if strings.Contains(ref.Reason, "link") {
 			hint += " To copy the file that a link at SRC points to, use -L."
 		}
-		return exitFailed, err.Error(), hint
+		return exitSandpit, err.Error(), hint
 	case errors.Is(err, context.Canceled):
-		return exitFailed, "cancelled", ""
+		return exitInterrupted, "cancelled", ""
 	}
-	return exitFailed, err.Error(), ""
+	return exitSandpit, err.Error(), ""
 }
 
 // apiMessage returns the message of an API error without the hint, else

@@ -135,6 +135,7 @@ func TestKitBuild(t *testing.T) {
 	for _, want := range []string{
 		"Building the kit " + ref + " from " + filepath.ToSlash(dir) + "/hello.yaml...",
 		"Making the builder sandbox",
+		"Removing the builder sandbox",
 		"declares the build secret token",
 	} {
 		if !strings.Contains(h.errs(), want) {

@@ -70,11 +70,11 @@ func TestSecretSetFromStdin(t *testing.T) {
 	}
 
 	h.stdin = strings.NewReader("\n")
-	if code := h.run("secret", "set", "anthropic"); code != 1 || !strings.Contains(h.errs(), "the secret is empty") {
+	if code := h.run("secret", "set", "anthropic"); code != 125 || !strings.Contains(h.errs(), "the secret is empty") {
 		t.Errorf("empty: exit %d, %q", code, h.errs())
 	}
 	h.stdin = strings.NewReader(strings.Repeat("x", maxSecret+1))
-	if code := h.run("secret", "set", "anthropic"); code != 1 || !strings.Contains(h.errs(), "longer than") {
+	if code := h.run("secret", "set", "anthropic"); code != 125 || !strings.Contains(h.errs(), "longer than") {
 		t.Errorf("too long: exit %d, %q", code, h.errs())
 	}
 	h.stdin = strings.NewReader(value)
@@ -99,7 +99,7 @@ func TestSecretSetPrompt(t *testing.T) {
 	noValue(t, h, value)
 
 	// --no-input in a terminal: no prompt, and a hint with --value-stdin.
-	if code := h.run("--no-input", "secret", "set", "github"); code != 1 || !strings.Contains(h.errs(), "Hint: Give the value on stdin: sandpit secret set github --value-stdin < FILE") {
+	if code := h.run("--no-input", "secret", "set", "github"); code != 125 || !strings.Contains(h.errs(), "Hint: Give the value on stdin: sandpit secret set github --value-stdin < FILE") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 }
@@ -141,11 +141,11 @@ func TestSecretImportEnv(t *testing.T) {
 	}
 	noValue(t, h, "tok-123456")
 
-	if code := h.run("secret", "import-env", "UNSET_VAR"); code != 1 || !strings.Contains(h.errs(), "UNSET_VAR is not set") {
+	if code := h.run("secret", "import-env", "UNSET_VAR"); code != 125 || !strings.Contains(h.errs(), "UNSET_VAR is not set") {
 		t.Errorf("unset: exit %d, %q", code, h.errs())
 	}
 	h.env["OTHER"] = "x"
-	if code := h.run("secret", "import-env", "OTHER"); code != 1 || !strings.Contains(h.errs(), "no built-in service uses OTHER") || !strings.Contains(h.errs(), "--service SERVICE") {
+	if code := h.run("secret", "import-env", "OTHER"); code != 125 || !strings.Contains(h.errs(), "no built-in service uses OTHER") || !strings.Contains(h.errs(), "--service SERVICE") {
 		t.Errorf("no service: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("secret", "import-env", "ANTHROPIC_API_KEY=sk-x"); code != 125 || strings.Contains(h.errs(), "sk-x") {

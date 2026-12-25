@@ -769,7 +769,7 @@ func (a *app) oauthLogin(parent context.Context, path, service string, o loginOp
 }
 
 // errLoginCancelled is the error of a login that Ctrl-C cancelled.
-var errLoginCancelled = &cmdError{msg: "the login was cancelled"}
+var errLoginCancelled = &stopError{code: exitInterrupted, msg: "the login was cancelled"}
 
 // runLogin tells the user what to do for a login that started, gives the
 // code of a manual login and waits for the end of the login. With open,

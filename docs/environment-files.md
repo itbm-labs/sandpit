@@ -555,8 +555,9 @@ it shows the table and the errors.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | All entries are done. |
-| 1 | A setup line failed, you answered no, or you pressed Ctrl-C. |
+| 1 | A setup line failed, or you answered no. |
 | 125 | A Sandpit error: the file is not valid, the file needs your answer and the CLI cannot ask, or the daemon refused a step. |
+| 130 | You pressed Ctrl-C. |
 
 ## Limits
 

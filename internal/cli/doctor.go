@@ -219,7 +219,7 @@ Run sandpit doctor on the server for the host checks.`,
 				if a.jsonOut() {
 					return &exitError{code: exitFailed}
 				}
-				return &cmdError{msg: fmt.Sprintf("%d %s failed", failed, map[bool]string{true: "check", false: "checks"}[failed == 1])}
+				return &stopError{code: exitFailed, msg: fmt.Sprintf("%d %s failed", failed, map[bool]string{true: "check", false: "checks"}[failed == 1])}
 			}
 			return nil
 		},

@@ -739,9 +739,7 @@ func (a *app) showWarnings(sb *api.Sandbox) {
 		}
 		a.warnf("%s", oneLine(w))
 	}
-	if l := strs(sb.Limited); len(l) > 0 {
-		a.warnf("these features work only partly on the %s backend: %s", clean(sb.Backend), oneLine(strings.Join(l, ", ")))
-	}
+	a.warnLimited(sb)
 }
 
 // ensureRunning starts a sandbox that does not run.
@@ -916,12 +914,16 @@ the sandbox. To change them, use sandpit recreate.`,
 			if len(pre) == 0 || looksLikePath(pre[0]) {
 				return usagef(cmd, "create needs an AGENT, for example: sandpit create claude")
 			}
-			req, err := a.buildCreate(cmd, &f, pre[0], pre[1:], agentArgs)
+			agent := agentName(pre[0])
+			req, err := a.buildCreate(cmd, &f, agent, pre[1:], agentArgs)
 			if err != nil {
 				return err
 			}
 			c, err := a.client()
 			if err != nil {
+				return err
+			}
+			if err := a.checkAgent(cmd.Context(), c, cmd, agent); err != nil {
 				return err
 			}
 			sb, err := a.createSandbox(cmd.Context(), c, req)

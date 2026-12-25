@@ -271,7 +271,7 @@ func (a *app) moveError(err error, name, host string) error {
 			}
 			hint = "The sandbox did not start again on the source. Start it with: " + start
 		}
-		return &cmdError{msg: "the move was cancelled", hint: hint}
+		return &stopError{code: exitInterrupted, msg: "the move was cancelled", hint: hint}
 	}
 	return err
 }

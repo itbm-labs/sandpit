@@ -113,7 +113,7 @@ func TestRun(t *testing.T) {
 		t.Errorf("%d sandboxes for the folder after two runs, want 1", n)
 	}
 	// run for a folder with no sandbox and no agent is an error.
-	if r := d.Run(t, "run", NewWorkspace(t)); r.Code != 1 || !strings.Contains(r.Stderr, "no sandbox exists") {
+	if r := d.Run(t, "run", NewWorkspace(t)); r.Code != 125 || !strings.Contains(r.Stderr, "no sandbox exists") {
 		t.Errorf("run with no sandbox and no agent: %s", r)
 	}
 }

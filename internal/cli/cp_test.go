@@ -145,10 +145,10 @@ func TestCpOut(t *testing.T) {
 		t.Errorf("cp to - wrote %d bytes, want %d", len(h.out()), len(out))
 	}
 
-	if code := h.run("cp", "box:out", "missing/x"); code != 1 || !strings.Contains(h.errs(), "does not exist") {
+	if code := h.run("cp", "box:out", "missing/x"); code != 125 || !strings.Contains(h.errs(), "does not exist") {
 		t.Errorf("missing parent: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "box:out", "missing/"); code != 1 {
+	if code := h.run("cp", "box:out", "missing/"); code != 125 {
 		t.Errorf("missing folder: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("cp", "box:nope", "dest"); code != 125 || !strings.Contains(h.errs(), "no such file") {
@@ -193,7 +193,7 @@ func TestCpOutRefusesUnsafeArchives(t *testing.T) {
 				if code != 0 || err != nil || fi.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 					t.Errorf("exit %d, stderr %q, file %v %v", code, h.errs(), fi, err)
 				}
-			} else if code != 1 || !strings.Contains(h.errs(), "Error: copy box:/evil") {
+			} else if code != 125 || !strings.Contains(h.errs(), "Error: copy box:/evil") {
 				t.Errorf("exit %d, stderr %q", code, h.errs())
 			}
 			ents, _ := os.ReadDir(outside)
@@ -234,7 +234,7 @@ func TestCpOutOneTopEntry(t *testing.T) {
 	h.srv.Unlock()
 	for _, dst := range []string{home, "~", "home/"} {
 		code := h.run("cp", "box:/evil", dst)
-		if code != 1 || !strings.Contains(h.errs(), "more than one top entry") {
+		if code != 125 || !strings.Contains(h.errs(), "more than one top entry") {
 			t.Errorf("cp box:/evil %s: exit %d, stderr %q", dst, code, h.errs())
 		}
 		if b := readFile(t, filepath.Join(home, ".bashrc")); b != "original" {
@@ -324,7 +324,7 @@ func TestCpOutDestinationLinks(t *testing.T) {
 		{[]string{"cp", "box:/tmp/out", "./dist/authorized_keys"}, "cannot open " + ws + "/dist", "Hint: A sandbox can write " + ws},
 		{[]string{"cp", "box:/tmp/keys", "./dist/a/b/"}, "cannot open " + ws + "/dist", "Hint: A sandbox can write " + ws},
 	} {
-		if code := h.run(tc.args...); code != 1 || !strings.Contains(h.errs(), tc.want) || !strings.Contains(h.errs(), tc.hint) {
+		if code := h.run(tc.args...); code != 125 || !strings.Contains(h.errs(), tc.want) || !strings.Contains(h.errs(), tc.hint) {
 			t.Errorf("sandpit %s: exit %d, stderr %q, want %q", strings.Join(tc.args, " "), code, h.errs(), tc.want)
 		}
 		unchanged(strings.Join(tc.args, " "))
@@ -419,16 +419,16 @@ func TestCpIn(t *testing.T) {
 	h.srv.Puts = nil
 	h.srv.Unlock()
 
-	if code := h.run("cp", "src", "box:/tmp/file"); code != 1 || !strings.Contains(h.errs(), "onto the file") {
+	if code := h.run("cp", "src", "box:/tmp/file"); code != 125 || !strings.Contains(h.errs(), "onto the file") {
 		t.Errorf("folder onto a file: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "src", "box:/nope/"); code != 1 || !strings.Contains(h.errs(), "does not exist") {
+	if code := h.run("cp", "src", "box:/nope/"); code != 125 || !strings.Contains(h.errs(), "does not exist") {
 		t.Errorf("missing guest folder: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "src/a.txt/.", "box:/tmp"); code != 1 {
+	if code := h.run("cp", "src/a.txt/.", "box:/tmp"); code != 125 {
 		t.Errorf("contents of a file: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "nothere", "box:/tmp"); code != 1 {
+	if code := h.run("cp", "nothere", "box:/tmp"); code != 125 {
 		t.Errorf("missing host path: exit %d, %q", code, h.errs())
 	}
 	// A missing sandbox is a Sandpit error, not a missing folder.

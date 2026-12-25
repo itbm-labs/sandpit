@@ -218,7 +218,7 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 				return err
 			}
 			if !ok {
-				return &cmdError{msg: "cancelled"}
+				return errDeclined
 			}
 		}
 		if err := store.Trust(f.Path, plan.Digest); err != nil {
@@ -280,7 +280,7 @@ func (a *app) envDown(cmd *cobra.Command, keys []string, o envDownFlags) error {
 	out.flush()
 	switch {
 	case errors.Is(err, envfile.ErrDeclined):
-		return &cmdError{msg: "cancelled"}
+		return errDeclined
 	case errors.Is(err, envfile.ErrNeedInput):
 		return &sandpitError{msg: err.Error(), hint: "Run: " + envCommand("down", f, o.file != "", keys, "--rm --yes", false)}
 	}

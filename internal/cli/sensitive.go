@@ -27,15 +27,24 @@ const (
 
 // hasFeature tells if the daemon has a function of api.SystemInfo.Features.
 func (a *app) hasFeature(ctx context.Context, c *client.Client, name string) (bool, error) {
-	if a.features == nil {
+	info, err := a.daemonInfo(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(strs(info.Features), name), nil
+}
+
+// daemonInfo returns the information about the daemon. It asks the daemon
+// one time.
+func (a *app) daemonInfo(ctx context.Context, c *client.Client) (*api.SystemInfo, error) {
+	if a.info == nil {
 		info, err := c.SystemInfo(ctx)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		names := strs(info.Features)
-		a.features = &names
+		a.info = info
 	}
-	return slices.Contains(*a.features, name), nil
+	return a.info, nil
 }
 
 // allowSensitive asks for the sensitive folders of a create request on this
@@ -125,9 +134,8 @@ func (a *app) askSensitive(text string) error {
 	}
 	a.warnf("%s.", text)
 	err := a.confirm("Give the sandbox this folder all the same?", "")
-	var ce *cmdError
-	if errors.As(err, &ce) && ce.msg == "cancelled" {
-		ce.hint = sensitiveNoFolder
+	if errors.Is(err, errDeclined) {
+		return &hintError{err: err, hint: sensitiveNoFolder}
 	}
 	return err
 }

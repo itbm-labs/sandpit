@@ -205,6 +205,10 @@ func (p Paths) MirrorDir() string { return filepath.Join(p.DataDir, "mirror") }
 // has mode 0600.
 func (p Paths) EnvTrustFile() string { return filepath.Join(p.ConfigDir, "env-trust.json") }
 
+// CLIShownFile holds the names of the warnings that the CLI shows one time
+// and that it showed already.
+func (p Paths) CLIShownFile() string { return filepath.Join(p.StateDir, "cli-shown.json") }
+
 // DesktopSettingsFile holds the settings of the desktop app. The daemon
 // does not read it.
 func (p Paths) DesktopSettingsFile() string { return filepath.Join(p.ConfigDir, "desktop.yaml") }

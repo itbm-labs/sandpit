@@ -721,6 +721,20 @@ func (a *applier) remove(ctx context.Context, name string) error {
 	return err
 }
 
+// SetupError is a setup line that ran in the sandbox and failed. It is a
+// failure of the command of the user, not of Sandpit.
+type SetupError struct {
+	// Line is the number of the line, from 1.
+	Line int
+	// Code is the exit code of the line.
+	Code int
+}
+
+func (e *SetupError) Error() string {
+	return fmt.Sprintf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
+		"fix the line, remove the sandbox and apply the file again", e.Line, e.Code)
+}
+
 // setup runs the setup lines in the guest with "sh -c", as the agent user
 // in the work folder of the sandbox. It stops at the first line that
 // fails, and returns the number of lines that ran with success.
@@ -745,8 +759,7 @@ func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines 
 			return i, fmt.Errorf("setup line %d: %w", i+1, err)
 		}
 		if code != 0 {
-			return i, fmt.Errorf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
-				"fix the line, remove the sandbox and apply the file again", i+1, code)
+			return i, &SetupError{Line: i + 1, Code: code}
 		}
 	}
 	return len(lines), nil

@@ -88,7 +88,7 @@ func TestRunDefaultsAndMountless(t *testing.T) {
 	if code := h.run("run", "claude", "--mode", "mountless", "/tmp"); code != 125 {
 		t.Fatalf("mountless with a path: exit %d", code)
 	}
-	if code := h.run("run", "claude", "./nope"); code != 1 || !strings.Contains(h.errs(), "workspace") {
+	if code := h.run("run", "claude", "./nope"); code != 125 || !strings.Contains(h.errs(), "workspace") {
 		t.Fatalf("missing workspace: exit %d, %s", code, h.errs())
 	}
 	if code := h.run("run", "claude", "--memory", "lots"); code != 125 {
@@ -123,7 +123,7 @@ func TestRunReusesSandbox(t *testing.T) {
 		t.Fatalf("run with no agent made a sandbox")
 	}
 	h.wd = h.workspace("empty")
-	if code := h.run("run"); code != 1 || !strings.Contains(h.errs(), "sandpit run claude") {
+	if code := h.run("run"); code != 125 || !strings.Contains(h.errs(), "sandpit run claude") {
 		t.Fatalf("run with no agent and no sandbox: exit %d, %s", code, h.errs())
 	}
 }
@@ -259,11 +259,11 @@ func TestStopRmPrune(t *testing.T) {
 	}
 	// prune asks. With --no-input, or with no terminal, it stops and prints
 	// the command.
-	h.mustRun(1, "prune", "--no-input")
+	h.mustRun(125, "prune", "--no-input")
 	if !strings.Contains(h.errs(), "Hint: Run: sandpit prune -f") {
 		t.Errorf("stderr = %q", h.errs())
 	}
-	h.mustRun(1, "prune")
+	h.mustRun(125, "prune")
 	h.term.isTerm = true
 	h.stdin = strings.NewReader("n\n")
 	h.mustRun(1, "prune")

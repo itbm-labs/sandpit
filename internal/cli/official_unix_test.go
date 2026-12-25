@@ -93,7 +93,7 @@ func TestFirstUseWaitsForLock(t *testing.T) {
 	waitUntil(t, "the signal", func() bool { return h.signal(os.Interrupt) })
 	select {
 	case code := <-done:
-		if code != 1 || !strings.Contains(h.errs(), "cancelled") {
+		if code != 130 || !strings.Contains(h.errs(), "cancelled") {
 			t.Fatalf("exit %d: %s", code, h.errs())
 		}
 	case <-time.After(10 * time.Second):

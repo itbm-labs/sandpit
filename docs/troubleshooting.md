@@ -795,6 +795,31 @@ subordinate IDs, so your user cannot remove them. Use `sandpit rm NAME` and
 `sandpit template rm REF`. They remove the files with the correct IDs. If a
 folder stays, remove it with `sudo rm -rf`.
 
+## A feature works only partly
+
+The first `sandpit run` or `sandpit create` on a computer can show this
+warning: "these features work only partly on the gvisor backend: docker,
+file-ownership". The names come from the backend and from your host. Your
+sandbox works. The warning tells you which function has a limit, so that you
+do not look for an error in your project.
+
+The CLI shows the warning one time, and again when the list changes. To see
+the list of a sandbox, run `sandpit inspect NAME` and look at `Limited`. To
+see the list of each backend, run `sandpit doctor`.
+
+| Feature | What it means | More information |
+| --- | --- | --- |
+| `docker` | Docker works in the sandbox, but some builds fail on gVisor. | [Docker in the sandbox fails](#docker-in-the-sandbox-fails) |
+| `docker-network` | Containers on a bridge network cannot connect out. | [Containers on a bridge network cannot connect out](#containers-on-a-bridge-network-cannot-connect-out) |
+| `file-events` | A file watcher in the sandbox can miss changes that you make on the host. | [A file watcher misses changes on the host](#a-file-watcher-misses-changes-on-the-host) |
+| `file-ownership` | The daemon runs as root, so files that root makes in the sandbox belong to root on the host. | [Files in the workspace belong to another user](#files-in-the-workspace-belong-to-another-user) |
+| `helper-jail` | The helper process of the sandbox has fewer restrictions on the host. | [The kernel has no Landlock](#the-kernel-has-no-landlock) |
+| `resource-limits` | The CPU and memory limits do not apply. | [A rootless sandbox has no resource limits](#a-rootless-sandbox-has-no-resource-limits) |
+
+A driver plug-in can add other names. The microVM backend has fewer limits.
+On Linux, it needs KVM. See
+[The libkrun backend does not work](#the-libkrun-backend-does-not-work).
+
 ## Docker in the sandbox fails
 
 Docker in a gVisor sandbox works with extra `runsc` settings, and some
@@ -870,8 +895,9 @@ the disk use and stops a sandbox above its limit. Sandpit tells you when the
 limits do not apply:
 
 - `sandpit doctor` shows `warn` for the `resource limits` check.
-- `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
-  shows `resource-limits` in the list of limited features.
+- `sandpit create` and `sandpit run` show a warning one time, and `sandpit
+  inspect` shows `resource-limits` in the list of limited features. See
+  [A feature works only partly](#a-feature-works-only-partly).
 
 The microVM backends apply the CPU and memory limits in the virtual
 machine, and need no cgroups.
@@ -1364,12 +1390,17 @@ this version. The CLI stops with exit code 125, and the API returns
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | The command failed on the host, for example a local file that is not valid, or you did not confirm a question. |
-| 125 | A Sandpit error: a wrong command line, an error from the daemon, no connection to the daemon, or a feature that this version does not have. |
+| 1 | The command ran, and its result is not good: you answered no to a question, a check of `sandpit doctor` failed, `sandpit apply` found changes that it does not write, the organisation policy is not valid, or a setup line of `sandpit env up` failed. |
+| 125 | An error of Sandpit itself: a wrong command line, a file or a folder on the host that does not exist, an error from the daemon, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox is not found. |
+| 130 | You pressed Ctrl-C. For another signal, the code is 128 plus the number of the signal, for example 143 for SIGTERM. |
 | 255 | `sandpit editor proxy` failed. `ssh` uses the same code for a connection error. |
 | Other | The exit code of the agent or the command (`sandpit run`, `sandpit attach` and `sandpit exec`). |
+
+With `sandpit run`, the code 125 tells you that the agent did not run, or
+that Sandpit lost its session. Each other code comes from the agent, or from
+a signal.
 
 The desktop app stops with exit code 2 when you give it a remote daemon.
 See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-daemon).

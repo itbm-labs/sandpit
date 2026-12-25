@@ -139,7 +139,7 @@ func TestMoveCheckProblems(t *testing.T) {
 	dst, sb := moveFakes(t, h, api.SandboxStateRunning)
 	dst.SetImportProblems(api.ImportProblem{Code: "no_space", Message: "the disk of the target has 1 GiB free", Hint: ptr("Free some space on the target.")})
 	code := h.run("move", "box", dst.Host())
-	if code != 1 {
+	if code != 125 {
 		t.Fatalf("exit %d, stderr %q", code, h.errs())
 	}
 	for _, want := range []string{
@@ -204,7 +204,7 @@ func TestMoveSecretsStay(t *testing.T) {
 	t.Run("no input", func(t *testing.T) {
 		h, dst, sb := setup(t)
 		code := h.run("--no-input", "move", "box", dst.Host(), "--name", "box2")
-		if code != 1 {
+		if code != 125 {
 			t.Fatalf("exit %d, stderr %q", code, h.errs())
 		}
 		for _, want := range []string{
@@ -292,7 +292,7 @@ func TestMoveErrors(t *testing.T) {
 	}
 
 	// The same daemon.
-	if code := h.run("move", "box", h.srv.Host()); code != 1 || !strings.Contains(h.errs(), "sandbox box is on the daemon of "+h.srv.Host()+" already") {
+	if code := h.run("move", "box", h.srv.Host()); code != 125 || !strings.Contains(h.errs(), "sandbox box is on the daemon of "+h.srv.Host()+" already") {
 		t.Errorf("same daemon: exit %d, stderr %q", code, h.errs())
 	}
 	if changed(h.srv, sb) || len(dst.SandboxImports()) != 0 {
@@ -313,8 +313,8 @@ func TestMoveCancelHint(t *testing.T) {
 		{fmt.Errorf("target daemon: %w; sandbox box did not start again on the source daemon: no disk", context.Canceled),
 			"The sandbox did not start again on the source. Start it with: sandpit --host build start box"},
 	} {
-		var ce *cmdError
-		if err := a.moveError(tc.err, "box", "other"); !errors.As(err, &ce) || ce.msg != "the move was cancelled" || !strings.Contains(ce.hint, tc.want) {
+		var ce *stopError
+		if err := a.moveError(tc.err, "box", "other"); !errors.As(err, &ce) || ce.code != exitInterrupted || ce.msg != "the move was cancelled" || !strings.Contains(ce.hint, tc.want) {
 			t.Errorf("%v: got %#v", tc.err, err)
 		}
 	}
