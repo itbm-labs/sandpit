@@ -71,9 +71,8 @@ type upgradeRun struct {
 func (a *app) upgradeCmd() *cobra.Command {
 	var o upgradeOpts
 	cmd := &cobra.Command{
-		Use:     "upgrade [--check | --rollback] [--restart]",
-		Aliases: []string{"update"},
-		Short:   "Install the latest version of Sandpit on this computer",
+		Use:   "upgrade [--check | --rollback] [--restart]",
+		Short: "Install the latest version of Sandpit on this computer",
 		Long: `Upgrade asks GitHub for the latest release of Sandpit, and updates this
 computer when the release is newer. The request has no data about you or
 about this computer.

@@ -148,7 +148,7 @@ func TestUpgradeCheck(t *testing.T) {
 	if want := "Sandpit 0.2.0 is available. This is Sandpit 0.1.0.\nWhat is new: " + u.rel.Base() + "/tag/v0.2.0\nTo update, run: sandpit upgrade\n"; u.out() != want {
 		t.Errorf("stdout %q, want %q", u.out(), want)
 	}
-	u.mustRun(0, "update", "--check", "--json")
+	u.mustRun(0, "upgrade", "--check", "--json")
 	want := upgradeResult{Current: "0.1.0", Latest: "0.2.0", UpdateAvailable: true, Install: update.KindTarball, Command: "sandpit upgrade",
 		Notes: u.rel.Base() + "/tag/v0.2.0", Version: "0.1.0"}
 	if got := u.result(); got != want {
