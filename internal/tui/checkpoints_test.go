@@ -67,6 +67,7 @@ func TestCheckpoints(t *testing.T) {
 	h.press("f")
 	h.waitText("Make a fork of claude-app from the checkpoint before")
 	h.waitText("The fork uses the same workspace folder as claude-app.")
+	h.waitText("--checkpoint before")
 	h.press("y")
 	h.waitText("Made the sandbox claude-app-fork.")
 
