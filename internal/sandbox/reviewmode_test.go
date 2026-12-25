@@ -44,6 +44,8 @@ type fakeUpper struct {
 	listFail  string
 	cut       bool
 	truncated bool
+	// scanTime is the duration of each scan.
+	scanTime time.Duration
 	// boot are the entries of the last start, after the prune.
 	boot []guestproto.ReviewEntry
 	// lists counts the lists with the SHA-256, and scans the other lists.
@@ -147,7 +149,9 @@ func (u *fakeUpper) writeList(w io.Writer) error {
 func (u *fakeUpper) writeScan(w io.Writer) error {
 	u.mu.Lock()
 	u.scans++
+	scanTime := u.scanTime
 	u.mu.Unlock()
+	time.Sleep(scanTime)
 	list := u.list()
 	for i := range list {
 		list[i].SHA256 = ""
