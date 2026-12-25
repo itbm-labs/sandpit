@@ -268,7 +268,7 @@ export default function SecretsScreen() {
                         className="btn small"
                         disabled={offline}
                         onClick={() => setDialog({ kind: "helper", target: { kind: "custom", name: sec.name, scope: sec.scope } })}
-                        aria-label={`Use a credential helper for ${sec.name}`}
+                        aria-label={`Use a helper for ${sec.name}`}
                       >
                         Use a helper
                       </button>
@@ -474,7 +474,7 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
             disabled={disabled || !available || isHelperSecret(sec)}
             title={isHelperSecret(sec) ? HelperValueBlock : undefined}
             onClick={onSet}
-            aria-label={`Set the API key of ${svc.name}`}
+            aria-label={`Set key of ${svc.name}`}
           >
             Set key
           </button>
@@ -495,7 +495,7 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
               className="btn small"
               disabled={disabled}
               onClick={onHelper}
-              aria-label={`Use a credential helper for ${svc.name}`}
+              aria-label={`Use a helper for ${svc.name}`}
             >
               Use a helper
             </button>

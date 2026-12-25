@@ -21,9 +21,19 @@ test("an empty route shows the Sandboxes screen", async ({ page }) => {
 test("the sidebar has every main screen", async ({ page }) => {
   await page.goto("/#/sandboxes");
   const nav = page.getByRole("navigation", { name: "Screens" });
-  for (const name of ["Sandboxes", "Network policy", "Approvals", "Secrets", "Templates", "Settings"]) {
+  for (const name of ["Sandboxes", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]) {
     await expect(nav.getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
   }
+});
+
+test("the page of a sandbox belongs to Sandboxes, and has the way back to the list", async ({ page }) => {
+  await page.goto("/#/sandboxes/sb-2b81d0/network");
+  await expect(page.getByTestId("nav-sandboxes")).toHaveAttribute("aria-current", "true");
+  const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(crumbs).toContainText("codex-webapp");
+  await crumbs.getByRole("link", { name: "Sandboxes" }).click();
+  await expect(page).toHaveURL(/#\/sandboxes$/);
+  await expect(page.getByTestId("nav-sandboxes")).toHaveAttribute("aria-current", "page");
 });
 
 test("the approvals badge shows the number of approvals that wait", async ({ page }) => {

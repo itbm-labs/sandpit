@@ -343,7 +343,7 @@ function McpRow({ m, disabled, onShow, onLogin, onLogout, onToggle, onRemove }: 
               Check and approve
             </button>
           ) : (
-            <button type="button" className="btn small" disabled={disabled} onClick={() => onShow(false)} aria-label={`Show the definition of ${m.name}`}>
+            <button type="button" className="btn small" disabled={disabled} onClick={() => onShow(false)} aria-label={`Details of ${m.name}`}>
               Details
             </button>
           )}

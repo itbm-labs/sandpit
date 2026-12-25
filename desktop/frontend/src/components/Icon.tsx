@@ -21,7 +21,9 @@ export type IconName =
   | "close"
   | "plus"
   | "up"
-  | "down";
+  | "down"
+  | "smaller"
+  | "larger";
 
 export function Icon({ name }: { name: IconName }) {
   return <span className={`icon icon-${name}`} aria-hidden="true" />;

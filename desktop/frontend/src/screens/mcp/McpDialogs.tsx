@@ -144,7 +144,7 @@ export function AddMcpDialog({ scopes, onClose, onDone }: AddMcpDialogProps) {
           <label htmlFor={`${ids}-auth`}>Authentication</label>
           <select id={`${ids}-auth`} className="input" value={form.auth} onChange={set("auth")} data-testid="mcp-add-auth">
             <option value="none">None</option>
-            <option value="secret">A secret from the Secrets tab</option>
+            <option value="secret">A secret from the Secrets screen</option>
             <option value="oauth">OAuth login</option>
           </select>
         </div>
@@ -163,7 +163,7 @@ export function AddMcpDialog({ scopes, onClose, onDone }: AddMcpDialogProps) {
                 maxLength={128}
                 data-testid="mcp-add-secret"
               />
-              <span className="help">The name of a secret. Set its value on the Secrets tab. The value never goes into a sandbox.</span>
+              <span className="help">The name of a secret. Set its value on the Secrets screen. The value never goes into a sandbox.</span>
             </div>
             <div className="field">
               <label htmlFor={`${ids}-kind`}>Sent as</label>

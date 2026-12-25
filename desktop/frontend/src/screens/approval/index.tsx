@@ -109,9 +109,9 @@ export default function ApprovalScreen(_props: ScreenProps) {
           }
         />
       ) : (
-        <p className="empty" data-testid="approval-empty">
+        <h1 className="empty" data-testid="approval-empty">
           {loaded ? "No approvals wait." : "Loading the approvals…"}
-        </p>
+        </h1>
       )}
     </section>
   );

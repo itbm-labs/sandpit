@@ -14,6 +14,8 @@
 
 .approval-window > .empty {
   margin: auto;
+  font-size: inherit;
+  font-weight: inherit;
 }
 
 .approval-window .approval-card {

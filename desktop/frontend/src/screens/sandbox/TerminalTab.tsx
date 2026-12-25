@@ -241,15 +241,15 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
         <button type="button" className="btn small icon-btn" onClick={() => view()?.find()} disabled={!running} aria-label="Find in the terminal" title={`Find (${mac ? "⌘F" : "Ctrl+Shift+F"})`}>
           <Icon name="search" />
         </button>
-        <button type="button" className="btn small" onClick={() => zoom("smaller")} disabled={fontSize <= FontSizes.min} aria-label="Smaller text" title={`Smaller text (${key("-")})`}>
-          A-
+        <button type="button" className="btn small icon-btn" onClick={() => zoom("smaller")} disabled={fontSize <= FontSizes.min} aria-label="Smaller text" title={`Smaller text (${key("-")})`}>
+          <Icon name="smaller" />
         </button>
-        <button type="button" className="btn small" onClick={() => zoom("larger")} disabled={fontSize >= FontSizes.max} aria-label="Larger text" title={`Larger text (${key("+")})`}>
-          A+
+        <button type="button" className="btn small icon-btn" onClick={() => zoom("larger")} disabled={fontSize >= FontSizes.max} aria-label="Larger text" title={`Larger text (${key("+")})`}>
+          <Icon name="larger" />
         </button>
         <Menu
           label="Send signal"
-          ariaLabel="Send a signal to the command"
+          ariaLabel="Send signal to the command"
           disabled={!connected}
           items={signalItems.map((s) => ({ label: s.label, onSelect: () => view()?.signal(s.sig) }))}
         />

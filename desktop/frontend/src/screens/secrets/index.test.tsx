@@ -57,7 +57,7 @@ describe("Secrets screen", () => {
   it("sets an API key and keeps no value in the state", async () => {
     const { container } = renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set key of github" }));
     const dialog = screen.getByTestId("set-secret");
     const field = within(dialog).getByTestId("secret-value") as HTMLInputElement;
     expect(field.type).toBe("password");
@@ -81,7 +81,7 @@ describe("Secrets screen", () => {
   it("sets a key for one sandbox", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("anthropic")).getByRole("button", { name: "Set the API key of anthropic" }));
+    fireEvent.click(within(serviceRow("anthropic")).getByRole("button", { name: "Set key of anthropic" }));
     const dialog = screen.getByTestId("set-secret");
     const scope = within(dialog).getByLabelText("Scope") as HTMLSelectElement;
     await waitFor(() => expect(Array.from(scope.options).map((o) => o.value)).toContain("claude-sandpit"));
@@ -97,7 +97,7 @@ describe("Secrets screen", () => {
   it("clears the field when the daemon refuses the value", async () => {
     const { container } = renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set key of github" }));
     const dialog = screen.getByTestId("set-secret");
     const field = within(dialog).getByTestId("secret-value") as HTMLInputElement;
     const value = "ghp_RefusedValue_987654321";
@@ -115,7 +115,7 @@ describe("Secrets screen", () => {
   it("does not send an empty value", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set key of github" }));
     const dialog = screen.getByTestId("set-secret");
     const field = within(dialog).getByTestId("secret-value");
     typeSecret(field, "   ");

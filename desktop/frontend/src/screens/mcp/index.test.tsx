@@ -243,7 +243,7 @@ describe("MCP servers screen", () => {
     expect(container.querySelector("img, iframe, script, svg, object, embed, a[href^='javascript']")).toBeNull();
     expect(container.textContent).toContain(probes.link.slice(0, 20));
     expect(container.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b]/);
-    fireEvent.click(within(screen.getAllByTestId("mcp-row")[0]).getByRole("button", { name: /^Show the definition of / }));
+    fireEvent.click(within(screen.getAllByTestId("mcp-row")[0]).getByRole("button", { name: /^Details of / }));
     const dialog = screen.getByTestId("mcp-definition");
     await within(dialog).findByTestId("mcp-definition-fields");
     expect(dialog.querySelector("img, iframe, script, svg, object, embed")).toBeNull();

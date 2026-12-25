@@ -210,7 +210,7 @@ export function mcpBadges(m: McpServer): Badge[] {
       out.push({ text: "Signed in", tone: "ok" });
       break;
     case "missing":
-      out.push({ text: "Secret missing", tone: "bad", title: `Set the secret ${m.auth_secret} on the Secrets tab.` });
+      out.push({ text: "Secret missing", tone: "bad", title: `Set the secret ${m.auth_secret} on the Secrets screen.` });
       break;
   }
   return out;

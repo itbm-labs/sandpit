@@ -57,7 +57,7 @@ test("the Templates screen lists the templates and the saved templates", async (
   await page.goto("/#/templates");
   await expect(page.getByTestId("template-row")).toHaveCount(3);
   await expect(page.getByTestId("saved-row")).toHaveCount(1);
-  await expect(page.getByTestId("saved-base")).toHaveText("sandpit.invalid/claude-code:3f1c9a7be204");
+  await expect(page.getByTestId("saved-base")).toHaveText("claude-code:3f1c9a7be204Built on this computer");
   await page.screenshot({ path: "test-results/screens/templates.png", fullPage: true });
 });
 
@@ -99,17 +99,17 @@ test("a build shows its live output", async ({ page }) => {
   ]);
 });
 
-test("the save dialog asks to stop a running sandbox", async ({ page }) => {
+test("the save dialog tells that it stops a running sandbox", async ({ page }) => {
   await page.goto("/#/templates");
   await expect(page.getByTestId("template-row")).toHaveCount(3);
   await page.getByRole("button", { name: "Save a sandbox" }).click();
   const dialog = page.getByTestId("save-dialog");
   await expect(dialog.getByTestId("save-ref")).toHaveValue("claude-sandpit:1");
-  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
-  await dialog.getByTestId("save-stop").check();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByTestId("save-stops")).toContainText("Sandpit stops it for the save");
   await dialog.getByTestId("save-exclude").fill("~/.cache");
   await page.screenshot({ path: "test-results/screens/templates-save.png" });
-  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByRole("button", { name: "Stop and save" }).click();
   await expect(page.getByTestId("saved-row")).toHaveCount(1);
   expect(await calls(page, "TemplateService.Save")).toEqual([
     [{ sandbox: "sb-7f3a9c", ref: "claude-sandpit:1", stop: true, include_workspace: false, exclude: ["~/.cache"] }],
