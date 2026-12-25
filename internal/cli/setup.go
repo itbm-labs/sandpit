@@ -475,6 +475,10 @@ func (s *setupRun) where() string {
 		return " in the folder of your project"
 	}
 	for d := wd; ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(d, filepath.FromSlash(fetchScript))); err == nil {
+			// The user builds Sandpit here, and its source is not a project.
+			return " in the folder of your project"
+		}
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil && d != s.a.homeDir() {
 			return " here"
 		}

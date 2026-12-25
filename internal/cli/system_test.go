@@ -74,7 +74,7 @@ func newFakeHost(t *testing.T) *fakeHost {
 			"/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n",
 			"/sys/kernel/security/apparmor/profiles":                 "sandpit-vmm (enforce)\n",
 		},
-		stats: map[string]bool{"/usr/bin/newuidmap": true, "/usr/bin/newgidmap": true, "/dev/kvm": true,
+		stats: map[string]bool{"/usr/bin/newuidmap": true, "/usr/bin/newgidmap": true, "/dev/kvm": true, tunDevice: true,
 			"/usr/bin/runsc": true, "/usr/bin/gvisor-bin": true},
 	}
 }

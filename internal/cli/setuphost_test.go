@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,8 +44,18 @@ func hostApp(t *testing.T) (*app, *fakeHost, *harness) {
 		return fi, err
 	}
 	a.probes.executable = func() (string, error) { return "/usr/bin/sandpit", nil }
-	a.probes.openRW = func(string) error { return errors.New("permission denied") }
+	a.probes.openRW = denied("/dev/kvm", "/usr/bin/sandpit-vmm")
 	return a, host, h
+}
+
+// denied returns an openRW that cannot open the files.
+func denied(files ...string) func(string) error {
+	return func(p string) error {
+		if slices.Contains(files, p) {
+			return errors.New("permission denied")
+		}
+		return nil
+	}
 }
 
 func hostCommands(ps []hostProblem) []string {
@@ -89,6 +100,11 @@ func TestHostProblemsLinux(t *testing.T) {
 			a.probes.openRW = func(string) error { return nil }
 			f.files["/etc/subuid"] = ""
 		}, info: &api.SystemInfo{}, want: []string{"subids: usermod --add-subuids 165536-231071 user"}},
+		{name: "no access to the network device", set: func(a *app, _ *fakeHost) {
+			a.probes.openRW = denied("/dev/kvm", tunDevice)
+		}, want: []string{"tun: chmod 0666 /dev/net/tun"}},
+		{name: "no network device", set: func(_ *app, f *fakeHost) { delete(f.stats, tunDevice) },
+			want: []string{"tun: modprobe tun"}},
 		{name: "uidmap on Ubuntu", set: func(a *app, f *fakeHost) {
 			noIDMap(a, f)
 			f.files["/etc/os-release"] = "NAME=\"Pop\"\nID=pop\nID_LIKE=\"ubuntu debian\"\n"

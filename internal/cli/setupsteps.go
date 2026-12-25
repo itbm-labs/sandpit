@@ -107,9 +107,9 @@ func (s *setupRun) correct(ctx context.Context, p hostProblem) error {
 		for _, l := range lines {
 			fmt.Fprintln(a.errOut, "  "+clean(l))
 		}
-		q := "Run it now?"
+		q := "Run " + map[bool]string{true: "it", false: "them"}[len(lines) == 1] + " now?"
 		if p.root && a.probes.uid() != 0 {
-			q = "Run it now? It can ask for your password."
+			q += " It can ask for your password."
 		}
 		var err error
 		if yes, err = s.choose(ctx, q, false, false); err != nil {

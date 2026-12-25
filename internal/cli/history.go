@@ -451,11 +451,11 @@ func (a *app) historyAfterRemove(ctx context.Context, c *client.Client, id, name
 	}
 	if !forget {
 		if len(list) > 0 {
-			verb := "stay"
+			verb, them := "stay", "them"
 			if len(list) == 1 {
-				verb = "stays"
+				verb, them = "stays", "it"
 			}
-			a.infof("%s of %s %s in the history. To see them, run: sandpit history ls --sandbox %s", plural(len(list), "conversation"), clean(name), verb, clean(id))
+			a.infof("%s of %s %s in the history. To see %s, run: sandpit history ls --sandbox %s", plural(len(list), "conversation"), clean(name), verb, them, clean(id))
 		}
 		return nil
 	}

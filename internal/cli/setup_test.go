@@ -410,7 +410,7 @@ func TestSetupNoRunsc(t *testing.T) {
 	}
 	s.answers("y", "")
 	s.mustRun(0, "setup", "--skip", "linger,preset,credentials,agent,completion,test")
-	s.has("gVisor (runsc) is not in PATH", "The commands download gVisor", "These commands correct it:", "  "+shellQuote([]string{script})+" -a ", "Run it now? [y/N]", "ok    runsc: corrected", "ok    sandboxes: the backend gvisor works")
+	s.has("gVisor (runsc) is not in PATH", "The commands download gVisor", "These commands correct it:", "  "+shellQuote([]string{script})+" -a ", "Run them now? [y/N]", "ok    runsc: corrected", "ok    sandboxes: the backend gvisor works")
 	if len(s.ran) != 3 {
 		t.Errorf("ran %q", s.ran)
 	}
@@ -420,7 +420,7 @@ func TestSetupKVM(t *testing.T) {
 	s := newSetupHost(t)
 	s.host.stats["/dev/kvm"] = true
 	s.host.files["/etc/group"] = "kvm:x:109:\n"
-	s.probes.openRW = func(string) error { return errors.New("permission denied") }
+	s.probes.openRW = denied("/dev/kvm")
 	s.answers("", "y")
 	s.mustRun(0, "setup", "--skip", "linger,preset,credentials,agent,completion,test")
 	s.has("ok    sandboxes: the backend gvisor works", "This computer has KVM, but your user cannot use /dev/kvm.", "  sudo usermod -aG kvm user\n", "todo  kvm: corrected, but this session", "kvm: Log out and log in again.")
@@ -727,7 +727,16 @@ func TestSetupWhere(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for dir, want := range map[string]string{home: " in the folder of your project", filepath.Join(home, "other"): " in the folder of your project", repo: " here", filepath.Join(repo, "cmd"): " here"} {
+	source := filepath.Join(home, "sandpit")
+	for _, d := range []string{".git", "scripts", "bin"} {
+		if err := os.MkdirAll(filepath.Join(source, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(source, filepath.FromSlash(fetchScript)), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]string{source: " in the folder of your project", filepath.Join(source, "bin"): " in the folder of your project", home: " in the folder of your project", filepath.Join(home, "other"): " in the folder of your project", repo: " here", filepath.Join(repo, "cmd"): " here"} {
 		d := s.deps()
 		d.Getwd = func() (string, error) { return dir, nil }
 		if got := (&setupRun{a: newApp(d)}).where(); got != want {
