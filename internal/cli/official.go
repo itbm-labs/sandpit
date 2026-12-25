@@ -122,8 +122,10 @@ func (a *app) settingsFor(ctx context.Context, c *client.Client) config.Settings
 
 // ensureOfficial builds the official agent template that a create request
 // needs, when the template store does not have it. It finds the template
-// as the daemon does: the template of the request, the agents setting, or
-// the official agent template of the agent for templates.base_image. Only
+// as the daemon does: the template of the request, or the template that the
+// daemon gives for the agent (AgentInfo.OfficialTemplate). For an older
+// daemon, it is the agents setting, or the official agent template of the
+// agent for templates.base_image. Only
 // the official template of this Sandpit version and base image can be
 // built; for any other reference, and for an existing sandbox, it does
 // nothing, and the daemon reports what is wrong.
@@ -141,12 +143,28 @@ func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.Sand
 	if sb, err := a.findSandbox(ctx, c, req); err != nil || sb != nil {
 		return nil
 	}
+	official := ""
+	if req.Template == nil || strings.TrimSpace(*req.Template) == "" {
+		// The daemon knows which template the agent needs, also for an
+		// agent file. An older daemon does not have the call.
+		if ag := a.agentInfo(ctx, c, req.Agent); ag != nil {
+			if official = str(ag.OfficialTemplate); official == "" {
+				return nil
+			}
+		}
+	}
 	v := a.daemonView(ctx, c)
 	base := v.settings.BaseImage()
 	ref := ""
 	switch {
 	case req.Template != nil && strings.TrimSpace(*req.Template) != "":
 		ref = *req.Template
+	case official != "":
+		r, err := officialtemplates.RefFor(official, base)
+		if err != nil {
+			return nil
+		}
+		ref = r
 	case strings.TrimSpace(v.settings.Agents[req.Agent]) != "":
 		ref = v.settings.Agents[req.Agent]
 	default:

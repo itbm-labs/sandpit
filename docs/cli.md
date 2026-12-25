@@ -199,14 +199,15 @@ sandpit ls [flags]
 Aliases: `list`.
 
 List shows the sandboxes that are not stopped. Use -a to show all
-sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").
+sandboxes: also the stopped sandboxes, the helper sandboxes of local MCP
+servers (AGENT "MCP helper"), and the sandboxes that make the template of an
+agent file (AGENT "agent build").
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-a, --all` | Show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers. |
+| `-a, --all` | Show all sandboxes, also the stopped ones and the helper sandboxes. |
 
 ### sandpit prune
 
@@ -1644,7 +1645,125 @@ Aliases: `remove`, `revoke`.
 Rm revokes API tokens. A token stops at once, also for the requests that
 use it now.
 
-## Templates and kits
+## Agents, templates and kits
+
+### sandpit agent
+
+Show the agents, and add agents of your own.
+
+```text
+sandpit agent
+```
+
+Aliases: `agents`.
+
+Sandpit has built-in agents, for example claude and codex. You can add an
+agent of your own with an agent file: one YAML file that tells how to
+install and start the agent, and which credentials and hosts it needs. An
+agent file with the name of a built-in agent changes that agent.
+
+The daemon keeps the agent files. You can also edit them in the folder that
+sandpit agent show gives. A change applies to new sandboxes. An existing
+sandbox keeps the values that it was made with.
+
+### sandpit agent add
+
+Add an agent of your own.
+
+```text
+sandpit agent add FILE|URL|KIT... [--replace] [--yes] [flags]
+```
+
+Add gives the daemon an agent file, so that sandpit run NAME starts the
+agent. Give one of these sources:
+
+  - FILE: an agent file on this computer, or - for the standard input
+  - URL: the https:// address of an agent file
+  - KIT: the reference of a workload kit, and then the other kits. Add makes
+    an agent file from them. Give the arguments of a kit after its
+    reference, for example ghcr.io/acme/kit:1,region=eu.
+
+Add checks the file and shows the line of each error. It then shows what
+the agent gets: its commands, its credentials and its hosts. It asks before
+it keeps a file from the internet, from the standard input, or from kits.
+For kits, add also stores a grant for their permissions, so that a new
+sandbox needs no kit approval.
+
+The keys of an agent file are in docs/agents.md, in the section "Your own agents".
+Do not write a password or an API key in the file. Set a key with
+sandpit secret set.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--name STRING` | Name of the agent, for a kit (default: from the reference of the first kit). |
+| `--replace` | Replace the agent file with the same name. |
+| `-y, --yes` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit agent add ./my-agent.yaml
+$ sandpit agent add https://example.com/my-agent.yaml
+$ sandpit agent add ghcr.io/acme/agent-kit:1 --name acme
+```
+
+### sandpit agent ls
+
+List the agents.
+
+```text
+sandpit agent ls
+```
+
+Aliases: `list`.
+
+Ls shows the built-in agents and your own agents.
+
+SOURCE is "built-in", "agent file", or "changed" for a built-in agent that
+an agent file changes. TEMPLATE is "ready" when the template of the agent is
+on the host. If not, the first sandbox of the agent builds it or pulls it.
+
+### sandpit agent rm
+
+Remove agents of your own.
+
+```text
+sandpit agent rm NAME...
+```
+
+Aliases: `remove`.
+
+Rm removes the agent file of each agent, and the template that the daemon
+made from it. A built-in agent that the file changed is then as before. The
+sandboxes that exist do not change.
+
+### sandpit agent show
+
+Show an agent.
+
+```text
+sandpit agent show NAME [--yaml] [flags]
+```
+
+Show prints the commands, the template, the credentials and the hosts of an
+agent. For an agent of your own, it also prints the path of the agent file.
+
+With --yaml, show prints the agent file as the daemon has it.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--yaml` | Print the agent file. |
+
+Examples:
+
+```console
+$ sandpit agent show claude
+$ sandpit agent show my-agent --yaml > my-agent.yaml
+```
 
 ### sandpit kit
 

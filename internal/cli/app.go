@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -62,6 +63,9 @@ type Deps struct {
 	// EditorRunner runs the editors of sandpit editor. Nil:
 	// editor.ExecRunner, which runs the programs of this computer.
 	EditorRunner editor.Runner
+	// HTTPTransport is the transport of the downloads of the CLI. Nil:
+	// http.DefaultTransport.
+	HTTPTransport http.RoundTripper
 }
 
 // Terminal controls the terminal.
@@ -198,7 +202,7 @@ the credentials on the host.`,
 		&cobra.Group{ID: "files", Title: "Commands and files:"},
 		&cobra.Group{ID: "net", Title: "Network:"},
 		&cobra.Group{ID: "creds", Title: "Credentials:"},
-		&cobra.Group{ID: "tpl", Title: "Templates and kits:"},
+		&cobra.Group{ID: "tpl", Title: "Agents, templates and kits:"},
 		&cobra.Group{ID: "more", Title: "Projects and integrations:"},
 		&cobra.Group{ID: "sys", Title: "System:"},
 	)
@@ -212,7 +216,7 @@ the credentials on the host.`,
 	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
-	add("tpl", a.templateCmd(), a.kitCmd())
+	add("tpl", a.userAgentCmd(), a.templateCmd(), a.kitCmd())
 	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
 	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
 	root.SetCompletionCommandGroupID("sys")

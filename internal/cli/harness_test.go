@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,8 @@ type harness struct {
 	wd     string
 	paths  paths.Paths
 	probes *probes
+	// transport is the transport of the downloads, or nil.
+	transport http.RoundTripper
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
@@ -143,7 +146,8 @@ func (h *harness) deps() Deps {
 			defer h.mu.Unlock()
 			delete(h.notif, c)
 		},
-		Paths: func() (paths.Paths, error) { return h.paths, nil },
+		Paths:         func() (paths.Paths, error) { return h.paths, nil },
+		HTTPTransport: h.transport,
 	}
 }
 

@@ -650,7 +650,17 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // needs no official template. When its kits need a kit approval, the wait
 // shows the new permissions and asks (see waitKitOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	hasKits := req.Kits != nil && len(*req.Kits) > 0
+	kits := 0
+	if req.Kits != nil {
+		kits = len(*req.Kits)
+	}
+	if req.Template == nil {
+		// The kits of an agent file come before the kits of the request.
+		if ag := a.agentInfo(ctx, c, req.Agent); ag != nil && ag.Kits != nil {
+			kits += len(*ag.Kits)
+		}
+	}
+	hasKits := kits > 0
 	if !hasKits {
 		if err := a.ensureOfficial(ctx, c, req); err != nil {
 			return nil, err
@@ -661,7 +671,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		what = "Creating sandbox " + *req.Name
 	}
 	if hasKits {
-		a.infof("%s for the agent %s with %s...", what, req.Agent, plural(len(*req.Kits), "kit"))
+		a.infof("%s for the agent %s with %s...", what, req.Agent, plural(kits, "kit"))
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
@@ -852,6 +862,7 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run claude --worktree feature-x -- --model opus
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
+		ValidArgsFunction: a.completeAgents,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			agent, paths := "", pre
@@ -899,6 +910,7 @@ terminal closes. Run returns the exit code of the agent.`,
 				case changed || kitsChanged:
 					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
 				}
+				a.warnAgentChanged(ctx, c, sb)
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
@@ -951,6 +963,7 @@ the sandbox. To change them, use sandpit recreate.`,
   sandpit create claude --mode review --shadow node_modules
   sandpit create shell --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
   sandpit create shell --kit ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1`,
+		ValidArgsFunction: a.completeAgents,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			if len(pre) == 0 || looksLikePath(pre[0]) {
@@ -1008,8 +1021,9 @@ func (a *app) lsCmd() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List sandboxes",
 		Long: `List shows the sandboxes that are not stopped. Use -a to show all
-sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").`,
+sandboxes: also the stopped sandboxes, the helper sandboxes of local MCP
+servers (AGENT "MCP helper"), and the sandboxes that make the template of an
+agent file (AGENT "agent build").`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1043,15 +1057,17 @@ servers (AGENT "MCP helper").`,
 			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED")
 			for _, sb := range out {
 				agent := sb.Agent
-				if sb.Helper != nil {
-					agent = "MCP helper"
+				if h := sb.Helper; h != nil {
+					if agent = "MCP helper"; h.Kind == api.SandboxHelperKindBuild {
+						agent = "agent build"
+					}
 				}
 				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
 			}
 			return t.flush()
 		},
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes")
 	return cmd
 }
 

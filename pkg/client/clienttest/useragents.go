@@ -13,7 +13,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agentdef/agentapi"
 	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The agents: the built-in agents of Sandpit and the agent files.
@@ -23,8 +25,9 @@ import (
 // SetAgentInfo gives the answer for one agent. After SetNoAgents, the
 // endpoints answer as a daemon that does not have them.
 //
-//   - GET /v1/agents and GET /v1/agents/{name}: a built-in agent has its
-//     template on the host. An unknown agent gives 404.
+//   - GET /v1/agents and GET /v1/agents/{name}: the template fields come
+//     from Settings and Templates, as in the daemon. An unknown agent gives
+//     404.
 //   - POST /v1/agents: a file that is not valid gives 400, and a file for an
 //     agent that has one gives 409, unless replace is true.
 //   - DELETE /v1/agents/{name}: an agent with no file gives 404.
@@ -116,7 +119,7 @@ func (s *Server) agentInfo(name string) (api.AgentInfo, bool) {
 	}
 	ag, builtin := agents.Lookup(name)
 	builtin = builtin && ag.Available()
-	info := api.AgentInfo{Name: name, Source: api.AgentSourceBuiltin, TemplateReady: true, Template: ptr("ghcr.io/itbm-labs/sandpit/" + name + ":1")}
+	info := api.AgentInfo{Name: name, Source: api.AgentSourceBuiltin}
 	var def *agentdef.Definition
 	if f, ok := d.files[name]; ok {
 		var err error
@@ -130,19 +133,65 @@ func (s *Server) agentInfo(name string) (api.AgentInfo, bool) {
 		if builtin {
 			info.Overrides = ptr(true)
 		}
-		switch {
-		case def.Image != "":
-			info.Template, info.CustomTemplate = ptr(def.Image), true
-		case def.Build != nil:
-			info.Template, info.CustomTemplate, info.TemplateReady = ptr("sandpit.invalid/agents/"+name+":fake"), true, false
-		case len(def.Kits) > 0:
-			info.Template, info.CustomTemplate, info.TemplateReady = nil, true, false
-		}
 	} else if !builtin {
 		return info, false
 	}
+	s.fillAgentTemplate(&info, ag, def)
 	agentapi.Fill(&info, ag, def)
 	return info, true
+}
+
+// fillAgentTemplate sets the template fields of an agent. The template is
+// that of the file, else that of the settings, else the one that Sandpit
+// gives the agent. The caller holds s.mu.
+func (s *Server) fillAgentTemplate(info *api.AgentInfo, ag agents.Agent, def *agentdef.Definition) {
+	if def != nil && len(def.Kits) > 0 {
+		info.CustomTemplate = true
+		return
+	}
+	ds := s.settingsLocked()
+	base := officialtemplates.BaseImage("")
+	if ds.TemplatesBaseImage != nil {
+		base = officialtemplates.BaseImage(*ds.TemplatesBaseImage)
+	}
+	ref := ag.TemplateFor(base)
+	if ds.Agents != nil && (*ds.Agents)[ag.Name] != "" {
+		ref, info.CustomTemplate = (*ds.Agents)[ag.Name], true
+	}
+	need := ref
+	switch {
+	case def == nil:
+	case def.Image != "":
+		ref, need, info.CustomTemplate = def.Image, def.Image, true
+	case def.Build != nil:
+		if ref, info.CustomTemplate = def.Build.Ref(ag.Name, need), true; def.Build.Base != "" {
+			need = def.Build.Base
+		}
+	}
+	info.Template = ptr(ref)
+	if id := s.templateID(ref); id != "" {
+		info.TemplateReady, info.TemplateId = true, ptr(id)
+		return
+	}
+	if officialtemplates.IsCurrent(need, base) && s.templateID(need) == "" {
+		name, _, _ := officialtemplates.ParseRef(need)
+		info.OfficialTemplate = ptr(name)
+	}
+}
+
+// templateID returns the ID of the template with the reference ref, or "".
+// The caller holds s.mu.
+func (s *Server) templateID(ref string) string {
+	want, err := imageref.Normalise(ref)
+	if err != nil {
+		return ""
+	}
+	for _, t := range s.Templates {
+		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
+			return t.Id
+		}
+	}
+	return ""
 }
 
 // ListAgents implements api.ServerInterface.
