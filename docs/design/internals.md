@@ -545,6 +545,9 @@ The manager builds `guestproto.Config.Env`:
 - `NO_PROXY`, `no_proxy`: `netconf.NoProxy`. It has the loopback names and
   `registry.sandpit.internal`, so that Docker Engine reaches the registry
   mirror directly.
+- `TZ`: the name of the time zone of the host (`internal/hosttz`), when the
+  setting `host_time_zone` is on and the template has no `TZ`. The manager
+  reads it at each start. The user environment can change it.
 - `BROWSER=/run/sandpit-browser/sandpit-browser`, only when the setting
   `oauth.browser_shim` is on. It comes before the adapter and the user
   environment, so the user environment can change it.

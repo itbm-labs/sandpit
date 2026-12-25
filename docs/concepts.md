@@ -419,6 +419,8 @@ The guest gets these environment variables:
 | Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |
 | The variables of your custom secrets | A placeholder, when the secret has a value. See [Custom secrets](credentials.md#custom-secrets). |
 | `SSH_AUTH_SOCK` | `/run/sandpit-ssh/agent.sock`. Only a sandbox with SSH agent forwarding gets it. |
+| `TZ` | The name of the time zone of the host, for example `Europe/London`, when the setting `host_time_zone` is on. It is on by default. A `TZ` value of `sandpit run --env` or of the template has priority. See [Time zone](configuration.md#time-zone). |
+| `COLORTERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` | The values of your terminal, so that a program finds its colours and features. Only a session with a terminal gets them. See below. |
 | `BROWSER` | `/run/sandpit-browser/sandpit-browser`, the browser shim, when the setting `oauth.browser_shim` is on. It is on by default. A `BROWSER` value of the agent adapter, or of the `env` of the sandbox (`sandpit run --env`), has priority. See [Log in in the sandbox](credentials.md#log-in-in-the-sandbox). |
 
 The terminal variables come from the client:

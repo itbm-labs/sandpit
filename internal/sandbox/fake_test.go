@@ -931,6 +931,7 @@ func (te *testEnv) open(o Options) {
 		mi.backoffMax = 50 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
 		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
+		mi.timeZone = func() string { return "Asia/Tokyo" }
 	})
 	if err != nil {
 		te.t.Fatal(err)

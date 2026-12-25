@@ -73,6 +73,7 @@ approvals:
   enabled: false
   timeout: 30s
 docker: true
+host_time_zone: true
 runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
@@ -143,6 +144,7 @@ drivers:
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
+| `host_time_zone` | `true` | Give the name of the time zone of the host, for example `Europe/London`, to each sandbox in the variable `TZ`. See [Time zone](#time-zone). A change applies at the next start of a sandbox. |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
@@ -206,6 +208,30 @@ drivers:
   the same as `4GiB`.
 - A duration is a number of seconds, or a number with a unit: `30s`, `2m`
   or `1h`.
+
+### Time zone
+
+With `host_time_zone: true`, the daemon sets `TZ` in each sandbox that
+starts. The times of the logs and of the Git commits of an agent are then
+the same as on the host.
+
+- The daemon reads the name of the zone at each start of a sandbox. After
+  you go to another time zone, stop the sandbox and start it again.
+- On Linux and macOS, the name comes from the `TZ` variable of the daemon,
+  or else from the link `/etc/localtime`. On Linux, the daemon also reads
+  `/etc/timezone`.
+- On Windows, the name comes only from the `TZ` variable of the daemon.
+  Windows has other names for the time zones.
+- When the daemon does not find the name, it sets no `TZ`, and the sandbox
+  uses the time zone of its template (usually UTC).
+- To give another time zone to one sandbox, use
+  `sandpit run --env TZ=Asia/Tokyo`. This value has priority. A template
+  with its own `TZ` variable also keeps it.
+- The template must have the time zone data (the package `tzdata`). Without
+  it, many programs show UTC.
+
+The name of the time zone tells an agent, and the provider of its model, in
+which region you are. To keep it private, set `host_time_zone: false`.
 
 ### OAuth and the browser shim
 

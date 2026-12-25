@@ -376,8 +376,8 @@ func TestOAuthMirrorDefaults(t *testing.T) {
 	// A Settings value that Load did not make has the same switches. Its
 	// zero mirror.max_size means no cache.
 	var zero Settings
-	if !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.MirrorMaxBytes() != 0 {
-		t.Errorf("zero settings: %v %v %v %v %d", zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
+	if !zero.HostTimeZoneEnabled() || !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.MirrorMaxBytes() != 0 {
+		t.Errorf("zero settings: %v %v %v %v %v %d", zero.HostTimeZoneEnabled(), zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
 	}
 }
 
@@ -388,6 +388,10 @@ func TestOAuthMirrorKeys(t *testing.T) {
 		want func(Settings) bool
 		err  string
 	}{
+		{"host time zone off", "host_time_zone: false\n",
+			func(s Settings) bool { return !s.HostTimeZoneEnabled() }, ""},
+		{"host time zone on", "host_time_zone: true\n",
+			func(s Settings) bool { return s.HostTimeZone != nil && s.HostTimeZoneEnabled() }, ""},
 		{"browser shim off", "oauth:\n  browser_shim: false\n",
 			func(s Settings) bool { return !s.BrowserShimEnabled() }, ""},
 		{"browser shim on", "oauth:\n  browser_shim: true\n",

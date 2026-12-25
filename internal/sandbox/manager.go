@@ -23,6 +23,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/hosttz"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/mirror"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
@@ -228,6 +229,7 @@ type manager struct {
 	backoffMax     time.Duration
 	uid, gid       int
 	gitIdentity    func(context.Context) (string, string)
+	timeZone       func() string
 	createWorktree func(ctx context.Context, repo, branch string) (string, error)
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
@@ -287,6 +289,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
 		gitIdentity:    workspace.GitIdentity,
+		timeZone:       hosttz.Name,
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskFree,

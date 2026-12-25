@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -482,7 +483,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, m.mcpGuestEnv(sb)),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, m.zoneFor(tpl), browser, m.mcpGuestEnv(sb)),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
@@ -538,25 +539,40 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 	return agentUser, agentHome, ouid, ogid
 }
 
+// zoneFor returns the name of the time zone of the host for the sandboxes of
+// tpl, or "". A template with its own TZ keeps it.
+func (m *manager) zoneFor(tpl *templates.Template) string {
+	if m.timeZone == nil || !m.settings().HostTimeZoneEnabled() {
+		return ""
+	}
+	if slices.ContainsFunc(tpl.Config.Env, func(kv string) bool { return strings.HasPrefix(kv, "TZ=") }) {
+		return ""
+	}
+	return m.timeZone()
+}
+
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
-// variables, the credential placeholders (of the services, then of the
-// custom secrets), BROWSER, the adapter environment, the user environment,
-// the secret variables of a helper sandbox (helperSecretEnv), the
-// variables of the MCP gateway (mcp, see manager.mcpGuestEnv), then
-// SANDPIT and SANDPIT_SANDBOX. A later value wins, so the user
-// environment cannot change the MCP variables. BROWSER is
+// variables, TZ (when tz is not empty), the credential placeholders (of the
+// services, then of the custom secrets), BROWSER, the adapter environment,
+// the user environment, the secret variables of a helper sandbox
+// (helperSecretEnv), the variables of the MCP gateway (mcp, see
+// manager.mcpGuestEnv), then SANDPIT and SANDPIT_SANDBOX. A later value
+// wins, so the user environment cannot change the MCP variables. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
 // SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
 // the user environment cannot change it. With a display, DISPLAY is
 // guestproto.DisplayName, and the user environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool, mcp map[string]string) map[string]string {
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, tz string, browser bool, mcp map[string]string) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
 	}
 	env["NO_PROXY"] = netconf.NoProxy
 	env["no_proxy"] = netconf.NoProxy
+	if tz != "" {
+		env["TZ"] = tz
+	}
 	if sb.Creds != nil {
 		maps.Copy(env, sb.Creds.EnvWith(store, custom))
 	}

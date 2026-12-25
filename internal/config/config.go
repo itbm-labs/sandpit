@@ -11,6 +11,7 @@
 //	  enabled: false
 //	  timeout: 30s
 //	docker: true
+//	host_time_zone: true     # TZ in the sandboxes
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -116,6 +117,10 @@ type Settings struct {
 	// Docker turns on the Docker Engine in the guest. On the gVisor backend
 	// this mode is limited.
 	Docker *bool `yaml:"docker,omitempty" json:"docker,omitempty"`
+	// HostTimeZone gives the name of the time zone of the host to each
+	// sandbox that starts, as TZ. Nil means on. Use HostTimeZoneEnabled to
+	// read it.
+	HostTimeZone *bool `yaml:"host_time_zone,omitempty" json:"host_time_zone,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
@@ -769,6 +774,12 @@ func (s Settings) FileEventsMaxWatches() int {
 // shim as BROWSER.
 func (s Settings) BrowserShimEnabled() bool {
 	return s.OAuth.BrowserShim == nil || *s.OAuth.BrowserShim
+}
+
+// HostTimeZoneEnabled tells if the sandboxes that start get the time zone of
+// the host.
+func (s Settings) HostTimeZoneEnabled() bool {
+	return s.HostTimeZone == nil || *s.HostTimeZone
 }
 
 // MirrorEnabled tells if the registry mirror is on for the sandboxes that
