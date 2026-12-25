@@ -316,6 +316,9 @@ $ git worktree remove ~/src/my-app.worktrees/try-sqlite
 `sandpit rm` does not remove the worktree or the new folder of a fork. A
 worktree also stays when the fork fails after it made the worktree.
 
+To run one prompt more than one time and compare the results, a
+[task](parallel-agents.md) is easier than forks.
+
 ## When something stops in the middle
 
 Each command keeps the old state until the new state is complete. `Ctrl-C`

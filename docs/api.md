@@ -1504,6 +1504,60 @@ Errors:
 | A backend that cannot copy a disk, for example a driver plug-in. | `501 not_implemented` |
 | Too little disk space, a template that is not on the host, or an old guest agent. | `503 unavailable`, or an operation that fails with this code |
 
+## Tasks and branches
+
+A task runs one prompt in more than one sandbox. A branch operation makes a
+Git branch of the host repository from the work of a sandbox. See
+[Parallel agents and pull requests](parallel-agents.md).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| Make a branch from the work of a sandbox | `POST /v1/sandboxes/{id}/branch` | `run` |
+| List the tasks, the newest first | `GET /v1/tasks` | `read` |
+| Start a task | `POST /v1/tasks` | `run` |
+| Get a task | `GET /v1/tasks/{task}` | `read` |
+| Remove a task, its results and its sandboxes | `DELETE /v1/tasks/{task}` (parameter: `force`) | `run` |
+| Stop a task, or one attempt | `POST /v1/tasks/{task}/stop` (parameter: `attempt`) | `run` |
+| Read the log of an attempt | `GET /v1/tasks/{task}/attempts/{attempt}/log` (parameters: `check` and `offset`) | `run` |
+| Get the changes of an attempt as a patch | `GET /v1/tasks/{task}/attempts/{attempt}/diff` (parameter: `to`) | `run` |
+| Make a branch from the result of an attempt | `POST /v1/tasks/{task}/attempts/{attempt}/pick` | `run` |
+
+Start a task with two agents, two times each:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"name": "fix-login", "prompt": "Fix the login test", "agents": ["claude", "codex"],
+         "count": 2, "check": "npm test",
+         "sandbox": {"agent": "claude", "workspace": "/home/me/src/my-app", "mode": "clone"}}' \
+    http://sandpitd/v1/tasks
+```
+
+- `{task}` is the name of a task, its ID, or the first 4 or more characters of
+  the ID. `{attempt}` is the number of an attempt, from 1.
+- `sandbox` is the request of a [new sandbox](#sandboxes). The daemon uses it
+  for each attempt, with the agent and the name of the attempt. The mode is
+  `clone` or `review`.
+- The request for a task answers at once. There is no operation and no event
+  for a task: read the task again until `active` is `false`.
+- The state of an attempt is `queued`, `starting`, `running`, `saving`,
+  `checking`, `succeeded`, `failed` or `stopped`. `result` has the files, the
+  lines and the `work`: the base commit, the newest commit and at most 100
+  `commits`. `check` has `passed`, `exit_code` and `duration_ms`.
+- To follow a log, give the number of bytes that you have in `offset`.
+- The branch request starts a [long operation](#long-operations). Its `branch`
+  has the name of the branch and the `work`. The name is empty when the
+  sandbox has no work.
+- The logs, the patches, the commits and the paths are untrusted data.
+
+Errors:
+
+| Case | Answer |
+| --- | --- |
+| A folder with no Git repository, or a value that is not valid. | `400 invalid_argument` |
+| No sandbox, no task or no attempt with this name. | `404 not_found` |
+| A name in use, a branch that a work tree uses, or a branch with other commits. Also an attempt with no result, or the remove of a task that runs, with no `force`. | `409 conflict` |
+
 ## Move a sandbox
 
 A move copies a stopped sandbox to another daemon: its disk, its template,

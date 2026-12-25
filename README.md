@@ -128,6 +128,7 @@ The status of the microVM backends and of the newest features:
 | MicroVMs: OpenVMM on Windows | In the code, not in the releases. The `windows` CI job builds the Windows programs on x64 and Arm64 and runs their unit tests. The GitHub runners have no Windows Hypervisor Platform, so only a self-hosted Windows host can boot a microVM (`e2e-openvmm.yml`). The releases get Windows files after these tests pass on a Windows host with the Windows Hypervisor Platform. See [Windows](docs/install.md#windows). |
 | Review mode | Done. `sandpit diff` and `sandpit apply` work on a running sandbox of each backend, and on a stopped gVisor sandbox. Start a stopped microVM sandbox first. See [Review mode](docs/workspaces.md#review-mode). |
 | Checkpoints and forks | Done on the gVisor backend, with end-to-end tests. In the code for the microVM backends, where only unit tests cover them. The desktop app does not show them. See [Checkpoints and forks](docs/checkpoints.md). |
+| Parallel agents and pull requests | In the code, with unit tests and no end-to-end tests yet: `sandpit task` and `sandpit pr`. The desktop app does not show them. See [Parallel agents and pull requests](docs/parallel-agents.md). |
 | OAuth logins | Done for Claude Code, Codex and Gemini CLI. See [OAuth logins](docs/credentials.md#oauth-logins). |
 | Save a sandbox as a template | Done. The gVisor backend reads the changes on the host. The microVM backends read them in an export VM. See [Save a sandbox as a template](docs/templates.md#save-a-sandbox-as-a-template). |
 | Pull-through registry mirror | Done. It uses the registry credentials of the host user, and the guest never gets them. The setting `mirror.host_credentials: false` turns this off. See [Registry mirror](docs/templates.md#registry-mirror). |
@@ -268,6 +269,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Credentials](docs/credentials.md) | Built-in services, OAuth logins, custom secrets, placeholders, the secret store and SSH agent forwarding. |
 | [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, review mode, mounts, Git protection, worktrees and file watchers. |
 | [Checkpoints and forks](docs/checkpoints.md) | Save the state of a sandbox, compare it, go back to it, and make more sandboxes from it. |
+| [Parallel agents and pull requests](docs/parallel-agents.md) | Run one prompt in more than one sandbox, compare the results, and open a pull request with the work of a sandbox. |
 | [Package caches](docs/package-caches.md) | Share the downloads of npm, pip, uv, Go, Cargo, Maven and Gradle between the sandboxes of a project, and the risk of it. |
 | [Environment files](docs/environment-files.md) | `sandpit.yaml`: the sandboxes of a project, `sandpit env up` and `sandpit env down`. |
 | [Published ports](docs/ports.md) | Make a server in a sandbox available on the host. |

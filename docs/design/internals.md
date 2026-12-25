@@ -286,6 +286,7 @@ their job object, and Windows ends the job when the daemon ends.
   sandbox.json          sandbox state (manager), with ports, ssh_agent,
                         file_events, clone, labels, mirror and the review summary
   review-state.json     applied and discarded changes of review mode (manager)
+  branches.json         branches that `sandpit pr` made from the sandbox (manager)
   kit.json              kit state with the argument values (kit sandbox), mode 0600
   ssh_host_ed25519_key  host key of the SSH endpoint, mode 0600
   upper/  work/         overlay upper and work folders (the sandbox disk)
@@ -304,6 +305,8 @@ their job object, and Windows ends the job when the daemon ends.
                         parts of an operation; the next start of the daemon removes them
 <data>/checkpoints/.fork-<id>/
                         copy of a disk for a new fork
+<data>/tasks/<id>/      one task: task.json, and for the attempt N the files N.log,
+                        N.check.log, N.pack (the Git objects) and N.patch
 <runtime>/sb/<id>/
   vmm.json              helper configuration (driver writes, package vmm/vmmconf)
   vmm.log               helper stdout and stderr (at most 8 MiB)
@@ -1539,6 +1542,57 @@ settings of the source in the place of a manifest:
 An error removes the new sandbox and the new folder. A worktree stays,
 because it has a branch. A stop of the daemon in step 1 leaves only the
 staging folder. In step 2 or 3, it leaves a sandbox in the error state.
+
+## Tasks and branches
+
+The user guide is [Parallel agents and pull requests](../parallel-agents.md).
+
+### The work of a sandbox
+
+`Manager.CollectWork` (`internal/sandbox/work.go`) reads the work of a sandbox
+as Git commits. It writes the objects to a scratch store
+(`workspace.OpenScratch`): a private Git directory with a folder of its own for
+new objects, which reads the objects of the host repository as alternates.
+
+- Clone mode: a script in the guest writes a pack with the commits that the
+  host does not have. It makes one more commit from the files that are not in
+  a commit, with a private index, so the index and the branch of the agent do
+  not change. `parseWorkAnswer` checks the format and the limits of its
+  answer, and Git checks each object (`--strict`).
+- Review mode: the host makes one commit from the changes of `compareReview`,
+  on top of `HEAD`.
+- Direct mode: the host makes one commit from the files that are not in a
+  commit.
+
+`Manager.MakeBranch` then checks that no object is missing
+(`CheckConnected`), adds the pack to the repository, and changes one ref with
+`git update-ref` and the old value. It refuses a branch that a work tree uses,
+and a branch that does not go forward. `branches.json` has the branches of a
+sandbox, so that the next call finds the same base.
+
+### The task service
+
+`internal/tasks` runs the tasks. It uses the manager only through an
+interface. Each attempt has one goroutine with these steps: make the sandbox
+with no agent session (`sandbox.WithoutAgent`), run the prompt command of the
+agent as an exec, collect the work, run the check, stop the sandbox.
+
+- `task.json` has the state after each step. The next daemon goes on with the
+  step that did not end. The exec runs on in the guest, and the service
+  attaches to it again and continues the log.
+- The result is a pack and a patch in the folder of the task. So a pick and a
+  diff need no sandbox.
+- The label `io.sandpit.task` on a sandbox has the ID of its task. A fork, a
+  move and an import remove it, so that `task rm` removes only the sandboxes
+  of the task.
+
+### The push
+
+`sandpit pr` does the push in the CLI (`workspace.ObjectStore.Push`), as the
+user. Git runs in a private Git directory with no hooks, so it reads the
+configuration of the user and of the system, but not the one of the
+repository. `ListRemotes` reads the URLs of the remotes from the configuration
+of the repository as data, and tells which keys the push ignores.
 
 ## Registry mirror
 

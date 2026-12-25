@@ -63,6 +63,7 @@ port on a loopback address only.
 | `deleteSandbox` | DELETE | `/v1/sandboxes/{id}` | `run` |
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
+| `createSandboxBranch` | POST | `/v1/sandboxes/{id}/branch` | `run` |
 | `listCheckpoints` | GET | `/v1/sandboxes/{id}/checkpoints` | `read` |
 | `createCheckpoint` | POST | `/v1/sandboxes/{id}/checkpoints` | `run` |
 | `deleteCheckpoint` | DELETE | `/v1/sandboxes/{id}/checkpoints/{checkpoint}` | `run` |
@@ -110,6 +111,14 @@ port on a loopback address only.
 | `shutdownDaemon` | POST | `/v1/system/shutdown` | `admin` |
 | `listEventSinks` | GET | `/v1/system/sinks` | `read` |
 | `putEventSinkCredential` | PUT | `/v1/system/sinks/{name}/credential` | `admin` |
+| `listTasks` | GET | `/v1/tasks` | `read` |
+| `createTask` | POST | `/v1/tasks` | `run` |
+| `deleteTask` | DELETE | `/v1/tasks/{task}` | `run` |
+| `getTask` | GET | `/v1/tasks/{task}` | `read` |
+| `getTaskDiff` | GET | `/v1/tasks/{task}/attempts/{attempt}/diff` | `run` |
+| `getTaskLog` | GET | `/v1/tasks/{task}/attempts/{attempt}/log` | `run` |
+| `pickTaskAttempt` | POST | `/v1/tasks/{task}/attempts/{attempt}/pick` | `run` |
+| `stopTask` | POST | `/v1/tasks/{task}/stop` | `run` |
 | `listTemplates` | GET | `/v1/templates` | `read` |
 | `importTemplate` | POST | `/v1/templates/import` | `run` |
 | `pullTemplate` | POST | `/v1/templates/pull` | `run` |

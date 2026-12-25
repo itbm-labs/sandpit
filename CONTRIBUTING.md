@@ -547,6 +547,7 @@ phase 2. Some tests need more than a gVisor host. The variables of
 | Remote daemons, API tokens and scopes | `internal/tokens`, `internal/remotetls`, `internal/hostcreds`, `internal/daemon`, `internal/server`, `api`, `pkg/client`, `internal/cli` | `TestRemoteSSH`, `TestRemoteTLS`, `TestRemoteSocketNeedsToken`, `TestHostAddOverSSH`, `TestToken`, `TestTokenScopes`, `TestLocalToken`. The tests over SSH need `SANDPIT_E2E_SSHD`. |
 | Move of a sandbox and template import | `internal/move`, `internal/templates`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli` | `TestMove`, `TestMoveDirect`, `TestMoveKeep`, `TestMoveKit`, `TestMoveMountless`, `TestMoveOverSSH`, `TestMoveOverTLS`, `TestMoveReviewPending`, `TestTemplateImport`, `TestTemplateImportErrors`, `TestTemplateImportRemote` |
 | Checkpoints and forks | `internal/diskcopy`, `internal/gitsnap`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/vmm`, `internal/guestproto`, `internal/guest/agent`, `internal/review`, `internal/config`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli`, `internal/tui`, `desktop/internal/services` | `TestCheckpoint`, `TestCheckpointApply`, `TestCheckpointDaemonKill`, `TestFork`, `TestForkClone` |
+| Tasks and pull requests | `internal/tasks`, `internal/workspace`, `internal/review`, `internal/sandbox`, `internal/config`, `internal/server`, `pkg/client`, `internal/cli`, `internal/tui` | None yet |
 | Organisation policy | `internal/orgpolicy`, `internal/policy`, `internal/config`, `internal/daemon`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestOrg`, `TestOrgPolicy`, `TestOrgPolicyFailClosed`, `TestOrgApprovalsOff`, `TestOrgDecisionHook`, `TestOrgPrepareBundles`. They need `SANDPIT_E2E_ORG` and a test build of `bin/`. |
 | Hooks | `internal/policy`, `internal/config`, `internal/daemon`, `internal/sandbox` | `TestHooks`, `TestHooksOnlyFromSettings` |
 | Event sinks and OCSF | `internal/sinks`, `internal/ocsf`, `internal/events`, `internal/server`, `pkg/client`, `internal/cli` | `TestEventSinks`, `TestPolicyLogOCSF`, `TestSystemEventsOCSF`. The organisation subtest of `TestEventSinks` needs root. |
@@ -590,7 +591,7 @@ These are the fuzz targets of the features in the table:
 | `internal/portfwd` | `FuzzReverseFrame` |
 | `internal/recordrule` | `FuzzRule` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
-| `internal/sandbox` | `FuzzCheckImport`, `FuzzGitIdentitySource`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzMovedRef`, `FuzzParseJournal`, `FuzzPlanKits`, `FuzzReadKitState`, `FuzzReadManifest`, `FuzzRedactText`, `FuzzVolumeName` |
+| `internal/sandbox` | `FuzzCheckImport`, `FuzzGitIdentitySource`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzMovedRef`, `FuzzParseJournal`, `FuzzPlanKits`, `FuzzReadKitState`, `FuzzReadManifest`, `FuzzRedactText`, `FuzzVolumeName`, `FuzzWorkAnswer` |
 | `internal/secrets` | `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer` |
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
@@ -693,7 +694,7 @@ These are the fuzz targets of phase 1:
 | `internal/templates/unpack` | `FuzzCleanName`, `FuzzTar` |
 | `internal/userns` | `FuzzParseSubIDs` |
 | `internal/vmm` | `FuzzParseRunscState`, `FuzzParseStatPPID` |
-| `internal/workspace` | `FuzzDangerousKeys`, `FuzzParserMatchesGit` |
+| `internal/workspace` | `FuzzDangerousKeys`, `FuzzParserMatchesGit`, `FuzzReadBundle` |
 | `pkg/client` | `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzSSEReader` |
 
 These are the fuzz targets of phase 2:
@@ -738,7 +739,7 @@ packages in `desktop/` are in the desktop module. To fuzz one of them, run
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzDeviceAnswer`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
 | `internal/overlay` | `FuzzOverlayWalk`, `FuzzWriteLayer` |
 | `internal/portfwd` | `FuzzParseSpec` |
-| `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
+| `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzParseGitDiff`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
 | `internal/sandbox` | `FuzzLabelKey`, `FuzzReadBrowserOpen`, `FuzzReviewState`, `FuzzSaveExcludes` |
 | `internal/secrets` | `FuzzChunkHeader` |
 | `internal/service` | `FuzzSystemdUnit` |

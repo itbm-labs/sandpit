@@ -113,6 +113,10 @@ The agent starts in the clone. Its files stay on the sandbox disk until
    $ git merge sandpit-<name>/main
    ```
 
+To make a local branch or a pull request from the clone, also with the files
+that are not in a commit, use [`sandpit pr`](parallel-agents.md#open-a-pull-request-with-the-work-of-a-sandbox)
+in place of these steps.
+
 The fetch runs the Git remote helper `git-remote-sandpit`, which Git finds
 in `PATH`. The packages, the tarball and `make install` add it as a link to
 `sandpit`. `sandpit doctor` checks it. The fetch writes only
@@ -753,6 +757,9 @@ packages, make a [fork](checkpoints.md#fork-a-sandbox) of a sandbox:
 ```console
 $ sandpit fork claude-my-app try-sqlite --worktree try-sqlite --start
 ```
+
+To run the same prompt with more than one agent and compare the results, use
+a [task](parallel-agents.md). It needs no worktree.
 
 To use the same package downloads in all these sandboxes, give them a
 [package cache](package-caches.md).

@@ -59,6 +59,9 @@ A sandbox is an isolated Linux environment for one agent and one workspace.
 - **Checkpoints and forks.** A checkpoint is a saved state of a sandbox, so
   that you can go back to it. A fork is a new sandbox that starts from the
   state of another one. See [Checkpoints and forks](checkpoints.md).
+- **Tasks.** A task runs one prompt in more than one sandbox at the same time,
+  so that you can compare the results. See
+  [Parallel agents and pull requests](parallel-agents.md).
 - **Limits.** Each sandbox has CPU, memory and disk limits. The defaults
   come from [settings.yaml](configuration.md). `sandpit run --cpus
   --memory --disk` changes them for a new sandbox.

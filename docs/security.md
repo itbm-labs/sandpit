@@ -514,6 +514,41 @@ Risks that stay:
   harmful code, the fork has it too. To go back, use a checkpoint from
   before.
 
+## Tasks and pull requests
+
+[`sandpit task` and `sandpit pr`](parallel-agents.md) bring the commits and the
+files of an agent into a Git repository of the host. All of this is untrusted
+data.
+
+- The daemon first puts the objects of a sandbox in a folder of its own. There,
+  Git checks each object, and that no object is missing. Only then does the
+  daemon add the objects to the repository.
+- The daemon and the CLI read the repository through a private Git directory.
+  So no hook, no filter, no file system monitor and no other command of the
+  repository configuration runs. An agent in direct mode can change this
+  configuration.
+- The daemon writes only one branch, and moves it only forward. It refuses a
+  branch that a work tree has checked out. It never writes to a remote
+  repository.
+- The CLI pushes the branch, with the Git credentials of the user, after a
+  yes. The push uses the Git configuration of the user and of the system. From
+  the repository, it takes only the URL of the remote, and shows this URL
+  before the question. It accepts only the transports `https`, `http`, `ssh`,
+  `git` and `file`. It never pushes with force.
+- The sandbox gets no Git credential and no answer of the remote repository.
+- A task sandbox has the same protection as each other sandbox. The check
+  command of a task runs in the sandbox, not on the host.
+- An API token needs the scope `run`. The repository must be in the roots of
+  the token.
+
+Risks that stay:
+
+- A CI service can run code of the branch when you push it, also with its
+  secrets. `sandpit pr` warns you about new and changed CI files. But a CI job
+  can also run other files, for example the tests.
+- A check that passes does not tell that the work is safe. The agent can
+  change the tests, and it can write the files that the check runs.
+
 ## Package caches
 
 A [package cache](package-caches.md) is a folder on the host that more than

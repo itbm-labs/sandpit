@@ -643,6 +643,209 @@ Options:
 | --- | --- |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400). The default is `10`. |
 
+### sandpit task
+
+Run a prompt in more than one sandbox and compare the results.
+
+```text
+sandpit task
+```
+
+Aliases: `tasks`.
+
+Task runs one prompt with one or more agents, one or more times, in the
+background. Each attempt has a sandbox of its own with a clone of the
+repository, and starts from the same commit. Your files do not change.
+
+Compare the attempts with task ls TASK and task diff. Then make a branch from
+the best one with task pick. The daemon keeps the logs and the results until
+you remove the task.
+
+Examples:
+
+```console
+$ sandpit task run -n 3 --agent claude,codex --check "make test" "Fix the login test"
+$ sandpit task ls fix-the-login-test
+$ sandpit task diff fix-the-login-test 2
+$ sandpit task pick fix-the-login-test 2 --branch fix-login
+```
+
+### sandpit task diff
+
+Show the changes of an attempt.
+
+```text
+sandpit task diff TASK ATTEMPT [OTHER] [flags]
+```
+
+Diff prints the changes of an attempt as a patch. With OTHER, it prints the
+changes from the result of ATTEMPT to the result of the attempt OTHER.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--color STRING` | Colour the patch: auto, always or never. The default is `auto`. |
+
+Examples:
+
+```console
+$ sandpit task diff fix-login 1
+$ sandpit task diff fix-login 1 2
+```
+
+### sandpit task logs
+
+Print the output of an attempt.
+
+```text
+sandpit task logs TASK ATTEMPT [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--check` | Print the output of the check command. |
+| `-f, --follow` | Print new output until the attempt ends. |
+
+Examples:
+
+```console
+$ sandpit task logs fix-login 2
+$ sandpit task logs -f fix-login 2
+$ sandpit task logs --check fix-login 2
+```
+
+### sandpit task ls
+
+List the tasks, or compare the attempts of a task.
+
+```text
+sandpit task ls [TASK]
+```
+
+Ls lists the tasks. With a TASK, it compares its attempts: the state, the time
+of the agent, the commits, the changed files, the added and removed lines and
+the result of the check. TASK is the name or the ID of a task.
+
+Examples:
+
+```console
+$ sandpit task ls
+$ sandpit task ls fix-login
+```
+
+### sandpit task pick
+
+Make a branch from the result of an attempt.
+
+```text
+sandpit task pick TASK ATTEMPT [flags]
+```
+
+Pick makes a branch in your repository from the result of an attempt. It does
+not change your files or the branch that you use. The default name is
+sandpit/ and the name of the sandbox.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--branch STRING` | Name of the branch (default sandpit/<sandbox name>). |
+
+Examples:
+
+```console
+$ sandpit task pick fix-login 2
+$ sandpit task pick fix-login 2 --branch fix-login
+```
+
+### sandpit task rm
+
+Remove tasks, their results and their sandboxes.
+
+```text
+sandpit task rm TASK... [flags]
+```
+
+Rm removes tasks with their logs, results and sandboxes. The branches that
+task pick made stay. With --force, it asks no question and first stops the
+attempts that did not end.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --force` | Ask no question, and stop the attempts that did not end. |
+
+### sandpit task run
+
+Run a prompt in more than one sandbox.
+
+```text
+sandpit task run [flags] PROMPT [-- AGENT_ARG...]
+```
+
+Run starts the attempts of a new task and returns at once. With -n 3 and
+--agent claude,codex, the task has six attempts: three for each agent. Use -
+as the PROMPT to read it from stdin.
+
+Each attempt gets a clone of the Git repository in the current folder, at the
+commit of now. The clone does not have the changes that are not in a commit.
+With --mode review, the attempts see your folder with these changes, and
+their writes stay in the sandbox.
+
+The daemon runs only some attempts at the same time, and the others wait (see
+the setting tasks.parallel). When an agent ends, the daemon saves its work,
+runs the --check command in the sandbox, and stops the sandbox.
+
+The agent runs with no terminal, so it cannot ask a question. It has all its
+tools in the sandbox, and the network policy applies.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Agent, or a list of agents with commas (repeatable). The default is `[claude]`. |
+| `--backend STRING` | Backend (default from the settings). |
+| `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
+| `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
+| `--check STRING` | Shell command that runs in each sandbox after the agent, for example "make test". |
+| `-n, --count N` | Number of attempts for each agent. The default is `1`. |
+| `--cpus N` | Number of CPUs of each sandbox (default from the settings). |
+| `--disk STRING` | Disk limit of each sandbox, for example 64GiB. |
+| `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--keep-running` | Do not stop the sandboxes after the end. |
+| `--memory STRING` | Memory limit of each sandbox, for example 4GiB. |
+| `--mode STRING` | Workspace mode: clone or review (default clone). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--name STRING` | Name of the task: lower case letters, digits and hyphens (default from the prompt). |
+| `--no-mcp` | Turn the MCP gateway off for the sandboxes. |
+| `--parallel N` | Largest number of attempts of this task that run at the same time (default: only the limit of the daemon). |
+| `--template STRING` | Template image (default from the agent). |
+| `--timeout DURATION` | Time limit of the agent, and also of the check. The default is `2h0m0s`. |
+| `--wait` | Wait for the end and print the results; the command fails when no attempt succeeded. |
+| `-C, --workspace STRING` | Folder in the Git repository (default: the current folder). |
+
+Examples:
+
+```console
+$ sandpit task run "Add a dark mode to the settings page"
+$ sandpit task run -n 3 --agent claude,codex --check "npm test" "Fix issue 12"
+$ sandpit task run --wait --name fix-login - < prompt.md
+```
+
+### sandpit task stop
+
+Stop the attempts of a task.
+
+```text
+sandpit task stop TASK [ATTEMPT]
+```
+
+Stop stops an attempt, or all attempts of a task that did not end, and their sandboxes.
+
 ## Commands and files
 
 ### sandpit apply
@@ -832,6 +1035,55 @@ Examples:
 $ sandpit exec -it claude-my-app -- bash
 $ sandpit exec claude-my-app -- git status
 $ echo data | sandpit exec -i claude-my-app -- wc -c
+```
+
+### sandpit pr
+
+Open a pull request with the work of a sandbox.
+
+```text
+sandpit pr SANDBOX [flags]
+```
+
+Pr makes a branch in your repository from the work of a sandbox, shows its
+commits and changes, and asks you. After a yes, it pushes the branch with your
+Git credentials and opens a pull request with gh. When gh is not installed or
+has no login for the host, pr prints the URL of the page for a new pull
+request. The sandbox never gets your credentials.
+
+The branch has the commits of the agent, and one more commit with the files
+that are not in a commit. In review mode, it has the changes that wait for a
+review. Pr does not change your files or the branch that you use.
+
+The push does not run the hooks of the repository and does not use its
+settings for connections, because an agent can change them. It uses your own
+Git configuration. Pr never pushes with force. Run pr again after more work of
+the agent: the branch moves forward, and an open pull request gets the new
+commits.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--base STRING` | Branch that gets the changes (default: the default branch of the repository). |
+| `--body STRING` | Text of the pull request (default: the list of the commits). |
+| `--body-file STRING` | File with the text of the pull request; - reads stdin. |
+| `--branch STRING` | Name of the branch (default sandpit/<sandbox name>, or the branch of a linked worktree in direct mode). |
+| `--committed` | Leave out the files that are not in a commit. |
+| `--draft` | Open the pull request as a draft. |
+| `--message STRING` | Message for the commit with the files that are not in a commit. |
+| `--no-push` | Only make the branch. |
+| `--patch` | Show the changes as a patch and not as a list. |
+| `--remote STRING` | Git remote for the push (default: remote.pushDefault, then origin). |
+| `--title STRING` | Title of the pull request (default: the subject of the first commit). |
+| `-y, --yes` | Push and open the pull request without a question. |
+
+Examples:
+
+```console
+$ sandpit pr claude-my-app
+$ sandpit pr claude-my-app --branch fix-login --title "Fix the login" --draft
+$ sandpit pr claude-my-app --no-push
 ```
 
 ## Network

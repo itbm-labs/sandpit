@@ -134,6 +134,8 @@ checkpoints:
   before_run: false
   before_apply: true
   keep: 10
+tasks:
+  parallel: 0
 ```
 
 ### Keys
@@ -205,6 +207,7 @@ checkpoints:
 | `checkpoints.before_run` | `false` | Make a checkpoint of a sandbox before its agent starts. The checkpoint has the disk and the workspace. A change has an effect at once. See [Automatic checkpoints](checkpoints.md#automatic-checkpoints). |
 | `checkpoints.before_apply` | `true` | Make a checkpoint of the host workspace before `sandpit apply` writes the changes of a sandbox in review mode. A change has an effect at once. See [Automatic checkpoints](checkpoints.md#automatic-checkpoints). |
 | `checkpoints.keep` | `10` | The number of automatic checkpoints that a sandbox keeps, from 1 to 100. The daemon removes the oldest ones. It never removes a checkpoint that you made. A change has an effect at the next checkpoint. |
+| `tasks.parallel` | `0` | The largest number of attempts of `sandpit task run` that run at the same time, for all tasks together, from 0 to 64. `0` means half of the host CPUs, at least 1 and at most 4. A change has an effect when the next attempt starts. See [Attempts that run at the same time](parallel-agents.md#attempts-that-run-at-the-same-time). |
 
 ### Sizes and durations
 
@@ -634,6 +637,7 @@ read the XDG variables there.
 | `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image, `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image. All sandboxes of a template share its base disk. See [Base disks](templates.md#base-disks). |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
 | `<data>/checkpoints/<id>/` | The checkpoints of each sandbox: one folder for each checkpoint, and `workspace.git`, the private Git repository with the copies of the workspace. See [Checkpoints and forks](checkpoints.md). |
+| `<data>/tasks/<id>/` | The tasks of `sandpit task run`: `task.json`, and the logs and the result of each attempt. See [Parallel agents and pull requests](parallel-agents.md). |
 | `<data>/mirror/` | The cache of the registry mirror: image manifests and blobs, which the mirror finds by their digests. `mirror.max_size` sets the maximum size. |
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |
