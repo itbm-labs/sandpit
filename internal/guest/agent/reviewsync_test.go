@@ -415,6 +415,62 @@ func TestReviewSyncWriters(t *testing.T) {
 	}
 }
 
+// After apply writes the host file, gVisor gives the name a new inode number.
+// The agent then finds the program that has the file open by its name.
+func TestReviewSyncWriterOldNumber(t *testing.T) {
+	for _, tc := range []struct {
+		name, link, body, flags string
+		want                    error
+	}{
+		{"writer", "a.txt (deleted)", "one\n", "0102001", errSyncBusy},
+		{"writer and reader", "a.txt (deleted)", "one\n", "0100002", errSyncBusy},
+		{"reader", "a.txt (deleted)", "one\n", "0100000", nil},
+		// A program that has an old version of the file open.
+		{"another size", "a.txt (deleted)", "older\n", "0102001", nil},
+		{"another file", "b.txt (deleted)", "one\n", "0102001", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work, proc := t.TempDir(), t.TempDir()
+			p := filepath.Join(work, "a.txt")
+			writeTestFile(t, p, "one\n", 0o644)
+			// The file of the program, with another number.
+			open := filepath.Join(work, tc.link)
+			writeTestFile(t, open, tc.body, 0o644)
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(open, time.Time{}, fi.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(proc, "7/fdinfo/3"), "pos:\t0\nflags:\t"+tc.flags+"\nmnt_id:\t28\n", 0o644)
+			if err := os.Mkdir(filepath.Join(proc, "7/fd"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(open, filepath.Join(proc, "7/fd/3")); err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(work)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			s := &reviewSyncer{root: root, procRoot: proc, noLease: true}
+			it := guestproto.ReviewSync{Path: "a.txt", Have: sha256Hex("one\n"), SHA256: sha256Hex("two\n"), Size: 4}
+			if err := s.sync([]guestproto.ReviewSyncFile{{Item: it, Data: []byte("two\n")}})[0]; err != tc.want {
+				t.Errorf("%v, want %v", err, tc.want)
+			}
+			want := "two\n"
+			if tc.want != nil {
+				want = "one\n"
+			}
+			if got := readTestFile(t, p); got != want {
+				t.Errorf("the file has %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestReviewSyncErrors(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	if _, _, err := g.client.Stream(guestproto.Request{Op: guestproto.OpReviewSync}); err == nil || !strings.Contains(err.Error(), "not in review mode") {

@@ -538,7 +538,8 @@ mkfifo pipe
 // TestReviewConflict checks a change in conflict with the host: apply of
 // all changes writes nothing, apply of the other paths works, and
 // --overwrite writes over the host version. A host change after an apply
-// is also a conflict.
+// is also a conflict while a program in the sandbox has the file open for
+// writing. Then the sandbox gets the host version.
 func TestReviewConflict(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
@@ -548,7 +549,9 @@ func TestReviewConflict(t *testing.T) {
 	name := sb.Name
 	d.Sh(t, name, "cd "+ws+" && echo guest >> a.txt && echo new > b.txt")
 
-	// A host change after the change of the guest.
+	// A host change after the change of the guest. The diff before it makes
+	// the daemon record the host versions that the guest changed.
+	samePaths(t, "the changes before the host change", d.nameOnly(t, name), []string{"a.txt", "b.txt"})
 	time.Sleep(conflictWait)
 	writeFile(t, filepath.Join(ws, "a.txt"), "host 2\n")
 	df := d.reviewDiff(t, name)
@@ -573,7 +576,7 @@ func TestReviewConflict(t *testing.T) {
 	// A conflict blocks the whole apply.
 	r := d.Run(t, "apply", name, "-f")
 	wantFail(t, r, 1, "1 change is in conflict with the host, so apply wrote nothing", "add --overwrite")
-	if !regexp.MustCompile(`(?m)^conflict +write +a\.txt \(.*use --overwrite\)$`).MatchString(r.Stdout) ||
+	if !regexp.MustCompile(`(?m)^conflict +write +a\.txt \(.*use --merge or --overwrite\)$`).MatchString(r.Stdout) ||
 		!regexp.MustCompile(`(?m)^skipped +write +b\.txt`).MatchString(r.Stdout) {
 		t.Errorf("the output of an apply with a conflict:\n%s", r.Stdout)
 	}
@@ -590,7 +593,11 @@ func TestReviewConflict(t *testing.T) {
 		t.Errorf("b.txt after its apply: %q", got)
 	}
 
-	// --overwrite writes over the host version.
+	// --overwrite writes over the host version. A program in the sandbox has
+	// the file open for writing, so the sandbox keeps its version after the
+	// apply.
+	d.Sh(t, name, "cd "+ws+" && (exec 3>>a.txt; echo ready >/tmp/writer; exec sleep 600) >/dev/null 2>&1 </dev/null &\n"+
+		"until [ -s /tmp/writer ]; do sleep 0.1; done")
 	r = d.MustRun(t, "apply", name, "a.txt", "--overwrite")
 	if !regexp.MustCompile(`(?m)^applied +write +a\.txt \(overwrite of a conflict: the host file changed after the sandbox read it\)$`).MatchString(r.Stdout) {
 		t.Errorf("the output of apply --overwrite:\n%s", r.Stdout)
@@ -613,6 +620,19 @@ func TestReviewConflict(t *testing.T) {
 	wantFail(t, d.Run(t, "apply", name, "a.txt"), 1, "in conflict with the host")
 	if got := readFile(t, filepath.Join(ws, "a.txt")); got != "host 3\n" {
 		t.Errorf("an apply with a conflict wrote a.txt: %q", got)
+	}
+
+	// When no program writes the file any more, the sandbox gets the host
+	// version, and the change is gone.
+	d.Sh(t, name, "pkill -x sleep")
+	Poll(t, 30*time.Second, "the host version in the sandbox", func() error {
+		if got := d.Sh(t, name, "cat "+ws+"/a.txt"); got != "host 3\n" {
+			return fmt.Errorf("the sandbox has %q", got)
+		}
+		return nil
+	})
+	if got := d.nameOnly(t, name); len(got) != 0 {
+		t.Errorf("changes after the sandbox got the host version: %v", got)
 	}
 }
 

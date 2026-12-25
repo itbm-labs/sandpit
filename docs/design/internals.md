@@ -1417,6 +1417,9 @@ writes the host version in the merged view, as a program of the sandbox does.
   file has two hard links, or when a process has the file open for writing.
   A read lease of the kernel (`F_SETLEASE`) tells that. gVisor has no leases,
   so the guest agent then reads the open files of all processes in `/proc`.
+  It compares the inode number, and also the name with the size and the time:
+  after apply writes the host file, the overlay of gVisor gives the name a
+  new number, but not the files that are open.
 - A round has at most 20 seconds, because it holds the review lock. After a
   slow round, the next one waits at least four times the duration.
 - The guest agent writes a temporary file in the same folder and renames it

@@ -424,10 +424,27 @@ func (s *reviewSyncer) findWriters(files []*syncFile) {
 // fileID names a file of the system.
 type fileID struct{ dev, ino uint64 }
 
+// fileStamp is the size and the time of the last change of a file.
+type fileStamp struct{ size, sec, nsec int64 }
+
+func stampOf(size int64, t unix.Timespec) fileStamp {
+	sec, nsec := t.Unix()
+	return fileStamp{size, sec, nsec}
+}
+
 // findInProc is findWriters for a system with no leases (gVisor). It reads the
 // open files of all processes, and a sandbox can have many of them.
+//
+// When apply writes the host file, the overlay of gVisor gives the name a new
+// inode number, also when the sandbox keeps its file. A file that a process
+// opened before keeps the old number, and its link in /proc has the text
+// "NAME (deleted)". So the number does not find such a process, but the name
+// together with the size and the time of the file does. When the process
+// writes the file after c.fi, the size or the time is another one, and finish
+// sees that.
 func (s *reviewSyncer) findInProc(files []*syncFile) {
 	byID := make(map[fileID][]*syncFile, len(files))
+	byStamp := make(map[fileStamp][]*syncFile, len(files))
 	for _, c := range files {
 		st, ok := c.fi.Sys().(*syscall.Stat_t)
 		// A file that nobody can find counts as busy.
@@ -435,6 +452,8 @@ func (s *reviewSyncer) findInProc(files []*syncFile) {
 		if ok {
 			id := fileID{uint64(st.Dev), uint64(st.Ino)}
 			byID[id] = append(byID[id], c)
+			stamp := stampOf(st.Size, unix.Timespec(st.Mtim))
+			byStamp[stamp] = append(byStamp[stamp], c)
 		}
 	}
 	procs, err := os.ReadDir(s.procRoot)
@@ -453,10 +472,14 @@ func (s *reviewSyncer) findInProc(files []*syncFile) {
 		// A process that ended has no files.
 		fds, _ := os.ReadDir(filepath.Join(dir, "fd"))
 		for _, fd := range fds {
-			if unix.Stat(filepath.Join(dir, "fd", fd.Name()), &st) != nil {
+			link := filepath.Join(dir, "fd", fd.Name())
+			if unix.Stat(link, &st) != nil {
 				continue
 			}
 			open := byID[fileID{uint64(st.Dev), uint64(st.Ino)}]
+			if like := byStamp[stampOf(st.Size, st.Mtim)]; len(open) == 0 && len(like) > 0 {
+				open = s.withName(like, link)
+			}
 			if len(open) == 0 {
 				continue
 			}
@@ -471,6 +494,23 @@ func (s *reviewSyncer) findInProc(files []*syncFile) {
 			}
 		}
 	}
+}
+
+// withName gives the files that have the name of the open file link, a link in
+// a /proc/PID/fd folder.
+func (s *reviewSyncer) withName(files []*syncFile, link string) []*syncFile {
+	target, err := os.Readlink(link)
+	if err != nil {
+		return nil
+	}
+	target = strings.TrimSuffix(target, " (deleted)")
+	var out []*syncFile
+	for _, c := range files {
+		if target == filepath.Join(s.root.Name(), c.it.Path) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // leaseBusy asks the kernel for a read lease of the file f, which is open for
