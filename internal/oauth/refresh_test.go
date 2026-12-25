@@ -18,6 +18,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeTokenServer is a token endpoint that refreshes records. It rotates
@@ -302,25 +303,22 @@ func TestRefresherRequest(t *testing.T) {
 func TestRefresherConcurrent(t *testing.T) {
 	fx := newRefreshFixture(t, 30*time.Second)
 	fx.srv.block = make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(fx.srv.block) })
+	defer unblock() // so that the server can close when the test fails
 	const n = 100
 	var wg sync.WaitGroup
 	toks := make([]Token, n)
 	errs := make([]error, n)
-	var entered sync.WaitGroup
-	entered.Add(n)
 	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			entered.Done()
 			toks[i], errs[i] = fx.ref.Fresh(context.Background(), secrets.ScopeGlobal, "anthropic", time.Minute)
 		}()
 	}
-	entered.Wait()
 	<-fx.srv.started
-	// Give the other callers time to reach the wait.
-	time.Sleep(50 * time.Millisecond)
-	close(fx.srv.block)
+	waittest.Blocked(t, n, "oauth.wait")
+	unblock()
 	wg.Wait()
 	if c := fx.srv.calls.Load(); c != 1 {
 		t.Fatalf("upstream calls: %d, want 1", c)

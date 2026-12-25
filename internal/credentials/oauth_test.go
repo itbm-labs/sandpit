@@ -19,6 +19,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // Real OAuth tokens of the tests. They are long enough for minRealLen.
@@ -851,6 +852,8 @@ func TestOAuthConcurrentRefresh(t *testing.T) {
 	defer srv.Close()
 	// Free a handler that waits, so that Close does not wait when the test
 	// fails.
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 	defer func() {
 		select {
 		case <-release2:
@@ -886,11 +889,9 @@ func TestOAuthConcurrentRefresh(t *testing.T) {
 			auth[i], errs[i] = r.Header.Get("Authorization"), err
 		}()
 	}
-	for calls.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(50 * time.Millisecond)
-	close(release)
+	waittest.Until(t, "the refresh runs", func() bool { return calls.Load() != 0 })
+	waittest.Blocked(t, n, "oauth.wait")
+	unblock()
 	wg.Wait()
 	if c := calls.Load(); c != 1 {
 		t.Fatalf("upstream refreshes: %d, want 1", c)
