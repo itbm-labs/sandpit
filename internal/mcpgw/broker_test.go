@@ -962,3 +962,29 @@ func TestForgetServer(t *testing.T) {
 	_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "other"})
 	assertRPCError(t, err, jsonrpc.CodeInvalidParams, "Unknown tool")
 }
+
+// The Auditor writes the deny record of a call that the gateway refused.
+// The broker must not add an allow record. The same code from a server is
+// an answer to a call that the gateway sent.
+func TestRefusedCallRecord(t *testing.T) {
+	up := &fakeUpstream{
+		tools: []*mcp.Tool{{Name: "limited", InputSchema: map[string]any{"type": "object"}}, {Name: "server", InputSchema: map[string]any{"type": "object"}}},
+		call: func(_ context.Context, p *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			werr := &jsonrpc.Error{Code: CodeRateLimited, Message: "over the limit"}
+			if p.Name == "limited" {
+				return nil, fmt.Errorf("calling: %w", &refusedError{werr})
+			}
+			return nil, werr
+		},
+	}
+	h := newHarness(t, map[string]*fakeUpstream{"srv": up}, def("srv"))
+	cs := h.connect("/mcp", "")
+	for _, name := range []string{"limited", "server"} {
+		_, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name})
+		assertRPCError(t, err, CodeRateLimited, "over the limit")
+	}
+	calls := h.recorded()
+	if len(calls) != 1 || calls[0].Name != "server" || calls[0].Status != CodeRateLimited {
+		t.Errorf("records %+v", calls)
+	}
+}

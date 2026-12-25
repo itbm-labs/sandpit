@@ -1078,7 +1078,8 @@ func unavailable(server string, state State) error {
 }
 
 // done finishes a forwarded request: it sets the state of the server,
-// records the Call and returns the error for the guest.
+// records the Call and returns the error for the guest. A request that the
+// gateway refused (refusedError) has its record already.
 func (s *sandboxState) done(ss *serverState, method, name string, start time.Time, timeout time.Duration, size int64, err error) error {
 	s.mu.Lock()
 	def := ss.def
@@ -1101,7 +1102,9 @@ func (s *sandboxState) done(ss *serverState, method, name string, start time.Tim
 		guest = s.serverError(ss, err, timeout)
 	}
 	c.Status = errorCode(guest)
-	s.record(c)
+	if refused := (*refusedError)(nil); !errors.As(err, &refused) {
+		s.record(c)
+	}
 	return guest
 }
 

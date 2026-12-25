@@ -1,6 +1,7 @@
 package mcpgw
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -120,6 +121,9 @@ func TestHTTPUpstreamRateLimit(t *testing.T) {
 	}
 	_, err := u.CallTool(ctx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]string{"text": "c"}})
 	assertRPCError(t, err, CodeRateLimited, policy.RuleCredentialRateLimit)
+	if refused := (*refusedError)(nil); !errors.As(err, &refused) {
+		t.Errorf("the error %T does not tell that the gateway refused the call", err)
+	}
 	if !strings.Contains(err.Error(), "mcp:remote") || !strings.Contains(err.Error(), "2/m") {
 		t.Errorf("error = %v", err)
 	}
