@@ -122,6 +122,12 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		}
 		return nil
 	}
+	if sb.Pending != nil {
+		// The helper is gone, and no stop gave the sandbox the settings of
+		// an update.
+		m.update(e, func(s *Sandbox) { s.applyPending() })
+		sb, ag = m.snapshot(e)
+	}
 	// The organisation policy: no boot while it is not valid or expired,
 	// or while it does not allow the backend, the workspace mode or the
 	// SSH agent forwarding of the sandbox. A sandbox whose helper runs
@@ -422,8 +428,9 @@ func (m *manager) checkSources(sb *Sandbox) *Error {
 func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl *templates.Template) *backend.Spec {
 	data := m.paths.SandboxDataDir(sb.ID)
 	shadows := make([]backend.Shadow, 0, len(sb.Shadows))
-	for i, p := range sb.Shadows {
-		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
+	for _, p := range sb.Shadows {
+		i := sb.shadowIndex(p)
+		shadows = append(shadows, backend.Shadow{GuestPath: p, Index: i, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
 	}
 	// The organisation policy can turn the Docker Engine and the BROWSER
 	// shim off.
@@ -606,13 +613,29 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
 		}
-		if timeout > 0 {
-			// A stop with a timeout of 0 kills the guest at once.
-			m.reviewAtStop(ctx, e)
+		m.mu.Lock()
+		autoRemove := e.sb.AutoRemove
+		m.mu.Unlock()
+		reviewed := false
+		if timeout > 0 || autoRemove {
+			// A stop with a timeout of 0 kills the guest at once. But the
+			// daemon must know if it can remove the sandbox.
+			reviewed = m.reviewAtStop(ctx, e)
 		}
 		err := m.doStop(ctx, e, timeout)
+		var keep string
+		if err == nil {
+			m.touch(e)
+			var removed bool
+			if removed, keep, err = m.autoRemove(ctx, e, reviewed); removed {
+				return nil, nil, nil
+			}
+		}
 		sb, _ := m.snapshot(e)
 		sb.PortStatus = m.portStatus(e)
+		if keep != "" {
+			sb.Warnings = append(sb.Warnings, keep)
+		}
 		return sb, nil, err
 	})
 	if err != nil {
@@ -646,9 +669,12 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 		}
 	}
 	if !running {
-		if sb.State != StateStopped || !sb.StartedAt.IsZero() {
+		if sb.State != StateStopped || !sb.StartedAt.IsZero() || sb.KeepRunning {
 			m.update(e, func(s *Sandbox) {
-				s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+				if s.State != StateStopped {
+					s.State, s.Error = StateStopped, ""
+				}
+				s.StartedAt, s.KeepRunning = time.Time{}, false
 			})
 		}
 		return nil
@@ -656,7 +682,9 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 	if drv == nil {
 		return newError(CodeUnavailable, "", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
 	}
-	m.update(e, func(s *Sandbox) { s.State, s.Error, s.StopReason = StateStopping, msg, reason })
+	// Before the stop: a daemon that ends now does not start the sandbox
+	// again.
+	m.update(e, func(s *Sandbox) { s.State, s.Error, s.StopReason, s.KeepRunning = StateStopping, msg, reason, false })
 	if rt != nil {
 		// Before the guest shutdown: the guest can close the SSH
 		// connections before the sessions stop.

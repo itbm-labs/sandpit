@@ -104,6 +104,13 @@ type runtime struct {
 	sessOnce sync.Once
 	stopOnce sync.Once
 
+	// started is the time at which the runtime started. output is the
+	// number of bytes that the agent session wrote in this runtime, when
+	// hasOutput is true (activity.go).
+	started   time.Time
+	output    atomic.Int64
+	hasOutput atomic.Bool
+
 	// stopping is true from the start of a stop of the sandbox (doStop).
 	// The guest can close its streams before the sessions stop, so the
 	// SSH connections read it to report the stop (sshserver.go).
@@ -198,7 +205,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		}
 		return
 	}
-	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1)}
+	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), started: time.Now()}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
 	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
@@ -209,7 +216,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	// this start: not for a helper, a sandbox made with mcp false, a
 	// sandbox with no valid token, or with mcp.gateway off.
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
-		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
+		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{}}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
 	n := 4
@@ -233,13 +240,19 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if watchDisk {
 		n++
 	}
+	if sb.Helper == nil {
+		n++
+	}
 	m.rtWG.Add(n)
 	rt.wg.Add(n)
 	m.mu.Unlock()
 
 	rt.goRun(rt.helperLoop)
 	if watchDisk {
-		rt.goRun(func() { rt.diskLoop(sb.Resources.DiskBytes, sb.DiskStop) })
+		rt.goRun(rt.diskLoop)
+	}
+	if sb.Helper == nil {
+		rt.goRun(rt.useLoop)
 	}
 	if guard != nil {
 		rt.goRun(func() {

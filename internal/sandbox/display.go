@@ -346,7 +346,7 @@ func (m *manager) dialDisplay(ctx context.Context, key, client string) (net.Conn
 		return nil, newError(CodeUnavailable, "Check the display of the sandbox: sandpit inspect "+sb.Name,
 			"cannot connect to the display of sandbox %s: %s", sb.Name, err.Error())
 	}
-	return m.openDisplayConn(rt, run, sb, st, client), nil
+	return &useConn{Conn: m.openDisplayConn(rt, run, sb, st, client), done: m.use(e)}, nil
 }
 
 // openDisplayConn wraps the guest stream st of a new viewer, sends the

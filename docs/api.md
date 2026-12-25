@@ -283,6 +283,7 @@ with an operation object:
 | `sandbox.create` | `POST /v1/sandboxes` | The sandbox ID. |
 | `sandbox.start` | `POST /v1/sandboxes/{id}/start` | The sandbox ID. |
 | `sandbox.stop` | `POST /v1/sandboxes/{id}/stop` | The sandbox ID. |
+| `sandbox.restart` | `POST /v1/sandboxes/{id}/restart` | The sandbox ID. |
 | `sandbox.remove` | `DELETE /v1/sandboxes/{id}` | The sandbox ID. |
 | `template.pull` | `POST /v1/templates/pull` | The template reference. |
 | `template.save` | `POST /v1/templates/save` | The full reference of the new template, for example `docker.io/library/my-template:1`. |
@@ -330,8 +331,9 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
-and `start` (default `true`). If a sandbox for the same workspace, agent
+`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`,
+`restart_policy`, `idle_timeout_seconds`, `auto_remove` and `start` (default
+`true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
@@ -377,6 +379,12 @@ and mode exists, the operation returns it.
   sandbox is made. A request with other `ssh_agent` settings for an
   existing sandbox gives `409 conflict`. See
   [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+- `restart_policy` is `no` (the default) or `unless-stopped`.
+  `idle_timeout_seconds` is 0 (off, the default) or 60 or more.
+  `auto_remove` removes the sandbox when it stops. It does not work with
+  `unless-stopped`. See [Restart policy](concepts.md#restart-policy),
+  [Idle timeout](concepts.md#idle-timeout) and
+  [Automatic removal](concepts.md#automatic-removal).
 - An official agent template that the host does not have gives
   `404 not_found` with a hint. The daemon does not build templates: the CLI
   builds them. See [Agent templates on first use](templates.md#agent-templates-on-first-use).
@@ -395,6 +403,8 @@ Other calls:
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
 | Start | `POST /v1/sandboxes/{id}/start` |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
+| Restart | `POST /v1/sandboxes/{id}/restart?timeout=10` |
+| Change the settings | `PATCH /v1/sandboxes/{id}`. See [Change a sandbox](#change-a-sandbox). |
 | Remove | `DELETE /v1/sandboxes/{id}?force=true` |
 | Make a kit sandbox again from its kits | `POST /v1/sandboxes/{id}/recreate`. See [Kits](#kits). |
 
@@ -420,6 +430,34 @@ The list accepts these query parameters:
 $ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes?label=io.sandpit.env.key=web&usage=true'
 ```
 
+The operation of a stop has no `sandbox` at its end when the daemon removed the
+sandbox because of its `auto_remove`.
+
+### Change a sandbox
+
+`PATCH /v1/sandboxes/{id}` changes the settings in the body. The other settings
+stay. The answer is the sandbox:
+
+```console
+$ curl --unix-socket "$SOCK" -X PATCH \
+    -H 'Content-Type: application/json' \
+    -d '{"resources": {"memory_bytes": 8589934592}, "remove_env": ["DEBUG"], "idle_timeout_seconds": 7200}' \
+    http://sandpitd/v1/sandboxes/claude-my-app
+```
+
+The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
+`remove_mounts`, `add_shadows`, `remove_shadows`, `restart_policy`,
+`idle_timeout_seconds` and `auto_remove`.
+
+- `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at once. The
+  other settings apply at the next start. While the sandbox runs, `pending`
+  has the settings that wait, with only the names of the environment variables.
+- The disk limit of a microVM can only grow: a smaller `disk_bytes` gives
+  `400 invalid_argument`.
+- `add_mounts` replaces the extra mount with the same `destination`.
+  `remove_mounts` lists guest paths. Neither can change the workspace.
+- The mounts and the shadow folders of a sandbox with kits cannot change.
+
 ### The sandbox object
 
 A sandbox object has these fields, and others:
@@ -437,6 +475,10 @@ A sandbox object has these fields, and others:
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
+| `pending` | The settings of an update that wait for the next start: `resources`, `mounts`, `shadows` and `env` (only names). |
+| `restart_policy`, `idle_timeout_seconds`, `auto_remove` | See [Restart policy](concepts.md#restart-policy), [Idle timeout](concepts.md#idle-timeout) and [Automatic removal](concepts.md#automatic-removal). |
+| `last_used_at` | The last use of the sandbox. The daemon measures it about each 30 seconds. |
+| `network_received_bytes`, `network_sent_bytes` | The network data of the sandbox since the daemon connected to this run. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
@@ -1521,6 +1563,7 @@ These are the alert kinds:
 | `event-sink` | An event sink failed for 5 minutes. |
 | `credential-helper` | A credential helper failed or did not answer in time. |
 | `driver-plugin` | A driver plug-in stopped or failed its health check. |
+| `auto-remove` | The daemon did not remove a sandbox with `auto_remove` after its stop, because of changes of review mode that are not applied, or because of an error. |
 | `auth-blocked` | The daemon blocks a source after 20 failed authentications in one minute. |
 | `credential-rate` | A credential binding of a sandbox is over its rate limit. See [Rate limits](credentials.md#rate-limits). |
 

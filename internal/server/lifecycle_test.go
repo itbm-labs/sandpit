@@ -1,0 +1,126 @@
+package server
+
+import (
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
+)
+
+// TestRestartSandbox checks the restart call and its timeout.
+func TestRestartSandbox(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	var op api.Operation
+	h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", map[string]any{"agent": "claude", "name": "box"}, &op)
+	for query, want := range map[string]time.Duration{"": 10 * time.Second, "?timeout=0": 0, "?timeout=7": 7 * time.Second, "?timeout=999999999": 24 * time.Hour} {
+		h.expect(http.StatusAccepted, "POST", "/v1/sandboxes/box/restart"+query, nil, &op)
+		if op.Kind != api.OperationKindSandboxRestart || mgr.stopT != want {
+			t.Errorf("%q: operation %+v, timeout %v", query, op, mgr.stopT)
+		}
+	}
+	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/sandboxes/box/restart?timeout=-1", nil)
+	h.expectError(http.StatusNotFound, "not_found", "POST", "/v1/sandboxes/none/restart", nil)
+}
+
+// TestUpdateSandbox checks the conversion and the checks of an update.
+func TestUpdateSandbox(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", map[string]any{"agent": "claude", "name": "box",
+		"restart_policy": "unless-stopped", "idle_timeout_seconds": 1800, "auto_remove": true}, nil)
+	if r := mgr.lastReq; r.RestartPolicy != sandbox.RestartUnlessStopped || r.IdleTimeout != 30*time.Minute || !r.AutoRemove {
+		t.Errorf("create request %+v", r)
+	}
+	h.expect(http.StatusOK, "PATCH", "/v1/sandboxes/box", map[string]any{
+		"resources": map[string]any{"cpus": 2, "disk_bytes": 1 << 30}, "env": map[string]string{"A": "1"}, "remove_env": []string{"B"},
+		"add_mounts": []map[string]any{{"source": "/data", "destination": "/data", "read_only": true}}, "remove_mounts": []string{"/x"},
+		"add_shadows": []string{"dist"}, "remove_shadows": []string{"out"}, "restart_policy": "no", "idle_timeout_seconds": 0, "auto_remove": false,
+	}, nil)
+	no, zero, off := sandbox.RestartNo, time.Duration(0), false
+	want := sandbox.UpdateRequest{
+		Resources: backend.Resources{CPUs: 2, DiskBytes: 1 << 30}, Env: map[string]string{"A": "1"}, RemoveEnv: []string{"B"},
+		AddMounts: []backend.Mount{{Source: "/data", Destination: "/data", ReadOnly: true}}, RemoveMounts: []string{"/x"},
+		AddShadows: []string{"dist"}, RemoveShadows: []string{"out"}, RestartPolicy: &no, IdleTimeout: &zero, AutoRemove: &off,
+	}
+	if !reflect.DeepEqual(mgr.lastUpdate, want) {
+		t.Errorf("update %+v, want %+v", mgr.lastUpdate, want)
+	}
+	h.expect(http.StatusOK, "PATCH", "/v1/sandboxes/box", map[string]any{}, nil)
+	if !reflect.DeepEqual(mgr.lastUpdate, sandbox.UpdateRequest{}) {
+		t.Errorf("an empty update changes %+v", mgr.lastUpdate)
+	}
+	for name, body := range map[string]map[string]any{
+		"negative CPUs":  {"resources": map[string]any{"cpus": -1}},
+		"relative mount": {"add_mounts": []map[string]any{{"source": "data", "destination": "/data"}}},
+		"bad name":       {"env": map[string]string{"A=B": "1"}},
+		"negative time":  {"idle_timeout_seconds": -1},
+		"huge time":      {"idle_timeout_seconds": int64(1) << 62},
+		"unknown field":  {"name": "other"},
+	} {
+		if e := h.expectError(http.StatusBadRequest, "invalid_argument", "PATCH", "/v1/sandboxes/box", body); e.Message == "" {
+			t.Errorf("%s: no message", name)
+		}
+	}
+	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/sandboxes", map[string]any{"agent": "claude", "idle_timeout_seconds": -5})
+}
+
+// TestAuthorizeUpdate checks that a run token can add only mounts in its
+// roots.
+func TestAuthorizeUpdate(t *testing.T) {
+	s := &server{}
+	root, other := t.TempDir(), t.TempDir()
+	run := requestAs(runPrincipal(root))
+	body := func(sources ...string) *api.SandboxUpdate {
+		var list []api.Mount
+		for _, src := range sources {
+			list = append(list, api.Mount{Source: src, Destination: "/d"})
+		}
+		return &api.SandboxUpdate{AddMounts: &list}
+	}
+	if e := s.authorizeUpdate(run, body(root)); e != nil {
+		t.Errorf("a mount in the root: %+v", e)
+	}
+	if e := s.authorizeUpdate(run, &api.SandboxUpdate{}); e != nil {
+		t.Errorf("no mount: %+v", e)
+	}
+	e := s.authorizeUpdate(run, body(root, filepath.Join(other, "x")))
+	if e == nil || e.Status != http.StatusForbidden || !strings.HasPrefix(e.Message, "add_mounts[1].source") {
+		t.Errorf("a mount outside the roots: %+v", e)
+	}
+	admin := requestAs(principal{scope: "admin", transport: TransportSSH, token: true})
+	if e := s.authorizeUpdate(admin, body(other)); e != nil {
+		t.Errorf("admin: %+v", e)
+	}
+}
+
+// TestSandboxLifecycleFields checks the lifecycle settings of the API model.
+func TestSandboxLifecycleFields(t *testing.T) {
+	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	mounts := []backend.Mount{{Source: "/w", Destination: "/w"}}
+	sb := &sandbox.Sandbox{Name: "box", State: sandbox.StateRunning, Mounts: mounts, Resources: backend.Resources{CPUs: 1},
+		IdleTimeout: time.Hour, AutoRemove: true, LastUsedAt: used, NetReceived: 10, NetSent: 0,
+		Pending: &sandbox.Settings{Resources: backend.Resources{CPUs: 2}, Mounts: mounts, EnvNames: []string{"TOKEN"}, Env: map[string]string{"TOKEN": "s3cret"}}}
+	got := apiSandbox(sb)
+	if *got.RestartPolicy != api.RestartNo || *got.IdleTimeoutSeconds != 3600 || !*got.AutoRemove || !got.LastUsedAt.Equal(used) ||
+		*got.NetworkReceivedBytes != 10 || got.NetworkSentBytes == nil {
+		t.Errorf("sandbox %+v", got)
+	}
+	if p := got.Pending; p == nil || *p.Resources.Cpus != 2 || p.Mounts != nil || p.Shadows != nil || !slices.Equal(*p.Env, []string{"TOKEN"}) {
+		t.Errorf("pending %+v", got.Pending)
+	}
+	sb.State, sb.Pending, sb.IdleTimeout, sb.AutoRemove, sb.LastUsedAt = sandbox.StateStopped, nil, 0, false, time.Time{}
+	sb.RestartPolicy = sandbox.RestartUnlessStopped
+	got = apiSandbox(sb)
+	if *got.RestartPolicy != api.RestartUnlessStopped || got.IdleTimeoutSeconds != nil || got.AutoRemove != nil || got.LastUsedAt != nil ||
+		got.NetworkReceivedBytes != nil || got.Pending != nil {
+		t.Errorf("sandbox %+v", got)
+	}
+}

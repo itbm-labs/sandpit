@@ -148,6 +148,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr != nil {
 		return nil, xerr
 	}
+	if xerr := checkLifecycle(req.RestartPolicy, req.IdleTimeout, req.AutoRemove); xerr != nil {
+		return nil, xerr
+	}
 	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
 		return nil, xerr
 	}
@@ -382,7 +385,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Display:   disp,
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
+
+		BaseMounts:    len(mounts) - len(extra),
+		RestartPolicy: normalPolicy(req.RestartPolicy),
+		IdleTimeout:   req.IdleTimeout,
+		AutoRemove:    req.AutoRemove,
 	}
+	mv.moveShadowDirs(sb)
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
@@ -1733,40 +1742,43 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 	}
 
 	var gitDirs []string
-	add := func(d string) {
-		if d == "" {
-			return
-		}
-		real, err := realpath.Eval(d)
-		if err != nil || slices.Contains(gitDirs, real) {
-			return
-		}
-		for _, mt := range mounts {
-			if within(real, mt.Source) {
-				gitDirs = append(gitDirs, real)
-				return
-			}
-		}
-	}
 	if mode == ModeReview {
 		// All mounts are read-only, so the guest cannot change a host
 		// Git directory.
 		return mounts, nil, warnings, nil
 	}
 	if mode == ModeDirect {
-		add(ws.GitDir)
-		add(common)
+		gitDirs = addGitDir(gitDirs, mounts, ws.GitDir)
+		gitDirs = addGitDir(gitDirs, mounts, common)
 	}
+	return mounts, extraGitDirs(gitDirs, mounts, extra), warnings, nil
+}
+
+// addGitDir adds the real path of the Git folder d to dirs when it is in one
+// of mounts and not in dirs.
+func addGitDir(dirs []string, mounts []backend.Mount, d string) []string {
+	if d == "" {
+		return dirs
+	}
+	real, err := realpath.Eval(d)
+	if err != nil || slices.Contains(dirs, real) || !inMounts(real, mounts) {
+		return dirs
+	}
+	return append(dirs, real)
+}
+
+// extraGitDirs adds the Git folders of the extra mounts to dirs.
+func extraGitDirs(dirs []string, mounts, extra []backend.Mount) []string {
 	for _, mt := range extra {
 		if fi, err := os.Stat(mt.Source); err != nil || !fi.IsDir() {
 			continue
 		}
 		if info, err := workspace.Inspect(mt.Source); err == nil {
-			add(info.GitDir)
-			add(info.CommonDir)
+			dirs = addGitDir(dirs, mounts, info.GitDir)
+			dirs = addGitDir(dirs, mounts, info.CommonDir)
 		}
 	}
-	return mounts, gitDirs, warnings, nil
+	return dirs
 }
 
 // resolveShadows returns the guest paths of the shadow folders, sorted, so

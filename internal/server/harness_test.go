@@ -252,6 +252,8 @@ type fakeManager struct {
 	review fakeReview
 	// host holds the host operations (login_test.go).
 	host fakeHostOps
+	// lastUpdate is the request of the last Update.
+	lastUpdate sandbox.UpdateRequest
 }
 
 type fakePut struct {
@@ -360,6 +362,23 @@ func (m *fakeManager) Stop(_ context.Context, key string, timeout time.Duration)
 	m.stopT = timeout
 	m.mu.Unlock()
 	return m.lifecycle("Stop", sandbox.OpStop, key)
+}
+
+func (m *fakeManager) Restart(_ context.Context, key string, timeout time.Duration) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.stopT = timeout
+	m.mu.Unlock()
+	return m.lifecycle("Restart", sandbox.OpRestart, key)
+}
+
+func (m *fakeManager) Update(ctx context.Context, key string, req sandbox.UpdateRequest) (*sandbox.Sandbox, error) {
+	if err := m.check("Update"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.lastUpdate = req
+	m.mu.Unlock()
+	return m.Get(ctx, key)
 }
 
 func (m *fakeManager) Remove(_ context.Context, key string, force bool) (*sandbox.Operation, error) {

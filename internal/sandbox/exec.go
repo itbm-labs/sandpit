@@ -286,7 +286,7 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 		}
 		return nil, xerr
 	}
-	return st, nil
+	return &useConn{Conn: st, done: m.use(e)}, nil
 }
 
 // agentStatus returns the agent session of a running sandbox for Get, or

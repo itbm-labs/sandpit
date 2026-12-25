@@ -60,6 +60,7 @@ port on a loopback address only.
 | `checkSandboxImport` | POST | `/v1/sandboxes/import/check` | `admin` |
 | `deleteSandbox` | DELETE | `/v1/sandboxes/{id}` | `run` |
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
+| `updateSandbox` | PATCH | `/v1/sandboxes/{id}` | `run` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
@@ -77,6 +78,7 @@ port on a loopback address only.
 | `listPorts` | GET | `/v1/sandboxes/{id}/ports` | `read` |
 | `publishPort` | POST | `/v1/sandboxes/{id}/ports` | `run` |
 | `recreateSandbox` | POST | `/v1/sandboxes/{id}/recreate` | `run` |
+| `restartSandbox` | POST | `/v1/sandboxes/{id}/restart` | `run` |
 | `getSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh` | `read` |
 | `connectSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh/connect` | `run` |
 | `startSandbox` | POST | `/v1/sandboxes/{id}/start` | `run` |

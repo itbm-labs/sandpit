@@ -121,12 +121,13 @@ func (rt *runtime) noteDiskLevel(limit, n int64) {
 // sandbox stops (nextDiskCheck). It sends a disk-usage alert near the limit.
 // When the disk uses more than its limit, or more than stop for a sandbox
 // that started above its limit, it sends a disk-limit alert and stops the
-// sandbox, so that the guest cannot fill the host file system. A sandbox of
-// a DeviceDiskLimit driver has no diskLoop (deviceDiskLimit).
-func (rt *runtime) diskLoop(limit, stop int64) {
+// sandbox, so that the guest cannot fill the host file system. An update of
+// the limit (updateSettings) applies at the next check. A sandbox of a
+// DeviceDiskLimit driver has no diskLoop (deviceDiskLimit).
+func (rt *runtime) diskLoop() {
 	m := rt.m
 	floor := min(m.diskInterval, diskMinInterval)
-	stop = max(stop, limit)
+	limit, stop := rt.diskLimits()
 	m.mu.Lock()
 	prev, prevAt := rt.e.usage, rt.e.usageAt
 	m.mu.Unlock()
@@ -146,7 +147,7 @@ func (rt *runtime) diskLoop(limit, stop int64) {
 			return
 		}
 		now := time.Now()
-		if limit <= 0 {
+		if limit, stop = rt.diskLimits(); limit <= 0 {
 			wait = m.diskInterval
 			continue
 		}
@@ -169,6 +170,16 @@ func (rt *runtime) diskLoop(limit, stop int64) {
 	}
 }
 
+// diskLimits returns the disk limit of the sandbox now, and the disk use
+// above which the manager stops it.
+func (rt *runtime) diskLimits() (limit, stop int64) {
+	m := rt.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	limit = rt.e.sb.Resources.DiskBytes
+	return limit, max(rt.e.sb.DiskStop, limit)
+}
+
 // overDisk alerts the user and stops the sandbox, whose disk uses n bytes,
 // more than its limit or than stop.
 func (rt *runtime) overDisk(n, limit, stop int64) {
@@ -178,7 +189,7 @@ func (rt *runtime) overDisk(n, limit, stop int64) {
 		use += " and the margin of " + termtext.Size(diskMargin(limit)) + " of this start"
 	}
 	m.log.Warn("sandbox disk limit: stopping the sandbox", "sandbox", rt.name, "bytes", n, "limit", limit, "stop", stop)
-	next := fmt.Sprintf("start it again with sandpit start %s to delete files or to copy your work out (it can then write %s more), or make a new one with a larger --disk",
+	next := fmt.Sprintf("start it again with sandpit start %[1]s to delete files or to copy your work out (it can then write %[2]s more), or give it a larger disk with sandpit update %[1]s --disk SIZE",
 		rt.name, termtext.Size(diskMargin(limit)))
 	m.alertDisk(rt.name, events.AlertDiskLimit, n, limit, "The disk of sandbox "+rt.name+" "+use+". The daemon stops the sandbox. To rescue your work, "+next+".")
 	msg := "the daemon stopped the sandbox because its disk " + use + "; " + next

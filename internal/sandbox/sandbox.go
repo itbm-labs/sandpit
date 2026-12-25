@@ -297,6 +297,28 @@
 // process whose stream closed, so a process whose stream ends with no exit
 // code gets SIGKILL with a guest call.
 //
+// # Settings that change
+//
+// Update changes the resources, the environment, the extra mounts and the
+// shadow folders of a sandbox, and its restart policy, idle timeout and
+// automatic removal. The other settings are fixed at create. A running
+// sandbox keeps the settings of its start: the new ones wait in
+// Sandbox.Pending. So each part of the manager that reads Sandbox sees what
+// the guest has.
+//
+// # Use, idle timeout and automatic removal
+//
+// The manager measures the use of a running sandbox (Sandbox.LastUsedAt).
+// The use counts for the idle timeout. After the idle timeout, the manager
+// stops the sandbox. It removes a sandbox with AutoRemove after a stop, and
+// when its agent ends, but not when the user could lose changes of review
+// mode, and not after an error. activity.go has the rules.
+//
+// # Restart policy
+//
+// With RestartUnlessStopped, a daemon that starts and finds the sandbox
+// stopped starts it again, unless somebody stopped it (restart.go).
+//
 // Each sandbox that is not a helper has an MCP gateway token
 // (Sandbox.MCPToken). The create makes it, and a start makes it for a
 // sandbox of an earlier version. Operations and events do not show it.
@@ -505,6 +527,40 @@ type Sandbox struct {
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
 	Kit *KitSummary `json:"kit,omitempty"`
+	// BaseMounts is the number of mounts at the start of Mounts that come
+	// from the workspace and not from the user. Zero means that a daemon
+	// before Update made the sandbox (baseMounts).
+	BaseMounts int `json:"base_mounts,omitempty"`
+	// ShadowDirs are the guest paths of the folders shadow/<n> of the
+	// sandbox, by n. A removed shadow folder keeps its place, so that no
+	// other folder gets its data. Nil means that the folders have the order
+	// of Shadows.
+	ShadowDirs []string `json:"shadow_dirs,omitempty"`
+	// Pending are the settings of an Update that a run cannot get. The
+	// sandbox gets them when it stops, and at the next start at the latest.
+	Pending *Settings `json:"pending,omitempty"`
+	// RestartPolicy tells what the daemon does with the sandbox when it
+	// starts (restart.go). Empty means RestartNo.
+	RestartPolicy RestartPolicy `json:"restart_policy,omitempty"`
+	// KeepRunning is true from a start until somebody stops the sandbox, or
+	// the daemon stops it for a reason that a new start does not change
+	// (its disk limit, its idle timeout). With RestartUnlessStopped, the
+	// daemon then starts the sandbox again when it finds it stopped.
+	KeepRunning bool `json:"keep_running,omitempty"`
+	// IdleTimeout is the time with no use after which the daemon stops the
+	// sandbox (activity.go). Zero means never.
+	IdleTimeout time.Duration `json:"idle_timeout,omitempty"`
+	// AutoRemove makes the daemon remove the sandbox when it stops
+	// (activity.go).
+	AutoRemove bool `json:"auto_remove,omitempty"`
+	// LastUsedAt is the last time that somebody or the agent used the
+	// sandbox (activity.go). The zero time means that it never ran.
+	LastUsedAt time.Time `json:"last_used_at,omitzero"`
+	// NetReceived and NetSent are filled by Get and List when the sandbox
+	// runs: the bytes of its network connections since the daemon connected
+	// to this run.
+	NetReceived int64 `json:"-"`
+	NetSent     int64 `json:"-"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -582,6 +638,12 @@ type CreateRequest struct {
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
 
+	// RestartPolicy, IdleTimeout and AutoRemove are the settings of the new
+	// sandbox (Sandbox).
+	RestartPolicy RestartPolicy
+	IdleTimeout   time.Duration
+	AutoRemove    bool
+
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).
 	helper *helperPlan
@@ -637,6 +699,7 @@ const (
 	OpStart        = "sandbox.start"
 	OpStop         = "sandbox.stop"
 	OpRemove       = "sandbox.remove"
+	OpRestart      = "sandbox.restart"
 	OpTemplatePull = "template.pull"
 	// OpSecretLogin is an OAuth login on the host.
 	OpSecretLogin = "secret.login"
@@ -816,11 +879,26 @@ func (m *Manager) Start(ctx context.Context, key string) (*Operation, error) {
 	return m.impl.start(ctx, key)
 }
 
-// Stop stops a sandbox. The disk stays. The guest gets timeout to stop its
-// processes; then the backend kills it. A timeout of 0 kills the guest at
-// once.
+// Stop stops a sandbox. The disk stays, unless the sandbox has AutoRemove:
+// then the operation also removes the sandbox, and has no sandbox when it
+// ends. The guest gets timeout to stop its processes; then the backend
+// kills it. A timeout of 0 kills the guest at once.
 func (m *Manager) Stop(ctx context.Context, key string, timeout time.Duration) (*Operation, error) {
 	return m.impl.stop(ctx, key, timeout)
+}
+
+// Restart stops a sandbox as Stop does, and starts it. It starts a sandbox
+// that does not run. A sandbox with AutoRemove stays.
+func (m *Manager) Restart(ctx context.Context, key string, timeout time.Duration) (*Operation, error) {
+	return m.impl.restart(ctx, key, timeout)
+}
+
+// Update changes the settings of a sandbox, and returns the sandbox with
+// the new settings. key is an ID or a name. A run cannot get most of the
+// settings: they then wait in Sandbox.Pending until the sandbox stops. See
+// UpdateRequest.
+func (m *Manager) Update(ctx context.Context, key string, req UpdateRequest) (*Sandbox, error) {
+	return m.impl.updateSettings(ctx, key, req)
 }
 
 // Remove stops (with force) and removes a sandbox, its disk, its sandbox

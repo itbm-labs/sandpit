@@ -100,6 +100,9 @@ type entry struct {
 	usageDone chan struct{}
 	// diskLevel is the last alert level of the disk use (diskLevel).
 	diskLevel int
+	// users is the number of clients that use the sandbox now
+	// (activity.go).
+	users int
 
 	// cancelPull stops the template pull of the running operation, or is
 	// nil. removeWanted is true while a forced remove waits for the
@@ -225,6 +228,7 @@ type manager struct {
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
 	diskInterval   time.Duration
+	useInterval    time.Duration
 	hookTimeout    time.Duration
 	backoffMin     time.Duration
 	backoffMax     time.Duration
@@ -285,6 +289,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		startTimeout:   defaultStartTimeout,
 		pullTimeout:    defaultPullTimeout,
 		diskInterval:   defaultDiskInterval,
+		useInterval:    defaultUseInterval,
 		hookTimeout:    defaultHookTimeout,
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
@@ -524,16 +529,20 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		if state != StateStopped || reason != "" {
 			e.sb.StopReason = reason
 		}
+		e.sb.settle()
 		m.mu.Unlock()
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
 		}
 	}
 	m.alertEnded(sb, reason, msg)
+	if !reconnect && drv != nil && statusErr == nil && (state == StateStopped || state == StateError) {
+		// The restart policy (restart.go) and auto-restart@1
+		// (kit_restart.go) start the sandbox again later. sb has the state
+		// of the state file.
+		m.restartAtLoad(e, sb.Name, sb.State)
+	}
 	if unguarded {
-		// auto-restart@1 starts the sandbox again later (kit_restart.go).
-		// sb has the state of the state file.
-		m.kitAutoRestart(e, sb.Name, sb.State)
 		// Restore the Git directories now, before the user runs Git on
 		// the host, and not only at the next start.
 		sb, _ := m.snapshot(e)
@@ -676,7 +685,14 @@ func (m *manager) lookup(key string) (*entry, *Error) {
 func (m *manager) snapshot(e *entry) (*Sandbox, agentState) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return cloneSandbox(e.sb), e.ag.clone()
+	sb := cloneSandbox(e.sb)
+	if e.users > 0 {
+		sb.LastUsedAt = time.Now()
+	}
+	if e.rt != nil {
+		sb.NetReceived, sb.NetSent = e.rt.gsb.Traffic.Received(), e.rt.gsb.Traffic.Sent()
+	}
+	return sb, e.ag.clone()
 }
 
 // lockEntry takes the operation lock of a sandbox.
@@ -726,6 +742,11 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	if e.sb.State != StateStopped && e.sb.State != StateStopping {
 		e.sb.StopReason = ""
 	}
+	e.sb.settle()
+	if e.sb.State == StateRunning && oldState != StateRunning {
+		// A start counts as a use.
+		e.sb.LastUsedAt = time.Now()
+	}
 	changed := e.sb.State != oldState || e.sb.Error != oldErr
 	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
 	m.mu.Unlock()
@@ -734,6 +755,18 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	}
 	if changed {
 		m.publishState(id, name, string(state), msg)
+	}
+}
+
+// settle changes the fields of sb that follow from its state. A sandbox that
+// runs keeps running after a restart of the daemon (Sandbox.KeepRunning),
+// and a stopped sandbox gets the settings that waited for its stop.
+func (sb *Sandbox) settle() {
+	switch sb.State {
+	case StateRunning:
+		sb.KeepRunning = true
+	case StateStopped:
+		sb.applyPending()
 	}
 }
 

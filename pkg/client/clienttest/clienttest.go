@@ -80,6 +80,9 @@ type Server struct {
 	// NoCreateCancel makes the fake an older daemon, which cannot cancel a
 	// create.
 	NoCreateCancel bool
+	// NoUpdate makes the fake an older daemon, which has no call to change
+	// the settings of a sandbox and none to restart it (lifecycle.go).
+	NoUpdate bool
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -617,6 +620,17 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	} else if req.Workspace != nil {
 		name = req.Agent + "-" + filepath.Base(*req.Workspace)
 	}
+	if old := s.find(name); old != nil && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
+		// As in the daemon, a create uses a sandbox that exists.
+		writeJSON(w, http.StatusAccepted, s.newOp(api.OperationKindSandboxCreate, old.Id, func(op *api.Operation) {
+			if req.Start == nil || *req.Start {
+				old.State = api.SandboxStateRunning
+			}
+			c := *old
+			op.Sandbox = &c
+		}))
+		return
+	}
 	sb := api.Sandbox{
 		Name:      name,
 		Agent:     req.Agent,
@@ -666,6 +680,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Backend != nil {
 		sb.Backend = *req.Backend
 	}
+	s.createLifecycle(&req, &sb)
 	if req.Workspace != nil && strings.Contains(*req.Workspace, "warn") {
 		sb.Warnings = &[]string{"the workspace has a file with more than one hard link"}
 	}
@@ -779,6 +794,9 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 		return
 	}
 	op := s.newOp(api.OperationKindSandboxStop, sb.Id, func(op *api.Operation) {
+		if s.autoRemoveLocked(sb) {
+			return
+		}
 		sb.State = api.SandboxStateStopped
 		s.setPortStatesLocked(sb)
 		c := *sb

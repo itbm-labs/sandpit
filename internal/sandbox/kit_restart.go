@@ -79,6 +79,12 @@ func (m *manager) kitAutoRestart(e *entry, name string, was State) {
 		return
 	}
 	m.log.Info("auto-restart@1: the sandbox ran when the daemon stopped; the daemon starts it again", "sandbox", name)
+	m.restartLater(e)
+}
+
+// restartLater sets the state starting, and starts the sandbox of e after
+// kitRestartDelay. The restart policy uses it too (restart.go).
+func (m *manager) restartLater(e *entry) {
 	m.setState(e, StateStarting, "")
 	m.goBackground(func() {
 		if d := kitRestartDelay; d > 0 {
@@ -115,14 +121,15 @@ func (m *manager) kitRestartPending(e *entry) bool {
 
 // kitRestart starts the sandbox of e and waits for the start. It does
 // nothing when the sandbox does not wait for the start any more. When the
-// kits do not select auto-restart@1 any more, the sandbox gets the state
-// stopped. When the start fails, the sandbox gets the error state.
+// kits do not select auto-restart@1 any more, and the restart policy does
+// not ask for the start, the sandbox gets the state stopped. When the start
+// fails, the sandbox gets the error state.
 func (m *manager) kitRestart(e *entry) {
 	if !m.kitRestartPending(e) {
 		return
 	}
 	sb, _ := m.snapshot(e)
-	if !m.kitAutoRestartSelected(e) {
+	if !m.kitAutoRestartSelected(e) && !m.restartWanted(e) {
 		m.kitRestartEnd(e, StateStopped, "")
 		return
 	}
@@ -137,14 +144,14 @@ func (m *manager) kitRestart(e *entry) {
 	}
 	if err != nil {
 		msg := cleanText(asError(err, CodeInternal).Message, maxErrText)
-		m.log.Warn("auto-restart@1: the start of the sandbox failed", "sandbox", sb.Name, "err", msg)
+		m.log.Warn("the start of a sandbox after the start of the daemon failed", "sandbox", sb.Name, "err", msg)
 		// A start that failed before it changed the state, for example
 		// at the check of the organisation policy, leaves the state
 		// starting.
 		m.kitRestartEnd(e, StateError, msg)
 		return
 	}
-	m.log.Info("auto-restart@1: started the sandbox again", "sandbox", sb.Name)
+	m.log.Info("started the sandbox again", "sandbox", sb.Name)
 }
 
 // kitRestartEnd sets the state s and the error msg when the sandbox of e

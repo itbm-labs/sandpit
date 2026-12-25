@@ -782,6 +782,9 @@ type testEnv struct {
 	// drv: drv with backend.ReviewReader (withReviewReader).
 	rr *reviewDriver
 
+	// useInterval, when it is not 0, is the useInterval of the manager.
+	useInterval time.Duration
+
 	smu      sync.Mutex
 	settings config.Settings
 }
@@ -924,6 +927,9 @@ func (te *testEnv) open(o Options) {
 	m, err := newManagerWith(context.Background(), o, func(mi *manager) {
 		mi.gw = te.gw
 		mi.diskInterval = 20 * time.Millisecond
+		if te.useInterval > 0 {
+			mi.useInterval = te.useInterval
+		}
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
 		mi.startTimeout = 5 * time.Second

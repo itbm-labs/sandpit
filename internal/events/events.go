@@ -113,6 +113,10 @@ const (
 	// AlertCredentialRate tells that a credential binding of a sandbox is
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
+	// AlertAutoRemove tells that the daemon did not remove a sandbox with
+	// automatic removal after its stop, for example because the user did
+	// not apply the changes of review mode.
+	AlertAutoRemove = "auto-remove"
 )
 
 // Review actions of the Review event.

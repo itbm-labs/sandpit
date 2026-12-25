@@ -219,6 +219,25 @@ func causeText(err error) string {
 // IsNotFound tells if err is an API error with the code not_found.
 func IsNotFound(err error) bool { return hasCode(err, CodeNotFound) }
 
+// noEndpoint starts the message of a daemon that does not have a call.
+const noEndpoint = "no API endpoint "
+
+// IsUnknownCall tells if err is the answer of an older daemon that does not
+// have the call.
+func IsUnknownCall(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Status {
+	case http.StatusMethodNotAllowed:
+		return true
+	case http.StatusNotFound:
+		return strings.HasPrefix(e.Message, noEndpoint)
+	}
+	return false
+}
+
 // IsConflict tells if err is an API error with the code conflict.
 func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 
@@ -1087,7 +1106,7 @@ type idempotencyKeyCtx struct{}
 // WithIdempotencyKey returns a context that sets the Idempotency-Key header
 // of each call with a key that uses this context, or a context made from
 // it. These POST calls send a key: CreateSandbox, StartSandbox,
-// StopSandbox, CreateExec, CreatePolicyRule, PullTemplate,
+// StopSandbox, RestartSandbox, CreateExec, CreatePolicyRule, PullTemplate,
 // ApplySandboxChanges, StartSecretLogin, SubmitOperationCode, SaveTemplate,
 // ShutdownDaemon, PullKit, InspectKit, RecreateSandbox, CheckImport,
 // ApproveMCPServer, StartMCPLogin and ReloadOrgPolicy. These PUT calls send

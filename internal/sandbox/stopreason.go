@@ -21,6 +21,9 @@ const (
 	// StopReasonHostMemory: the host had no free memory, and its kernel
 	// killed the sandbox.
 	StopReasonHostMemory = backend.StopReasonHostMemory
+	// StopReasonIdleTimeout: nobody used the sandbox for its idle timeout,
+	// and the daemon stopped it (activity.go).
+	StopReasonIdleTimeout = "idle-timeout"
 )
 
 // endedBy returns the reason and the error text of the sandbox sb that
@@ -34,7 +37,7 @@ func endedBy(sb *Sandbox, st backend.Status) (reason, msg string) {
 			limit += " of " + termtext.Size(n)
 		}
 		return StopReasonMemoryLimit, "the sandbox needed more than " + limit + ", so the kernel of the host stopped it; start it again with sandpit start " +
-			sb.Name + ", or make a new one with a larger --memory"
+			sb.Name + ", or first give it more memory with sandpit update " + sb.Name + " --memory SIZE"
 	case backend.StopReasonHostMemory:
 		return StopReasonHostMemory, "the host had no free memory, so its kernel stopped the sandbox; close other programs, then start it again with sandpit start " + sb.Name
 	}

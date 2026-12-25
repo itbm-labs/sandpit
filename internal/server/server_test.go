@@ -134,6 +134,8 @@ func TestNoManager(t *testing.T) {
 		{"DELETE", "/v1/sandboxes/x"},
 		{"POST", "/v1/sandboxes/x/start"},
 		{"POST", "/v1/sandboxes/x/stop"},
+		{"POST", "/v1/sandboxes/x/restart"},
+		{"PATCH", "/v1/sandboxes/x"},
 		{"POST", "/v1/sandboxes/x/exec"},
 		{"GET", "/v1/execs/x.y"},
 		{"GET", "/v1/execs/x.y/attach"},

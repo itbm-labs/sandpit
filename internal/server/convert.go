@@ -2,7 +2,9 @@ package server
 
 import (
 	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
@@ -80,9 +82,40 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	fillSandboxLifecycle(&out, sb)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
 	return out
+}
+
+// fillSandboxLifecycle sets the use of the sandbox, its lifecycle settings,
+// and the settings that wait for its next start.
+func fillSandboxLifecycle(out *api.Sandbox, sb *sandbox.Sandbox) {
+	if sb.State == sandbox.StateRunning {
+		out.NetworkReceivedBytes, out.NetworkSentBytes = ptr(sb.NetReceived), ptr(sb.NetSent)
+	}
+	out.LastUsedAt = timePtr(sb.LastUsedAt)
+	policy := api.RestartPolicy(sb.RestartPolicy)
+	if policy == "" {
+		policy = api.RestartNo
+	}
+	out.RestartPolicy = &policy
+	out.IdleTimeoutSeconds = ptrIf(int64(sb.IdleTimeout / time.Second))
+	out.AutoRemove = ptrIf(sb.AutoRemove)
+	p := sb.Pending
+	if p == nil {
+		return
+	}
+	out.Pending = &api.SandboxPending{Env: slicePtr(p.EnvNames)}
+	if p.Resources != sb.Resources {
+		out.Pending.Resources = ptr(apiResources(p.Resources))
+	}
+	if !slices.Equal(p.Mounts, sb.Mounts) {
+		out.Pending.Mounts = ptr(apiMounts(p.Mounts))
+	}
+	if !slices.Equal(p.Shadows, sb.Shadows) {
+		out.Pending.Shadows = ptr(append([]string{}, p.Shadows...))
+	}
 }
 
 // apiReviewInfo converts the summary of the review state of a sandbox in
