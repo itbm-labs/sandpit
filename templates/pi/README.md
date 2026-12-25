@@ -60,6 +60,11 @@ $ npm install --package-lock-only --ignore-scripts --save-exact @earendil-works/
 $ npm view @earendil-works/pi-coding-agent@X.Y.Z dist.integrity
 ```
 
+The key `overrides` in `package.json` selects a corrected version of `semver`,
+because Pi 1.11.0 needs a version with the fault
+[GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+Remove the key when Pi needs a corrected version itself.
+
 To build another version from the Dockerfile, give the two build arguments and a name of your
 own:
 

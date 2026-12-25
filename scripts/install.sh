@@ -141,7 +141,7 @@ ask() {
 # cleanup removes the temporary folders. When the script stops between the
 # two renames of a tarball install, it puts the old version back. The traps
 # of main call it and interrupted.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 cleanup() {
 	if [ -n "$swap" ] && [ ! -e "$swap" ] && [ -e "$swap.old" ]; then
 		mv "$swap.old" "$swap"
@@ -150,7 +150,7 @@ cleanup() {
 	[ -z "$staging" ] || rm -rf "$staging"
 }
 
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 interrupted() {
 	trap - EXIT
 	trap '' INT TERM HUP
