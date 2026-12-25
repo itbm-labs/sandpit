@@ -554,6 +554,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		sb, _ := m.snapshot(e)
 		m.restoreAfterOutage(sb)
 		m.endHostFiles(e)
+		// In the background: a walk of a large folder can take some seconds.
+		m.goBackground(func() { m.giveBackAtStop(m.ctx, e) })
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {

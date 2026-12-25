@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/vmm/openvmm"
 	"github.com/itbm-labs/sandpit/internal/vmm/vz"
 )
@@ -25,6 +26,10 @@ Commands:
   rm -- <dir>...                      remove sandbox folders
   du -- <dir>                         print the bytes that a folder uses on
                                       the disk
+  give-back --root <uid> [--root-only] [--since <ns>] [--timeout <time>]
+         [--dry-run] [--skip <path>]... -- <path>...
+                                      give files of subordinate IDs back to
+                                      the user (gVisor with no root)
   export --src <dir> --plan <json> [--userxattr] [--exclude <path>]...
          [--max-bytes <n>] [--max-entries <n>] [--stats-fd <n>]
                                       write the changes of a stopped gVisor
@@ -80,6 +85,8 @@ func main(args []string) int {
 		return runRemove(args[1:])
 	case "du":
 		return runDiskUsage(args[1:])
+	case ownership.Command:
+		return runGiveBack(args[1:])
 	case "export":
 		return runExport(args[1:])
 	case "review-list":

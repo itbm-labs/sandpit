@@ -1138,6 +1138,31 @@ Rules:
 - `guard/check` marks the alerts that it returns as seen. So `run`, `attach`
   and `stop` tell each alert one time.
 
+## Files of guest root
+
+On gVisor with no root, a file of guest root has a subordinate ID on the host.
+`sandpit-vmm give-back` runs in the outer user namespace, where the user is ID 0
+and can change the owner of each file with a mapped ID (package `ownership`):
+
+- The walk opens each entry relative to its folder, with `openat2` and
+  `RESOLVE_BENEATH` and `RESOLVE_NO_XDEV`. It reads the owner from the open
+  entry and changes the owner of the open entry (`fchownat` with
+  `AT_EMPTY_PATH`). So a running sandbox cannot make it change another file. A
+  symbolic link gets a new owner itself, and the walk never follows it.
+- The kernel removes the set-user-ID and set-group-ID bits of a file at a change
+  of the owner.
+- The kernel shows an ID with no mapping as 65534, and refuses a change of it.
+  The walk skips such a file.
+- The driver implements `backend.OwnerFixer` with this command. The manager calls
+  it after a stop, after a sandbox ended by itself, and before a remove. It
+  selects only the ID of guest root, and only files whose time of birth is not
+  before the creation of the first sandbox with the folder. The subordinate
+  range is not only for Sandpit: rootless Podman uses it too.
+- A walk at a stop ends after 15 seconds, and a walk before a remove after 30
+  seconds. The remove of a worktree takes all IDs, because the folder goes.
+- `sandpit fix-ownership` runs the same command with no daemon. Both use package
+  `nsexec` to start `sandpit-vmm` in the namespace.
+
 ## Clone mode
 
 In clone mode, the guest works on its own clone, and the host repository

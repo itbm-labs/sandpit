@@ -706,6 +706,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	})
 	m.consumeBaseline(sb.ID, rt)
 	m.endHostFiles(e)
+	m.giveBackAtStop(ctx, e)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 	return nil
@@ -911,6 +912,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	}
 	warnings = append(warnings, m.kitStorageRemoved(ctx, sb)...)
 	warnings = append(warnings, m.guardWarnings(sb)...)
+	warnings = append(warnings, m.giveBackAtRemove(ctx, sb)...)
 	m.kitRemoved(e)
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {

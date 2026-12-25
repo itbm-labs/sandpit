@@ -161,6 +161,7 @@ func (m *manager) removeWorktree(ctx context.Context, sb *Sandbox) []string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, worktreeLimit)
 	defer cancel()
+	m.giveBackTree(ctx, sb.Backend, s.Path)
 	branch, err := s.Remove(ctx)
 	if err != nil {
 		return []string{fmt.Sprintf("Sandpit cannot remove the worktree %s of sandbox %s completely: %s. Remove it yourself: git -C %s worktree remove --force %s",

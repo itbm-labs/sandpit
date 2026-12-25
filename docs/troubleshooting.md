@@ -689,10 +689,19 @@ record never contains the value.
 ## Files in the workspace belong to another user
 
 On the gVisor backend, files that root makes in the sandbox belong to a
-subordinate ID of your user on the host.
+subordinate ID of your user on the host. When the sandbox stops, Sandpit makes
+you the owner of the files of root. Files of other users of the sandbox stay as
+they are.
 
-- In the sandbox, change the owner: `sudo chown -R agent: PATH`.
-- On the host, change the owner: `sudo chown -R "$(id -un):" PATH`.
+To take all files of a folder, run this command on the host. It also works when
+the sandbox is gone:
+
+```console
+$ sandpit fix-ownership PATH
+```
+
+While the sandbox runs, you can also change the owner in the sandbox:
+`sudo chown -R agent: PATH`.
 
 Use the `agent` user in the sandbox for work in the workspace. Use `sudo`
 only to install packages.

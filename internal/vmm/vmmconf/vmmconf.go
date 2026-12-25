@@ -26,6 +26,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/nsexec"
 	"github.com/itbm-labs/sandpit/internal/userns"
 )
 
@@ -38,8 +39,8 @@ const Version = 1
 // driver writes the byte after it wrote the user namespace maps. A child
 // with no capabilities then executes itself again with EnvStage=2.
 const (
-	EnvSync  = "SANDPIT_VMM_SYNC"
-	EnvStage = "SANDPIT_VMM_STAGE"
+	EnvSync  = nsexec.EnvSync
+	EnvStage = nsexec.EnvStage
 )
 
 // EnvExitWithParent=1 tells a vz helper to stop its VM and end when the

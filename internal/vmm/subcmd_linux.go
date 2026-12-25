@@ -20,6 +20,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/diskusage"
@@ -406,6 +407,21 @@ func runDiskUsage(args []string) int {
 		return fail(err)
 	}
 	fmt.Println(n)
+	return 0
+}
+
+// runGiveBack gives the files of subordinate IDs under some folders back to
+// the user, and prints an ownership.Report as JSON. The driver and the command
+// line start it in the outer user namespace, with no root.
+func runGiveBack(args []string) int {
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if err := ownership.Main(ctx, args); err != nil {
+		return fail(err)
+	}
 	return 0
 }
 

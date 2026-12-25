@@ -866,9 +866,31 @@ The `agent` user in the sandbox has the UID of your host user. Files that
 the agent makes in the workspace belong to you on the host.
 
 On the gVisor backend, files that root makes in the sandbox (for example
-with `sudo`) belong to a subordinate ID of your user on the host. Your user
-cannot change these files on the host. Use `sudo chown` in the sandbox, or
-change them on the host with `sudo`.
+with `sudo`) belong to a subordinate ID of your user on the host. While the
+sandbox runs, your user cannot change these files on the host.
+
+When the sandbox stops, Sandpit makes you the owner of these files. It does this
+in the workspace and in each read-write mount, and again before `sandpit rm`
+removes the sandbox. It changes only files that are newer than the sandbox.
+
+Sandpit does not take the files of other users of the sandbox, for example of a
+database in a container. The database needs them at the next start. `sandpit rm`
+tells you when such files stay. To take them, use this command:
+
+```console
+$ sandpit fix-ownership --dry-run ~/src/my-app
+$ sandpit fix-ownership ~/src/my-app
+```
+
+The command also works when the sandbox is gone and when the daemon does not
+run. It asks before it takes files of other users than root, because rootless
+Podman and rootless Docker on the host use the same user IDs. It does not follow
+symbolic links. It refuses your home folder and the storage folders of Podman,
+Docker and Sandpit.
+
+A file with a group that is not the group of your user, for example in a folder
+with the setgid bit, can stay. The command then shows the `sudo chown` command
+for it.
 
 On the libkrun backend, when the daemon runs as your user, the helper
 process of each sandbox has only your user ID on the host. Thus the files

@@ -545,6 +545,7 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 	})
 	m.consumeBaseline(rt.id, rt)
 	m.endHostFiles(e)
+	m.giveBackAtStop(m.ctx, e)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 }

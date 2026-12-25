@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 )
 
 // ErrNotRunning is returned when the sandbox does not run.
@@ -271,6 +272,15 @@ type DeviceDiskLimit interface {
 	// DeviceDiskLimit tells that the disk limit is the size of the disk
 	// device. A DeviceDiskLimit driver returns true.
 	DeviceDiskLimit() bool
+}
+
+// OwnerFixer is an optional interface of a Driver. A driver that implements it
+// can leave files on the host that belong to subordinate IDs of the user, for
+// example files of guest root. GiveBack changes their owner to the user, at
+// and under each path. It never follows a symbolic link. With a host that has
+// no such files, the report is empty.
+type OwnerFixer interface {
+	GiveBack(ctx context.Context, paths []string, o ownership.Options) (ownership.Report, error)
 }
 
 // DiskMover is an optional interface of a Driver. A driver that implements

@@ -176,6 +176,20 @@ func (gs guardSet) notIn(b *guardBaseline) []string {
 	return out
 }
 
+// shadowedFolders returns the host folders under the shadow folders of a
+// sandbox. They are not in the sandbox.
+func shadowedFolders(sb *Sandbox) []string {
+	var out []string
+	for _, sh := range sb.Shadows {
+		for _, mt := range sb.Mounts {
+			if rel, err := filepath.Rel(mt.Destination, sh); err == nil && within(sh, mt.Destination) {
+				out = append(out, filepath.Join(mt.Source, rel))
+			}
+		}
+	}
+	return out
+}
+
 // guardSet returns the Git directories of a sandbox that the guard can
 // watch. A directory that became a symbolic link is left out with an
 // alert: the guard would watch the folder that the link names.
@@ -204,22 +218,7 @@ func (m *manager) guardSet(sb *Sandbox) guardSet {
 	if sb.Mode != ModeDirect && sb.Mode != ModeClone {
 		return gs
 	}
-	for _, mt := range sb.Mounts {
-		if mt.ReadOnly {
-			continue
-		}
-		if fi, err := os.Stat(mt.Source); err == nil && fi.IsDir() {
-			gs.roots = append(gs.roots, mt.Source)
-		}
-	}
-	// The host folders under a shadow folder are not in the sandbox.
-	for _, sh := range sb.Shadows {
-		for _, mt := range sb.Mounts {
-			if rel, err := filepath.Rel(mt.Destination, sh); err == nil && within(sh, mt.Destination) {
-				gs.skip = append(gs.skip, filepath.Join(mt.Source, rel))
-			}
-		}
-	}
+	gs.roots, gs.skip = writableFolders(sb)
 	found, complete := workspace.FindGitDirs(gs.primary, gs.roots, gs.skip)
 	if !complete {
 		m.log.Warn("the search for the Git directories of a sandbox stopped at its limit", "sandbox", sb.Name)

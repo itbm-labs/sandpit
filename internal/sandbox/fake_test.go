@@ -33,6 +33,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
@@ -60,6 +61,9 @@ type fakeDriver struct {
 	stopErrs int
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
+	// giveBacks are the calls of GiveBack, and owned is its answer.
+	giveBacks []giveBackCall
+	owned     ownership.Report
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
 	diskDelay time.Duration
 	diskCalls atomic.Int32
@@ -89,6 +93,18 @@ func newFakeDriver() *fakeDriver {
 		starts:   map[string]int{},
 		specs:    map[string]backend.Spec{},
 	}
+}
+
+type giveBackCall struct {
+	paths []string
+	o     ownership.Options
+}
+
+func (d *fakeDriver) GiveBack(_ context.Context, paths []string, o ownership.Options) (ownership.Report, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.giveBacks = append(d.giveBacks, giveBackCall{paths, o})
+	return d.owned, nil
 }
 
 func (d *fakeDriver) Name() string { return d.name }
