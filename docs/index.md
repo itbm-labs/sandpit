@@ -12,13 +12,43 @@ part in their order.
 2. [Quickstart](quickstart.md): your first sandboxes, step by step.
 3. [Concepts](concepts.md): the parts of Sandpit, and how they work
    together.
+4. [Questions and answers](faq.md): what new users ask, for example about
+   accounts, isolation, keys, agents and the disk.
+
+Move to Sandpit:
+
+- [Comparison with other products](comparison.md): Sandpit, Docker
+  Sandboxes, microsandbox, Lima, dev containers and the sandbox of an agent.
+- [Move from Docker Sandboxes](migrate-from-docker-sandboxes.md): the
+  commands, the policy, the secrets and the environment file.
+- [Move your agent into a sandbox](migrate-to-a-sandbox.md): from the host,
+  from a Git worktree or from a dev container.
 
 The [examples](../examples/README.md) are small projects that you can copy:
 an environment file, a template, a program with an SDK and a CI job.
 
 When something does not work, read [Troubleshooting](troubleshooting.md).
+To find the cause of a message, search the page
+[Error messages](error-messages.md).
 
 ## Guides
+
+Do one task, step by step:
+
+- [Your own agent](guides/own-agent.md): run an agent that Sandpit does not
+  know.
+- [Git](guides/git.md): select a workspace mode, review the commits, sign
+  them and push.
+- [Private registries](guides/private-registries.md): private images and
+  packages, and the proxy of a company.
+- [Network rules](guides/network-rules.md): find a blocked host, and write
+  the rules for a project or a team.
+- [CI and jobs with no terminal](guides/ci.md): run an agent in a script, a
+  CI job or a timer.
+- [A remote server](guides/remote-server.md): run your sandboxes on another
+  computer.
+- [Editors and desktop apps](guides/editors.md): connect an editor or a
+  desktop agent app to a sandbox.
 
 Work with sandboxes:
 

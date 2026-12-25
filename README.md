@@ -270,6 +270,9 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Install](docs/install.md) | Requirements, packages, build from source, the daemon service, macOS and Windows. |
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
+| [Comparison](docs/comparison.md) | Sandpit and other ways to run an agent, with the sources. |
+| [Move from Docker Sandboxes](docs/migrate-from-docker-sandboxes.md) | The commands, the policy, the secrets and the environment file. |
+| [Move into a sandbox](docs/migrate-to-a-sandbox.md) | From an agent on the host, a Git worktree or a dev container. |
 | [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins. Start an agent, give it a task, continue a conversation, and share your own instructions and skills. Add an agent of your own with one YAML file. |
 | [Local models](docs/local-models.md) | Use an agent with a model on your computer: Ollama, LM Studio, llama.cpp, vLLM, each other compatible server, and OpenRouter. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |

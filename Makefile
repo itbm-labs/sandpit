@@ -13,6 +13,8 @@
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
 #   make agent-pins  update the checksums of the agents after a change of a version (AGENTS)
 #   make base-digests print the digests of the published base templates, for BASE_DIGESTS
+#   make docs-site   build and check the documentation site in DOCS_SITE (needs Python 3.11)
+#   make docs-serve  build the site, and show it on DOCS_ADDR
 #   make lint        check gofmt, go vet and staticcheck
 #   make staticcheck run staticcheck for Linux, macOS and Windows
 #   make vulncheck   look for known vulnerabilities in the Go modules
@@ -346,8 +348,16 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 # SDK test never reaches a real daemon by mistake.
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
+# The documentation site (website/README.md). The generator goes into the
+# virtual environment DOCS_VENV, with the versions and the hashes of
+# website/requirements.txt. pip takes only wheels, so it runs no code of a
+# package.
+DOCS_SITE ?= .cache/docs-site
+DOCS_VENV ?= .cache/docs-venv
+DOCS_ADDR ?= 127.0.0.1:8000
+
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench bench-check \
-	generate generate-proto docs agent-pins base-digests lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
+	generate generate-proto docs docs-site docs-serve agent-pins base-digests lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -518,6 +528,24 @@ agent-pins:
 # the registry does not have the images.
 base-digests:
 	@$(GO) run ./internal/templates/basedigests $(BASE_DIGESTS_FLAGS)
+
+## docs-site: build the documentation site in DOCS_SITE, and check its links and anchors (needs Python 3.11).
+docs-site:
+	@stamp='$(DOCS_VENV)/.sandpit-installed'; \
+	if [ ! -f "$$stamp" ] || [ website/requirements.txt -nt "$$stamp" ]; then \
+		echo "$(PYTHON) -m venv $(DOCS_VENV) && pip install --require-hashes -r website/requirements.txt"; \
+		$(PYTHON) -m venv '$(DOCS_VENV)' && \
+		'$(DOCS_VENV)/bin/python' -m pip install --quiet --disable-pip-version-check \
+			--require-hashes --only-binary :all: -r website/requirements.txt && \
+		touch "$$stamp" || exit 1; \
+	fi
+	$(PYTHON) website/build.py '$(DOCS_SITE)'
+	'$(DOCS_VENV)/bin/zensical' build --clean --strict --config-file '$(DOCS_SITE)/mkdocs.yml'
+	$(PYTHON) website/check.py '$(DOCS_SITE)'
+
+## docs-serve: build the documentation site, and show it on DOCS_ADDR. After a change, run it again.
+docs-serve: docs-site
+	'$(DOCS_VENV)/bin/zensical' serve --dev-addr '$(DOCS_ADDR)' --config-file '$(DOCS_SITE)/mkdocs.yml'
 
 ## lint: check the format, run go vet and staticcheck.
 lint: fmt vet staticcheck

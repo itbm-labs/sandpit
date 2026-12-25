@@ -516,6 +516,39 @@ The pins of gVisor and the version come from `scripts/fetch-runsc.sh` and
 `test/repofiles` prints the new `vendorHash` for `packaging/nix/package.nix`.
 When `go.mod` needs a newer Go than nixpkgs has, run `nix flake update`.
 
+## Turn on the documentation site
+
+`website/` makes a static site from the pages in `docs/`. `docs.yml` builds and
+checks it for each change, but it publishes nothing until the owner of the
+project turns on GitHub Pages:
+
+1. Open **Settings**, **Pages** of the repository. Under **Build and
+   deployment**, set **Source** to **GitHub Actions**.
+2. Open **Settings**, **Environments**, **github-pages**. Make sure that only
+   the branch `main` can deploy.
+3. Set the repository variable `SANDPIT_DOCS_SITE` to `true` (**Settings**,
+   **Secrets and variables**, **Actions**, **Variables**).
+4. Start the workflow on `main`:
+
+   ```console
+   $ gh workflow run docs.yml --ref main
+   ```
+
+5. Open `https://itbm-labs.github.io/sandpit/`. Check the home page, the search,
+   the dark theme, and an address that does not exist, for example
+   `https://itbm-labs.github.io/sandpit/none/`.
+6. Set the address as the **Website** of the repository: open the settings
+   button next to **About** on the page of the repository.
+7. Add a link to the site to `README.md`. Before this step, no page has such a
+   link.
+
+After that, each change of the documents on `main` publishes the site. The site
+has the documents of `main`, and not the ones of a release.
+
+For another address, for example a domain of the project, change `site_url` in
+`website/mkdocs.yml`. To turn the site off, remove the variable, and select
+**Unpublish site** in **Settings**, **Pages**.
+
 ## Turn on the Homebrew tap
 
 Each release with macOS files has the formula `sandpit.rb`. Homebrew installs

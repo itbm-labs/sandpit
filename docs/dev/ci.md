@@ -65,6 +65,9 @@ commit SHAs.
 | `security.yml` | Dependency review | Pull requests only: it fails when the pull request adds a dependency with a known vulnerability. |
 | `security.yml` | OpenSSF Scorecard | Weekly and manual runs on `main` only: the checks of [OpenSSF Scorecard](https://scorecard.dev/). The results are on the **Security** tab. The job does not publish them. |
 | `dco.yml` | Sign-off of the commits | Pull requests only: `scripts/dco-check.sh` looks for commits with no `Signed-off-by` line of their author or committer. It skips merge commits and the commits of Dependabot. See [Sign your commits](../../CONTRIBUTING.md#sign-your-commits). |
+| `docs.yml` | Build and check the site | The tests of the scripts in `website/`, then `make docs-site`: it builds the documentation site with warnings as errors, and checks all internal links and anchors. |
+| `docs.yml` | Links to other sites | Each week and on a manual run: opens the links to other sites, and writes a report to the page of the run. A dead link does not fail the job. |
+| `docs.yml` | Publish the site on GitHub Pages | On `main` only. The repository variable `SANDPIT_DOCS_SITE=true` turns the job on. See [Turn on the documentation site](releasing.md#turn-on-the-documentation-site). |
 | `release-dry-run.yml` | GoReleaser (first, second and earlier) | Each week, on a manual run, and when a file of the release changes: `scripts/release-dry-run.sh` in the container of the release job, with the real guest artefacts. It publishes and signs nothing. The build `earlier` has a lower version. |
 | `release-dry-run.yml` | Reproducible builds | `scripts/release-compare.sh` on the files of the two builds. |
 | `release-dry-run.yml` | Packages (amd64 and arm64) | `scripts/test-packages.sh` for Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora and Rocky Linux 9: it installs the package, starts the daemon as a normal user, and runs `sandpit doctor --json` and one gVisor sandbox. While the sandbox runs, it goes back to the earlier version and upgrades again. |
@@ -79,7 +82,9 @@ test. `templates.yml` runs when `templates/` changes. It builds for Arm64 on
 Arm64 runners, because Node.js crashes at times in the emulation of QEMU. All
 end-to-end jobs on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. `desktop.yml` runs
 when the desktop app, or the Go code or packaging that it uses, changes.
-`security.yml` runs when source code, a package file, a workflow or the
+`docs.yml` runs when `docs/`, `website/` or the `Makefile` changes, and each
+week for the links to other sites. `security.yml` runs when source code, a
+package file, a workflow or the
 `Makefile` changes, and each week. The weekly run finds the
 vulnerabilities that become known when the code does not change. The
 jobs of `kits.yml`, `helpers-latest.yml` and `ocsf-drift.yml` need a
@@ -127,6 +132,7 @@ These repository variables and secrets turn on jobs or give them keys:
 | `SANDPIT_CI_KITS` | Variable | `true` turns on the jobs of `kits.yml`. |
 | `SANDPIT_HELPERS_LATEST` | Variable | `true` turns on `helpers-latest.yml`. |
 | `SANDPIT_OCSF_DRIFT` | Variable | `true` turns on `ocsf-drift.yml`. |
+| `SANDPIT_DOCS_SITE` | Variable | `true` turns on the job of `docs.yml` that publishes the documentation site. Turn on GitHub Pages first. See [Turn on the documentation site](releasing.md#turn-on-the-documentation-site). |
 | `DHI_USERNAME`, `DHI_TOKEN` | Secrets | The login of dhi.io for the example kits of the kit validator suite. Without them, the job validates the test kits only. |
 | `SANDPIT_E2E_WINDOWS` | Variable | `true` turns on the end-to-end job of `e2e-openvmm.yml`. Set it only when each self-hosted Windows x64 runner has the Windows Hypervisor Platform. |
 | `SANDPIT_RELEASE_DARWIN` | Variable | `true` turns on the macOS tarballs and the Homebrew formula of `release.yml`. The disk images of the desktop app also need it. Set it only after `e2e-vz.yml` passes on the Intel runners of GitHub. |
