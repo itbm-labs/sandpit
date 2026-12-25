@@ -715,7 +715,7 @@ an apply sets no mode.
 
 Windows lets a program make symbolic links only in Developer Mode or with
 the right to make symbolic links (`SeCreateSymbolicLinkPrivilege`).
-Without it, `sandpit cp` refuses a symbolic link, and `sandpit apply`
+Without it, `sandpit cp` skips a symbolic link, and `sandpit apply`
 cannot make one. Turn on Developer Mode in the Windows settings when you
 need links.
 
@@ -899,11 +899,19 @@ $ sandpit cp ./data claude-my-app:/home/agent/workspace/
 ```
 
 A copy from a sandbox is untrusted data. `sandpit cp` refuses paths that go
-out of the target folder (`..`) and links that point out of the target
-folder. It writes only one name in the target folder, the name of SRC or
-the new name, so a stream with more top entries (for example `.bashrc`
-next to `report.txt`) fails. It does not change the mode of a folder that
-exists.
+out of the target folder (`..`). It writes only one name in the target
+folder, the name of SRC or the new name, so a stream with more top entries
+(for example `.bashrc` next to `report.txt`) fails. It does not change the
+mode of a folder that exists. When a copy fails, `sandpit cp` removes the
+folder that it made.
+
+In a folder that you copy from a sandbox, `sandpit cp` skips these entries.
+It shows a warning for each of the first 10, and copies the rest:
+
+- a symbolic link with an absolute target, for example `bin/python ->
+  /usr/bin/python3` in a Python venv,
+- a link that points out of the target folder,
+- a device file or a FIFO.
 
 The agent can make symbolic links in the workspace and in the mounts that
 are not read-only. So in these folders, a copy from a sandbox does not

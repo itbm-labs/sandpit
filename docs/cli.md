@@ -506,10 +506,12 @@ workdir of the sandbox.
   - "-" as SRC reads a tar stream from stdin. "-" as DST writes a tar
     stream to stdout.
 
-A tar stream from a sandbox is untrusted. Cp refuses entries that go out of
-the target folder, links that point out of it, device files and setuid
-bits. It writes only one name in DST: the name of SRC (or the new name),
-and it does not change the mode of a folder that exists.
+A tar stream from a sandbox is untrusted. In a folder, cp skips each link
+that points out of the target folder, for example a link to an absolute
+path, and each device file. It shows a warning for them and copies the rest.
+Cp removes setuid bits. It writes only one name in DST: the name of SRC (or
+the new name), and it does not change the mode of a folder that exists. When
+a copy fails, cp removes the folder that it made.
 
 A sandbox can make symbolic links in its workspace and in the mounts that
 are not read-only. In these folders, cp does not write through a link at

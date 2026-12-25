@@ -187,7 +187,7 @@ func classify(err error) (code int, msg, hint string) {
 		return exitFailed, err.Error(), ce.hint
 	case errors.As(err, &ref):
 		hint := "The tar stream from the sandbox has an unsafe entry. Nothing was written out of the target folder."
-		if strings.Contains(ref.Reason, "link") {
+		if ref.Kind == client.UnsafeLink {
 			hint += " To copy the file that a link at SRC points to, use -L."
 		}
 		return exitFailed, err.Error(), hint
