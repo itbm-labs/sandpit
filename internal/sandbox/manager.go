@@ -2,13 +2,16 @@ package sandbox
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,14 +20,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/diskcopy"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/gateway"
+	"github.com/itbm-labs/sandpit/internal/guardstore"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/history"
+	"github.com/itbm-labs/sandpit/internal/hosttz"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/mirror"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
@@ -36,6 +44,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/templates/agentlayer"
+	"github.com/itbm-labs/sandpit/internal/templates/agentversions"
+	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -75,6 +86,9 @@ const (
 	opKeep = time.Hour
 	// maxOps limits the number of operations that the manager keeps.
 	maxOps = 10000
+	// opProgressGap is the shortest time between the start of a wait for an
+	// operation and the answer after a change of only the progress text.
+	opProgressGap = 100 * time.Millisecond
 )
 
 // gatewayAPI is the part of the gateway that the manager uses. Tests
@@ -93,6 +107,13 @@ type entry struct {
 	rt    *runtime
 	execs map[string]*execEntry
 	gone  bool
+	// terminal is the terminal of the agent session (terminal.go), or nil.
+	// It is guarded by manager.mu, and nobody changes the map.
+	terminal map[string]string
+	// agentCmd is the command of the last start of the agent session with
+	// the arguments of one run (agentrun.go), or nil. It is guarded by
+	// manager.mu, and nobody changes the slice.
+	agentCmd []string
 
 	usage   int64
 	usageAt time.Time
@@ -141,9 +162,31 @@ type entry struct {
 	// and before manager.mu.
 	reviewLock chan struct{}
 
+	// cloneLock serialises the checks of the clone of a sandbox in clone
+	// mode (clonesync.go). It has a capacity of one. Take it after the
+	// operation lock. cloneHost is the last count of the commits on the
+	// host. It is guarded by manager.mu.
+	cloneLock chan struct{}
+	cloneHost cloneHostCounts
+
+	// hostMu serialises the checks of the host files (hostfiles.go), and
+	// guards hostChecked, the time of the last one.
+	hostMu      sync.Mutex
+	hostChecked time.Time
+	// guardNotes are the warnings for the alerts that the guard store has no
+	// room for, and that no client showed yet (noteUnkept). It is guarded by
+	// manager.mu.
+	guardNotes []string
+
 	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
 	// guarded by manager.mu.
 	helper *helperUse
+
+	// leaseUntil is the end of the lease of a builder sandbox, and
+	// leaseTimer fires at that time (builder.go). Both are guarded by
+	// manager.mu.
+	leaseUntil time.Time
+	leaseTimer *time.Timer
 
 	// kit is the kit state of a sandbox with kits (kits.go), or nil. It is
 	// nil also when kit.json is missing or not valid; the sandbox then
@@ -152,13 +195,25 @@ type entry struct {
 	// values that they point to.
 	kit    *kits.KitState
 	kitRun *kitRun
+
+	// cps are the checkpoints, the oldest first (checkpoint.go). They are
+	// guarded by manager.mu, and nobody changes a slice or a file of it: a
+	// change makes a new slice. cpLock guards the checkpoint folder. It has
+	// a capacity of one. Take it after the operation lock and before the
+	// review lock. cpCancel stops the work that holds cpLock and not the
+	// operation lock, or is nil. cpClosing tells that a remove waits for
+	// cpLock (sharedCheckpoints).
+	cps       []*checkpointFile
+	cpLock    chan struct{}
+	cpCancel  context.CancelCauseFunc
+	cpClosing bool
 }
 
 // The manager gives InspectKit the surface of the stored grant.
 var _ kitGrantSource = (*manager)(nil)
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
-	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
+	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), cloneLock: make(chan struct{}, 1), cpLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
 }
 
 type manager struct {
@@ -183,10 +238,21 @@ type manager struct {
 	fsrc fsevents.Source
 	// oauth is Options.OAuth (oauthfiles.go), or nil.
 	oauth OAuthHooks
+	// mcpServers is Options.MCPServers.
+	mcpServers func(sandbox, agent string) bool
 	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
 	oauthAll func() []string
 	// mirror is Options.Mirror (lifecycle.go), or nil.
 	mirror *mirror.Mirror
+	// agents is Options.Agents (useragents.go), or nil.
+	agents *agentdef.Store
+	// modelProxy and modelRoots are Options.UpstreamProxy and
+	// Options.UpstreamRoots (model.go), or nil.
+	modelProxy func(*url.URL) (*url.URL, error)
+	modelRoots *x509.CertPool
+	// agentBuildTimeout limits a build of the template of an agent file
+	// (agentbuild.go). Tests change it.
+	agentBuildTimeout time.Duration
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -207,11 +273,32 @@ type manager struct {
 	// repository at the same time could fail.
 	repoMu sync.Mutex
 
+	// guards keeps the alerts of the workspace guards (guard.go). guardMu
+	// serialises the restores, and baselineMu the changes of the baseline
+	// files of the Git guard (gitbaseline.go).
+	guards     *guardstore.Store
+	guardMu    sync.Mutex
+	baselineMu sync.Mutex
+	// subIDPlan has the subordinate IDs of the user (subIDs).
+	subIDOnce sync.Once
+	subIDPlan userns.Plan
+	subIDErr  error
+
 	opMu sync.Mutex
 	ops  map[string]*Operation
 	// opCancels holds the cancel function of the context of each
 	// operation that runs, by operation ID (hostops.go). Guarded by opMu.
 	opCancels map[string]context.CancelCauseFunc
+	// opChange closes at the next change of an operation (waitOperation).
+	// Guarded by opMu.
+	opChange chan struct{}
+
+	// present has the terminals that are attached to the agents
+	// (presence.go).
+	present presence
+
+	// hist holds the conversations of the agents (history.go).
+	hist *history.Store
 
 	checkMu sync.Mutex
 	checks  map[string]*checkState
@@ -220,6 +307,10 @@ type manager struct {
 	// (kitgrants.go). Both can be nil.
 	kitGrants *kits.GrantStore
 	askKit    KitAsker
+	// skills is Options.Skills (skills.go), or nil.
+	skills SkillSource
+	// transport is Options.Transport, or nil.
+	transport http.RoundTripper
 	// org is Options.Org (create.go), or nil.
 	org func() *orgpolicy.Constraints
 
@@ -231,6 +322,9 @@ type manager struct {
 	helperJobs  map[string]bool
 	helperKick  chan struct{}
 
+	// trimMu serialises the trims of the build cache (builder.go).
+	trimMu sync.Mutex
+
 	// Values that tests change.
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
@@ -240,9 +334,17 @@ type manager struct {
 	hookTimeout    time.Duration
 	backoffMin     time.Duration
 	backoffMax     time.Duration
+	portPace       time.Duration
 	uid, gid       int
 	gitIdentity    func(context.Context) (string, string)
-	createWorktree func(ctx context.Context, repo, branch string) (string, error)
+	timeZone       func() string
+	createWorktree func(ctx context.Context, repo string, o workspace.WorktreeOptions) (*workspace.Worktree, error)
+	// homeFolders returns the home folders of the check for sensitive
+	// folders (sensitive.go).
+	homeFolders func(p string) []string
+	// userHome returns the home folder with the configuration of the user
+	// for the agents (agentconfig.go).
+	userHome func() (string, error)
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
 	protected []string
@@ -261,8 +363,35 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// canClone tells if a copy in a folder shares the blocks of its source,
+	// so that it needs no free disk space (checkpoint.go).
+	canClone func(dir string) bool
+	// hostDiskEvery is the time between two checks of the free space of
+	// the host, and hostDiskLow tells that the user knows that it is low
+	// (hostdisk.go). mu guards hostDiskLow.
+	hostDiskEvery time.Duration
+	hostDiskLow   bool
+	// layers makes the layers of the official agent templates
+	// (official.go).
+	layers layerMaker
+	// versions has the versions of the agents, and setAgentVersion is
+	// Options.SetAgentVersion, or nil (agentversions.go).
+	versions agentVersions
+	// extraBases are the base images of create requests (baseimage.go).
+	extraBases      []string
+	setAgentVersion func(agent, version string) error
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
+	// cpLockWait is the time that a removal of a checkpoint waits for
+	// another checkpoint operation. cpHook, when it is not nil, runs at each
+	// step of a checkpoint, a restore and a fork (checkpoint.go).
+	cpLockWait time.Duration
+	// reserved are the default names of the forks that run. They are
+	// guarded by mu.
+	reserved map[string]bool
+	cpHook   func(step string)
+	// leaseSecond is the length of a second of a lease (builder.go).
+	leaseSecond time.Duration
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -292,12 +421,14 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		signConfirmer:  opts.SignConfirmer,
 		fsrc:           opts.FileEvents,
 		oauth:          opts.OAuth,
+		mcpServers:     opts.MCPServers,
 		oauthAll:       opts.OAuthPlaceholders,
 		mirror:         opts.Mirror,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},
 		opCancels:      map[string]context.CancelCauseFunc{},
+		opChange:       make(chan struct{}),
 		checks:         map[string]*checkState{},
 		startTimeout:   defaultStartTimeout,
 		pullTimeout:    defaultPullTimeout,
@@ -307,19 +438,35 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		hookTimeout:    defaultHookTimeout,
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
+		portPace:       portWatchPace,
 		gitIdentity:    workspace.GitIdentity,
+		timeZone:       hosttz.Name,
 		createWorktree: workspace.CreateWorktree,
 		stateWrite:     writeFileAtomic,
+		homeFolders:    workspace.HomeFolders,
+		userHome:       os.UserHomeDir,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskspace.Free,
+		canClone:       diskcopy.CanClone,
+		hostDiskEvery:  defaultHostDiskInterval,
+		layers:         agentlayer.New(opts.Transport),
 		helperLocks:    map[string]*keyLock{},
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),
 		helperInterval: defaultHelperInterval,
+		cpLockWait:     checkpointLockWait,
+		reserved:       map[string]bool{},
+		leaseSecond:    time.Second,
+
+		agentBuildTimeout: defaultAgentBuildTimeout,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
+	m.skills = opts.Skills
+	m.transport = opts.Transport
 	m.org = opts.Org
+	m.agents = opts.Agents
+	m.modelProxy, m.modelRoots = opts.UpstreamProxy, opts.UpstreamRoots
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}
@@ -329,6 +476,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	if m.log == nil {
 		m.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	m.versions = agentversions.Open(opts.Paths.AgentVersionsFile(), agentversions.NewSource(agentlayer.New(opts.Transport)), m.log)
+	m.setAgentVersion = opts.SetAgentVersion
 	for name, d := range opts.Drivers {
 		if d != nil {
 			m.drivers[name] = d
@@ -357,6 +506,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		}
 	}
 	m.ctx, m.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	m.openGuards()
 	if setup != nil {
 		setup(m)
 	}
@@ -367,8 +517,10 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	// The staging folders of the imports that a stopped daemon left
 	// (move_import.go).
 	m.cleanImportDir()
+	m.openHistory()
 	if m.tpl != nil {
 		m.tpl.SetInUse(m.digestInUse)
+		m.tpl.SetSignatureCheck(m.checkPullSignature)
 	}
 	if err := m.load(ctx); err != nil {
 		m.cancel()
@@ -388,6 +540,11 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	// The helper sandboxes follow their sandboxes (mcphelper.go).
 	m.goBackground(m.helperLoop)
+	m.goBackground(m.hostDiskLoop)
+	m.goBackground(m.historyLoop)
+	// The limit of the build cache can be smaller than at the last run.
+	m.goBackground(m.trimBuildCache)
+	m.goBackground(m.guardPruneLoop)
 	return &Manager{impl: m}, nil
 }
 
@@ -466,6 +623,7 @@ func (m *manager) load(ctx context.Context) error {
 				sb.Kit.Refs, sb.Kit.Phase = refRefs(st.Refs), st.Phase
 			}
 		}
+		m.loadCheckpoints(e)
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
 		m.accounts.Set(sb.Name, sb.Accounts)
@@ -489,14 +647,21 @@ func (m *manager) load(ctx context.Context) error {
 	for _, id := range ids {
 		entries = append(entries, m.byID[id])
 	}
+	stale := m.staleCheckpoints()
 	for _, e := range entries {
 		m.recover(ctx, e)
+		if e.sb.Builder != nil {
+			m.recoverBuilder(e)
+		}
 	}
 	// A guest that works answers at once. Then the first answer of the API
 	// has its limited features and its published ports.
 	m.waitRuntimes(loadWait, entries...)
 	if len(orphans) > 0 {
 		m.goBackground(func() { m.removeOrphans(orphans) })
+	}
+	if len(stale) > 0 {
+		m.goBackground(func() { m.cleanCheckpoints(stale) })
 	}
 	m.goBackground(m.removeLostMoves)
 	m.goBackground(m.removeOldLogs)
@@ -524,7 +689,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	if sb.Repair == RepairStateFile {
 		return
 	}
-	m.setTemplateRules(sb.Name, ag.Rules)
+	m.setTemplateRules(sb.Name, ag.Rules, sb.Model)
 	m.addBaselineRun(sb)
 	drv := m.drivers[sb.Backend]
 	st := backend.Status{State: backend.StateStopped}
@@ -538,18 +703,24 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			st = s
 		}
 	}
-	if sb.State == StateRemoving {
+	if sb.State == StateRemoving || sb.Setup != nil {
+		// A setup sandbox is of no use after the end of its daemon.
 		m.log.Info("finishing the removal of a sandbox", "sandbox", sb.Name)
-		if _, err := m.startRemove(e, true); err != nil {
+		if _, err := m.startRemove(e, true, nil); err != nil {
 			m.log.Warn("cannot finish the removal of a sandbox", "sandbox", sb.Name, "err", err)
 		}
 		return
 	}
 	if sb.State == StateCreating && sb.Repair == RepairRemove {
-		// The bundle is gone, so nothing can finish the import.
-		m.log.Info("removing a sandbox whose import did not finish; import it again", "sandbox", sb.Name)
-		if _, err := m.startRemove(e, true); err != nil {
-			m.log.Warn("cannot remove a sandbox whose import did not finish", "sandbox", sb.Name, "err", err)
+		// The bundle of the import, or the staged copy of the fork, is gone,
+		// so nothing can finish the create.
+		what := "import"
+		if sb.ForkedFrom != nil {
+			what = "fork"
+		}
+		m.log.Info("removing a sandbox whose "+what+" did not finish; try the "+what+" again", "sandbox", sb.Name)
+		if _, err := m.startRemove(e, true, nil); err != nil {
+			m.log.Warn("cannot remove a sandbox whose "+what+" did not finish", "sandbox", sb.Name, "err", err)
 		}
 		return
 	}
@@ -561,7 +732,12 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		m.recoverUnreachable(e, drv, sb)
 		return
 	}
-	state, msg, startedAt, repair, startAgain, reason := sb.State, sb.Error, sb.StartedAt, sb.Repair, sb.StartAgain, ""
+	restoreErr := ""
+	if statusErr == nil && drv != nil && sb.State != StateRemoving {
+		// A restore of a checkpoint that did not finish.
+		restoreErr = m.recoverRestore(ctx, e, st.State == backend.StateRunning)
+	}
+	state, msg, startedAt, repair, startAgain, reason := sb.State, sb.Error, sb.StartedAt, sb.Repair, sb.StartAgain && restoreErr == "", ""
 	reconnect, unguarded := false, false
 	switch {
 	case sb.State == StateCreating, sb.State == StateError && sb.Template.Digest == "" && repair == "":
@@ -622,11 +798,17 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		if state != StateStopped || reason != "" {
 			e.sb.StopReason = reason
 		}
+		if state == StateRunning {
+			e.sb.History = nil
+		}
 		e.sb.settle()
 		m.mu.Unlock()
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
 		}
+	}
+	if restoreErr != "" {
+		m.update(e, func(s *Sandbox) { s.Error = restoreErr })
 	}
 	m.alertEnded(sb, reason, msg)
 	if unguarded {
@@ -634,10 +816,15 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// the host, and not only at the next start. sb has the mounts of
 		// the run that ended, and e.sb can have those of an update.
 		m.restoreAfterOutage(sb)
+		m.endHostFiles(e)
+		// In the background: a walk of a large folder can take some seconds.
+		m.goBackground(func() { m.giveBackAtStop(m.ctx, e) })
 	}
 	switch {
-	case reconnect || repair != "":
-		// A sandbox that needs a repair does not start.
+	case reconnect || repair != "" || restoreErr != "":
+		// A sandbox that needs a repair does not start. The error text of a
+		// restore that did not finish names the commands that finish it, and a
+		// start would clear it.
 	case state == StateStopped && startAgain:
 		m.startAgain(e)
 	case drv != nil && statusErr == nil && (state == StateStopped || state == StateError):
@@ -705,6 +892,8 @@ func (m *manager) recoverUnreachable(e *entry, drv backend.Driver, sb *Sandbox) 
 		if ran {
 			m.logBook(e).endRun()
 			m.restoreAfterOutage(sb)
+			m.endHostFiles(e)
+			m.giveBackAtStop(m.ctx, e)
 		}
 		if state == StateStopped && sb.StartAgain {
 			// It gets the operation lock after this function.
@@ -825,6 +1014,9 @@ func (m *manager) removeOrphans(ids []string) {
 				m.log.Warn("cannot remove a sandbox folder", "id", id, "backend", d.Name(), "err", err)
 			}
 		}
+		if err := m.removeSandboxCheckpoints(id, ""); err != nil {
+			m.log.Warn("cannot remove the checkpoints of a sandbox folder with no state file", "id", id, "err", err)
+		}
 		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 		_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
 	}
@@ -854,7 +1046,11 @@ func (m *manager) close() error {
 		return nil
 	}
 	m.closed = true
+	for _, e := range m.byID {
+		m.stopLeaseLocked(e)
+	}
 	m.mu.Unlock()
+	m.lastScans()
 	m.cancel()
 
 	done := make(chan struct{})
@@ -877,11 +1073,14 @@ func (m *manager) close() error {
 	}
 	m.mu.Unlock()
 	for _, rt := range rts {
-		rt.stop(0)
+		rt.stop()
 	}
 	m.rtWG.Wait()
 	for _, rt := range rts {
 		rt.saveUse()
+	}
+	if err := m.guards.Flush(); err != nil {
+		m.log.Warn("cannot write the alerts of the workspace guards", "err", err)
 	}
 	return nil
 }
@@ -920,6 +1119,16 @@ func (m *manager) snapshot(e *entry) (*Sandbox, agentState) {
 		sb.NetReceived, sb.NetSent = e.rt.gsb.Traffic.Received(), e.rt.gsb.Traffic.Sent()
 	}
 	return sb, e.ag.clone()
+}
+
+// answer returns the sandbox for the answer of an operation: a snapshot with
+// the live state of the ports. So the user sees the host ports that the
+// daemon selected, and the ports that failed to open.
+func (m *manager) answer(e *entry) *Sandbox {
+	sb, _ := m.snapshot(e)
+	m.fillPorts(e, sb)
+	sb.HistoryGap = m.historyGap(sb)
+	return sb
 }
 
 // lockEntry takes the operation lock of a sandbox.
@@ -983,6 +1192,9 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	if e.sb.State == StateRunning && oldState != StateRunning {
 		// A start counts as a use.
 		e.sb.LastUsedAt = time.Now()
+	}
+	if e.sb.State == StateRunning {
+		e.sb.History = nil // the agent can write from now on
 	}
 	changed := e.sb.State != oldState || e.sb.Error != oldErr
 	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
@@ -1082,10 +1294,10 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	}
 	// The composed image of the kits of a removed sandbox, of a sandbox
 	// that a recreate gave new kits, or of a kit create that failed. Each
-	// one holds a full root file system. A recreate makes its image before
-	// it holds the image with a lease (composeKits), so the images stay
-	// while another recreate runs.
-	if m.recreating(opID) {
+	// one holds a full root file system. A recreate and an import make their
+	// image before they hold it with a lease (composeKits, importTemplates),
+	// so the images stay while another one runs.
+	if m.makesImage(opID) {
 		return
 	}
 	freed, err = m.tpl.PruneComposed(m.digestInUse)
@@ -1097,13 +1309,13 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	}
 }
 
-// recreating reports whether a recreate (OpRecreate) other than the
-// operation except is pending or runs.
-func (m *manager) recreating(except string) bool {
+// makesImage reports whether a recreate (OpRecreate) or an import
+// (OpSandboxImport) other than the operation except is pending or runs.
+func (m *manager) makesImage(except string) bool {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	for _, o := range m.ops {
-		if o.ID != except && o.Kind == OpRecreate && (o.State == OpPending || o.State == OpRunning) {
+		if o.ID != except && (o.Kind == OpRecreate || o.Kind == OpSandboxImport) && (o.State == OpPending || o.State == OpRunning) {
 			return true
 		}
 	}
@@ -1111,8 +1323,9 @@ func (m *manager) recreating(except string) bool {
 }
 
 // setTemplateRules sets the template rules of a sandbox: one network allow
-// rule for each host pattern of the agent. An empty list removes them.
-func (m *manager) setTemplateRules(name string, hosts []string) error {
+// rule for each host pattern of the agent, and the rules of its model server
+// (modelRules). An empty list and no model server remove them.
+func (m *manager) setTemplateRules(name string, hosts []string, model *ModelConfig) error {
 	if m.pol == nil {
 		return nil
 	}
@@ -1126,6 +1339,7 @@ func (m *manager) setTemplateRules(name string, hosts []string) error {
 			Source:  policy.SourceTemplate,
 		})
 	}
+	rules = append(rules, modelRules(name, model)...)
 	if err := m.pol.SetTemplateRules(name, rules); err != nil {
 		m.log.Warn("cannot set the template rules of a sandbox", "sandbox", name, "err", err)
 		return err
@@ -1138,8 +1352,11 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	sb, ag := m.snapshot(e)
+	sb, _ := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
+	sb.AgentChanged = m.agentChanged(e)
+	m.refreshClone(ctx, e, sb)
+	m.fillAgentConfig(sb)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
@@ -1148,10 +1365,16 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		// same time.
 		u := make(chan hostUse, 1)
 		go func() { u <- m.helperUsage(ctx, e) }()
-		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
+		sb.AgentSession = m.agentStatus(ctx, e, sb)
 		sb.setHostUse(<-u)
 	}
-	sb.PortStatus = m.portStatus(e)
+	m.fillPorts(e, sb)
+	sb.SharedWith = m.sharedWith(sb)
+	m.refreshHostFiles(e, sb)
+	sb.Guard = m.guardInfo(sb.ID)
+	sb.AgentStatus = m.runningAgentStatus(e)
+	sb.HistoryGap = m.historyGap(sb)
+	sb.Checkpoints = m.checkpointCount(e)
 	return sb, nil
 }
 
@@ -1174,6 +1397,9 @@ type hostUse struct {
 	// mem is the memory in bytes and cpu the CPU time in nanoseconds. A
 	// value is 0 when the helper cannot tell.
 	mem, cpu int64
+	// work is the part of mem that the kernel of the host cannot free, or 0
+	// when the helper cannot tell (memoryalert.go).
+	work int64
 	// kill is nil when the kernel killed no process, or when the helper
 	// cannot tell.
 	kill *MemoryKill
@@ -1212,6 +1438,7 @@ func (m *manager) helperUsage(ctx context.Context, e *entry) (u hostUse) {
 			u.cpu = resp.CPUNanos
 		}
 	}
+	u.work = workingSet(resp)
 	u.kill = memoryKill(resp, time.Now())
 	return u
 }
@@ -1279,10 +1506,17 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	for _, e := range es {
 		sb, _ := m.snapshot(e)
 		sb.DiskUsage = m.usageFor(ctx, e, false)
+		m.refreshClone(ctx, e, sb)
+		m.fillAgentConfig(sb)
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
-		sb.PortStatus = m.portStatus(e)
+		m.fillPorts(e, sb)
+		sb.SharedWith = m.sharedWith(sb)
+		sb.Guard = m.guardInfo(sb.ID)
+		sb.AgentStatus = m.runningAgentStatus(e)
+		sb.HistoryGap = m.historyGap(sb)
+		sb.Checkpoints = m.checkpointCount(e)
 		out = append(out, sb)
 	}
 	if f.Usage {
@@ -1420,16 +1654,16 @@ func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
 	m.mu.Lock()
 	var es []*entry
 	for _, e := range m.byID {
-		if !e.gone {
+		if !e.gone && e.sb.Builder == nil {
 			es = append(es, e)
 		}
 	}
 	m.mu.Unlock()
 	out := make([]Usage, 0, len(es))
 	for _, e := range es {
-		n := m.usageFor(ctx, e, true)
+		n, cps := m.usageFor(ctx, e, true), m.checkpointUsage(e)
 		m.mu.Lock()
-		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n, Limit: e.sb.Resources.DiskBytes, State: e.sb.State, LastUsedAt: e.sb.LastUsedAt})
+		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n, CheckpointBytes: cps, Limit: e.sb.Resources.DiskBytes, State: e.sb.State, LastUsedAt: e.sb.LastUsedAt})
 		m.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -1463,16 +1697,35 @@ func hostIDs(goos string) (uid, gid int) {
 	return os.Getuid(), os.Getgid()
 }
 
-// checkDriver returns the cached availability check of a driver. The check
-// of a backend can be slow, so the manager keeps a result: 10 minutes when
-// the backend works, 15 seconds when it does not.
+// checkState is the last availability check of a driver. The check of a
+// backend can be slow, so the manager keeps a result: 10 minutes when the
+// backend works, 15 seconds when it does not.
 type checkState struct {
-	res  backend.Check
-	at   time.Time
-	busy chan struct{}
+	res backend.Check
+	// began and at are the times of the start and of the end of the check.
+	began, at time.Time
+	busy      chan struct{}
 }
 
+// CheckBackend checks the backend with the name name for the system
+// information, and does not use an old result. A create uses the new result
+// too, so that it agrees with the system information.
+func (m *Manager) CheckBackend(ctx context.Context, name string) backend.Check {
+	d := m.impl.drivers[name]
+	if d == nil {
+		return backend.Check{Name: name, Reason: "the daemon does not have this backend"}
+	}
+	return m.impl.checkSince(ctx, d, time.Now())
+}
+
+// checkDriver returns the cached availability check of a driver.
 func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Check {
+	return m.checkSince(ctx, d, time.Time{})
+}
+
+// checkSince returns a check of a driver that began after since. With the zero
+// time, it returns the cached check while that is not too old.
+func (m *manager) checkSince(ctx context.Context, d backend.Driver, since time.Time) backend.Check {
 	name := d.Name()
 	for {
 		m.checkMu.Lock()
@@ -1486,7 +1739,13 @@ func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Che
 			if cs.res.Available {
 				ttl = 10 * time.Minute
 			}
-			if !cs.at.IsZero() && time.Since(cs.at) < ttl {
+			good := time.Since(cs.at) < ttl
+			if !since.IsZero() {
+				// A clock with large steps gives a check that began
+				// before the call the time of the call.
+				good = cs.began.After(since)
+			}
+			if !cs.at.IsZero() && good {
 				res := cs.res
 				m.checkMu.Unlock()
 				return res
@@ -1494,13 +1753,14 @@ func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Che
 			busy := make(chan struct{})
 			cs.busy = busy
 			m.checkMu.Unlock()
+			began := time.Now()
 			res := d.Check(ctx)
 			if res.Name == "" {
 				res.Name = name
 			}
 			m.checkMu.Lock()
 			if ctx.Err() == nil {
-				cs.res, cs.at = res, time.Now()
+				cs.res, cs.began, cs.at = res, began, time.Now()
 			}
 			cs.busy = nil
 			close(busy)

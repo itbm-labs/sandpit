@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/paths"
@@ -34,6 +36,9 @@ type Config struct {
 	// PassEnv are the names of more variables of the daemon environment
 	// that a helper gets.
 	PassEnv []string
+	// Commands are the commands of the helper ExecName by key
+	// (credential_helpers.commands): a program and its arguments.
+	Commands map[string][]string
 }
 
 // VersionTimeout is the longest time of a version call.
@@ -61,6 +66,8 @@ func FromSettings(p paths.Paths, s config.Settings) Config {
 		ExeDir:  exeDir(),
 		Timeout: s.CredentialHelperTimeout(),
 		PassEnv: slices.Clone(s.CredentialHelpers.PassEnv),
+		// The settings of a daemon do not change after the load.
+		Commands: s.CredentialHelpers.Commands,
 	}
 }
 
@@ -137,8 +144,14 @@ func unsafeError(name, problem string) *Error {
 		Code:   -1,
 		Err:    ErrUnsafe,
 		Detail: problem,
-		Hint:   "Make the helper program and its folder belong to the user of the daemon or to root, and remove the write access of the group and of other users (for example with chmod go-w). " + cleanText(problem, 400),
+		Hint:   sentence(problem) + " Make the helper program and its folder belong to the user of the daemon or to root, and remove the write access of the group and of other users (for example with chmod go-w).",
 	}
+}
+
+// sentence returns a problem as a sentence for a hint.
+func sentence(problem string) string {
+	r, n := utf8.DecodeRuneInString(problem)
+	return cleanText(string(unicode.ToUpper(r))+problem[n:], 400) + "."
 }
 
 // find returns the path of the program of the helper name with no
@@ -150,6 +163,9 @@ func (r *Runner) find(c Config, name string) (string, error) {
 	if !ValidName(name) {
 		return "", &Error{Helper: cleanText(name, MaxNameLen), Code: -1, Err: ErrInvalid,
 			Reason: fmt.Sprintf("a helper name has 1 to %d lower case letters, digits and '-'", MaxNameLen)}
+	}
+	if name == ExecName {
+		return "", &Error{Helper: name, Code: -1, Err: ErrInvalid, Reason: "the helper " + ExecName + " is a part of the daemon and has no program"}
 	}
 	dirs := c.searchDirs()
 	for _, d := range dirs {
@@ -182,6 +198,20 @@ func (r *Runner) find(c Config, name string) (string, error) {
 // group and other users must not be able to write to them. Find does not
 // look in the next folders when the program is not safe.
 func (r *Runner) Find(name string) (string, error) { return r.find(r.config(), name) }
+
+// Check tells if a secret can get its value from the key of the helper name.
+// The daemon must find the program of the helper (Find). For ExecName, the
+// settings must have a command with the key, and its program must be safe.
+// Check does not run a program.
+func (r *Runner) Check(name, key string) error {
+	c := r.config()
+	if name == ExecName {
+		_, err := r.command(c, key)
+		return err
+	}
+	_, err := r.find(c, name)
+	return err
+}
 
 // checkProgram checks the program p in the folder dir of the search. It
 // returns the path with no symbolic links, or the problem.
@@ -255,7 +285,7 @@ func helperFiles(c Config) []Helper {
 		}
 		for _, e := range ents {
 			n, ok := nameOfProgram(e.Name())
-			if !ok || seen[n] || e.IsDir() {
+			if !ok || n == ExecName || seen[n] || e.IsDir() {
 				continue
 			}
 			seen[n] = true

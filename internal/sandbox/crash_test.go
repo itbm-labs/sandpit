@@ -478,7 +478,6 @@ func (ct *crashTest) restore(t *testing.T, old *testEnv, p crashPoint, r *crashR
 		te.drv.mu.Unlock()
 	}
 	te.open(o)
-	te.mi.diskFree = func(string) (int64, error) { return 1 << 40, nil }
 	return te
 }
 
@@ -928,9 +927,9 @@ func recreateAgain(te *testEnv) {
 	}
 }
 
-// failOp waits for the operation op, which must fail because its last write
+// failWrite waits for the operation op, which must fail because its last write
 // of the state failed.
-func (te *testEnv) failOp(op *Operation, err error) {
+func (te *testEnv) failWrite(op *Operation, err error) {
 	te.t.Helper()
 	if err != nil {
 		te.t.Fatal(err)
@@ -949,7 +948,7 @@ func TestCrashCreateLastWrite(t *testing.T) {
 	(&crashTest{
 		run: func(te *testEnv, r *crashRecorder) {
 			r.failLast()
-			te.failOp(te.m.Create(bg, req(te)))
+			te.failWrite(te.m.Create(bg, req(te)))
 			if sb := te.crashBox(); sb != nil {
 				te.t.Errorf("the create failed, and left the sandbox %+v", sb)
 			}
@@ -966,7 +965,7 @@ func TestCrashRecreateLastWrite(t *testing.T) {
 		setup: func(te *testEnv) { te.create(req(te)); te.mustOp(te.m.Stop(bg, crashName, 0)) },
 		run: func(te *testEnv, r *crashRecorder) {
 			r.failLast()
-			te.failOp(te.m.Recreate(bg, crashName, RecreateRequest{}))
+			te.failWrite(te.m.Recreate(bg, crashName, RecreateRequest{}))
 			if sb := te.crashBox(); sb == nil || sb.State != StateError || sb.Repair != RepairRecreate {
 				te.t.Errorf("the recreate failed, and left the sandbox %+v", sb)
 			}
@@ -1086,7 +1085,7 @@ func TestCrashImport(t *testing.T) {
 func TestCrashImportLastWrite(t *testing.T) {
 	importCrashTest(t, func(te *testEnv, r *crashRecorder, bundle []byte) {
 		r.failLast()
-		te.failOp(te.m.Import(bg, bytes.NewReader(bundle), ImportOptions{}))
+		te.failWrite(te.m.Import(bg, bytes.NewReader(bundle), ImportOptions{}))
 		if sb := te.crashBox(); sb != nil {
 			te.t.Errorf("the import failed, and left the sandbox %+v", sb)
 		}

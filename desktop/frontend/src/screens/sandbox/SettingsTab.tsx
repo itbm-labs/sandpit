@@ -15,11 +15,13 @@ import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { RefName } from "../../components/RefName.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
+import { isForAll } from "../../lib/caches.ts";
 import { attempt, useCall } from "../../lib/call.ts";
+import { cloneWork } from "../../lib/clone.ts";
 import { type AppError, toAppError } from "../../lib/errors.ts";
 import { formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { href } from "../../lib/router.ts";
-import { type api, McpService, type McpStatus, NetworkService, SandboxService, type SandboxMcp, SecretService } from "../../lib/services.ts";
+import { type api, type McpResult, McpService, type McpStatus, NetworkService, SandboxService, type SandboxMcp, SecretService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { removeBlock, ruleHosts, ruleRequests, sourceLabel } from "../policy/model.ts";
 import { mcpStateBadge, mcpStatusID, transportText } from "../mcp/model.ts";
@@ -104,6 +106,42 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
           <Untrusted value={sb.clone.source} max={Limits.path} className="mono" />
         </Detail>
       ) : null}
+      {sb.clone?.origin ? (
+        <Detail label="Remote origin">
+          <Untrusted value={sb.clone.origin} max={Limits.path} className="mono" />
+        </Detail>
+      ) : null}
+      {sb.clone?.ready ? (
+        <Detail label="Work in the clone" testId="sandbox-clone-work">
+          {cloneWork(sb.clone) || "None"}
+          {sb.clone.checked_at ? <span className="muted"> (checked {formatTime(sb.clone.checked_at)})</span> : <span className="muted"> (not checked)</span>}
+        </Detail>
+      ) : null}
+      {sb.worktree ? (
+        <Detail label="Git worktree">
+          Branch <Untrusted value={sb.worktree.branch} max={Limits.short} className="mono" /> of{" "}
+          <Untrusted value={sb.worktree.repository} max={Limits.path} className="mono" />
+        </Detail>
+      ) : null}
+      {(sb.shared_with ?? []).length > 0 ? (
+        <Detail label="Shared with" testId="sandbox-shared">
+          <Untrusted value={(sb.shared_with ?? []).join(", ")} max={Limits.message} /> <span className="muted">(the same folder)</span>
+        </Detail>
+      ) : null}
+      {(sb.guard?.open ?? 0) > 0 ? (
+        <Detail label="Alerts" testId="sandbox-alerts">
+          <ul className="plain-list">
+            {(sb.guard?.alerts ?? []).slice(0, 5).map((a) => (
+              <li key={a.id}>
+                <Untrusted value={a.message} max={Limits.message} />
+              </li>
+            ))}
+          </ul>
+          <span className="muted">
+            {sb.guard?.open} open. To see and undo the changes, run: <code>sandpit guard ls</code>
+          </span>
+        </Detail>
+      ) : null}
       {sb.workdir ? (
         <Detail label="Start folder">
           <Untrusted value={sb.workdir} max={Limits.path} className="mono" />
@@ -112,7 +150,38 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
       {sb.review ? (
         <Detail label="Changes to review">
           {sb.review.pending ?? 0}
-          {sb.review.checked_at ? <span className="muted"> (checked {formatTime(sb.review.checked_at)})</span> : null}
+          {sb.review.checked_at ? (
+            <span className="muted">
+              {" "}
+              (checked {formatTime(sb.review.checked_at)}
+              {sb.review.unchecked ? "; there can be more now" : ""})
+            </span>
+          ) : null}
+        </Detail>
+      ) : null}
+      {sb.forked_from ? (
+        <Detail label="Made from" testId="sandbox-source">
+          The sandbox <Untrusted value={sb.forked_from.name} max={Limits.short} />
+          {sb.forked_from.checkpoint ? (
+            <>
+              , checkpoint <Untrusted value={sb.forked_from.checkpoint} max={64} className="mono" />
+            </>
+          ) : null}
+        </Detail>
+      ) : null}
+      {(sb.caches?.names ?? []).length > 0 ? (
+        <Detail label="Package caches" testId="sandbox-caches">
+          <Untrusted value={(sb.caches?.names ?? []).join(", ")} max={Limits.short} className="mono" />{" "}
+          <span className="muted">({isForAll(sb.caches ?? {}) ? "shared with sandboxes of all projects" : "shared with the sandboxes of the project"})</span>
+          {(sb.caches?.skipped ?? []).length > 0 ? (
+            <ul className="plain-list">
+              {(sb.caches?.skipped ?? []).slice(0, 10).map((s) => (
+                <li key={s.name}>
+                  Not in use now: <Untrusted value={`${s.name}: ${s.reason}`} max={Limits.message} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </Detail>
       ) : null}
       <Detail label="Resources">{resourcesText(sb.resources)}</Detail>
@@ -452,6 +521,21 @@ function McpStateCell({ state }: { state: string }) {
   return <span className={`badge ${b.tone}`}>{b.text}</span>;
 }
 
+/** LastResult shows what the gateway knew of a server before it stopped. */
+function LastResult({ result: r }: { result: McpResult }) {
+  return (
+    <span className="cell-wrap sub muted" data-testid="sandbox-mcp-last">
+      Last result: {(mcpStateBadge(r.state)?.text ?? cleanText(r.state, 32)) || "not known"}
+      {r.state === "ready" ? `, ${plural(r.tools, "tool", "tools")}` : ""}, <Ago value={r.at} />
+      {r.error ? (
+        <>
+          . <Untrusted value={r.error} max={Limits.message} />
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 /** needsTab tells if the MCP servers screen can fix the state of a server. */
 function needsTab(s: McpStatus): boolean {
   return s.state === "needs_approval" || s.state === "needs_login" || (s.state === "disabled" && s.scope === GlobalScope);
@@ -579,6 +663,7 @@ function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
                       <Untrusted value={s.error} max={Limits.message} />
                     </span>
                   ) : null}
+                  {s.last_result && s.state === "stopped" ? <LastResult result={s.last_result} /> : null}
                 </td>
                 <td className="num">{s.state === "ready" ? s.tools : <span className="muted">-</span>}</td>
                 <td>

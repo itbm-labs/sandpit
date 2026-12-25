@@ -6,24 +6,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
-// fakeHost has the executable files exes and the folders dirs.
+// unixPath returns the path p of this system as the path of Linux, where runsc
+// runs: /usr/bin for D:\usr\bin of Windows.
+func unixPath(p string) string { return filepath.ToSlash(p[len(filepath.VolumeName(p)):]) }
+
+// fakeHost has the executable files exes and the folders dirs. They are paths
+// of Linux.
 func fakeHost(t *testing.T, pathRunsc string, exes, dirs []string) Host {
 	t.Helper()
-	exe := filepath.Join(t.TempDir(), "exe")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+	files := fstest.MapFS{}
+	for _, e := range exes {
+		files[e[1:]] = &fstest.MapFile{Mode: 0o755}
 	}
-	exeFi, err := os.Stat(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dirFi, err := os.Stat(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	for _, d := range dirs {
+		files[d[1:]] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
 	}
 	return Host{
 		LookPath: func(string) (string, error) {
@@ -32,19 +34,18 @@ func fakeHost(t *testing.T, pathRunsc string, exes, dirs []string) Host {
 			}
 			return pathRunsc, nil
 		},
-		Stat: func(p string) (fs.FileInfo, error) {
-			for _, e := range exes {
-				if e == p {
-					return exeFi, nil
-				}
-			}
-			for _, d := range dirs {
-				if d == p {
-					return dirFi, nil
-				}
-			}
-			return nil, fs.ErrNotExist
-		},
+		Stat: func(p string) (fs.FileInfo, error) { return files.Stat(unixPath(p)[1:]) },
+	}
+}
+
+// TestTestedRelease checks that the script and doctor name the same release.
+func TestTestedRelease(t *testing.T) {
+	b, err := os.ReadFile("../../../../scripts/fetch-runsc.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\nPINNED_RELEASE="+TestedRelease+"\n") {
+		t.Errorf("scripts/fetch-runsc.sh does not pin the release %s", TestedRelease)
 	}
 }
 
@@ -75,7 +76,13 @@ func TestFind(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := Find(fakeHost(t, c.path, c.exes, c.dirs), c.explicit, Fallbacks)
+			got = unixPath(got)
 			var nse *NoSidecarError
+			if errors.As(err, &nse) {
+				for i, p := range nse.Paths {
+					nse.Paths[i] = unixPath(p)
+				}
+			}
 			switch {
 			case c.want != "":
 				if err != nil || got != c.want {
@@ -91,5 +98,41 @@ func TestFind(t *testing.T) {
 				t.Fatalf("error %q has no runsc.path prefix", err)
 			}
 		})
+	}
+}
+
+// TestPlaces checks that the runsc of a tarball and of a prefix comes
+// before the package folder, and that a package has no other places.
+func TestPlaces(t *testing.T) {
+	for _, c := range []struct {
+		exe  string
+		want []string
+	}{
+		{"", Fallbacks},
+		{"/usr/bin/sandpitd", append([]string{"/usr/bin/runsc", "/usr/bin/lib/sandpit/runsc"}, Fallbacks...)},
+		{"/home/user/.local/lib/sandpit/sandpitd", append([]string{
+			"/home/user/.local/lib/sandpit/runsc",
+			"/home/user/.local/lib/sandpit/lib/sandpit/runsc",
+			"/home/user/.local/lib/lib/sandpit/runsc",
+		}, Fallbacks...)},
+		{"/opt/homebrew/bin/sandpitd", append([]string{
+			"/opt/homebrew/bin/runsc", "/opt/homebrew/bin/lib/sandpit/runsc", "/opt/homebrew/lib/sandpit/runsc",
+		}, Fallbacks...)},
+	} {
+		got := Places(filepath.FromSlash(c.exe))
+		for i := range got {
+			got[i] = filepath.ToSlash(got[i])
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("Places(%q) = %q, want %q", c.exe, got, c.want)
+		}
+	}
+
+	// The release tarball: runsc is in lib/sandpit next to sandpitd.
+	const dir = "/home/user/sandpit_1.2.3_linux_amd64"
+	bundled := dir + "/lib/sandpit/runsc"
+	h := fakeHost(t, "", []string{bundled, LibDir + "/runsc"}, []string{dir + "/lib/sandpit/" + SidecarDir, LibDir + "/" + SidecarDir})
+	if got, err := Find(h, "", Places(dir+"/sandpitd")); err != nil || unixPath(got) != bundled {
+		t.Errorf("Find in a tarball = %q, %v, want %q", got, err, bundled)
 	}
 }

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 872 507" width="872" height="507" role="img" aria-labelledby="title">
+<!-- Made by make demo from test/demo/scenario.yaml. Do not edit. -->
+<title id="title">A Sandpit session: a script works in a sandbox, and you review its changes</title>
+<style>
+text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;fill:#1f2328;white-space:pre}
+.b{font-weight:600}.n{fill:#59636e}.p{fill:#0969da}
+.f1{fill:#cf222e}
+.f2{fill:#116329}
+.f6{fill:#1b7c83}
+.s{transform:translate(0px,-855px)}.c{transform:translate(16.8px,1311px)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect x=".5" y=".5" width="871" height="506" rx="8" fill="#ffffff" stroke="#d1d9e0"/>
+<svg x="16" y="16" width="840" height="475">
+<g class="s"><rect class="c" width="8.4" height="17" y="1" fill="#818b98"/>
+<text x="0" y="869" textLength="798" class="b">index 4a7f8d2101b6b73d646cf6a3010ce7b4b9489b70..a5c375af94ac39d6c379b4400b9995a5584b11b6 100644</text>
+<text x="0" y="888" textLength="134.4" class="b">--- a/index.html</text>
+<text x="0" y="907" textLength="134.4" class="b">+++ b/index.html</text>
+<text x="0" y="926" textLength="126" class="f6">@@ -1,1 +1,1 @@</text>
+<text x="0" y="945" textLength="176.4" class="f1">-&lt;h1&gt;Helo, world&lt;/h1&gt;</text>
+<text x="0" y="964" textLength="184.8" class="f2">+&lt;h1&gt;Hello, world&lt;/h1&gt;</text>
+<text x="0" y="983" textLength="302.4" class="b">diff --git a/title.html b/title.html</text>
+<text x="0" y="1002" textLength="168" class="b">new file mode 100644</text>
+<text x="0" y="1021" textLength="739.2" class="b">index 0000000000000000000000000000000000000000..30f98948aad06f2dd25b17e35da79c102b42085e</text>
+<text x="0" y="1040" textLength="109.2" class="b">--- /dev/null</text>
+<text x="0" y="1059" textLength="134.4" class="b">+++ b/title.html</text>
+<text x="0" y="1078" textLength="126" class="f6">@@ -0,0 +1,1 @@</text>
+<text x="0" y="1097" textLength="252" class="f2">+&lt;title&gt;Example Domain&lt;/title&gt;</text>
+<text x="0" y="1135" textLength="218.4" class="n"># Copy them to your files.</text>
+<text x="0" y="1154" textLength="16.8" class="p">$ </text>
+<text x="16.8" y="1154" textLength="151.2" class="b">sandpit apply demo</text>
+<text x="0" y="1173" textLength="352.8">Apply 2 changes to /tmp/hello-web? [y/N] y</text>
+<text x="0" y="1192" textLength="243.6">applied   write    index.html</text>
+<text x="0" y="1211" textLength="243.6">applied   write    title.html</text>
+<text x="0" y="1230" textLength="302.4">Applied 2 changes to /tmp/hello-web.</text>
+<text x="0" y="1249" textLength="840">The workspace from before the apply is checkpoint cp-5726b087. To undo the apply, run: sandpit check</text>
+<text x="0" y="1268" textLength="252">point restore demo cp-5726b087</text>
+<text x="0" y="1287" textLength="16.8" class="p">$ </text>
+<text x="16.8" y="1287" textLength="117.6" class="b">cat index.html</text>
+<text x="0" y="1306" textLength="176.4">&lt;h1&gt;Hello, world&lt;/h1&gt;</text>
+<text x="0" y="1325" textLength="16.8" class="p">$ </text>
+</g>
+</svg>
+</svg>

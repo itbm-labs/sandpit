@@ -244,6 +244,7 @@ func TestAuthorizeCreate(t *testing.T) {
 	read := requestAs(principal{scope: "read", transport: TransportSSH, token: true})
 	str := func(s string) *string { return &s }
 	yes := true
+	npm, all, project := &[]api.PackageCacheName{"npm"}, api.PackageCacheScopeAll, api.PackageCacheScopeProject
 	for _, tc := range []struct {
 		name    string
 		r       *http.Request
@@ -254,19 +255,38 @@ func TestAuthorizeCreate(t *testing.T) {
 	}{
 		{"admin any path", admin, api.SandboxCreate{Workspace: str(other), SshAgent: &api.SSHAgentConfig{Enabled: &yes}}, 0, "", ""},
 		{"run in root", run, api.SandboxCreate{Workspace: str(ws), Mounts: &[]api.Mount{{Source: root, Destination: "/data"}}}, 0, "", ""},
+		{"run loopback port", noRoots, api.SandboxCreate{Ports: &[]api.Port{{GuestPort: 80}, {HostIp: str("::1"), GuestPort: 80}}}, 0, "", ""},
+		{"run open port", noRoots, api.SandboxCreate{Ports: &[]api.Port{{GuestPort: 80}, {HostIp: str("0.0.0.0"), GuestPort: 80}}}, 403, reasonInsufficientScope, ""},
+		{"admin open port", admin, api.SandboxCreate{Ports: &[]api.Port{{HostIp: str("0.0.0.0"), GuestPort: 80}}}, 0, "", ""},
+		{"run deny rule", noRoots, api.SandboxCreate{DenyNetwork: &[]string{"a.example"}}, 0, "", ""},
+		{"run allow rule", noRoots, api.SandboxCreate{AllowNetwork: &[]string{"a.example"}}, 403, reasonInsufficientScope, ""},
+		{"admin allow rule", admin, api.SandboxCreate{AllowNetwork: &[]string{"a.example"}}, 0, "", ""},
 		{"run mountless", noRoots, api.SandboxCreate{Template: str("ubuntu:24.04")}, 0, "", ""},
 		{"run outside", run, api.SandboxCreate{Workspace: str(other)}, 403, "", "the workspace is not in the roots of the token"},
 		{"run mount outside", run, api.SandboxCreate{Workspace: str(ws), Mounts: &[]api.Mount{{Source: root, Destination: "/a"}, {Source: other, Destination: "/b"}}}, 403, "", "mounts[1].source is not in the roots of the token"},
 		{"run no roots", noRoots, api.SandboxCreate{Workspace: str(ws)}, 403, "", "the workspace is a host folder, and the token has no roots"},
 		{"read", read, api.SandboxCreate{Workspace: str(ws)}, 403, reasonInsufficientScope, "this request needs the run scope; the token has the read scope"},
+		{"admin caches of all projects", admin, api.SandboxCreate{Caches: npm, CacheScope: &all}, 0, "", ""},
+		{"caches of all projects", noRoots, api.SandboxCreate{Caches: npm, CacheScope: &all}, 403, reasonInsufficientScope, "this request needs the admin scope; the token has the run scope"},
+		{"caches of the project", run, api.SandboxCreate{Workspace: str(ws), Caches: npm, CacheScope: &project}, 0, "", ""},
 		{"ssh agent", run, api.SandboxCreate{SshAgent: &api.SSHAgentConfig{Enabled: &yes}}, 403, reasonInsufficientScope, "this request needs the admin scope; the token has the run scope"},
 		{"ssh agent off", run, api.SandboxCreate{SshAgent: &api.SSHAgentConfig{}}, 0, "", ""},
+		{"sensitive folder", run, api.SandboxCreate{Workspace: str(ws), AllowSensitiveFolders: &yes}, 403, reasonInsufficientScope, ""},
+		{"agent config", run, api.SandboxCreate{Workspace: str(ws), AgentConfig: &yes}, 403, reasonInsufficientScope, ""},
+		{"agent configuration", run, api.SandboxCreate{Workspace: str(ws), AgentConfig: &yes}, 403, reasonInsufficientScope, ""},
 		{"layout template", run, api.SandboxCreate{Template: str(" oci-layout:/srv/img")}, 403, reasonInsufficientScope, ""},
 		{"archive template", run, api.SandboxCreate{Template: str("docker-archive:/srv/img.tar")}, 403, reasonInsufficientScope, ""},
 		{"layout kit", run, api.SandboxCreate{Kits: &[]api.KitRefArgs{{Ref: "docker.io/acme/kit:1"}, {Ref: "oci-layout:/srv/kit"}}}, 403, reasonInsufficientScope, ""},
 		{"kit host path", run, api.SandboxCreate{KitOptions: &api.KitOptions{SshKnownHosts: str("/home/u/.ssh/known_hosts")}}, 403, reasonInsufficientScope, ""},
 		{"kit skills store", run, api.SandboxCreate{KitOptions: &api.KitOptions{SkillsHostStore: str("/srv/skills")}}, 403, reasonInsufficientScope, ""},
 		{"kit git off", run, api.SandboxCreate{KitOptions: &api.KitOptions{GitIdentityConfig: str("off"), ClipboardIsolated: &yes}}, 0, "", ""},
+		{"model of the settings", run, api.SandboxCreate{Model: &api.ModelServer{Name: str("a")}}, 0, "", ""},
+		{"no model server", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("none")}}, 0, "", ""},
+		{"OpenRouter", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("openrouter"), Name: str("a")}}, 0, "", ""},
+		{"OpenRouter at another URL", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("openrouter"), BaseUrl: str("http://10.0.0.1")}}, 403, reasonInsufficientScope, ""},
+		{"model server on the host", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("ollama")}}, 403, reasonInsufficientScope, ""},
+		{"base URL", run, api.SandboxCreate{Model: &api.ModelServer{BaseUrl: str("http://localhost:1")}}, 403, reasonInsufficientScope, ""},
+		{"model server for an admin", admin, api.SandboxCreate{Model: &api.ModelServer{Provider: str("ollama")}}, 0, "", ""},
 		{"kit git file", run, api.SandboxCreate{KitOptions: &api.KitOptions{GitIdentityConfig: str("/home/u/.gitconfig")}}, 403, reasonInsufficientScope, ""},
 	} {
 		e := s.authorizeCreate(tc.r, &tc.body)
@@ -309,6 +329,14 @@ func TestWorktreeInRoots(t *testing.T) {
 	linked := filepath.Join(repo+".worktrees", "feat")
 	writeTestFile(t, filepath.Join(linked, ".git"), "gitdir: "+filepath.Join(common, "worktrees", "feat")+"\n")
 	writeTestFile(t, filepath.Join(common, "worktrees", "feat", "commondir"), "../..\n")
+	// A linked worktree in another folder: a new worktree goes next to the
+	// main work tree, not next to the linked one.
+	other := t.TempDir()
+	away := filepath.Join(other, "away")
+	writeTestFile(t, filepath.Join(common, "worktrees", "away", "HEAD"), "ref: refs/heads/away\n")
+	writeTestFile(t, filepath.Join(common, "worktrees", "away", "gitdir"), filepath.Join(away, ".git")+"\n")
+	writeTestFile(t, filepath.Join(common, "worktrees", "away", "commondir"), "../..\n")
+	writeTestFile(t, filepath.Join(away, ".git"), "gitdir: "+filepath.Join(common, "worktrees", "away")+"\n")
 	sub := filepath.Join(repo, "src")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -332,6 +360,8 @@ func TestWorktreeInRoots(t *testing.T) {
 		{"existing worktree outside", []string{base}, repo, "far", false},
 		{"existing worktree in a second root", []string{base, far}, repo, "far", true},
 		{"linked worktree as workspace", []string{base}, linked, "new", true},
+		{"main work tree outside", []string{other, common}, away, "new", false},
+		{"main work tree in a second root", []string{other, base}, away, "new", true},
 		{"not a repository", []string{base}, plain, "new", false},
 	} {
 		if got := worktreeInRoots(tc.roots, tc.ws, tc.branch); got != tc.want {
@@ -359,6 +389,17 @@ func TestWorktreeInRoots(t *testing.T) {
 	linkedGitdir("vialink", filepath.Join(lbase, "repo.worktrees", "vialink"))
 	linkedGitdir("escape", filepath.Join(link("escape", far), "tree"))
 	linkedGitdir("dangling", filepath.Join(broken, "tree"))
+	// Two linked worktrees whose .git files have a path with a link. Git
+	// resolves the link, so the new worktree is next to the real repository,
+	// in the root.
+	recorded := func(name, repo string) string {
+		tree := filepath.Join(base, name)
+		linkedGitdir(name, tree)
+		writeTestFile(t, filepath.Join(common, "worktrees", name, "commondir"), "../..\n")
+		writeTestFile(t, filepath.Join(tree, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", name)+"\n")
+		return tree
+	}
+	inRoot, nextToLink := recorded("inroot", filepath.Join(lbase, "repo")), recorded("nexttolink", lrepo)
 	// The folder of the worktrees is a link out of the root.
 	base2 := t.TempDir()
 	repo2 := filepath.Join(base2, "repo")
@@ -367,6 +408,9 @@ func TestWorktreeInRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	lbase2 := link("base2", base2)
+	// The .git file of a linked worktree has a path with a link.
+	viagit := filepath.Join(repo+".worktrees", "viagit")
+	writeTestFile(t, filepath.Join(viagit, ".git"), "gitdir: "+filepath.Join(lrepo, ".git", "worktrees", "feat")+"\n")
 	// A part of the branch name is a link out of the root.
 	if err := os.Symlink(far, filepath.Join(repo+".worktrees", "out")); err != nil {
 		t.Fatal(err)
@@ -386,6 +430,9 @@ func TestWorktreeInRoots(t *testing.T) {
 		{"workspace not in the root as given", []string{lbase}, repo, "new", false},
 		{"link to the workspace not in a root", []string{base}, lrepo, "new", false},
 		{"Git records a path with a link", []string{base}, repo, "vialink", true},
+		{"Git records a path with a link in a linked worktree", []string{base}, viagit, "new", true},
+		{"Git records the main work tree in a link to the root", []string{base}, inRoot, "new", true},
+		{"Git records a link to the main work tree", []string{base}, nextToLink, "new", true},
 		{"Git records a link out of the root", []string{base, links}, repo, "escape", false},
 		{"Git records a broken link", []string{base, links}, repo, "dangling", false},
 		{"worktrees folder is a link out of the root", []string{lbase2}, filepath.Join(lbase2, "repo"), "new", false},
@@ -542,7 +589,7 @@ func TestAuthorizePublishAndPull(t *testing.T) {
 func TestAuthorizeTemplateImport(t *testing.T) {
 	th := newTokenHarness(t)
 	th.withFakeManager()
-	if err := os.WriteFile(th.paths.SettingsFile(), []byte("agents:\n  opencode: acme/opencode-tpl:2\n"), 0o600); err != nil {
+	if err := os.WriteFile(th.paths.SettingsFile(), []byte("agents:\n  opencode: acme/opencode-tpl:2\n  kiro: docker\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := th.live.Reload(); err != nil {
@@ -560,6 +607,9 @@ func TestAuthorizeTemplateImport(t *testing.T) {
 		{"format=docker-archive&tag=sandpit.invalid/opencode:1", run, true},
 		{"format=docker-archive&tag=" + base, run, true},
 		{"format=docker-archive&tag=docker.io/acme/opencode-tpl:2", run, true},
+		{"format=docker-archive&tag=ghcr.io/itbm-labs/sandpit/base:1", run, true},
+		{"format=docker-archive&tag=ghcr.io/itbm-labs/sandpit/base:1-docker", run, true},
+		{"format=docker-archive&tag=docker:latest", run, false},
 		{"format=docker-archive&tag=my-template:1", run, false},
 		{"format=docker-archive", admin, false},
 		{"format=docker-archive&tag=" + base, admin, false},

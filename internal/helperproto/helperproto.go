@@ -162,6 +162,12 @@ type ControlResponse struct {
 	// MemorySource tells how the helper measured MemoryBytes:
 	// MemorySourceCgroup, MemorySourcePSS or MemorySourceRSS.
 	MemorySource string `json:"memory_source,omitempty"`
+	// MemoryWorkingSet is the part of MemoryBytes that the kernel of the
+	// host cannot free at once, for OpStats of the gVisor helper with
+	// MemorySourceCgroup: MemoryBytes without the file cache that nobody
+	// used for some time (inactive_file). Zero means that the helper does
+	// not know it. An older helper does not send it.
+	MemoryWorkingSet int64 `json:"memory_working_set,omitempty"`
 	// CPUNanos is the CPU time in nanoseconds that the sandbox used on
 	// the host since it started, for OpStats. Zero means that the helper
 	// does not know it. An older helper does not send it.

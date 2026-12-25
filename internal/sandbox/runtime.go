@@ -3,17 +3,16 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"maps"
 	"net"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentstate"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
-	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
@@ -22,9 +21,6 @@ import (
 )
 
 const (
-	// guardGrace is the time that the Git guard keeps running after the
-	// guest stops, so that a check for a last change can run.
-	guardGrace = 500 * time.Millisecond
 	// guestDialTimeout limits a connection to the guest agent.
 	guestDialTimeout = 10 * time.Second
 	// lookupTimeout limits a process lookup for an approval prompt.
@@ -46,15 +42,18 @@ const (
 // runtime holds the sessions of a running sandbox: the helper session loop
 // with the gateway, the guest agent client, the Git guard, the disk check,
 // the published ports (ports.go), the SSH agent forwarding (sshagent.go),
-// the replay of host file events (fsevents.go), and the BROWSER shim and
-// the redirect forwards of OAuth logins (browser.go).
+// the replay of host file events (fsevents.go), the list of the listening
+// ports (portwatch.go), and the BROWSER shim and the redirect forwards of
+// OAuth logins (browser.go).
 type runtime struct {
 	m    *manager
 	e    *entry
 	id   string
 	name string
-	drv  backend.Driver
-	gsb  *gateway.Sandbox
+	// portConns counts the open connections of DialPort.
+	portConns atomic.Int32
+	drv       backend.Driver
+	gsb       *gateway.Sandbox
 
 	// ctx ends when the sessions stop.
 	ctx    context.Context
@@ -71,6 +70,10 @@ type runtime struct {
 	gc  *guestproto.Client
 	// gfeatures are the features in the hello answer of gc.
 	gfeatures []string
+
+	// ready closes when the boot steps of the guest agent ended
+	// (ready.go).
+	ready chan struct{}
 
 	// fwd forwards the published ports. The end of the sessions closes
 	// it.
@@ -100,6 +103,13 @@ type runtime struct {
 	redirects map[*redirect]struct{}
 	rclosed   bool
 
+	// lmu guards listen, the last list of the listening ports of the guest,
+	// and autoOff, the guest ports whose auto port the user removed
+	// (portwatch.go).
+	lmu     sync.Mutex
+	listen  []guestproto.ListenPort
+	autoOff map[uint16]bool
+
 	// hmu guards hsess, the current helper session, or nil. The helper
 	// keeps one session, and a new session replaces the old one, so the
 	// helper calls of the daemon go on this session. hmu also guards
@@ -110,8 +120,21 @@ type runtime struct {
 	stats      *statsCall
 	guestStats *guestStatsCall
 
+	// agent is what the agent does now (agentstate.go), or nil. It is
+	// guarded by manager.mu.
+	agent *agentstate.Status
+
 	sessOnce sync.Once
 	stopOnce sync.Once
+
+	// hostEvents tells the reviewLoop of a change of the host workspace
+	// (reviewbase.go). hostWatched is true while the fsLoop watches the
+	// workspace of a sandbox in review mode.
+	hostEvents  chan struct{}
+	hostWatched atomic.Bool
+	// hostSync keeps the results of the host versions that the daemon sent
+	// to the guest agent (reviewsync.go).
+	hostSync hostSync
 
 	// started is the time at which the runtime started. output is the
 	// number of bytes that the agent session wrote in this runtime, when
@@ -142,34 +165,15 @@ type guardRun struct {
 	done   chan struct{}
 }
 
-// guardAlert returns the alert function of the Git guard of a sandbox.
-func (m *manager) guardAlert(name string) func(workspace.Alert) {
-	return func(a workspace.Alert) {
-		details := maps.Clone(a.Details)
-		if details == nil {
-			details = map[string]string{}
-		}
-		details["sandbox"] = name
-		kind := a.Kind
-		if kind == "" {
-			kind = events.AlertGitConfig
-		}
-		m.log.Warn("git guard alert", "sandbox", name, "kind", kind, "message", a.Message)
-		m.alert(name, kind, a.Message, details)
-		if a.Details["action"] == "failed" {
-			m.markGuardFailed(name, a.Details["git_dir"])
-		}
-	}
-}
-
 // newGuardFor makes the Git guard of a sandbox for the Git directories of
 // gs, or returns nil when there is nothing to guard. The Git directories
-// in fresh are not trusted. The guard takes its snapshot now.
-func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, fresh []string) *guardRun {
+// in fresh are not trusted, and known are the config values that the guard
+// trusts (GuardConfig.Known). The guard takes its snapshot now.
+func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, known map[string]map[string]workspace.KnownConfig, fresh []string) *guardRun {
 	if gs.empty() {
 		return nil
 	}
-	g := workspace.NewGuard(gs.config(fresh, m.guardAlert(sb.Name)))
+	g := workspace.NewGuard(m.guardConfig(sb, gs, known, fresh))
 	ctx, cancel := context.WithCancel(m.ctx)
 	return &guardRun{g: g, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 }
@@ -254,7 +258,7 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 		return
 	}
 	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), started: time.Now(),
-		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1)}
+		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1), hostEvents: make(chan struct{}, 1), ready: make(chan struct{})}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
 	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
@@ -265,12 +269,18 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 	// this start: not for a helper, a sandbox made with mcp false, a
 	// sandbox with no valid token, or with mcp.gateway off.
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
-		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{}}
+		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{},
+		LocalImages: func() bool {
+			// Not after a release with keep: the sandbox is no builder then.
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return e.sb.Builder != nil && e.sb.Builder.LocalImages
+		}}
 	rt.ssh = newSSHRun(sb)
 	limitedDone, portsDone := make(chan struct{}), make(chan struct{})
 	rt.opened = []<-chan struct{}{limitedDone, portsDone}
 	e.rt = rt
-	n := 6
+	n := 8 // helperLoop, logLoop, fsLoop, agentStateLoop, clockLoop, readyLoop, and the two calls at the end
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -291,7 +301,17 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 	if watchDisk {
 		n++
 	}
+	_, inReview := reviewMount(sb)
+	if inReview {
+		n++
+	}
 	if sb.Helper == nil {
+		n++ // useLoop
+	}
+	// Nobody uses the ports of a helper sandbox of an MCP server, or of a
+	// builder sandbox.
+	watchPorts := sb.Helper == nil && sb.Builder == nil
+	if watchPorts {
 		n++
 	}
 	m.rtWG.Add(n)
@@ -322,7 +342,15 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	rt.goRun(rt.agentStateLoop)
+	if inReview {
+		rt.goRun(rt.reviewLoop)
+	}
 	rt.goRun(rt.clockLoop)
+	if watchPorts {
+		rt.goRun(rt.portWatchLoop)
+	}
+	rt.goRun(rt.readyLoop)
 	rt.goRun(func() {
 		defer close(limitedDone)
 		rt.readGuestLimited()
@@ -373,7 +401,7 @@ func (m *manager) dropDeadRuntime(e *entry) {
 	if old == nil || old.ctx.Err() == nil || closed {
 		return
 	}
-	old.stop(0)
+	old.stop()
 	m.mu.Lock()
 	if e.rt == old {
 		e.rt = nil
@@ -421,18 +449,13 @@ func (rt *runtime) stopSessions() {
 	})
 }
 
-// stop ends all goroutines of the runtime. The Git guard runs for grace
-// more, so that it can check a last change.
-func (rt *runtime) stop(grace time.Duration) {
+// stop ends all goroutines of the runtime. When the sandbox stops, call it
+// after the guest has ended: the Git guard ends with one search and check of
+// everything (GitGuard.Run), so it also sees the last change of the guest.
+func (rt *runtime) stop() {
 	rt.stopOnce.Do(func() {
 		rt.stopSessions()
 		if rt.guard != nil {
-			if grace > 0 {
-				select {
-				case <-time.After(grace):
-				case <-rt.m.ctx.Done():
-				}
-			}
 			rt.guard.cancel()
 		}
 		rt.wg.Wait()
@@ -588,14 +611,14 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 	sb, _ := m.snapshot(e)
 	if st, err := rt.drv.Status(m.ctx, rt.id); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(m.ctx, rt.drv, sb, st) {
 		// The helper runs again: restart the sessions.
-		rt.stop(0)
+		rt.stop()
 		m.mu.Lock()
 		e.rt = nil
 		m.mu.Unlock()
 		m.startRuntime(e, nil)
 		return
 	}
-	rt.stop(guardGrace)
+	rt.stop()
 	m.mu.Lock()
 	if e.rt == rt {
 		e.rt = nil
@@ -610,6 +633,8 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 	})
 	m.alertEnded(sb, reason, msg)
 	m.consumeBaseline(rt.id, rt)
+	m.endHostFiles(e)
+	m.giveBackAtStop(m.ctx, e)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 }
@@ -692,21 +717,12 @@ func (rt *runtime) call(ctx context.Context, req guestproto.Request) (guestproto
 	if err != nil {
 		return guestproto.Response{}, err
 	}
-	type result struct {
-		resp guestproto.Response
-		err  error
+	st, resp, err := openStream(ctx, c, req)
+	if err != nil {
+		return resp, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		resp, err := c.Call(req)
-		ch <- result{resp, err}
-	}()
-	select {
-	case r := <-ch:
-		return r.resp, r.err
-	case <-ctx.Done():
-		return guestproto.Response{}, ctx.Err()
-	}
+	st.Close()
+	return resp, nil
 }
 
 // stream opens a guest stream for a call that carries more data.
@@ -715,27 +731,7 @@ func (rt *runtime) stream(ctx context.Context, req guestproto.Request) (net.Conn
 	if err != nil {
 		return nil, guestproto.Response{}, err
 	}
-	type result struct {
-		st   net.Conn
-		resp guestproto.Response
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		st, resp, err := c.Stream(req)
-		ch <- result{st, resp, err}
-	}()
-	select {
-	case r := <-ch:
-		return r.st, r.resp, r.err
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, guestproto.Response{}, ctx.Err()
-	}
+	return openStream(ctx, c, req)
 }
 
 // shutdownGuest asks the guest agent to stop all processes, and waits up
@@ -818,6 +814,9 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 		// An operation stopped or removed the sandbox first.
 		return
 	}
+	// The user must make the limit larger before the next start, so the daemon
+	// gets the commits of a clone now.
+	m.checkAtStopFor(m.ctx, e, diskStopTimeout, cloneDiskStopTimeout, StopReasonDiskLimit, msg, nil)
 	if err := m.doStopFor(m.ctx, e, diskStopTimeout, StopReasonDiskLimit, msg); err != nil {
 		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
 	}

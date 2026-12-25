@@ -1,9 +1,13 @@
 package vmmconf
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,7 +22,7 @@ func sample(dir string) *Config {
 		Hostname:   "claude-app",
 		RuntimeDir: filepath.Join(dir, "run/sb/0123456789ab"),
 		DataDir:    filepath.Join(dir, "data/sandboxes/0123456789ab"),
-		LowerDir:   filepath.Join(dir, "data/templates/rootfs/abc"),
+		LowerDirs:  []string{filepath.Join(dir, "data/templates/rootfs/abc"), filepath.Join(dir, "data/templates/layers/def")},
 		InitPath:   "/usr/lib/sandpit/sandpit-init",
 		Runsc:      Runsc{Path: "/usr/local/bin/runsc", Platform: "systrap", ExtraFlags: []string{"--debug"}},
 		Plan:       userns.Plan{Rootless: true, HostUID: 1000, HostGID: 1000, SubUID: userns.Range{Start: 100000, Count: 65536}, SubGID: userns.Range{Start: 100000, Count: 65536}},
@@ -71,8 +75,10 @@ func TestValidate(t *testing.T) {
 		{"upper-case id", func(c *Config) { c.SandboxID = "0123456789AB" }, "sandbox ID"},
 		{"hostname", func(c *Config) { c.Hostname = "" }, "host name"},
 		{"relative runtime", func(c *Config) { c.RuntimeDir = "run" }, "runtime_dir"},
-		{"unclean lower", func(c *Config) { c.LowerDir = "/a/../b" }, "lower_dir"},
-		{"comma", func(c *Config) { c.LowerDir = "/a,b" }, "comma"},
+		{"unclean lower", func(c *Config) { c.LowerDirs[1] = "/a/../b" }, "lower_dirs[1]"},
+		{"no lower", func(c *Config) { c.LowerDirs = nil }, "lower_dirs"},
+		{"many lowers", func(c *Config) { c.LowerDirs = slices.Repeat([]string{"/a"}, MaxLowerDirs+1) }, "lower_dirs"},
+		{"comma", func(c *Config) { c.LowerDirs[1] = "/a,b" }, "comma"},
 		{"colon in data", func(c *Config) { c.DataDir = "/a:b" }, "comma"},
 		{"platform", func(c *Config) { c.Runsc.Platform = "" }, "platform"},
 		{"mount source", func(c *Config) { c.Mounts[0].Source = "rel" }, "mounts[0].source"},
@@ -114,6 +120,64 @@ func TestLoadBad(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("missing file accepted")
+	}
+}
+
+// TestLoadOldDaemon reads the vmm.json of a daemon that knows only one folder
+// for the root file system. After an update, such a daemon runs until the
+// user starts it again, and it starts the new helper.
+func TestLoadOldDaemon(t *testing.T) {
+	const old = `{
+  "version": 1,
+  "sandbox_id": "0123456789ab",
+  "hostname": "claude-app",
+  "runtime_dir": "/run/user/1000/sandpit/sb/0123456789ab",
+  "data_dir": "/home/me/.local/share/sandpit/sandboxes/0123456789ab",
+  "lower_dir": %q,
+  "init_path": "/usr/lib/sandpit/sandpit-init",
+  "runsc": {"path": "/usr/local/bin/runsc", "platform": "systrap"},
+  "plan": {"rootless": false, "host_uid": 0, "host_gid": 0, "subuid": {"start": 0, "count": 0}, "subgid": {"start": 0, "count": 0}},
+  "docker": false,
+  "resources": {"cpus": 2, "memory_bytes": 4294967296, "disk_bytes": 0},
+  "agent_uid": 1000,
+  "agent_gid": 1000%s
+}`
+	const dir = "/home/me/.local/share/sandpit/templates/rootfs/abc"
+	p := filepath.Join(t.TempDir(), ConfigFile)
+	for _, c := range []struct {
+		name, dir, more string
+		want            []string
+		err             string
+	}{
+		{"one folder", dir, "", []string{dir}, ""},
+		{"no folder", "", "", nil, "lower_dirs has 0 folders"},
+		{"bad folder", "/a/../b", "", []string{"/a/../b"}, "lower_dirs[0]"},
+		{"both keys", dir, `, "lower_dirs": ["/new"]`, []string{"/new"}, ""},
+	} {
+		data := fmt.Appendf(nil, old, c.dir, c.more)
+		if got, err := parse(data); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if !slices.Equal(got.LowerDirs, c.want) {
+			t.Errorf("%s: parse gives %q, want %q", c.name, got.LowerDirs, c.want)
+		}
+		if runtime.GOOS == "windows" {
+			continue // The gVisor backend is only for Linux, and Validate refuses the paths of Windows.
+		}
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(p)
+		if c.err != "" {
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("%s: %v, want %q", c.name, err, c.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if !slices.Equal(got.LowerDirs, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got.LowerDirs, c.want)
+		}
 	}
 }
 
@@ -194,4 +258,39 @@ func TestValidateReview(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Errorf("a mount in the review workspace: %v", err)
 	}
+}
+
+// The stage of a mount is there only when a shadow is in the mount. A shadow
+// belongs to the deepest mount that has its path.
+func TestStagePath(t *testing.T) {
+	c := sample(t.TempDir())
+	c.Mounts = []backend.Mount{
+		{Source: "/home/me/app", Destination: "/home/me/app"},
+		{Source: "/ref", Destination: "/ref", ReadOnly: true},
+		{Source: "/data", Destination: "/home/me/app/data"},
+	}
+	stage := func(i int) string { return filepath.Join(c.DataDir, "stage", strconv.Itoa(i)) }
+	want := func(paths ...string) {
+		t.Helper()
+		for i, w := range paths {
+			if got := c.StagePath(i); got != w {
+				t.Errorf("StagePath(%d) = %q, want %q", i, got, w)
+			}
+		}
+	}
+	want(stage(0), "", "")
+	c.Shadows = []backend.Shadow{{GuestPath: "/home/me/app/data/.env", File: true}, {GuestPath: "/home/me/application/x"}}
+	want("", "", stage(2))
+	if i := c.ShadowMount("/home/me/application/x"); i != -1 {
+		t.Errorf("a path in no mount: %d", i)
+	}
+	// The merged view of the review overlay needs no stage, but a mount in
+	// it does.
+	c.Mounts = []backend.Mount{{Source: "/data", Destination: "/home/me/app/data"}}
+	c.Review = &Review{Lower: "/home/me/app", Target: "/home/me/app"}
+	want(stage(0))
+	c.Shadows = []backend.Shadow{{GuestPath: "/home/me/app/.env", File: true}}
+	want("")
+	c.Shadows = nil
+	want("")
 }

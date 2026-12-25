@@ -1,0 +1,262 @@
+# Builds the Linux files of a release with no publish and no signature, and
+# tests them. So a mistake in .goreleaser.yaml or in a package shows before a
+# maintainer makes a tag. The workflow runs each week, and when a file of the
+# release changes. It has no secret and only the permission to read the
+# repository, so it cannot publish.
+#
+#   1. guest: .github/workflows/guest.yml builds the guest artefacts, or gets
+#      them from its cache, as for a release.
+#   2. build: scripts/release-dry-run.sh runs GoReleaser in the same container
+#      and with the same tools as the release job of release.yml, but for a
+#      snapshot. It checks the names, the checksums and the SBOMs of the files.
+#      The job runs two times on two runners. A third build has an earlier
+#      version, for the test of an upgrade.
+#   3. compare: scripts/release-compare.sh checks that the two builds have the
+#      same files. The builds must be reproducible.
+#   4. packages: for amd64 and arm64, scripts/test-packages.sh installs the
+#      .deb or .rpm package in a container of each supported distribution. It
+#      starts the daemon as a normal user, reads sandpit doctor --json and runs
+#      one gVisor sandbox. While the sandbox runs, it goes back to the earlier
+#      version and upgrades again.
+#   5. repositories: the tests make an apt repository and a dnf repository with
+#      a new key, and install from them. A local server sends the redirects of
+#      GitHub.
+#
+# On your computer, scripts/release-dry-run.sh does the same (see
+# docs/dev/releasing.md).
+#
+# When you change the container or a version of a tool here, also change
+# release.yml. A test in test/repofiles compares them. The actions are pinned to
+# full commit SHAs. Dependabot updates them.
+
+name: Release dry run
+
+on:
+  schedule:
+    # Each Wednesday at 02:37 UTC.
+    - cron: "37 2 * * 3"
+  push:
+    branches: [main]
+    paths: &paths
+      - ".goreleaser.yaml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/release-dry-run.yml"
+      - "packaging/apparmor/**"
+      - "packaging/aur/**"
+      - "packaging/man/**"
+      - "packaging/sbom/**"
+      - "packaging/scripts/**"
+      - "packaging/systemd/**"
+      - "scripts/aur-package.sh"
+      - "scripts/completions.sh"
+      - "scripts/fetch-runsc.sh"
+      - "scripts/package-repository.sh"
+      - "scripts/release-compare.sh"
+      - "scripts/release-dry-run.sh"
+      - "scripts/release-tools.sh"
+      - "scripts/sign-checksums.sh"
+      - "scripts/test-packages.sh"
+      - "test/packages/**"
+      - "test/repofiles/packagerepo_test.go"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-dry-run-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  guest:
+    name: Guest artefacts
+    uses: ./.github/workflows/guest.yml
+    permissions:
+      contents: read
+
+  build:
+    name: GoReleaser (${{ matrix.build }})
+    needs: guest
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - build: first
+          - build: second
+          - build: earlier
+            options: -V 0.0.1-earlier
+    container:
+      image: ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    steps:
+      - name: Install Git
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the build tools
+        run: sh scripts/release-tools.sh
+      # The container runs as root, but the runner user owns the checkout.
+      # Git refuses a repository of another user without this setting.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # No cache: the second build must not get a result of the first one.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.57.2
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          install-only: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sandpit-guest-linux-*
+          path: ~/sandpit-guest-download
+      - name: Unpack the guest artefacts
+        run: |
+          set -eu
+          guest="$RUNNER_TEMP/guest"
+          echo "GUEST=$guest" >> "$GITHUB_ENV"
+          for arch in amd64 arm64; do
+            mkdir -p "$guest/$arch"
+            tar -xzf "$HOME/sandpit-guest-download/sandpit-guest-linux-$arch/sandpit-guest-linux-$arch.tar.gz" \
+              -C "$guest/$arch" --no-same-owner
+            (cd "$guest/$arch" && sha256sum -c SHA256SUMS)
+          done
+      - name: Make the GPL source archive
+        run: |
+          set -eu
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" packaging/guest/build-source.sh \
+            -d "$RUNNER_TEMP/guest-source-download" \
+            -c "amd64=$GUEST/amd64/kernel.config" \
+            -c "arm64=$GUEST/arm64/kernel.config" \
+            "$GUEST/sandpit-guest-src.tar"
+      - name: Build and check the files
+        run: sh scripts/release-dry-run.sh -g "$GUEST" ${{ matrix.options }}
+      - name: Keep the files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-release-${{ matrix.build }}
+          path: |
+            dist/checksums.txt
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
+            dist/*.sbom.json
+          if-no-files-found: error
+          overwrite: true
+          # The packages and the tarballs are compressed already.
+          compression-level: 0
+          retention-days: 3
+
+  compare:
+    name: Reproducible builds
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sandpit-release-*
+          path: ${{ runner.temp }}/builds
+      - name: Install bsdtar
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+      - name: Compare the two builds
+        run: sh scripts/release-compare.sh "$RUNNER_TEMP/builds/sandpit-release-first" "$RUNNER_TEMP/builds/sandpit-release-second"
+
+  packages:
+    name: Packages (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      # Versions of each distribution in docs/install.md, also the oldest one.
+      # The images are tags and not digests: a package must install on the
+      # present state of each distribution.
+      IMAGES: ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13 fedora:latest rockylinux:9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-release-first
+          path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-release-earlier
+          path: ${{ runner.temp }}/earlier
+      # A container uses the kernel settings of the runner.
+      - name: Permit unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      # One job for all the images: the account can run only a small number of
+      # jobs at the same time.
+      - name: Install the package and run a sandbox on each distribution
+        run: |
+          failed=""
+          for image in $IMAGES; do
+            echo "::group::$image"
+            result=works
+            sh scripts/test-packages.sh "$image" "$RUNNER_TEMP/release" "$RUNNER_TEMP/earlier" || result=fails
+            echo "::endgroup::"
+            echo "$image: $result"
+            echo "- $image: $result" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$result" = fails ]; then
+              failed="$failed $image"
+            fi
+            docker image rm --force "$image" > /dev/null 2>&1 || true
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::The package does not work on:$failed"
+            exit 1
+          fi
+
+  repositories:
+    name: Package repositories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install dnf and the tools of the repositories
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends createrepo-c dnf gpg gpg-agent rpm
+      - name: Make the repositories and install from them
+        env:
+          SANDPIT_REPOSITORY_TESTS: 1
+        # dnf installs only as root.
+        run: |
+          go test ./test/repofiles -v -run 'TestPackageKey|TestExtendedPackageKey|TestAptRepository|TestCompareSignedPackage|TestAURPackage'
+          sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./test/repofiles -v -run 'TestDNFRepository'

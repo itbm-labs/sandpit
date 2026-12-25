@@ -1,4 +1,4 @@
- Sandpit   1 Sandboxes    2 Approvals    3 Network   [4 Secrets]   5 Templates    6 System     live 
+ Sandpit  1 Sandboxes  2 Approvals  3 Network  [4 Secrets]  5 Templates  6 System  7 Tasks     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   NAME         SCOPE      KIND    STORE        UPDATED          HOSTS
 > anthropic    global     service file         2026-12-10 08:30 api.anthropic.com                   

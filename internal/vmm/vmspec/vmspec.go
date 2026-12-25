@@ -15,9 +15,10 @@
 //     The VMM always shows it read-only.
 //   - The guest init (sandpit-init). On libkrun, the guest sees it as
 //     /init.krun in the boot folder.
-//   - Disks: the read-only base disk of the template and the read-write
-//     disk of the sandbox. The guest finds each disk by its ID, which is
-//     the virtio-blk serial number.
+//   - Disks: the read-only base disk of the template, the read-only disk
+//     with the layers above it (optional), and the read-write disk of the
+//     sandbox. The guest finds each disk by its ID, which is the
+//     virtio-blk serial number.
 //   - Shares: host folders, for example the workspace, through virtio-fs.
 //   - The agent channel: one vsock port. The VMM listens on a Unix socket
 //     on the host and sends each connection to the guest agent.

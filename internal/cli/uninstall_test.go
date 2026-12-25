@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // putFile writes a file and its folders.
@@ -94,9 +95,11 @@ func startInstalled(t *testing.T, h *harness, f *fakeService) *clienttest.Server
 	f.calls = nil
 	f.srv.AddSandbox(api.Sandbox{Name: "web", Agent: "claude", Mode: api.Review, State: api.SandboxStateRunning, Review: &api.ReviewInfo{Pending: 3}})
 	f.srv.Lock()
-	f.srv.Templates = builtOfficialTemplates(t)[:1]
+	f.srv.Templates = []api.Template{{Id: "0fc1a1000000", Ref: mustOfficialRef(t, "claude-code", officialtemplates.DefaultBaseImage()), SizeBytes: 1 << 30, Agent: ptr("claude")}}
 	f.srv.Unlock()
 	f.srv.AddSandbox(api.Sandbox{Name: "api", Agent: "claude", Mode: api.Clone, State: api.SandboxStateStopped})
+	f.srv.SetCheckpoints("api", api.Checkpoint{Id: "cp-00000001", Reason: api.CheckpointReasonManual})
+	f.srv.AddSandbox(api.Sandbox{Name: "sandpit-build-0a0b0c", Agent: "shell", State: api.SandboxStateRunning, Builder: &api.SandboxBuilder{Cache: ptr("docker"), InUse: true}})
 	return f.srv
 }
 
@@ -110,7 +113,7 @@ func TestUninstall(t *testing.T) {
 			run := func(extra ...string) int { return h.run(append(slices.Clone(args), extra...)...) }
 
 			// With no terminal, it names the command that asks no question.
-			if code := run(); code != exitFailed || !strings.Contains(h.errs(), "Run: sandpit "+strings.Join(args, " ")+" -f") {
+			if code := run(); code != exitSandpit || !strings.Contains(h.errs(), "Run: sandpit "+strings.Join(args, " ")+" -f") {
 				t.Errorf("exit %d, %q", code, h.errs())
 			}
 			h.term.isTerm = true
@@ -122,8 +125,10 @@ func TestUninstall(t *testing.T) {
 				"  - 2 sandboxes with the disks: api, web\n",
 				"Running now: web.",
 				"3 changes of review mode that you did not apply are lost (web: 3).",
+				"    1 checkpoint that you made is lost (api: 1).\n",
 				"The commits of clone mode that you did not fetch are lost (api).",
 				"  - 1 template\n",
+				"  - the build cache\n",
 				"  - 1 secret: global/anthropic\n",
 				"the network policy",
 				"  - the user service of the daemon",
@@ -145,7 +150,7 @@ func TestUninstall(t *testing.T) {
 			if code := run(); code != 0 {
 				t.Fatalf("exit %d, %q", code, h.errs())
 			}
-			for _, name := range []string{"web", "api"} {
+			for _, name := range []string{"web", "api", "sandpit-build-0a0b0c"} {
 				if len(srv.RequestsTo("DELETE", "/v1/sandboxes/"+name)) != 1 {
 					t.Errorf("the daemon did not remove %s", name)
 				}
@@ -377,7 +382,7 @@ func TestUninstallProblems(t *testing.T) {
 		}
 		return old(ctx, p, tree)
 	}
-	if code := h.run("uninstall", "-f"); code != exitFailed {
+	if code := h.run("uninstall", "-f"); code != exitSandpit {
 		t.Errorf("exit %d", code)
 	}
 	for _, want := range []string{
@@ -409,8 +414,9 @@ func TestUninstallRemote(t *testing.T) {
 func TestRemovePrograms(t *testing.T) {
 	h := newHarness(t)
 	host := newFakeHost(t)
+	manager, query := "rpm", "-qf"
 	host.run = func(name string, args ...string) (string, error) {
-		if name == "rpm" && len(args) == 2 && args[0] == "-qf" {
+		if name == manager && len(args) == 2 && args[0] == query {
 			return "sandpit-1.0", nil
 		}
 		return "", errors.New("exit status 1")
@@ -424,5 +430,9 @@ func TestRemovePrograms(t *testing.T) {
 		if got := a.removePrograms(); !strings.Contains(got, want) {
 			t.Errorf("%s: %q", goos, got)
 		}
+	}
+	a.probes.goos, manager, query = "linux", "pacman", "-Qo"
+	if got := a.removePrograms(); !strings.Contains(got, "sudo pacman -R sandpit-bin") {
+		t.Errorf("Arch Linux: %q", got)
 	}
 }

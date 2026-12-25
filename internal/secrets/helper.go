@@ -282,8 +282,9 @@ type HelperRunner interface {
 	Get(ctx context.Context, helper, key string) (credhelper.Value, error)
 	// List runs the verb list of a helper.
 	List(ctx context.Context, helper string) ([]credhelper.Key, error)
-	// Find returns the path of the program of a helper.
-	Find(helper string) (string, error)
+	// Check tells if a secret can get its value from the key of a helper.
+	// It runs no program.
+	Check(helper, key string) error
 	// Helpers returns the helper programs that the daemon finds.
 	Helpers(ctx context.Context) []credhelper.Helper
 }
@@ -811,7 +812,8 @@ func (s *HelperStore) List() ([]Entry, error) {
 }
 
 // SetHelper makes a secret a helper secret. The organisation policy must
-// allow the helper, and the daemon must find its program. SetHelper then
+// allow the helper, and the daemon must find its program or, for the helper
+// credhelper.ExecName, a command with the key. SetHelper then
 // removes the value that the wrapped store has for the secret, so that
 // no old copy of the value stays. The error never has the key.
 func (s *HelperStore) SetHelper(ref HelperRef) (Entry, error) {
@@ -821,7 +823,7 @@ func (s *HelperStore) SetHelper(ref HelperRef) (Entry, error) {
 	if !s.helperAllowed(ref.Helper) {
 		return Entry{}, &HelperError{Scope: ref.Scope, Name: ref.Name, Helper: ref.Helper, Err: ErrHelperNotAllowed}
 	}
-	if _, err := s.run.Find(ref.Helper); err != nil {
+	if err := s.run.Check(ref.Helper, ref.Key); err != nil {
 		return Entry{}, err
 	}
 	k := key{ref.Scope, ref.Name}

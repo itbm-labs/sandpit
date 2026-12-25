@@ -233,8 +233,13 @@ type fakeManager struct {
 	creates   int
 	lastReq   sandbox.CreateRequest
 	lastExec  sandbox.ExecRequest
-	stopT     time.Duration
-	force     bool
+	lastWait  operationWait
+	// noAgent is IsWithoutAgent of the last create or start.
+	noAgent bool
+	stopT   time.Duration
+	force   bool
+	// terminal is the terminal of the last Create, Start or Exec.
+	terminal map[string]string
 	// createGate, when set, holds Create until it is closed.
 	createGate chan struct{}
 	// errs makes a method return an error.
@@ -245,11 +250,26 @@ type fakeManager struct {
 	files map[string][]byte
 	puts  []fakePut
 	tmpls []sandbox.TemplateInfo
+	// agents is the result of Agents, and agentCheck its last argument.
+	// updates has the calls of UpdateAgent as "name@version", and agentTmpls
+	// the calls of MakeAgentTemplate as "name@base".
+	agents     []sandbox.AgentInfo
+	agentCheck bool
+	updates    []string
+	agentTmpls []string
+	// working is the result of SandboxOperation by sandbox ID.
+	working map[string]string
 	// attach makes the guest stream of an exec.
 	attach func(execID string) (net.Conn, error)
 	seq    int
+	// guard are the guard alerts, and guardArgs the arguments of the last
+	// GuardAlerts call.
+	guard     []sandbox.GuardAlert
+	guardArgs string
 	// gets and lookups count the calls of Get and Lookup.
 	gets, lookups int
+	// withTree tells that the last removal was RemoveWithWorktree.
+	withTree bool
 	// review holds the data of review mode (diff_test.go).
 	review fakeReview
 	// host holds the host operations (login_test.go).
@@ -324,7 +344,7 @@ func (m *fakeManager) newOp(kind, target string, sb *sandbox.Sandbox) *sandbox.O
 	return &c
 }
 
-func (m *fakeManager) Create(_ context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error) {
+func (m *fakeManager) Create(ctx context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error) {
 	if err := m.check("Create"); err != nil {
 		return nil, err
 	}
@@ -336,8 +356,10 @@ func (m *fakeManager) Create(_ context.Context, req sandbox.CreateRequest) (*san
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.noAgent = sandbox.IsWithoutAgent(ctx)
 	m.creates++
 	m.lastReq = req
+	m.terminal = sandbox.TerminalOf(ctx)
 	id := fmt.Sprintf("%012x", m.creates)
 	sb := &sandbox.Sandbox{ID: id, Name: req.Name, Agent: req.Agent, State: sandbox.StateCreating, Mode: sandbox.ModeMountless, Backend: "gvisor", CreatedAt: time.Now().UTC()}
 	if sb.Name == "" {
@@ -360,7 +382,10 @@ func (m *fakeManager) lifecycle(method, kind, key string) (*sandbox.Operation, e
 	return m.newOp(kind, sb.ID, sb), nil
 }
 
-func (m *fakeManager) Start(_ context.Context, key string) (*sandbox.Operation, error) {
+func (m *fakeManager) Start(ctx context.Context, key string) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.terminal, m.noAgent = sandbox.TerminalOf(ctx), sandbox.IsWithoutAgent(ctx)
+	m.mu.Unlock()
 	return m.lifecycle("Start", sandbox.OpStart, key)
 }
 
@@ -410,9 +435,80 @@ func (m *fakeManager) Update(ctx context.Context, key string, req sandbox.Update
 
 func (m *fakeManager) Remove(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
 	m.mu.Lock()
-	m.force = force
+	m.force, m.withTree = force, false
 	m.mu.Unlock()
 	return m.lifecycle("Remove", sandbox.OpRemove, key)
+}
+
+func (m *fakeManager) RemoveWithWorktree(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.force, m.withTree = force, true
+	m.mu.Unlock()
+	return m.lifecycle("RemoveWithWorktree", sandbox.OpRemove, key)
+}
+
+// The guard alerts of the fake manager are in m.guard.
+func (m *fakeManager) GuardAlerts(key string, closed bool) ([]sandbox.GuardAlert, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.guardArgs = fmt.Sprint(key, " ", closed)
+	return slices.Clone(m.guard), nil
+}
+
+func (m *fakeManager) guardAlert(id, state string) (*sandbox.GuardAlert, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.guard {
+		if m.guard[i].ID == id {
+			if state != "" {
+				m.guard[i].State = state
+			}
+			a := m.guard[i]
+			return &a, nil
+		}
+	}
+	return nil, &sandbox.Error{Code: sandbox.CodeNotFound, Message: "there is no guard alert " + id}
+}
+
+func (m *fakeManager) GuardChange(id string) (*sandbox.GuardChange, error) {
+	a, err := m.guardAlert(id, "")
+	if err != nil {
+		return nil, err
+	}
+	return &sandbox.GuardChange{GuardAlert: *a, Diff: "@@ -0,0 +1,1 @@\n+x\n"}, nil
+}
+
+func (m *fakeManager) RestoreGuardAlert(_ context.Context, id string) (*sandbox.GuardAlert, error) {
+	return m.guardAlert(id, "restored")
+}
+
+func (m *fakeManager) AcceptGuardAlert(id string) (*sandbox.GuardAlert, error) {
+	return m.guardAlert(id, "accepted")
+}
+
+func (m *fakeManager) RemoveGuardAlert(id string) error {
+	if _, err := m.guardAlert(id, ""); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.guard = slices.DeleteFunc(m.guard, func(a sandbox.GuardAlert) bool { return a.ID == id })
+	return nil
+}
+
+func (m *fakeManager) CheckGuards(ctx context.Context, key string) ([]sandbox.GuardAlert, error) {
+	if _, err := m.Get(ctx, key); err != nil {
+		return nil, err
+	}
+	return m.GuardAlerts(key, false)
+}
+
+// CheckClone gives the sandbox, as the manager does after a check.
+func (m *fakeManager) CheckClone(ctx context.Context, key string) (*sandbox.Sandbox, error) {
+	if err := m.check("CheckClone"); err != nil {
+		return nil, err
+	}
+	return m.Get(ctx, key)
 }
 
 func (m *fakeManager) Get(_ context.Context, key string) (*sandbox.Sandbox, error) {
@@ -470,7 +566,27 @@ func (m *fakeManager) Operation(id string) (*sandbox.Operation, error) {
 	return &c, nil
 }
 
-func (m *fakeManager) Exec(_ context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error) {
+// WaitOperation records its parameters in lastWait, and does not wait.
+func (m *fakeManager) WaitOperation(_ context.Context, id string, revision int64, timeout time.Duration) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.lastWait = operationWait{revision, timeout}
+	m.mu.Unlock()
+	return m.Operation(id)
+}
+
+// operationWait are the parameters of WaitOperation.
+type operationWait struct {
+	revision int64
+	timeout  time.Duration
+}
+
+func (m *fakeManager) SandboxOperation(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.working[id]
+}
+
+func (m *fakeManager) Exec(ctx context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error) {
 	if err := m.check("Exec"); err != nil {
 		return nil, err
 	}
@@ -481,12 +597,14 @@ func (m *fakeManager) Exec(_ context.Context, key string, req sandbox.ExecReques
 		return nil, notFoundErr("sandbox", key)
 	}
 	m.lastExec = req
+	m.terminal = sandbox.TerminalOf(ctx)
 	m.seq++
 	id := fmt.Sprintf("%s.%012x", sb.ID, m.seq)
 	if req.Agent {
 		id = sb.ID + ".agent"
 	}
-	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC()}
+	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC(),
+		Agent: req.Agent, Started: req.Agent, Resumed: req.Resume, Conversation: req.Resume, PromptConversation: req.Headless}
 	m.execs[id] = x
 	c := *x
 	return &c, nil
@@ -563,6 +681,36 @@ func (m *fakeManager) PullTemplate(_ context.Context, ref string) (*sandbox.Oper
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.newOp(sandbox.OpTemplatePull, ref, nil), nil
+}
+
+func (m *fakeManager) MakeAgentTemplate(_ context.Context, agent, base string) (*sandbox.Operation, error) {
+	if err := m.check("MakeAgentTemplate"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.agentTmpls = append(m.agentTmpls, agent+"@"+base)
+	return m.newOp(sandbox.OpTemplatePull, agent, nil), nil
+}
+
+func (m *fakeManager) Agents(_ context.Context, check bool) ([]sandbox.AgentInfo, error) {
+	if err := m.check("Agents"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.agentCheck = check
+	return m.agents, nil
+}
+
+func (m *fakeManager) UpdateAgent(_ context.Context, name, version string) (*sandbox.Operation, error) {
+	if err := m.check("UpdateAgent"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.updates = append(m.updates, name+"@"+version)
+	return m.newOp(sandbox.OpAgentUpdate, name, nil), nil
 }
 
 func (m *fakeManager) Templates() []sandbox.TemplateInfo {

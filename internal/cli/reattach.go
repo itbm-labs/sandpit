@@ -128,9 +128,9 @@ func (a *app) tryReattach(ctx context.Context, c *client.Client, x *api.Exec, op
 	if in != nil {
 		opts.Stdin = in.next()
 	}
-	if a.term.StdoutIsTerminal() {
-		// The guest agent sends the last output again.
-		_, _ = io.WriteString(a.out, clearScreen)
+	// A *modeWriter, or the *agentNotes that writes to it.
+	if out, ok := opts.Stdout.(interface{ restart() }); ok {
+		out.restart()
 	}
 	// The context of Attach is also the context of the session, so it has
 	// no time limit.

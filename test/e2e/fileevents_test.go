@@ -191,6 +191,9 @@ func TestFileEvents(t *testing.T) {
 			}
 			return nil
 		})
+		if got := log.linesFrom(t, from); !slices.Equal(got, []string{"w\t" + dir + "\tguest.txt"}) {
+			t.Errorf("one guest write gives the events %q, want one", got)
+		}
 	})
 }
 

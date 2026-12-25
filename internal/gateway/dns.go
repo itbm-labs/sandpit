@@ -172,7 +172,7 @@ func (d *dnsMap) lookup(ip netip.Addr, now time.Time) string {
 }
 
 func (g *gw) handleDNS(ctx context.Context, sb *Sandbox, st *sbState, h helperproto.StreamHeader, conn net.Conn) {
-	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
+	ctx, cancel := context.WithTimeout(ctx, dnsAnswerTimeout)
 	defer cancel()
 	_ = conn.SetDeadline(time.Now().Add(dnsTimeout))
 	q, err := helperproto.ReadFrame(conn)
@@ -425,27 +425,37 @@ func isLocalhostName(name string) bool {
 	return name == "localhost" || strings.HasSuffix(name, ".localhost")
 }
 
-// lookupHost resolves name on the host (see lookupTwice).
+// lookupHost resolves name on the host (see lookupAgain).
 func (g *gw) lookupHost(ctx context.Context, network, name string) ([]netip.Addr, error) {
-	return lookupTwice(ctx, func(ctx context.Context) ([]netip.Addr, error) {
+	return lookupAgain(ctx, func(ctx context.Context) ([]netip.Addr, error) {
 		return g.res.LookupNetIP(ctx, network, name)
 	})
 }
 
-// lookupTwice does a lookup on the host, in lookupTimeout at most. When no
-// answer comes in lookupRetry, it asks a second time, because a DNS packet
-// can get lost. An answer, also "no such host", ends the lookup.
-func lookupTwice[T any](ctx context.Context, lookup func(context.Context) (T, error)) (T, error) {
+// lookupTries is the largest number of tries of one lookup on the host.
+const lookupTries = 3
+
+// lookupAgain does a lookup on the host, in lookupTimeout at most, or until
+// ctx ends. When no answer comes in lookupRetry, it asks again, because a DNS
+// packet can get lost. The last try gets the rest of the time. An answer,
+// also "no such host", ends the lookup.
+func lookupAgain[T any](ctx context.Context, lookup func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	// The end of the first try must come before the second one starts: the
-	// Go resolver joins two lookups of a name that run at the same time.
-	first, cancelFirst := context.WithTimeout(ctx, lookupRetry)
-	out, err := lookup(first)
-	retry := err != nil && first.Err() != nil && ctx.Err() == nil
-	cancelFirst()
-	if !retry {
-		return out, err
+	end, _ := ctx.Deadline()
+	for range lookupTries - 1 {
+		if time.Until(end) < lookupRetry+lookupLast {
+			break
+		}
+		// The end of a try must come before the next one starts: the Go
+		// resolver joins two lookups of a name that run at the same time.
+		try, cancelTry := context.WithTimeout(ctx, lookupRetry)
+		out, err := lookup(try)
+		again := err != nil && try.Err() != nil && ctx.Err() == nil
+		cancelTry()
+		if !again {
+			return out, err
+		}
 	}
 	return lookup(ctx)
 }

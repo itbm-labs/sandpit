@@ -8,6 +8,7 @@ import { parseKitLines } from "../../lib/kits.ts";
 import { nameProblem } from "../../lib/names.ts";
 import type { api, NetworkAccess } from "../../lib/services.ts";
 import { hasUnsafe } from "../../lib/text.ts";
+import { BaseFull } from "./model.ts";
 
 /** Limits of the daemon for a new sandbox. */
 export const CreateLimits = {
@@ -40,6 +41,8 @@ export interface Form {
   mode: string;
   workspace: string;
   name: string;
+  /** base is the short name of a base template, or "" for the settings. */
+  base: string;
   backend: string;
   display: string;
   start: boolean;
@@ -50,9 +53,15 @@ export interface Form {
   disk: string;
   env: string;
   args: string;
+  /** agentConfig tells if the sandbox gets a copy of the user's own configuration of the agent. "": the settings decide. */
+  agentConfig: "" | "share" | "off";
   mounts: MountRow[];
   shadows: string;
   worktree: string;
+  /** caches are the names of the package caches (lib/caches.ts). */
+  caches: string[];
+  /** cacheScope tells which sandboxes share the caches. "": those of the project. */
+  cacheScope: "" | "all";
   network: "" | "allow-all" | "deny-all";
   sshAgent: boolean;
   sshKeys: string[];
@@ -67,6 +76,7 @@ export function newForm(): Form {
     mode: "direct",
     workspace: "",
     name: "",
+    base: "",
     backend: "",
     display: "",
     start: true,
@@ -77,9 +87,12 @@ export function newForm(): Form {
     disk: "",
     env: "",
     args: "",
+    agentConfig: "",
     mounts: [],
     shadows: "",
     worktree: "",
+    caches: [],
+    cacheScope: "",
     network: "",
     sshAgent: false,
     sshKeys: [],
@@ -97,9 +110,11 @@ export const advancedFields = [
   "disk",
   "env",
   "args",
+  "agentConfig",
   "mounts",
   "shadows",
   "worktree",
+  "caches",
   "network",
   "sshAgent",
   "mcp",
@@ -108,10 +123,10 @@ export const advancedFields = [
 export type AdvancedField = (typeof advancedFields)[number];
 
 /** Field is a field with a problem of its own. */
-export type Field = "workspace" | "name" | AdvancedField;
+export type Field = "workspace" | "name" | "base" | AdvancedField;
 
 /** fieldOrder is the order of the fields on the screen. */
-export const fieldOrder: readonly Field[] = ["workspace", "name", ...advancedFields];
+export const fieldOrder: readonly Field[] = ["workspace", "name", "base", ...advancedFields];
 
 /** isAdvanced tells if a field is in the Advanced section. */
 export function isAdvanced(f: Field): f is AdvancedField {
@@ -123,12 +138,17 @@ export function changedAdvanced(f: Form): number {
   const d = newForm();
   const applies = appliesTo(f.mode);
   return advancedFields.filter((k) => {
-    if ((k === "shadows" || k === "worktree") && !applies[k]) {
+    if (((k === "shadows" || k === "worktree") && !applies[k]) || (k === "agentConfig" && !hasConfig(f.agent))) {
       return false;
     }
     const v = f[k];
     return Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : v !== d[k];
   }).length;
+}
+
+/** hasConfig tells if an agent can have configuration files of the user: a shell has none. */
+export function hasConfig(agent: string): boolean {
+  return agent !== "shell";
 }
 
 /** appliesTo tells which options a workspace mode has. */
@@ -285,7 +305,7 @@ export function parseBytes(text: string): number | null {
 }
 
 /** sizeProblem checks a memory or disk limit. */
-function sizeProblem(text: string): string {
+export function sizeProblem(text: string): string {
   const v = parseBytes(text);
   if (v === null) {
     return "Give a size, for example 8g or 512m.";
@@ -293,7 +313,7 @@ function sizeProblem(text: string): string {
   return v < CreateLimits.minSize ? "Give at least 64m." : "";
 }
 
-function cpusProblem(text: string, cpus: number): string {
+export function cpusProblem(text: string, cpus: number): string {
   if (!/^\d{1,6}$/.test(text) || Number(text) === 0) {
     return "Give a whole number, for example 4.";
   }
@@ -445,6 +465,16 @@ export function checkForm(f: Form, facts: Facts): Checked {
     }
     req.template = template;
   }
+  if (f.base !== "") {
+    if (f.kits.trim() !== "") {
+      set("base", "The image of a sandbox with kits comes from its first kit. Select the default base template, or remove the kits.");
+    } else if (template !== "") {
+      set("base", "You selected a template and a base template. Select the default base template, or remove the template.");
+    } else if (size && f.base !== BaseFull) {
+      set("base", "A display needs the base template Full. Select Full or the default base template.");
+    }
+    req.template ??= f.base;
+  }
 
   const resources: api.Resources = {};
   const cpus = f.cpus.trim();
@@ -476,6 +506,9 @@ export function checkForm(f: Form, facts: Facts): Checked {
   if (args.args.length > 0) {
     req.agent_args = args.args;
   }
+  if (f.agentConfig !== "" && hasConfig(f.agent)) {
+    req.agent_config = f.agentConfig === "share";
+  }
 
   if (f.mounts.length > 0) {
     set("mounts", mountsProblem(f.mounts, facts));
@@ -496,6 +529,18 @@ export function checkForm(f: Form, facts: Facts): Checked {
   if (applies.worktree && worktree !== "") {
     set("worktree", branchProblem(worktree));
     req.worktree = worktree;
+  }
+
+  if (f.caches.length > 0) {
+    if (f.kits.trim() !== "") {
+      set("caches", "A sandbox with kits cannot have package caches. Clear the caches, or remove the kits.");
+    } else if (f.mode === "mountless" && f.cacheScope !== "all") {
+      set("caches", "A sandbox with no folder has no project. Share the caches between all projects, or clear them.");
+    }
+    req.caches = f.caches as api.PackageCacheName[];
+    if (f.cacheScope !== "") {
+      req.cache_scope = f.cacheScope as api.PackageCacheScope;
+    }
   }
 
   if (f.sshAgent) {

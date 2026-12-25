@@ -19,6 +19,12 @@ func TestAvailable(t *testing.T) {
 		"opencode":     true,
 		"kiro":         true,
 		"docker-agent": true,
+		"antigravity":  true,
+		"cursor":       true,
+		"droid":        true,
+		"goose":        true,
+		"grok":         true,
+		"pi":           true,
 	}
 	all := Builtin()
 	if len(all) != len(want) {

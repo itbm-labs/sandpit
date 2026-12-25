@@ -5,6 +5,8 @@ import "./icons.css";
 
 export type IconName =
   | "box"
+  | "clock"
+  | "chart"
   | "globe"
   | "shield"
   | "key"
@@ -23,7 +25,8 @@ export type IconName =
   | "up"
   | "down"
   | "smaller"
-  | "larger";
+  | "larger"
+  | "tasks";
 
 export function Icon({ name }: { name: IconName }) {
   return <span className={`icon icon-${name}`} aria-hidden="true" />;

@@ -377,6 +377,45 @@ describe("Changes tab", () => {
     ]);
   });
 
+  it("merges the changes in conflict, or replaces the host changes", async () => {
+    const d = mockState().diffs[review];
+    d.changes = (d.changes ?? []).map((c) => (c.path === "src/app.ts" ? { ...c, conflict: "the host file changed" } : c));
+    show();
+    await rows(demoRows);
+    tick("src/app.ts");
+    const ask = () => {
+      fireEvent.click(button("Apply selected"));
+      const dialog = within(screen.getByTestId("confirm-dialog"));
+      return { dialog, merge: dialog.getByTestId<HTMLInputElement>("merge"), overwrite: dialog.getByTestId<HTMLInputElement>("overwrite") };
+    };
+    let q = ask();
+    fireEvent.click(q.overwrite);
+    expect([q.merge.checked, q.overwrite.checked]).toEqual([false, true]);
+    fireEvent.click(q.merge);
+    expect([q.merge.checked, q.overwrite.checked]).toEqual([true, false]);
+    // A new question starts with no mark.
+    fireEvent.click(q.dialog.getByRole("button", { name: "Cancel" }));
+    q = ask();
+    expect([q.merge.checked, q.overwrite.checked]).toEqual([false, false]);
+    fireEvent.click(q.merge);
+    fireEvent.click(q.dialog.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(applied().length).toBe(1));
+    const req = applied()[0] as api.ReviewApply;
+    expect([req.merge, req.overwrite]).toEqual([true, undefined]);
+  });
+
+  it("tells about the changes that are not in the list", async () => {
+    const d = mockState().diffs[review];
+    d.git = { changes: 9, commits: 2, commits_unknown: false, stash: false };
+    d.ignored = { changes: 40, more_paths: 0, paths: [{ path: `dist${probes.img}`, changes: 40 }] };
+    show();
+    await rows(demoRows);
+    const notes = screen.getAllByTestId("diff-hidden").map((n) => n.textContent);
+    expect(notes.length).toBe(2);
+    expect(notes[0]).toContain("2 commits in its private .git folder");
+    expect(notes[1]).toContain("40 changes in ignored paths (dist<img");
+  });
+
   it("discards a file of a removed folder only with the folder", async () => {
     const d = mockState().diffs[review];
     d.changes!.splice(3, 0, { path: "old", kind: "deleted" as api.ReviewChangeKind, old: { type: "dir" as api.ReviewSideType }, old_digest: "sha256:01" });

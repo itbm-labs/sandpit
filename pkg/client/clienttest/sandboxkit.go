@@ -92,6 +92,17 @@ func (s *Server) sandboxKits() map[string]*sandboxKitData {
 	return d
 }
 
+// SandboxKitRejects returns the capability types that the last create or
+// recreate of the sandbox name turned off.
+func (s *Server) SandboxKitRejects(name string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d := s.sandboxKits()[name]; d != nil {
+		return slices.Clone(d.reject)
+	}
+	return nil
+}
+
 // GetSandboxKit implements api.ServerInterface.
 func (s *Server) GetSandboxKit(w http.ResponseWriter, _ *http.Request, id api.SandboxID) {
 	s.mu.Lock()
@@ -156,7 +167,13 @@ func (s *Server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.
 		reject = slices.Clone(*req.RejectCapabilities)
 	}
 	name := sb.Name
+	noGrant := s.kitGrantError(sb.Agent, deref(req.Kits))
 	op := s.newOp(api.OperationKindSandboxRecreate, sb.Id, func(op *api.Operation) {
+		if noGrant != nil {
+			op.State = api.OperationStateFailed
+			op.Error = noGrant
+			return
+		}
 		cur := s.Sandboxes[sb.Id]
 		data := kd[name]
 		if cur == nil || data == nil {
@@ -173,8 +190,7 @@ func (s *Server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.
 		if cur.Kit != nil {
 			cur.Kit.Phase = nil
 		}
-		c := *cur
-		op.Sandbox = &c
+		op.Sandbox = opSandbox(cur)
 	})
 	writeJSON(w, http.StatusAccepted, op)
 }
@@ -191,10 +207,6 @@ func (s *Server) createKitOptions(req *api.SandboxCreate, sb *api.Sandbox) *api.
 		}
 		return nil
 	}
-	if req.Template != nil && *req.Template != "" {
-		return &api.Error{Code: "invalid_argument", Message: "a sandbox with kits cannot have a template",
-			Hint: ptr("Give a template or kits, not both. The image of a sandbox with kits comes from its workload kit.")}
-	}
 	refs, e := checkSandboxKits(*req.Kits, req.RejectCapabilities)
 	if e != nil {
 		return e
@@ -205,6 +217,10 @@ func (s *Server) createKitOptions(req *api.SandboxCreate, sb *api.Sandbox) *api.
 	}
 	s.sandboxKits()[sb.Name] = &sandboxKitData{refs: refs, reject: reject}
 	sb.Kit = &api.SandboxKitSummary{Refs: kitRefNames(refs)}
+	if req.Template != nil && *req.Template != "" {
+		// The daemon accepts a template only with mixin kits.
+		sb.Kit.AgentBase, sb.Kit.AgentTemplate = ptr(true), req.Template
+	}
 	return nil
 }
 

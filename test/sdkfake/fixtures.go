@@ -94,6 +94,7 @@ func loadFixtures(fake *clienttest.Server) {
 
 	fake.Lock()
 	defer fake.Unlock()
+	fake.Models = map[string][]api.ModelInfo{"ollama": {{Name: "coder:30b", ContextWindow: ptr(65536)}, {Name: "tiny:latest"}}}
 	fake.CPUUsage[idClaude] = int64(42 * time.Second)
 	fake.Logs = map[string][]api.SandboxLogEntry{idClaude: {
 		{Source: api.LogSourceHelper, Time: &started, Message: "level=INFO msg=\"the sandbox runs\""},
@@ -172,8 +173,9 @@ func addApproval(fake *clienttest.Server, now time.Time) {
 	fake.Publish("approval.requested", a.Sandbox, toMap(a))
 }
 
-// tick sends a test network event at each interval, until ctx ends.
-func (d *daemon) tick(ctx context.Context, every time.Duration) {
+// tick sends a test network event at each interval, until ctx ends. With
+// agentStates, it also changes the state of an agent each time.
+func (d *daemon) tick(ctx context.Context, every time.Duration, agentStates bool) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -182,8 +184,21 @@ func (d *daemon) tick(ctx context.Context, every time.Duration) {
 			return
 		case now := <-t.C:
 			d.step(now)
+			if agentStates {
+				d.stepAgent()
+			}
 		}
 	}
+}
+
+// stepAgent changes the state of the agent of the sandbox sdk-claude, and
+// sends its agent.state event.
+func (d *daemon) stepAgent() {
+	state := api.AgentStateWorking
+	if d.n%2 == 0 {
+		state = api.AgentStateFinished
+	}
+	d.fake.SetAgentState(idClaude, api.AgentStatus{State: state})
 }
 
 // step adds one network record, and sends its network.decision event.

@@ -14,14 +14,14 @@ import (
 )
 
 func TestValidateUpstreamProxy(t *testing.T) {
-	for _, ok := range []string{"", "http://proxy.corp:3128", "https://proxy.corp", "HTTP://user:pw@proxy.corp:8080"} {
+	for _, ok := range []string{"", "http://proxy.corp:3128", "https://proxy.corp", "HTTP://user:pw@proxy.corp:8080", "socks5://proxy.corp:1080", "socks5h://user:pw@proxy.corp:1080"} {
 		s := Defaults()
 		s.Network.UpstreamProxy = ok
 		if err := s.Validate(); err != nil {
 			t.Errorf("%q: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks5://proxy.corp:1080", "socks5h://proxy.corp:1080", "http://", "://x", "http://user:secret@:3128"} {
+	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks4://proxy.corp:1080", "socks5h://user@proxy.corp:1080", "socks5h://:secret@proxy.corp:1080", "http://", "://x", "http://user:secret@:3128"} {
 		s := Defaults()
 		s.Network.UpstreamProxy = bad
 		err := s.Validate()
@@ -70,7 +70,7 @@ func TestReloadKeepsOldSettingsForBadProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks5://proxy.corp:1080"} {
+	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks4://proxy.corp:1080"} {
 		if err := os.WriteFile(p, []byte("network:\n  upstream_proxy: "+bad+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -691,6 +691,33 @@ func TestSetMCPGateway(t *testing.T) {
 			if strings.Contains(tc.in, "# my settings") && !strings.Contains(data, "# my settings") {
 				t.Fatalf("%s: comment lost:\n%s", tc.name, data)
 			}
+		}
+	}
+}
+
+// SetAgentConfig writes agent_config, keeps the other keys, and refuses a
+// value that Load would refuse.
+func TestSetAgentConfig(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(p, []byte("backend: gvisor # pinned\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{AgentConfigShare, AgentConfigOff} {
+		if err := l.SetAgentConfig(v); err != nil {
+			t.Fatal(err)
+		}
+		s, data := loadFile(t, p)
+		if l.Get().AgentConfig != v || s.AgentConfig != v || !strings.Contains(data, "# pinned") {
+			t.Errorf("%s: %q, the file has %q", v, l.Get().AgentConfig, data)
+		}
+	}
+	for _, v := range []string{"", "yes"} {
+		if err := l.SetAgentConfig(v); err == nil || l.Get().AgentConfig != AgentConfigOff {
+			t.Errorf("%q: %v, now %q", v, err, l.Get().AgentConfig)
 		}
 	}
 }

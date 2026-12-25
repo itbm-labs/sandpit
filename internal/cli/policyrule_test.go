@@ -29,7 +29,7 @@ func TestPolicyRuleURL(t *testing.T) {
 		// A path that ends with a slash is for all paths below it.
 		{[]string{"allow", "http", "https://api.example.com/repos/", "--method", "GET"}, "api.example.com:443", "/repos/**", "the method GET and the path /repos/** can now go to"},
 		{[]string{"deny", "http", "https://api.example.com/admin/"}, "api.example.com:443", "/admin/**", ""},
-		{[]string{"allow", "network", "https://api.example.com/v1/"}, "api.example.com:443", "", "sandpit policy allow http api.example.com:443 --path '/v1/**'"},
+		{[]string{"allow", "network", "https://api.example.com/v1/"}, "api.example.com:443", "", "sandpit policy allow http api.example.com:443 --path " + shellQuoted("/v1/**")},
 	} {
 		h.mustRun(0, append([]string{"policy"}, tt.args...)...)
 		var got api.PolicyRuleCreate
@@ -68,13 +68,13 @@ func TestPolicyRuleNoKind(t *testing.T) {
 		want string
 	}{
 		{[]string{"allow", "api.stripe.com"}, "Run: sandpit policy allow network api.stripe.com\n"},
-		{[]string{"allow", "api.stripe.com,*.b.example", "--sandbox", "box"}, "Run: sandpit policy allow network api.stripe.com '*.b.example' --sandbox box\n"},
+		{[]string{"allow", "api.stripe.com,*.b.example", "--sandbox", "box"}, "Run: sandpit policy allow network api.stripe.com " + shellQuoted("*.b.example") + " --sandbox box\n"},
 		{[]string{"allow", "https://me:hunter2@api.stripe.com/v1"}, "Run: sandpit policy allow network api.stripe.com:443\n"},
 		{[]string{"deny", "10.0.0.1:22"}, "Run: sandpit policy deny network 10.0.0.1:22\n"},
-		{[]string{"allow", "api.github.com", "--method", "GET", "--path", "/repos/**"}, "Run: sandpit policy allow http api.github.com --method GET --path '/repos/**'\n"},
+		{[]string{"allow", "api.github.com", "--method", "GET", "--path", "/repos/**"}, "Run: sandpit policy allow http api.github.com --method GET --path " + shellQuoted("/repos/**") + "\n"},
 		{[]string{"allow", "playwright", "rust"}, "Run: sandpit policy allow group playwright rust\n"},
 		{[]string{"allow", "localhost"}, "Run: sandpit policy allow network localhost\n"},
-		{[]string{"allow", "dns", "a.com"}, `unknown rule kind "dns": use network, http or group`},
+		{[]string{"allow", "dns", "a.com"}, `unknown rule kind "dns": use network, http, group or github-repo`},
 		{[]string{"deny", "playwright"}, `unknown rule kind "playwright": use network or http`},
 	} {
 		if code := h.run(append([]string{"policy"}, tt.args...)...); code != 125 || !strings.Contains(h.errs(), tt.want) || strings.Contains(h.errs(), "hunter2") {

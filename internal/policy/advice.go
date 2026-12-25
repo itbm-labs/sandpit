@@ -87,10 +87,18 @@ func (e *Engine) RuleWarnings(r Rule) []string {
 			continue
 		}
 		if c.Kind == KindNetwork && p.IsIP() && p.Prefix.Addr().IsLoopback() {
-			add("%s is an address of the sandbox itself. For a service on the host, allow %s, and use this name in the sandbox.", p.Raw, hostServiceExample(p.Port))
+			// The gateway and its MCP servers use the address on the host.
+			// Most programs connect to it with no proxy (NO_PROXY).
+			add("The rule opens %s on the host, for example for an MCP server. But a program in the sandbox that connects to this address reaches the sandbox itself. For such a program, allow %s, and use this name in the sandbox.", p.Raw, hostServiceExample(p.Port))
 		}
-		if c.Kind == KindHTTP && !st.mayReach(r.Sandbox, p) && !e.impl.approvalsOn(st) {
+		if c.Kind != KindHTTP || e.impl.approvalsOn(st) {
+			continue
+		}
+		switch st.reachOf(r.Sandbox, p) {
+		case reachNone:
 			add("No rule allows connections to %s, so this http rule has no effect. To allow the connections, run: sandpit policy allow network %s%s", p.Raw, shellPattern(p.Raw), scope)
+		case reachAddress:
+			add("No rule names %s, so this http rule has an effect only when the name has an address that a rule allows. To allow the connections to the name, run: sandpit policy allow network %s%s", p.Raw, shellPattern(p.Raw), scope)
 		}
 	}
 	return out
@@ -189,21 +197,36 @@ func coversAll(q, p *Pattern) bool {
 	return false
 }
 
-// mayReach tells if a network allow rule can match a destination of the
+// A reach tells how the network allow rules can match a destination.
+type reach int
+
+const (
+	reachNone    reach = iota // No rule matches.
+	reachAddress              // Only a rule for an address or a range can match a host name.
+	reachRule                 // A rule matches.
+)
+
+// reachOf tells how a network allow rule can match a destination of the
 // pattern p. For a global rule (an empty sandbox), a rule of any sandbox
 // counts, because the global rule applies there too.
-func (st *state) mayReach(sandbox string, p *Pattern) bool {
+func (st *state) reachOf(sandbox string, p *Pattern) reach {
 	if p.Wildcard != "" || st.effectivePreset() == PresetAllowAll {
-		return true
+		return reachRule
 	}
-	found := false
+	best := reachNone
+	// check returns false when no other rule can change the result.
 	check := func(r *cRule) bool {
 		if r.Action != Allow || r.Kind != KindNetwork {
 			return true
 		}
 		for i := range r.pats {
-			if overlaps(&r.pats[i], p) {
-				found = true
+			q := &r.pats[i]
+			switch {
+			case !overlaps(q, p):
+			case q.IsIP() && !p.IsIP():
+				best = max(best, reachAddress)
+			default:
+				best = reachRule
 				return false
 			}
 		}
@@ -211,35 +234,35 @@ func (st *state) mayReach(sandbox string, p *Pattern) bool {
 	}
 	st.eachRule(sandbox, check)
 	if sandbox != "" {
-		if k := st.kitOf(sandbox); !found && k != nil {
+		if k := st.kitOf(sandbox); best != reachRule && k != nil {
 			for _, r := range k.active().rules {
 				if !check(r) {
 					break
 				}
 			}
 		}
-		return found
+		return best
 	}
 	for _, r := range st.file {
-		if found || !r.each(check) {
-			return true
+		if best == reachRule || !r.each(check) {
+			return reachRule
 		}
 	}
 	for _, list := range st.template {
 		for _, r := range list {
 			if !check(r) {
-				return true
+				return reachRule
 			}
 		}
 	}
 	for _, k := range st.kit {
 		for _, r := range k.active().rules {
 			if !check(r) {
-				return true
+				return reachRule
 			}
 		}
 	}
-	return found
+	return best
 }
 
 // overlaps tells if the pattern q can match a destination of the exact

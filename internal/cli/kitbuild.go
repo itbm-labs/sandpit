@@ -64,11 +64,14 @@ const (
 // script writes a Docker configuration file with that storage driver
 // first (kitSetStorage). When the engine uses the classic image store,
 // the docker driver of buildx cannot write an OCI layout, so the script
-// makes a builder with the docker-container driver.
+// makes a builder with the docker-container driver, or uses the one of an
+// earlier build in the same builder sandbox.
 const kitBuildScript = `set -e
 file="$1"; syntax="$2"; storage="$3"; shift 3
 if [ -n "$storage" ] && [ ! -e /var/run/docker.pid ]; then
-  if [ -e /etc/docker/daemon.json ]; then
+  if grep -qs '^{"storage-driver": "'"$storage"'"}$' /etc/docker/daemon.json; then
+    : # An earlier build in this builder wrote it.
+  elif [ -e /etc/docker/daemon.json ]; then
     echo "The builder template has /etc/docker/daemon.json, so Docker keeps its storage driver." >&2
   else
     mkdir -p /etc/docker
@@ -76,8 +79,11 @@ if [ -n "$storage" ] && [ ! -e /var/run/docker.pid ]; then
   fi
 fi
 if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter; then
-  echo "The Docker Engine of the builder uses the classic image store. Making a BuildKit container builder..." >&2
-  docker buildx create --name sandpit-kit --driver docker-container --bootstrap --use >/dev/null
+  if ! docker buildx use sandpit-kit 2>/dev/null; then
+    echo "The Docker Engine of the builder uses the classic image store. Making a BuildKit container builder..." >&2
+    docker buildx create --name sandpit-kit --driver docker-container --use >/dev/null
+  fi
+  docker buildx inspect --bootstrap sandpit-kit >/dev/null
 fi
 docker buildx build --progress=plain -f "/work/$file" --build-arg "BUILDKIT_SYNTAX=$syntax" \
   --provenance=false --sbom=false --output type=oci,dest=` + builderImage + `,tar=true "$@" /work`
@@ -95,17 +101,20 @@ const kitSetStorage = "native"
 type kitBuildOpts struct {
 	// dir is the kit folder or the descriptor file, as the user gave it.
 	dir string
+	// commit is the commit of a Git source, or "" (kitgit.go).
+	commit string
+	// cache is kitFolder.cache.
+	cache []string
 	// tag is the reference of the kit, or "" for the default reference
-	// (kits.BuildRef).
+	// (kitTag).
 	tag string
 	// args are the build arguments, by the names of the kit arguments.
 	args map[string]string
 	// layout is the folder for a copy of the kit as an OCI layout, or "".
 	layout string
-	// base is the template of the builder sandbox. baseSet tells that the
-	// user gave it.
+	// base is the template of the builder sandbox, or "" for the default
+	// (builderTemplate).
 	base    string
-	baseSet bool
 	keep    bool
 	noCache bool
 }
@@ -126,21 +135,29 @@ func (a *app) kitBuildCmd() *cobra.Command {
 	var o kitBuildOpts
 	var argList []string
 	cmd := &cobra.Command{
-		Use:   "build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR",
+		Use:   "build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR|URL",
 		Short: "Build a kit from a kit folder",
 		Long: `Build builds a kit image from the kit folder DIR, so that the host needs no
 Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
 folder, build uses NAME.yaml, where NAME is the name of the folder. If that
 file does not exist, build uses the only descriptor in the folder.
 
+For a kit in a Git repository, give a URL: https://HOST/PATH#REF or
+https://HOST/PATH#ref=REF&path=FOLDER (also with ssh://, or git@HOST:PATH).
+REF is a branch, a tag or a full commit. Build gets the commit with the git
+program and your logins, and runs nothing of the repository on this
+computer. Only a full commit always gives the same kit. The reference of
+the kit is then sandpit.invalid/kit/NAME:COMMIT-HASH.
+
 Build makes a builder sandbox from the base template, copies DIR into it
 and runs docker buildx build with the kit frontend of the Kit
 Specification. The frontend builds the content recipe, checks the kit and
 adds the descriptor to the image. A set (kind: set) gets the kits that it
 names and becomes one workload or mixin kit. Then build copies the kit out
-to this computer and sends it to the kit store of the daemon. At the end it
-removes the builder sandbox. The builder sandbox uses the network policy of
-the host, so the policy must allow Docker Hub (for the frontend) and the
+to this computer and sends it to the kit store of the daemon. The daemon
+keeps the builder sandbox with the build cache for the next build of DIR
+(see sandpit template cache). The builder sandbox uses the network policy
+of the host, so the policy must allow Docker Hub (for the frontend) and the
 registries of the images that the kit uses.
 
 Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
@@ -160,21 +177,26 @@ org.opencontainers.image.ref.name names the kit with the reference of -t, or
 with the default reference. Tools that read the layout find the kit by this
 name, for example kit-tck validate --layout OUT NAME.
 
-You can also give a kit folder to --kit of run, create and recreate, and
-to kit inspect and kit grant. The command then builds the folder first.`,
+You can also give a kit folder or a Git URL to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the kit first.`,
 		Example: `  sandpit kit build ./hello
   sandpit kit build -t my-kit:1 --arg greeting=there ./hello
   sandpit kit build --layout ./out ./team
+  sandpit kit build "https://github.com/acme/kits#ref=v1&path=lint"
   sandpit run shell --kit ./hello,greeting=there`,
-		Args: exactArgs(1, "one kit folder DIR"),
+		Args: exactArgs(1, "one kit folder DIR or one Git URL"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o.dir = args[0]
-			o.baseSet = flagChanged(cmd.Flags(), "base")
 			parsed, err := parseKitBuildArgs(cmd, argList)
 			if err != nil {
 				return err
 			}
 			o.args = parsed
+			from, err := a.openKitFolder(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			defer from.clean()
+			o.dir, o.commit, o.cache = from.dir, from.commit, from.cache
 			res, err := a.buildKit(cmd, o)
 			if err != nil {
 				return err
@@ -186,9 +208,9 @@ to kit inspect and kit grant. The command then builds the folder first.`,
 	fs.StringVarP(&o.tag, "tag", "t", "", "reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH)")
 	fs.StringArrayVar(&argList, "arg", nil, "build argument of the kit NAME=VALUE (repeatable)")
 	fs.StringVar(&o.layout, "layout", "", "also write the kit as an OCI layout to the folder OUT on this computer")
-	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default")
+	fs.StringVar(&o.base, "base", "", baseFlagHelp)
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
-	fs.BoolVar(&o.noCache, "no-cache", false, "build again, also when the kit store has the kit of an earlier build")
+	fs.BoolVar(&o.noCache, "no-cache", false, "build again with no build cache, also when the kit store has the kit of an earlier build")
 	return cmd
 }
 
@@ -290,7 +312,7 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 	key := kits.BuildKey(digest, src.File, o.args)
 	tag := o.tag
 	if tag == "" {
-		tag = kits.BuildRef(src.Stem, key)
+		tag = kitTag(src.Stem, key, o.commit)
 	}
 	ref, err := kitBuildRef(tag)
 	if err != nil {
@@ -306,8 +328,12 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
-	if !o.baseSet {
-		o.base = a.settingsFor(ctx, c).BaseImage()
+	setting := ""
+	if o.base == "" {
+		setting = a.settingsFor(ctx, c).BaseImage()
+	}
+	if o.base, err = builderTemplate(cmd, o.base, setting); err != nil {
+		return nil, err
 	}
 	unlock, err := a.lockKitBuild(ctx, cacheKey, src.Dir)
 	if err != nil {
@@ -324,23 +350,28 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 		}
 	}
 
+	project := []string{src.Dir}
+	if o.cache != nil {
+		project = o.cache
+	}
+	storage, cache := "", projectCache(cacheDocker, project[0], project[1:]...)
+	if src.Kind() == spec.KindSet {
+		storage, cache = kitSetStorage, projectCache(cacheDockerNative, project[0], project[1:]...)
+	}
 	job := buildJob{
-		base: o.base,
-		tag:  ref,
-		want: ref,
-		keep: o.keep,
-		tool: "docker buildx build",
+		base:  o.base,
+		tag:   ref,
+		want:  ref,
+		keep:  o.keep,
+		cache: cache,
+		tool:  "docker buildx build",
 		prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
-			if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work"}, false); err != nil {
-				return nil, fmt.Errorf("prepare the builder: %w", err)
+			if err := a.prepareBuilder(ctx, c, name, "mkdir", "-p", "/work"); err != nil {
+				return nil, err
 			}
 			a.infof("Copying the kit folder %s...", clean(src.Dir))
 			if err := a.sendTar(ctx, c, name, src.Dir, ".", "/work"); err != nil {
 				return nil, fmt.Errorf("copy the kit folder: %w", err)
-			}
-			storage := ""
-			if src.Kind() == spec.KindSet {
-				storage = kitSetStorage
 			}
 			shArgs := []string{"sh", "-c", kitBuildScript, "sh", src.File, kits.Frontend, storage}
 			names := make([]string, 0, len(o.args))
@@ -350,6 +381,9 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 			slices.Sort(names)
 			for _, k := range names {
 				shArgs = append(shArgs, "--build-arg", k+"="+o.args[k])
+			}
+			if o.noCache {
+				shArgs = append(shArgs, "--no-cache")
 			}
 			return shArgs, nil
 		},
@@ -722,17 +756,18 @@ func setKitLayoutName(raw []byte, name kitLayoutName) ([]byte, error) {
 	return json.Marshal(idx)
 }
 
-// folderKit builds the kit folder of a --kit value, and returns the
+// folderKit builds the kit folder or the Git source of a --kit value, and returns the
 // value for the daemon: the reference of the kit, and the arguments that
 // are not build arguments. The build arguments of the folder go to the
 // build.
 func (a *app) folderKit(cmd *cobra.Command, k api.KitRefArgs) (api.KitRefArgs, error) {
-	o := kitBuildOpts{dir: k.Ref, args: map[string]string{}}
-	dir, err := a.hostPath(k.Ref)
+	from, err := a.openKitFolder(cmd.Context(), k.Ref)
 	if err != nil {
 		return k, err
 	}
-	src, err := kits.OpenFolder(dir)
+	defer from.clean()
+	o := kitBuildOpts{dir: from.dir, commit: from.commit, cache: from.cache, args: map[string]string{}}
+	src, err := kits.OpenFolder(from.dir)
 	if err != nil {
 		return k, &cmdError{msg: err.Error(), hint: "Give a kit folder with a kit descriptor, or a kit reference."}
 	}

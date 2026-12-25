@@ -339,13 +339,14 @@ func TestUnavailableAgent(t *testing.T) {
 	}
 }
 
-// TestAdapterAgents checks that a sandbox can use the agents copilot,
-// opencode and kiro, with the services, rules and environment of their
-// adapters.
+// TestAdapterAgents checks that a sandbox can use the agents after Claude
+// Code, Codex and Gemini CLI, with the services, rules and environment of
+// their adapters.
 func TestAdapterAgents(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
-	for _, name := range []string{"copilot", "opencode", "kiro"} {
+	names := []string{"copilot", "opencode", "kiro", "antigravity", "cursor", "droid", "goose", "grok", "pi"}
+	for _, name := range names {
 		ag, _ := agents.Lookup(name)
 		sb := te.create(CreateRequest{Agent: name, Workspace: ws, Template: "oci-layout:" + te.layout + ":shell"})
 		te.mi.mu.Lock()
@@ -356,7 +357,7 @@ func TestAdapterAgents(t *testing.T) {
 			t.Errorf("%s: agent %q, state %+v", name, sb.Agent, got)
 		}
 	}
-	if total, _ := te.m.Counts(); total != 3 {
+	if total, _ := te.m.Counts(); total != len(names) {
 		t.Fatalf("%d sandboxes", total)
 	}
 }
@@ -374,8 +375,8 @@ func TestValidationErrors(t *testing.T) {
 		code string
 		hint string
 	}{
-		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
-		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
+		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
+		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
 		{"relative workspace", CreateRequest{Agent: "claude", Workspace: "rel/path"}, CodeInvalid, ""},
 		{"missing workspace", CreateRequest{Agent: "claude", Workspace: filepath.Join(ws, "nope")}, CodeInvalid, ""},
 		{"file workspace", CreateRequest{Agent: "claude", Workspace: file}, CodeInvalid, ""},
@@ -447,6 +448,44 @@ func TestBackendCheckCached(t *testing.T) {
 	}
 }
 
+// TestCheckBackend checks that a create uses the result of the check for the
+// system information, and not an older bad result.
+func TestCheckBackend(t *testing.T) {
+	te := newTestEnv(t)
+	set := func(c backend.Check) {
+		te.drv.mu.Lock()
+		te.drv.check = c
+		te.drv.mu.Unlock()
+	}
+	good := te.drv.check
+	set(backend.Check{Name: "gvisor", Reason: "runsc is missing"})
+	req := CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "w")}
+	if c := te.m.CheckBackend(bg, "gvisor"); c.Available {
+		t.Fatalf("check: %+v", c)
+	}
+	_, err := te.m.Create(bg, req)
+	wantCode(t, err, CodeUnavailable)
+
+	set(good)
+	if c := te.m.CheckBackend(bg, "gvisor"); !c.Available {
+		t.Fatalf("check after the correction: %+v", c)
+	}
+	n := te.drv.checks.Load()
+	te.create(req)
+	if got := te.drv.checks.Load(); got != n {
+		t.Errorf("the create ran %d more checks", got-n)
+	}
+	// A check that began before the call can have an old result, so the call
+	// starts its own.
+	te.m.CheckBackend(bg, "gvisor")
+	if got := te.drv.checks.Load(); got != n+1 {
+		t.Errorf("%d checks, want %d", got, n+1)
+	}
+	if c := te.m.CheckBackend(bg, "none"); c.Available || c.Name != "none" || c.Reason == "" {
+		t.Errorf("an unknown backend: %+v", c)
+	}
+}
+
 func TestGuestConfig(t *testing.T) {
 	te := newTestEnv(t)
 	if err := te.sec.Set(secrets.ScopeGlobal, "anthropic", []byte("sk-ant-real")); err != nil {
@@ -457,7 +496,8 @@ func TestGuestConfig(t *testing.T) {
 		Agent:     "claude",
 		Workspace: ws,
 		Start:     true,
-		Env:       map[string]string{"USER_VAR": "u", "FROM_LABEL": "user wins", "SANDPIT": "0", "SANDPIT_SANDBOX": "x"},
+		Env: map[string]string{"USER_VAR": "u", "FROM_LABEL": "user wins", "SANDPIT": "0", "SANDPIT_SANDBOX": "x",
+			"IS_SANDBOX": "", "SANDBOX_NAME": "x", "SANDBOX_ID": "x", "WORKSPACE_DIR": "/x"},
 		AgentArgs: []string{"--model", "opus"},
 	})
 	spec := te.drv.spec(sb.ID)
@@ -475,13 +515,21 @@ func TestGuestConfig(t *testing.T) {
 		"HTTPS_PROXY":         netconf.ProxyURL,
 		"http_proxy":          netconf.ProxyURL,
 		"https_proxy":         netconf.ProxyURL,
-		"NO_PROXY":            netconf.NoProxy,
-		"no_proxy":            netconf.NoProxy,
+		"NO_PROXY":            netconf.NoProxyDocker,
+		"no_proxy":            netconf.NoProxyDocker,
+		"TZ":                  "Asia/Tokyo",
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
-		// The built-in claude adapter sets this one.
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		// The built-in claude adapter sets these.
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":             "1",
+		"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+		"CLAUDE_CODE_PLUGIN_PREFER_HTTPS":                      "1",
+		"ENABLE_CLAUDEAI_MCP_SERVERS":                          "false",
+		// The variables that name the sandbox win over the user.
 		"IS_SANDBOX":      "1",
+		"SANDBOX_NAME":    sb.Name,
+		"SANDBOX_ID":      sb.ID,
+		"WORKSPACE_DIR":   ws,
 		"FROM_LABEL":      "user wins",
 		"USER_VAR":        "u",
 		"SANDPIT":         "1",

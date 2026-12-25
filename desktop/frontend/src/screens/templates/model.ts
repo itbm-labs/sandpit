@@ -8,7 +8,24 @@ import { cleanText, Limits } from "../../lib/text.ts";
 import type { api, BuildInfo, BuildRequest } from "../../lib/services.ts";
 
 /** OfficialTemplates are the agent templates that the CLI can build (templates/embed.go). */
-export const OfficialTemplates = ["claude-code", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode"] as const;
+export const OfficialTemplates = [
+  "antigravity",
+  "claude-code",
+  "codex",
+  "copilot",
+  "cursor",
+  "docker-agent",
+  "droid",
+  "gemini",
+  "goose",
+  "grok",
+  "kiro",
+  "opencode",
+  "pi",
+] as const;
+
+/** DefaultOfficialTemplate is the official template that the build dialog selects first. */
+export const DefaultOfficialTemplate: (typeof OfficialTemplates)[number] = "claude-code";
 
 /** BaseLabel is the label of a saved template: the reference of its base. */
 export const BaseLabel = "org.opencontainers.image.base.name";
@@ -46,6 +63,18 @@ export function splitTemplates(list: readonly api.Template[]): { pulled: api.Tem
     pulled: sorted.filter((t) => baseOf(t) === ""),
     saved: sorted.filter((t) => baseOf(t) !== ""),
   };
+}
+
+/**
+ * spaceOf returns the disk space of a template, and the part of it that
+ * other templates also use. A removal frees the difference. An older daemon
+ * gives only the sizes of the root file system and the base disk.
+ */
+export function spaceOf(t: api.Template): { disk: number; shared: number } {
+  if (typeof t.disk_bytes !== "number") {
+    return { disk: t.size_bytes + (t.base_disk_bytes ?? 0), shared: 0 };
+  }
+  return { disk: t.disk_bytes, shared: Math.min(t.shared_bytes ?? 0, t.disk_bytes) };
 }
 
 /** shortDigest returns the first 12 hex characters of a digest. */
@@ -328,8 +357,11 @@ export interface OpView {
  * warnings of the sandbox before the save.
  */
 export function saveWarnings(sb: api.Sandbox | null | undefined, known: readonly string[]): string[] {
-  const list = Array.isArray(sb?.warnings) ? sb.warnings : [];
-  return list.filter((w): w is string => typeof w === "string" && w !== "" && !known.includes(w)).slice(0, 20);
+  return warningList(sb?.warnings).filter((w) => !known.includes(w)).slice(0, 20);
+}
+
+function warningList(list: unknown): string[] {
+  return Array.isArray(list) ? list.filter((w): w is string => typeof w === "string" && w !== "") : [];
 }
 
 /** progressOf returns the progress text of an operation event, or "". */

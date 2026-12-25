@@ -11,7 +11,7 @@ import (
 )
 
 // A user can cancel a template pull that waits for the registry.
-func TestCancelTemplatePull(t *testing.T) {
+func TestCancelRegistryPull(t *testing.T) {
 	te := newTestEnv(t)
 	ref := stallServer(t) + "/stall/img:1"
 	op := te.started(te.m.PullTemplate(bg, ref))

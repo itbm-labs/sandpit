@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // maxErrors is the largest number of errors that Validate returns.
@@ -83,7 +85,7 @@ func (v *validator) add(field, format string, args ...any) {
 	if len(v.errs) >= maxErrors {
 		return
 	}
-	v.errs = append(v.errs, &Error{File: v.f.Path, Pos: v.f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)})
+	v.errs = append(v.errs, newError(v.f.Path, v.f.posOf(field), field, format, args...))
 }
 
 // posOf returns the position of a field. For a field that the file does
@@ -234,6 +236,9 @@ func (v *validator) spec(s *Spec, field string) {
 	if s.Template != "" && v.text(field+".template", s.Template, maxShortText, false) && strings.ContainsAny(s.Template, " \t") {
 		v.add(field+".template", "the template must have no spaces")
 	}
+	if s.Devcontainer != "" {
+		v.text(field+".devcontainer", s.Devcontainer, maxText, false)
+	}
 	// The file does not know the driver plug-ins of the daemon, so it
 	// accepts each name that can be a plug-in name. The create then
 	// tells when the daemon has no such backend.
@@ -243,6 +248,7 @@ func (v *validator) spec(s *Spec, field string) {
 	v.resources(s.Resources, field+".resources")
 	v.mounts(s, field+".mounts")
 	v.shadows(s, field+".shadows")
+	v.caches(s, field+".caches")
 	v.env(s, field+".env")
 	if len(s.AgentArgs) > maxAgentArgs {
 		v.add(field+".agent_args", "the entry has %d agent arguments; the limit is %d", len(s.AgentArgs), maxAgentArgs)
@@ -255,11 +261,13 @@ func (v *validator) spec(s *Spec, field string) {
 	v.secrets(s, field+".secrets")
 	v.sshAgent(s, field+".ssh_agent")
 	v.mcpSelect(s, field+".mcp")
+	v.kits(s, field)
 	if s.Display != "" {
 		if _, err := display.ParseSize(s.Display); err != nil {
 			v.add(field+".display", "%s", err.Error())
 		}
 	}
+	v.model(s, field+".model")
 	if len(s.Setup) > MaxSetupLines {
 		v.add(field+".setup", "the entry has %d setup lines; the limit is %d", len(s.Setup), MaxSetupLines)
 	}
@@ -332,10 +340,13 @@ func (v *validator) mounts(s *Spec, field string) {
 		switch {
 		case m.Target == "":
 			v.add(sub+".target", "the mount has no target")
-		case !strings.HasPrefix(m.Target, "/"):
-			v.add(sub+".target", "the target %s must be an absolute guest path", quote(m.Target, 128))
+		case !strings.HasPrefix(m.Target, "/") && !strings.HasPrefix(m.Target, "~/"):
+			v.add(sub+".target", "the target %s must be an absolute guest path, or start with ~/ for the home folder of the sandbox", quote(m.Target, 128))
 		case v.text(sub+".target", m.Target, maxText, false):
-			t := path.Clean(m.Target)
+			t := cleanTarget(m.Target)
+			if t == "~/" {
+				v.add(sub+".target", "a mount cannot cover the home folder of the sandbox")
+			}
 			if targets[t] {
 				v.add(sub+".target", "another mount has the target %s", quote(t, 128))
 			}
@@ -362,10 +373,33 @@ func (v *validator) shadows(s *Spec, field string) {
 		if !v.text(sub, sh, maxText, false) {
 			continue
 		}
+		sh = strings.TrimSuffix(sh, ":file")
 		clean := path.Clean(filepath.ToSlash(sh))
 		if sh == "" || clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
-			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules", quote(sh, 128))
+			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules or .env", quote(sh, 128))
 		}
+	}
+}
+
+// caches checks the package caches. They belong to a project, so a sandbox
+// with no workspace cannot have them.
+func (v *validator) caches(s *Spec, field string) {
+	if len(s.Caches) == 0 {
+		return
+	}
+	if s.Mode == "mountless" {
+		v.add(field, "caches do not work in mountless mode; the sandboxes of one project share a cache, and a mountless sandbox has no project")
+	}
+	seen := map[string]bool{}
+	for i, c := range s.Caches {
+		sub := index(field, i)
+		switch {
+		case !api.PackageCacheName(c).Valid():
+			v.add(sub, "unknown cache %s: use npm, pip, uv, go, cargo, maven or gradle", quote(c, 64))
+		case seen[c]:
+			v.add(sub, "the cache %s is there two times", c)
+		}
+		seen[c] = true
 	}
 }
 
@@ -433,13 +467,10 @@ func (v *validator) env(s *Spec, field string) {
 }
 
 func (v *validator) ports(s *Spec, field string) {
-	if len(s.Ports) > portfwd.MaxMappings {
-		v.add(field, "the entry has %d ports; the limit is %d", len(s.Ports), portfwd.MaxMappings)
-	}
-	var seen []portfwd.Mapping
+	var seen []portfwd.Spec
 	for i, p := range s.Ports {
 		sub := index(field, i)
-		spec, err := portfwd.ParseSpec(p)
+		specs, err := portfwd.ParseSpec(p)
 		if err != nil {
 			var pe *portfwd.Error
 			if errors.As(err, &pe) && pe.Hint != "" {
@@ -449,15 +480,38 @@ func (v *validator) ports(s *Spec, field string) {
 			}
 			continue
 		}
-		m := spec.Mapping()
-		for _, o := range seen {
-			if o.Overlaps(m) {
-				v.add(sub, "the port %s overlaps the port %s", m.HostAddr(), o.HostAddr())
+		for _, spec := range specs {
+			if msg := portClash(seen, spec); msg != "" {
+				v.add(sub, "%s", msg)
 				break
 			}
 		}
-		seen = append(seen, m)
+		seen = append(seen, specs...)
 	}
+	if len(seen) > portfwd.MaxMappings {
+		v.add(field, "the entry has %d ports; the limit is %d", len(seen), portfwd.MaxMappings)
+	}
+}
+
+// portClash tells why p cannot be in the same entry as the ports of seen.
+// It returns "" when it can. Two ports with a host port must not overlap.
+// A port with a free host port must be the only port of its guest port and
+// host address, because the daemon gives such a port the host port that
+// the guest port already has.
+func portClash(seen []portfwd.Spec, p portfwd.Spec) string {
+	m := p.Mapping()
+	for _, o := range seen {
+		om := o.Mapping()
+		switch {
+		case p.HostPort != 0 && o.HostPort != 0:
+			if om.Overlaps(m) {
+				return fmt.Sprintf("the port %s overlaps the port %s", m.HostAddr(), om.HostAddr())
+			}
+		case om.HostIP == m.HostIP && om.GuestPort == m.GuestPort:
+			return fmt.Sprintf("the entry has the guest port %d two times, and one of them has no host port", m.GuestPort)
+		}
+	}
+	return ""
 }
 
 func (v *validator) hosts(field string, hosts []string) {
@@ -467,9 +521,25 @@ func (v *validator) hosts(field string, hosts []string) {
 			continue
 		}
 		if _, err := policy.ParsePattern(h); err != nil {
+			if host := urlHost(h); host != "" {
+				v.add(sub, "bad host pattern %s: it is a URL; give only the host: %s", quote(h, 128), host)
+				continue
+			}
 			v.add(sub, "bad host pattern %s: %s", quote(h, 128), cleanText(err.Error(), 256))
 		}
 	}
+}
+
+// urlHost returns the host pattern of a URL, or "".
+func urlHost(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	if _, err := policy.ParsePattern(u.Host); err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // loopback refuses the hosts of an allow rule that no rule can open, as the
@@ -481,6 +551,9 @@ func (v *validator) loopback(field string, hosts []string) {
 		}
 	}
 }
+
+// githubRules is the largest number of rules of one repository.
+const githubRules = 5
 
 // groups checks the names of groups of hosts.
 func (v *validator) groups(field string, names []string) {
@@ -577,7 +650,7 @@ func rulePathError(p string) string {
 
 func (v *validator) network(s *Spec, field string) {
 	n := s.Network
-	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP) + len(n.Groups); total > MaxRules {
+	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP) + len(n.Groups) + githubRules*len(n.GitHubRepos); total > MaxRules {
 		v.add(field, "the entry has %d network rules; the limit is %d", total, MaxRules)
 		return
 	}
@@ -585,6 +658,15 @@ func (v *validator) network(s *Spec, field string) {
 	v.loopback(field+".allow", n.Allow)
 	v.hosts(field+".deny", n.Deny)
 	v.groups(field+".groups", n.Groups)
+	for i, r := range n.GitHubRepos {
+		sub := index(field+".github_repos", i)
+		if !v.text(sub, r, maxShortText, false) {
+			continue
+		}
+		if _, err := ParseGitHubRepo(r); err != nil {
+			v.add(sub, "%s", cleanText(err.Error(), 256))
+		}
+	}
 	v.ruleConflicts(n, field)
 	for i, r := range n.HTTP {
 		sub := index(field+".http", i)
@@ -804,7 +886,7 @@ var mcpMessage = strings.NewReplacer("network_allow", "network.allow", "tools_al
 	"a remote server (http or sse)", "a server with a url")
 
 // mcpServer checks one MCP server of the file. The checks of the file come
-// first, with the keys of the file. Then mcpdef.Validate checks the
+// first, with the keys of the file. Then mcpdef.ValidateNew checks the
 // definition with the rules of the daemon.
 func (v *validator) mcpServer(m *MCPServer, field string) {
 	before := len(v.errs)
@@ -860,7 +942,7 @@ func (v *validator) mcpServer(m *MCPServer, field string) {
 	if len(v.errs) > before {
 		return
 	}
-	err := mcpdef.Validate(m.def())
+	err := mcpdef.ValidateNew(m.def())
 	var fe *mcpdef.FieldError
 	if err == nil || !errors.As(err, &fe) {
 		return

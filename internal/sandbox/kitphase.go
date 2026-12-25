@@ -99,6 +99,12 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 	if err != nil {
 		return nil, err
 	}
+	if tr.Config.AgentBase {
+		// The command of the agent, and never that of a kit.
+		m.mu.Lock()
+		launch = sb.startCommand(e.ag)
+		m.mu.Unlock()
+	}
 	tr.Config.Launch = launch
 	// The agent arguments of the sandbox go at the end of the workload
 	// command: after the interactive tail of lifecycle@1 (the handler of
@@ -124,7 +130,7 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 	}
 	kr := &kitRun{m: m, e: e, sb: sb, state: st, comp: comp, tr: tr, opts: opts}
 	if tpl != nil {
-		kr.rootfs = tpl.RootfsDir
+		kr.rootfs = tpl.Rootfs()
 	}
 	return kr, nil
 }
@@ -141,6 +147,23 @@ func kitStartEnv(tpl *templates.Template, comp *kits.Composition, sb *Sandbox) m
 	maps.Copy(env, comp.ContainerEnv)
 	maps.Copy(env, sb.Env)
 	return env
+}
+
+// kitImageEnv returns the environment of the image for a kit sandbox: the
+// items of the image, where the argument exports of the kits replace the
+// defaults (Kit Specification, SPEC-v3 §6.1). The environment of the sandbox
+// and of a request still wins. The exports are not in the composed image,
+// because their values can be private.
+func kitImageEnv(image []string, exports map[string]string) []string {
+	out := slices.DeleteFunc(image, func(item string) bool {
+		name, _, _ := strings.Cut(item, "=")
+		_, ok := exports[name]
+		return ok
+	})
+	for _, name := range slices.Sorted(maps.Keys(exports)) {
+		out = append(out, name+"="+exports[name])
+	}
+	return out
 }
 
 // imageEnv converts the NAME=VALUE items of an image configuration to a
@@ -308,9 +331,12 @@ func (m *manager) runKitPhases(ctx context.Context, e *entry, kr *kitRun, progre
 		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = state, msg, time.Time{} })
 		return xerr
 	}
+	m.sendKitSetup(ctx, rt, kr)
 	cur, _ := m.snapshot(e)
 	if !needsClone(cur) {
 		m.update(e, func(s *Sandbox) { s.State, s.Error = StateRunning, "" })
+	}
+	if !needsClone(cur) && !IsWithoutAgent(ctx) {
 		resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
 		if err != nil {
 			m.log.Warn("cannot start the agent session after the kits", "sandbox", sb.Name, "err", guestCallError(sb.Name, resp, err).Message)
@@ -440,8 +466,10 @@ func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op
 			if xerr := kitSkillFailure(sb, op, resp.Error); xerr != nil {
 				return xerr
 			}
-			// The error text of the guest can hold a hook output.
-			return newError(CodeInternal, "", "sandbox %s: the guest could not run %s", sb.Name, op)
+			// The error text of the guest can hold a hook output. The log of
+			// the sandbox tells the cause.
+			return newError(CodeInternal, "Look for the cause in the log of the sandbox: sandpit logs "+sb.Name+". Then make it again from its kits: sandpit recreate "+sb.Name,
+				"sandbox %s: the guest could not run %s", sb.Name, op)
 		}
 		return guestError(sb.Name, err)
 	}

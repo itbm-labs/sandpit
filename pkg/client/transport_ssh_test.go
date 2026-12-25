@@ -612,3 +612,24 @@ func TestSSHCommandArgs(t *testing.T) {
 		t.Error("a tcp:// host is accepted")
 	}
 }
+
+// WithSSHConnections permits more connections at the same time, for a client
+// that forwards ports.
+func TestWithSSHConnections(t *testing.T) {
+	srv := clienttest.New(t)
+	exe, log := useFakeSSHProxy(t, srv)
+	c, err := New("ssh://server"+remoteSocket, WithSSHCommand(exe), WithSSHConnections(maxSSHConns+2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxSSHConns + 2 {
+		s, err := c.Events(t.Context(), EventFilter{NoReconnect: true})
+		if err != nil {
+			t.Fatalf("stream %d: %v", i, err)
+		}
+		defer s.Close()
+	}
+	if n := len(fakeSSHRuns(t, log)); n != maxSSHConns+2 {
+		t.Errorf("%d ssh runs, want %d", n, maxSSHConns+2)
+	}
+}

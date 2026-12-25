@@ -181,7 +181,10 @@ func (g *gvplug) Info(_ context.Context, h driverplugin.Host) (driverplugin.Info
 	g.mu.Lock()
 	g.host, g.drv = h, drv
 	g.mu.Unlock()
-	return driverplugin.Info{Kind: driverplugin.KindContainer, Version: version.String()}, nil
+	return driverplugin.Info{
+		Kind: driverplugin.KindContainer, Version: version.String(),
+		Capabilities: []driverplugin.Capability{driverplugin.CapShadowFile},
+	}, nil
 }
 
 // driver returns the gVisor driver and the host. It fails before Info.
@@ -378,7 +381,7 @@ func toBackendSpec(s *driverplugin.Spec) (*backend.Spec, error) {
 		out.Mounts = append(out.Mounts, backend.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: m.ReadOnly, Review: m.Review})
 	}
 	for _, sh := range s.Shadows {
-		out.Shadows = append(out.Shadows, backend.Shadow{GuestPath: sh.GuestPath, HostDir: sh.HostDir})
+		out.Shadows = append(out.Shadows, backend.Shadow{GuestPath: sh.GuestPath, HostDir: sh.HostDir, File: sh.File})
 	}
 	for _, r := range s.ReviewPrune {
 		out.ReviewPrune = append(out.ReviewPrune, guestproto.ReviewPrune{Path: r.Path, Type: r.Type, SHA256: r.SHA256, Link: r.Link})

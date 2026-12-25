@@ -134,6 +134,7 @@ func apiOrgConstraints(c *orgpolicy.Constraints) *api.OrgConstraints {
 		ImportEnv:             apiOrgSwitch(c.ImportEnv),
 		KitsAllowed:           slicePtr(c.KitsAllowed),
 		DeniedKitCapabilities: slicePtr(c.DeniedKitCapabilities),
+		SignedImages:          slicePtr(c.SignedImages()),
 		Sinks:                 slicePtr(c.SinkNames()),
 	}
 	if c.NoKits {

@@ -42,10 +42,13 @@ var (
 
 const uninstallHelp = `removes all that Sandpit keeps for your user:
 
-  - the sandboxes and their disks
+  - the sandboxes, their disks and their checkpoints
   - the templates, the kits and their volumes, and the registry mirror
+  - the package caches, and the tasks and their results
   - the secrets, also the ones in the keychain
-  - the settings, the policy, the API tokens and the saved hosts
+  - the settings, the agent files, the policy, the API tokens and the
+    saved hosts
+  - the conversation history and the token counts
   - the user service of the daemon, and the Include line of sandpit editor
     in ~/.ssh/config
   - the logs, and the folders of Sandpit
@@ -87,6 +90,13 @@ type uninstallPlan struct {
 	// offline has the names from the state files.
 	daemon    bool
 	sandboxes []api.Sandbox
+	// builders are the builder sandboxes: the build cache, and the builds
+	// that run now.
+	builders []api.Sandbox
+	// lost is what the remove of sandboxes takes away, and tasks are the
+	// tasks that did not end.
+	lost      losses
+	tasks     []api.Task
 	offline   []string
 	templates int
 	volumes   int
@@ -182,6 +192,15 @@ func (a *app) planUninstall(ctx context.Context, c *client.Client, dryRun bool) 
 		if plan.sandboxes, err = c.ListSandboxes(ctx, nil); err != nil {
 			return nil, err
 		}
+		if plan.lost, err = a.lossesWith(ctx, c, plan.sandboxes); err != nil {
+			return nil, err
+		}
+		if plan.builders, err = listBuilders(ctx, c); err != nil {
+			return nil, err
+		}
+		if plan.tasks, err = activeTasks(ctx, c); err != nil {
+			return nil, err
+		}
 		if u, err := c.DiskUsage(ctx); err == nil {
 			plan.bytes = u.TotalBytes
 			if u.Volumes != nil {
@@ -250,18 +269,33 @@ func (p *uninstallPlan) lines() []string {
 	switch {
 	case len(p.sandboxes) > 0:
 		add("%s with the disks: %s", plural(len(p.sandboxes), "sandbox"), someNames(sandboxNames(p.sandboxes)))
-		l := lossesOf(p.sandboxes)
+		l := p.lost
 		if len(l.running) > 0 {
 			more("Running now: %s.", someNames(l.running))
 		}
-		if l.pending > 0 {
-			more("%s of review mode that you did not apply are lost (%s).", plural(l.pending, "change"), someNames(l.changes))
+		are := func(number string) string {
+			if strings.HasPrefix(number, "1 ") {
+				return "is"
+			}
+			return "are"
+		}
+		if len(l.review) > 0 {
+			more("%s of review mode that you did not apply %s lost (%s).", l.changes, are(l.changes), someNames(l.review))
+		}
+		if len(l.made) > 0 {
+			more("%s that you made %s lost (%s).", l.checkpoints, are(l.checkpoints), someNames(l.made))
+		}
+		if len(l.work) > 0 {
+			more("Work of clone mode that is not on the host is lost (%s).", someNames(l.work))
 		}
 		if len(l.clones) > 0 {
 			more("The commits of clone mode that you did not fetch are lost (%s).", someNames(l.clones))
 		}
 	case len(p.offline) > 0:
 		add("%s with the disks: %s", plural(len(p.offline), "sandbox"), someNames(p.offline))
+	}
+	if len(p.tasks) > 0 {
+		add("%s that did not end: %s", plural(len(p.tasks), "task"), taskNames(p.tasks))
 	}
 	switch {
 	case p.templates > 0 && p.volumes > 0:
@@ -271,11 +305,14 @@ func (p *uninstallPlan) lines() []string {
 	case p.volumes > 0:
 		add("%s of kits", plural(p.volumes, "volume"))
 	}
+	if len(p.builders) > 0 {
+		add("the build cache")
+	}
 	if len(p.secrets) > 0 {
 		add("%s: %s", plural(len(p.secrets), "secret"), someNames(p.secrets))
 	}
 	if len(p.folders) > 0 {
-		add("the settings, the network policy, the hooks, the API tokens, the saved hosts and the logs")
+		add("the settings, the agent files, the network policy, the hooks, the API tokens, the saved hosts, the conversation history, the token counts, the package caches, the results of tasks and the logs")
 	}
 	if p.service != nil && !p.custom {
 		add("%s", p.serviceText())
@@ -304,7 +341,21 @@ func (p *uninstallPlan) lines() []string {
 // stop it, unless a sandbox or a daemon still uses the files.
 func (a *app) runUninstall(ctx context.Context, c *client.Client, plan *uninstallPlan) error {
 	if plan.daemon {
+		if len(plan.tasks) > 0 {
+			if err := a.stopTasks(ctx, c, plan.tasks); err != nil {
+				return err
+			}
+			// A task can have made a sandbox since the first list.
+			list, err := c.ListSandboxes(ctx, nil)
+			if err != nil {
+				return err
+			}
+			plan.sandboxes = list
+		}
 		if err := a.removeEach(ctx, c, plan.sandboxes); err != nil {
+			return err
+		}
+		if err := a.removeBuilders(ctx, c, plan.builders); err != nil {
 			return err
 		}
 		if err := a.stopDaemonOf(ctx, c, !plan.custom); err != nil {
@@ -412,7 +463,7 @@ func (a *app) removeEach(ctx context.Context, c *client.Client, list []api.Sandb
 	}
 	a.infof("Removing %s...", plural(len(names), "sandbox"))
 	rmErr := eachParallel(a, names, func(name string) (struct{}, error) {
-		_, err := a.removeSandbox(ctx, c, name, true)
+		_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
 		if client.IsNotFound(err) {
 			err = nil
 		}
@@ -431,6 +482,22 @@ func (a *app) removeEach(ctx context.Context, c *client.Client, list []api.Sandb
 		}
 	}
 	return nil
+}
+
+// removeBuilders removes the builder sandboxes, also the ones that a build
+// uses now: the daemon must have no sandbox that runs when it stops.
+func (a *app) removeBuilders(ctx context.Context, c *client.Client, list []api.Sandbox) error {
+	if len(list) == 0 {
+		return nil
+	}
+	a.infof("Removing the build cache...")
+	return eachParallel(a, sandboxNames(list), func(name string) (struct{}, error) {
+		_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
+		if client.IsNotFound(err) {
+			err = nil
+		}
+		return struct{}{}, err
+	}, func(string, struct{}) {})
 }
 
 // removeBase removes the base folder dir when it is empty. Else it tells what
@@ -482,6 +549,7 @@ func (a *app) removePrograms() string {
 		for _, p := range []struct{ tool, query, remove string }{
 			{"dpkg", "-S", "sudo apt remove sandpit"},
 			{"rpm", "-qf", "sudo dnf remove sandpit"},
+			{"pacman", "-Qo", "sudo pacman -R sandpit-bin"},
 		} {
 			if _, err := a.probes.lookPath(p.tool); err != nil {
 				continue

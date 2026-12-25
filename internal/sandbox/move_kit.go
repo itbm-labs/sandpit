@@ -13,6 +13,7 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/resolve"
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/move"
 	"github.com/itbm-labs/sandpit/internal/templates"
@@ -82,6 +83,10 @@ type moveKitSpec struct {
 	// reference with the digest of the lock when the kit store of the
 	// target does not have the reference of the source at that digest.
 	refs []kits.RefArgs
+	// agent is the agent under mixin kits, or "". refs then has its base
+	// first (kit_base.go). def is its agent file on this host, or nil.
+	agent string
+	def   *agentdef.Definition
 	// digests are the digests of the lock, in the order of refs.
 	digests []string
 	// pull are the references of refs that the import pulls first.
@@ -94,6 +99,12 @@ type moveKitSpec struct {
 	phase string
 	// private are the argument values. No message repeats them.
 	private []string
+	// fork tells that the kits are of a fork (fork.go), which is on the
+	// same host as its source. The new sandbox then has the kit options
+	// opts, and the permissions of approved need no new approval.
+	fork     bool
+	opts     *KitOptions
+	approved *spec.Surface
 }
 
 // surfaceSHA256 returns the SHA-256 of the JSON form of s, in hex.
@@ -241,7 +252,19 @@ func pathsText(paths, private []string) string {
 func (m *manager) planKits(ctx context.Context, pl *planner, ext *move.KitExtension, name, backendName string) (*moveKitSpec, error) {
 	const hint = "Export the sandbox again."
 	refs := make([]kits.RefArgs, 0, len(ext.Refs))
-	for _, r := range ext.Refs {
+	agent := ""
+	var def *agentdef.Definition
+	for i, r := range ext.Refs {
+		if i == 0 && kits.IsAgentRef(r.Ref) && len(r.Args) == 0 {
+			if agent = kits.AgentOf([]kits.RefArgs{{Ref: r.Ref}}); r.Ref != kits.AgentRef(agent) {
+				return nil, errInvalid(hint, "the kit extension of the bundle has an agent that is not valid")
+			}
+			var xerr *Error
+			if _, def, xerr = m.resolveAgent(agent); xerr != nil {
+				return nil, xerr
+			}
+			continue
+		}
 		refs = append(refs, kits.RefArgs{Ref: r.Ref, Args: r.Args})
 	}
 	oc := m.orgConstraints()
@@ -262,11 +285,15 @@ func (m *manager) planKits(ctx context.Context, pl *planner, ext *move.KitExtens
 		// The text of the error can hold argument values.
 		return nil, errInvalid(hint, "the kit lock of the bundle is not valid")
 	}
-	digests, xerr := lockedKits(lock, kr.refs)
+	all := kr.refs
+	if agent != "" {
+		all = append([]kits.RefArgs{{Ref: kits.AgentRef(agent)}}, all...)
+	}
+	digests, xerr := lockedKits(lock, all)
 	if xerr != nil {
 		return nil, xerr
 	}
-	ks := &moveKitSpec{digests: digests, reject: kr.reject, surface: ext.SurfaceSHA256, phase: ext.Phase}
+	ks := &moveKitSpec{agent: agent, def: def, digests: digests, reject: kr.reject, surface: ext.SurfaceSHA256, phase: ext.Phase}
 	for _, r := range kr.refs {
 		for _, v := range r.Args {
 			ks.private = append(ks.private, v)
@@ -275,7 +302,12 @@ func (m *manager) planKits(ctx context.Context, pl *planner, ext *move.KitExtens
 
 	// The kits in the kit store of this host.
 	var pinned, missing []string
-	for i, r := range kr.refs {
+	for i, r := range all {
+		if kits.IsAgentRef(r.Ref) {
+			// The image of the bundle has the template of the agent.
+			ks.refs = append(ks.refs, r)
+			continue
+		}
 		d := digests[i]
 		ref, err := kits.ParseRef(r.Ref)
 		if err != nil {
@@ -337,10 +369,9 @@ func (m *manager) planKits(ctx context.Context, pl *planner, ext *move.KitExtens
 	return ks, nil
 }
 
-// kitMoveWarnings adds the warnings about the kit storage and the kit
-// options to pl. The paths come from the permissions of the lock.
-func (m *manager) kitMoveWarnings(pl *planner, lock *resolve.Lock, name string, private []string) {
-	var volumes, hostMounts []string
+// kitStoragePaths returns the guest paths of the kit volumes and of the host
+// mounts in the permissions of a lock.
+func kitStoragePaths(lock *resolve.Lock) (volumes, hostMounts []string) {
 	for _, k := range lock.Kits {
 		for _, p := range k.Permissions.StoragePaths {
 			// The Docker storage of dockerd@1 is on the sandbox disk.
@@ -351,9 +382,14 @@ func (m *manager) kitMoveWarnings(pl *planner, lock *resolve.Lock, name string, 
 		hostMounts = append(hostMounts, k.Permissions.HostMountPaths...)
 	}
 	slices.Sort(volumes)
-	volumes = slices.Compact(volumes)
 	slices.Sort(hostMounts)
-	hostMounts = slices.Compact(hostMounts)
+	return slices.Compact(volumes), slices.Compact(hostMounts)
+}
+
+// kitMoveWarnings adds the warnings about the kit storage and the kit
+// options to pl. The paths come from the permissions of the lock.
+func (m *manager) kitMoveWarnings(pl *planner, lock *resolve.Lock, name string, private []string) {
+	volumes, hostMounts := kitStoragePaths(lock)
 	if len(volumes) > 0 {
 		pl.warn("Kit volumes do not move. Their data stays on the source host, and the sandbox gets empty volumes here: %s.", pathsText(volumes, private))
 	}
@@ -371,8 +407,12 @@ func (m *manager) kitMoveWarnings(pl *planner, lock *resolve.Lock, name string, 
 // digests, the organisation policy and the grant of this host, and adds
 // the problem or the warning of the grant to pl.
 func (m *manager) planKitGrant(ctx context.Context, pl *planner, ks *moveKitSpec, backendName string) *Error {
-	src := m.tpl.KitSource(templates.KitSourceOptions{})
-	defer src.Close()
+	store := m.tpl.KitSource(templates.KitSourceOptions{})
+	defer store.Close()
+	src, xerr := ks.source(store)
+	if xerr != nil {
+		return xerr
+	}
 	sb := &Sandbox{Backend: backendName}
 	sel, err := kits.NewSelector(ks.reject)
 	if err != nil {
@@ -406,10 +446,10 @@ func (m *manager) planKitGrant(ctx context.Context, pl *planner, ks *moveKitSpec
 	switch {
 	case !plan.NeedsApproval():
 	case m.kitApprovalsOn():
-		pl.warn("The kits ask for %d permissions that no grant on this host covers. The import asks you to approve them.", len(plan.Widenings))
+		pl.warn("The kits ask for %s that no grant on this host covers. The import asks you to approve them.", permissionCount(len(plan.Widenings)))
 	default:
 		pl.problem(ProblemKitApprovalRequired, kitGrantHint(c),
-			"the kits ask for %d permissions that no grant on this host covers, and approvals are off", len(plan.Widenings))
+			"the kits ask for %s that no grant on this host covers, and approvals are off", permissionCount(len(plan.Widenings)))
 	}
 	return nil
 }
@@ -424,12 +464,25 @@ func (ks *moveKitSpec) checkDigests(c *kits.Composition) *Error {
 		}
 	}
 	for i, r := range ks.refs {
-		if got[r.Ref] != ks.digests[i] {
+		if got[r.Ref] != ks.digests[i] && !kits.IsAgentRef(r.Ref) {
 			return newError(CodeConflict, "Pull the kit again on this host, or export the sandbox again.",
 				"the kit %s on this host is not the kit of the source host", cleanText(r.Ref, 512))
 		}
 	}
 	return nil
+}
+
+// source returns src with the base of the agent, or src with a workload
+// kit. The base has no layer: the import does not compose the image.
+func (ks *moveKitSpec) source(src kits.Source) (kits.Source, *Error) {
+	if ks.agent == "" {
+		return src, nil
+	}
+	st, xerr := planBase(ks.agent, ks.def)
+	if xerr != nil {
+		return nil, xerr
+	}
+	return kits.WithBase(src, kits.AgentRef(ks.agent), st), nil
 }
 
 // sameSurface tells if c has the permission surface of the source.
@@ -463,14 +516,30 @@ func (m *manager) composeMovedKits(ctx context.Context, e *entry, ks *moveKitSpe
 	src := m.tpl.KitSource(templates.KitSourceOptions{})
 	defer src.Close()
 	rec := &recordingSource{src: src, got: map[string]*kits.Stored{}}
-	wl, _ := kits.PeekWorkload(ctx, ks.refs, rec)
+	from, xerr := ks.source(rec)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ks.agent != "" && ks.agent != sb.Agent {
+		return nil, errInvalid("Export the sandbox again.", "the kits of the bundle are for the agent %s, and the sandbox has the agent %s", ks.agent, sb.Agent)
+	}
+	wl, _ := kits.PeekWorkload(ctx, ks.refs, from)
 	compose := func(ctx context.Context, reject []string) (*kits.Composition, error) {
 		sel, err := kits.NewSelector(reject)
 		if err != nil {
 			return nil, err
 		}
 		m.backendKitClaims(ctx, sb, sel)
-		return kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: rec, Selector: sel, VerifyLayers: true, Env: kitComposeEnv(sb, sel, wl)})
+		env := kitComposeEnv(sb, sel, wl)
+		if ks.agent != "" {
+			env["HOME"] = agentHome
+		}
+		var withheld map[string]string
+		if ks.fork {
+			withheld = m.kitHostClaims(ctx, sb, ks.opts, sel)
+		}
+		c, err := kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: from, Selector: sel, VerifyLayers: true, Env: env})
+		return c, kitHostError(err, withheld)
 	}
 	progress("composing the kits")
 	c, err := compose(ctx, ks.reject)
@@ -486,6 +555,13 @@ func (m *manager) composeMovedKits(ctx context.Context, e *entry, ks *moveKitSpe
 	}
 	if xerr := checkOrgKitTypes(oc, selectedTypes(c), ""); xerr != nil {
 		return nil, xerr
+	}
+	if ks.approved != nil && len(spec.DiffWidenings(*ks.approved, c.Surface)) == 0 {
+		plan, err := kits.NewPlan(kits.PlanInput{Composition: c, Grant: ks.approved, Published: rec.published()})
+		if err != nil {
+			return nil, grantKitError(err)
+		}
+		return &composed{comp: c, plan: plan}, nil
 	}
 	recompose := func(ctx context.Context, reject []string) (*kits.Composition, error) {
 		return compose(ctx, append(slices.Clone(ks.reject), reject...))
@@ -522,11 +598,11 @@ func movedKitError(ctx context.Context, err error) error {
 func (m *manager) createMovedKits(ctx context.Context, e *entry, ks *moveKitSpec, cp *composed) error {
 	snap, _ := m.snapshot(e)
 	// As at a create with kits: only dockerd@1 turns the Docker Engine
-	// on (kit_dockerd.go).
-	if err := setKitDocker(ctx, &kitCreate{m: m, e: e, sb: snap}, false); err != nil {
+	// on (kit_dockerd.go), unless the kits are mixins on a built-in agent.
+	if err := setKitDocker(ctx, &kitCreate{m: m, e: e, sb: snap}, ks.agent != "" && m.baseDocker()); err != nil {
 		return err
 	}
-	kr := &kitRequest{refs: cp.comp.Refs, reject: cp.comp.Rejected}
+	kr := &kitRequest{refs: cp.comp.Refs, reject: cp.comp.Rejected, opts: ks.opts}
 	if err := m.createKits(ctx, e, snap, kr, cp); err != nil {
 		return err
 	}

@@ -27,12 +27,16 @@ func TestMain(m *testing.M) {
 	if f := jailChildren[os.Getenv("SANDPIT_JAIL_CHILD")]; f != nil {
 		os.Exit(f())
 	}
-	// The helper starts the refresher of the review overlay from its own
-	// executable (startReviewRefresher).
-	if len(os.Args) == 2 && os.Args[1] == refreshCommand {
+	// The helper starts the refresher of the review overlay and the shadow
+	// keeper from its own executable (startReviewRefresher, startKeeper).
+	if len(os.Args) == 2 && (os.Args[1] == refreshCommand || os.Args[1] == keepCommand) {
 		os.Exit(Main(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if fakeKrunDir != "" {
+		os.RemoveAll(fakeKrunDir)
+	}
+	os.Exit(code)
 }
 
 // jailChild applies the jail and reports what still works, as JSON.

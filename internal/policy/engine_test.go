@@ -125,13 +125,18 @@ func TestEngineAddRuleErrors(t *testing.T) {
 func TestEngineConflicts(t *testing.T) {
 	e := newTestEngine(t, "", Options{})
 	allow := Rule{Action: Allow, Kind: KindNetwork, Hosts: []string{"x.example", "y.example"}}
-	if _, err := e.AddRule(allow); err != nil {
+	first, err := e.AddRule(allow)
+	if err != nil {
 		t.Fatal(err)
 	}
 	deny := Rule{Action: Deny, Kind: KindNetwork, Hosts: []string{"Y.example", "x.example."}}
-	_, err := e.AddRule(deny)
+	_, err = e.AddRule(deny)
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("opposite rule: %v, want ErrConflict", err)
+	}
+	var ce *ConflictError
+	if !errors.As(err, &ce) || ce.ID != first.ID {
+		t.Errorf("the conflict names the rule %+v, want %s", ce, first.ID)
 	}
 	if !strings.Contains(err.Error(), "remove that rule first") || !strings.Contains(err.Error(), "allows network") {
 		t.Errorf("message %q", err)

@@ -14,11 +14,12 @@ import (
 func testSinks() []api.EventSink {
 	grpc := api.EventSinkProtocolGRPC
 	why := "connect to the collector failed \x1b[2J"
+	old := "the collector refused the credential"
 	types := []string{"network.decision"}
 	last := time.Now().Add(-2 * time.Hour)
 	return []api.EventSink{
 		{Name: "siem", Type: api.EventSinkTypeOtlp, Protocol: &grpc, Format: api.EventSinkFormatOcsf, State: api.EventSinkStateOk, Locked: true,
-			Delivered: ptr(int64(42)), Dropped: ptr(int64(0)), Failed: ptr(int64(1)), Queued: ptr(3), LastSuccess: &last},
+			Delivered: ptr(int64(42)), Dropped: ptr(int64(0)), Failed: ptr(int64(1)), Queued: ptr(3), LastSuccess: &last, LastError: &old},
 		{Name: "web", Type: api.EventSinkTypeHTTP, Format: api.EventSinkFormatSandpit, Types: &types, State: api.EventSinkStateFailing, LastError: &why},
 		{Name: "file", Type: api.EventSinkTypeJsonl, Format: api.EventSinkFormatSandpit, State: api.EventSinkStateOk},
 	}
@@ -56,6 +57,9 @@ func TestSystemSinksLs(t *testing.T) {
 	}
 	if strings.Contains(h.out(), "\x1b") {
 		t.Errorf("the table has a terminal escape: %q", h.out())
+	}
+	if strings.Contains(lines[1], "refused") {
+		t.Errorf("a sink that works shows an old error: %s", lines[1])
 	}
 
 	h.mustRun(0, "-q", "system", "sinks", "list")
@@ -134,12 +138,12 @@ func TestSystemSinksCredential(t *testing.T) {
 			{"remove and header", "", false, []string{"siem", "--remove", "--header", "X"}, 125, "--remove takes no --header"},
 			{"same header twice", secret, false, []string{"siem", "--header", "X-Key", "--header", "x-key"}, 125, "more than once"},
 			{"empty header", secret, false, []string{"siem", "--header", ""}, 125, "needs a header name"},
-			{"unknown sink", secret, false, []string{"nope"}, 1, "no event sink has the name nope"},
-			{"jsonl sink", secret, false, []string{"file"}, 1, "only sinks of type otlp and http"},
-			{"too few lines", secret + "\n", false, []string{"web", "--header", "A", "--header", "B"}, 1, "stdin has 1 lines, but the command sets 2 headers"},
-			{"empty line", "\n", false, []string{"web"}, 1, "the value of the header Authorization is empty"},
-			{"no input", "", true, []string{"web", "--no-input"}, 1, "--no-input does not let it ask"},
-			{"control character", "Bearer x\x01" + secret, false, []string{"web"}, 1, "the value of the header Authorization has a control character"},
+			{"unknown sink", secret, false, []string{"nope"}, 125, "no event sink has the name nope"},
+			{"jsonl sink", secret, false, []string{"file"}, 125, "only sinks of type otlp and http"},
+			{"too few lines", secret + "\n", false, []string{"web", "--header", "A", "--header", "B"}, 125, "stdin has 1 lines, but the command sets 2 headers"},
+			{"empty line", "\n", false, []string{"web"}, 125, "the value of the header Authorization is empty"},
+			{"no input", "", true, []string{"web", "--no-input"}, 125, "--no-input does not let it ask"},
+			{"control character", "Bearer x\x01" + secret, false, []string{"web"}, 125, "the value of the header Authorization has a control character"},
 			{"bad value", "Bearer x\u00e9" + secret, false, []string{"web"}, 125, "value of the header Authorization is not valid"},
 			{"reserved header", secret, false, []string{"web", "--header", "Host"}, 125, "not allowed in a credential"},
 		} {

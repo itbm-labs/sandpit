@@ -93,9 +93,15 @@ type helper struct {
 
 	stack *netstack.Stack
 
+	// agent gives the connections of the daemon to the guest agent.
+	agent *agentConns
+
 	// refresher refreshes the review overlay (see refresh_linux.go). It is
 	// nil with no review overlay, and when it did not start.
 	refresher *reviewRefresher
+	// keeper keeps the shadows over their paths (see shadow_linux.go). It
+	// is nil when no shadow is in a mount of the host.
+	keeper *shadowKeeper
 
 	mu   sync.Mutex
 	sess *helperproto.Session
@@ -192,6 +198,12 @@ func (h *helper) run() error {
 	if h.refresher != nil {
 		defer h.refresher.close()
 	}
+	if err := h.startShadowKeeper(); err != nil {
+		return err
+	}
+	if h.keeper != nil {
+		defer h.keeper.close()
+	}
 	spec := buildSpec(c, "/proc/"+strconv.Itoa(os.Getpid())+"/ns/net")
 	data, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
@@ -206,6 +218,10 @@ func (h *helper) run() error {
 		return err
 	}
 	defer ln.Close()
+	if h.agent, err = listenAgent(c.AgentSocketPath(), h.log); err != nil {
+		return err
+	}
+	defer h.agent.close()
 	stack, err := netstack.New(netstack.Options{TapFD: tapFD, MTU: c.MTU, Session: h.session, Logger: h.log})
 	if err != nil {
 		return err
@@ -260,6 +276,7 @@ func (h *helper) run() error {
 		}
 	}()
 	go h.acceptLoop(ln)
+	go h.agent.serve()
 
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
@@ -319,19 +336,15 @@ func (h *helper) prepareDirs() error {
 	if err := vmmconf.ClearDir(h.root, vmmconf.RunscDir); err != nil {
 		return fmt.Errorf("remove old runsc state: %w", err)
 	}
-	// The guest folder is /run/sandpit in the guest. The guest files of an
-	// earlier run go, and the folder belongs to guest root, so that only
-	// guest root can use it. The host user is the agent user in the guest
-	// (keep-id), so a folder of the host user would be open to the agent.
+	// The guest folder has the socket of the guest agent (see
+	// agentconns_linux.go). The guest does not see the folder. An older
+	// helper gave the folder to guest root, so it gets the owner of the
+	// helper again: the host user, or root.
 	guest := c.Path(vmmconf.GuestDir)
 	if err := vmmconf.ClearDir(h.root, vmmconf.GuestDir); err != nil {
 		return fmt.Errorf("clear %s: %w", guest, err)
 	}
-	uid, gid, ok := c.Plan.GuestToHost(0, 0)
-	if !ok {
-		return errors.New("guest root cannot be mapped")
-	}
-	return ensureOwnedDir(guest, uid, gid, 0o700)
+	return ensureOwnedDir(guest, os.Geteuid(), os.Getegid(), 0o700)
 }
 
 // mountRootfs prepares the sandbox disk and mounts the overlay root file
@@ -340,9 +353,11 @@ func (h *helper) mountRootfs() error {
 	c := h.cfg
 	p := c.Plan
 	upper, work := c.DataPath(vmmconf.UpperDir), c.DataPath(vmmconf.WorkDir)
+	// The topmost folder of the template gives the root folder.
+	top := c.LowerDirs[len(c.LowerDirs)-1]
 	var st unix.Stat_t
-	if err := unix.Stat(c.LowerDir, &st); err != nil {
-		return fmt.Errorf("template root file system %s: %w", c.LowerDir, err)
+	if err := unix.Stat(top, &st); err != nil {
+		return fmt.Errorf("template root file system %s: %w", top, err)
 	}
 	// The upper folder is the root folder of the guest. On a new disk, it
 	// gets the owner and mode of the template root.
@@ -370,12 +385,18 @@ func (h *helper) mountRootfs() error {
 			return err
 		}
 		for _, s := range c.Shadows {
+			if s.File {
+				if err := ensureOwnedFile(s.HostDir, agentUID, agentGID, 0o644); err != nil {
+					return fmt.Errorf("prepare the shadow file %s: %w", s.HostDir, err)
+				}
+				continue
+			}
 			if err := ensureOwnedDir(s.HostDir, agentUID, agentGID, 0o755); err != nil {
 				return fmt.Errorf("prepare the shadow folder %s: %w", s.HostDir, err)
 			}
 		}
 	}
-	return mountOverlay(c.LowerDir, upper, work, c.Path(vmmconf.RootfsDir), p.Rootless)
+	return mountOverlay(c.LowerDirs, upper, work, c.Path(vmmconf.RootfsDir), p.Rootless, 0, "")
 }
 
 // mountReview mounts the review overlay of the workspace, when the sandbox
@@ -396,7 +417,10 @@ func (h *helper) mountRootfs() error {
 //     (guest-files/review-prune.json). A bad list or a failed prune does
 //     not stop the start: the helper logs it, and the guest then sees the
 //     old entries.
-//  4. Mount the overlay with overlay.MountOptions and nodev and nosuid.
+//  4. Write the list of the entries that the upper layer has now
+//     (guestproto.ReviewBootName in the review folder). The daemon reads it
+//     after the start (backend.LiveReviewReader).
+//  5. Mount the overlay with overlay.MountOptions and nodev and nosuid.
 //
 // The overlay always keeps its attributes in the "user.overlay." namespace
 // (userxattr), also with root: gVisor shows these attributes to the guest
@@ -427,7 +451,15 @@ func (h *helper) mountReview() error {
 	if err := ensureDir(work, 0o700); err != nil {
 		return fmt.Errorf("prepare %s: %w", work, err)
 	}
+	if err := overlay.RemoveBootList(dir, guestproto.ReviewBootName); err != nil {
+		return fmt.Errorf("remove the old list of the review overlay: %w", err)
+	}
 	h.pruneReview(upper, lower)
+	if err := overlay.WriteBootList(context.Background(), upper, dir, guestproto.ReviewBootName, true); err != nil {
+		// Without the list, the daemon keeps the records of the entries
+		// that the prune removed. This can only give a conflict too many.
+		h.log.Warn("cannot write the list of the review overlay", "err", err)
+	}
 	opts := overlay.MountOptions(lower, upper, work, true)
 	target := c.Path(vmmconf.ReviewDir)
 	if err := unix.Mount("overlay", target, "overlay", unix.MS_NODEV|unix.MS_NOSUID, opts); err != nil {
@@ -502,6 +534,8 @@ func (h *helper) startRunsc() error {
 	cmd.Dir = c.Path(vmmconf.BundleDir)
 	cmd.Stdout = w
 	cmd.Stderr = w
+	// The first extra file is the file descriptor 3 (agentConnsFD).
+	cmd.ExtraFiles = []*os.File{h.agent.guest}
 	// The guest stops when the helper dies: the guest has no network then.
 	// The pidfd of runsc lets the jailed helper kill it.
 	pidfd := -1
@@ -513,6 +547,7 @@ func (h *helper) startRunsc() error {
 		return fmt.Errorf("start runsc: %w", err)
 	}
 	w.Close()
+	h.agent.guest.Close()
 	h.runsc = cmd
 	h.runscFD = pidfd
 	copied := make(chan struct{})
@@ -554,7 +589,7 @@ func (h *helper) waitRunsc(d time.Duration) {
 func (h *helper) waitSandbox() error {
 	c := h.cfg
 	deadline := time.Now().Add(sandboxStartTimeout)
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		pids, err := readRunscState(c.Path(vmmconf.RunscDir), c.SandboxID)
@@ -732,6 +767,7 @@ func (h *helper) control(req helperproto.ControlRequest) helperproto.ControlResp
 			UDPDropped: s.UDPDropped, ICMPDropped: s.ICMPDropped, OtherDropped: s.OtherDropped}
 		if n, ok := h.mem.read(); ok {
 			resp.MemoryBytes, resp.MemorySource = n, h.mem.source
+			resp.MemoryWorkingSet = h.mem.workingSet(n)
 		}
 		if n, ok := h.cpu.read(); ok {
 			resp.CPUNanos, resp.CPUSource = n, h.cpu.source
@@ -845,6 +881,10 @@ type memStat struct {
 	mu    sync.Mutex
 	files []*os.File
 	buf   []byte
+	// stat is memory.stat of the cgroup, or nil. It has the value cacheKey:
+	// the file cache that the kernel can free at once.
+	stat     *os.File
+	cacheKey string
 }
 
 // openMemStat opens the files of the memory measurement of the sandbox id:
@@ -868,7 +908,7 @@ func openMemStat(p memPaths, id string, sandboxPID, goferPID int) *memStat {
 // cgroup belongs to the sandbox id (ownCgroup). It returns nil when it
 // cannot.
 func openCgroupMem(p memPaths, id string, pid int) *memStat {
-	f, cg, _ := openOwnCgroupFile(p, id, pid, "memory", "memory.current", "memory.usage_in_bytes")
+	f, cg, v2 := openOwnCgroupFile(p, id, pid, "memory", "memory.current", "memory.usage_in_bytes")
 	if f == nil {
 		return nil
 	}
@@ -877,6 +917,14 @@ func openCgroupMem(p memPaths, id string, pid int) *memStat {
 		m.close()
 		return nil
 	}
+	// On cgroup v1, usage_in_bytes counts the cgroups below too, as the
+	// total_ values of memory.stat do. Without the file, the helper only
+	// does not know the working set.
+	m.cacheKey = "inactive_file"
+	if !v2 {
+		m.cacheKey = "total_inactive_file"
+	}
+	m.stat, _, _ = openOwnCgroupFile(p, id, pid, "memory", "memory.stat", "memory.stat")
 	return m
 }
 
@@ -977,6 +1025,30 @@ func (m *memStat) read() (int64, bool) {
 	return total, true
 }
 
+// workingSet returns the part of the memory n of read that the kernel cannot
+// free at once: n without the inactive file cache. It returns 0 when it
+// cannot measure it. It is safe for concurrent use.
+func (m *memStat) workingSet(n int64) int64 {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stat == nil {
+		return 0
+	}
+	k, err := m.stat.ReadAt(m.buf, 0)
+	if k == len(m.buf) || k == 0 && err != nil {
+		return 0
+	}
+	cache, ok := parseMemoryStat(m.buf[:k], m.cacheKey)
+	if !ok {
+		return 0
+	}
+	// The two files are read one after the other.
+	return max(n-cache, 0)
+}
+
 // close closes the files.
 func (m *memStat) close() {
 	if m == nil {
@@ -984,6 +1056,10 @@ func (m *memStat) close() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stat != nil {
+		m.stat.Close()
+		m.stat = nil
+	}
 	for _, f := range m.files {
 		f.Close()
 	}
@@ -1074,6 +1150,17 @@ func parseCgroupBytes(data []byte) (int64, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+// parseMemoryStat returns the value key of a memory.stat text of a cgroup:
+// lines with a name, a space and a number of bytes.
+func parseMemoryStat(data []byte, key string) (int64, bool) {
+	for line := range bytes.Lines(data) {
+		if v, ok := bytes.CutPrefix(line, []byte(key+" ")); ok {
+			return parseCgroupBytes(v)
+		}
+	}
+	return 0, false
 }
 
 // parsePss reads the Pss line of a smaps_rollup text, in bytes.

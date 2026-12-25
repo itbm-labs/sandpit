@@ -391,14 +391,27 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 		withHint("Use a folder in the roots of the token. The real path, with the symbolic links resolved, must also be in a root.")
 }
 
+// errWorktreeRoots is the error for a new worktree outside the roots of the
+// token.
+func errWorktreeRoots() *apiError {
+	return forbidden("the worktree folder is not in the roots of the token").
+		withHint("A new worktree goes into the folder REPO.worktrees next to the repository. Use a token with a root that holds both folders.")
+}
+
 // authorizeCreate checks the parts of a create request that need more
 // than the scope of the operation, for example host folders. CreateSandbox
 // calls it before the kits. It returns nil when the request can go on.
 //
 // Below the admin scope, a request cannot forward the SSH agent of the
-// host, use a template or a kit from host files, or give the host paths
-// of the kit options. Each host folder (the workspace, the mount sources
-// and the folder of a new worktree) must be in the roots of the token.
+// host, accept a sensitive folder, share the agent configuration of the
+// user, use a template or a kit from host files, give the host paths of the
+// kit options, or give a model server that the settings do not have. It also
+// cannot share the package caches of all projects: a sandbox that it makes
+// could then change the packages of projects that are not in its roots. It can
+// publish ports on a loopback address only, as in authorizePublish. It can
+// add network deny rules, but no allow rules. Each host folder (the
+// workspace, the mount sources and the folder of a new worktree) must be in
+// the roots of the token.
 func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiError {
 	traceHook("authorizeCreate")
 	have := tokens.Scope(scopeOf(r))
@@ -409,9 +422,24 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 		return insufficientScope(tokens.ScopeAdmin, have).
 			withHint("SSH agent forwarding uses the SSH agent of the daemon host. Leave ssh_agent out, or use a token with the admin scope.")
 	}
+	if e := authorizeModel(r, body.Model); e != nil {
+		return e
+	}
+	if deref(body.AllowSensitiveFolders) {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("allow_sensitive_folders gives a sandbox the home folder of the user, or a folder with keys. Use a project folder, or a token with the admin scope.")
+	}
+	if deref(body.AgentConfig) {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("agent_config gives a sandbox files of the home folder of the user. Leave it out, or use a token with the admin scope.")
+	}
 	if isHostTemplate(deref(body.Template)) {
 		return insufficientScope(tokens.ScopeAdmin, have).
 			withHint("A token below admin can use only registry templates. Push the template to a registry, or use a token with the admin scope.")
+	}
+	if deref(body.CacheScope) == api.PackageCacheScopeAll {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("The cache scope all shares the package caches with the sandboxes of all projects. Leave cache_scope out, or use a token with the admin scope.")
 	}
 	for _, k := range deref(body.Kits) {
 		if e := needAdminForLayout(r, k.Ref); e != nil {
@@ -427,6 +455,15 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 			return insufficientScope(tokens.ScopeAdmin, have).
 				withHint("kit_options." + f.name + " is a host path. Leave it out, or use a token with the admin scope.")
 		}
+	}
+	for _, p := range deref(body.Ports) {
+		if e := checkPublishHost(have, p.HostIp); e != nil {
+			return e
+		}
+	}
+	if len(deref(body.AllowNetwork)) > 0 {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("An allow rule gives the sandbox more access to the network, as a policy rule does. Leave allow_network out, or use a token with the admin scope.")
 	}
 	ws := deref(body.Workspace)
 	if ws != "" && !rootsAllow(r, ws) {
@@ -444,8 +481,7 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	if branch := deref(body.Worktree); branch != "" && ws != "" {
 		p, _ := principalOf(r)
 		if !worktreeInRoots(p.roots, ws, branch) {
-			return forbidden("the worktree folder is not in the roots of the token").
-				withHint("A new worktree goes into the folder REPO.worktrees next to the repository. Use a token with a root that holds both folders.")
+			return errWorktreeRoots()
 		}
 	}
 	return nil
@@ -456,6 +492,10 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 func (s *server) authorizeUpdate(r *http.Request, body *api.SandboxUpdate) *apiError {
 	if tokens.Scope(scopeOf(r)).Allows(tokens.ScopeAdmin) {
 		return nil
+	}
+	if deref(body.AllowSensitiveFolders) {
+		return insufficientScope(tokens.ScopeAdmin, tokens.Scope(scopeOf(r))).
+			withHint("allow_sensitive_folders gives a sandbox the home folder of the user, or a folder with keys. Use a project folder, or a token with the admin scope.")
 	}
 	for i, mt := range deref(body.AddMounts) {
 		if !rootsAllow(r, mt.Source) {
@@ -512,12 +552,34 @@ func worktreeCheck(r *http.Request) func(workspace.Info) bool {
 	}
 }
 
+// authorizeWorktreeRemove checks the removal of the worktree of the sandbox
+// key with the token of r. The removal deletes a host folder and an entry in
+// the main Git directory, so a run token needs both in its roots, as for the
+// create of the worktree. The manager checks the rest, and a sandbox that is
+// not there.
+func (s *server) authorizeWorktreeRemove(r *http.Request, m sandboxManager, key string) *apiError {
+	allowed := worktreeCheck(r)
+	if allowed == nil {
+		return nil
+	}
+	sb, err := m.Lookup(key)
+	if err != nil || sb.Workspace == "" {
+		return nil
+	}
+	ws, err := workspace.Inspect(sb.Workspace)
+	if err == nil && !allowed(ws) {
+		return forbidden("the worktree of the sandbox is not in the roots of the token").
+			withHint("Remove only the sandbox, or use a token with a root that holds the worktree and the main Git directory.")
+	}
+	return nil
+}
+
 // worktreeInRoots tells if a worktree of branch for the workspace ws stays
 // in roots. workspace.CreateWorktree uses a linked worktree that has the
-// branch, or makes "<work tree>.worktrees/<branch>". So the work tree, the
-// folder "<work tree>.worktrees", the new folder in it and each linked
-// worktree of the branch must be in roots. It reads the Git files of the repository with size
-// limits, and gives false when it cannot read them.
+// branch, or makes "<main work tree>.worktrees/<branch>". So the work tree, the
+// folder "<main work tree>.worktrees", the new folder in it and each linked
+// worktree of the branch must be in roots. It reads the Git files of the
+// repository with size limits, and gives false when it cannot read them.
 //
 // The workspace must be in roots as the request gives it. The other
 // folders come from its real path, so they must be in the real path of a
@@ -532,11 +594,24 @@ func worktreeInRoots(roots []string, ws, branch string) bool {
 	}
 	roots = realRoots(roots)
 	top, ok := findWorkTree(real)
-	if !ok || !insideRoots(roots, top) || !insideRoots(roots, top+".worktrees") {
+	if !ok || !insideRoots(roots, top) {
 		return false
 	}
+	info, err := workspace.Inspect(top)
+	if err != nil {
+		return false
+	}
+	if info.CommonDir != info.GitDir {
+		// The .git file of a linked worktree can have a path with a symbolic
+		// link, or on Windows a short name such as RUNNER~1. Git resolves it
+		// and makes the new folder next to the real main work tree.
+		if info.CommonDir, err = realPath(info.CommonDir); err != nil {
+			return false
+		}
+	}
 	// A part of the branch name can be a symbolic link in the folder.
-	if !insideRoots(roots, filepath.Join(top+".worktrees", filepath.FromSlash(branch))) {
+	folder := workspace.WorktreeFolder(info, branch)
+	if !insideRoots(roots, filepath.Dir(workspace.WorktreeFolder(info, "x"))) || !insideRoots(roots, folder) {
 		return false
 	}
 	common, ok := gitCommonDir(top)
@@ -712,21 +787,27 @@ func (s *server) authorizeRoute(r *http.Request, pattern string) *apiError {
 	}
 	if s.reservedTemplate(norm) {
 		return insufficientScope(tokens.ScopeAdmin, have).
-			withHint("The official templates, the base image and the agent templates of the settings need the admin scope. Give another template name.")
+			withHint("The official templates, the base templates, the base image and the agent templates of the settings need the admin scope. Give another template name.")
 	}
 	return nil
 }
 
 // reservedTemplate tells if the normal reference norm names an official
-// template, the base image or an agent template of the settings.
+// template, a base template, or the base image or an agent template of the
+// settings.
 func (s *server) reservedTemplate(norm string) bool {
 	if strings.HasPrefix(norm, officialtemplates.Registry+"/") {
 		return true
 	}
 	st := s.opts.Settings.Get()
 	refs := []string{st.BaseImage()}
-	for _, ref := range st.Agents {
-		refs = append(refs, ref)
+	for _, b := range officialtemplates.Bases() {
+		refs = append(refs, b.Ref)
+	}
+	for name := range st.Agents {
+		if t := st.AgentTemplate(name); t != "" {
+			refs = append(refs, t)
+		}
 	}
 	for _, ref := range refs {
 		if n, err := templates.NormaliseRef(ref); err == nil && n == norm {
@@ -746,9 +827,15 @@ func (s *server) authorizePublish(r *http.Request, body *api.Port) *apiError {
 	if have.Allows(tokens.ScopeAdmin) {
 		return nil
 	}
+	return checkPublishHost(have, body.HostIp)
+}
+
+// checkPublishHost refuses a host address that is not a loopback address.
+// have is the scope of the request, which is below admin.
+func checkPublishHost(have tokens.Scope, hostIP *string) *apiError {
 	ip := portfwd.DefaultHostIP()
-	if body.HostIp != nil {
-		parsed, err := portfwd.ParseHostIP(*body.HostIp)
+	if hostIP != nil {
+		parsed, err := portfwd.ParseHostIP(*hostIP)
 		if err != nil {
 			return invalid("host_ip is not a valid host address")
 		}

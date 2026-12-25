@@ -132,7 +132,7 @@ func TestSysProxyCache(t *testing.T) {
 	reads := 0
 	proxy := "p1.corp:1"
 	c := &sysProxyCache{
-		read: func() winProxy { reads++; return parseWinProxy(proxy, "") },
+		read: func() sysProxy { reads++; return sysProxy{proxy: parseWinProxy(proxy, "")} },
 		now:  func() time.Time { return now },
 	}
 	u, _ := url.Parse("https://a.example/")

@@ -229,9 +229,10 @@ func TestMoveKeep(t *testing.T) {
 		t.Errorf("source state %q", got)
 	}
 	w := strings.Join(res.Warnings, "\n")
-	if !strings.Contains(w, "sandpit start box") || !strings.Contains(w, "TOKEN") {
+	if !strings.Contains(w, "Sandbox box on the source daemon is stopped.") || !strings.Contains(w, "TOKEN") {
 		t.Errorf("warnings %q", w)
 	}
+	checkWarnings(t, res, MoveWarningSourceStopped)
 	for _, c := range calls(srcSrv) {
 		if strings.HasPrefix(c, "DELETE ") {
 			t.Errorf("source call %s", c)
@@ -282,6 +283,63 @@ func TestMoveSecretsStay(t *testing.T) {
 	if !res.SourceRemoved || !strings.Contains(strings.Join(res.Warnings, "\n"), "KEY, TOKEN") {
 		t.Errorf("result %+v", res)
 	}
+}
+
+// A move does not delete the checkpoints of a user without a word.
+func TestMoveCheckpointsStay(t *testing.T) {
+	manual := api.Checkpoint{Id: "cp-00000001", Reason: api.CheckpointReasonManual, Disk: &api.CheckpointDisk{Bytes: 1}}
+	auto := api.Checkpoint{Id: "cp-00000002", Reason: api.CheckpointReasonApply, Workspace: &api.CheckpointWorkspace{Files: 1}}
+	ctx := context.Background()
+
+	t.Run("made by a user", func(t *testing.T) {
+		src, dst, srcSrv, dstSrv, sb := moveSetup(t, api.SandboxStateRunning)
+		srcSrv.SetCheckpoints("box", manual, auto)
+		_, err := Move(ctx, src, dst, "box", MoveOptions{})
+		if !errors.Is(err, ErrCheckpointsStay) || errors.Is(err, ErrSecretsStay) || !strings.Contains(err.Error(), "you made 1 checkpoint of sandbox box") {
+			t.Fatalf("error %v", err)
+		}
+		wantUnchanged(t, srcSrv, dstSrv, sb, api.SandboxStateRunning)
+
+		srcSrv.Lock()
+		srcSrv.Secrets["box/TOKEN"] = api.Secret{Name: "TOKEN", Scope: "box", Kind: "custom"}
+		srcSrv.Unlock()
+		if _, err := Move(ctx, src, dst, "box", MoveOptions{}); !errors.Is(err, ErrCheckpointsStay) || !errors.Is(err, ErrSecretsStay) {
+			t.Fatalf("with a secret: error %v", err)
+		}
+		wantUnchanged(t, srcSrv, dstSrv, sb, api.SandboxStateRunning)
+
+		res, err := Move(ctx, src, dst, "box", MoveOptions{Force: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.SourceRemoved || !strings.Contains(strings.Join(res.Warnings, "\n"), "The remove of the sandbox on the source daemon deleted 2 checkpoints.") {
+			t.Errorf("result %+v", res)
+		}
+	})
+
+	t.Run("made by the daemon", func(t *testing.T) {
+		src, dst, srcSrv, _, _ := moveSetup(t, api.SandboxStateRunning)
+		srcSrv.SetCheckpoints("box", auto)
+		res, err := Move(ctx, src, dst, "box", MoveOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.SourceRemoved || !strings.Contains(strings.Join(res.Warnings, "\n"), "deleted 1 checkpoint.") {
+			t.Errorf("result %+v", res)
+		}
+	})
+
+	t.Run("keep", func(t *testing.T) {
+		src, dst, srcSrv, _, _ := moveSetup(t, api.SandboxStateRunning)
+		srcSrv.SetCheckpoints("box", manual)
+		res, err := Move(ctx, src, dst, "box", MoveOptions{Keep: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SourceRemoved || strings.Contains(strings.Join(res.Warnings, "\n"), "checkpoint") || len(srcSrv.CheckpointList("box")) != 1 {
+			t.Errorf("result %+v, checkpoints %v", res, srcSrv.CheckpointList("box"))
+		}
+	})
 }
 
 func TestSecretList(t *testing.T) {
@@ -440,8 +498,29 @@ func TestMoveRemoveFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := strings.Join(res.Warnings, "\n")
-	if res.SourceRemoved || !strings.Contains(w, "sandpit rm box") || res.Sandbox.Name != "box" {
+	if res.SourceRemoved || !strings.Contains(w, "Sandbox box is still on the source daemon") || res.Sandbox.Name != "box" {
 		t.Errorf("result %+v", res)
+	}
+	checkWarnings(t, res, MoveWarningSourceStays)
+}
+
+// checkWarnings checks that the result has a warning of the kind about the
+// source sandbox box, that Warnings has the same texts, and that no text
+// names a command: Move does not know the --host of the source.
+func checkWarnings(t *testing.T, res *MoveResult, kind MoveWarningKind) {
+	t.Helper()
+	found := false
+	if len(res.Warnings) != len(res.WarningDetails) {
+		t.Fatalf("%d warnings and %d details", len(res.Warnings), len(res.WarningDetails))
+	}
+	for i, w := range res.WarningDetails {
+		found = found || w.Kind == kind && w.Sandbox == "box"
+		if w.Message != res.Warnings[i] || w.Kind != MoveWarningTarget && strings.Contains(w.Message, "sandpit ") {
+			t.Errorf("detail %+v, warning %q", w, res.Warnings[i])
+		}
+	}
+	if !found {
+		t.Errorf("no warning of the kind %s: %+v", kind, res.WarningDetails)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -19,6 +20,7 @@ func (a *app) policyRuleCmd(decision api.RuleDecision) *cobra.Command {
 	var (
 		sandbox        string
 		methods, paths []string
+		readOnly       bool
 	)
 	verb := string(decision)
 	allow := decision == api.RuleDecisionAllow
@@ -40,29 +42,50 @@ ends with / is for all paths below it.`,
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
 			switch {
 			case len(args) == 0 && allow:
-				return []string{"network", "http", "group"}, cobra.ShellCompDirectiveNoFileComp
+				return []string{"network", "http", "group", kindGitHubRepo}, cobra.ShellCompDirectiveNoFileComp
 			case len(args) == 0:
 				return []string{"network", "http"}, cobra.ShellCompDirectiveNoFileComp
 			case allow && args[0] == string(api.Group):
 				return completeGroups(cmd, args[1:], word)
+			case allow && args[0] == kindGitHubRepo && len(args) == 1:
+				return []string{originRemote + "\tthe Git remote of the current folder"}, cobra.ShellCompDirectiveNoFileComp
 			}
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		},
 	}
 	if allow {
-		cmd.Use = "allow network|http HOST... | allow group NAME..."
-		cmd.Short = "Allow hosts or a group of hosts with a policy rule"
+		cmd.Use = "allow network|http HOST... | allow group NAME... | allow github-repo OWNER/NAME|origin"
+		cmd.Short = "Allow hosts, a group of hosts or one repository on GitHub"
 		cmd.Long += `
 
 A group rule allows the hosts of common tools, for example playwright or
-rust. "sandpit policy groups" lists the groups and their hosts.`
+rust. "sandpit policy groups" lists the groups and their hosts.
+
+With github-repo, the sandbox can use one repository on GitHub and no other
+one: Git over HTTPS, the REST API of the repository, its files and its
+releases. The command adds normal rules, which "sandpit policy ls" shows. With
+--read-only, the sandbox can clone and read the repository, and it cannot
+push. The word origin means the Git remote of the current folder. GraphQL
+stays closed. "One repository on GitHub" in docs/network-policy.md tells what
+stays open.`
 		cmd.Example += `
-  sandpit policy allow group playwright --sandbox claude-my-app`
+  sandpit policy allow group playwright --sandbox claude-my-app
+  sandpit policy allow github-repo octo-org/octo-app --sandbox claude-my-app
+  sandpit policy allow github-repo origin --read-only --sandbox claude-my-app`
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		sandbox = strings.TrimSpace(sandbox)
 		kind := api.RuleKind(args[0])
 		m, p := splitList(methods), splitList(paths)
+		if allow && args[0] == kindGitHubRepo {
+			if len(m) > 0 || len(p) > 0 {
+				return usagef(cmd, "--method and --path need the rule kind http")
+			}
+			return a.allowGitHubRepo(cmd, args[1:], sandbox, readOnly)
+		}
+		if readOnly {
+			return usagef(cmd, "--read-only is only for allow github-repo; for an http rule, use --method GET --method HEAD")
+		}
 		if !kind.Valid() {
 			return a.noRuleKind(cmd, verb, args, sandbox, m, p)
 		}
@@ -150,6 +173,9 @@ rust. "sandpit policy groups" lists the groups and their hosts.`
 	_ = cmd.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
 	cmd.Flags().StringArrayVar(&methods, "method", nil, "HTTP method, for http rules (repeatable)")
 	cmd.Flags().StringArrayVar(&paths, "path", nil, "HTTP path pattern, for http rules; * is one segment, ** is any depth (repeatable)")
+	if allow {
+		cmd.Flags().BoolVar(&readOnly, "read-only", false, "for github-repo: let the sandbox read the repository, and not push")
+	}
 	return cmd
 }
 
@@ -211,7 +237,7 @@ func (a *app) noRuleKind(cmd *cobra.Command, verb string, args []string, sandbox
 	if kind == "" {
 		kinds := "network or http"
 		if verb == string(api.RuleDecisionAllow) {
-			kinds = "network, http or group"
+			kinds = "network, http, group or github-repo"
 		}
 		return usagef(cmd, "unknown rule kind %q: use %s", args[0], kinds)
 	}
@@ -222,16 +248,16 @@ func (a *app) noRuleKind(cmd *cobra.Command, verb string, args []string, sandbox
 		} else if strings.Contains(n, "@") {
 			n = "HOST"
 		}
-		fix = append(fix, shellWord(n))
+		fix = append(fix, shellquote.Word(n))
 	}
 	for _, m := range methods {
-		fix = append(fix, "--method", shellWord(m))
+		fix = append(fix, "--method", shellquote.Word(m))
 	}
 	for _, p := range paths {
-		fix = append(fix, "--path", shellWord(p))
+		fix = append(fix, "--path", shellquote.Word(p))
 	}
 	if sandbox != "" {
-		fix = append(fix, "--sandbox", shellWord(sandbox))
+		fix = append(fix, "--sandbox", shellquote.Word(sandbox))
 	}
 	return &sandpitError{msg: fmt.Sprintf("policy %s needs a rule kind before the names", verb), hint: "Run: " + a.sandpitCmd(strings.Join(fix, " "))}
 }
@@ -298,7 +324,7 @@ func (a *app) ruleTargets(kind api.RuleKind, verb string, args []string) (hosts,
 			also = "use in its place"
 		}
 		a.infof("The rule is for all paths of %s. For one path only, %s an http rule: %s", host, also,
-			a.sandpitCmd("policy "+verb+" http "+shellWord(host)+" --path "+shellWord(path)))
+			a.sandpitCmd("policy "+verb+" http "+shellquote.Word(host)+" --path "+shellquote.Word(path)))
 	}
 	if len(paths) > 0 && len(hosts) > 1 {
 		return nil, nil, fmt.Errorf("a URL with a path must be the only host of an http rule; add one rule for each URL, or use --path")

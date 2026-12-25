@@ -26,8 +26,10 @@ import (
 	"syscall"
 	"time"
 
+	registry "github.com/google/go-containerregistry/pkg/v1/remote"
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
@@ -43,6 +45,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/mcpgw"
 	"github.com/itbm-labs/sandpit/internal/mirror"
+	"github.com/itbm-labs/sandpit/internal/notifier"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/paths"
@@ -52,8 +55,11 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/server"
+	"github.com/itbm-labs/sandpit/internal/skills"
+	"github.com/itbm-labs/sandpit/internal/tasks"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/internal/usage"
 	"github.com/itbm-labs/sandpit/internal/version"
 )
 
@@ -82,8 +88,8 @@ var (
 	newManager  = sandbox.NewManager
 	openSecrets = secrets.Open
 	newFSEvents = fsevents.New
-	// systemProxy returns the proxy function of the system settings, or
-	// nil when the system has none (see upstreamProxyOS).
+	// systemProxy returns the proxy settings of the system, or nil when the
+	// system has none (see upstreamProxyOS).
 	systemProxy = upstreamProxyOS
 )
 
@@ -108,10 +114,12 @@ func run(ctx context.Context, opts Options) (err error) {
 	if err := p.Ensure(); err != nil {
 		return err
 	}
-	level, err := parseLevel(opts.LogLevel)
+	first, err := parseLevel(opts.LogLevel)
 	if err != nil {
 		return err
 	}
+	level := new(slog.LevelVar) // The API can change it.
+	level.Set(first)
 	logFile, err := daemonlog.Open(p.DaemonLog(), 0)
 	if err != nil {
 		return err
@@ -133,7 +141,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	logFile.StartRotation()
 
 	log.Info("sandpitd starts", "version", version.String(), "pid", os.Getpid(), "uid", os.Getuid(),
-		"socket", p.Socket(), "log_level", level.String())
+		"socket", p.Socket(), "log_level", first.String())
 	if os.Geteuid() == 0 {
 		log.Warn("sandpitd runs as root; rootless mode (the daemon as a normal user) is recommended")
 	}
@@ -155,6 +163,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	}
 	defer d.close()
 	d.notifySocket = opts.NotifySocket
+	d.logLevel = level
 
 	return d.serve(ctx, inst, logHandler, sigs)
 }
@@ -176,16 +185,18 @@ func parseLevel(s string) (slog.Level, error) {
 
 // daemon holds the parts of a running daemon.
 type daemon struct {
-	paths    paths.Paths
-	log      *slog.Logger
-	live     *config.Live
-	store    secrets.Store
-	audit    *audit.Log
-	bus      *events.Bus
-	policy   *policy.Engine
-	appr     *approvals.Manager
-	drivers  map[string]backend.Driver
-	manager  *sandbox.Manager
+	paths   paths.Paths
+	log     *slog.Logger
+	live    *config.Live
+	store   secrets.Store
+	audit   *audit.Log
+	bus     *events.Bus
+	policy  *policy.Engine
+	appr    *approvals.Manager
+	drivers map[string]backend.Driver
+	manager *sandbox.Manager
+	// tasks runs the tasks, or is nil. close closes it before the manager.
+	tasks    *tasks.Service
 	handler  http.Handler
 	mgrClose context.CancelFunc
 	// gw is the gateway. After the manager, close writes the records that the
@@ -206,6 +217,8 @@ type daemon struct {
 	// mcp is the MCP gateway, or nil when the file of the MCP server
 	// definitions does not open. close closes it before the manager.
 	mcp *mcpgw.Service
+	// sysProxy are the proxy settings of the system, or nil.
+	sysProxy *sysProxyCache
 	// remote is the remote socket and the TLS listener (remote.go).
 	remote *remote
 	// plugins are the driver plug-ins (drivers_plugin.go). close stops
@@ -214,6 +227,12 @@ type daemon struct {
 	// sinks are the event sinks (sinks.go). close stops them after the
 	// other parts, so that they get the last events.
 	sinks *eventSinks
+	// notifier makes the notifications about the agents. notifierStop
+	// ends it, and close calls it before the manager closes.
+	notifier     *notifier.Notifier
+	notifierStop func()
+	// usage counts the tokens of the agents and has the budgets.
+	usage *usage.Store
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -227,6 +246,9 @@ type daemon struct {
 	// closing: after close, no reload runs.
 	reloadMu sync.Mutex
 	closing  bool
+	// logLevel is the level of the daemon log. Run sets it before the API
+	// starts. It is nil in a test that has its own log.
+	logLevel *slog.LevelVar
 }
 
 // requestStop asks the daemon to stop, as SIGTERM does. The shutdown
@@ -391,10 +413,14 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// the settings: a TLS-inspecting company proxy signs the connections
 	// that the gateway does not intercept, and the guest sees them.
 	guestCAs := append(slices.Clone(authority.CertPEM()), upstreamPEM...)
-	proxy, err := upstreamProxy(d.live.Get)
+	d.sysProxy = systemProxy()
+	proxy, err := upstreamProxy(d.live.Get, d.sysProxy)
 	if err != nil {
 		return nil, err
 	}
+	downloads := registryTransport(d.live.Get, proxy, roots)
+	tmpl.SetTransport(downloads)
+	tmpl.SetUpstreams(mirrorUpstreams(d.live.Get))
 	// One registry of the published ports for the manager and the
 	// gateway. The manager reserves the host addresses, and the gateway
 	// refuses guest connections to them, so that there is no route
@@ -435,7 +461,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The mirror reads mirror.max_size and mirror.host_credentials each
 	// time it uses them. It uses the Docker configuration and the
 	// credential helpers of the host user, as the template pulls do.
-	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
+	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, tmpl, log.With("part", "mirror"))
 
 	// One injector for the gateway and the MCP gateway, so that both
 	// see the same credential bindings and placeholders. They also share
@@ -468,7 +494,18 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Rejections: rejections,
 		Settings:   d.live.Get,
 	})
+	// The tokens of the agents and the budgets of the sandboxes. The
+	// gateway counts, and the API shows the numbers.
+	d.usage, err = usage.Open(p.UsageDir(), usage.Options{
+		Settings: func() config.Usage { return d.live.Get().Usage },
+		Alerts:   d.bus,
+		Logger:   log.With("part", "usage"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the usage counter: %w", err)
+	}
 	gw, err := newGateway(gateway.Options{
+		Usage:         d.usage,
 		Policy:        d.policy,
 		Approvals:     d.appr,
 		Audit:         d.audit,
@@ -500,8 +537,16 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	d.mgrClose = mcancel
 	// A removed sandbox loses its rate limit buckets.
 	go rateLimits.Watch(mctx, d.bus)
+	// A removed sandbox loses its budget, and its usage stays.
+	go d.usage.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
+	skillStore := skills.NewStore(p.SkillsDir())
+	if err := skillStore.Clean(); err != nil {
+		log.Warn("cannot remove the half skills of an earlier daemon", "err", err)
+	}
+	userAgents := agentdef.NewStore(p.AgentsDir())
+	var mcpLink atomic.Pointer[mcpgw.Service]
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -511,6 +556,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Secrets:   d.store,
 		Bus:       d.bus,
 		Gateway:   gw,
+		// The agents of the official templates come from their vendors, by
+		// the same proxy as the images.
+		Transport: downloads,
 		CACertPEM: guestCAs,
 		Logger:    log.With("part", "manager"),
 		// The same store as the gateway and the API.
@@ -531,6 +579,12 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The placeholders and agent files of the OAuth logins, and the
 		// BROWSER shim.
 		OAuth: om,
+		// Some agents get the MCP gateway entry only with a server. The
+		// daemon makes the MCP gateway after the manager.
+		MCPServers: func(sandbox, agent string) bool {
+			svc := mcpLink.Load()
+			return svc == nil || svc.Serves(sandbox, agent)
+		},
 		// A template save looks for the OAuth placeholders of all
 		// sandboxes in the files of a sandbox.
 		OAuthPlaceholders: ostate.KnownAll,
@@ -539,14 +593,23 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Mirror: d.mirror,
 		// Kits that ask for more than their grant are a kit approval.
 		KitGrants: kitGrants,
+		Skills:    skillStore,
 		AskKit:    d.appr.AskKit,
+		// An agent update writes the version into the settings file.
+		SetAgentVersion: d.live.SetAgentVersion,
 		// The limits of the organisation policy for each create and start.
 		Org: d.org.Constraints,
+		// The agent files of the user.
+		Agents: userAgents,
+		// The check of a model server connects as the gateway does.
+		UpstreamProxy: proxy,
+		UpstreamRoots: roots,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
 	}
 	link.set(d.manager)
+	d.startNotifier()
 
 	// The MCP gateway: the server definitions, the broker, and the paths
 	// to the MCP servers. A remote server gets the requests through the
@@ -564,10 +627,14 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Settings: d.live.Get,
 		Audit:    d.audit,
 		Bus:      d.bus,
+		Changed:  d.manager.MCPServersChanged,
 		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
+		// A server can name the agents of the user.
+		UserAgent: userAgents.Has,
 	}, log); svc != nil {
 		d.mcp = svc
+		mcpLink.Store(svc)
 		gw.SetMCP(svc)
 		// Set the interfaces only for a service, so that they never hold
 		// a nil pointer.
@@ -590,6 +657,16 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		log.Warn("the daemon has no daemon ID", "path", p.DaemonIDFile(), "error", idErr)
 	}
 
+	// The tasks. A folder that does not open stops only the tasks.
+	var taskService server.TaskService
+	if svc, terr := tasks.New(mctx, tasks.Options{
+		Sandboxes: d.manager, Dir: p.TasksDir(), Settings: d.live.Get, Logger: log.With("part", "tasks"),
+	}); terr != nil {
+		log.Error("the tasks do not open; the API refuses them", "path", p.TasksDir(), "error", terr)
+	} else {
+		d.tasks, taskService = svc, svc
+	}
+
 	d.handler, err = server.New(server.Options{
 		Manager:        d.manager,
 		Policy:         d.policy,
@@ -601,6 +678,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Paths:          p,
 		Drivers:        d.drivers,
 		DefaultBackend: defaultBackend(d.manager),
+		CheckBackend:   d.manager.CheckBackend,
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
@@ -613,7 +691,10 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// Windows has no SIGTERM.
 		Shutdown: d.requestStop,
 		// POST /v1/system/reload does the same as SIGHUP.
-		Reload: func() server.ReloadReport { return d.reload("api") },
+		Reload:      func() server.ReloadReport { return d.reload("api") },
+		SystemProxy: d.sysProxy.describe,
+		RestartKeys: func() []string { return changedRestartKeys(d.started, d.live.Get()) },
+		LogLevel:    func() *slog.LevelVar { return d.logLevel },
 		// The OAuth logins on the host (secret login) and the revoke of
 		// an OAuth record at secret rm.
 		OAuth: om,
@@ -624,6 +705,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Mirror: d.mirror,
 		// GET /v1/kits/grants and DELETE /v1/kits/grants/{id}.
 		KitGrants: kitGrants,
+		// The routes /v1/skills.
+		Skills: skillStore,
 		// GET /v1/policy/org and POST /v1/policy/org/reload.
 		Org: d.org,
 		// The tokens of the API, and SystemInfo.daemon_id.
@@ -640,6 +723,13 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Plugins: d.plugins,
 		// GET /v1/system/sinks and the sink credentials.
 		Sinks: d.sinks,
+		// /v1/tasks.
+		Tasks: taskService,
+		// The notifications of SystemInfo, and the desktop app that shows
+		// them.
+		Notifications: d.notifier,
+		// GET /v1/usage and the budgets.
+		Usage: d.usage,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -737,6 +827,16 @@ func (d *daemon) close() {
 	d.reloadMu.Lock()
 	d.closing = true
 	d.reloadMu.Unlock()
+	if d.notifierStop != nil {
+		d.notifierStop()
+		d.notifierStop = nil
+	}
+	// Before the manager: the attempts of the tasks use it. Their commands
+	// run on.
+	if d.tasks != nil {
+		_ = d.tasks.Close()
+		d.tasks = nil
+	}
 	// Before the manager: the MCP gateway closes its upstreams, and so
 	// stops the processes in the helper sandboxes.
 	if d.mcp != nil {
@@ -787,6 +887,14 @@ func (d *daemon) close() {
 		d.gw.FlushRecords()
 		d.gw = nil
 	}
+	// After the manager: no sandbox sends more requests. Before the sinks: an
+	// alert of a budget goes to them.
+	if d.usage != nil {
+		if err := d.usage.Close(); err != nil {
+			d.log.Warn("save the usage of the agents", "error", err)
+		}
+		d.usage = nil
+	}
 	if d.audit != nil {
 		if err := d.audit.Close(); err != nil {
 			d.log.Warn("close the audit log", "error", err)
@@ -834,15 +942,17 @@ func openMCP(p paths.Paths, opts mcpgw.ServiceOptions, log *slog.Logger) *mcpgw.
 // mirror, and Docker Engine in the sandboxes pulls from the registries
 // itself, through the policy. The mirror uses the registry credentials of
 // the host only when the settings and the organisation policy (org) let
-// it.
-func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, log *slog.Logger) *mirror.Mirror {
+// it. A builder sandbox gets the images of local first.
+func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, local mirror.LocalImages, log *slog.Logger) *mirror.Mirror {
 	m, err := mirror.Open(mirror.Options{
 		Dir:      p.MirrorDir(),
 		MaxBytes: func() int64 { return settings().MirrorMaxBytes() },
 		HostCredentials: func() bool {
 			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
 		},
-		Logger: log,
+		Upstreams: mirrorUpstreams(settings),
+		Local:     local,
+		Logger:    log,
 	})
 	if err != nil {
 		log.Warn("the registry mirror is off, because its cache does not open; sandboxes pull images from the registries themselves", "error", err)
@@ -873,15 +983,16 @@ func decisionHooks(s config.Settings, log *slog.Logger) []policy.DecisionHook {
 	for _, h := range s.DecisionHooks {
 		switch {
 		case h.Exec != "":
-			hooks = append(hooks, policy.NewExecHook(h.Exec, h.Timeout.D()))
+			hooks = append(hooks, policy.LogHook(policy.NewExecHook(h.Exec, h.Timeout.D()), log))
 			log.Info("decision hook", "exec", h.Exec)
 			// The hook checks its program before each run and abstains
-			// when the program is not safe. That check does not log.
+			// when the program is not safe. Tell this at the start, and
+			// not only at the first decision.
 			if _, err := policy.CheckHookFile(h.Exec); err != nil {
 				log.Warn("decision hook: the program is not safe to run, so the hook does not decide", "exec", h.Exec, "error", err, "hint", policy.HookFileHint)
 			}
 		case h.URL != "":
-			hooks = append(hooks, policy.NewHTTPHook(h.URL, h.Timeout.D()))
+			hooks = append(hooks, policy.LogHook(policy.NewHTTPHook(h.URL, h.Timeout.D()), log))
 			log.Info("decision hook", "url", redactURL(h.URL))
 		}
 	}
@@ -909,6 +1020,28 @@ func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *
 	tr.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
 	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 	return &http.Client{Transport: tr}
+}
+
+// registryTransport returns the HTTP transport of the pulls of templates and
+// kits, and of the downloads of the agents of the official templates. It
+// uses the upstream proxy and the upstream roots of the gateway, so that a
+// pull works where the gateway works. With the proxy of the settings, the
+// pulls use network.no_proxy and also NO_PROXY of the daemon. A registry on
+// the loopback address never uses a proxy.
+func registryTransport(settings func() config.Settings, proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) http.RoundTripper {
+	tr := registry.DefaultTransport.(*http.Transport).Clone()
+	noProxy := httpproxy.FromEnvironment().NoProxy
+	tr.Proxy = func(r *http.Request) (*url.URL, error) {
+		n := settings().Network
+		s := n.UpstreamProxy
+		if s == "" {
+			return proxy(r.URL)
+		}
+		c := httpproxy.Config{HTTPProxy: s, HTTPSProxy: s, NoProxy: strings.Join(append([]string{noProxy}, n.NoProxy...), ",")}
+		return c.ProxyFunc()(r.URL)
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return tr
 }
 
 // errNoSandboxManager tells that the OAuth manager needs the sandbox
@@ -993,21 +1126,20 @@ func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 
 // upstreamProxy returns the proxy function of the gateway: the proxy of the
 // settings when it is set, else the proxy of the daemon environment
-// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy of the system
-// settings (upstreamProxyOS, only on Windows). It reads the settings at each
-// call, so a reload changes the proxy. The gateway connects through HTTP
-// and HTTPS proxies only: upstreamProxy refuses another proxy of the
-// settings, and of the environment when the settings have no proxy.
-func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, error), error) {
+// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy sys of the system
+// settings (upstreamProxyOS, only on macOS and Windows). A host of
+// network.no_proxy gets none of them. It reads the settings at each call, so
+// a reload changes the proxy. It refuses a proxy of the settings with a
+// scheme that the gateway does not support, and such a proxy of the
+// environment when the settings have no proxy.
+func upstreamProxy(settings func() config.Settings, sys *sysProxyCache) (func(*url.URL) (*url.URL, error), error) {
 	envCfg := httpproxy.FromEnvironment()
 	env := envCfg.ProxyFunc()
 	// With no proxy variables, the gateway uses the proxy of the system
-	// settings of the user, when the system has one (Windows). A daemon
-	// that the start-up entry starts at login has no proxy variables.
-	if envCfg.HTTPProxy == "" && envCfg.HTTPSProxy == "" {
-		if sys := systemProxy(); sys != nil {
-			env = sys
-		}
+	// settings of the user, when the system has one (macOS and Windows). A
+	// daemon that the system starts at login has no proxy variables.
+	if envCfg.HTTPProxy == "" && envCfg.HTTPSProxy == "" && sys != nil {
+		env = sys.proxyFor
 	}
 	if s := settings().Network.UpstreamProxy; s != "" {
 		if _, err := parseProxyURL(s); err != nil {
@@ -1021,9 +1153,14 @@ func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, e
 		cached string
 		curl   *url.URL
 		cerr   error
+		direct noProxyList
 	)
 	return func(u *url.URL) (*url.URL, error) {
-		s := settings().Network.UpstreamProxy
+		n := settings().Network
+		if direct.has(n.NoProxy, u) {
+			return nil, nil
+		}
+		s := n.UpstreamProxy
 		if s == "" {
 			return env(u)
 		}
@@ -1061,8 +1198,8 @@ func checkEnvProxy(env func(*url.URL) (*url.URL, error)) error {
 		if pu == nil {
 			continue
 		}
-		if pu.Scheme != "http" && pu.Scheme != "https" {
-			return fmt.Errorf("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) uses the scheme %s://; the gateway supports only http:// and https:// proxies", pu.Scheme)
+		if !config.ValidProxyScheme(pu.Scheme) {
+			return fmt.Errorf("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) uses the scheme %s://; the gateway supports http://, https:// and socks5h:// proxies", pu.Scheme)
 		}
 	}
 	return nil

@@ -56,6 +56,10 @@ func useDemo(f *clienttest.Server) {
 func TestDesktopScreens(t *testing.T) {
 	f := newFake(t)
 	addDemoMCP(f)
+	addDemoCheckpoints(f)
+	addDemoTasks(f)
+	addDemoHistory(f)
+	addDemoUsage(f)
 	a := StartApp(t, AppOptions{Host: f.Host()})
 	// The folders of the New sandbox dialog are in the home folder of the
 	// app, so that the screenshots show no path of the test computer.
@@ -118,7 +122,21 @@ await sleep(100);`,
 await waitFor(() => norm(($('[data-testid="patch"]') || {}).textContent).includes("method not allowed"), 10000, "the lines of the change");`,
 			shot: "changes",
 		},
+		{
+			// The dialog tells what a restore changes, before the restore.
+			route: "/sandboxes/" + idClaude + "/checkpoints", screen: "screen-sandbox",
+			ready: `$$('[data-testid="checkpoint-row"]').length === 3`,
+			do: `click(byText("button", "Restore…"));
+await waitFor(() => norm(($('[data-testid="restore-effects"]') || {}).textContent).includes("/home/demo/src/my-app"), 5000, "what the restore changes");
+click($('[data-testid="checkpoint-restore"] .dialog-foot .btn'));
+await waitFor(() => !$('[data-testid="checkpoint-restore"]'), 5000, "the end of the dialog");`,
+			shot: "checkpoints",
+		},
 		{route: "/sandboxes/" + idClaude + "/settings", screen: "screen-sandbox", ready: `$("form, dl, table")`, shot: "sandbox-settings"},
+		{route: "/tasks", screen: "screen-tasks", ready: `$$('[data-testid="task-row"]').length === 2`},
+		{route: "/tasks/7c1e90d2b4a6", screen: "screen-task", ready: `$$('[data-testid="attempt-row"]').length === 3`, shot: "task"},
+		{route: "/history", screen: "screen-history", ready: `$$('[data-testid="history-row"]').length === 4`, shot: "history"},
+		{route: "/usage", screen: "screen-usage", ready: `$$('[data-testid="usage-row"]').length === 3 && $('[data-testid="budget-row"]')`, shot: "usage"},
 		{route: "/policy", screen: "screen-policy", ready: `$$('[data-testid="global-rule"]').length >= 2`, shot: "policy"},
 		{route: "/secrets", screen: "screen-secrets", ready: `$$("tbody tr").length >= 2`, shot: "secrets"},
 		{route: "/mcp", screen: "screen-mcp", ready: `$$('[data-testid="mcp-row"]').length === 3`, shot: "mcp-servers"},

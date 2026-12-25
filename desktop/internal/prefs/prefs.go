@@ -6,7 +6,7 @@
 //
 //	update_channel: stable   # stable, beta or off
 //	editor: code             # empty: the first editor in PATH
-//	editor_remote: true      # open VS Code and Cursor in the sandbox over SSH
+//	editor_remote: true      # open the editor in the sandbox over SSH
 //	notifications: true
 //	start_at_login: false
 //	start_daemon: true       # start the daemon when the app starts
@@ -56,11 +56,13 @@ type Prefs struct {
 	// off.
 	UpdateChannel string `json:"update_channel"`
 	// Editor is the editor that "Open in an editor" uses. Empty selects
-	// the first of code, cursor, zed and subl in PATH.
+	// the first of code, cursor, code-insiders, codium, windsurf, zed and
+	// subl in PATH.
 	Editor string `json:"editor"`
-	// EditorRemote opens VS Code (code) and Cursor (cursor) in the sandbox
-	// over SSH, with package editor, in place of the host folder. The
-	// other editors always open the host folder.
+	// EditorRemote opens VS Code (code), Cursor (cursor), code-insiders,
+	// codium and windsurf in the sandbox over SSH, with package editor, in
+	// place of the host folder. The other editors always open the host
+	// folder.
 	EditorRemote bool `json:"editor_remote"`
 	// Notifications turns the native notifications on.
 	Notifications bool `json:"notifications"`

@@ -312,6 +312,7 @@ func TestOAuthMirrorEnvDesktopPaths(t *testing.T) {
 	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s/", RuntimeDir: "/r"}
 	for _, tc := range []struct{ name, got, want string }{
 		{"OAuthStateFile", p.OAuthStateFile(), "/s/oauth-placeholders.json"},
+		{"NotificationsFile", p.NotificationsFile(), "/s/notifications.json"},
 		{"MirrorDir", p.MirrorDir(), "/d/mirror"},
 		{"EnvTrustFile", p.EnvTrustFile(), "/c/env-trust.json"},
 		{"DesktopSettingsFile", p.DesktopSettingsFile(), "/c/desktop.yaml"},
@@ -374,10 +375,15 @@ func TestRemoteKitOrgPaths(t *testing.T) {
 		{"RemoteTLSDir", p.RemoteTLSDir(), "/d/remote-tls"},
 		{"HostsFile", p.HostsFile(), "/c/hosts.yaml"},
 		{"ImportDir", p.ImportDir(), "/d/import"},
+		{"CheckpointsDir", p.CheckpointsDir(), "/d/checkpoints"},
+		{"SandboxCheckpointsDir", p.SandboxCheckpointsDir("sb-1"), "/d/checkpoints/sb-1"},
 		{"DaemonIDFile", p.DaemonIDFile(), "/d/daemon-id"},
 		{"MCPFile", p.MCPFile(), "/c/mcp.yaml"},
 		{"KitGrantsFile", p.KitGrantsFile(), "/c/kit-grants.json"},
+		{"SkillsDir", p.SkillsDir(), "/d/skills"},
 		{"KitBuildsFile", p.KitBuildsFile(), "/d/kit-builds.json"},
+		{"AgentVersionsFile", p.AgentVersionsFile(), "/d/agent-versions.json"},
+		{"BuildsDir", p.BuildsDir(), "/d/builds"},
 		{"VolumesDir", p.VolumesDir(), "/d/volumes"},
 		{"HostMountsDir", p.HostMountsDir(), "/d/host-mounts"},
 		{"OrgPolicyStateFile", p.OrgPolicyStateFile(), "/s/org-policy.json"},

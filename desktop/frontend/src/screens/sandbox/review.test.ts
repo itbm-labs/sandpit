@@ -17,6 +17,7 @@ import {
   countText,
   expectFor,
   filesOf,
+  hiddenNotes,
   isFolder,
   isMoved,
   kindOf,
@@ -156,6 +157,7 @@ describe("the requests", () => {
     expect(applyRequest(changes, ["b.txt"])).toEqual({ paths: ["b.txt"], expect: [{ path: "b.txt", new_digest: "sha256:3" }] });
     expect(applyRequest(changes, ["b.txt"], { discard: true })).toMatchObject({ discard: true });
     expect(applyRequest(changes, ["a.txt"], { overwrite: true })).toMatchObject({ overwrite: true });
+    expect(applyRequest(changes, ["a.txt"], { merge: true })).toMatchObject({ merge: true });
     expect(applyRequest(changes, [], {})).toEqual({ paths: [], expect: [] });
   });
 
@@ -179,7 +181,21 @@ describe("the requests", () => {
     expect(kind("evil\u202Ekind")).toMatchObject({ label: "evil\uFFFDkind", name: "unknown" });
     expect(kind(undefined).label).toBe("Changed");
     expect(noteOf("setuid-dropped").label).toBe("Set-ID bit dropped");
+    expect(noteOf("host-edited").label).toBe("Host edited it too");
     expect(noteOf("x\u0007").label).toBe("x\uFFFD");
+  });
+
+  it("tells which changes are not in the list", () => {
+    const diff = (d: Partial<api.ReviewDiff>) => d as api.ReviewDiff;
+    expect(hiddenNotes(null)).toEqual([]);
+    expect(hiddenNotes(diff({ git: { changes: 3, commits: 0, commits_unknown: false, stash: false }, ignored: { changes: 0, more_paths: 0, paths: [] } }))).toEqual([]);
+    expect(hiddenNotes(diff({ git: { changes: 3, commits: 1, commits_unknown: true, stash: true } }))[0]).toContain(
+      "The sandbox has at least 1 commit and a Git stash in its private .git folder.",
+    );
+    expect(hiddenNotes(diff({ git: { changes: 3, commits: 0, commits_unknown: true, stash: false } }))[0]).toContain("has new Git data in");
+    const paths = ["a", "b\u202E", "c", "d"].map((path) => ({ path, changes: 1 }));
+    expect(hiddenNotes(diff({ ignored: { changes: 9, more_paths: 2, paths } }))[0]).toContain("9 changes in ignored paths (a, b\uFFFD, c and 3 more) are not in the list.");
+    expect(hiddenNotes(diff({ ignored: { changes: 1, more_paths: 0, paths: null } }))[0]).toContain("1 change in ignored paths");
   });
 
   it("tells the result", () => {
@@ -273,6 +289,11 @@ describe("parsePatch", () => {
       ["add", undefined, 3, 'import { limiter } from "./new-feature";'],
     ]);
     expect(files[0].hunks[1].lines.at(-1)).toMatchObject({ old: 36, new: 43, text: "server.listen(port);" });
+  });
+
+  it("reads the binary patch of a task", () => {
+    const { files } = parsePatch("diff --git a/logo.png b/logo.png\nindex 1..2 100644\nGIT binary patch\nliteral 3\nKcmZQzWcvTlC^!KC\n\nliteral 0\nHcmV?d00001\n\n");
+    expect(files.map((f) => [f.title, f.binary, f.hunks.length])).toEqual([["a/logo.png b/logo.png", true, 0]]);
   });
 
   it("reads a binary file, the modes and more than one entry", () => {

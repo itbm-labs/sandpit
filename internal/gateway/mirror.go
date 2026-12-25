@@ -406,7 +406,7 @@ func (mc *mirrorConn) dial(ctx context.Context, network, addr string) (net.Conn,
 func (f *flow) serveMirror(conn net.Conn) {
 	mc := newMirrorConn(f)
 	defer mc.close()
-	h := f.g.opts.Mirror.SandboxHandler(f.sb.Name, mc, mc.recCurrent)
+	h := f.mirrorHandler(mc, mc.recCurrent)
 	tracked := newTrackedConn(conn)
 	var active activeCount
 	srv := &http.Server{
@@ -482,8 +482,24 @@ func (f *flow) serveMirrorForward(w http.ResponseWriter, r *http.Request) {
 	mc := newMirrorConn(f)
 	defer mc.close()
 	rq := newMirrorReq()
-	h := f.g.opts.Mirror.SandboxHandler(f.sb.Name, mc, rq.setAccess)
+	h := f.mirrorHandler(mc, rq.setAccess)
 	f.serveMirrorRequest(w, r, h, rq)
+}
+
+// mirrorHandler returns the handler of the mirror for the sandbox.
+func (f *flow) mirrorHandler(up http.RoundTripper, rec func(mirror.Access)) http.Handler {
+	h := f.g.opts.Mirror.SandboxHandler(f.sb.Name, up, rec)
+	if f.sb.LocalImages == nil {
+		return h
+	}
+	builder := f.g.opts.Mirror.BuilderHandler(f.sb.Name, up, rec)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.sb.LocalImages() {
+			builder.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // connectMirror handles CONNECT to netconf.MirrorName on the forward
@@ -580,6 +596,8 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 		switch {
 		case a.Kind == mirror.KindPing:
 			rec.Reason = "The registry mirror answered the version check itself."
+		case a.Local:
+			rec.Reason = fmt.Sprintf("The registry mirror sent %s from the template store of the host, with no request to a registry.", what)
 		case a.Cached:
 			rec.Reason = fmt.Sprintf("The registry mirror sent %s from its cache, with no request to a registry. The policy of the sandbox let the mirror reach this repository in the last %s.", what, mirror.TagTTL)
 		case a.Kind == mirror.KindOther || a.Kind == "":

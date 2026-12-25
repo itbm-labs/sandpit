@@ -20,10 +20,13 @@ class KitInspectRequest:
     """
     Attributes:
         kits (list[KitRefArgs]): The workload kit first, then the mixin kits.
+        agent (str | Unset): The built-in agent that takes the place of the workload kit when
+            no kit is one, for example `claude`. The default is `shell`.
         reject_capabilities (list[str] | Unset): Optional capability types to turn off.
     """
 
     kits: list[KitRefArgs]
+    agent: str | Unset = UNSET
     reject_capabilities: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -32,6 +35,8 @@ class KitInspectRequest:
         for kits_item_data in self.kits:
             kits_item = kits_item_data.to_dict()
             kits.append(kits_item)
+
+        agent = self.agent
 
         reject_capabilities: list[str] | Unset = UNSET
         if not isinstance(self.reject_capabilities, Unset):
@@ -44,6 +49,8 @@ class KitInspectRequest:
                 "kits": kits,
             }
         )
+        if agent is not UNSET:
+            field_dict["agent"] = agent
         if reject_capabilities is not UNSET:
             field_dict["reject_capabilities"] = reject_capabilities
 
@@ -61,10 +68,13 @@ class KitInspectRequest:
 
             kits.append(kits_item)
 
+        agent = d.pop("agent", UNSET)
+
         reject_capabilities = cast(list[str], d.pop("reject_capabilities", UNSET))
 
         kit_inspect_request = cls(
             kits=kits,
+            agent=agent,
             reject_capabilities=reject_capabilities,
         )
 

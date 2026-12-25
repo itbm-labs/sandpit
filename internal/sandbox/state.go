@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -108,6 +109,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if err := checkCloneState(sb); err != nil {
 		return nil, agentState{}, err
 	}
+	if err := sb.Worktree.check(); err != nil {
+		return nil, agentState{}, err
+	}
 	if err := checkReviewSandbox(sb); err != nil {
 		return nil, agentState{}, err
 	}
@@ -129,13 +133,22 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if sb.Workdir != "" && !isAbsClean(sb.Workdir) {
 		return nil, agentState{}, errors.New("the working folder is not an absolute path")
 	}
+	if sb.StartDir != "" && !isAbsClean(sb.StartDir) {
+		return nil, agentState{}, errors.New("the start folder is not an absolute path")
+	}
 	if sb.Creds != nil && sb.Creds.Name != sb.Name {
 		return nil, agentState{}, errors.New("the credential bindings are for another sandbox")
 	}
 	if err := checkHelperState(sb); err != nil {
 		return nil, agentState{}, err
 	}
+	if err := checkBuilderState(sb); err != nil {
+		return nil, agentState{}, err
+	}
 	if err := sb.Kit.check(); err != nil {
+		return nil, agentState{}, err
+	}
+	if err := sb.Setup.check(); err != nil {
 		return nil, agentState{}, err
 	}
 	if sb.Kit != nil && sb.Helper != nil {
@@ -166,7 +179,38 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 			sb.SSHAgent = &c
 		}
 	}
+	upgradeShell(sb, &f.Agent)
+	if err := sb.Model.check(); err != nil {
+		return nil, agentState{}, fmt.Errorf("the model server is not valid: %w", err)
+	}
 	return sb, f.Agent, nil
+}
+
+// oldShellCommand is the command of the shell agent in the state files of
+// earlier versions. It gave no argument to the shell.
+var oldShellCommand = []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
+
+// upgradeShell replaces the command of the shell agent of an earlier version.
+// With the old command, a run with arguments would start a shell that ignores
+// them and gives the exit code 0. The arguments that the sandbox keeps had no
+// effect before. The user gave them for this shell, so they have an effect
+// from now on, as in a new sandbox, and a warning tells it.
+//
+// The command of a later version, agents.BashCommand, did not look at the
+// login shell. The change needs no warning: the login shell was Bash.
+func upgradeShell(sb *Sandbox, ag *agentState) {
+	if slices.Equal(ag.Command, agents.BashCommand()) {
+		ag.Command = agents.ShellCommand()
+		return
+	}
+	if !slices.Equal(ag.Command, oldShellCommand) {
+		return
+	}
+	ag.Command = agents.ShellCommand()
+	if len(sb.AgentArgs) > 0 {
+		sb.Warnings = append(sb.Warnings, "The shell now gets the agent arguments of the sandbox at each start. An earlier version of Sandpit ignored them. "+
+			"To see them, run: sandpit inspect "+sb.Name+". To remove them, make the sandbox again with no arguments.")
+	}
 }
 
 // readState reads the state file of a sandbox folder. It returns an error
@@ -209,10 +253,12 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		c.Mounts = []backend.Mount{}
 	}
 	c.Shadows = slices.Clone(sb.Shadows)
+	c.ShadowFiles = slices.Clone(sb.ShadowFiles)
 	c.Limited = slices.Clone(sb.Limited)
 	c.Warnings = slices.Clone(sb.Warnings)
 	c.Env = maps.Clone(sb.Env)
 	c.AgentArgs = slices.Clone(sb.AgentArgs)
+	c.AgentConfig = copyBool(sb.AgentConfig)
 	c.GitDirs = slices.Clone(sb.GitDirs)
 	c.Services = slices.Clone(sb.Services)
 	c.Ports = slices.Clone(sb.Ports)
@@ -221,17 +267,34 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Labels = maps.Clone(sb.Labels)
 	c.Accounts = maps.Clone(sb.Accounts)
 	c.Helper = sb.Helper.clone()
+	c.Builder = sb.Builder.clone()
 	c.Kit = sb.Kit.clone()
+	c.Caches = sb.Caches.clone()
 	c.ShadowDirs = slices.Clone(sb.ShadowDirs)
 	if sb.Pending != nil {
 		p := sb.Pending.clone()
 		c.Pending = &p
 	}
+	c.Model = sb.Model.clone()
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl
 	}
+	if sb.Worktree != nil {
+		wt := *sb.Worktree
+		c.Worktree = &wt
+	}
+	if sb.CopiedFiles != nil {
+		cf := CopiedFiles{Count: sb.CopiedFiles.Count, Names: slices.Clone(sb.CopiedFiles.Names)}
+		c.CopiedFiles = &cf
+	}
+	c.SharedWith = slices.Clone(sb.SharedWith)
 	c.Review = sb.Review.Clone()
+	if sb.ForkedFrom != nil {
+		f := *sb.ForkedFrom
+		c.ForkedFrom = &f
+	}
+	c.History = sb.History.clone()
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
 		c.Creds = &cr
@@ -240,13 +303,17 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		x := cloneExec(sb.AgentSession)
 		c.AgentSession = x
 	}
+	if sb.AgentStatus != nil {
+		st := *sb.AgentStatus
+		c.AgentStatus = &st
+	}
 	return &c
 }
 
 // publicSandbox returns a copy of sb for operations and events: it has no
-// user environment, no agent arguments, no placeholders and no MCP gateway
-// token, because these can hold values that the user wants to keep
-// private.
+// user environment, no agent arguments, no placeholders, no MCP gateway
+// token and no lease ID of a builder, because these can hold values that
+// the user wants to keep private.
 func publicSandbox(sb *Sandbox) *Sandbox {
 	if sb == nil {
 		return nil
@@ -259,6 +326,11 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	c.AgentArgs = nil
 	c.Creds = nil
 	c.MCPToken = ""
+	if c.Builder != nil {
+		c.Builder.Lease = ""
+	}
+	// The definition holds an environment too.
+	c.Definition = nil
 	if c.Kit != nil {
 		// The kit options hold host paths.
 		c.Kit.Options = nil

@@ -4,11 +4,14 @@ package agent
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"path"
@@ -23,6 +26,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/guest/runcwrap"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
@@ -33,9 +37,9 @@ const dockerScript = `LISTEN_PID=$$ LISTEN_FDS=1 exec dockerd -H fd:// "$@"`
 // Guest paths and limits of the Docker set-up.
 const (
 	// dockerBinDir holds links with the names of the iptables programs to
-	// the legacy iptables programs. It comes first in the PATH of dockerd.
-	// It is on the sandbox disk. It is not in /run/sandpit, because that
-	// folder is a host folder that the guest can write.
+	// the legacy iptables programs, and the link "runc" to sandpit-init
+	// (package runcwrap). It comes first in the PATH of dockerd. It is on
+	// the sandbox disk.
 	dockerBinDir = "/var/lib/sandpit/docker-bin"
 	// ipForwardPath is the switch for IP forwarding.
 	ipForwardPath = "/proc/sys/net/ipv4/ip_forward"
@@ -43,6 +47,9 @@ const (
 	// step runs before the agent listens, and the backend waits only a
 	// limited time for the first answer.
 	dockerToolTimeout = 10 * time.Second
+	// dockerReadyWait is the time after which sandpit-init takes a dockerd
+	// that did not tell that it is ready as ready.
+	dockerReadyWait = time.Minute
 	// maxStateDepth limits the folder depth of the clean-up of the old
 	// Docker state.
 	maxStateDepth = 32
@@ -84,6 +91,13 @@ type dockerd struct {
 	gid int // the group of the socket, or -1
 
 	lfd int // the listening socket, or -1 for dockerd@1
+	// wake wakes the loop that waits for a client: a byte in the pipe
+	// tells that wanted changed, or that sandpit-init stops. It is nil for
+	// dockerd@1.
+	wake *wakePipe
+	// notify gets the messages of dockerd to its service manager
+	// (sd_notify), or it is nil.
+	notify *net.UnixConn
 	// kit is the engine of dockerd@1 (kitdocker.go), or nil.
 	kit *kitEngine
 
@@ -94,6 +108,14 @@ type dockerd struct {
 	stopping bool
 	stop     chan struct{}
 	loopDone chan struct{}
+	// wanted is the reason to start dockerd with no client, or "".
+	wanted string
+	// restart are the containers that the next or the current start of
+	// dockerd starts again (dockerrestart.go). restarted is closed when
+	// dockerd has started them all, and when it exits. It is nil while no
+	// start with such containers is expected.
+	restart   restartSet
+	restarted chan struct{}
 }
 
 // setupDocker prepares Docker if it is on. sandpit-init runs it before it
@@ -103,26 +125,60 @@ type dockerd struct {
 // mirror, and makes the socket for the lazy start of dockerd. The dockerd
 // arguments come from Config.DockerArgs, which the backend sets, and from
 // the mirror step (see configureMirror).
+//
+// When the template has no dockerd, or no program for the network of the
+// containers, sandpit-init waits until the user installs it
+// (watchDockerInstall).
 func (a *agent) setupDocker() {
 	if !a.cfg.Docker {
 		return
 	}
-	if a.cfg.Kit != nil {
-		// A kit sandbox gets the Docker Engine only from dockerd@1.
+	if kc := a.cfg.Kit; kc != nil && (!kc.AgentBase || kc.Dockerd != nil) {
+		// A kit sandbox gets the Docker Engine only from dockerd@1, unless
+		// its kits only add to the template of a built-in agent.
 		a.setupKitDocker()
 		return
 	}
-	pathEnv := envValue(a.imageEnv, "PATH")
-	if _, err := lookPath("dockerd", pathEnv, "/"); err != nil {
-		if _, err := lookPath("dockerd", defaultPath, "/"); err != nil {
-			a.log.printf("Docker is on, but the template has no dockerd")
-			return
-		}
+	if !a.hasDockerd() {
+		a.log.printf("Docker is on, but the template has no dockerd; Docker works when you install it, with no restart")
+	} else if !a.startDockerSup(a.sys.lookupGroupID("docker")) {
+		return
 	}
+	if !a.dockerComplete() {
+		a.watchDockerInstall()
+	}
+}
+
+// hasDockerd tells if dockerd is in the PATH of the image, or in a standard
+// system folder.
+func (a *agent) hasDockerd() bool {
+	if _, err := lookPath("dockerd", envValue(a.imageEnv, "PATH"), "/"); err == nil {
+		return true
+	}
+	return a.sys.findExecutable("dockerd") != ""
+}
+
+// dockerSup returns the supervisor of dockerd, or nil.
+func (a *agent) dockerSup() *dockerd {
+	a.dockerMu.Lock()
+	defer a.dockerMu.Unlock()
+	return a.docker
+}
+
+func (a *agent) setDockerSup(d *dockerd) {
+	a.dockerMu.Lock()
+	defer a.dockerMu.Unlock()
+	a.docker = d
+}
+
+// startDockerSup prepares the start of dockerd and makes its socket, which
+// belongs to the group gid (-1 is the group of root). It tells if dockerd
+// can start.
+func (a *agent) startDockerSup(gid int) bool {
 	shell := a.sys.path("/bin/sh")
 	if isExecutable(shell) != nil {
 		a.log.printf("Docker is on, but the template has no /bin/sh to start dockerd")
-		return
+		return false
 	}
 	a.cleanDockerState()
 	args := slices.Clone(a.cfg.DockerArgs)
@@ -133,18 +189,25 @@ func (a *agent) setupDocker() {
 		logPath:  a.opts.dockerLog,
 		shell:    shell,
 		args:     args,
-		binDir:   a.prepareDockerNetwork(),
-		gid:      a.sys.lookupGroupID("docker"),
+		binDir:   a.prepareDockerPrograms(),
+		gid:      gid,
 		stop:     make(chan struct{}),
 		loopDone: make(chan struct{}),
 	}
-	if err := d.listen(); err != nil {
-		a.log.printf("make the Docker socket: %v", err)
-		return
+	var err error
+	if d.wake, err = newWakePipe(); err == nil {
+		err = d.listen()
 	}
-	a.docker = d
+	if err != nil {
+		a.log.printf("make the Docker socket: %v", err)
+		return false
+	}
+	d.listenNotify()
+	d.expectContainers("the sandbox starts, and")
+	a.setDockerSup(d)
 	go d.loop()
 	a.log.printf("dockerd starts on the first use of %s", d.sock)
+	return true
 }
 
 // Guest paths and limits of the registry mirror set-up.
@@ -417,17 +480,9 @@ func dockerConfigKeys(root *os.Root, p string) (map[string]bool, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !fi.Mode().IsRegular() {
-		return nil, errors.New("it is not a regular file")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxDockerConfig+1))
+	data, err := readRegular(f, maxDockerConfig)
 	if err != nil {
 		return nil, err
-	}
-	if len(data) > maxDockerConfig {
-		return nil, fmt.Errorf("it is larger than %d bytes", maxDockerConfig)
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil || m == nil {
@@ -438,6 +493,26 @@ func dockerConfigKeys(root *os.Root, p string) (map[string]bool, error) {
 		keys[k] = true
 	}
 	return keys, nil
+}
+
+// readRegular reads the open file f, which must be a regular file of at
+// most limit bytes.
+func readRegular(f *os.File, limit int64) ([]byte, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("it is not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("it is larger than %d bytes", limit)
+	}
+	return data, nil
 }
 
 // cleanDockerState removes the pid file and the state folders of a dockerd
@@ -571,15 +646,17 @@ func mkdirReal(root *os.Root, rel string) error {
 // iptables links for the PATH of dockerd, or "". When the template has no
 // iptables-legacy, or when a step fails, LimitedDockerNetwork goes into the
 // limited features: containers on a Docker bridge network do not work
-// fully. Containers with the host network still work.
+// fully. Containers with the host network still work. A later call with
+// success removes it (finishDocker).
 func (a *agent) prepareDockerNetwork() string {
 	if !a.cfg.DockerSNAT && !a.cfg.DockerLegacyIPTables {
 		return ""
 	}
 	ipt := a.findTool("iptables-legacy")
 	if ipt == "" {
-		a.log.printf("the template has no iptables-legacy: containers on a Docker bridge network cannot connect out of the sandbox, " +
-			"and the names of Compose services do not resolve; containers with --network=host still work")
+		a.log.printf("the sandbox has no iptables-legacy: containers on a Docker bridge network cannot connect out of the sandbox, " +
+			"and the names of Compose services do not resolve; containers with --network=host still work; " +
+			"install iptables-legacy, then the network of the containers works with no restart")
 		a.limited.add(guestproto.LimitedDockerNetwork)
 		return ""
 	}
@@ -600,10 +677,74 @@ func (a *agent) prepareDockerNetwork() string {
 			a.log.printf("dockerd uses the legacy iptables programs (%d links in %s)", n, dockerBinDir)
 		}
 	}
-	if !ok {
+	if ok {
+		a.limited.remove(guestproto.LimitedDockerNetwork)
+	} else {
 		a.limited.add(guestproto.LimitedDockerNetwork)
 	}
 	return binDir
+}
+
+// prepareDockerPrograms prepares the network of the Docker containers and
+// the runc wrapper. It returns the folder of the links for the PATH of
+// dockerd, or "" when there are none.
+func (a *agent) prepareDockerPrograms() string {
+	binDir := a.prepareDockerNetwork()
+	linked, err := a.linkRunc()
+	if err != nil {
+		a.log.printf("make the runc link in %s: %v; the containers do not get the Sandpit CA, "+
+			"and a connection to a container that starts again can wait for up to 30 seconds", dockerBinDir, err)
+	}
+	if linked {
+		return dockerBinDir
+	}
+	return binDir
+}
+
+// linkRunc makes the link "runc" to sandpit-init in dockerBinDir when the
+// config asks for some work of the wrapper (package runcwrap), else it
+// removes the link. It also removes the CA files of the containers of an
+// earlier boot. It tells if the link exists. It works in an os.Root of the
+// guest root, as linkLegacyTools.
+func (a *agent) linkRunc() (bool, error) {
+	root, err := os.OpenRoot(a.sys.path("/"))
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	if err := root.RemoveAll(strings.TrimPrefix(runcwrap.StoreDir, "/")); err != nil {
+		a.log.printf("remove the old CA files of the containers: %v", err)
+	}
+	rel := strings.TrimPrefix(dockerBinDir, "/")
+	want := a.cfg.DockerContainerCA || a.cfg.DockerAnnounce
+	if !want {
+		if _, err := realDir(root, rel); err != nil {
+			return false, nil
+		}
+	} else if err := mkdirReal(root, rel); err != nil {
+		return false, err
+	}
+	bin, err := root.Open(rel)
+	if err != nil {
+		return false, err
+	}
+	defer bin.Close()
+	fd := int(bin.Fd())
+	if err := unix.Unlinkat(fd, runcwrap.Name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return false, err
+	}
+	if !want {
+		return false, nil
+	}
+	// As for the BROWSER shim, a copy is necessary when the guest has no
+	// path to the running sandpit-init.
+	exe, _ := os.Executable()
+	if shimLinkOK(a.sys.path(dockerBinDir), exe, "/proc/self/exe") {
+		err = unix.Symlinkat(exe, fd, runcwrap.Name)
+	} else {
+		err = copyShim(fd, runcwrap.Name, "/proc/self/exe")
+	}
+	return err == nil, err
 }
 
 // findTool returns the guest path of the program name of the template, or
@@ -794,26 +935,41 @@ func (d *dockerd) loop() {
 	}
 	d.env = d.makeEnv()
 	backoff := time.Second
+	autoStarts := 0
 	for {
-		if !d.waitClient() {
+		reason := d.waitClient()
+		if reason == "" {
 			return
 		}
 		started := time.Now()
-		exited, err := d.start()
+		exited, err := d.start(reason)
 		if err != nil {
 			d.a.log.printf("start dockerd: %v", err)
 		} else {
+			// dockerd tells that it is ready (listenNotify). The timer is
+			// for a dockerd that does not.
+			timer := time.AfterFunc(dockerReadyWait, d.setRestarted)
 			select {
 			case <-exited:
+				timer.Stop()
 			case <-d.stop:
 				return
 			}
 		}
+		d.setRestarted()
 		if d.isStopping() {
 			return
 		}
+		autoStarts++
 		if time.Since(started) > 30*time.Second {
 			backoff = time.Second
+			autoStarts = 0
+		}
+		if autoStarts < maxAutoStarts {
+			d.expectContainers("dockerd stopped, and")
+		} else if autoStarts == maxAutoStarts {
+			d.a.log.printf("dockerd stopped %d times soon after its start; now it starts only on a use of %s; look at %s",
+				autoStarts, d.sock, d.logPath)
 		}
 		select {
 		case <-d.stop:
@@ -824,17 +980,26 @@ func (d *dockerd) loop() {
 	}
 }
 
-// waitClient waits until a client connects to the socket. It returns false
+// waitClient waits until a client connects to the socket, or until dockerd
+// must start for its containers. It returns the reason for the start, or ""
 // when sandpit-init stops.
-func (d *dockerd) waitClient() bool {
+func (d *dockerd) waitClient() string {
 	for {
-		select {
-		case <-d.stop:
-			return false
-		default:
+		d.mu.Lock()
+		stopping, wanted := d.stopping, d.wanted
+		d.wanted = ""
+		d.mu.Unlock()
+		if stopping {
+			return ""
 		}
-		fds := []unix.PollFd{{Fd: int32(d.lfd), Events: unix.POLLIN}}
-		n, err := unix.Poll(fds, 500)
+		if wanted != "" {
+			return wanted
+		}
+		fds := []unix.PollFd{
+			{Fd: int32(d.lfd), Events: unix.POLLIN},
+			{Fd: int32(d.wake.r), Events: unix.POLLIN},
+		}
+		_, err := unix.Poll(fds, -1)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
@@ -842,18 +1007,118 @@ func (d *dockerd) waitClient() bool {
 			d.a.log.printf("poll the Docker socket: %v", err)
 			select {
 			case <-d.stop:
-				return false
+				return ""
 			case <-time.After(time.Second):
 			}
 			continue
 		}
-		if n > 0 && fds[0].Revents&unix.POLLIN != 0 {
-			return true
+		if fds[1].Revents != 0 {
+			d.wake.drain()
+			continue
+		}
+		if fds[0].Revents&unix.POLLIN != 0 {
+			return "a client uses the Docker socket"
 		}
 	}
 }
 
-func (d *dockerd) start() (<-chan struct{}, error) {
+// expectContainers examines the containers of dockerd. When dockerd would
+// start some of them again, it asks the loop to start dockerd. why is the
+// start of the reason for the log.
+func (d *dockerd) expectContainers(why string) {
+	set := d.a.restartContainers(d.args)
+	if set.count == 0 {
+		return
+	}
+	d.mu.Lock()
+	d.restart = set
+	d.restarted = make(chan struct{})
+	d.wanted = fmt.Sprintf("%s %d containers have a restart policy", why, set.count)
+	d.mu.Unlock()
+	d.wake.wake()
+}
+
+// startsPort returns a channel when dockerd is about to start a container
+// that can listen on the TCP port. The channel is closed when dockerd has
+// started its containers. In all other cases startsPort returns nil.
+func (d *dockerd) startsPort(port uint16) <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.restarted == nil || d.stopping || !d.restart.has(port) {
+		return nil
+	}
+	return d.restarted
+}
+
+// setRestarted tells the port forwards that dockerd starts no more
+// containers.
+func (d *dockerd) setRestarted() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.restarted != nil {
+		close(d.restarted)
+		d.restarted = nil
+	}
+}
+
+// listenNotify makes the socket for the messages of dockerd to its service
+// manager, and reads them until sandpit-init stops. dockerd sends READY=1
+// when it has started its containers and answers its clients. The socket
+// has a name with no file, and each process of the guest can send to it: a
+// wrong message only ends the wait of the port forwards too early.
+func (d *dockerd) listenNotify() {
+	name := make([]byte, 8)
+	_, _ = rand.Read(name)
+	c, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Net: "unixgram", Name: "@sandpit-dockerd-" + hex.EncodeToString(name)})
+	if err != nil {
+		d.a.log.printf("make the socket for the messages of dockerd: %v", err)
+		return
+	}
+	d.notify = c
+	go func() {
+		<-d.stop
+		c.Close()
+	}()
+	go func() {
+		defer recoverLog(d.a.log, "messages of dockerd")
+		buf := make([]byte, 4096)
+		for {
+			n, err := c.Read(buf)
+			if err != nil {
+				return
+			}
+			if slices.Contains(strings.Split(string(buf[:n]), "\n"), "READY=1") {
+				d.setRestarted()
+			}
+		}
+	}()
+}
+
+// wakePipe wakes a goroutine that waits in poll.
+type wakePipe struct{ r, w int }
+
+func newWakePipe() (*wakePipe, error) {
+	var p [2]int
+	if err := unix.Pipe2(p[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+		return nil, fmt.Errorf("make a pipe: %w", err)
+	}
+	return &wakePipe{r: p[0], w: p[1]}, nil
+}
+
+// wake makes the read end readable. A full pipe is readable already.
+func (p *wakePipe) wake() { _, _ = unix.Write(p.w, []byte{0}) }
+
+// drain reads all bytes in the pipe.
+func (p *wakePipe) drain() {
+	buf := make([]byte, 64)
+	for {
+		if n, err := unix.Read(p.r, buf); n <= 0 && !errors.Is(err, unix.EINTR) {
+			return
+		}
+	}
+}
+
+func (d *dockerd) start(reason string) (<-chan struct{}, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.stopping {
@@ -876,9 +1141,13 @@ func (d *dockerd) start() (<-chan struct{}, error) {
 	argv := append([]string{"/bin/sh", "-c", dockerScript, "--"}, d.args...)
 	exited := make(chan struct{})
 	lf := logf.Fd()
+	env := d.env
+	if d.notify != nil {
+		env = append(slices.Clone(env), "NOTIFY_SOCKET="+d.notify.LocalAddr().String())
+	}
 	attr := &syscall.ProcAttr{
 		Dir:   "/",
-		Env:   d.env,
+		Env:   env,
 		Files: []uintptr{null.Fd(), lf, lf, uintptr(d.lfd)},
 		Sys:   &syscall.SysProcAttr{Setsid: true},
 	}
@@ -893,7 +1162,7 @@ func (d *dockerd) start() (<-chan struct{}, error) {
 		return nil, err
 	}
 	d.pid, d.running, d.exited = pid, true, exited
-	d.a.log.printf("a client uses the Docker socket: started dockerd, pid %d", pid)
+	d.a.log.printf("%s: started dockerd, pid %d", reason, pid)
 	return exited, nil
 }
 
@@ -916,6 +1185,9 @@ func (d *dockerd) terminate() <-chan struct{} {
 	if !d.stopping {
 		d.stopping = true
 		close(d.stop)
+		if d.wake != nil {
+			d.wake.wake()
+		}
 	}
 	running, pid, exited := d.running, d.pid, d.exited
 	d.mu.Unlock()

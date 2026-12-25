@@ -432,6 +432,23 @@ func TestMcpServiceSandbox(t *testing.T) {
 	}
 	checkText(t, "error", files.Error)
 
+	// A stopped server has the last known result, with a cleaned error.
+	e.srv.SetMCPStatus("dev", api.McpServerStatus{Name: "files", State: api.McpServerStatusStateStopped, LastResult: &api.McpServerResult{
+		State: api.McpServerResultStateFailed, Error: ptr("bad\x1b[2J\u202etext"), At: now,
+	}})
+	if st, err = m.Sandbox(ctx, sb.Id, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range st.Servers {
+		if s.Name == "files" {
+			files = s
+		}
+	}
+	if r := files.LastResult; r == nil || r.State != "failed" || r.At != now.Format(time.RFC3339) {
+		t.Fatalf("the last result of files = %+v", r)
+	}
+	checkText(t, "last error", files.LastResult.Error)
+
 	st, err = m.Sandbox(ctx, "dev", true)
 	if err != nil || !st.ToolsListed || len(st.Tools) != 2 {
 		t.Fatalf("Sandbox(tools) = %+v, %v", st, err)

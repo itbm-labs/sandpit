@@ -17,10 +17,22 @@ measures one backend: the backend of `SANDPIT_E2E_BACKEND`.
 | `BenchmarkStart/create` | `sandpit create` of a new sandbox (which also starts it), until the end of the first `sandpit exec` of `true` | ns/op |
 | `BenchmarkStart/cold` | `sandpit start` of a sandbox that never ran, until the end of the first exec of `true` | ns/op |
 | `BenchmarkStart/warm` | `sandpit start` of a stopped sandbox that ran before, until the end of the first exec of `true` | ns/op |
+| `BenchmarkStart/base` | The same as `BenchmarkStart/create`, with the base template that users get (`ghcr.io/itbm-labs/sandpit/base:1`). The pull of the template is not in the time. | ns/op |
+| `BenchmarkStop/stop` | `sandpit stop` of a running sandbox. The workspace is a Git repository, so the Git guard has work. | ns/op |
+| `BenchmarkStop/rm` | `sandpit rm -f` of a running sandbox | ns/op |
+| `BenchmarkStop/rmStopped` | `sandpit rm -f` of a stopped sandbox | ns/op |
 | `BenchmarkExec` | One `sandpit exec` of `true` in a running sandbox, from the start of the CLI to its end | ns/op |
+| `BenchmarkOutput/pipe` | `sandpit exec` of `seq 1 500000`, with no terminal | ns/op, lines/s |
+| `BenchmarkOutput/tty` | `sandpit exec -it` of `seq 1 5000`, in a terminal | ns/op, lines/s |
 | `BenchmarkFiles/<location>/<operation>` | One file operation of `fsbench` (see below) | ns/op, and MB/s or files/s |
 | `BenchmarkVisibility` | From a write of a new file in the workspace on the host, to the first `lstat` in the guest that finds the file | ns/op |
 | `BenchmarkReplay` | From a write of a new file in the workspace on the host, to the first inotify event of the file in the guest | ns/op |
+| `BenchmarkConnections` | 500 new TCP connections from the guest to a server on the host, 20 at the same time. The server closes each connection first. | ns/op (all connections), p50-ms, p99-ms and max-ms (one connection) |
+| `BenchmarkTransfer/download`, `/upload` | One HTTP transfer of 128 MiB between the guest and a server on the host | ns/op, MB/s |
+| `BenchmarkTransfer/downloadTLS` | The same download with HTTPS, which the gateway sends on as it is | ns/op, MB/s |
+| `BenchmarkTransfer/downloadIntercepted` | The same download with HTTPS, which the gateway decrypts because the host has an HTTP rule | ns/op, MB/s |
+| `BenchmarkImport/base` | `sandpit template pull` of an image in a file: 64 MiB of large files and 10,000 small files | ns/op |
+| `BenchmarkImport/derived` | The same for an image that adds a layer of 100 small files to an image that the daemon has | ns/op |
 | `BenchmarkMemory/idle` | Memory of a new sandbox that runs only its agent session | host-MiB, guest-avail-MiB |
 | `BenchmarkMemory/afterFiles` | Memory of a sandbox after `fsbench` wrote a file of 256 MiB and a tree of 20,000 files on its disk. The files stay. | host-MiB, guest-avail-MiB |
 | `BenchmarkMemory/docker` | Memory of a sandbox of the Docker template, with one container that sleeps | host-MiB, guest-avail-MiB |
@@ -65,6 +77,18 @@ memory benchmarks do not report ns/op.
   data comes from a random generator with the fixed seed `20261128`. Each
   run thus writes the same bytes and the same tree: 100 files in each
   folder, and each file 0 to 4,095 bytes.
+- **Network.** `test/e2e/testdata/netbench` is a small static Go program,
+  which measures in the guest as `fsbench` does. All servers run in the test
+  process, so no outside server is in the results. `BenchmarkConnections`
+  and the plain transfers go to `host.sandpit.internal`. The HTTPS
+  transfers go to the fake internet of the end-to-end tests, through its
+  upstream proxy. `max-ms` is the longest time of one connection in all
+  iterations. gVisor takes the source ports at random, so 500 connections
+  use some ports again. A connection that must wait for its port shows
+  here.
+- **Import.** Each iteration of `BenchmarkImport` makes an image with new
+  random data, so the daemon cannot use the layers of an earlier iteration.
+  The time to make the image is not in ns/op.
 - **Timed part.** Each benchmark reports only the part that it names as
   ns/op. The other parts of an iteration are not in ns/op, for example the
   removal of a sandbox after `BenchmarkStart/create`, or the extraction of
@@ -186,11 +210,42 @@ other configuration lines (for example `sandpit-backend` and
 $ benchstat -table "" -col sandpit-backend gvisor-github.txt libkrun-github.txt
 ```
 
+## Hard limits
+
+A small change of the speed does not show in one run on a shared runner. A
+change of the order of magnitude does. `test/benchlimits` compares the
+results with hard limits, which are far above the results of a normal run.
+It uses the median of the samples, and the largest sample for `max-ms` and
+`Start/base`. A
+benchmark with a limit and no result fails too.
+
+```console
+$ make bench BENCH_BACKEND=gvisor
+$ make bench-check BENCH_BACKEND=gvisor
+```
+
+| Benchmark | Limit |
+| --- | --- |
+| `Start/create`, `Start/cold`, `Start/warm` | 5 s |
+| `Start/base` | 15 s for the largest sample |
+| `Stop/stop`, `Stop/rm`, `Stop/rmStopped` | 3 s |
+| `Exec` | 0.5 s |
+| `Output/pipe`, `Output/tty` | 30 s |
+| `Connections` | 5 s for the longest connection (`max-ms`), 0.5 s for the median connection (`p50-ms`) |
+| `Transfer/*` | 20 s |
+| `Import/base`, `Import/derived` | 60 s |
+| `Visibility`, `Replay` | 1 s |
+
+The file and memory benchmarks have no limit, because their results depend
+on the disk and the kernel of the host. When you change a limit, change
+`limits` in `test/benchlimits/main.go` and this table.
+
 ## Weekly runs in CI
 
 `.github/workflows/bench.yml` runs the benchmarks with `-count 10` once a
 week, and when a maintainer starts it. It does not run for pull requests,
-so it never blocks a merge.
+so it never blocks a merge. After the benchmarks, each job runs
+`make bench-check`, so a result over a hard limit fails the job.
 
 - The workflow pins the template by the digest of the linux/amd64 image of
   `alpine:3.22`. Change the digest by hand.
@@ -329,6 +384,49 @@ Notes on the numbers:
   the data of the files in the memory of the Sentry. `guest-avail-MiB`
   hardly changes (2,034 MiB against 2,036 MiB). Thus `MemAvailable` of a
   gVisor guest does not show this memory. Use `host-MiB`.
+
+### Network and overhead, before and after
+
+These numbers compare two builds of Sandpit on gVisor, in the development
+container of the section before. "Before" is commit `8e94a1b`. "After" has
+the changes that the notes below name. The runs alternated between the two builds. Other work used the
+4 CPUs at the same time (load average 24 to 72), so the times are much
+longer than on a quiet host. Compare only the two columns. The CPU time of a
+transfer is that of the daemon, the helper and gVisor. The date is
+2026-12-25.
+
+| What | Before | After |
+| --- | --- | --- |
+| 500 new connections, 20 at the same time: all of them | 66.5 s | 3.7 s |
+| One new connection: median, 99th percentile, longest | 212 ms, 660 ms, 63.0 s | 113 ms, 352 ms, 425 ms |
+| Download of 64 MiB: time, CPU time | 12.3 s, 3.07 s | 7.2 s, 1.85 s |
+| Upload of 64 MiB: time, CPU time | 5.2 s, 1.43 s | 5.3 s, 0.96 s |
+| Echo of a key in a terminal, quiet sandbox: median, 99th percentile | 8.7 ms, 31.2 ms | 8.0 ms, 24.9 ms |
+| Echo of a key in a terminal, busy sandbox: median, 99th percentile | 21.2 ms, 53.7 ms | 20.1 ms, 62.0 ms |
+| `seq 1 20000` in a terminal | 51.3 s | 34.4 s |
+| `sandpit stop`, when the session of the agent ended before | 1.16 s | 0.31 s |
+| `sandpit rm -f`, when the session of the agent ended before | 1.14 s | 0.37 s |
+| `sandpit --help`: median time, median CPU time | 69.9 ms, 22.6 ms | 31.2 ms, 9.6 ms |
+
+Notes on the numbers:
+
+- **New connections.** The network stack kept the source port of a closed
+  connection for 60 seconds. A new connection of the guest from the same
+  port had to wait. Now the port is free at once.
+- **Transfers.** The link between the gVisor guest and the helper has an MTU
+  of 65,520 bytes, not 1,500 bytes. The same data thus needs fewer frames.
+  See [internals.md](internals.md). The other backends keep 1,500 bytes.
+- **Terminal output.** The guest agent joins small pieces of output that
+  come one after the other. Most of the time that stays is the terminal of
+  gVisor.
+- **Echo of a key.** Each run has 100 samples, so the 99th percentile is one
+  of the largest samples. The differences are noise: the echo did not
+  become faster or slower.
+- **Stop.** The daemon waited 500 ms for the Git guard at each stop, and
+  looked for the end of the guest and of the helper only each 50 ms to
+  100 ms.
+- **CLI.** The parser of the OpenAPI document is not in the CLI any more. It
+  took CPU time at each start of the program.
 
 ### libkrun and macOS
 

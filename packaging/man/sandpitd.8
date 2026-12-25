@@ -1,0 +1,64 @@
+.TH SANDPITD 8 "@DATE@" "Sandpit @VERSION@" "Sandpit Manual"
+.nh
+.ad l
+.SH NAME
+sandpitd \- the Sandpit daemon
+.SH SYNOPSIS
+.B sandpitd
+[\-log\-level LEVEL] [\-log\-stderr]
+.br
+.B sandpitd
+\-version
+.SH DESCRIPTION
+The daemon runs the sandboxes of one user. It has the API, the network policy
+and the secrets. The
+.BR sandpit (1)
+command and the desktop app are clients of the daemon.
+.PP
+Run the daemon as your own user, not as root. A command of
+.BR sandpit (1)
+starts it when it does not run. To start it at each login, use the systemd
+user unit:
+.PP
+.nf
+$ systemctl \-\-user enable \-\-now sandpitd
+.fi
+.PP
+A stop or a restart of the daemon does not stop the sandboxes. A new daemon
+finds them again.
+.SH OPTIONS
+.TP
+.BI \-log\-level " LEVEL"
+The log level: debug, info, warn or error. The default is info.
+.TP
+.B \-log\-stderr
+Also write the log to stderr.
+.TP
+.B \-version
+Print the version and stop.
+.SH SIGNALS
+.TP
+.B SIGHUP
+Read policy.yaml and settings.yaml again. The command
+.B sandpit daemon reload
+does the same, and it shows the errors.
+.TP
+.BR SIGTERM ", " SIGINT
+Stop the daemon. The sandboxes keep running.
+.SH FILES
+.TP
+.I ~/.config/sandpit
+The settings and the network policy.
+.TP
+.I ~/.local/share/sandpit
+The sandboxes and the templates.
+.TP
+.I ~/.local/state/sandpit/sandpitd.log
+The log of the daemon.
+.SH SEE ALSO
+.BR sandpit (1),
+.BR sandpit\-daemon (1),
+.BR sandpit\-doctor (1)
+.PP
+The documentation is in /usr/share/doc/sandpit/docs when a package installed
+Sandpit.

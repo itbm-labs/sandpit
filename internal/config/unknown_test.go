@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-func writeSettings(t *testing.T, text string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "settings.yaml")
-	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
 func TestUnknownKeys(t *testing.T) {
 	for name, tc := range map[string]struct {
 		text string
@@ -27,7 +18,7 @@ func TestUnknownKeys(t *testing.T) {
 		"a comment": {text: "# nothing\n"},
 		"known keys": {text: `backend: auto
 resources: {cpus: 2, memory: 4GiB}
-agents: {claude: "registry.example.com/x:1", anything: "registry.example.com/y:1"}
+agents: {claude: "registry.example.com/x:1", anything: "registry.example.com/y:1", codex: {template: slim, version: latest}}
 credentials: {rate_limits: {anthropic: 600/m, "*": 100/m}}
 mcp: {helper: {resources: {cpus: 1}, idle_timeout: 0}}
 decision_hooks: [{exec: /x, timeout: 2s}]
@@ -55,6 +46,10 @@ decision_hooks: [{exec: /x, timeout: 2s}]
 		"a list": {
 			text: "event_sinks:\n  - name: a\n    type: jsonl\n    pth: /x\n",
 			want: []UnknownKey{{"event_sinks[0].pth", 4, "event_sinks[0].path"}},
+		},
+		"an agent": {
+			text: "agents:\n  codex:\n    verson: latest\n",
+			want: []UnknownKey{{"agents.codex.verson", 3, "agents.codex.version"}},
 		},
 		"aliases": {
 			text: "resources: &r\n  cpus: 2\n  mem: 1\nmcp:\n  helper:\n    resources: *r\n",

@@ -20,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
 
 // The test binary is also a fake sandpit-vmm. With envFakeMode set, it
@@ -166,26 +167,38 @@ func checkFakeConfig(cfg *vmmconf.Config, boot *guestproto.BootConfig, build boo
 	if cfg.Kind != vmmconf.KindLibkrun || vm == nil {
 		return fmt.Errorf("vmm.json is not for a libkrun helper")
 	}
+	// Each disk after the first ones is read-only, and stage 0 gets its
+	// serial.
+	extra := func(disks []vmspec.Disk, serial string) bool {
+		if serial == "" {
+			return len(disks) == 0
+		}
+		return len(disks) == 1 && disks[0].ReadOnly && disks[0].ID == serial
+	}
 	if build {
 		switch {
-		case vm.CPUs != builderCPUs || vm.MemoryMiB != builderMemoryMiB:
+		case vm.CPUs != builderCPUs() || vm.MemoryMiB != builderMemoryMiB:
 			return fmt.Errorf("the builder VM has %d CPUs and %d MiB", vm.CPUs, vm.MemoryMiB)
 		case vm.MAC != "" || len(vm.Shares) != 0:
 			return errors.New("the builder VM has a network card or shares")
-		case len(vm.Disks) != 1 || vm.Disks[0].ReadOnly:
-			return errors.New("the builder VM does not have one read-write disk")
-		case boot.Mode != guestproto.BootModeBuild || boot.RWSerial != vm.Disks[0].ID || boot.BaseSerial != "":
+		case len(vm.Disks) < 1 || vm.Disks[0].ReadOnly:
+			return errors.New("the first disk of the builder VM is not a read-write disk")
+		case boot.Mode != guestproto.BootModeBuild || boot.RWSerial != vm.Disks[0].ID:
 			return errors.New("vm.json is not for a builder VM")
+		case !extra(vm.Disks[1:], boot.BaseSerial):
+			return errors.New("the builder VM has another base disk than vm.json, or can write to it")
 		}
 		return nil
 	}
 	switch {
 	case vm.MAC != guestMAC || boot.Net.MAC != guestMAC:
 		return errors.New("the sandbox VM has the wrong network card")
-	case len(vm.Disks) != 2 || !vm.Disks[0].ReadOnly || vm.Disks[1].ReadOnly:
+	case len(vm.Disks) < 2 || !vm.Disks[0].ReadOnly || vm.Disks[1].ReadOnly:
 		return errors.New("the sandbox VM does not have a read-only and a read-write disk")
 	case vm.Disks[0].ID != boot.BaseSerial || vm.Disks[1].ID != boot.RWSerial:
 		return errors.New("the disk serials of vm.json and vmm.json are not the same")
+	case !extra(vm.Disks[2:], boot.LayersSerial):
+		return errors.New("the sandbox VM has another layers disk than vm.json, or can write to it")
 	case boot.Mode != guestproto.BootModeSandbox:
 		return errors.New("vm.json is not for a sandbox")
 	case len(vm.Shares) != len(boot.Shares):

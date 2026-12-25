@@ -1,10 +1,10 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -27,6 +27,11 @@ const (
 	TypeDuration KeyType = "duration"
 	TypeText     KeyType = "text"
 	TypeRate     KeyType = "rate limit"
+	// TypeDecimal is a number that can have a decimal point, for example a
+	// price.
+	TypeDecimal KeyType = "decimal number"
+	// TypeTokens is a number of tokens, for example 20M.
+	TypeTokens KeyType = "number of tokens"
 	// TypeTexts is a list of texts.
 	TypeTexts KeyType = "list"
 	// TypeEntries is a list of maps, for example event_sinks.
@@ -34,6 +39,9 @@ const (
 	// TypeMap is a map with names that the user selects, for example
 	// agents. Key.Elem is the type of its values.
 	TypeMap KeyType = "map"
+	// TypeEntry is an entry of a map with keys that Sandpit knows, for
+	// example agent_models.claude, which has the key provider.
+	TypeEntry KeyType = "entry"
 )
 
 // Applies tells when a change of a key has an effect.
@@ -60,9 +68,17 @@ type Key struct {
 	Applies Applies
 	// Doc is a short description.
 	Doc string
+	// HostOnly tells that the key names a program or a file of the host,
+	// opens the host to other computers, or turns off the check of the host
+	// files. The API lets only a client of the
+	// same computer change it.
+	HostOnly bool
 	// path has the names of Name. The last name of an entry of a map can
 	// have a dot.
 	path []string
+	// fields are the keys of each entry of a TypeMap with entries of the
+	// type TypeEntry.
+	fields []Key
 }
 
 // keyInfo has the text of each key. TestKeys makes sure that it has each
@@ -73,23 +89,46 @@ var keyInfo = map[string]struct {
 }{
 	"backend":                         {AppliesNew, "The backend: auto, gvisor, libkrun, vz, microvm, openvmm or a driver plug-in."},
 	"resources.cpus":                  {AppliesNew, "The CPU limit. 0 means half of the host CPUs."},
-	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory, or a quarter on macOS."},
+	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory. On macOS, 0 means a quarter, but at least 4 GiB."},
 	"resources.disk":                  {AppliesNew, "The disk limit."},
 	"approvals.enabled":               {AppliesNow, "Ask you about connections that no rule matches."},
 	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
 	"docker":                          {AppliesNew, "Turn on Docker Engine in the sandbox."},
 	"agent_context":                   {AppliesStart, "Tell the agent about its sandbox in its instruction file."},
+	"docker_container_ca":             {AppliesStart, "Give the CA certificate of Sandpit to the containers and the image builds in the sandbox."},
+	"host_time_zone":                  {AppliesStart, "Give the name of the time zone of the host to the sandbox, in the variable TZ."},
+	"agent_setup":                     {AppliesStart, "Answer the questions of the first start of each agent. The name * is for all other agents."},
+	"agent_config":                    {AppliesStart, "share gives the sandbox a read-only copy of your own instructions, skills and commands for its agent. off gives no copy."},
+	"personal.enabled":                {AppliesNew, "Use your personal setup. false keeps the other keys."},
+	"personal.dotfiles":               {AppliesNew, "A Git repository, or a folder of the host, with your dotfiles."},
+	"personal.install":                {AppliesNew, "The command that installs the dotfiles in the sandbox."},
+	"personal.packages":               {AppliesNew, "Packages of the Linux distribution of the template."},
+	"personal.shell":                  {AppliesNew, "The login shell, for example zsh."},
+	"personal.git.name":               {AppliesStart, "The name of your Git identity. Empty means the name of the Git configuration of the host."},
+	"personal.git.email":              {AppliesStart, "The e-mail address of your Git identity. Empty means the address of the Git configuration of the host."},
+	"personal.git.sign":               {AppliesStart, "Sign commits and tags with the first key of your SSH agent."},
+	"personal.env":                    {AppliesStart, "Environment variables for each sandbox. A variable of the sandbox wins."},
+	"clipboard.copy":                  {AppliesNow, "What to do when a program in a sandbox copies text in a terminal session: ask, on or off."},
+	"clipboard.paste_images":          {AppliesNow, "Paste the image of your clipboard into an agent with Ctrl-V."},
 	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
 	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
 	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
 	"hooks.create":                    {AppliesNow, "Programs that run when a sandbox is made."},
 	"hooks.start":                     {AppliesNow, "Programs that run when a sandbox starts."},
 	"hooks.stop":                      {AppliesNow, "Programs that run when a sandbox stops."},
+	"hooks.notify":                    {AppliesNow, "Programs that run for each notification."},
+	"agent_hooks":                     {AppliesStart, "Add a hook of Sandpit to each agent program, so that the agent tells when it works, waits or finished."},
+	"notifications.desktop":           {AppliesNow, "auto shows the notifications on the desktop: in the desktop app while it runs, else from the daemon. off shows none there."},
+	"notifications.terminal":          {AppliesNow, "auto shows a notification in an attached terminal only when no desktop shows it. on always shows it there, and off never."},
+	"notifications.events":            {AppliesNow, "The events that cause a notification. An empty list turns the notifications off."},
 	"decision_hooks":                  {AppliesRestart, "Programs or URLs that decide about connections that no rule matches."},
 	"network.upstream_ca_file":        {AppliesRestart, "A PEM file with more trusted CA certificates for upstream TLS."},
-	"network.upstream_proxy":          {AppliesNow, "The HTTP or HTTPS proxy for outbound connections. Empty means the proxy variables of the daemon."},
+	"network.upstream_proxy":          {AppliesNow, "The HTTP, HTTPS or SOCKS5 proxy for outbound connections. Empty means the proxy variables of the daemon, then the system proxy on macOS and Windows."},
+	"network.no_proxy":                {AppliesNow, "The hosts that the daemon connects to with no proxy, for example intranet.example.com and 10.0.0.0/8."},
 	"network.upstream_proxy_resolves": {AppliesNow, "Let the upstream proxy resolve the names that the host cannot resolve."},
-	"agents":                          {AppliesNew, "The template of each agent, in place of its default template."},
+	"agents":                          {AppliesNew, "The template or the version of each agent. The text of an entry is the template."},
+	"agent_models":                    {AppliesNew, "The model server of each agent, in place of its model service."},
+	"agent_ask":                       {AppliesNew, "Keep the permission prompts of an agent."},
 	"microvm.libkrun_path":            {AppliesStart, "The libkrun library, for development builds."},
 	"microvm.kernel_path":             {AppliesStart, "The guest kernel, for development builds."},
 	"microvm.openvmm_path":            {AppliesStart, "The openvmm.exe program on Windows."},
@@ -97,12 +136,27 @@ var keyInfo = map[string]struct {
 	"ssh_agent.socket":                {AppliesNow, "The socket of the SSH agent of the host. Empty means the first good socket of a fixed list."},
 	"file_events.enabled":             {AppliesStart, "Send the file events of the host to the sandbox."},
 	"file_events.max_watches":         {AppliesStart, "The maximum number of folders to watch for each sandbox."},
+	"ports.auto_publish":              {AppliesNow, "What to do with a port that a program in a sandbox listens on: off, ask or on."},
+	"clone.auto_fetch":                {AppliesNow, "Get the commits of a sandbox in clone mode into your repository."},
+	"clone.origin":                    {AppliesNew, "Give the clone the remote origin of your repository, with no credentials in the URL."},
+	"guard.revert_git_config":         {AppliesStart, "Undo a change of the Git config that makes Git run a program on the host."},
+	"guard.host_files":                {AppliesStart, "Compare the workspace files that run programs on the host with the start of the session."},
 	"templates.base_image":            {AppliesNew, "The base image of the official templates."},
+	"templates.build_cache_size":      {AppliesNow, "The maximum size of the build cache. 0 turns the build cache off."},
 	"oauth.browser_shim":              {AppliesStart, "Open the URLs of a sandbox in the browser of the host."},
 	"oauth.open_command":              {AppliesNow, "The host command that opens a URL."},
 	"mirror.enabled":                  {AppliesStart, "Turn on the registry mirror for Docker Engine in the sandbox."},
 	"mirror.max_size":                 {AppliesNow, "The maximum size of the cache of the registry mirror. 0 turns the cache off."},
 	"mirror.host_credentials":         {AppliesNow, "Let the registry mirror use your registry credentials on the host."},
+	"mirror.upstreams":                {AppliesNow, "The registries to pull from in place of others, for example docker.io: https://mirror.example.com/hub."},
+	"history.keep":                    {AppliesNow, "Keep the conversations of the agents on this computer when a sandbox stops or goes."},
+	"history.max_size":                {AppliesNow, "The maximum size of the conversation history. 0 means no limit."},
+	"history.max_age":                 {AppliesNow, "The time to keep a conversation after its last change. 0 means no limit."},
+	"usage.prices":                    {AppliesNow, "The prices of each model in US dollars for one million tokens."},
+	"usage.budget.tokens":             {AppliesNow, "The largest number of tokens of each sandbox, for example 20M. 0 means no limit."},
+	"usage.budget.cost_usd":           {AppliesNow, "The largest estimated cost of each sandbox in US dollars. 0 means no limit."},
+	"usage.budget.period":             {AppliesNow, "When the budget starts again: day, month or total (never)."},
+	"usage.budget.action":             {AppliesNow, "What happens after the budget: alert tells you, and block also refuses more requests to the model APIs."},
 	"remote.ssh":                      {AppliesRestart, "Make the remote socket for clients over SSH."},
 	"remote.tls.listen":               {AppliesRestart, "The address of the TLS listener. Empty means no listener."},
 	"remote.tls.names":                {AppliesRestart, "The names of the server certificate that the daemon makes."},
@@ -116,6 +170,7 @@ var keyInfo = map[string]struct {
 	"mcp.helper.resources.memory":     {AppliesNow, "The memory limit of a new MCP helper sandbox. 0 means resources.memory."},
 	"mcp.helper.resources.disk":       {AppliesNow, "The disk limit of a new MCP helper sandbox. 0 means resources.disk."},
 	"mcp.helper.idle_timeout":         {AppliesNow, "Stop an MCP helper sandbox after this time with no request. 0 means never."},
+	"signatures":                      {AppliesNow, "The keys that must sign the images of kits and templates."},
 	"event_sinks":                     {AppliesNow, "The places that get a copy of the daemon events."},
 	"credentials.rate_limits":         {AppliesNow, "The largest number of requests with each credential, for each sandbox."},
 	"credentials.only_injected":       {AppliesNow, "Let sandboxes use model APIs and code hosts only with the credentials that Sandpit writes."},
@@ -124,7 +179,33 @@ var keyInfo = map[string]struct {
 	"credential_helpers.timeout":      {AppliesNow, "The longest time of one call to a credential helper."},
 	"credential_helpers.cache_ttl":    {AppliesNow, "The time to keep a value from a credential helper in memory. 0 means no cache."},
 	"credential_helpers.pass_env":     {AppliesNow, "The variables of the daemon that a credential helper gets."},
+	"credential_helpers.commands":     {AppliesNow, "The commands of the credential helper exec: a key, then a program with its arguments."},
 	"drivers.plugins":                 {AppliesRestart, "The backend drivers in separate programs."},
+	"checkpoints.before_run":          {AppliesNow, "Make a checkpoint of a sandbox before its agent starts."},
+	"checkpoints.before_apply":        {AppliesNow, "Make a checkpoint of the host workspace before an apply writes the changes of a sandbox in review mode."},
+	"checkpoints.keep":                {AppliesNow, "The number of automatic checkpoints that each sandbox keeps, from 1 to 100."},
+	"tasks.parallel":                  {AppliesNow, "The largest number of attempts of all tasks that run at the same time. 0 means half of the host CPUs, at most 4."},
+	"updates.check":                   {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
+	"detach_keys":                     {AppliesNow, "The keys that detach a terminal, for example ctrl-a,d. Empty turns them off."},
+}
+
+// hostOnlyKeys are the keys, or the groups of keys, with Key.HostOnly. The
+// daemon runs the programs, reads the files and opens the listeners of
+// these keys with the rights of its user. An event sink of the type jsonl
+// writes to a file. guard.host_files is the check of the files that run
+// programs on the host. The personal setup copies a folder of the host into
+// each new sandbox, and runs a command there. The clipboard is the one of the
+// host. With agent_hooks off, the user of the host can miss that an agent
+// waits.
+var hostOnlyKeys = []string{
+	"runsc.path", "runsc.extra_flags", "guard.host_files", "hooks", "decision_hooks", "network.upstream_ca_file", "microvm",
+	"ssh_agent.socket", "oauth.open_command", "remote", "event_sinks", "credential_helpers.dirs",
+	"credential_helpers.pass_env", "credential_helpers.commands", "drivers.plugins", "agent_hooks",
+	"personal", "clipboard",
+}
+
+func hostOnly(name string) bool {
+	return slices.ContainsFunc(hostOnlyKeys, func(k string) bool { return name == k || strings.HasPrefix(name, k+".") })
 }
 
 // settingsKeys are the keys of Settings, in the order of its fields.
@@ -152,9 +233,18 @@ func keysOf(t reflect.Type, parent []string) []Key {
 		}
 		full := strings.Join(path, ".")
 		info := keyInfo[full]
-		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, path: path})
+		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, HostOnly: hostOnly(full), path: path, fields: entryKeys(f.Type)})
 	}
 	return out
+}
+
+// entryKeys returns the keys of an entry of the map type t, or nil when the
+// values of the map are not of the type TypeEntry.
+func entryKeys(t reflect.Type) []Key {
+	if _, elem := keyType(t); elem != TypeEntry {
+		return nil
+	}
+	return keysOf(t.Elem(), nil)
 }
 
 // keyType returns the KeyType of a Go type, and the type of the values of a
@@ -170,16 +260,24 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 		return TypeDuration, ""
 	case reflect.TypeFor[RateLimit]():
 		return TypeRate, ""
+	case reflect.TypeFor[TokenCount]():
+		return TypeTokens, ""
+	case reflect.TypeFor[Agent]():
+		return TypeText, "" // The short form: only the template.
 	}
 	switch t.Kind() {
 	case reflect.Bool:
 		return TypeBool, ""
 	case reflect.Int:
 		return TypeNumber, ""
+	case reflect.Float64:
+		return TypeDecimal, ""
 	case reflect.String:
 		return TypeText, ""
 	case reflect.Map:
-		elem, _ = keyType(t.Elem())
+		if elem, _ = keyType(t.Elem()); elem == "" && t.Elem().Kind() == reflect.Struct {
+			elem = TypeEntry
+		}
 		return TypeMap, elem
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.String {
@@ -204,21 +302,75 @@ func KeysBelow(name string) []Key {
 
 // FindKey returns the key with the name, for example approvals.timeout. For
 // an entry of a map, for example agents.claude, it returns a key with the
-// type of the values of the map. The error of an unknown name gives the
-// keys with a like name.
+// type of the values of the map. An entry of agents has the keys template
+// and version. A key of an entry of the type TypeEntry also has a name, for
+// example agent_models.claude.provider. The error of an unknown name gives
+// the keys with a like name.
 func FindKey(name string) (Key, error) {
 	for _, k := range settingsKeys {
 		if k.Name == name {
 			return k, nil
 		}
 		if entry, ok := strings.CutPrefix(name, k.Name+"."); ok && k.Type == TypeMap && entry != "" {
-			return Key{Name: name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, path: append(slices.Clone(k.path), entry)}, nil
+			if k.Elem == TypeEntry {
+				return k.entryKey(name, entry)
+			}
+			if k.Name != agentsKey {
+				return k.Entry(entry), nil
+			}
+			agent, field, near := cutAgentField(entry)
+			if near != nil {
+				return Key{}, &KeyError{Name: name, Near: near}
+			}
+			key := k.Entry(agent)
+			if field != "" {
+				key.Name, key.path = name, append(key.path, field)
+			}
+			return key, nil
 		}
 	}
 	if sub := KeysBelow(name); len(sub) > 0 {
 		return Key{}, &KeyError{Name: name, Group: true, Near: keyNames(sub)}
 	}
 	return Key{}, &KeyError{Name: name, Near: nearKeys(name)}
+}
+
+// pricesKey is the map with the prices of the models. The name of a model can
+// have dots.
+const pricesKey = "usage.prices"
+
+// entryKey returns the key name of the map k with entries of the type
+// TypeEntry. entry is name with no k.Name: the name of an entry, and perhaps
+// one of its keys.
+func (k Key) entryKey(name, entry string) (Key, error) {
+	good := func(s string) bool {
+		if k.Name == pricesKey {
+			return s != "" && !strings.HasSuffix(s, ".")
+		}
+		return s != "" && !strings.Contains(s, ".")
+	}
+	for _, f := range k.fields {
+		if e, ok := strings.CutSuffix(entry, "."+f.Name); ok && good(e) {
+			out := k.Entry(e)
+			out.Name, out.Type, out.path = name, f.Type, append(out.path, f.path...)
+			return out, nil
+		}
+	}
+	if good(entry) {
+		return k.Entry(entry), nil
+	}
+	entry, _, _ = strings.Cut(entry, ".")
+	near := make([]string, len(k.fields))
+	for i, f := range k.fields {
+		near[i] = k.Name + "." + cmp.Or(entry, "NAME") + "." + f.Name
+	}
+	return Key{}, &KeyError{Name: name, Near: near}
+}
+
+// Entry returns the key of an entry of the map k. The name of the entry can
+// have dots.
+func (k Key) Entry(name string) Key {
+	return Key{Name: k.Name + "." + name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, HostOnly: k.HostOnly, path: append(slices.Clone(k.path), name)}
 }
 
 // KeyError is the error for a name that is not a key.
@@ -262,7 +414,7 @@ func nearKeys(name string) []string {
 	}
 	if len(out) == 0 {
 		for _, k := range settingsKeys {
-			if nearest.Distance(name, k.Name) <= 3 {
+			if len(name) <= 64 && nearest.Distance(name, k.Name) <= 3 {
 				out = append(out, k.Name)
 			}
 		}
@@ -274,9 +426,22 @@ func nearKeys(name string) []string {
 // that no pointer of the result is nil.
 func (s Settings) Resolved() Settings {
 	s.Docker = ptrTo(s.DockerEnabled())
+	s.DockerContainerCA = ptrTo(s.DockerContainerCAEnabled())
 	s.AgentContext = ptrTo(s.AgentContextEnabled())
+	s.HostTimeZone = ptrTo(s.HostTimeZoneEnabled())
+	s.AgentHooks = ptrTo(s.AgentHooksEnabled())
+	s.Notifications = s.Notifications.withDefaults()
+	s.History.Keep = ptrTo(s.HistoryKept())
+	s.Usage.Budget = s.Usage.Budget.WithDefaults()
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
+	s.Clone.AutoFetch = ptrTo(s.CloneAutoFetch())
+	s.Clone.Origin = ptrTo(s.CloneOrigin())
+	s.Personal.Enabled = ptrTo(s.Personal.Enabled == nil || *s.Personal.Enabled)
+	s.Clipboard.Copy = s.Clipboard.CopyMode()
+	s.Clipboard.PasteImages = ptrTo(s.Clipboard.PastesImages())
+	s.Guard.RevertGitConfig = ptrTo(s.GuardRevertGitConfig())
+	s.Guard.HostFiles = ptrTo(s.GuardHostFiles())
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())
 	s.Mirror.Enabled = ptrTo(s.MirrorEnabled())
 	s.Mirror.HostCredentials = ptrTo(s.MirrorHostCredentials())
@@ -288,7 +453,13 @@ func (s Settings) Resolved() Settings {
 	s.MCP.Helper.IdleTimeout = ptrTo(Duration(s.MCPHelperIdleTimeout()))
 	s.CredentialHelpers.Timeout = Duration(s.CredentialHelperTimeout())
 	s.CredentialHelpers.CacheTTL = ptrTo(Duration(s.CredentialHelperCacheTTL()))
-	s.Templates.BaseImage = s.BaseImage()
+	s.Ports.AutoPublish = s.AutoPublishPorts()
+	s.Checkpoints.BeforeApply = ptrTo(s.CheckpointBeforeApply())
+	s.Checkpoints.Keep = s.KeepCheckpoints()
+	s.Tasks.Parallel = s.TaskParallel()
+	if s.Templates.BaseImage == "" {
+		s.Templates.BaseImage = s.BaseImage()
+	}
 	if s.Backend == "" {
 		s.Backend = "auto"
 	}
@@ -342,6 +513,9 @@ func (k Key) Value(s Settings) (Value, error) {
 		if _, err := FindKey(strings.Join(k.path[:len(k.path)-1], ".")); err == nil {
 			return Value{}, nil // An entry that the map does not have.
 		}
+		if k.Type == TypeTokens || k.Type == TypeDecimal {
+			return Value{Any: 0, Text: "0"}, nil
+		}
 		return Value{Any: ""}, nil
 	}
 	return k.nodeValue(v)
@@ -372,7 +546,7 @@ func (k Key) nodeValue(n *yaml.Node) (Value, error) {
 		}
 		out.Any = out.Items
 		out.Text = strings.Join(out.Items, "\n")
-	case TypeEntries, TypeMap:
+	case TypeEntries, TypeMap, TypeEntry:
 		if err := n.Decode(&out.Any); err != nil {
 			return Value{}, err
 		}
@@ -392,9 +566,30 @@ func (k Key) nodeValue(n *yaml.Node) (Value, error) {
 		if err := n.Decode(&out.Any); err != nil {
 			return Value{}, err
 		}
-		out.Text = n.Value
+		if out.Text = n.Value; n.Kind != yaml.ScalarNode {
+			// An entry of agents with a version.
+			b, err := marshalYAML(n)
+			if err != nil {
+				return Value{}, err
+			}
+			out.Text = strings.TrimSuffix(string(b), "\n")
+		}
 	}
 	return out, nil
+}
+
+// YAMLText returns v, a value from JSON or YAML, as the Text of a map or of
+// a list of entries.
+func YAMLText(v any) (string, error) {
+	var n yaml.Node
+	if err := n.Encode(v); err != nil {
+		return "", err
+	}
+	if len(n.Content) == 0 {
+		return "", nil
+	}
+	b, err := marshalYAML(&n)
+	return strings.TrimSuffix(string(b), "\n"), err
 }
 
 // Short returns the value of k on one line for a table. It hides the
@@ -406,6 +601,8 @@ func (k Key) Short(v Value) string {
 		return strings.Join(v.Items, ", ")
 	case TypeMap:
 		return strings.Join(v.Entries, ", ")
+	case TypeEntry:
+		return strings.ReplaceAll(v.Text, "\n", ", ")
 	case TypeEntries:
 		list, _ := v.Any.([]any)
 		if len(list) == 0 {
@@ -451,8 +648,11 @@ func FormatDuration(d time.Duration) string {
 
 // nodeAt returns the value at path in the map n, or nil.
 func nodeAt(n *yaml.Node, path []string) *yaml.Node {
-	for _, p := range path {
+	for i, p := range path {
 		if n.Kind != yaml.MappingNode {
+			if i == 2 && isAgentTemplate(path) && n.Kind == yaml.ScalarNode {
+				return n // The short form.
+			}
 			return nil
 		}
 		i := slices.IndexFunc(everySecond(n.Content), func(k *yaml.Node) bool { return k.Value == p })
@@ -493,35 +693,21 @@ const maxValue = 64 << 10
 // Load refuses. It refuses an event sink that the daemon would disable, and
 // a value that is out of its limits (LimitErrors).
 func SetKey(path string, k Key, values []string) error {
-	val, err := k.parse(values)
+	val, err := k.newValue(values)
 	if err != nil {
 		return err
 	}
-	if err := checkLimits(k, val); err != nil {
-		return err
+	return updateFile(path, func(root *yaml.Node) error { return k.setIn(root, val) })
+}
+
+// newValue makes the YAML value of k from the texts of the user, and checks
+// its limits.
+func (k Key) newValue(values []string) (*yaml.Node, error) {
+	val, err := k.parse(values)
+	if err != nil {
+		return nil, err
 	}
-	return updateFile(path, func(root *yaml.Node) error {
-		m := root
-		for i, p := range k.path[:len(k.path)-1] {
-			v := mapValue(m, p)
-			switch {
-			case v.Kind == yaml.MappingNode:
-				if v.Style&yaml.FlowStyle != 0 && len(v.Content) == 0 {
-					v.Style = 0 // "{}": write the new key on its own line.
-				}
-			case isNull(v):
-				*v = emptyMap(v)
-			default:
-				return fmt.Errorf("line %d: %s is not a map of keys", v.Line, strings.Join(k.path[:i+1], "."))
-			}
-			m = v
-		}
-		old := mapValue(m, k.path[len(k.path)-1])
-		n := *val
-		n.HeadComment, n.LineComment, n.FootComment = old.HeadComment, old.LineComment, old.FootComment
-		*old = n
-		return nil
-	})
+	return val, checkLimits(k, val)
 }
 
 // checkLimits checks the limits of the value val of the key k, and not of
@@ -543,56 +729,78 @@ func checkLimits(k Key, val *yaml.Node) error {
 	return nil
 }
 
+// setIn writes the value val of k into root, the top-level map of a
+// settings file.
+func (k Key) setIn(root, val *yaml.Node) error {
+	m := root
+	for i, p := range k.path[:len(k.path)-1] {
+		v := mapValue(m, p)
+		switch {
+		case v.Kind == yaml.MappingNode:
+			if v.Style&yaml.FlowStyle != 0 && len(v.Content) == 0 {
+				v.Style = 0 // "{}": write the new key on its own line.
+			}
+		case isNull(v):
+			*v = emptyMap(v)
+		case i == 1 && k.path[0] == agentsKey && v.Kind == yaml.ScalarNode:
+			expandAgent(v)
+		default:
+			return fmt.Errorf("line %d: %s is not a map of keys", v.Line, strings.Join(k.path[:i+1], "."))
+		}
+		m = v
+	}
+	old := mapValue(m, k.path[len(k.path)-1])
+	n := *val
+	n.HeadComment, n.LineComment, n.FootComment = old.HeadComment, old.LineComment, old.FootComment
+	*old = n
+	return nil
+}
+
 // UnsetKey removes the key with the path of name from the settings file at
 // path, so that its default applies. name is a key, an entry of a map or a
 // group of keys. A parent with no other key goes too. UnsetKey tells if the
 // file had the key.
 func UnsetKey(path, name string) (bool, error) {
+	missing, err := ChangeFile(path, nil, []string{name})
+	return err == nil && len(missing) == 0, err
+}
+
+// keyOrGroup returns the key with the name, or a key with only a path for
+// the name of a group.
+func keyOrGroup(name string) (Key, error) {
 	k, err := FindKey(name)
 	var ke *KeyError
 	if errors.As(err, &ke) && ke.Group {
-		k, err = Key{path: strings.Split(name, ".")}, nil
+		return Key{Name: name, path: strings.Split(name, ".")}, nil
 	}
-	if err != nil {
-		return false, err
+	return k, err
+}
+
+// unsetIn removes k from root, the top-level map of a settings file. It
+// tells if root had the key.
+func (k Key) unsetIn(root *yaml.Node) bool {
+	if nodeAt(root, k.path) == nil {
+		return false
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	if isAgentTemplate(k.path) && nodeAt(root, k.path[:2]).Kind == yaml.ScalarNode {
+		k.path = k.path[:2] // The short form.
 	}
-	if err != nil {
-		return false, err
+	maps := []*yaml.Node{root}
+	for i := range k.path[:len(k.path)-1] {
+		maps = append(maps, nodeAt(root, k.path[:i+1]))
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return false, &FileError{Path: path, Err: err}
-	}
-	if len(doc.Content) == 0 || nodeAt(doc.Content[0], k.path) == nil {
-		return false, nil
-	}
-	err = updateFile(path, func(root *yaml.Node) error {
-		maps := []*yaml.Node{root}
-		for i := range k.path[:len(k.path)-1] {
-			n := nodeAt(root, k.path[:i+1])
-			if n == nil || n.Kind != yaml.MappingNode {
-				return nil
-			}
-			maps = append(maps, n)
+	left := ""
+	for i := len(k.path) - 1; i >= 0; i-- {
+		if key := mapKey(maps[i], k.path[i]); key != nil && left != "" {
+			key.HeadComment = joinComments(key.HeadComment, left)
 		}
-		left := ""
-		for i := len(k.path) - 1; i >= 0; i-- {
-			if key := mapKey(maps[i], k.path[i]); key != nil && left != "" {
-				key.HeadComment = joinComments(key.HeadComment, left)
-			}
-			left = deleteKey(maps[i], k.path[i])
-			if len(maps[i].Content) > 0 {
-				return nil
-			}
+		left = deleteKey(maps[i], k.path[i])
+		if len(maps[i].Content) > 0 {
+			return true
 		}
-		root.HeadComment = joinComments(root.HeadComment, left)
-		return nil
-	})
-	return err == nil, err
+	}
+	root.HeadComment = joinComments(root.HeadComment, left)
+	return true
 }
 
 // parse makes the YAML value of k from the texts of the user.
@@ -638,6 +846,19 @@ func (k Key) parse(values []string) (*yaml.Node, error) {
 			return nil, bad("use a number")
 		}
 		return scalar("!!int", v), nil
+	case TypeDecimal:
+		if _, err := strconv.ParseFloat(v, 64); err != nil || strings.Trim(v, "0123456789.") != "" {
+			return nil, bad("use a number, for example 4 or 0.4")
+		}
+		if strings.Contains(v, ".") {
+			return scalar("!!float", v), nil
+		}
+		return scalar("!!int", v), nil
+	case TypeTokens:
+		if _, err := ParseTokenCount(v); err != nil {
+			return nil, err
+		}
+		return numberOrText(v), nil
 	case TypeSize:
 		if _, err := ParseByteSize(v); err != nil {
 			return nil, bad("use a size, for example 512MiB or 4GiB")
@@ -666,6 +887,14 @@ func (k Key) parse(values []string) (*yaml.Node, error) {
 	switch {
 	case k.Type == TypeTexts:
 		example = `'["one", "two"]'`
+	case k.Type == TypeEntry && strings.HasPrefix(k.Name, pricesKey+"."):
+		want, example = yaml.MappingNode, `'{"input": 4, "output": 20}'`
+	case k.Name == pricesKey:
+		want, example = yaml.MappingNode, `'{"MODEL": {"input": 4, "output": 20}}'`
+	case k.Type == TypeEntry:
+		want, example = yaml.MappingNode, `'{"provider": "ollama"}'`
+	case k.Type == TypeMap && k.Elem == TypeEntry:
+		want, example = yaml.MappingNode, `'{"NAME": {"provider": "ollama"}}'`
 	case k.Type == TypeMap:
 		want, example = yaml.MappingNode, `'{"NAME": "VALUE"}'`
 	case k.Name != "event_sinks":

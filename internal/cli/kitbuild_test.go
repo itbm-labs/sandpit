@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 
+	"github.com/itbm-labs/sandpit/internal/gitsource"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -141,20 +144,19 @@ func TestKitBuild(t *testing.T) {
 			t.Errorf("stderr has no %q:\n%s", want, h.errs())
 		}
 	}
+	if r := h.srv.BuilderReleases(); len(r) != 1 {
+		t.Errorf("releases of the builder sandbox: %+v", r)
+	}
 	// The build command: the script, the descriptor file, the frontend,
 	// no storage driver for a workload kit, and the build arguments.
-	var sh []string
 	for _, c := range b.commands() {
-		if len(c) > 2 && c[2] == "sh" {
-			sh = c[2:]
-		}
 		if c[1] != "root" {
 			t.Errorf("command %q runs as %s", c[2:], c[1])
 		}
 	}
 	want := []string{"sh", "-c", kitBuildScript, "sh", "hello.yaml", kits.Frontend, "", "--build-arg", "greeting=there"}
-	if !slices.Equal(sh, want) {
-		t.Errorf("build command %q, want %q", sh, want)
+	if sh := b.builds(); len(sh) != 1 || !slices.Equal(sh[0], want) {
+		t.Errorf("build commands %q, want %q", sh, want)
 	}
 	h.srv.Lock()
 	puts := append([]string(nil), tarNames(t, h.srv.Puts[0].Tar)...)
@@ -166,7 +168,7 @@ func TestKitBuild(t *testing.T) {
 	if len(imports) != 1 || imports[0].Format != api.ImportTemplateParamsFormatOciLayout || imports[0].Tag != ref {
 		t.Fatalf("imports %+v", imports)
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, h, tmp)
 
 	// The file of the builds has the build, for this daemon.
 	data, err := os.ReadFile(h.paths.KitBuildsFile())
@@ -181,9 +183,7 @@ func TestKitBuild(t *testing.T) {
 	if strings.Contains(string(data), "there") {
 		t.Errorf("kit-builds.json has an argument value: %s", data)
 	}
-	if fi, err := os.Stat(h.paths.KitBuildsFile()); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("kit-builds.json mode: %v, %v", fi, err)
-	}
+	hosttest.CheckMode(t, h.paths.KitBuildsFile(), 0o600)
 
 	// The same build again uses the kit of the store.
 	creates := builderSandboxes(h)
@@ -433,17 +433,20 @@ kits:
 	h.mustRun(0, "kit", "build", "./team")
 	// A set that names a kit by tag builds each time, with the native
 	// storage driver.
-	n := 0
-	for _, c := range b.commands() {
-		if len(c) > 8 && c[2] == "sh" {
-			n++
-			if c[8] != kitSetStorage {
-				t.Errorf("storage driver %q", c[8])
-			}
+	builds := b.builds()
+	for _, c := range builds {
+		if c[6] != kitSetStorage {
+			t.Errorf("storage driver %q", c[6])
 		}
 	}
-	if n != 2 {
-		t.Errorf("%d builds, want 2", n)
+	if len(builds) != 2 {
+		t.Errorf("%d builds, want 2", len(builds))
+	}
+	// The cache of a set has another key, because of the storage driver.
+	var create api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &create)
+	if create.Builder == nil || *create.Builder.Cache != projectCache(cacheDockerNative, dir) || *create.Builder.LocalImages {
+		t.Errorf("builder %+v", create.Builder)
 	}
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {
 		t.Error("the build of a set with a tag is in kit-builds.json")
@@ -467,7 +470,7 @@ func TestKitBuildErrors(t *testing.T) {
 		{"no descriptor", []string{"./empty"}, "no kit descriptor"},
 		{"missing folder", []string{"./none"}, "cannot read the kit folder"},
 		{"digest tag", []string{"-t", "my-kit@sha256:" + strings.Repeat("a", 64), "./hello"}, "must not have a digest"},
-		{"layout tag", []string{"-t", "oci-layout:/x", "./hello"}, "registry reference"},
+		{"layout tag", []string{"-t", "oci-layout:" + hosttest.Path("/x"), "./hello"}, "registry reference"},
 		{"layout is a file", []string{"--layout", "hello/payload.txt", "./hello"}, "is not a folder"},
 		{"no folder", nil, "one kit folder DIR"},
 		{"required secret", []string{"./secret"}, "needs the build secret token"},
@@ -506,16 +509,11 @@ func TestKitBuildFails(t *testing.T) {
 	if n := len(h.srv.Imports()); n != 0 {
 		t.Errorf("%d imports", n)
 	}
-	h.srv.Lock()
-	left := len(h.srv.Sandboxes)
-	h.srv.Unlock()
-	if left != 0 {
-		t.Errorf("%d sandboxes stay", left)
-	}
+	wantReleased(t, h)
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {
 		t.Error("a failed build is in kit-builds.json")
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, h, tmp)
 }
 
 func TestKitBuildRemote(t *testing.T) {
@@ -530,7 +528,7 @@ func TestKitBuildRemote(t *testing.T) {
 	if imports := mh.srv.Imports(); len(imports) != 1 || imports[0].Format != api.ImportTemplateParamsFormatOciLayout {
 		t.Errorf("imports %+v", imports)
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, mh.harness, tmp)
 }
 
 // A kit folder in --kit builds first. The build arguments go to the build,
@@ -572,7 +570,6 @@ func TestKitFolderInCreate(t *testing.T) {
 		want string
 	}{
 		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--kit", ",x=1"}, "bad --kit value 2"},
-		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--template", "ghcr.io/itbm-labs/sandpit/base:1"}, "--template does not work with --kit"},
 		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--kit-open-url-budget", "-1"}, "--kit-open-url-budget"},
 		{[]string{"recreate", "k1", "--kit", "./hello", "--kit-open-url-budget", "-1"}, "--kit-open-url-budget"},
 		{[]string{"kit", "inspect", "./hello", ",x=1"}, "bad kit value 2"},
@@ -583,6 +580,57 @@ func TestKitFolderInCreate(t *testing.T) {
 		if n := builderSandboxes(h) - creates; n != 0 {
 			t.Errorf("%q made %d builder sandboxes before the checks", tc.args, n)
 		}
+	}
+}
+
+// A Git source in --kit and in kit build gives a kit whose reference has the
+// commit. The Git data of the repository does not change the kit.
+func TestGitKit(t *testing.T) {
+	h := newHarness(t)
+	_, dir := kitBuildSetup(t, h)
+	commit, fetches := strings.Repeat("a", 40), 0
+	old := fetchGit
+	t.Cleanup(func() { fetchGit = old })
+	var repos []string
+	fetchGit = func(_ context.Context, src gitsource.Source, repo string) (string, string, error) {
+		fetches++
+		repos = append(repos, repo)
+		folder := filepath.Join(repo, filepath.FromSlash(src.Path))
+		if err := os.CopyFS(folder, os.DirFS(dir)); err != nil {
+			return "", "", err
+		}
+		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+			return "", "", err
+		}
+		return commit, folder, os.WriteFile(filepath.Join(repo, ".git", "index"), []byte(fmt.Sprint(fetches)), 0o600)
+	}
+	key := strings.TrimPrefix(defaultKitRef(t, dir, "hello.yaml", "hello", map[string]string{"greeting": "there"}), "sandpit.invalid/kit/hello:")
+	ref := "sandpit.invalid/kit/hello:aaaaaaaaaaaa-" + key
+	h.srv.AddKit(api.Kit{Ref: ref})
+	h.mustRun(0, "create", "shell", "--name", "k1", "--no-start", "--kit", "https://git.example.com/acme/hello.git#ref=v1,greeting=there")
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Kits == nil || (*req.Kits)[0].Ref != ref {
+		t.Fatalf("kits %+v, want %s", req.Kits, ref)
+	}
+	if !strings.Contains(h.errs(), "from the commit "+commit) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !kits.IsGitBuild(ref, commit) || kits.IsGitBuild(ref, strings.Repeat("b", 40)) {
+		t.Errorf("IsGitBuild(%s) is not correct", ref)
+	}
+	// The second build of the same commit uses the first one.
+	h.mustRun(0, "kit", "build", "--arg", "greeting=there", "https://git.example.com/acme/kits#ref=v1&path=tools/hello")
+	if fetches != 2 || !strings.Contains(h.errs(), "of an earlier build") {
+		t.Errorf("%d fetches, stderr = %q", fetches, h.errs())
+	}
+	for _, r := range repos {
+		if _, err := os.Stat(filepath.Dir(r)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stays: %v", r, err)
+		}
+	}
+	if code := h.run("kit", "build", "https://user:pw@git.example.com/x"); code == 0 || strings.Contains(h.errs(), "pw") {
+		t.Errorf("a URL with a password: exit %d, %q", code, h.errs())
 	}
 }
 

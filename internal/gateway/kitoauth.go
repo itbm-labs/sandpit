@@ -39,7 +39,7 @@ type kitOAuthEndpoints interface {
 // the sandbox whose token endpoint the request goes to, or nil. Only a
 // TLS request of a sandbox with credential bindings can go there.
 func (p *httpProxy) kitOAuthEndpoint(ri *reqInfo, req *http.Request) *oauth.KitProvider {
-	creds := p.f.sb.Creds
+	creds := p.f.creds
 	if !ri.tls || creds == nil || p.f.g.opts.Injector == nil || req == nil || req.URL == nil {
 		return nil
 	}

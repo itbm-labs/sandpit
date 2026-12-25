@@ -1,0 +1,30 @@
+ [1 Sandboxes] 2 Approvals 3 Network 4 Secrets 5 Templates 6 System 7 Tasks > claude-app       live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   Info   Network   Ports   Checkpoints   Changes  [MCP]
+  NAME         SCOPE    STATE          TOOLS  LAST RESULT
+  docs         sandbox  ready             12  -
+> tickets      sandbox  needs_approval     0  -                                                     
+  tracker      sandbox  needs_login        0  -
+  zoo          sandbox  failed             0  -
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  tickets (http)
+  The definition waits for your approval. Run:
+  sandpit mcp approve tickets --sandbox claude-app
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 4 servers, 1 waits for approval, 1 needs a login, 1 failed.
+ ←/→ part • ↑/k up • ↓/j down • enter connect and check • / filter • esc back • ? help • q quit

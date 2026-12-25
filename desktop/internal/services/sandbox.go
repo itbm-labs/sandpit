@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/internal/editor"
@@ -51,6 +53,7 @@ type SandboxService struct {
 	d     *Deps
 	cpu   *cpuSamples
 	usage *usageLog
+	pulls pullRequests
 }
 
 // List returns all sandboxes with their CPU and memory use.
@@ -76,17 +79,93 @@ func (s *SandboxService) Get(ctx context.Context, id string) (*api.Sandbox, erro
 	return sb, nil
 }
 
+// Texts of the question about a folder with private data.
+const (
+	sensitiveTitle = "Folder with private data"
+	sensitiveAfter = "The agent can read all the files in the folder. Use the folder all the same?"
+	sensitiveOK    = "Use the folder"
+	sensitiveHint  = "Select a project folder, or the mode with no host folder."
+)
+
 // Create creates a sandbox. It returns the operation; give its ID to Wait.
+//
+// The daemon refuses a workspace or a mount that is the home folder of the
+// user, that holds it, or that has keys or logins. Create then asks the user
+// in a native dialog. The front end cannot accept such a folder: Create
+// ignores its allow_sensitive_folders.
 func (s *SandboxService) Create(ctx context.Context, req api.SandboxCreate) (*api.Operation, error) {
-	return s.d.Client.CreateSandbox(ctx, req)
+	return s.d.createSandbox(ctx, req, func(req api.SandboxCreate) (*api.Operation, error) {
+		return s.d.Client.CreateSandbox(ctx, req)
+	})
 }
 
-// Start starts a sandbox.
+// createSandbox sends a create request with send, and asks the user about a
+// folder with private data (SandboxService.Create). It can call send two
+// times.
+func (d *Deps) createSandbox(ctx context.Context, req api.SandboxCreate, send func(api.SandboxCreate) (*api.Operation, error)) (*api.Operation, error) {
+	req.AllowSensitiveFolders = nil
+	op, err := send(req)
+	var ce *client.Error
+	if !errors.As(err, &ce) || ce.Reason != client.ReasonSensitiveFolder {
+		return op, err
+	}
+	refused := &Error{Code: CodeForbidden, Message: ce.Message, Hint: sensitiveHint}
+	if d.Dialogs == nil {
+		return nil, refused
+	}
+	ok, err := d.Dialogs.Confirm(ctx, sensitiveTitle, sentence(cleanText(ce.Message, maxErrorText))+"\n\n"+sensitiveAfter, sensitiveOK)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, refused
+	}
+	req.AllowSensitiveFolders = ptr(true)
+	return send(req)
+}
+
+// sentence makes a sentence of the message of an error.
+func sentence(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + strings.TrimRight(s[n:], ".") + "."
+}
+
+// Start starts a sandbox and its agent.
 func (s *SandboxService) Start(ctx context.Context, id string) (*api.Operation, error) {
 	if err := checkID("sandbox", id); err != nil {
 		return nil, err
 	}
 	return s.d.Client.StartSandbox(ctx, id)
+}
+
+// StartToContinue starts a sandbox with no agent session. The front end then
+// calls TerminalService.Continue, which starts the agent with its last
+// conversation.
+func (s *SandboxService) StartToContinue(ctx context.Context, id string) (*api.Operation, error) {
+	if err := checkID("sandbox", id); err != nil {
+		return nil, err
+	}
+	if err := checkAgentRun(ctx, s.d.Client); err != nil {
+		return nil, err
+	}
+	return s.d.Client.StartSandboxNoAgent(ctx, id)
+}
+
+// checkAgentRun returns an error when the daemon is of an earlier version
+// that cannot continue a conversation.
+func checkAgentRun(ctx context.Context, c *client.Client) error {
+	info, err := c.SystemInfo(ctx)
+	if err != nil {
+		return err
+	}
+	if info.Features == nil || !slices.Contains(*info.Features, api.FeatureAgentRun) {
+		return &Error{
+			Code:    CodeNotImplemented,
+			Message: "the daemon is of an earlier version and cannot continue a conversation of the agent",
+			Hint:    "Restart the daemon in Settings. The sandboxes keep running.",
+		}
+	}
+	return nil
 }
 
 // Stop stops a sandbox.
@@ -104,6 +183,16 @@ func (s *SandboxService) Remove(ctx context.Context, id string, force bool) (*ap
 		return nil, err
 	}
 	return s.d.Client.RemoveSandbox(ctx, id, force)
+}
+
+// RemoveWithWorktree removes a sandbox and the Git worktree that is its
+// workspace. The daemon refuses it when the removal of the worktree loses
+// work, also with force.
+func (s *SandboxService) RemoveWithWorktree(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	if err := checkID("sandbox", id); err != nil {
+		return nil, err
+	}
+	return s.d.Client.RemoveSandboxAndWorktree(ctx, id, force)
 }
 
 // Wait waits for the end of an operation and returns it. A failed
@@ -176,7 +265,7 @@ type EditorResult struct {
 	// SSH tells that the editor opens the working folder in the sandbox
 	// over SSH. It is false when the app opens the host folder.
 	SSH bool `json:"ssh"`
-	// Editor is the name of the editor for SSH: VS Code or Cursor. It is
+	// Editor is the name of the editor for SSH, for example VS Code. It is
 	// empty for the host folder.
 	Editor string `json:"editor,omitempty"`
 	// Alias is the SSH host alias of the sandbox for SSH, for example
@@ -197,7 +286,7 @@ const (
 // OpenEditor opens a sandbox in the editor of the preferences:
 //
 //   - When the preference editor_remote is on (the default) and the editor
-//     is VS Code (code) or Cursor (cursor), or the automatic choice finds
+//     is one of opener.SSHEditors, or the automatic choice finds
 //     one of them, the editor opens the working folder in the sandbox over
 //     SSH. The app writes the SSH files of package editor, asks in a
 //     native dialog before it adds the Include line to ~/.ssh/config,
@@ -233,9 +322,9 @@ func (s *SandboxService) OpenEditor(ctx context.Context, id string) (EditorResul
 	if err != nil {
 		if e := AsError(err); e.Code == CodeInvalid && !hasHostFolder(sb) {
 			if p.EditorRemote {
-				e.Hint = "Only VS Code and Cursor can open a sandbox with no host folder. Install one of them, or select it in Settings > App."
+				e.Hint = "Only " + editor.TitleList() + " can open a sandbox with no host folder. Install one of them, or select it in Settings > App."
 			} else {
-				e.Hint = "To open the sandbox over SSH in VS Code or Cursor, turn on \"Open VS Code and Cursor in the sandbox\" in Settings > App."
+				e.Hint = "To open the sandbox over SSH in VS Code, Cursor or a similar editor, turn on \"Open the editor in the sandbox\" in Settings > App."
 			}
 			return EditorResult{}, e
 		}
@@ -253,7 +342,7 @@ func hasHostFolder(sb *api.Sandbox) bool {
 }
 
 // openSSH opens the working folder of a sandbox over SSH in the editor
-// name (code or cursor) of the editor setting. It does what "sandpit
+// name (one of opener.SSHEditors) of the editor setting. It does what "sandpit
 // editor open" does.
 func (s *SandboxService) openSSH(ctx context.Context, sb *api.Sandbox, setting, name string) (EditorResult, error) {
 	ed, ok := editor.Lookup(name)
@@ -488,7 +577,12 @@ func (s *SandboxService) patch(ctx context.Context, id string, paths []string, e
 		return nil, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, MaxPatch+1))
+	return readPatch(rc)
+}
+
+// readPatch reads a patch of at most MaxPatch bytes.
+func readPatch(r io.Reader) (*PatchText, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxPatch+1))
 	if err != nil {
 		return nil, errorf(CodeUnavailable, "read the patch: %v", err)
 	}
@@ -527,16 +621,27 @@ type cpuSamples struct {
 	mu     sync.Mutex
 	now    func() time.Time
 	numCPU int
-	last   map[string]cpuSample
+	last   map[string]cpuRow
 }
+
+// minCPUTime is the shortest time between two samples. More than one part of
+// the app lists the sandboxes. In a shorter time, a list gives the value of
+// the list before, because the value of a very short time jumps.
+const minCPUTime = time.Second
 
 type cpuSample struct {
 	ns int64
 	at time.Time
 }
 
+// cpuRow is the last sample of a sandbox and the value of its row.
+type cpuRow struct {
+	cpuSample
+	percent *float64
+}
+
 func newCPUSamples(now func() time.Time, numCPU int) *cpuSamples {
-	return &cpuSamples{now: now, numCPU: hostCPUs(numCPU), last: map[string]cpuSample{}}
+	return &cpuSamples{now: now, numCPU: hostCPUs(numCPU), last: map[string]cpuRow{}}
 }
 
 // hostCPUs returns n, or the number of CPUs of the host when n is not set.
@@ -562,10 +667,17 @@ func (c *cpuSamples) rows(list []api.Sandbox) []SandboxRow {
 			out = append(out, row)
 			continue
 		}
-		cur := cpuSample{ns: *sb.CpuUsageNs, at: now}
-		if prev, ok := c.last[sb.Id]; ok {
-			row.CPUPercent = cpuPercent(prev, cur, sandboxCPUs(&sb, c.numCPU))
+		prev, ok := c.last[sb.Id]
+		if ok && *sb.CpuUsageNs >= prev.ns && now.Sub(prev.at) < minCPUTime {
+			row.CPUPercent = prev.percent
+			out = append(out, row)
+			continue
 		}
+		cur := cpuRow{cpuSample: cpuSample{ns: *sb.CpuUsageNs, at: now}}
+		if ok {
+			cur.percent = cpuPercent(prev.cpuSample, cur.cpuSample, sandboxCPUs(&sb, c.numCPU))
+		}
+		row.CPUPercent = cur.percent
 		c.last[sb.Id] = cur
 		out = append(out, row)
 	}

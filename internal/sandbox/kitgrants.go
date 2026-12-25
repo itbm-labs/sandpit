@@ -32,6 +32,9 @@ type KitGrantRequest struct {
 	Kits []kits.RefArgs
 	// Reject are the optional capability types to turn off.
 	Reject []string
+	// Agent is the built-in agent of the grant when no kit is a workload
+	// kit. Empty means the shell.
+	Agent string
 	// Accept are the capability types that the user saw and accepted.
 	// Nil means no check. With a list, which can be empty, PutKitGrant
 	// stores no grant when the surface of the kits needs a type that is
@@ -69,6 +72,10 @@ func (m *manager) putKitGrant(ctx context.Context, req KitGrantRequest) (*kits.G
 	src, err := m.grantSource(refs)
 	if err != nil {
 		return nil, err
+	}
+	refs, src, xerr := m.planAgentBase(ctx, refs, src, req.Agent)
+	if xerr != nil {
+		return nil, xerr
 	}
 	// The kit.env expansion needs facts of the workload kit. A kit that
 	// cannot load gives its error in Compose.
@@ -333,18 +340,24 @@ func kitApprovalRequired(c *kits.Composition, widenings int) *Error {
 	return &Error{
 		Code:    CodeForbidden,
 		Reason:  ReasonKitApprovalRequired,
-		Message: fmt.Sprintf("the kits ask for %d permissions that no grant covers, and approvals are off", widenings),
+		Message: fmt.Sprintf("the kits ask for %s that no grant covers, and approvals are off", permissionCount(widenings)),
 		Hint:    kitGrantHint(c),
 	}
 }
 
+// permissionCount returns a number of permissions as text, for example
+// "1 permission".
+func permissionCount(n int) string {
+	return fmt.Sprintf("%d %s", n, plural(int64(n), "permission", "permissions"))
+}
+
 // kitGrantHint tells the command that stores a grant for the kits of c.
 func kitGrantHint(c *kits.Composition) string {
-	refs := make([]string, 0, len(c.Refs))
-	for _, r := range c.Refs {
-		refs = append(refs, r.Ref)
+	cmd := "sandpit kit grant "
+	if agent := kits.AgentOf(c.Refs); agent != "" {
+		cmd += "--agent " + agent + " "
 	}
-	return cleanText("Check the permissions, and approve the kits with: sandpit kit grant "+strings.Join(refs, " "), maxErrText)
+	return cleanText("Check the permissions, and approve the kits with: "+cmd+strings.Join(refRefs(kits.UserRefs(c.Refs)), " "), maxErrText)
 }
 
 // kitApprovalRequest makes the kit request of an approval from the plan of
@@ -359,9 +372,7 @@ func kitApprovalRequest(plan *kits.Plan, c *kits.Composition, canReject bool) *a
 			break
 		}
 	}
-	for _, r := range c.Refs {
-		req.Refs = append(req.Refs, r.Ref)
-	}
+	req.Refs = append(req.Refs, refRefs(kits.UserRefs(c.Refs))...)
 	for _, w := range plan.Widenings {
 		req.Widenings = append(req.Widenings, approvals.KitWidening{Kind: w.Kind, Type: w.Type, Detail: w.Detail, Warning: w.Warning})
 	}

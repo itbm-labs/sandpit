@@ -88,6 +88,43 @@ func TestHookEnvAllowList(t *testing.T) {
 	}
 }
 
+// TestNotifyHook checks that a hooks.notify program gets the text of the
+// notification in its environment only, and no shell reads it.
+func TestNotifyHook(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("shell scripts need a Unix host")
+	}
+	te := newTestEnv(t)
+	dir := realTempDir(t)
+	out := filepath.Join(dir, "env")
+	script := filepath.Join(dir, "env.sh")
+	text := "#!/bin/sh\nprintf '%s\\n' $# \"$SANDPIT_EVENT\" \"$SANDPIT_SANDBOX_NAME\" \"$SANDPIT_NOTIFICATION\" \"$SANDPIT_TITLE\" \"$SANDPIT_MESSAGE\" > " +
+		out + ".tmp && mv " + out + ".tmp " + out + "\n"
+	if err := os.WriteFile(script, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sb := te.create(CreateRequest{Agent: "shell"})
+	te.m.NotifyHooks(sb.Name, "finished", "no hook runs", "")
+	te.setSettings(func(s *config.Settings) { s.Hooks.Notify = []string{script} })
+	te.m.NotifyHooks("none", "finished", "no sandbox", "")
+	te.m.NotifyHooks(sb.Name, "waiting-input", sb.Name+" waits for your answer", "--help $(touch "+dir+"/x)")
+	eventually(t, "hook output", func() bool {
+		_, err := os.Stat(out)
+		return err == nil
+	})
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "0\nnotify\n" + sb.Name + "\nwaiting-input\n" + sb.Name + " waits for your answer\nhelp $(touch " + dir + "/x)\n"
+	if string(b) != want {
+		t.Errorf("got %q, want %q", b, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {
+		t.Error("a shell read the message")
+	}
+}
+
 // TestHookUnsafe checks that a lifecycle hook that is not safe to run
 // never runs, and that the log tells why.
 func TestHookUnsafe(t *testing.T) {

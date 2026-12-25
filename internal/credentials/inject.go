@@ -28,6 +28,9 @@ const minRealLen = 8
 
 // Error tells what was blocked. It never contains a secret value.
 func (m *Misuse) Error() string {
+	if m.SameProvider {
+		return fmt.Sprintf("The credential of service %s is not for this host of the same provider. The request had only a placeholder, and the gateway blocked it.", m.Service)
+	}
 	kind := "a placeholder"
 	if m.Real {
 		kind = "the real value"
@@ -130,9 +133,11 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 		if !ok {
 			continue
 		}
-		v := value{b: b, cs: cs, prov: i.provider(cs.svc)}
+		v := value{b: b, cs: cs, prov: i.bindingProvider(b, cs.svc)}
 		real, scope, err := lookupSecretScope(i.store, sb.Name, b.Service)
 		switch {
+		case err == nil && !b.takes(cs.svc, real):
+			// The agent of the sandbox cannot use an OAuth login.
 		case err == nil:
 			v.real, v.scope = real, scope
 		case !errors.Is(err, secrets.ErrNotFound):
@@ -243,7 +248,7 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 			if !ok || !cs.svc.Available() {
 				continue
 			}
-			if p := i.provider(cs.svc); p != nil && p.matchHost(h, port) {
+			if p := i.bindingProvider(b, cs.svc); p != nil && p.matchHost(h, port) {
 				// The first login of an agent goes to these hosts, before
 				// the secret exists.
 				return true
@@ -251,7 +256,11 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 			if !cs.matchHost(h, port) {
 				continue
 			}
-			_, err = lookupSecret(i.store, sb.Name, b.Service)
+			var real []byte
+			real, err = lookupSecret(i.store, sb.Name, b.Service)
+			if err == nil && !b.takes(cs.svc, real) {
+				continue
+			}
 		}
 		if err == nil {
 			return true
@@ -275,6 +284,9 @@ type needle struct {
 	// place is set for the placeholder of a custom secret that binds the
 	// host, but not the body. Only wrapRequestBody uses it.
 	place *PlaceError
+	// related is true for a placeholder of a built-in service in a request
+	// to another host of its provider (see Misuse.SameProvider).
+	related bool
 }
 
 func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) (*Misuse, error) {
@@ -314,6 +326,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	// the host, and the request is TLS. Plain HTTP requests have no owner.
 	var owners []value
 	var needles []needle
+	hasRelated := false
 	for _, v := range vals {
 		owns := tls && v.cs.svc.Available() && v.ownsHost(h, port)
 		if owns {
@@ -325,11 +338,13 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		// key: an agent can still have the placeholders of an earlier
 		// login, and the gateway answers its refresh.
 		oauthHost := tls && v.cs.svc.Available() && v.prov != nil && v.prov.matchHost(h, port)
+		related := tls && v.ofProvider(h, port)
 		for _, p := range v.placeholders() {
 			if oauthHost && slices.Contains(v.known, p) && !slices.Contains(v.b.placeholders(), p) {
 				continue
 			}
-			needles = append(needles, needle{s: p, service: v.b.Service, custom: v.b.Custom})
+			needles = append(needles, needle{s: p, service: v.b.Service, custom: v.b.Custom, related: related})
+			hasRelated = hasRelated || related
 		}
 		for _, p := range v.parts {
 			if len(p.real) >= minRealLen {
@@ -338,7 +353,17 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		}
 	}
 
-	if m := findMisuse(r, needles, host); m != nil {
+	strict := needles
+	if hasRelated {
+		// The other values come first, so that a placeholder for a host of
+		// its own provider does not hide a misuse in the same request.
+		strict = slices.DeleteFunc(slices.Clone(needles), func(n needle) bool { return n.related })
+	}
+	m := findMisuse(r, strict, host)
+	if m == nil && hasRelated {
+		m = findMisuse(r, needles, host)
+	}
+	if m != nil {
 		// The value can be in the host name, and the error has the host.
 		m.Host = v.redact(m.Host)
 		return m, nil
@@ -422,6 +447,16 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			if customInHead(r, o) {
 				used = append(used, o.use())
 			}
+		case InjectSession:
+			if sessionUsed(r, o, h) {
+				writers = append(writers, o)
+				bindings = append(bindings, o.b.Service)
+			}
+			if x := o.cs.svc.Session; x != nil && x.isExchange(r, h) {
+				// Only the exchange endpoint gets the secret. Another
+				// host can refuse a session token because it is old.
+				used = append(used, o.use())
+			}
 		default:
 			writers = append(writers, o)
 			bindings = append(bindings, o.b.Service)
@@ -435,6 +470,8 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		var err error
 		if o.format == ValueOAuth {
 			err = injectOAuth(r, o, h, port)
+		} else if o.cs.svc.Session != nil {
+			err = v.injectSession(r, o, h)
 		} else {
 			err = inject(r, o, h, port)
 		}
@@ -637,7 +674,7 @@ func findFold(where, name string, needles []needle, host string) *Misuse {
 
 // misuse returns the Misuse for the needle in a request to host.
 func (n needle) misuse(host, where string) *Misuse {
-	return &Misuse{Service: n.service, Host: host, Where: where, Real: n.real, Custom: n.custom}
+	return &Misuse{Service: n.service, Host: host, Where: where, Real: n.real, Custom: n.custom, SameProvider: n.related}
 }
 
 // unescape returns the percent-decoded form of s, or "" when s has no
@@ -717,6 +754,9 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 		// Values.prepare replaces the placeholders of all custom secrets
 		// in one step.
 		return fmt.Errorf("custom secret %s replaces its placeholder, which runs only in Prepare", v.b.Service)
+	case InjectSession:
+		// Values.prepare writes the value or a session token.
+		return fmt.Errorf("credential service %s has session tokens, which only Prepare writes", v.b.Service)
 	default:
 		return fmt.Errorf("credential service %s has an unknown injection kind %q", v.b.Service, rule.Kind)
 	}
@@ -756,9 +796,13 @@ func replaceQueryParam(raw, name, old, new string) string {
 // a needle, or with the *PlaceError of the needle. It also wraps GetBody, which the transport uses to send the
 // body again.
 func wrapRequestBody(r *http.Request, needles []needle, host string) {
+	// The check of a body stops at the first value, so it cannot tell if
+	// another value follows. Thus each value in a body is a full misuse.
+	needles = slices.Clone(needles)
 	pats := make([]string, len(needles))
-	for i, n := range needles {
-		pats[i] = n.s
+	for i := range needles {
+		needles[i].related = false
+		pats[i] = needles[i].s
 	}
 	m := newMatcher(pats)
 	if m == nil {
@@ -840,6 +884,7 @@ func (v *Values) scrubResponse(resp *http.Response) {
 		failResponse(resp)
 		return
 	}
+	v.sealResponse(resp)
 	m, repl := v.scrubPairs()
 	if m == nil {
 		return
@@ -875,6 +920,11 @@ func (v *Values) scrubPairs() (*matcher, [][]byte) {
 			if len(p.real) < minRealLen || p.placeholder == "" {
 				continue
 			}
+			pairs[p.real] = p.placeholder
+		}
+	}
+	for _, p := range v.session.secrets() {
+		if len(p.real) >= minRealLen {
 			pairs[p.real] = p.placeholder
 		}
 	}

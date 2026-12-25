@@ -52,7 +52,7 @@ func (m *manager) copyFrom(ctx context.Context, key, p string, followLinks bool)
 	if xerr != nil {
 		return nil, xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -95,16 +95,21 @@ func (m *manager) copyTo(ctx context.Context, key, p string, tr io.Reader) error
 	if xerr != nil {
 		return xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return xerr
 	}
+	defer m.use(e)()
+	return putTar(ctx, rt, gp, tr)
+}
+
+// putTar writes the tar stream tr to the clean guest path gp.
+func putTar(ctx context.Context, rt *runtime, gp string, tr io.Reader) error {
 	st, resp, err := rt.stream(ctx, guestproto.Request{Op: guestproto.OpFilesPut, Path: gp})
 	if err != nil {
 		return guestCallError(rt.name, resp, err)
 	}
 	defer st.Close()
-	defer m.use(e)()
 	stop := context.AfterFunc(ctx, func() { st.Close() })
 	defer stop()
 

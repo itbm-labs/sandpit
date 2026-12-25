@@ -1,5 +1,5 @@
-// The Overview tab: what the sandbox uses, the hosts that Sandpit denied,
-// and the published ports. The Go side keeps the samples of the last minutes
+// The Overview tab: what the sandbox uses, the tokens and the budget of its
+// agent, the hosts that Sandpit denied, and the published ports. The Go side keeps the samples of the last minutes
 // (SandboxService.Usage), so the charts also show the time before the user
 // opened the tab. The network chart comes from the log of the connections.
 //
@@ -14,14 +14,17 @@ import { RefName } from "../../components/RefName.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
-import type { AppError } from "../../lib/errors.ts";
+import { type AppError, Codes } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
 import { formatBytes, formatPercent, plural } from "../../lib/format.ts";
 import { usePoll } from "../../lib/poll.ts";
 import { href, pathFor } from "../../lib/router.ts";
-import { type api, NetworkService, SandboxService, type UsagePoint } from "../../lib/services.ts";
+import { type api, NetworkService, SandboxService, type UsagePoint, UsageService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
+import { budgetState, costText, dayKey, formatTokens, sumItems, type Total } from "../../lib/usage.ts";
 import { ApprovalsOffer, useApprovalSettings } from "../approvals/ApprovalsOff.tsx";
+import { BudgetBar } from "../usage/BudgetBar.tsx";
+import { BudgetDialog } from "../usage/BudgetDialog.tsx";
 import { DefaultHostIP, isLoopback, isOfSandbox, isRunning, PollInterval, recordFromEvent, recordRule, ruleNow } from "./model.ts";
 import {
   barSpan,
@@ -44,6 +47,9 @@ import { useRules } from "./useRules.ts";
 
 /** LogInterval is the time between two loads of the network log. */
 const LogInterval = 15_000;
+
+/** TokensInterval is the time between two loads of the tokens. */
+const TokensInterval = 30_000;
 
 export interface OverviewTabProps {
   sandbox: api.Sandbox;
@@ -376,6 +382,75 @@ function Ports({ sandbox }: { sandbox: api.Sandbox }) {
   );
 }
 
+/** Tokens shows the tokens, the estimated cost and the budget of the agent. An old daemon counts none: the part does not show. */
+function Tokens({ sandbox }: { sandbox: api.Sandbox }) {
+  const id = sandbox.id;
+  const [data, setData] = useState<{ all: Total; today: Total; budget: api.BudgetStatus | null } | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
+  const [edit, setEdit] = useState(false);
+  usePoll(async (signal) => {
+    const [report, budget] = await Promise.all([attempt(UsageService.Report({ by: "day" as api.UsageGroup, sandbox: id })), attempt(UsageService.Budget(id))]);
+    if (signal.aborted) {
+      return;
+    }
+    setError(report.error ?? budget.error ?? null);
+    if (report.value?.report) {
+      const items = report.value.report.items ?? [];
+      const today = dayKey(Date.now());
+      setData({ all: sumItems(items), today: sumItems(items.filter((i) => i.day === today)), budget: budget.value ?? null });
+    }
+  }, TokensInterval);
+  if (error?.code === Codes.notImplemented) {
+    return null;
+  }
+  const b = data?.budget;
+  return (
+    <section className="overview-section" aria-labelledby="tokens-title" data-testid="overview-tokens">
+      <div className="section-head">
+        <h2 id="tokens-title">Tokens and cost</h2>
+        <a href={href(pathFor("/usage/:sandbox", { sandbox: id }))}>All numbers</a>
+      </div>
+      <ErrorNote error={error} title="Cannot load the tokens of the sandbox" />
+      {data ? (
+        <dl className="details boxed">
+          <dt>Tokens</dt>
+          <dd>
+            {formatTokens(data.all.tokens)} <span className="muted">in total, {formatTokens(data.today.tokens)} today</span>
+          </dd>
+          <dt>Estimated cost</dt>
+          <dd>
+            {costText(data.all)}
+            {typeof data.today.cost_usd === "number" ? <span className="muted"> in total, {costText(data.today)} today</span> : null}
+          </dd>
+          <dt>Budget</dt>
+          <dd className="budget-cell">
+            {b?.limited ? <BudgetBar budget={b} /> : <span className="muted">No budget</span>}
+            {b?.limited && b.exceeded ? <span className={`badge ${budgetState(b).tone}`}>{budgetState(b).text}</span> : null}
+            {b ? (
+              <button type="button" className="btn small" onClick={() => setEdit(true)}>
+                {b.limited ? "Change the budget" : "Set a budget"}
+              </button>
+            ) : null}
+          </dd>
+        </dl>
+      ) : error ? null : (
+        <p className="muted">Loading…</p>
+      )}
+      {edit && b ? (
+        <BudgetDialog
+          sandbox={sandbox}
+          budget={b}
+          onClose={() => setEdit(false)}
+          onDone={(budget) => {
+            setData((old) => (old ? { ...old, budget } : old));
+            setEdit(false);
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}
+
 export function OverviewTab({ sandbox: sb }: OverviewTabProps) {
   const running = isRunning(sb);
   return (
@@ -388,6 +463,7 @@ export function OverviewTab({ sandbox: sb }: OverviewTabProps) {
           {typeof sb.disk_usage_bytes === "number" ? ` Its disk has ${formatBytes(sb.disk_usage_bytes)} on this computer.` : ""}
         </p>
       )}
+      <Tokens sandbox={sb} />
       <div className="overview-columns">
         <Denied sandbox={sb} />
         <Ports sandbox={sb} />
@@ -415,6 +491,14 @@ export function OverviewTab({ sandbox: sb }: OverviewTabProps) {
           <dd>
             <Untrusted value={sb.workspace ?? sb.clone?.source} max={Limits.path} className="mono" empty="None" />
           </dd>
+          {sb.checkpoints ? (
+            <>
+              <dt>Checkpoints</dt>
+              <dd>
+                {sb.checkpoints} <a href={href(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: "checkpoints" }))}>Show</a>
+              </dd>
+            </>
+          ) : null}
           {(sb.services ?? []).length > 0 ? (
             <>
               <dt>Credentials</dt>

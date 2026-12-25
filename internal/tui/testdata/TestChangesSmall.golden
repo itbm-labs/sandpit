@@ -1,0 +1,24 @@
+ [1 Sandboxes] 2 3 4 5 6 7 > box                                           live 
+────────────────────────────────────────────────────────────────────────────────
+   Info   Network   Ports   Checkpoints  [Changes]  MCP 
+  SEL CHANGE   NOTE     PATH
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-27.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-28.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-29.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-30.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-31.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-32.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-33.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-34.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-35.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-36.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-37.go
+  [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-38.go
+> [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-39.go
+────────────────────────────────────────────────────────────────────────────────
+  src/a/very/long/folder/with/a/name/that/does/not/fit/on/the/line/file-39.go
+
+
+
+ 40 changes.
+ ←/→ part • enter patch • space select • * select all or none • a apply …

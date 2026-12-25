@@ -34,7 +34,9 @@ export const SettingsParts: ReadonlyArray<{ id: string; title: string }> = [
   { id: "remote", title: "Remote access" },
   { id: "defaults", title: "Defaults" },
   { id: "plugins", title: "Plug-ins" },
+  { id: "history", title: "History" },
   { id: "approvals", title: "Approvals" },
+  { id: "notifications", title: "Notifications" },
   { id: "app", title: "App" },
   { id: "updates", title: "Updates" },
   { id: "log", title: "Daemon log" },
@@ -95,6 +97,7 @@ function sandboxCommands({ sandbox: sb }: SandboxRow): Command[] {
   if (sb.mode === "review") {
     more("diff", "Show the changes of", () => navigate(tabPath(sb, "diff")));
   }
+  more("checkpoints", "Show the checkpoints of", () => navigate(tabPath(sb, "checkpoints")));
   more("settings", "Show the settings of", () => navigate(tabPath(sb, "settings")));
   return list;
 }

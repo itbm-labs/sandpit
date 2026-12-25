@@ -1,11 +1,11 @@
 # Kits
 
-This page explains kits: what a kit is, how to make a sandbox from kits,
-how to build a kit from a folder, the permissions of kits (grants and
-approvals), what occurs at each start of a kit sandbox, the capability
-types that Sandpit applies, how to make a kit sandbox again (recreate), how
-to move a kit sandbox, the organisation policy, the limits, the
-conformance suites and how to correct problems.
+This page explains kits: what a kit is, how to write your first kit, how to
+make a sandbox from kits, how to build a kit from a folder, the permissions
+of kits (grants and approvals), what occurs at each start of a kit sandbox,
+the capability types that Sandpit applies, how to make a kit sandbox again
+(recreate), how to move a kit sandbox, the organisation policy, the limits,
+the conformance suites and how to correct problems.
 
 You can use kits with the `sandpit` command, the API or the Go SDK. Each
 section gives the command first, then the API. See
@@ -22,10 +22,11 @@ Sandbox Kit Specification v3. This version of Sandpit uses version
 There are two kinds of kit:
 
 - A **workload kit** gives the image of the sandbox: its root file system,
-  its environment and its command. Each kit sandbox has one workload kit,
-  and it is the first kit of the list.
+  its environment and its command. A set of kits has at most one workload
+  kit, and it is the first kit of the list.
 - A **mixin kit** adds to the workload kit, for example files or
-  capability requests.
+  capability requests. A mixin kit can also add to a built-in agent, such
+  as `claude`. See [Add kits to an agent](#add-kits-to-an-agent).
 
 A kit asks for **capabilities**. Each capability request has a type, for
 example `network-policy@2` or `credential@1`. The daemon applies only the
@@ -42,6 +43,147 @@ types that it supports. `GET /v1/system/info` gives these types in
 A kit can declare **arguments**, for example a token. You give the values
 with the reference of the kit. The values are private: no log, event,
 error or API answer shows them.
+
+## Your first kit
+
+A kit is a folder with a **descriptor** in YAML. The descriptor gives the
+kind of the kit, its arguments and its capability requests. A recipe in
+the Dockerfile format gives the content. The files of this section are in
+the folder [`examples/kits`](../examples/kits) of the repository.
+
+### Make a workload kit
+
+1. Make the folder `hello`.
+2. Write the descriptor `hello/hello.yaml`:
+
+   ```yaml
+   # syntax=docker/sandbox-kit:3
+   schemaVersion: "3"
+   kind: workload
+   displayName: Hello
+   description: A small shell environment with Git, curl and a greeting
+   version: "1.0.0"
+   provides: ["hello@1.0.0"]
+
+   args:
+     greeting:
+       description: The name in the greeting
+       default: world
+       pattern: "^[a-z]+$"
+       buildArg: GREETING
+
+   capabilities:
+     # The host starts the agent. The image user runs it.
+     - type: com.docker.sandbox/sbx@1
+
+     # The only network access of the sandbox: read the Alpine packages.
+     - type: com.docker.sandbox/network-policy@2
+       config:
+         runtime:
+           allow:
+             - hosts: [dl-cdn.alpinelinux.org]
+               methods: [GET, HEAD]
+   ```
+
+3. Write the recipe `hello/hello.dockerfile`. The recipe has the name of
+   the descriptor:
+
+   ```dockerfile
+   FROM alpine:3.22
+   ARG GREETING=world
+   # A workload with sbx@1 needs bash and an image user. The other packages
+   # are the tools of this kit.
+   RUN apk add --no-cache bash ca-certificates curl git \
+    && adduser -D -u 1000 -s /bin/bash agent \
+    && echo "hello ${GREETING}" > /etc/motd
+   USER agent
+   WORKDIR /home/agent
+   ENTRYPOINT ["bash"]
+   CMD ["-l"]
+   ```
+
+4. Build the kit:
+
+   ```sh
+   sandpit kit build -t hello-kit:1 --arg greeting=there ./hello
+   ```
+
+5. Make a sandbox from the kit:
+
+   ```sh
+   sandpit run shell --name hello-box --kit hello-kit:1
+   ```
+
+   The command shows the permissions of the kit and asks. Type `y` to
+   store a grant and to make the sandbox.
+
+6. In the sandbox, run `cat /etc/motd`. The output is `hello there`.
+
+You can also give the folder to `--kit`: `--kit ./hello,greeting=there`
+builds the kit when it changed. The build needs `alpine:3.22` from Docker
+Hub and the packages of `dl-cdn.alpinelinux.org`.
+
+### Add a mixin kit
+
+A mixin kit adds files and permissions to a workload kit. This mixin adds
+the command `zen`, and allows the one request that the command makes:
+
+1. Make the folder `zen`.
+2. Write the descriptor `zen/zen.yaml`. A small recipe can be in the
+   descriptor, in the field `build`:
+
+   ```yaml
+   # syntax=docker/sandbox-kit:3
+   schemaVersion: "3"
+   kind: mixin
+   displayName: Zen
+   description: The command zen, which prints a line from the GitHub API
+   version: "1.0.0"
+   provides: ["zen@1.0.0"]
+
+   # The files that the mixin adds to the workload.
+   build: |
+     FROM scratch
+     COPY --chmod=755 zen /usr/local/bin/zen
+
+   capabilities:
+     # The one request that the command makes.
+     - type: com.docker.sandbox/network-policy@2
+       config:
+         runtime:
+           allow:
+             - hosts: [api.github.com]
+               methods: [GET]
+               paths: [/zen]
+   ```
+
+3. Write the file `zen/zen`:
+
+   ```sh
+   #!/bin/sh
+   # Print a line from the GitHub API. The workload must have curl.
+   exec curl -fsS https://api.github.com/zen
+   ```
+
+4. Make a sandbox from the two kits. Give the workload kit first:
+
+   ```sh
+   sandpit run shell --name zen-box --kit ./hello --kit ./zen
+   ```
+
+5. In the sandbox, run `zen`. Each other request to `api.github.com` gets
+   an error, because no kit allows it.
+
+### Learn more
+
+- [Kit Specification v3](https://github.com/docker/sandbox-kit-spec/tree/v3.0.0-m.14/docs/spec):
+  the fields of the descriptor and the configuration of each capability
+  type.
+- [Building kits](https://github.com/docker/sandbox-kit-spec/blob/v3.0.0-m.14/docs/building-kits.md):
+  recipes, arguments and sets.
+- [Capability types](#capability-types): what Sandpit does with each type.
+- `sandpit kit inspect ./hello` shows the capabilities and the permissions
+  of a kit, and makes no sandbox.
 
 ## Make a sandbox from kits
 
@@ -64,7 +206,7 @@ secret as an argument value on the command line.
 
 `sandpit run AGENT --kit REF` makes the sandbox and attaches to it. With no
 AGENT, `sandpit run --kit REF` uses the sandbox of the folder that has
-these kits. `--template` does not work with `--kit`, and
+these kits. `--template` does not work with a workload kit, and
 `--reject-capability` and the `--kit-*` flags need `--kit`. A relative
 path in an `oci-layout:` reference starts at the current folder.
 
@@ -97,10 +239,11 @@ op, err := c.CreateSandbox(ctx, api.SandboxCreate{
 
 A kit reference is a registry reference, or `oci-layout:/path[:tag]` for
 an OCI layout on the daemon host. An `oci-layout:` reference needs the
-`admin` scope. A sandbox with kits cannot also have a template: the image
-comes from the workload kit.
+`admin` scope. A sandbox with a workload kit cannot also have a template:
+the image comes from the workload kit.
 
-The permissions of a kit sandbox come only from the kit descriptors. The
+The permissions of a sandbox with a workload kit come only from the kit
+descriptors. The
 daemon does not use the `io.sandpit.agent.*` labels of a kit image, so a
 kit image cannot add network rules or credential services. The sandbox
 gets the default rules and services of its agent.
@@ -134,6 +277,66 @@ other `reject_capabilities` or other `kit_options` fails with the code
 `conflict`. To change the kits, recreate the sandbox (see
 [Recreate](#make-a-sandbox-again-recreate)).
 
+## Add kits to an agent
+
+You can add mixin kits to a built-in agent, and to an agent of an
+[agent file](agents.md) that has no kits of its own. Do not give a workload
+kit. The agent takes its place:
+
+```sh
+sandpit run claude --kit ./lint-kit --kit ghcr.io/acme/tools-kit:2
+```
+
+The sandbox uses the template of the agent, and the files of the kits come
+on top of it. To use other tools of your own, also give `--template`. That
+template must not come from a workload kit.
+
+The kits add to the agent, and take nothing away:
+
+- The agent keeps its login, its command, its default network rules and its
+  setup. `kit.start` hooks of the kits run before the agent starts.
+- The network rules of a kit add to the network preset of the sandbox. In a
+  sandbox with a workload kit, the rules of the kits replace the preset.
+- A skill of a kit (`agent-skill@1`) goes in the skills folder of the agent,
+  for example `~/.claude/skills`.
+- The template of the agent keeps its Docker Engine. A kit with `dockerd@1`
+  or `privileged@1` gives the options of the engine.
+- Your [personal setup](personal.md) and the option `--ask` work as in a
+  sandbox with no kits.
+
+The permissions work as for each other kit. Sandpit shows them one time,
+and stores the answer as a grant with the digest of each kit. When a new
+version of a kit asks for more, Sandpit asks again. See
+[Permissions](#permissions-grants-and-approvals).
+
+The agent has a name in the set of kits: `sandpit.invalid/agent/NAME:base`.
+The lock file and the API of the kit state show it. You cannot give this
+reference to `--kit`. The composition sees the agent as a kit that provides
+`NAME` with the version of the agent. So a mixin kit that requires `claude`
+works with `sandpit run claude`. It also works with an agent file that has
+`extends: claude`.
+
+To see the permissions, or to store a grant before the create, give the
+agent:
+
+```sh
+sandpit kit inspect --agent claude ghcr.io/acme/tools-kit:2
+sandpit kit grant --agent claude ghcr.io/acme/tools-kit:2
+```
+
+A project can name the kits in its `sandpit.yaml`. See
+[Kits of an entry](environment-files.md#kits-of-an-entry).
+
+Limits:
+
+- Each kit is an image with a full descriptor, for the same architecture as
+  the template of the agent.
+- The composition finds a file that two kits have. It does not compare the
+  files of a kit with the files of the agent template: the kit wins.
+- `sandpit recreate NAME --kit REF` can change the mixin kits. It cannot
+  change from an agent to a workload kit, or back. Make a new sandbox.
+- `--pull` does not work with `--kit`.
+
 ## Build a kit from a folder
 
 A **kit folder** holds a kit descriptor and the files of the kit.
@@ -158,8 +361,10 @@ context.
 
 The builder sandbox:
 
-- comes from `--base`. The default is the setting `templates.base_image`
-  (`ghcr.io/itbm-labs/sandpit/base:1`). The template must have Docker with buildx.
+- comes from `--base`. The default is the setting `templates.base_image`,
+  which is the [base template](templates.md#base-templates) `docker` when you
+  do not change it. The template must have Docker with buildx. When the
+  setting is `slim`, the builder sandbox uses `docker`.
 - uses the network policy of the host. The policy must allow Docker Hub
   for the frontend `docker/sandbox-kit:3.0.0-m.14`, and the registries of
   the images of the kit. The `balanced` preset allows Docker Hub and the
@@ -169,8 +374,11 @@ The builder sandbox:
   logins of the host. Some images need a login, for example the Docker
   Hardened Images of `dhi.io`. The official example kits use these images.
   Log in on the host before you build such a kit: `docker login dhi.io`.
-- goes at the end of the build. `--keep` keeps it, so that you can look
-  for errors.
+- gets none of your credentials: the registry logins stay on the host.
+- stays on the host with the build cache, and the next build of the kit uses
+  it. See [The build cache](templates.md#the-build-cache). `--no-cache` runs
+  each step again. `--keep` gives you the builder sandbox as an ordinary sandbox, so
+  that you can look for errors.
 
 The reference of the kit:
 
@@ -210,12 +418,60 @@ the layout find the kit by the name. For example, give the folder and the
 name to `kit-tck validate --layout OUT NAME` (see
 [Conformance](#conformance)). You can also copy the folder to another host.
 
-You can give a kit folder to `--kit` of `run`, `create` and `recreate`,
-and to `kit inspect` and `kit grant`. A value that starts with `.`, `/` or
-`~/` is a kit folder. The command builds the folder first. The build
+You can give a kit folder or a Git URL to `--kit` of `run`, `create` and
+`recreate`, and to `kit inspect` and `kit grant`. A value that starts with
+`.`, `/` or `~/` is a kit folder. The command builds the folder first. The build
 arguments go to the build. The other arguments go to the daemon with the
 reference of the build. Two commands never build the same folder at the
 same time: the second command waits, and then uses the first build.
+
+### Kits in a Git repository
+
+Give the URL of the repository in the place of the folder:
+
+```sh
+sandpit run claude --kit "https://github.com/acme/kits#ref=COMMIT&path=lint"
+sandpit kit build git@github.com:acme/lint-kit.git
+```
+
+- The URL starts with `https://` or `ssh://`, or it has the form
+  `git@HOST:PATH`. After `#`, give a ref, or `ref=REF&path=FOLDER`. A ref is
+  a branch, a tag or a full commit. With no ref, the kit comes from the
+  default branch.
+- The CLI gets the commit with the `git` program of your computer, so your
+  Git logins work. It uses no hook, no submodule and no Git LFS file. Then
+  it builds the folder in a builder sandbox, as each other kit folder.
+- The CLI shows the full commit. The reference of the kit is
+  `sandpit.invalid/kit/NAME:COMMIT-HASH`, with the first 12 characters of the
+  commit.
+- A branch or a tag can move to other content. A full commit always gives the
+  same content. In `sandpit.yaml`, a Git kit needs a full commit.
+
+### Publish a kit
+
+`sandpit kit push` builds a kit and pushes it to an OCI registry:
+
+```sh
+sandpit kit push ./lint ghcr.io/acme/lint-kit:1
+sandpit kit push --key ~/.ssh/kit_signing ./lint ghcr.io/acme/lint-kit:1
+sandpit kit push oci-layout:./out ghcr.io/acme/lint-kit:1
+```
+
+- The first argument is a kit folder, a Git URL or an OCI layout on this
+  computer. Push builds a folder and a Git URL first.
+- The CLI pushes, not the daemon. It uses the registry logins of the Docker
+  configuration on this computer.
+- The image is for the architecture of the daemon host. For a kit with more
+  architectures, use `docker buildx build`.
+- `--key FILE` signs the kit with an OpenSSH private key, or with a PEM key
+  that has no passphrase. The key stays on this computer. The signature has
+  the format of cosign: `cosign verify --key` accepts it.
+
+To make a key for signatures, run `ssh-keygen -t ed25519 -f kit_signing`.
+Give the text of `kit_signing.pub` to the users of the kit, for their
+[signature rules](#signatures). You cannot use an encrypted cosign key with
+`--key`. Push the kit, then run `cosign sign --key cosign.key
+REF@sha256:DIGEST`.
 
 ## Permissions: grants and approvals
 
@@ -252,11 +508,17 @@ When the kits of a create have widenings:
   approval. The approval shows the widenings. The answer `once` applies to
   this create only. The answer `always` also stores a grant. An answer can
   turn off optional capabilities. A deny stops the create.
-- With approvals off, the create fails with the code `forbidden` and the
-  reason `kit_approval_required`. The hint gives the kits to approve.
+- With approvals off, which is the default, the daemon refuses the create
+  with the code `forbidden` and the reason `kit_approval_required`. In a
+  terminal, `sandpit create`, `sandpit run`, `sandpit env up` and
+  `sandpit recreate --kit` then show the widenings and ask one time. After
+  `y`, the command asks about each optional type. An optional type stays off
+  when you do not answer `y`. Then the command stores a grant, as `sandpit
+  kit grant` does, and makes the sandbox. With no terminal, or with
+  `--no-input`, the command fails. The hint gives the kits to approve.
 
-When `sandpit create`, `sandpit run` or `sandpit recreate` waits for a
-kit approval of its sandbox:
+When `sandpit create`, `sandpit run`, `sandpit env up` or `sandpit recreate`
+waits for a kit approval of its sandbox:
 
 - In a terminal, the command shows the widenings and asks. `y` allows
   this create only. `a` allows and stores a grant. `N`, the default,
@@ -438,6 +700,8 @@ host:
   0700. A file with `overwrite: false` stays when it exists.
 - Sandpit refuses a kit file with the setuid, setgid or sticky bit, and a
   file in a system path.
+- A kit file cannot go into a folder of another user than the user of the
+  agent or root. When the agent runs as root, all folders are permitted.
 
 The agent session runs the `Entrypoint` and the interactive tail of
 `lifecycle@1`. Without a tail, it runs the `Entrypoint` and the `Cmd` of
@@ -637,7 +901,8 @@ path.
 
 `sandpit kit volumes ls` and `sandpit kit host-mounts ls` list them.
 `sandpit kit volumes rm` and `sandpit kit host-mounts rm` remove them with
-their data.
+their data. `sandpit kit volumes prune` removes the volumes whose sandbox you
+removed. It asks first, and `--dry-run` only shows them.
 
 ### Ports (port@1, host-port@1)
 
@@ -941,7 +1206,8 @@ An import refuses a bundle whose template is a kit.
 | Command | What it does |
 | --- | --- |
 | `sandpit kit pull REF` | Pulls a kit into the kit store. |
-| `sandpit kit build DIR` | Builds a kit from a kit folder in a builder sandbox, and puts it in the kit store. |
+| `sandpit kit build DIR\|URL` | Builds a kit from a kit folder or a Git repository in a builder sandbox, and puts it in the kit store. |
+| `sandpit kit push DIR\|URL\|oci-layout:PATH REF` | Pushes a kit to a registry, and signs it with `--key`. |
 | `sandpit kit ls` | Lists the kits in the kit store. |
 | `sandpit kit inspect REF...` | Shows the capabilities and the permissions of kits. |
 | `sandpit kit rm REF\|ID...` | Removes kits that no sandbox uses. |
@@ -951,6 +1217,7 @@ An import refuses a bundle whose template is a kit.
 | `sandpit kit revoke ID...` | Removes kit grants. |
 | `sandpit kit volumes ls [--sandbox NAME]` | Lists the volumes of kits (`volume@1`). |
 | `sandpit kit volumes rm VOLUME... [--sandbox NAME]` | Removes volumes of kits and their data. |
+| `sandpit kit volumes prune [--dry-run]` | Removes the volumes of sandboxes that you removed. |
 | `sandpit kit host-mounts ls [--ref REF]` | Lists the host folders of kits (`host-mount@1`). |
 | `sandpit kit host-mounts rm ID...` | Removes host folders of kits and their data. |
 | `sandpit recreate NAME` | Makes a kit sandbox again from its kits. |
@@ -959,6 +1226,22 @@ The display names, the descriptions and the permissions come from the
 kits. The commands show each control character and each bidi control in
 them as an escape, for example `\x1b` or `\u202e`. See
 [the command reference](cli.md) for all the flags.
+
+## Signatures
+
+A signature rule says that the kits of a publisher need a signature of a key
+that you know. Put the rule in `settings.yaml`:
+
+```yaml
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys: ["ssh-ed25519 AAAA..."]
+```
+
+The daemon then refuses a kit with a reference that matches and with no
+signature of the key: at a pull, and at a create with a kit that is in the
+store. The same rule applies to templates. See
+[Signatures](configuration.md#signatures).
 
 ## Organisation policy
 
@@ -973,6 +1256,10 @@ The daemon checks these limits at each create, start and recreate. A kit
 or a type that the policy does not allow gives the code `forbidden` and
 the reason `org_locked`. When the policy changes after the create, the
 sandbox cannot start. Recreate it with other kits, or turn the type off.
+
+The policy can also have [signature rules](#signatures). They add to the
+rules of the user. The daemon checks them at each pull, create and recreate,
+not at a start.
 
 ## Limits
 
@@ -1248,7 +1535,7 @@ default is `kvm@1`.
 
 | Problem | What to do |
 | --- | --- |
-| `kit_approval_required` | Inspect the kits with `sandpit kit inspect REF...`, and store a grant with `sandpit kit grant REF...`. Or turn approvals on, and approve the kits in a terminal. |
+| `kit_approval_required` | Run the command in a terminal, and answer the question. Or inspect the kits with `sandpit kit inspect REF...`, and store a grant with `sandpit kit grant REF...`. |
 | `kit_capability_unsupported` | The daemon does not support a required type of the kits. Use other kits. For an optional type, turn it off with `reject_capabilities`. |
 | `kit_credential_missing` | A required credential or registry login of the kits has no secret. Set the secret with `sandpit secret set NAME`, or log in to the registry, then start the sandbox again. |
 | `kit_invalid` | A kit descriptor or a kit setting is not valid. Read the error, and correct the kit or the kit options. |

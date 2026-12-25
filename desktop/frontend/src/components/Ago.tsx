@@ -14,9 +14,11 @@ export interface AgoProps {
   value: string | null | undefined;
   /** empty shows when there is no valid time. */
   empty?: string;
+  /** bare shows only the length of the time, for example "5 min". */
+  bare?: boolean;
 }
 
-export function Ago({ value, empty = "-" }: AgoProps) {
+export function Ago({ value, empty = "-", bare = false }: AgoProps) {
   const [now, setNow] = useState(() => Date.now());
   const time = value ? Date.parse(value) : NaN;
   const known = Number.isFinite(time);
@@ -33,7 +35,7 @@ export function Ago({ value, empty = "-" }: AgoProps) {
   const text = known ? formatAgo(value, Math.max(now, time)) : "";
   return text ? (
     <span className="nowrap" title={formatTime(value, true)}>
-      {text}
+      {bare ? text.replace(/ ago$/, "") : text}
     </span>
   ) : (
     <span className="muted">{empty}</span>

@@ -2,7 +2,7 @@
 // Stop and Restart, the per-user service that starts the daemon at login,
 // and the disk use. Stop and Restart leave the sandboxes running.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
@@ -10,9 +10,11 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, startDaemon, useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { formatBytes } from "../../lib/format.ts";
-import { type api, type DaemonState, type ServiceStatus, SystemService } from "../../lib/services.ts";
+import { href } from "../../lib/router.ts";
+import { type api, type DaemonState, HistoryService, type ServiceStatus, SystemService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
 import { ServiceKindText } from "./model.ts";
+import { CachesDialog } from "./CachesDialog.tsx";
 import { registerSection } from "./sections.ts";
 
 /** StopWait is how long the part waits for a stopped daemon to go. */
@@ -30,11 +32,13 @@ export function DaemonSection() {
   const [state, setState] = useState<DaemonState | null>(null);
   const [info, setInfo] = useState<api.SystemInfo | null>(null);
   const [disk, setDisk] = useState<api.DiskUsage | null>(null);
+  const [history, setHistory] = useState<number | null>(null);
   const [service, setService] = useState<ServiceStatus | null>(null);
   const [serviceError, setServiceError] = useState<AppError | null>(null);
   const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
   const [busy, setBusy] = useState("");
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [caches, setCaches] = useState(false);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -52,12 +56,14 @@ export function DaemonSection() {
     setService(svc.value ?? null);
     setServiceError(svc.error ?? null);
     if (st.value?.connected) {
-      const [i, d] = await Promise.all([attempt(SystemService.Info()), attempt(SystemService.DiskUsage())]);
+      const [i, d, h] = await Promise.all([attempt(SystemService.Info()), attempt(SystemService.DiskUsage()), attempt(HistoryService.List())]);
       if (!live.current) {
         return;
       }
       setInfo(i.value ?? null);
       setDisk(d.value ?? null);
+      // An old daemon has no history.
+      setHistory(h.error ? null : (h.value ?? []).reduce((n, e) => n + e.size_bytes, 0));
     } else {
       setInfo(null);
       setDisk(null);
@@ -134,7 +140,15 @@ export function DaemonSection() {
   };
 
   const connected = state?.connected ?? daemon.connected;
+  const volumeTotal = (disk?.volumes ?? []).reduce((n, v) => n + (v.bytes ?? 0), 0);
   const sandboxTotal = (disk?.sandboxes ?? []).reduce((n, s) => n + (s.bytes ?? 0), 0);
+  const checkpointTotal = (disk?.sandboxes ?? []).reduce((n, s) => n + (s.checkpoint_bytes ?? 0), 0);
+  // The parts of the total that have no action here. A part with no files has no row.
+  const diskParts: [string, number][] = [
+    ["Tasks", disk?.task_bytes ?? 0],
+    ["Build cache", disk?.build_cache_bytes ?? 0],
+    ["Mirror", disk?.mirror_bytes ?? 0],
+  ];
 
   return (
     <section className="settings-part" aria-labelledby="settings-daemon-title" data-testid="settings-daemon">
@@ -282,18 +296,61 @@ export function DaemonSection() {
             <dd>{formatBytes(disk.templates_bytes)}</dd>
             <dt>Sandboxes</dt>
             <dd>{formatBytes(sandboxTotal)}</dd>
-            {disk.mirror_bytes ? (
+            {checkpointTotal > 0 ? (
               <>
-                <dt>Mirror</dt>
-                <dd>{formatBytes(disk.mirror_bytes)}</dd>
+                <dt>Checkpoints</dt>
+                <dd>{formatBytes(checkpointTotal)}</dd>
               </>
             ) : null}
+            {disk.package_cache_bytes ? (
+              <>
+                <dt>Package caches</dt>
+                <dd data-testid="disk-caches">
+                  {formatBytes(disk.package_cache_bytes)}{" "}
+                  <button type="button" className="link-btn" onClick={() => setCaches(true)}>
+                    Clean up…
+                  </button>
+                </dd>
+              </>
+            ) : null}
+            {volumeTotal > 0 ? (
+              <>
+                <dt>Kit volumes</dt>
+                <dd>
+                  {formatBytes(volumeTotal)} <a href={href("/kits")}>Show</a>
+                </dd>
+              </>
+            ) : null}
+            {diskParts.map(([label, bytes]) =>
+              bytes > 0 ? (
+                <Fragment key={label}>
+                  <dt>{label}</dt>
+                  <dd>{formatBytes(bytes)}</dd>
+                </Fragment>
+              ) : null,
+            )}
             <dt>Total</dt>
             <dd>{formatBytes(disk.total_bytes)}</dd>
+            {history !== null ? (
+              <>
+                <dt>History</dt>
+                <dd>
+                  {formatBytes(history)} <span className="muted">(not in the total)</span> <a href={href("/history")}>Show</a>
+                </dd>
+              </>
+            ) : null}
           </dl>
         </>
       ) : null}
 
+      {caches ? (
+        <CachesDialog
+          onClose={() => {
+            setCaches(false);
+            void load();
+          }}
+        />
+      ) : null}
       {confirm === "stop" ? (
         <ConfirmDialog title="Stop the daemon" confirmLabel="Stop" danger onConfirm={() => void stop()} onCancel={() => setConfirm(null)}>
           <p>Stop the daemon? The sandboxes keep running, but the app cannot control them until the daemon runs again.</p>

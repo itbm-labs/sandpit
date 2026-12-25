@@ -12,9 +12,22 @@
 //     agrees in a native dialog.
 //   - SandboxService.OpenFolder, OpenInEditor and OpenEditor take a
 //     sandbox ID, not a path. They open only the host folder that the
-//     daemon reports for that sandbox, or, for VS Code and Cursor, a
+//     daemon reports for that sandbox, or, for the editors with SSH, a
 //     vscode-remote URI that the app makes from the sandbox. The app asks
 //     in a native dialog before it changes ~/.ssh/config.
+//   - HistoryService.Export and SandboxService.SaveLogs write only the file
+//     that the user selects in a native dialog.
+//   - HistoryService.Copy writes the text of a conversation to the
+//     clipboard. The page gives only the ID of the conversation.
+//   - SystemService.ChangeSettings changes only the keys of a fixed list. No
+//     key of the list names a program, a file or a host.
+//   - SandboxService.Create, JobService.CreateSandbox and TaskService.Create
+//     ask in a native dialog before a sandbox gets the home folder or a folder
+//     with keys.
+//   - SandboxService.OpenPullRequest pushes only the commit of a preview of
+//     this app run, only to the remote of the preview, and only after the user
+//     agrees in a native dialog. The dialog shows the branch and the URL of
+//     the remote.
 //   - SandboxService.OpenPort takes a sandbox ID and a host port, not a
 //     URL. It opens http://IP:PORT/ only for a port that the daemon reports
 //     for that sandbox.
@@ -79,6 +92,10 @@ type Dialogs interface {
 	PickFolder(ctx context.Context, title string) (string, error)
 	// PickFile asks for a file. It returns "" when the user cancels.
 	PickFile(ctx context.Context, title string) (string, error)
+	// SaveFile asks for the path of a new file. name is the first value of
+	// the name. The dialog asks before it gives the path of a file that
+	// exists. SaveFile returns "" when the user cancels.
+	SaveFile(ctx context.Context, title, name string) (string, error)
 }
 
 // Windows controls the windows of the app.
@@ -88,11 +105,13 @@ type Windows interface {
 	ShowMain(route string) error
 }
 
-// Clipboard reads the clipboard of the host.
+// Clipboard reads and writes the clipboard of the host.
 type Clipboard interface {
 	// Text returns the text of the clipboard. ok is false when the
 	// clipboard has no text.
 	Text() (text string, ok bool)
+	// SetText puts a text into the clipboard. It tells if that worked.
+	SetText(text string) bool
 }
 
 // Autostart starts the app at login.
@@ -122,7 +141,8 @@ type Deps struct {
 	Opener *opener.Opener
 	// Dialogs shows native dialogs. Nil: every dialog fails.
 	Dialogs Dialogs
-	// Clipboard reads the clipboard. Nil: TerminalService.Paste fails.
+	// Clipboard reads and writes the clipboard. Nil: TerminalService.Paste
+	// and HistoryService.Copy fail.
 	Clipboard Clipboard
 	// Windows controls the windows. Nil: ShowMain fails.
 	Windows Windows
@@ -168,6 +188,9 @@ type Set struct {
 	Mcp      *McpService
 	Display  *DisplayService
 	Job      *JobService
+	Usage    *UsageService
+	History  *HistoryService
+	Task     *TaskService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -186,6 +209,7 @@ func New(d Deps) (*Set, error) {
 		return nil, err
 	}
 	builds := newBuilds(d.CLI, d.Emitter, d.Host)
+	jobs := newJobs(&d)
 	return &Set{
 		Sandbox:  &SandboxService{d: &d, cpu: newCPUSamples(d.Now, d.NumCPU), usage: newUsageLog(d.Now, d.NumCPU)},
 		Terminal: &TerminalService{d: &d},
@@ -200,7 +224,10 @@ func New(d Deps) (*Set, error) {
 		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
 		Mcp:      &McpService{d: &d},
 		Display:  &DisplayService{d: &d},
-		Job:      &JobService{d: &d, jobs: newJobs(&d, builds)},
+		Job:      &JobService{d: &d, jobs: jobs},
+		Usage:    &UsageService{d: &d},
+		History:  &HistoryService{d: &d, jobs: jobs},
+		Task:     &TaskService{d: &d},
 		Execs:    d.Execs,
 		Displays: d.Displays,
 	}, nil

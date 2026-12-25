@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,10 @@ type MoveOptions struct {
 	Workspace string
 	// DropMounts leaves out the extra mounts of the sandbox.
 	DropMounts bool
+	// AllowSensitive accepts a workspace or a mount on the target that is
+	// the home folder of the user, that holds it, or that has keys or
+	// logins.
+	AllowSensitive bool
 	// Backend is the backend of the sandbox on the target.
 	Backend string
 	// Keep keeps the source sandbox. It stays stopped.
@@ -69,9 +74,10 @@ type MoveOptions struct {
 	// when the source sandbox ran.
 	Start *bool
 	// Force removes the source sandbox also when it has secrets in its
-	// own scope. These secrets do not move, so the remove deletes them.
-	// Without Force and Keep, Move stops with an error that matches
-	// ErrSecretsStay before it changes anything.
+	// own scope, or checkpoints that a user made. They do not move, so the
+	// remove deletes them. Without Force and Keep, Move stops with an error
+	// that matches ErrSecretsStay or ErrCheckpointsStay, or both, before it
+	// changes anything.
 	Force bool
 	// Progress, when it is set, gets each step. Move calls it from one
 	// goroutine at a time.
@@ -83,10 +89,49 @@ type MoveResult struct {
 	// Sandbox is the sandbox on the target daemon. It has a new ID.
 	Sandbox api.Sandbox
 	// Warnings tell what the move changed, for example the secrets that
-	// did not move. The text is cleaned for a terminal.
+	// did not move. The text is cleaned for a terminal. It is the Message
+	// of each item of WarningDetails.
 	Warnings []string
+	// WarningDetails are the same warnings with their kinds, so that a
+	// program can add its own next step.
+	WarningDetails []MoveWarning
 	// SourceRemoved is true when Move removed the source sandbox.
 	SourceRemoved bool
+}
+
+// MoveWarningKind is the kind of a MoveWarning.
+type MoveWarningKind string
+
+// The kinds of the warnings of Move.
+const (
+	// MoveWarningTarget is a warning of the target daemon about the new
+	// sandbox.
+	MoveWarningTarget MoveWarningKind = "target"
+	// MoveWarningSourceStopped: with MoveOptions.Keep, the source sandbox
+	// ran before the move, and it is stopped now.
+	MoveWarningSourceStopped MoveWarningKind = "source_stopped"
+	// MoveWarningSourceStays: Move could not remove the source sandbox.
+	MoveWarningSourceStays MoveWarningKind = "source_stays"
+	// MoveWarningCheckpoints: the remove of the source sandbox deleted its
+	// checkpoints, which do not move.
+	MoveWarningCheckpoints MoveWarningKind = "checkpoints"
+)
+
+// MoveWarning is one warning of Move.
+type MoveWarning struct {
+	Kind MoveWarningKind
+	// Message is the text for a user. It names no command, because Move
+	// does not know how the user reaches the source daemon.
+	Message string
+	// Sandbox is the name of the source sandbox, or "" for
+	// MoveWarningTarget.
+	Sandbox string
+}
+
+// warn adds a warning to the result.
+func (r *MoveResult) warn(w MoveWarning) {
+	r.Warnings = append(r.Warnings, w.Message)
+	r.WarningDetails = append(r.WarningDetails, w)
 }
 
 var (
@@ -97,6 +142,10 @@ var (
 	// scope, which do not move and which the remove of the source deletes.
 	// Use MoveOptions.Force or MoveOptions.Keep.
 	ErrSecretsStay = errors.New("the sandbox has secrets in its own scope that do not move")
+	// ErrCheckpointsStay tells that the source sandbox has checkpoints that
+	// a user made. Checkpoints do not move, and the remove of the source
+	// deletes them. Use MoveOptions.Force or MoveOptions.Keep.
+	ErrCheckpointsStay = errors.New("the sandbox has checkpoints that do not move")
 )
 
 // MoveCheckError tells that the target daemon cannot import the sandbox.
@@ -148,7 +197,9 @@ var moveRestoreTimeout = 5 * time.Minute
 //  3. CheckImport on the target. Each problem of the plan stops the move
 //     with a *MoveCheckError.
 //  4. Without Keep and Force, a source sandbox with secrets in its own
-//     scope stops the move with an error that matches ErrSecretsStay.
+//     scope stops the move with an error that matches ErrSecretsStay, and
+//     a source sandbox with checkpoints of a user stops it with an error
+//     that matches ErrCheckpointsStay.
 //  5. Move stops the source sandbox when it runs.
 //  6. ExportSandbox on the source streams the bundle into ImportSandbox on
 //     the target. Move waits for the import operation. The target starts
@@ -222,6 +273,10 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 	if dstID == "" {
 		return nil, errors.New("the target daemon does not tell its ID, so Move cannot make sure that it is another daemon; update Sandpit on the target host")
 	}
+	if !slices.Contains(moveValue(dstInfo.Features), api.FeatureSensitiveFolders) {
+		// An old target has no check, and it refuses the field.
+		m.o.AllowSensitive = false
+	}
 	if id := moveValue(srcInfo.DaemonId); id != "" && id == dstID {
 		return nil, fmt.Errorf("cannot move sandbox %s: %w", cleanText(m.name, maxMoveName), ErrSameDaemon)
 	}
@@ -244,6 +299,8 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 		Workspace:  ptrIfSet(m.o.Workspace),
 		Backend:    ptrIfSet(m.o.Backend),
 		DropMounts: ptrIfTrue(m.o.DropMounts),
+
+		AllowSensitiveFolders: ptrIfTrue(m.o.AllowSensitive),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("target daemon: %w", err)
@@ -251,9 +308,10 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 	if !plan.Ok || len(plan.Problems) > 0 {
 		return nil, checkError(plan, m.o.Name, man.Sandbox.Name)
 	}
-	if secrets := moveValue(man.SandboxSecrets); len(secrets) > 0 && !m.o.Keep && !m.o.Force {
-		return nil, fmt.Errorf("%w: sandbox %s has %s; they stay on the source daemon, and the remove of the sandbox deletes them; set them on the target, or keep the source sandbox",
-			ErrSecretsStay, cleanText(m.name, maxMoveName), secretList(secrets))
+	if !m.o.Keep && !m.o.Force {
+		if err := m.checkStay(ctx, sb, man); err != nil {
+			return nil, err
+		}
 	}
 
 	// From here on, the source changes.
@@ -291,12 +349,13 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 	}
 	res := &MoveResult{Sandbox: *got}
 	for _, w := range moveValue(plan.Warnings) {
-		res.Warnings = append(res.Warnings, cleanMessage(w))
+		res.warn(MoveWarning{Kind: MoveWarningTarget, Message: cleanMessage(w)})
 	}
+	source := cleanText(sb.Name, maxMoveName)
 	if m.o.Keep {
 		if m.ran {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("Sandbox %s on the source daemon is stopped. Start it with: sandpit start %s",
-				cleanText(sb.Name, maxMoveName), cleanText(sb.Name, maxMoveName)))
+			res.warn(MoveWarning{Kind: MoveWarningSourceStopped, Sandbox: source,
+				Message: fmt.Sprintf("Sandbox %s on the source daemon is stopped.", source)})
 		}
 		return res, nil
 	}
@@ -306,12 +365,63 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 		_, err = m.src.Wait(ctx, op.Id)
 	}
 	if err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("Sandbox %s is still on the source daemon (%s). Remove it there with: sandpit rm %s",
-			cleanText(sb.Name, maxMoveName), cleanText(err.Error(), maxMessage), cleanText(sb.Name, maxMoveName)))
+		res.warn(MoveWarning{Kind: MoveWarningSourceStays, Sandbox: source,
+			Message: fmt.Sprintf("Sandbox %s is still on the source daemon (%s).", source, reason(err))})
 		return res, nil
 	}
 	res.SourceRemoved = true
+	if n := moveValue(sb.Checkpoints); n > 0 {
+		res.warn(MoveWarning{Kind: MoveWarningCheckpoints, Sandbox: source,
+			Message: fmt.Sprintf("The checkpoints of sandbox %s do not move. The remove of the sandbox on the source daemon deleted %s.", source, countCheckpoints(n))})
+	}
 	return res, nil
+}
+
+// checkStay refuses the move of a sandbox with data of the user that the
+// remove of the source deletes: the secrets of its own scope, and the
+// checkpoints that a user made. The daemon made the other checkpoints, and
+// also removes them itself. They only give a warning.
+func (m *mover) checkStay(ctx context.Context, sb *api.Sandbox, man *api.SandboxBundleManifest) error {
+	name := cleanText(m.name, maxMoveName)
+	var errs []error
+	if secrets := moveValue(man.SandboxSecrets); len(secrets) > 0 {
+		errs = append(errs, fmt.Errorf("%w: sandbox %s has %s; they stay on the source daemon, and the remove of the sandbox deletes them; set them on the target, or keep the source sandbox",
+			ErrSecretsStay, name, secretList(secrets)))
+	}
+	if moveValue(sb.Checkpoints) > 0 {
+		list, err := m.src.ListCheckpoints(ctx, m.id)
+		if err != nil {
+			return fmt.Errorf("source daemon: %w", err)
+		}
+		n := 0
+		for _, cp := range list {
+			if cp.Reason == api.CheckpointReasonManual {
+				n++
+			}
+		}
+		if n > 0 {
+			errs = append(errs, fmt.Errorf("%w: you made %s of sandbox %s; the remove of the sandbox on the source daemon deletes them; restore the one that you need before the move, or keep the source sandbox",
+				ErrCheckpointsStay, countCheckpoints(n), name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func countCheckpoints(n int) string {
+	if n == 1 {
+		return "1 checkpoint"
+	}
+	return fmt.Sprintf("%d checkpoints", n)
+}
+
+// reason returns the text of an error for a warning. A hint of the daemon
+// names a command with no --host, so reason leaves it out.
+func reason(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.Message != "" {
+		return cleanText(e.Message, maxMessage)
+	}
+	return cleanText(err.Error(), maxMessage)
 }
 
 // copy streams the bundle of the source sandbox into an import on the
@@ -333,6 +443,8 @@ func (m *mover) copy(ctx context.Context, plan *api.SandboxImportPlan, start boo
 		Backend:    plan.Backend,
 		DropMounts: m.o.DropMounts,
 		Start:      start,
+
+		AllowSensitive: m.o.AllowSensitive,
 	})
 	total, rerr := body.stop()
 	rc.Close()
@@ -378,7 +490,7 @@ func (m *mover) fail(ctx context.Context, err error) (*MoveResult, error) {
 	}
 	if rerr != nil {
 		return nil, fmt.Errorf("%w; sandbox %s did not start again on the source daemon: %s",
-			err, cleanText(m.name, maxMoveName), cleanText(rerr.Error(), maxMessage))
+			err, cleanText(m.name, maxMoveName), reason(rerr))
 	}
 	return nil, err
 }

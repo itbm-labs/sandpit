@@ -16,6 +16,7 @@ from sandpit_sdk import (
     Client,
     Code,
     HostError,
+    Reason,
     SandpitError,
     TLSBundleError,
     TLSOptions,
@@ -116,6 +117,29 @@ def test_start_and_stop(sp: Client) -> None:
     assert sp.get_sandbox("sdk-codex").state == "stopped"
 
 
+def test_checkpoints_and_forks(sp: Client) -> None:
+    made = sp.wait(sp.create_checkpoint("sdk-codex", {"name": "good"}).id)
+    assert made.kind == "checkpoint.create"
+    assert made.checkpoint
+    cp = made.checkpoint
+    assert sp.get_checkpoint("sdk-codex", "latest").id == cp.id
+    diff = sp.diff_checkpoint("sdk-codex", "good")
+    assert (diff.from_, diff.to) == (cp.id, "current")
+    restored = sp.wait(sp.restore_checkpoint("sdk-codex", "good", {"parts": ["disk"]}).id)
+    assert restored.checkpoint
+    assert restored.checkpoint.reason == "restore"
+    assert [c.reason for c in sp.list_checkpoints("sdk-codex")] == ["manual", "restore"]
+    fork = sp.wait(sp.fork_sandbox("sdk-codex", {"name": "sdk-fork", "checkpoint": "good"}).id)
+    assert fork.sandbox
+    assert fork.sandbox.forked_from
+    assert fork.sandbox.forked_from.checkpoint == cp.id
+    sp.wait(sp.remove_sandbox("sdk-fork", force=True).id)
+    assert sp.remove_checkpoint("sdk-codex", "good").id == cp.id
+    with pytest.raises(SandpitError) as info:
+        sp.get_checkpoint("sdk-codex", "good")
+    assert is_not_found(info.value)
+
+
 def test_update_and_restart(sp: Client) -> None:
     got = sp.update_sandbox("sdk-claude", {"resources": {"cpus": 3}, "restart_policy": "unless-stopped"})
     assert got.restart_policy == "unless-stopped"
@@ -129,10 +153,54 @@ def test_update_and_restart(sp: Client) -> None:
     assert "pending" not in got.to_dict()
 
 
+def test_agents(sp: Client) -> None:
+    text = "version: 1\nname: sdk-agent\nimage: acme/agent:1\ncommand: [agent]\npermission_flags: [--yes]\n"
+    agent = sp.add_agent({"definition": text, "origin": "a test"})
+    assert (agent.name, agent.source, agent.command) == ("sdk-agent", "user", ["agent", "--yes"])
+    assert sp.agent("sdk-agent").definition == text
+    assert {"claude", "shell", "sdk-agent"} <= {a.name for a in sp.list_agents()}
+    with pytest.raises(SandpitError) as info:
+        sp.add_agent({"definition": text})
+    assert is_conflict(info.value)
+    with pytest.raises(SandpitError) as info:
+        sp.add_agent({"definition": "version: 1\nname: sdk-agent\ncomand: [x]\n", "replace": True})
+    assert info.value.status == 400
+    assert "3:1" in str(info.value)
+    sp.remove_agent("sdk-agent")
+    with pytest.raises(SandpitError) as info:
+        sp.agent("sdk-agent")
+    assert is_not_found(info.value)
+
+
+def test_check_model(sp: Client) -> None:
+    got = sp.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list_only": True})
+    assert [m.name for m in got.models or []] == ["coder:30b", "tiny:latest"]
+    got = sp.check_model({"agent": "claude", "model": {"provider": "ollama", "name": "coder:30b"}})
+    assert got.model
+    assert (got.model.base_url, got.model.context_window) == ("http://localhost:11434", 65536)
+    with pytest.raises(SandpitError) as info:
+        sp.check_model({"agent": "claude", "model": {"provider": "vllm", "name": "coder"}})
+    assert "does not answer" in str(info.value)
+
+
 def test_command_session(sp: Client) -> None:
     ex = sp.create_exec("sdk-claude", {"cmd": ["echo", "hi"]})
     assert ex.id
     assert sp.get_exec(ex.id).id == ex.id
+
+
+def test_agent_runs(sp: Client) -> None:
+    assert "agent-run" in (sp.system_info().features or [])
+    sp.wait(sp.start_sandbox("sdk-codex", start_agent=False).id)
+    session = sp.create_exec("sdk-codex", {"agent": True, "resume": True, "tty": True})
+    assert session.started
+    with pytest.raises(SandpitError) as info:
+        sp.create_exec("sdk-codex", {"agent": True, "agent_args": ["--model", "x"]})
+    assert info.value.reason == Reason.AGENT_RUNNING
+    task = sp.create_exec("sdk-codex", {"agent": True, "prompt": "fix the failing test"})
+    assert task.id != session.id
+    assert not task.tty
+    sp.wait(sp.stop_sandbox("sdk-codex", timeout=5).id)
 
 
 def test_templates_rules_log_and_secrets(sp: Client) -> None:
@@ -217,6 +285,21 @@ def test_prune_templates(sp: Client) -> None:
     result = sp.prune_templates(dry_run=True)
     assert result.templates == []
     assert result.freed_bytes >= 0
+
+
+def test_agent_versions(sp: Client) -> None:
+    agent = {a.name: a for a in sp.list_agents()}["claude"]
+    assert agent.version_setting == "pinned"
+    assert agent.version == agent.pinned_version
+    op = sp.wait(sp.update_agent("claude", "9.8.7").id)
+    assert op.kind == "agent.update"
+    agent = {a.name: a for a in sp.list_agents(check=True)}["claude"]
+    assert (agent.version, agent.version_setting, agent.template_ready) == ("9.8.7", "9.8.7", True)
+    # With no version, the request asks for the newest version.
+    sp.wait(sp.update_agent("codex").id)
+    with pytest.raises(SandpitError) as info:
+        sp.update_agent("shell")
+    assert info.value.code == "invalid_argument"
 
 
 def test_policy_log_ocsf(sp: Client) -> None:

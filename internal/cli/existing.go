@@ -3,13 +3,21 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/envfile"
+	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The options of run and create for a sandbox that exists. Most options are
@@ -28,6 +36,9 @@ type otherOption struct {
 	// update is the option of sandpit update that gives the sandbox the new
 	// value, or "" when only a new sandbox can have it.
 	update string
+	// add tells how to give the sandbox the option with another command than
+	// sandpit update, or is "".
+	add string
 	// unknown tells that the daemon does not show the value of the sandbox.
 	// So the CLI cannot tell if the value is another one.
 	unknown bool
@@ -59,8 +70,25 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 	if pathGiven && req.Workspace != nil && !remote && !sameHostFolder(str(sb.Workspace), *req.Workspace) {
 		add(otherOption{flag: "the PATH " + *req.Workspace, now: orNone(str(sb.Workspace))})
 	}
-	if req.Template != nil && normalKitRef(sb.Template.Ref) != normalKitRef(*req.Template) {
-		add(otherOption{flag: "--template " + *req.Template, now: orNone(sb.Template.Ref)})
+	have := sb.Template.Ref
+	if sb.Kit != nil && val(sb.Kit.AgentBase) {
+		// The template under the mixin kits.
+		have = str(sb.Kit.AgentTemplate)
+	}
+	if req.Template != nil && normalKitRef(have) != normalKitRef(*req.Template) {
+		o := otherOption{flag: "--template " + *req.Template, now: orNone(have)}
+		base, short := officialtemplates.LookupBase(*req.Template)
+		short = short && sb.Template.Base != nil
+		if short {
+			o.now = "the base template " + *sb.Template.Base
+			if base.Name == officialtemplates.BaseDocker {
+				o.add = "To add Docker to the sandbox, run: sandpit exec -u root " + sb.Name + " -- sandpit-add-docker"
+			}
+		}
+		// A base template with more than the option asks for is no change.
+		if !short || !officialtemplates.BaseCovers(*sb.Template.Base, base.Name) {
+			add(o)
+		}
 	}
 	if b := str(req.Backend); b != "" && b != "auto" && b != sb.Backend && !(b == "microvm" && slices.Contains(microVMs, sb.Backend)) {
 		add(otherOption{flag: "--backend " + b, now: orNone(sb.Backend)})
@@ -92,7 +120,7 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		add(otherOption{flag: "--account " + accountsText(*req.Accounts), now: orNone(accountsText(val(sb.Accounts))), daemon: true})
 	}
 	for _, m := range deref(req.Mounts) {
-		i := slices.IndexFunc(now.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
+		i := envfile.MountAt(now.Mounts, m.Destination)
 		if i >= 0 && sameFolder(now.Mounts[i].Source, m.Source, remote) && val(now.Mounts[i].ReadOnly) == val(m.ReadOnly) {
 			continue
 		}
@@ -100,7 +128,7 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		if val(m.ReadOnly) {
 			v += ":ro"
 		}
-		o := otherOption{flag: "--mount " + v, update: "--mount " + quoteArgs([]string{v})}
+		o := otherOption{flag: "--mount " + v, update: "--mount " + shellquote.Word(v)}
 		if sb.Kit != nil {
 			// The kits set the mounts. The daemon refuses another mount.
 			o.update = ""
@@ -108,10 +136,14 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		add(o)
 	}
 	for _, s := range deref(req.Shadows) {
-		if slices.ContainsFunc(strs(now.Shadows), func(h string) bool { return sameShadow(sb, h, s) }) {
+		if hasShadow(&now, s) {
 			continue
 		}
-		o := otherOption{flag: "--shadow " + s, update: "--shadow " + quoteArgs([]string{s})}
+		hidden, known := a.patternHidden(cmd.Context(), &now, s)
+		if hidden {
+			continue
+		}
+		o := otherOption{flag: "--shadow " + s, update: "--shadow " + shellquote.Word(s), unknown: !known}
 		if sb.Kit != nil {
 			o.update = ""
 		}
@@ -144,11 +176,23 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 			add(otherOption{flag: "--ssh-key and --ssh-confirm", unknown: true, daemon: true})
 		}
 	}
-	if len(f.env) > 0 {
+	if d := str(req.Workdir); d != "" && !sameStartDir(sb, d) {
+		add(otherOption{flag: "--workdir " + d, now: orNone(str(sb.Workdir))})
+	}
+	if req.Pull != nil && *req.Pull == api.SandboxCreatePullAlways {
+		add(otherOption{flag: "--pull always", unknown: true})
+	}
+	if len(f.env.vars) > 0 {
 		add(otherOption{flag: "--env", update: "--env NAME=VALUE", unknown: true})
+	}
+	if len(f.env.files) > 0 {
+		add(otherOption{flag: "--env-file", update: "--env-file FILE", unknown: true})
 	}
 	if f.noMCP {
 		add(otherOption{flag: "--no-mcp", unknown: true})
+	}
+	if f.noPersonal && (sb.Personal == nil || *sb.Personal) {
+		add(otherOption{flag: "--no-personal"})
 	}
 	for _, n := range append([]string{"reject-capability"}, kitOptionFlags...) {
 		if flagChanged(fs, n) {
@@ -158,8 +202,13 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 	if req.Kits != nil && kitArgsGiven(*req.Kits) {
 		add(otherOption{flag: "the arguments of --kit", unknown: true, daemon: true})
 	}
-	if req.AgentArgs != nil {
-		add(otherOption{flag: "the agent arguments", unknown: true})
+	if v := req.AgentConfig; v != nil && *v != val(sb.AgentConfig) {
+		add(otherOption{flag: fmt.Sprintf("--%s=%t", agentConfigFlag, *v), daemon: true})
+	}
+	// A daemon of an earlier version does not show the agent arguments.
+	if req.AgentArgs != nil && !slices.Equal(*req.AgentArgs, strs(sb.AgentArgs)) {
+		add(otherOption{flag: "the agent arguments", unknown: true,
+			add: fmt.Sprintf("For the arguments of one run, use: sandpit run --name %s %s -- ARGS", sb.Name, sb.Agent)})
 	}
 	return out
 }
@@ -173,12 +222,72 @@ func sameFolder(a, b string, remote bool) bool {
 	return sameHostFolder(a, b)
 }
 
-// sameShadow tells if the shadow folder has of the sandbox sb is the
-// workspace path want of --shadow. The daemon shows the path in the sandbox.
-func sameShadow(sb *api.Sandbox, has, want string) bool {
+// hasShadow tells if the sandbox sb has a shadow at the workspace path want of
+// --shadow. The daemon shows the path in the sandbox. With ":file", the shadow
+// must be a file.
+func hasShadow(sb *api.Sandbox, want string) bool {
+	want, file := strings.CutSuffix(want, ":file")
 	want = strings.Trim(strings.TrimPrefix(strings.ReplaceAll(want, `\`, "/"), "./"), "/")
-	has = strings.TrimPrefix(has, str(sb.Workdir)+"/")
-	return strings.Trim(has, "/") == want
+	return slices.ContainsFunc(strs(sb.Shadows), func(has string) bool {
+		return strings.Trim(strings.TrimPrefix(has, workspaceDir(sb)+"/"), "/") == want && (!file || slices.Contains(strs(sb.ShadowFiles), has))
+	})
+}
+
+// patternHidden tells if want is a pattern of --shadow, and the sandbox sb has
+// a shadow for each path of its workspace that the pattern matches now. known
+// is false when the CLI cannot tell, for example on a remote host.
+func (a *app) patternHidden(ctx context.Context, sb *api.Sandbox, want string) (hidden, known bool) {
+	if !review.IsPattern(want) {
+		return false, true
+	}
+	ws := str(sb.Workspace)
+	guest, err := guestPath(ws)
+	if a.remote() || err != nil || ws == "" || filepath.IsAbs(want) {
+		return false, false
+	}
+	if _, err := os.Lstat(filepath.Join(ws, want)); err == nil {
+		// A path with the characters of a pattern.
+		return false, true
+	}
+	p, err := workspace.ShadowPattern(want, path.Clean(filepath.ToSlash(want)))
+	if err != nil {
+		return false, false
+	}
+	has := make([]string, 0, len(strs(sb.Shadows)))
+	for _, s := range strs(sb.Shadows) {
+		has = append(has, strings.TrimPrefix(s, guest+"/"))
+	}
+	ctx, cancel := context.WithTimeout(ctx, secretFind)
+	defer cancel()
+	found, err := workspace.FindShadows(ctx, ws, []review.Pattern{p}, has)
+	return err == nil && len(found) == 0, err == nil
+}
+
+// workspaceDir returns the folder in the sandbox sb that the relative paths of
+// the options start at: the workspace. A sandbox with another start folder
+// (--workdir) has that folder in Workdir.
+func workspaceDir(sb *api.Sandbox) string {
+	dir := str(sb.Workdir)
+	if ws := str(sb.Workspace); ws != "" {
+		if p, err := guestPath(ws); err == nil && strings.HasPrefix(dir+"/", p+"/") {
+			return p
+		}
+	}
+	return dir
+}
+
+// sameStartDir tells if the agent of the sandbox sb starts in the folder dir
+// of --workdir.
+func sameStartDir(sb *api.Sandbox, dir string) bool {
+	has, want := str(sb.Workdir), path.Clean(dir)
+	switch {
+	case path.IsAbs(want):
+		return has == want
+	case str(sb.Workspace) != "":
+		return has == path.Join(workspaceDir(sb), want)
+	}
+	// The user does not know the home folder of a mountless sandbox.
+	return want == "." || strings.HasSuffix(has, "/"+want)
 }
 
 func restartPolicy(sb *api.Sandbox) api.RestartPolicy {
@@ -205,11 +314,13 @@ func orNone(s string) string {
 // optionsHint tells how to get the options: with sandpit update, or with
 // another sandbox.
 func optionsHint(sb *api.Sandbox, opts []otherOption) string {
-	var update, fixed, kit []string
+	var update, fixed, kit, more []string
 	for _, o := range opts {
 		switch {
 		case o.update != "":
 			update = append(update, o.update)
+		case o.add != "":
+			more = append(more, clean(o.add))
 		case sb.Kit != nil:
 			kit = append(kit, o.flag)
 		default:
@@ -221,12 +332,13 @@ func optionsHint(sb *api.Sandbox, opts []otherOption) string {
 	if len(update) > 0 {
 		out = append(out, fmt.Sprintf("To change the sandbox, run: sandpit update %s %s", name, clean(strings.Join(update, " "))))
 	}
+	out = append(out, more...)
 	if len(kit) > 0 {
 		out = append(out, fmt.Sprintf("To change its kits, run: sandpit recreate %s --kit REF", name))
 	}
 	if len(fixed) > 0 {
 		what := "these options"
-		if len(update) > 0 {
+		if len(update)+len(more) > 0 {
 			what = clean(strings.Join(fixed, ", "))
 		}
 		out = append(out, fmt.Sprintf("Only a new sandbox can have %s: give it another --name, or remove this sandbox first with: sandpit rm %s", what, name))
@@ -294,7 +406,8 @@ func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.San
 	if req.Name != nil {
 		return a.findSandbox(ctx, c, req)
 	}
-	if req.Kits != nil && kitArgsGiven(*req.Kits) {
+	kits := a.requestKits(ctx, c, req)
+	if kitArgsGiven(kits) {
 		// The daemon uses only a sandbox with the same arguments, and it
 		// does not show them.
 		return nil, nil
@@ -307,7 +420,7 @@ func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.San
 	for i, sb := range list {
 		switch {
 		case sb.Agent != req.Agent, sb.Mode != *req.Mode, sb.Helper != nil, sb.State == api.SandboxStateRemoving, incomplete(&sb),
-			(req.Kits == nil) != (sb.Kit == nil), req.Kits != nil && !sameKits(&sb, *req.Kits),
+			(len(kits) == 0) != (sb.Kit == nil), len(kits) > 0 && !sameKits(&sb, kits),
 			req.Workspace == nil && str(sb.Workspace) != "",
 			req.Workspace != nil && !c.Remote() && !sameHostFolder(str(sb.Workspace), *req.Workspace):
 			continue

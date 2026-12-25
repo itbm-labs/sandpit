@@ -49,13 +49,19 @@ Do these steps on the server.
 
 1. Install Sandpit. See [Install Sandpit](install.md).
 
-2. Start the daemon as a systemd user service. See
-   [Start the daemon](install.md#start-the-daemon).
-
-3. Enable lingering, so that the daemon runs when you are not logged in:
+2. Prepare the server and start the daemon as a systemd user service:
 
    ```console
-   $ loginctl enable-linger "$(id -un)"
+   $ sandpit setup --linger
+   ```
+
+   See [Set up Sandpit](install.md#set-up-sandpit).
+
+3. Check that lingering is on, so that the daemon runs when you are not
+   logged in. The output must be `Linger=yes`:
+
+   ```console
+   $ loginctl show-user "$(id -un)" --property=Linger
    ```
 
    Without lingering, systemd stops the daemon and the sandboxes when your
@@ -236,8 +242,8 @@ A token has one of three scopes:
 
 | Scope | What a client can do |
 |---|---|
-| `read` | List and inspect the sandboxes, the templates, the policy and the logs. |
-| `run` | Also make, start, stop and remove sandboxes, run commands and copy files. |
+| `read` | List and inspect the sandboxes, the templates and the policy, and read the policy log. |
+| `run` | Also make, start, stop and remove sandboxes, run commands, copy files and read the logs of a sandbox. |
 | `admin` | Also change the policy, the secrets, the tokens and the settings, and answer approvals. |
 
 A local request with no token has the `admin` scope. A request on the
@@ -266,7 +272,10 @@ A `run` token has more limits:
 - It cannot forward the SSH agent of the server.
 - It can use only registry templates and kits, not files of the server.
 - It cannot give kit options that are host paths.
+- It cannot use `--cache-scope all`. The [package caches](package-caches.md)
+  of this scope belong to the sandboxes of all projects.
 - It can publish a port on a loopback address only.
+- It can make a sandbox with network deny rules, but not with allow rules.
 - It can send a template from your computer only with `--tag` (see
   [Templates](#templates)).
 
@@ -275,6 +284,13 @@ the keychain of the user. The file `hosts.yaml` holds only the name and the
 URL of each host.
 
 ## What changes with a remote daemon
+
+### Settings
+
+With the `admin` scope, you can show and change the settings of the server
+with `sandpit --host NAME settings`. Some keys change only on the server
+itself. See
+[Change the settings of a remote daemon](configuration.md#change-the-settings-of-a-remote-daemon).
 
 ### Folders
 
@@ -289,12 +305,19 @@ The daemon is on a remote host and you gave no PATH, so the sandbox is mountless
 ### Ports
 
 A published port opens on the server, not on your computer. The default
-host address `127.0.0.1` is the loopback address of the server. To reach
-the port from your computer, use an SSH tunnel:
+host address `127.0.0.1` is the loopback address of the server.
+
+To open a port of a sandbox on your computer, forward it. The port needs no
+published port, and the command works with an `ssh://` and a `tcp://` host:
 
 ```console
-$ ssh -L 8080:127.0.0.1:8080 me@build.example.com
+$ sandpit port forward claude-my-app 8080:3000
+127.0.0.1:8080 -> 3000/tcp
+Forwarding to sandbox claude-my-app. Press Ctrl-C to stop.
 ```
+
+Then open `http://127.0.0.1:8080` on your computer. See
+[Forward a port to your computer](ports.md#forward-a-port-to-your-computer).
 
 ### Secrets and logins
 
@@ -335,8 +358,8 @@ On a remote host, `sandpit doctor` checks only the connection. It checks
 the daemon, the versions of the CLI and the daemon, the transport and the
 scope of the credentials. For a `tcp://` host, it also checks the end dates of the
 client certificate and the server certificate. A certificate that ends in
-less than 14 days gives a warning. Run `sandpit doctor` on the server for
-the host checks.
+less than 14 days gives a warning. The last line tells what new sandboxes on
+the server are. Run `sandpit doctor` on the server for the host checks.
 
 ## Move a sandbox to another host
 
@@ -372,7 +395,8 @@ The move does these steps:
 4. It starts the sandbox on the target when it ran on the source. `--start`
    and `--no-start` change this.
 5. It removes the sandbox on the source. With `--keep`, the sandbox stays
-   on the source, stopped.
+   on the source, stopped. The warning at the end shows the command that
+   starts it, with the `--host` of the source.
 
 The sandbox gets a new ID on the target. `--name NEW` gives it another
 name.
@@ -387,7 +411,8 @@ name.
 
 A sandbox in review mode with changes that you did not apply cannot move.
 Apply or discard the changes on the source first (see `sandpit diff` and
-`sandpit apply`).
+`sandpit apply`). The Git data and the ignored files of the sandbox do not
+stop a move. They move with the disk of the sandbox.
 
 The extra mounts keep their host paths, and each one must exist on the
 target. `--drop-mounts` leaves them out.
@@ -405,6 +430,12 @@ target. `--drop-mounts` leaves them out.
 - The published ports. The target publishes them again.
 - The kits, with their arguments and their lock. The target pulls each kit
   by its digest.
+- The [model server](local-models.md) of the agent: its URL and the name of
+  the model. The server itself does not move. When the server is on
+  `localhost`, the target needs its own server at the same port. The target
+  does not use its setting `agent_models` for the sandbox.
+- The permission prompts of the agent (`--ask`). When the sandbox has none,
+  the target uses its setting `agent_ask`.
 
 ### What does not move
 
@@ -412,7 +443,18 @@ target. `--drop-mounts` leaves them out.
   them on the target host. A sandbox can have secrets in its own scope:
   the move removes them with the sandbox on the source. So the move shows
   their names and asks first. `--force` does not ask.
+- The [checkpoints](checkpoints.md) of the sandbox. The move removes them
+  with the sandbox on the source. When you made some of them, the move asks
+  first. `--force` does not ask. To keep them, use `--keep`.
+- The [package caches](package-caches.md) of the sandbox. The sandbox on
+  the target has no package caches.
 - The MCP servers of the sandbox scope. Add them again on the target.
+- The [agent file](agents.md#your-own-agents) of an agent of your own, or of
+  a built-in agent that you changed. Add it on the target before the move.
+  `sandpit agent show NAME --yaml` prints it. Without the file, the move
+  stops with `agent_unknown`. When the target has another file for the
+  agent, the move shows a warning, and the sandbox uses the file of the
+  target.
 - The host folders: the workspace of a direct or review sandbox and the
   extra mounts.
 - The locked rules of an [organisation policy](org-policy.md).
@@ -420,12 +462,16 @@ target. `--drop-mounts` leaves them out.
   host files of the SSH agent or the Git identity.
 - An MCP helper sandbox cannot move.
 
+A sandbox that was created through the API with `credentials: false` or
+`mcp: false` keeps this value on the target. A target with an earlier version
+of Sandpit refuses the move of such a sandbox.
+
 When only the changes move as a layer, these parts also stay behind:
 
 - The files in `/tmp`, `/var/tmp` and `/run`.
 - The Docker data. Docker in the sandbox starts with no images and no
   containers.
-- The shadow folders. They start empty.
+- The shadow folders and files. They start empty.
 
 The target keeps the changes as the template
 `sandpit.invalid/moved-NAME:ID`, where `ID` is the start of the new
@@ -464,12 +510,13 @@ its code and a hint, and changes nothing:
 | `workspace_in_use` | A sandbox of the same agent on the target uses the workspace. |
 | `mount_missing` | The source of an extra mount is not on the target. Use `--drop-mounts`. |
 | `review_changes` | The sandbox has changes in review mode that you did not apply. |
-| `agent_unknown` | The target does not know the agent of the sandbox. |
+| `agent_unknown` | The target does not know the agent of the sandbox, or it has no agent file for a built-in agent that you changed on the source. Add the agent file on the target. |
 | `backend_unavailable` | The backend does not work on the target. Use `--backend`. |
-| `format_unknown` | The target cannot read the form of the disk. |
+| `format_unknown` | The target cannot read the form of the disk, or its version of Sandpit does not know a part of the sandbox. |
 | `no_space` | The target does not have enough free disk space. |
 | `kit_missing` | The target cannot pull a kit of the sandbox. |
 | `kit_approval_required` | No grant on the target covers the permissions of the kits, and approvals are off. |
+| `sensitive_folder` | The workspace or a mount on the target is the home folder of the user, holds it, or has keys or logins. Use `--workspace` or `--drop-mounts`, or accept the folder with `--allow-sensitive-folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
 
 ## Correct problems
 

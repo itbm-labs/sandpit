@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -92,6 +93,79 @@ sandboxes:
         stripe-key: {host: api.stripe.com}
     setup: ["npm ci"]
 `
+
+// TestPlanPorts checks the forms of a port: a free host port, localhost and
+// a range. A sandbox that has the ports has no changes.
+func TestPlanPorts(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, `version: 1
+sandboxes:
+  web:
+    agent: claude
+    ports: [3000, "localhost:8000-8001:9000-9001", "0.0.0.0::4000"]
+`)
+	it := e.plan(t, f).Item("web")
+	var got []string
+	for _, p := range it.AddPorts {
+		got = append(got, portText(p))
+	}
+	want := []string{"127.0.0.1:8000 -> 9000/tcp", "127.0.0.1:8001 -> 9001/tcp",
+		"127.0.0.1:(free port) -> 3000/tcp", "0.0.0.0:(free port) -> 4000/tcp"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ports %q, want %q", got, want)
+	}
+	if !hasText(it.Sensitive, "publishes the port 0.0.0.0:(free port) -> 4000/tcp") || hasText(it.Sensitive, "127.0.0.1") {
+		t.Fatalf("Sensitive %q", it.Sensitive)
+	}
+
+	port := func(ip string, host, guest int) api.Port {
+		return api.Port{HostIp: ptr(ip), HostPort: host, GuestPort: guest, Protocol: ptr(api.PortProtocolTcp)}
+	}
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), State: api.SandboxStateRunning, Labels: labels(f, "web"),
+		Ports: &[]api.Port{port("127.0.0.1", 49152, 3000), port("127.0.0.1", 8000, 9000), port("127.0.0.1", 8001, 9001), port("127.0.0.1", 4000, 4000)}})
+	it = e.plan(t, f).Item("web")
+	// The guest port 4000 has a host port only on the loopback address.
+	if len(it.AddPorts) != 1 || portText(it.AddPorts[0]) != "0.0.0.0:(free port) -> 4000/tcp" || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports add %+v remove %+v", it.AddPorts, it.RemovePorts)
+	}
+
+	// A port that the daemon published itself goes away with its program,
+	// so up publishes it. It does not remove the port first.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		ports := *sb.Ports
+		ports[0].Auto, ports[1].Auto = ptr(true), ptr(true)
+	}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	got = nil
+	for _, p := range it.AddPorts {
+		got = append(got, portText(p))
+	}
+	want = []string{"127.0.0.1:8000 -> 9000/tcp", "127.0.0.1:(free port) -> 3000/tcp", "0.0.0.0:(free port) -> 4000/tcp"}
+	if !slices.Equal(got, want) || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports add %q remove %+v", got, it.RemovePorts)
+	}
+
+	// A port that the daemon could not open: up tries it again, with the
+	// host port that the daemon selected.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		ports := *sb.Ports
+		ports[0].Auto, ports[1].Auto = nil, nil
+		ports[0].State, ports[2].State = ptr(api.PortStateFailed), ptr(api.PortStateFailed)
+	}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	got = nil
+	for _, p := range it.RetryPorts {
+		got = append(got, portText(p))
+	}
+	want = []string{"127.0.0.1:8001 -> 9001/tcp", "127.0.0.1:49152 -> 3000/tcp"}
+	if !slices.Equal(got, want) || len(it.AddPorts) != 1 || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports retry %q add %+v remove %+v", got, it.AddPorts, it.RemovePorts)
+	}
+}
 
 func TestPlanNew(t *testing.T) {
 	e := newTestEnv(t)
@@ -273,6 +347,7 @@ sandboxes:
     resources: {cpus: 4, memory: 8GiB}
     mounts: [{source: ./data, target: /data, read_only: true}]
     shadows: [node_modules]
+    caches: [npm]
     ssh_agent: {keys: ["SHA256:abc"]}
 `)
 	other := t.TempDir()
@@ -290,7 +365,7 @@ sandboxes:
 			t.Fatal("empty drift text")
 		}
 	}
-	for _, want := range []string{"mode", "workspace", "template", "backend", "resources.cpus", "mounts", "shadows", "ssh_agent.enabled"} {
+	for _, want := range []string{"mode", "workspace", "template", "backend", "resources.cpus", "mounts", "shadows", "caches", "ssh_agent.enabled"} {
 		if !got[want] {
 			t.Errorf("no drift for %s in %+v", want, it.Drift)
 		}
@@ -322,18 +397,119 @@ sandboxes:
     template: sandpit/claude:2
     backend: microvm
     mounts: [{source: data, target: /data}]
-    shadows: [node_modules]
+    shadows: [node_modules, "later.env:file"]
+    caches: [npm, go]
     ssh_agent: {keys: ["SHA256:abc"], confirm: false}
 `)
 	e2.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e2.dir), Mode: api.Direct,
 		Labels: labels(f2, "web"), Backend: "libkrun",
 		Template: api.TemplateRef{Ref: "docker.io/sandpit/claude:2"},
 		Mounts:   []api.Mount{{Source: data2, Destination: "/data"}},
-		Shadows:  &[]string{"/workspace/node_modules"},
+		Shadows:  &[]string{"/workspace/node_modules", "/workspace/later.env"},
+		Caches:   &api.SandboxCaches{Names: []api.PackageCacheName{"go", "npm"}, Scope: api.PackageCacheScopeProject},
 		SshAgent: &api.SSHAgentConfig{Enabled: ptr(true), Keys: &[]string{"SHA256:abc"}, Confirm: ptr(false)},
 	})
 	if it := e2.plan(t, f2).Item("web"); len(it.Drift) != 0 {
 		t.Fatalf("drift %+v", it.Drift)
+	}
+}
+
+// TestPlanDriftEnv checks that a changed env is drift, with no variable and
+// no value in the text, and that a sandbox with no label of its env has no
+// such drift.
+func TestPlanDriftEnv(t *testing.T) {
+	e := newTestEnv(t)
+	load := func(env string) *File {
+		return e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n"+env)
+	}
+	f := load("    env: {A: one, B: two}\n")
+	req, err := f.request(f.Lookup("web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (*req.Labels)[LabelVars]; len(got) != 4 {
+		t.Errorf("label %q", got)
+	}
+	sb := api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct, Labels: req.Labels}
+	e.srv.AddSandbox(sb)
+	for _, tt := range []struct {
+		env   string
+		drift bool
+	}{
+		{"    env: {B: two, A: one}\n", false},
+		{"    env: {A: one, B: secret-three}\n", true},
+		{"    env: {A: one}\n", true},
+		{"", true},
+	} {
+		it := e.plan(t, load(tt.env)).Item("web")
+		if got := len(it.Drift) == 1 && it.Drift[0].Field == "env"; got != tt.drift || !tt.drift && len(it.Drift) > 0 {
+			t.Errorf("%q: drift %+v", tt.env, it.Drift)
+		}
+		for _, d := range it.Drift {
+			if s := d.String(); strings.Contains(s, "three") || strings.Contains(s, "one") {
+				t.Errorf("the drift shows a value: %s", s)
+			}
+		}
+	}
+
+	// A sandbox of an earlier version.
+	e = newTestEnv(t)
+	f = load("    env: {A: one}\n")
+	sb.Workspace, sb.Labels = ptr(e.dir), labels(f, "web")
+	e.srv.AddSandbox(sb)
+	if it := e.plan(t, f).Item("web"); len(it.Drift) != 0 {
+		t.Errorf("no label: drift %+v", it.Drift)
+	}
+}
+
+func TestSameShadows(t *testing.T) {
+	const ws = "/home/me/app"
+	for _, tc := range []struct {
+		want, have []string
+		same       bool
+	}{
+		{nil, nil, true},
+		{[]string{"node_modules", ".env:file"}, []string{ws + "/.env", ws + "/node_modules"}, true},
+		{[]string{"node_modules"}, nil, false},
+		{nil, []string{ws + "/.env"}, false},
+		{[]string{".env"}, []string{ws + "/.env", ws + "/web/.env"}, false},
+		// The sandbox has the paths that a pattern gave.
+		{[]string{".env*"}, []string{ws + "/.env.local", ws + "/web/.env"}, true},
+		{[]string{".env*"}, nil, true},
+		{[]string{".env*", "node_modules"}, []string{ws + "/.env"}, false},
+		{[]string{".env*"}, []string{ws + "/.env", ws + "/node_modules"}, false},
+		{[]string{"config/*.pem"}, []string{ws + "/config/a.pem"}, true},
+		{[]string{"config/*.pem"}, []string{ws + "/a.pem"}, false},
+		{[]string{"app/[id]"}, []string{ws + "/app/[id]"}, true},
+	} {
+		if got := sameShadows(tc.want, tc.have); got != tc.same {
+			t.Errorf("%q and %q: %v", tc.want, tc.have, got)
+		}
+	}
+}
+
+// A short name of a base template is no drift when the sandbox starts from a
+// base template that has all that it has.
+func TestPlanDriftBase(t *testing.T) {
+	for _, tc := range []struct{ want, ref, have, drift string }{
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "docker", ""},
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "full", ""},
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "", ""},
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "slim", "template"},
+		{"ghcr.io/me/claude:1", "ghcr.io/me/claude:1", "slim", ""},
+	} {
+		e := newTestEnv(t)
+		f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, template: \""+tc.want+"\"}\n")
+		var have *string
+		if tc.have != "" {
+			have = &tc.have
+		}
+		e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Labels: labels(f, "web"),
+			Template: api.TemplateRef{Ref: tc.ref, Base: have}})
+		d := e.plan(t, f).Item("web").Drift
+		if len(d) > 1 || (len(d) == 1) != (tc.drift != "") || len(d) == 1 && (d[0].Field != tc.drift || d[0].File != tc.want || d[0].Sandbox != tc.have) {
+			t.Errorf("%+v: drift %+v", tc, d)
+		}
 	}
 }
 
@@ -573,6 +749,21 @@ sandboxes:
 	}
 }
 
+func TestPlanGitHubRepos(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    network:\n      github_repos: [\"octo/app:ro\", octo/lib]\n")
+	it := e.plan(t, f).Item("web")
+	// The rule for the hosts is the same for the two repositories, and it
+	// comes after the HTTP rules of the first one.
+	want := len(policy.GitHubRepo{Owner: "octo", Name: "app", ReadOnly: true}.Rules()) + len(policy.GitHubRepo{Owner: "octo", Name: "lib"}.Rules()) - 1
+	if len(it.AddRules) != want || it.AddRules[0].Kind != api.Http || !slices.Contains(strs(it.AddRules[0].Paths), "/octo/app.git/**") || str(it.AddRules[0].Sandbox) != "web-dev" {
+		t.Errorf("%d rules, want %d: %+v", len(it.AddRules), want, it.AddRules)
+	}
+	if !hasText(it.Sensitive, "network rules: read the repository octo/app on GitHub") || !hasText(it.Sensitive, "network rules: read and change the repository octo/lib on GitHub") {
+		t.Errorf("Sensitive %q", it.Sensitive)
+	}
+}
+
 func TestPlanCustomServiceName(t *testing.T) {
 	e := newTestEnv(t)
 	e.srv.Lock()
@@ -633,7 +824,7 @@ func TestPlanDigestLinks(t *testing.T) {
 		t.Fatalf("sensitive %q", after.Item("web").Sensitive)
 	}
 	creates := 0
-	res, err := Apply(context.Background(), e.c, before, ApplyOptions{BeforeCreate: func(context.Context, api.SandboxCreate) error {
+	res, err := Apply(context.Background(), e.c, before, ApplyOptions{beforeCreate: func(context.Context, api.SandboxCreate) error {
 		creates++
 		return nil
 	}})
@@ -677,7 +868,7 @@ func TestApplyLinkDuringCreate(t *testing.T) {
 				return os.Symlink(outside, dir)
 			}
 			out := &fakeOutput{}
-			res, err := Apply(context.Background(), e.c, p, ApplyOptions{BeforeCreate: swap, Output: out})
+			res, err := Apply(context.Background(), e.c, p, ApplyOptions{beforeCreate: swap, Output: out})
 			if err == nil || !strings.Contains(err.Error(), "a symbolic link changed during the create") {
 				t.Fatalf("Apply: %v", err)
 			}

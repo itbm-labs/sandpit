@@ -12,6 +12,25 @@
 //	  timeout: 30s
 //	docker: true
 //	agent_context: true
+//	host_time_zone: true     # TZ in the sandboxes
+//	agent_setup:             # answer the first questions of an agent
+//	  "*": true
+//	  codex: false
+//	agent_config: off        # share | off: your skills and instructions
+//	personal:                # your setup for all new sandboxes
+//	  dotfiles: ~/dotfiles   # a folder, or the URL of a Git repository
+//	  install: ./install.sh
+//	  packages: [fzf, tmux]
+//	  shell: zsh
+//	  git:
+//	    name: Mia Example
+//	    email: mia@example.com
+//	    sign: false          # with the SSH agent
+//	  env:
+//	    EDITOR: vim
+//	clipboard:
+//	  copy: ask              # ask | on | off: text from the sandbox
+//	  paste_images: true     # Ctrl-V in an agent session
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -20,6 +39,15 @@
 //	  kernel_path: ""         # libkrunfw.so.5 on Linux, kernel Image on macOS
 //	  openvmm_path: ""        # openvmm.exe on Windows
 //	  windows_appcontainer: false
+//	agent_models:             # model servers for new sandboxes
+//	  claude:
+//	    provider: ollama      # "none": the model service of the agent
+//	    name: coder:30b       # empty: the only model of the server
+//	    base_url: ""          # empty: the usual address of the provider
+//	    context_window: 65536 # 0: the value that the server tells
+//	agent_ask:                # the permission prompts of the agent
+//	  claude: true
+//	  "*": false              # each other agent
 //	hooks:
 //	  start: ["/home/me/bin/notify-start"]
 //	decision_hooks:
@@ -33,8 +61,18 @@
 //	file_events:
 //	  enabled: true
 //	  max_watches: 65536
+//	agents:
+//	  claude:
+//	    version: latest       # pinned | latest | a version number
+//	  codex: ghcr.io/example/codex:1   # a template of your own
+//	ports:
+//	  auto_publish: "off"     # off | ask | on
+//	clone:
+//	  auto_fetch: true        # get the commits of clone mode sandboxes
+//	  origin: true            # give clones the remote origin of the host
 //	templates:
-//	  base_image: ghcr.io/itbm-labs/sandpit/base:1
+//	  base_image: docker      # or slim, full, or your own image
+//	  build_cache_size: 20GiB # 0 or at least 1GiB; 0 keeps no builder
 //	oauth:
 //	  browser_shim: true
 //	  open_command: []        # empty: $BROWSER, xdg-open, open or rundll32
@@ -42,6 +80,18 @@
 //	  enabled: true
 //	  max_size: 20GiB         # 0 or at least 1GiB; 0 turns the cache off
 //	  host_credentials: true
+//	history:                  # the conversations of the agents
+//	  keep: true
+//	  max_size: 1GiB          # 0 or at least 16MiB; 0: no limit
+//	  max_age: 720h           # 0: no limit
+//	usage:                    # the tokens and the cost of the agents
+//	  prices:                 # US dollars for one million tokens
+//	    example-large: {input: 4, output: 20, cache_read: 0.4}
+//	  budget:                 # for each sandbox
+//	    tokens: 20M
+//	    cost_usd: 10
+//	    period: day           # day | month | total
+//	    action: block         # alert | block
 //	remote:
 //	  ssh: true               # the remote socket for clients over SSH
 //	  tls:
@@ -60,6 +110,9 @@
 //	  - name: local
 //	    type: jsonl           # jsonl | syslog | otlp | http
 //	    path: /home/me/.local/state/sandpit/events.jsonl
+//	signatures:               # kits and templates that need a signature
+//	  - images: ["ghcr.io/acme/**"]
+//	    keys: ["ssh-ed25519 AAAA..."] # SSH or PEM public keys
 //	credentials:
 //	  rate_limits:            # N/s, N/m or N/h for each sandbox
 //	    anthropic: 600/m
@@ -74,6 +127,9 @@
 //	    - name: example
 //	      path: /usr/local/lib/sandpit/plugins/sandpit-driver-example
 //	      sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+//	updates:
+//	  check: false            # look for a new version one time each day
+//	detach_keys: ctrl-p,ctrl-q  # empty: off
 //
 // The parts of the daemon read the settings at different times. The doc
 // comment of Live tells when a change of each new key applies.
@@ -99,7 +155,17 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/detachkeys"
+	"github.com/itbm-labs/sandpit/internal/registrymap"
+	"github.com/itbm-labs/sandpit/internal/signing"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
+)
+
+// The values of Settings.AgentConfig.
+const (
+	AgentConfigShare = "share"
+	AgentConfigOff   = "off"
 )
 
 // Settings are the daemon settings.
@@ -122,19 +188,59 @@ type Settings struct {
 	// file of the agent, in the home folder of the guest. Nil means on.
 	// Use AgentContextEnabled to read it.
 	AgentContext *bool `yaml:"agent_context,omitempty" json:"agent_context,omitempty"`
+	// DockerContainerCA gives the CA certificate of Sandpit to each
+	// container and to each RUN step of a build that the Docker Engine of
+	// a sandbox runs. Nil means on. Use DockerContainerCAEnabled to read
+	// it.
+	DockerContainerCA *bool `yaml:"docker_container_ca,omitempty" json:"docker_container_ca,omitempty"`
+	// HostTimeZone gives the name of the time zone of the host to each
+	// sandbox that starts, as TZ. Nil means on. Use HostTimeZoneEnabled to
+	// read it.
+	HostTimeZone *bool `yaml:"host_time_zone,omitempty" json:"host_time_zone,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
 	// user can add them, never a template or a kit.
 	Hooks Hooks `yaml:"hooks" json:"hooks"`
+	// AgentHooks makes the guest agent write a hook file for each agent
+	// program that Sandpit knows. The hooks tell the daemon if the agent
+	// works, waits or finished. Nil means on. Use AgentHooksEnabled to read
+	// it.
+	AgentHooks *bool `yaml:"agent_hooks,omitempty" json:"agent_hooks,omitempty"`
+	// Notifications configures the notifications about the agents.
+	Notifications Notifications `yaml:"notifications,omitempty" json:"notifications"`
 	// DecisionHooks run when no policy rule matches, before the proxy asks
 	// the user.
 	DecisionHooks []DecisionHook `yaml:"decision_hooks" json:"decision_hooks"`
 	// Network holds settings of the egress proxy.
 	Network Network `yaml:"network" json:"network"`
-	// Agents maps an agent name to a template reference, to override the
-	// default template of an agent.
-	Agents map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// Agents has the settings of the agents, with the agent name as the
+	// key: another template, or another version of the agent.
+	Agents map[string]Agent `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AgentModels maps an agent name, or AnyAgent, to the model server of
+	// the new sandboxes of the agent. Use ModelFor to read it.
+	AgentModels map[string]AgentModel `yaml:"agent_models,omitempty" json:"agent_models,omitempty"`
+	// AgentAsk maps an agent name, or AnyAgent, to true when the agent
+	// asks for its own permissions in its new sandboxes. Use AskFor to read
+	// it.
+	AgentAsk map[string]bool `yaml:"agent_ask,omitempty" json:"agent_ask,omitempty"`
+	// AgentSetup tells for each agent if Sandpit answers the questions of
+	// its first start, for example the trust in the workspace folder
+	// (agents.Setup). The key is an agent name, or "*" for each other
+	// agent. An agent with no value gets the answers. Use
+	// AgentSetupEnabled to read it.
+	AgentSetup map[string]bool `yaml:"agent_setup,omitempty" json:"agent_setup,omitempty"`
+	// AgentConfig tells if the sandboxes that start get the configuration
+	// of the user for the agent (agents.UserConfig): AgentConfigShare or
+	// AgentConfigOff. Empty means that the user made no choice, and has the
+	// effect of AgentConfigOff. Use AgentConfigShared to read it.
+	AgentConfig string `yaml:"agent_config,omitempty" json:"agent_config,omitempty"`
+	// Personal is the personal setup of the user for the sandboxes
+	// (personal.go).
+	Personal Personal `yaml:"personal" json:"personal"`
+	// Clipboard configures the clipboard for terminal sessions
+	// (personal.go).
+	Clipboard Clipboard `yaml:"clipboard" json:"clipboard"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -142,12 +248,23 @@ type Settings struct {
 	SSHAgent SSHAgent `yaml:"ssh_agent" json:"ssh_agent"`
 	// FileEvents configures the replay of host file events in the guest.
 	FileEvents FileEvents `yaml:"file_events" json:"file_events"`
+	// Ports configures the ports that programs in a sandbox listen on.
+	Ports Ports `yaml:"ports" json:"ports"`
+	// Clone configures clone mode.
+	Clone Clone `yaml:"clone" json:"clone"`
+	// Guard configures the guards of the files that run on the host.
+	Guard Guard `yaml:"guard" json:"guard"`
 	// Templates configures the official templates.
 	Templates Templates `yaml:"templates" json:"templates"`
 	// OAuth configures the OAuth logins of agents.
 	OAuth OAuth `yaml:"oauth" json:"oauth"`
 	// Mirror configures the pull-through registry mirror of the daemon.
 	Mirror Mirror `yaml:"mirror" json:"mirror"`
+	// History configures the conversations of the agents that the daemon
+	// keeps on the host.
+	History History `yaml:"history" json:"history"`
+	// Usage configures the count of the tokens of the agents.
+	Usage Usage `yaml:"usage,omitempty" json:"usage"`
 	// Remote configures the access to the daemon from other hosts: the
 	// remote socket for SSH and the TLS listener.
 	Remote Remote `yaml:"remote" json:"remote"`
@@ -157,6 +274,10 @@ type Settings struct {
 	// EventSinks are the places outside the daemon that get a copy of
 	// the daemon events.
 	EventSinks []EventSink `yaml:"event_sinks,omitempty" json:"event_sinks,omitempty"`
+	// Signatures are the signature rules for the images of kits and
+	// templates: an image that a rule names needs a signature of one of its
+	// keys.
+	Signatures []signing.Rule `yaml:"signatures,omitempty" json:"signatures,omitempty"`
 	// Credentials configures the credential bindings of the gateway.
 	Credentials Credentials `yaml:"credentials" json:"credentials"`
 	// CredentialHelpers configures the programs that get secret values
@@ -164,6 +285,16 @@ type Settings struct {
 	CredentialHelpers CredentialHelpers `yaml:"credential_helpers" json:"credential_helpers"`
 	// Drivers configures the backend drivers that are plug-ins.
 	Drivers Drivers `yaml:"drivers" json:"drivers"`
+	// Checkpoints configures the checkpoints that the daemon makes itself.
+	Checkpoints Checkpoints `yaml:"checkpoints" json:"checkpoints"`
+	// Tasks configures the tasks of "sandpit task".
+	Tasks Tasks `yaml:"tasks" json:"tasks"`
+	// Updates configures the hint about new versions of Sandpit.
+	Updates Updates `yaml:"updates" json:"updates"`
+	// DetachKeys are the keys that end an attach and leave the session
+	// running, in the syntax of package detachkeys. Empty turns them off.
+	// Only the CLI uses them, from the file of its own computer.
+	DetachKeys string `yaml:"detach_keys" json:"detach_keys"`
 }
 
 // OAuth configures the OAuth logins of agents. The daemon keeps the
@@ -198,6 +329,11 @@ type Mirror struct {
 	// HostCredentials lets the mirror use the registry credentials of the
 	// host user. Nil means on. Use MirrorHostCredentials to read it.
 	HostCredentials *bool `yaml:"host_credentials,omitempty" json:"host_credentials,omitempty"`
+	// Upstreams are the registries from which the daemon pulls in place of
+	// others, for example docker.io: https://mirror.example.com/hub. They
+	// apply to the pulls of templates and kits and to the mirror. See
+	// package registrymap.
+	Upstreams map[string]string `yaml:"upstreams,omitempty" json:"upstreams,omitempty"`
 }
 
 const (
@@ -550,7 +686,7 @@ func (r *RateLimit) UnmarshalYAML(n *yaml.Node) error {
 	if err := n.Decode(&s); err != nil {
 		return err
 	}
-	return r.UnmarshalText([]byte(s))
+	return atLine(n, r.UnmarshalText([]byte(s)))
 }
 
 // MarshalYAML writes the rate limit as text.
@@ -578,10 +714,19 @@ type CredentialHelpers struct {
 	// that a helper gets, for example VAULT_ADDR, at most
 	// MaxHelperPassEnv.
 	PassEnv []string `yaml:"pass_env,omitempty" json:"pass_env,omitempty"`
+	// Commands are the commands of the helper exec, by the key that a
+	// secret gives: the absolute path of a program, then its arguments. The
+	// daemon runs one with no shell, and its output is the value.
+	Commands map[string][]string `yaml:"commands,omitempty" json:"commands,omitempty"`
 }
 
 // Defaults and limits of the credential_helpers keys.
 const (
+	// MaxHelperCommands is the largest number of
+	// credential_helpers.commands, and MaxHelperArgs the largest number of
+	// items of one command.
+	MaxHelperCommands = 64
+	MaxHelperArgs     = 64
 	// MaxHelperDirs is the largest number of credential_helpers.dirs.
 	MaxHelperDirs = 16
 	// MaxHelperPassEnv is the largest number of
@@ -603,6 +748,15 @@ const (
 	// maxEnvName is the largest length of a variable name.
 	maxEnvName = 256
 )
+
+// Updates configures the hint about new versions of Sandpit. Only the CLI
+// reads it. The daemon never looks for a new version.
+type Updates struct {
+	// Check lets the CLI ask GitHub for the latest release, at most one
+	// time each day. The default is off: Sandpit makes no connection of its
+	// own that the user does not know about.
+	Check bool `yaml:"check" json:"check"`
+}
 
 // Drivers configures the backend drivers that are plug-ins. The daemon
 // reads these keys only when it starts.
@@ -647,15 +801,30 @@ const (
 
 // Templates configures the official templates.
 type Templates struct {
-	// BaseImage is the reference of the base image: the template of the
-	// shell agent and of the builder sandbox, and the base of the official
-	// agent templates. It must be a registry reference. Empty means the
-	// default of the build, ghcr.io/itbm-labs/sandpit/base:1 (see package
-	// officialtemplates). The reference is part of the name of each
+	// BaseImage is the base image: the template of the shell agent and the
+	// base of the official agent templates. It is the short name of a base
+	// template ("slim", "docker" or "full") or a registry reference. Empty
+	// means docker, ghcr.io/itbm-labs/sandpit/base:1-docker (see package
+	// officialtemplates). The builder sandbox uses it too, but gets docker
+	// in the place of slim. The reference is part of the name of each
 	// official agent template, so a new value gives new names, and the
-	// next use of an agent builds its template again.
+	// next use of an agent makes its template again.
 	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
+	// BuildCacheSize is the maximum size of the build cache: the disks of
+	// the builder sandboxes that the daemon keeps for the next build. It is
+	// at least MinBuildCacheSize. Zero turns the build cache off: each
+	// build then starts with an empty builder. Use BuildCacheMaxBytes to
+	// read it.
+	BuildCacheSize ByteSize `yaml:"build_cache_size" json:"build_cache_size"`
 }
+
+const (
+	// DefaultBuildCacheSize is the default of templates.build_cache_size.
+	DefaultBuildCacheSize = 20 << 30
+	// MinBuildCacheSize is the lowest value of templates.build_cache_size
+	// that is not 0.
+	MinBuildCacheSize = 1 << 30
+)
 
 // Resources are sandbox limits.
 type Resources struct {
@@ -672,8 +841,8 @@ type Approvals struct {
 
 // Runsc configures gVisor.
 type Runsc struct {
-	// Path is the runsc binary. Empty means "runsc" in PATH, then
-	// /usr/lib/sandpit/runsc.
+	// Path is the runsc binary. Empty means "runsc" in PATH, then the
+	// places of runscpath.Places.
 	Path string `yaml:"path" json:"path"`
 	// Platform is the gVisor platform. The default is "systrap".
 	Platform string `yaml:"platform" json:"platform"`
@@ -694,6 +863,10 @@ type Hooks struct {
 	Create []string `yaml:"create" json:"create"`
 	Start  []string `yaml:"start" json:"start"`
 	Stop   []string `yaml:"stop" json:"stop"`
+	// Notify runs for each notification of Notifications.Events, also
+	// when the desktop shows it. The program also gets
+	// SANDPIT_NOTIFICATION, SANDPIT_TITLE and SANDPIT_MESSAGE.
+	Notify []string `yaml:"notify,omitempty" json:"notify,omitempty"`
 }
 
 // DecisionHook is an HTTP endpoint or an executable. Set one of Exec or URL.
@@ -710,10 +883,16 @@ type Network struct {
 	// example for a company TLS proxy.
 	UpstreamCAFile string `yaml:"upstream_ca_file,omitempty" json:"upstream_ca_file,omitempty"`
 	// UpstreamProxy is the proxy for outbound connections, for example
-	// "http://proxy.example.com:3128". The scheme is http or https. Empty
-	// means the system proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY of
-	// the daemon.
+	// "http://proxy.example.com:3128" or "socks5h://proxy.example.com:1080".
+	// Empty means the proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY of the
+	// daemon, else the proxy of the system settings on macOS and Windows.
 	UpstreamProxy string `yaml:"upstream_proxy,omitempty" json:"upstream_proxy,omitempty"`
+	// NoProxy are the hosts that the daemon connects to with no proxy, in
+	// the form of one entry of NO_PROXY each: a host name, which also means
+	// its subdomains, ".example.com" for the subdomains only, an IP address,
+	// a CIDR block, each with an optional port, or "*". It applies to the
+	// proxy of each source.
+	NoProxy []string `yaml:"no_proxy,omitempty" json:"no_proxy,omitempty"`
 	// UpstreamProxyResolves is for networks where only the upstream proxy
 	// resolves external names. The gateway then sends a name that the host
 	// cannot resolve to the proxy, when an allow rule names the host. It
@@ -752,6 +931,31 @@ type SSHAgent struct {
 	Socket string `yaml:"socket,omitempty" json:"socket,omitempty"`
 }
 
+// Values of ports.auto_publish.
+const (
+	// AutoPublishOff publishes no port. The clients only show the ports.
+	AutoPublishOff = "off"
+	// AutoPublishAsk makes the CLI ask the user at the end of an attach or
+	// a run. The daemon publishes nothing itself.
+	AutoPublishAsk = "ask"
+	// AutoPublishOn makes the daemon publish each new port on 127.0.0.1
+	// with the same number, when that host port is free.
+	AutoPublishOn = "on"
+)
+
+// Ports configures the ports that programs in a sandbox listen on.
+type Ports struct {
+	// AutoPublish is AutoPublishOff, AutoPublishAsk or AutoPublishOn. Empty
+	// means AutoPublishOff. Use AutoPublishPorts to read it.
+	AutoPublish string `yaml:"auto_publish,omitempty" json:"auto_publish,omitempty"`
+}
+
+// AutoPublishPorts returns ports.auto_publish. An empty value gives
+// AutoPublishOff.
+func (s Settings) AutoPublishPorts() string {
+	return cmp.Or(s.Ports.AutoPublish, AutoPublishOff)
+}
+
 // FileEvents configures the replay of host file events in the guest. When
 // a host program changes a file in the workspace, a guest program that
 // watches the file gets no event. With file events on, the daemon watches
@@ -775,8 +979,59 @@ const (
 	MaxWatchesLimit = 1 << 20
 )
 
+// Clone configures clone mode, in which the agent works in a Git clone on the
+// disk of the sandbox.
+type Clone struct {
+	// AutoFetch gets the commits of a sandbox into the host repository when
+	// the sandbox stops and when an agent session ends. Nil means on. Use
+	// CloneAutoFetch to read it.
+	AutoFetch *bool `yaml:"auto_fetch,omitempty" json:"auto_fetch,omitempty"`
+	// Origin gives the clone the remote origin of the host repository, with
+	// no credentials in the URL. Nil means on. Use CloneOrigin to read it.
+	Origin *bool `yaml:"origin,omitempty" json:"origin,omitempty"`
+}
+
+// CloneAutoFetch tells if the daemon fetches the commits of the sandboxes in
+// clone mode.
+func (s Settings) CloneAutoFetch() bool { return s.Clone.AutoFetch == nil || *s.Clone.AutoFetch }
+
+// CloneOrigin tells if a new sandbox in clone mode gets the remote origin of
+// the host repository.
+func (s Settings) CloneOrigin() bool { return s.Clone.Origin == nil || *s.Clone.Origin }
+
+// Guard configures the guards of the workspace: a sandbox must not get code to
+// run on the host while the user does not know it.
+type Guard struct {
+	// RevertGitConfig removes the values that run a program from a Git config
+	// file when they are new, and keeps a copy. When false, the daemon only
+	// sends an alert. Nil means on: a shell prompt and an editor run Git
+	// without the user, so an alert can come too late. Use
+	// GuardRevertGitConfig to read it.
+	RevertGitConfig *bool `yaml:"revert_git_config,omitempty" json:"revert_git_config,omitempty"`
+	// HostFiles compares the other files of the workspace that run programs
+	// on the host, for example .vscode/tasks.json, with the start of the
+	// session. Nil means on. Use GuardHostFiles to read it.
+	HostFiles *bool `yaml:"host_files,omitempty" json:"host_files,omitempty"`
+}
+
+// GuardRevertGitConfig tells if the Git guard removes new values that run a
+// program from the Git config files.
+func (s Settings) GuardRevertGitConfig() bool {
+	return s.Guard.RevertGitConfig == nil || *s.Guard.RevertGitConfig
+}
+
+// GuardHostFiles tells if the daemon compares the files of the workspace that
+// run programs on the host.
+func (s Settings) GuardHostFiles() bool { return s.Guard.HostFiles == nil || *s.Guard.HostFiles }
+
 // DockerEnabled tells if the Docker Engine is on in new sandboxes.
 func (s Settings) DockerEnabled() bool { return s.Docker == nil || *s.Docker }
+
+// DockerContainerCAEnabled tells if the containers in the sandboxes that
+// start get the CA certificate of Sandpit.
+func (s Settings) DockerContainerCAEnabled() bool {
+	return s.DockerContainerCA == nil || *s.DockerContainerCA
+}
 
 // FileEventsEnabled tells if the replay of host file events is on for the
 // sandboxes that start.
@@ -800,6 +1055,47 @@ func (s Settings) BrowserShimEnabled() bool {
 	return s.OAuth.BrowserShim == nil || *s.OAuth.BrowserShim
 }
 
+// HostTimeZoneEnabled tells if the sandboxes that start get the time zone of
+// the host.
+func (s Settings) HostTimeZoneEnabled() bool {
+	return s.HostTimeZone == nil || *s.HostTimeZone
+}
+
+// AgentConfigShared tells if the sandboxes that start get the configuration
+// of the user for the agent.
+func (s Settings) AgentConfigShared() bool { return s.AgentConfig == AgentConfigShare }
+
+// AgentSetupEnabled tells if Sandpit answers the questions of the first
+// start of the agent in the sandboxes that start.
+func (s Settings) AgentSetupEnabled(agent string) bool {
+	if on, ok := s.AgentSetup[agent]; ok {
+		return on
+	}
+	on, ok := s.AgentSetup[AllAgents]
+	return on || !ok
+}
+
+// AllAgents is the key of agent_setup for each agent with no key of its
+// own.
+const AllAgents = "*"
+
+// validateAgentSetup checks the agent names of agent_setup.
+func (s Settings) validateAgentSetup() error {
+	for _, name := range slices.Sorted(maps.Keys(s.AgentSetup)) {
+		if name == AllAgents {
+			continue
+		}
+		if _, ok := agents.Lookup(name); !ok {
+			var names []string
+			for _, a := range agents.Builtin() {
+				names = append(names, a.Name)
+			}
+			return fmt.Errorf("agent_setup: %q is not an agent; use one of %s, or \"*\" for all agents", name, strings.Join(names, ", "))
+		}
+	}
+	return nil
+}
+
 // MirrorEnabled tells if the registry mirror is on for the sandboxes that
 // start.
 func (s Settings) MirrorEnabled() bool {
@@ -810,6 +1106,11 @@ func (s Settings) MirrorEnabled() bool {
 // mirror keeps no cache. Load and Defaults give DefaultMirrorSize when the
 // file does not set the key.
 func (s Settings) MirrorMaxBytes() int64 { return int64(s.Mirror.MaxSize) }
+
+// BuildCacheMaxBytes returns templates.build_cache_size in bytes. Zero means
+// that the daemon keeps no builder sandbox. Load and Defaults give
+// DefaultBuildCacheSize when the file does not set the key.
+func (s Settings) BuildCacheMaxBytes() int64 { return int64(s.Templates.BuildCacheSize) }
 
 // MirrorHostCredentials tells if the registry mirror can use the registry
 // credentials of the host user.
@@ -901,7 +1202,8 @@ func defaultMemory(goos string, host int64) int64 {
 	if goos == "darwin" {
 		mem = min(mem, max(host/4, 4<<30))
 	}
-	return min(max(mem, 512<<20), 32<<30)
+	// Whole MiB: the user reads this value, for example in the settings.
+	return min(max(mem>>20<<20, 512<<20), 32<<30)
 }
 
 // Defaults returns the default settings for this host.
@@ -921,12 +1223,16 @@ func Defaults() Settings {
 		Runsc:      Runsc{Platform: "systrap"},
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 		Mirror:     Mirror{MaxSize: DefaultMirrorSize},
+		Templates:  Templates{BuildCacheSize: DefaultBuildCacheSize},
+		History:    History{MaxSize: DefaultHistorySize, MaxAge: Duration(DefaultHistoryAge)},
 		MCP: MCP{
 			CallTimeout: Duration(DefaultMCPCallTimeout),
 			MaxResult:   DefaultMCPMaxResult,
 			Helper:      MCPHelper{Resources: Resources{CPUs: DefaultMCPHelperCPUs, Memory: DefaultMCPHelperMemory}},
 		},
 		CredentialHelpers: CredentialHelpers{Timeout: Duration(DefaultHelperTimeout)},
+		Checkpoints:       Checkpoints{Keep: DefaultKeepCheckpoints},
+		DetachKeys:        detachkeys.Default,
 	}
 }
 
@@ -1005,8 +1311,9 @@ func decodeSettings(data []byte, s *Settings) error {
 }
 
 // Validate checks the settings. It refuses a zero file_events.max_watches,
-// mcp.call_timeout, mcp.max_result and credential_helpers.timeout, so
-// start from Defaults when you make a Settings value to validate.
+// mcp.call_timeout, mcp.max_result, credential_helpers.timeout and
+// checkpoints.keep, so start from Defaults when you make a Settings value to
+// validate.
 //
 // Validate does not check the event sinks: SinkProblems does. The daemon
 // disables a sink with an error, so that a mistake in one sink does not
@@ -1021,6 +1328,12 @@ func (s Settings) Validate() error {
 	if s.Approvals.Timeout < 0 {
 		return errors.New("approvals.timeout must not be negative")
 	}
+	if err := s.validateAgentModels(); err != nil {
+		return err
+	}
+	if err := s.Notifications.validate(); err != nil {
+		return err
+	}
 	if err := s.validateHooks(); err != nil {
 		return err
 	}
@@ -1028,6 +1341,12 @@ func (s Settings) Validate() error {
 		if _, err := ParseUpstreamProxy(s.Network.UpstreamProxy); err != nil {
 			return err
 		}
+	}
+	if err := validateNoProxy(s.Network.NoProxy); err != nil {
+		return err
+	}
+	if _, err := registrymap.Parse(s.Mirror.Upstreams); err != nil {
+		return err
 	}
 	for _, p := range []struct{ key, path string }{
 		{"microvm.libkrun_path", s.MicroVM.LibkrunPath},
@@ -1039,19 +1358,42 @@ func (s Settings) Validate() error {
 			return fmt.Errorf("%s must be an absolute path, not %q; the daemon does not expand ~ or variables", p.key, p.path)
 		}
 	}
+	if err := s.validateAgentSetup(); err != nil {
+		return err
+	}
+	if err := validateAgentConfig(s.AgentConfig); err != nil {
+		return err
+	}
 	if c := s.OAuth.OpenCommand; len(c) > 0 && !filepath.IsAbs(c[0]) {
 		return fmt.Errorf("oauth.open_command must start with an absolute path, not %q; the daemon runs the command with no shell and does not expand ~ or variables", c[0])
 	}
 	if m := s.Mirror.MaxSize; m < 0 || (m > 0 && m < MinMirrorSize) {
 		return fmt.Errorf("mirror.max_size must be 0 or at least 1GiB, not %s", formatSize(int64(m)))
 	}
+	if b := s.Templates.BuildCacheSize; b < 0 || (b > 0 && b < MinBuildCacheSize) {
+		return fmt.Errorf("templates.build_cache_size must be 0 or at least 1GiB, not %s", formatSize(int64(b)))
+	}
+	if err := s.History.validate(); err != nil {
+		return err
+	}
+	if err := s.Usage.validate(); err != nil {
+		return err
+	}
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
 		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)
+	}
+	switch s.Ports.AutoPublish {
+	case "", AutoPublishOff, AutoPublishAsk, AutoPublishOn:
+	default:
+		return fmt.Errorf("ports.auto_publish must be off, ask or on, not %q", s.Ports.AutoPublish)
 	}
 	if b := s.Templates.BaseImage; b != "" {
 		if _, err := officialtemplates.NormaliseBase(b); err != nil {
 			return fmt.Errorf("templates.base_image: %w", err)
 		}
+	}
+	if err := s.validateAgents(); err != nil {
+		return err
 	}
 	if err := s.Remote.TLS.validate(); err != nil {
 		return err
@@ -1059,11 +1401,29 @@ func (s Settings) Validate() error {
 	if err := s.MCP.validate(); err != nil {
 		return err
 	}
+	if err := signing.CheckRules(s.Signatures); err != nil {
+		return err
+	}
+	if err := s.Personal.validate(); err != nil {
+		return err
+	}
+	if err := s.Clipboard.validate(); err != nil {
+		return err
+	}
 	if err := s.Credentials.validate(); err != nil {
 		return err
 	}
 	if err := s.CredentialHelpers.validate(); err != nil {
 		return err
+	}
+	if err := s.Tasks.validate(); err != nil {
+		return err
+	}
+	if err := s.Checkpoints.validate(); err != nil {
+		return err
+	}
+	if _, err := detachkeys.Parse(s.DetachKeys); err != nil {
+		return fmt.Errorf("detach_keys: %w", err)
 	}
 	return s.Drivers.validate()
 }
@@ -1082,6 +1442,7 @@ func (s Settings) validateHooks() error {
 		{"hooks.create", s.Hooks.Create},
 		{"hooks.start", s.Hooks.Start},
 		{"hooks.stop", s.Hooks.Stop},
+		{"hooks.notify", s.Hooks.Notify},
 	} {
 		for i, p := range l.list {
 			if !filepath.IsAbs(p) {
@@ -1463,7 +1824,38 @@ func (h CredentialHelpers) validate() error {
 			return fmt.Errorf("credential_helpers.pass_env[%d] must be a variable name of letters, digits and \"_\" that does not start with a digit, not %q", i, shortText(n))
 		}
 	}
+	return h.validateCommands()
+}
+
+// validateCommands checks credential_helpers.commands. The errors do not
+// hold the arguments, because an argument can be private.
+func (h CredentialHelpers) validateCommands() error {
+	if len(h.Commands) > MaxHelperCommands {
+		return fmt.Errorf("credential_helpers.commands has %d commands; the limit is %d", len(h.Commands), MaxHelperCommands)
+	}
+	for _, k := range slices.Sorted(maps.Keys(h.Commands)) {
+		argv := h.Commands[k]
+		switch {
+		case !validCommandKey(k):
+			return fmt.Errorf("credential_helpers.commands: the key %q must have 1 to 64 letters, digits, \"-\", \"_\" and \".\"", shortText(k))
+		case len(argv) == 0:
+			return fmt.Errorf("credential_helpers.commands.%s is empty; give the program and its arguments as a list, for example [/usr/bin/gh, auth, token]", k)
+		case len(argv) > MaxHelperArgs:
+			return fmt.Errorf("credential_helpers.commands.%s has %d items; the limit is %d", k, len(argv), MaxHelperArgs)
+		case !filepath.IsAbs(argv[0]):
+			return fmt.Errorf("credential_helpers.commands.%s must start with the absolute path of a program, not %q; the daemon runs it with no shell and does not search PATH", k, shortText(argv[0]))
+		case slices.ContainsFunc(argv, func(s string) bool { return strings.ContainsRune(s, 0) }):
+			return fmt.Errorf("credential_helpers.commands.%s has an item with a NUL character", k)
+		}
+	}
 	return nil
+}
+
+// validCommandKey tells if s is a key of credential_helpers.commands.
+func validCommandKey(s string) bool {
+	return s != "" && len(s) <= 64 && !strings.ContainsFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.')
+	})
 }
 
 // validate checks the drivers keys. The error does not hold the
@@ -1644,8 +2036,8 @@ func shortText(s string) string {
 	return s[:n] + "..."
 }
 
-// BaseImage returns templates.base_image, or the default base image of the
-// build when it is not set.
+// BaseImage returns the reference of templates.base_image, or of the
+// default base image of the build when it is not set.
 func (s Settings) BaseImage() string { return officialtemplates.BaseImage(s.Templates.BaseImage) }
 
 // builtinBackends are the names of the built-in backends: the values of
@@ -1691,20 +2083,77 @@ func validateResources(r Resources) error {
 }
 
 // ParseUpstreamProxy checks network.upstream_proxy and returns its URL. The
-// gateway connects through an HTTP or an HTTPS proxy, so the scheme must be
-// http or https. The error does not hold the value, because the value can
-// hold a password.
+// scheme must be one of ProxySchemes. The error does not hold the value,
+// because the value can hold a password.
 func ParseUpstreamProxy(s string) (*url.URL, error) {
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || u.Hostname() == "" {
 		return nil, errors.New("network.upstream_proxy is not a valid URL; use for example http://proxy.example.com:3128")
 	}
-	switch u.Scheme {
-	case "http", "https":
-	default:
-		return nil, fmt.Errorf("network.upstream_proxy must start with http:// or https://, not %s://; the gateway supports only HTTP and HTTPS proxies", u.Scheme)
+	if !ValidProxyScheme(u.Scheme) {
+		return nil, fmt.Errorf("network.upstream_proxy must start with http://, https:// or socks5h://, not %s://", u.Scheme)
+	}
+	if u.User != nil && IsSOCKS(u) {
+		// The lengths of the user name and the password have one byte in
+		// the protocol (RFC 1929).
+		pw, _ := u.User.Password()
+		if n := len(u.User.Username()); n == 0 || n > 255 || len(pw) == 0 || len(pw) > 255 {
+			return nil, errors.New("network.upstream_proxy: a SOCKS proxy needs a user name and a password of 1 to 255 bytes, or neither of them")
+		}
 	}
 	return u, nil
+}
+
+// ValidProxyScheme tells if the daemon can use a proxy with the URL scheme s.
+// socks5 and socks5h mean the same: the proxy gets the name of the host.
+func ValidProxyScheme(s string) bool {
+	return s == "http" || s == "https" || s == "socks5" || s == "socks5h"
+}
+
+// IsSOCKS tells if u is the URL of a SOCKS proxy.
+func IsSOCKS(u *url.URL) bool { return u != nil && (u.Scheme == "socks5" || u.Scheme == "socks5h") }
+
+// MaxNoProxy is the largest number of entries of network.no_proxy.
+const MaxNoProxy = 256
+
+// validateNoProxy checks network.no_proxy. The library that reads the
+// entries ignores a bad one, and the user then sees only a connection that
+// fails.
+func validateNoProxy(list []string) error {
+	if len(list) > MaxNoProxy {
+		return fmt.Errorf("network.no_proxy has %d entries; the limit is %d", len(list), MaxNoProxy)
+	}
+	for i, e := range list {
+		bad := func(format string, args ...any) error {
+			return fmt.Errorf("network.no_proxy[%d]: %q "+format, append([]any{i, shortText(e)}, args...)...)
+		}
+		switch {
+		case strings.TrimSpace(e) == "":
+			return fmt.Errorf("network.no_proxy[%d] is empty", i)
+		case strings.Contains(e, ","):
+			return bad("has a comma; give each host as its own entry")
+		case strings.Contains(e, "://"):
+			return bad("is a URL; give only the host, for example intranet.example.com")
+		case strings.ContainsFunc(e, func(r rune) bool { return r <= ' ' || r == 0x7f }):
+			return bad("has a space")
+		case e == "*":
+			continue
+		}
+		if strings.Contains(e, "/") {
+			if _, err := netip.ParsePrefix(e); err != nil {
+				return bad("is not a block of addresses, for example 10.0.0.0/8, and not a host")
+			}
+			continue
+		}
+		if strings.HasPrefix(e, ":") && !strings.HasPrefix(e, "::") {
+			return bad("has no host; use for example intranet.example.com:8443")
+		}
+		// The library knows a "*" only as the full first label.
+		if strings.Contains(strings.TrimPrefix(e, "*."), "*") {
+			return bad(`has a "*" in the wrong place; use for example *.example.com`)
+		}
+	}
+	return nil
 }
 
 // Duration is a time.Duration that YAML reads from text such as "30s".
@@ -1728,14 +2177,14 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 		// wrap around to another value, which can be in the range of the
 		// key.
 		if v > maxDurationSeconds || v < -maxDurationSeconds {
-			return fmt.Errorf("bad duration %q: use at most %d seconds", shortText(s), maxDurationSeconds)
+			return atLine(n, fmt.Errorf("bad duration %q: use at most %d seconds", shortText(s), maxDurationSeconds))
 		}
 		*d = Duration(time.Duration(v) * time.Second)
 		return nil
 	}
 	v, err := time.ParseDuration(s)
 	if err != nil {
-		return fmt.Errorf("bad duration %q", shortText(s))
+		return atLine(n, fmt.Errorf("bad duration %q; use for example 30s, 2m or 1h", shortText(s)))
 	}
 	*d = Duration(v)
 	return nil
@@ -1756,10 +2205,19 @@ func (b *ByteSize) UnmarshalYAML(n *yaml.Node) error {
 	}
 	v, err := ParseByteSize(s)
 	if err != nil {
-		return err
+		return atLine(n, fmt.Errorf("%w; use for example 512MiB or 4GiB", err))
 	}
 	*b = ByteSize(v)
 	return nil
+}
+
+// atLine adds the line of a value to its error, because the YAML package adds
+// it only to its own errors.
+func atLine(n *yaml.Node, err error) error {
+	if err == nil || n.Line == 0 {
+		return err
+	}
+	return fmt.Errorf("line %d: %w", n.Line, err)
 }
 
 // MarshalYAML writes the size in bytes.
@@ -1808,4 +2266,13 @@ func ParseByteSize(s string) (int64, error) {
 		return 0, fmt.Errorf("bad size %q", s)
 	}
 	return int64(v * float64(mult)), nil
+}
+
+// validateAgentConfig checks a value of Settings.AgentConfig.
+func validateAgentConfig(v string) error {
+	switch v {
+	case "", AgentConfigShare, AgentConfigOff:
+		return nil
+	}
+	return fmt.Errorf("agent_config must be %s or %s, not %q", AgentConfigShare, AgentConfigOff, v)
 }

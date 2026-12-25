@@ -75,6 +75,10 @@ def sync_detailed(
 
      For a built-in service, send only `value`.
 
+    The daemon gives a credential that is new for a running sandbox to
+    the sandbox. `sandboxes` in the answer tells which sandboxes use the
+    secret, and if you must start the agent or the sandbox again.
+
     For a custom secret, send `custom` with the value. `custom` sets the
     hosts that get the value, the places of a request where the value
     goes, and the guest variables that hold the placeholder. A PUT with
@@ -135,6 +139,10 @@ def sync(
 
      For a built-in service, send only `value`.
 
+    The daemon gives a credential that is new for a running sandbox to
+    the sandbox. `sandboxes` in the answer tells which sandboxes use the
+    secret, and if you must start the agent or the sandbox again.
+
     For a custom secret, send `custom` with the value. `custom` sets the
     hosts that get the value, the places of a request where the value
     goes, and the guest variables that hold the placeholder. A PUT with
@@ -189,6 +197,10 @@ async def asyncio_detailed(
     """Set a secret. The daemon puts the value in the keychain.
 
      For a built-in service, send only `value`.
+
+    The daemon gives a credential that is new for a running sandbox to
+    the sandbox. `sandboxes` in the answer tells which sandboxes use the
+    secret, and if you must start the agent or the sandbox again.
 
     For a custom secret, send `custom` with the value. `custom` sets the
     hosts that get the value, the places of a request where the value
@@ -247,6 +259,10 @@ async def asyncio(
     """Set a secret. The daemon puts the value in the keychain.
 
      For a built-in service, send only `value`.
+
+    The daemon gives a credential that is new for a running sandbox to
+    the sandbox. `sandboxes` in the answer tells which sandboxes use the
+    secret, and if you must start the agent or the sandbox again.
 
     For a custom secret, send `custom` with the value. `custom` sets the
     hosts that get the value, the places of a request where the value

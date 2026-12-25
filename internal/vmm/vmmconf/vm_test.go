@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
@@ -20,14 +22,14 @@ func sampleKrun(dir string) *Config {
 		Hostname:   "demo-app",
 		RuntimeDir: filepath.Join(dir, "run/sb/0123456789ab"),
 		DataDir:    data,
-		InitPath:   "/usr/lib/sandpit/sandpit-init",
+		InitPath:   hosttest.Path("/usr/lib/sandpit/sandpit-init"),
 		Plan:       userns.Plan{Rootless: true, HostUID: 1000, HostGID: 1000},
 		AgentUID:   1000,
 		AgentGID:   1000,
 		Kind:       KindLibkrun,
 		VM: &VM{
-			Libkrun:   "/usr/lib/sandpit/libkrun.so.1",
-			Libkrunfw: "/usr/lib/sandpit/libkrunfw.so.5",
+			Libkrun:   hosttest.Path("/usr/lib/sandpit/libkrun.so.1"),
+			Libkrunfw: hosttest.Path("/usr/lib/sandpit/libkrunfw.so.5"),
 			CPUs:      2,
 			MemoryMiB: 1024,
 			BootDir:   filepath.Join(data, GuestFilesDir),
@@ -35,7 +37,7 @@ func sampleKrun(dir string) *Config {
 				{ID: "base", Path: filepath.Join(dir, "data/templates/disks/abc.img"), ReadOnly: true},
 				{ID: "rw", Path: filepath.Join(data, "rw.img")},
 			},
-			Shares: []vmspec.Share{{Tag: "workspace", Path: "/home/me/app"}},
+			Shares: []vmspec.Share{{Tag: "workspace", Path: hosttest.Path("/home/me/app")}},
 			MAC:    "5a:94:ef:e4:0c:de",
 		},
 	}
@@ -43,7 +45,7 @@ func sampleKrun(dir string) *Config {
 
 func TestKrunRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	c := sampleKrun(dir)
+	c := sampleKrun(shortRoot())
 	c.VM.VsockPort = 2000
 	c.VM.SeccompLog = true
 	p := filepath.Join(dir, ConfigFile)
@@ -66,6 +68,9 @@ func TestKrunRoundTrip(t *testing.T) {
 			t.Errorf("vmm.json has no %s:\n%s", want, data)
 		}
 	}
+	if runtime.GOOS == "windows" {
+		return // The gVisor backend is only for Linux, and Validate refuses the paths of Windows.
+	}
 	// An old gVisor file has no kind and no vm section.
 	g := sample(dir)
 	if err := g.Write(p); err != nil {
@@ -81,7 +86,7 @@ func TestKrunRoundTrip(t *testing.T) {
 }
 
 func TestValidateKind(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortRoot()
 	tests := []struct {
 		name   string
 		change func(*Config)
@@ -98,13 +103,13 @@ func TestValidateKind(t *testing.T) {
 		{"no init", func(c *Config) { c.InitPath = "" }, "init_path"},
 		{"relative libkrun", func(c *Config) { c.VM.Libkrun = "libkrun.so.1" }, "vm.libkrun"},
 		{"no libkrunfw", func(c *Config) { c.VM.Libkrunfw = "" }, "vm.libkrunfw"},
-		{"lower dir", func(c *Config) { c.LowerDir = "/a" }, "gVisor helper"},
-		{"runsc", func(c *Config) { c.Runsc.Path = "/usr/bin/runsc" }, "gVisor helper"},
+		{"lower dir", func(c *Config) { c.LowerDirs = []string{hosttest.Path("/a")} }, "gVisor helper"},
+		{"runsc", func(c *Config) { c.Runsc.Path = hosttest.Path("/usr/bin/runsc") }, "gVisor helper"},
 		{"runsc flags", func(c *Config) { c.Runsc.ExtraFlags = []string{"--debug"} }, "gVisor helper"},
 		{"no cgroups", func(c *Config) { c.NoCgroups = true }, "gVisor helper"},
 		{"mounts", func(c *Config) { c.Mounts = sample(dir).Mounts }, "vm.shares"},
 		{"shadows", func(c *Config) { c.Shadows = sample(dir).Shadows }, "vm.shares"},
-		{"kernel", func(c *Config) { c.VM.Kernel = "/boot/vmlinux" }, "vm.kernel"},
+		{"kernel", func(c *Config) { c.VM.Kernel = hosttest.Path("/boot/vmlinux") }, "vm.kernel"},
 		{"mtu", func(c *Config) { c.MTU = 100 }, "MTU"},
 		{"agent", func(c *Config) { c.AgentGID = -1 }, "agent"},
 		{"cpus", func(c *Config) { c.VM.CPUs = 0 }, "CPUs"},
@@ -114,7 +119,7 @@ func TestValidateKind(t *testing.T) {
 		{"share tag", func(c *Config) { c.VM.Shares[0].Tag = "" }, "shares[0]"},
 		{"mac", func(c *Config) { c.VM.MAC = "5A:94:EF:E4:0C:DE" }, "MAC"},
 		{"gateway mac", func(c *Config) { c.VM.MAC = "5a:94:ef:e4:0c:dd" }, "gateway"},
-		{"long socket", func(c *Config) { c.RuntimeDir = "/" + strings.Repeat("r", 100) }, "too long"},
+		{"long socket", func(c *Config) { c.RuntimeDir = hosttest.Path("/") + strings.Repeat("r", 100) }, "too long"},
 	}
 	for _, tt := range tests {
 		c := sampleKrun(dir)
@@ -140,7 +145,7 @@ func TestValidateKind(t *testing.T) {
 }
 
 func TestVMSpec(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortRoot()
 	c := sampleKrun(dir)
 	vm, err := c.VMSpec(7, 8)
 	if err != nil {
@@ -206,14 +211,13 @@ func sampleVZ(dir string) *Config {
 	c := sampleKrun(dir)
 	c.Kind = KindVZ
 	c.VM.Libkrun, c.VM.Libkrunfw = "", ""
-	c.VM.Kernel = "/usr/local/lib/sandpit/Image"
+	c.VM.Kernel = hosttest.Path("/usr/local/lib/sandpit/Image")
 	return c
 }
 
 func TestVZRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	c := sampleVZ(dir)
-	p := filepath.Join(dir, ConfigFile)
+	c := sampleVZ(shortRoot())
+	p := filepath.Join(t.TempDir(), ConfigFile)
 	if err := c.Write(p); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +238,7 @@ func TestVZRoundTrip(t *testing.T) {
 }
 
 func TestValidateVZ(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortRoot()
 	tests := []struct {
 		name   string
 		change func(*Config)
@@ -243,8 +247,8 @@ func TestValidateVZ(t *testing.T) {
 		{"no vm", func(c *Config) { c.VM = nil }, "vz helper needs a vm section"},
 		{"no kernel", func(c *Config) { c.VM.Kernel = "" }, "vm.kernel"},
 		{"relative kernel", func(c *Config) { c.VM.Kernel = "Image" }, "vm.kernel"},
-		{"libkrun", func(c *Config) { c.VM.Libkrun = "/usr/lib/sandpit/libkrun.so.1" }, "libkrun helper"},
-		{"libkrunfw", func(c *Config) { c.VM.Libkrunfw = "/usr/lib/sandpit/libkrunfw.so.5" }, "libkrun helper"},
+		{"libkrun", func(c *Config) { c.VM.Libkrun = hosttest.Path("/usr/lib/sandpit/libkrun.so.1") }, "libkrun helper"},
+		{"libkrunfw", func(c *Config) { c.VM.Libkrunfw = hosttest.Path("/usr/lib/sandpit/libkrunfw.so.5") }, "libkrun helper"},
 		{"seccomp log", func(c *Config) { c.VM.SeccompLog = true }, "seccomp"},
 		{"runsc", func(c *Config) { c.Runsc.Platform = "systrap" }, "gVisor helper"},
 		{"mounts", func(c *Config) { c.Mounts = sample(dir).Mounts }, "vm.shares"},
@@ -253,7 +257,7 @@ func TestValidateVZ(t *testing.T) {
 		{"no init", func(c *Config) { c.InitPath = "" }, "init_path"},
 		{"agent", func(c *Config) { c.AgentUID = -1 }, "agent"},
 		{"cpus", func(c *Config) { c.VM.CPUs = 0 }, "CPUs"},
-		{"long socket", func(c *Config) { c.RuntimeDir = "/" + strings.Repeat("r", 100) }, "too long"},
+		{"long socket", func(c *Config) { c.RuntimeDir = hosttest.Path("/") + strings.Repeat("r", 100) }, "too long"},
 	}
 	for _, tt := range tests {
 		c := sampleVZ(dir)
@@ -291,8 +295,7 @@ func TestVZProbeResultOK(t *testing.T) {
 
 // shortRoot returns a short absolute folder for configurations that the
 // test only validates: Validate does not open files, and a temporary
-// folder on Windows is too long for the socket paths of an openvmm
-// helper.
+// folder on Windows is too long for the socket paths of a helper.
 func shortRoot() string {
 	return filepath.VolumeName(os.TempDir()) + string(filepath.Separator) + "sp"
 }
@@ -361,7 +364,7 @@ func TestValidateOpenVMM(t *testing.T) {
 		{"libkrunfw", func(c *Config) { c.VM.Libkrunfw = c.InitPath }, "libkrun helper"},
 		{"seccomp log", func(c *Config) { c.VM.SeccompLog = true }, "seccomp"},
 		{"runsc", func(c *Config) { c.Runsc.Platform = "systrap" }, "gVisor helper"},
-		{"lower dir", func(c *Config) { c.LowerDir = c.DataDir }, "gVisor helper"},
+		{"lower dir", func(c *Config) { c.LowerDirs = []string{c.DataDir} }, "gVisor helper"},
 		{"mounts", func(c *Config) { c.Mounts = sample(dir).Mounts }, "vm.shares"},
 		{"small mtu", func(c *Config) { c.MTU = 500 }, "MTU"},
 		{"large mtu", func(c *Config) { c.MTU = 9000 }, "MTU"},

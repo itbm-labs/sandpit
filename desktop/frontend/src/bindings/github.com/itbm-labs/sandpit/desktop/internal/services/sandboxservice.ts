@@ -19,6 +19,15 @@ import * as api$0 from "../../../pkg/api/models.js";
 import * as $models from "./models.js";
 
 /**
+ * Agents returns the agents that a new sandbox can use: the built-in agents
+ * and the agent files of the user. It returns an empty list for an older
+ * daemon, which has only the built-in agents.
+ */
+export function Agents(): $CancellablePromise<$models.AgentChoice[] | null> {
+    return $Call.ByID(107388899);
+}
+
+/**
  * Apply applies or discards changes of a sandbox in review mode.
  */
 export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<api$0.ReviewApplyResult | null> {
@@ -26,10 +35,39 @@ export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<a
 }
 
 /**
+ * CancelCheckpoint cancels the operation op of CreateCheckpoint,
+ * RestoreCheckpoint or Fork. Wait then fails with the code conflict, and the
+ * sandbox is as before.
+ */
+export function CancelCheckpoint(op: string): $CancellablePromise<void> {
+    return $Call.ByID(3358420133, op);
+}
+
+/**
+ * Checkpoints returns the checkpoints of a sandbox, the oldest first.
+ */
+export function Checkpoints(id: string): $CancellablePromise<api$0.Checkpoint[] | null> {
+    return $Call.ByID(4171457616, id);
+}
+
+/**
  * Create creates a sandbox. It returns the operation; give its ID to Wait.
+ * 
+ * The daemon refuses a workspace or a mount that is the home folder of the
+ * user, that holds it, or that has keys or logins. Create then asks the user
+ * in a native dialog. The front end cannot accept such a folder: Create
+ * ignores its allow_sensitive_folders.
  */
 export function Create(req: api$0.SandboxCreate): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(2938757305, req);
+}
+
+/**
+ * CreateCheckpoint makes a checkpoint of a sandbox. It returns the
+ * operation; give its ID to Wait.
+ */
+export function CreateCheckpoint(id: string, req: api$0.CheckpointCreate): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2482629683, id, req);
 }
 
 /**
@@ -39,6 +77,24 @@ export function Create(req: api$0.SandboxCreate): $CancellablePromise<api$0.Oper
  */
 export function Diff(id: string, paths: string[] | null, stat: boolean): $CancellablePromise<api$0.ReviewDiff | null> {
     return $Call.ByID(3674852918, id, paths, stat);
+}
+
+/**
+ * DiffCheckpoint returns the changes from a checkpoint to another one. An
+ * empty to selects the state of now. With patch, the answer also has the
+ * patch of the workspace.
+ */
+export function DiffCheckpoint(id: string, checkpoint: string, to: string, patch: boolean): $CancellablePromise<api$0.CheckpointDiff | null> {
+    return $Call.ByID(294615848, id, checkpoint, to, patch);
+}
+
+/**
+ * Fork makes a new sandbox from the state of a sandbox or of one of its
+ * checkpoints. It returns the operation; give its ID to Wait. The path of the
+ * new workspace can start with "~", for the home folder.
+ */
+export function Fork(id: string, req: api$0.SandboxFork): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(1069637605, id, req);
 }
 
 /**
@@ -56,10 +112,23 @@ export function List(): $CancellablePromise<$models.SandboxRow[] | null> {
 }
 
 /**
+ * Logs returns the last lines of the output of the agent and of the log of
+ * the helper process, sorted by time, as "sandpit logs" does. source is
+ * "agent" or "helper", or "" for both. The daemon keeps the logs after a
+ * stop.
+ * 
+ * To follow the logs, call Logs again: its last lines are the ones that are
+ * on the terminal of the agent now, and a stream does not have them.
+ */
+export function Logs(id: string, source: string, tail: number): $CancellablePromise<$models.SandboxLogs | null> {
+    return $Call.ByID(3710659026, id, source, tail);
+}
+
+/**
  * OpenEditor opens a sandbox in the editor of the preferences:
  * 
  *   - When the preference editor_remote is on (the default) and the editor
- *     is VS Code (code) or Cursor (cursor), or the automatic choice finds
+ *     is one of opener.SSHEditors, or the automatic choice finds
  *     one of them, the editor opens the working folder in the sandbox over
  *     SSH. The app writes the SSH files of package editor, asks in a
  *     native dialog before it adds the Include line to ~/.ssh/config,
@@ -104,6 +173,16 @@ export function OpenPort(id: string, hostIP: string, hostPort: number): $Cancell
 }
 
 /**
+ * OpenPullRequest pushes the branch of a preview with the Git credentials of
+ * the user, and opens the pull request. It first asks the user in a native
+ * dialog. When the sandbox has other work than the preview, or when a remote
+ * has another URL, it pushes nothing.
+ */
+export function OpenPullRequest(preview: string, text: $models.PullRequestText): $CancellablePromise<$models.PullRequestResult | null> {
+    return $Call.ByID(278093283, preview, text);
+}
+
+/**
  * Patch returns the unified diff of the changes of a sandbox in review
  * mode. contextLines is the number of context lines, from 0 to 100; a
  * negative number gives the default of the daemon. The patch is at most
@@ -132,6 +211,15 @@ export function Ports(id: string): $CancellablePromise<api$0.Port[] | null> {
 }
 
 /**
+ * PreparePullRequest makes a branch in the repository of the user from the
+ * work of a sandbox, and returns what a pull request with it has. It pushes
+ * nothing, and it does not change the files of the user.
+ */
+export function PreparePullRequest(id: string, src: $models.PullRequestSource): $CancellablePromise<$models.PullRequestPreview | null> {
+    return $Call.ByID(709365400, id, src);
+}
+
+/**
  * PublishPort publishes a port of a sandbox on the host.
  */
 export function PublishPort(id: string, p: api$0.Port): $CancellablePromise<api$0.Port | null> {
@@ -147,10 +235,54 @@ export function Remove(id: string, force: boolean): $CancellablePromise<api$0.Op
 }
 
 /**
- * Start starts a sandbox.
+ * RemoveCheckpoint removes a checkpoint and returns it.
+ */
+export function RemoveCheckpoint(id: string, checkpoint: string): $CancellablePromise<api$0.Checkpoint | null> {
+    return $Call.ByID(2871344563, id, checkpoint);
+}
+
+/**
+ * RemoveWithWorktree removes a sandbox and the Git worktree that is its
+ * workspace. The daemon refuses it when the removal of the worktree loses
+ * work, also with force.
+ */
+export function RemoveWithWorktree(id: string, force: boolean): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2591105840, id, force);
+}
+
+/**
+ * RestoreCheckpoint puts a sandbox back to a checkpoint. It returns the
+ * operation; give its ID to Wait. The daemon first keeps the state of now in
+ * a new checkpoint.
+ */
+export function RestoreCheckpoint(id: string, checkpoint: string, req: api$0.CheckpointRestore): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(385881415, id, checkpoint, req);
+}
+
+/**
+ * SaveLogs writes all lines of the logs of a sandbox to a file that the user
+ * selects in a native dialog, and returns the path of the file. It returns
+ * "" when the user cancels. Only the user can read the file, because the
+ * output of an agent can have secrets.
+ */
+export function SaveLogs(id: string, source: string): $CancellablePromise<string> {
+    return $Call.ByID(3049815223, id, source);
+}
+
+/**
+ * Start starts a sandbox and its agent.
  */
 export function Start(id: string): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(3232411883, id);
+}
+
+/**
+ * StartToContinue starts a sandbox with no agent session. The front end then
+ * calls TerminalService.Continue, which starts the agent with its last
+ * conversation.
+ */
+export function StartToContinue(id: string): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2149954015, id);
 }
 
 /**

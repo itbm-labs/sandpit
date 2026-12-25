@@ -47,7 +47,7 @@ import (
 //     sandbox.
 //   - When no value changes, the guest agent does not write the file.
 //   - A file that is not a JSON object, or that has more than
-//     guestproto.MaxAgentFileSize bytes before or after the merge, does not
+//     guestproto.MaxAgentFileData bytes before or after the merge, does not
 //     change. The guest agent reports an error.
 //
 // With AgentFile.Under, the merge keys go into the JSON object at that
@@ -79,6 +79,25 @@ import (
 // block, or a key line after the block (it would belong to the last table
 // of the block) stops the merge with an error.
 //
+// AgentFile.Rule gives the values that Sandpit writes only for a first
+// start, for example the answers to the first questions of an agent:
+//
+//   - guestproto.AgentFileRuleDefaults: a value of the user stays. The guest
+//     agent adds the keys that the file does not have, also in the objects
+//     of the file, at each depth. It adds the missing items to an array,
+//     but not an item that another array of the same object has: Claude
+//     Code keeps its approved and its rejected API keys in two such arrays.
+//     It replaces a text value of AgentFile.Owned, because Sandpit wrote
+//     it. In a TOML file, it adds a table only when the file has no such
+//     table, in the block or outside of it.
+//   - guestproto.AgentFileRuleCreate: the guest agent writes a file that
+//     does not exist, and does not read or change a file that exists.
+//
+// With AgentFile.Marker and AgentFile.Owned, the file belongs to Sandpit
+// when a top-level key holds a value of AgentFile.Owned or a value with the
+// marker. The guest agent then replaces all merge keys, for example when a
+// login takes the place of an API key.
+//
 // The guest agent writes the files for the agent user. sandpit-init runs
 // as root, so it does each step relative to an open folder and refuses
 // symbolic links at each step (O_NOFOLLOW). Each folder on the path must
@@ -96,6 +115,7 @@ import (
 func init() {
 	registerFeature(guestproto.FeatureAgentFiles)
 	registerFeature(guestproto.FeatureAgentFiles2)
+	registerFeature(guestproto.FeatureAgentFiles3)
 }
 
 // agentFilesMu makes the writes of agent files one at a time.
@@ -186,9 +206,9 @@ var (
 	errAgentFileLink     = errors.New("the file is a symbolic link")
 	errAgentFileNotReg   = errors.New("the file is not a regular file")
 	errAgentFileOwner    = errors.New("the file belongs to another user")
-	errAgentFileTooLarge = fmt.Errorf("the file has more than %d bytes", guestproto.MaxAgentFileSize)
+	errAgentFileTooLarge = fmt.Errorf("the file has more than %d bytes", guestproto.MaxAgentFileData)
 	errAgentFileNotJSON  = errors.New("the file is not a JSON object")
-	errAgentFileMerged   = fmt.Errorf("the merged file has more than %d bytes", guestproto.MaxAgentFileSize)
+	errAgentFileMerged   = fmt.Errorf("the merged file has more than %d bytes", guestproto.MaxAgentFileData)
 	errAgentFileUnder    = errors.New("the value at the merge location is not a valid JSON object")
 	errAgentFileNotTOML  = errors.New("the file is not TOML that the guest agent can read")
 	errAgentFileBlock    = errors.New("the Sandpit block of the file is not valid")
@@ -232,6 +252,9 @@ func writeAgentFileIn(home string, uid, gid int, f guestproto.AgentFile) (agentF
 		}
 	}
 	name := path.Base(f.Path)
+	if f.Rule == guestproto.AgentFileRuleCreate {
+		return createAgentFile(dirfd, name, uid, gid, f)
+	}
 	old, perm, exists, err := readAgentFile(dirfd, name, uid)
 	if err != nil {
 		return 0, nil, err
@@ -246,10 +269,49 @@ func writeAgentFileIn(home string, uid, gid int, f guestproto.AgentFile) (agentF
 	case !exists:
 		perm = 0o600
 	}
-	if err := replaceAgentFile(dirfd, name, m.out, perm, uid, gid); err != nil {
+	if err := replaceAgentFile(dirfd, name, m.out, perm, uid, gid, false); err != nil {
 		return 0, nil, err
 	}
 	return agentFileWritten, m.kept, nil
+}
+
+// createAgentFile writes the file name of the rule
+// guestproto.AgentFileRuleCreate in the folder dirfd, when there is no such
+// name. It does not open a file that exists.
+func createAgentFile(dirfd int, name string, uid, gid int, f guestproto.AgentFile) (agentFileResult, []string, error) {
+	var st unix.Stat_t
+	switch err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case err == nil:
+		return agentFileUnchanged, nil, nil
+	case !errors.Is(err, unix.ENOENT):
+		return 0, nil, fmt.Errorf("examine the file: %w", err)
+	}
+	out, err := encodeJSONObject(sortedMembers(f.Merge))
+	if err != nil {
+		return 0, nil, err
+	}
+	perm := f.Mode
+	if perm == 0 {
+		perm = 0o600
+	}
+	switch err := replaceAgentFile(dirfd, name, out, perm, uid, gid, true); {
+	case errors.Is(err, unix.EEXIST):
+		// Another process made the file after the check.
+		return agentFileUnchanged, nil, nil
+	case err != nil:
+		return 0, nil, err
+	}
+	return agentFileWritten, nil, nil
+}
+
+// sortedMembers returns the merge keys and values, sorted by key.
+func sortedMembers(merge map[string]json.RawMessage) []jsonMember {
+	out := make([]jsonMember, 0, len(merge))
+	for k, v := range merge {
+		out = append(out, jsonMember{key: k, value: v})
+	}
+	slices.SortFunc(out, func(a, b jsonMember) int { return strings.Compare(a.key, b.key) })
+	return out
 }
 
 // openAgentHome opens the home folder. It refuses a symbolic link and a
@@ -275,6 +337,19 @@ func openAgentHome(home string, uid int) (int, error) {
 // does not exist, it makes it with mode 0700 for uid and gid. It refuses
 // a symbolic link and a folder of another user than uid or root.
 func openAgentDir(dirfd int, name string, uid, gid int) (int, error) {
+	fd, err := openOrMakeDir(dirfd, name, uid, gid)
+	if err != nil {
+		return -1, err
+	}
+	if err := checkAgentDirOwner(fd, uid); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+// openOrMakeDir is openAgentDir with no check of the owner of the folder.
+func openOrMakeDir(dirfd int, name string, uid, gid int) (int, error) {
 	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	fd, err := unix.Openat(dirfd, name, flags, 0)
 	made := false
@@ -303,10 +378,6 @@ func openAgentDir(dirfd int, name string, uid, gid int) (int, error) {
 			}
 		}
 	}
-	if err := checkAgentDirOwner(fd, uid); err != nil {
-		unix.Close(fd)
-		return -1, err
-	}
 	return fd, nil
 }
 
@@ -325,7 +396,7 @@ func checkAgentDirOwner(fd, uid int) error {
 // readAgentFile reads the file name in the folder dirfd. It returns the
 // data, the permission bits and whether the file exists. It refuses a
 // symbolic link, a file that is not a regular file, a file of another
-// user than uid, and a file of more than guestproto.MaxAgentFileSize
+// user than uid, and a file of more than guestproto.MaxAgentFileData
 // bytes.
 func readAgentFile(dirfd int, name string, uid int) ([]byte, uint32, bool, error) {
 	var st unix.Stat_t
@@ -358,11 +429,11 @@ func readAgentFile(dirfd int, name string, uid int) ([]byte, uint32, bool, error
 	if err := checkAgentFileStat(&st, uid); err != nil {
 		return nil, 0, false, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, guestproto.MaxAgentFileSize+1))
+	data, err := io.ReadAll(io.LimitReader(file, guestproto.MaxAgentFileData+1))
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("read the file: %w", err)
 	}
-	if len(data) > guestproto.MaxAgentFileSize {
+	if len(data) > guestproto.MaxAgentFileData {
 		return nil, 0, false, errAgentFileTooLarge
 	}
 	return data, st.Mode & 0o777, true, nil
@@ -370,7 +441,7 @@ func readAgentFile(dirfd int, name string, uid int) ([]byte, uint32, bool, error
 
 // checkAgentFileStat refuses a symbolic link, a file that is not a
 // regular file, a file of another user than uid, and a file of more than
-// guestproto.MaxAgentFileSize bytes.
+// guestproto.MaxAgentFileData bytes.
 func checkAgentFileStat(st *unix.Stat_t, uid int) error {
 	switch st.Mode & unix.S_IFMT {
 	case unix.S_IFREG:
@@ -382,15 +453,16 @@ func checkAgentFileStat(st *unix.Stat_t, uid int) error {
 	if int(st.Uid) != uid {
 		return errAgentFileOwner
 	}
-	if st.Size > guestproto.MaxAgentFileSize {
+	if st.Size > guestproto.MaxAgentFileData {
 		return errAgentFileTooLarge
 	}
 	return nil
 }
 
 // replaceAgentFile writes data to a temporary file in the folder dirfd,
-// gives it to uid and gid with the mode perm, and renames it to name.
-func replaceAgentFile(dirfd int, name string, data []byte, perm uint32, uid, gid int) error {
+// gives it to uid and gid with the mode perm, and renames it to name. With
+// noReplace, a file with the name stays, and the error is unix.EEXIST.
+func replaceAgentFile(dirfd int, name string, data []byte, perm uint32, uid, gid int, noReplace bool) error {
 	var rnd [8]byte
 	_, _ = rand.Read(rnd[:])
 	tmp := ".sandpit-agent-file-" + hex.EncodeToString(rnd[:])
@@ -412,7 +484,14 @@ func replaceAgentFile(dirfd int, name string, data []byte, perm uint32, uid, gid
 	if cerr := file.Close(); werr == nil {
 		werr = cerr
 	}
-	if werr == nil {
+	switch {
+	case werr != nil:
+	case noReplace:
+		// A link never replaces a file, and each file system of a guest
+		// has it. The temporary name goes in both cases.
+		werr = unix.Linkat(dirfd, tmp, dirfd, name, 0)
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+	default:
 		werr = unix.Renameat(dirfd, tmp, dirfd, name)
 	}
 	if werr != nil {
@@ -452,7 +531,7 @@ func mergeAgentFile(old []byte, exists bool, f guestproto.AgentFile) ([]byte, ag
 // mergeAgentFileKeys is mergeAgentFile. It also returns the merge keys
 // whose entries stay.
 func mergeAgentFileKeys(old []byte, exists bool, f guestproto.AgentFile) (agentFileMerge, error) {
-	if exists && len(old) > guestproto.MaxAgentFileSize {
+	if exists && len(old) > guestproto.MaxAgentFileData {
 		return agentFileMerge{}, errAgentFileTooLarge
 	}
 	var (
@@ -467,7 +546,7 @@ func mergeAgentFileKeys(old []byte, exists bool, f guestproto.AgentFile) (agentF
 	if err != nil {
 		return agentFileMerge{}, err
 	}
-	if m.res == agentFileWritten && len(m.out) > guestproto.MaxAgentFileSize {
+	if m.res == agentFileWritten && len(m.out) > guestproto.MaxAgentFileData {
 		return agentFileMerge{}, errAgentFileMerged
 	}
 	return m, nil
@@ -550,6 +629,11 @@ func mergeJSONAt(members []jsonMember, under []string, f guestproto.AgentFile) (
 // an owned prefix, it changes only the entries of Sandpit.
 func mergeJSONEntries(members []jsonMember, f guestproto.AgentFile) ([]jsonMember, jsonMergeState, error) {
 	var st jsonMergeState
+	if f.Rule == guestproto.AgentFileRuleDefaults {
+		out, changed, err := mergeJSONDefaults(members, sortedMembers(f.Merge), f.Owned)
+		return out, jsonMergeState{changed: changed}, err
+	}
+	ownFile := ownedJSONFile(members, f)
 	index := make(map[string]int, len(members))
 	for i, m := range members {
 		index[m.key] = i
@@ -575,7 +659,7 @@ func mergeJSONEntries(members []jsonMember, f guestproto.AgentFile) ([]jsonMembe
 				st.changed = true
 			case f.KeepIfSet:
 				// Keep the value that the file has.
-			case f.Marker != "" && !hasJSONMarker(members[i].value, f.Marker):
+			case f.Marker != "" && !ownFile && !hasJSONMarker(members[i].value, f.Marker):
 				return members, jsonMergeState{keptFile: true}, nil
 			default:
 				members[i].value = v
@@ -616,6 +700,130 @@ func mergeJSONEntries(members []jsonMember, f guestproto.AgentFile) ([]jsonMembe
 	return members, st, nil
 }
 
+// mergeJSONDefaults adds the values of add to the object members when the
+// object does not have them (see guestproto.AgentFileRuleDefaults). owned
+// holds the text values that it replaces. It tells if it changed a value.
+func mergeJSONDefaults(members, add []jsonMember, owned []string) ([]jsonMember, bool, error) {
+	changed := false
+	for _, a := range add {
+		i := slices.IndexFunc(members, func(m jsonMember) bool { return m.key == a.key })
+		has := i >= 0 && !isJSONNull(members[i].value)
+		value := a.value
+		switch {
+		case isJSONArray(a.value) && (!has || isJSONArray(members[i].value)):
+			var old json.RawMessage
+			if has {
+				old = members[i].value
+			}
+			out, more, err := addJSONItems(members, a.key, old, a.value)
+			if err != nil {
+				return nil, false, err
+			}
+			if !more {
+				continue
+			}
+			value = out
+		case !has:
+		case isJSONObject(a.value) && isJSONObject(members[i].value):
+			old, err := decodeJSONObject(members[i].value)
+			if err != nil {
+				return nil, false, err
+			}
+			inner, err := decodeJSONObject(a.value)
+			if err != nil {
+				return nil, false, err
+			}
+			old, more, err := mergeJSONDefaults(old, inner, owned)
+			if err != nil {
+				return nil, false, err
+			}
+			if !more {
+				continue
+			}
+			if value, err = compactJSONObject(old); err != nil {
+				return nil, false, err
+			}
+		case ownedJSONText(members[i].value, owned) && !jsonEqual(members[i].value, a.value):
+		default:
+			// The value of the user stays.
+			continue
+		}
+		if i >= 0 {
+			members[i].value = value
+		} else {
+			members = append(members, jsonMember{key: a.key, value: value})
+		}
+		changed = true
+	}
+	return members, changed, nil
+}
+
+// addJSONItems adds the items of the array add to the array old (nil for
+// no array) of the key key of an object. It leaves out an item that old or
+// another array of the object has. It tells if it added an item, or if it
+// makes a new array for an empty add.
+func addJSONItems(members []jsonMember, key string, old, add json.RawMessage) (json.RawMessage, bool, error) {
+	var items, more []json.RawMessage
+	if old != nil && json.Unmarshal(old, &items) != nil {
+		return nil, false, errAgentFileNotJSON
+	}
+	if json.Unmarshal(add, &more) != nil {
+		return nil, false, errAgentFileNotJSON
+	}
+	others := slices.Clone(items)
+	for _, m := range members {
+		if m.key == key || !isJSONArray(m.value) {
+			continue
+		}
+		var list []json.RawMessage
+		if json.Unmarshal(m.value, &list) != nil {
+			return nil, false, errAgentFileNotJSON
+		}
+		others = append(others, list...)
+	}
+	added := false
+	for _, v := range more {
+		if slices.ContainsFunc(others, func(o json.RawMessage) bool { return jsonEqual(o, v) }) {
+			continue
+		}
+		items, others, added = append(items, v), append(others, v), true
+	}
+	if !added && (old != nil || len(more) > 0) {
+		return nil, false, nil
+	}
+	var buf bytes.Buffer
+	buf.WriteByte('[')
+	for i, v := range items {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(v)
+	}
+	buf.WriteByte(']')
+	return buf.Bytes(), true, nil
+}
+
+// ownedJSONFile tells if the file with the top-level keys members belongs
+// to Sandpit: f has Owned values and a Marker, and a key of the file holds
+// one of the values or a value with the marker.
+func ownedJSONFile(members []jsonMember, f guestproto.AgentFile) bool {
+	if len(f.Owned) == 0 || f.Marker == "" {
+		return false
+	}
+	return slices.ContainsFunc(members, func(m jsonMember) bool {
+		return hasJSONMarker(m.value, f.Marker) || ownedJSONText(m.value, f.Owned)
+	})
+}
+
+// ownedJSONText tells if the raw value is one of the texts of owned.
+func ownedJSONText(v json.RawMessage, owned []string) bool {
+	var s string
+	if len(owned) == 0 || json.Unmarshal(v, &s) != nil || isJSONNull(v) {
+		return false
+	}
+	return slices.Contains(owned, s)
+}
+
 // ownedJSONValue tells if the raw value belongs to Sandpit: a string that
 // starts with prefix, or an object with such a string as the value of a
 // key.
@@ -640,6 +848,12 @@ func ownedJSONValue(v json.RawMessage, prefix string) bool {
 func isJSONObject(v json.RawMessage) bool {
 	t := bytes.TrimSpace(v)
 	return len(t) > 0 && t[0] == '{'
+}
+
+// isJSONArray tells if the raw value starts as a JSON array.
+func isJSONArray(v json.RawMessage) bool {
+	t := bytes.TrimSpace(v)
+	return len(t) > 0 && t[0] == '['
 }
 
 // decodeJSONObject decodes the top-level keys of a JSON object in their
@@ -1102,7 +1316,7 @@ func unquoteTOMLBasic(s string) (string, bool) {
 		if i+n >= len(s) {
 			return "", false
 		}
-		v, err := strconv.ParseUint(s[i+1:i+1+n], 16, 32)
+		v, err := strconv.ParseUint(s[i+1:i+1+n], 16, 31)
 		if err != nil || !utf8.ValidRune(rune(v)) {
 			return "", false
 		}
@@ -1134,7 +1348,14 @@ func mergeTOMLFile(old []byte, exists bool, f guestproto.AgentFile) (agentFileMe
 		return agentFileMerge{}, err
 	}
 	under := f.UnderPath()
-	all, conflict := tomlConflicts(lines, begin, end, under)
+	defaults := f.Rule == guestproto.AgentFileRuleDefaults
+	from, to := begin, end
+	if defaults {
+		// A table of the user can be in the block too: Codex puts its own
+		// tables next to the tables that it finds.
+		from, to = -1, -1
+	}
+	all, conflict := tomlConflicts(lines, from, to, under)
 	var pre []string
 	var entries []tomlEntry
 	if begin >= 0 {
@@ -1168,6 +1389,9 @@ func mergeTOMLFile(old []byte, exists bool, f guestproto.AgentFile) (agentFileMe
 	for _, k := range keys {
 		v := f.Merge[k]
 		table := append(slices.Clip(under), k)
+		if defaults && (all || conflict[k]) {
+			continue
+		}
 		at := -1
 		next := entries[:0:0]
 		for _, e := range entries {

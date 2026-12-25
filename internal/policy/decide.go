@@ -100,9 +100,9 @@ func (t *target) String() string {
 // eachRule calls fn for each rule that applies to the sandbox: the
 // organisation rules, the user, approval and env rules, the template rules
 // of the sandbox, then the rules of the preset that applies. No preset
-// applies to a sandbox with kit rules. The kit rules are not in the list:
-// see kit.go. For a group rule, it calls fn for each part of the rule. It
-// stops when fn returns false.
+// applies to a sandbox whose kit rules replace it. The kit rules are not in
+// the list: see kit.go. For a group rule, it calls fn for each part of the
+// rule. It stops when fn returns false.
 func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 	if st.org != nil {
 		for _, r := range st.org.rules {
@@ -123,7 +123,7 @@ func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 			}
 		}
 	}
-	if st.effectivePreset() == PresetBalanced && st.kitOf(sandbox) == nil {
+	if st.effectivePreset() == PresetBalanced && !st.kitOf(sandbox).replacesPreset() {
 		for _, r := range balancedPreset().rules {
 			if !fn(r) {
 				return
@@ -622,13 +622,16 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 	}
 
 	// 6. The default of the preset, or the default deny of the kits.
-	if k != nil {
+	if k.replacesPreset() {
 		d := e.kitDefault(st, k, &req, &t)
 		if d.Action == Deny && bounded != nil {
 			return boundedDeny(bounded, &t, &req)
 		}
 		return d
 	}
+	// With added kit rules, no one is asked in the install phase, so that
+	// the install cannot wait for a person.
+	installing := k != nil && k.phase == KitPhaseInstall
 	preset := st.effectivePreset()
 	switch {
 	case preset == PresetAllowAll:
@@ -638,25 +641,28 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 			Rule:   ptr(cloneRule(allowAllRule)),
 			Reason: fmt.Sprintf("The allow-all preset allows %s.", dest),
 		}
-		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
-	case e.approvalsOn(st):
+		dt := dialTarget(&t, d)
+		return k.markHTTP(dt, e.narrow(st, &req, dt, forms, d))
+	case e.approvalsOn(st) && !installing:
 		d := Decision{
 			Action: Ask,
 			RuleID: RulePresetDefault,
 			Reason: fmt.Sprintf("No rule allows %s. The user must approve the connection.", dest),
 		}
 		if req.Phase == PhaseConnection {
-			_, d.HTTPRules = st.httpRules(req.Sandbox, dialTarget(&t, d))
+			dt := dialTarget(&t, d)
+			_, d.HTTPRules = st.httpRules(req.Sandbox, dt)
+			d = k.markHTTP(dt, d)
 		}
 		return d
 	case bounded != nil:
 		return boundedDeny(bounded, &t, &req)
 	default:
-		return Decision{
-			Action: Deny,
-			RuleID: RulePresetDefault,
-			Reason: withGroupHint(fmt.Sprintf("No rule allows %s, and the %s preset denies all other destinations.", dest, preset), &t, &req),
+		reason := withGroupHint(fmt.Sprintf("No rule allows %s, and the %s preset denies all other destinations.", dest, preset), &t, &req)
+		if installing && e.approvalsOn(st) {
+			reason += " The user is not asked during the install phase of the kits."
 		}
+		return Decision{Action: Deny, RuleID: RulePresetDefault, Reason: reason}
 	}
 }
 
@@ -855,10 +861,12 @@ func (e *engine) dnsRules(sandbox, name string) (dnsStep, string, *state) {
 		return dnsRefuse, n, st
 	}
 	switch {
-	case k != nil:
+	case k.allowsName(n):
+		return dnsResolve, n, st
+	case k.replacesPreset():
 		// The preset does not apply. The user is asked only in the
 		// runtime phase.
-		if k.allowsName(n) || k.phase == KitPhaseRuntime && e.approvalsOn(st) {
+		if k.phase == KitPhaseRuntime && e.approvalsOn(st) {
 			return dnsResolve, n, st
 		}
 	case st.effectivePreset() == PresetAllowAll || e.approvalsOn(st):

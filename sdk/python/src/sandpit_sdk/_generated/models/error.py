@@ -41,6 +41,16 @@ class Error:
               the operation needs.
             - `display_off`: the sandbox has no display. The display is
               fixed at create.
+            - `port_closed`: no server listens on the port in the sandbox.
+            - `builder_lost`: the builder sandbox with the build cache did
+              not start, and the daemon removed it. Try again one time.
+            - `host_only`: only a client on the computer of the daemon can
+              change the setting.
+            - `sensitive_folder`: the workspace or a mount is the home folder
+              of the user, holds it, or has keys or logins. The message
+              names what an agent can read there.
+            - `agent_running`: the agent session runs already, so a request
+              cannot give it arguments.
     """
 
     code: str

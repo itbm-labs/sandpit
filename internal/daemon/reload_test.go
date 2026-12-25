@@ -161,3 +161,64 @@ func TestReloadAfterClose(t *testing.T) {
 		t.Errorf("report %+v", rep)
 	}
 }
+
+// TestSettingsAPI checks a change of the settings and of the log level
+// through the API of a real daemon.
+func TestSettingsAPI(t *testing.T) {
+	useFileSecrets(t)
+	p := testPaths(t)
+	stop := startDaemon(t, p)
+	c := unixClient(p.Socket())
+	do := func(method, path, body string, out any) {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://sandpitd"+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: status %d, %v", method, path, resp.StatusCode, err)
+		}
+	}
+	var res api.SettingsChangeResult
+	do("PATCH", "/v1/system/settings/keys", `{"set": [{"key": "remote.ssh", "values": ["false"]}, {"key": "docker", "values": ["false"]}]}`, &res)
+	if !res.Reload.Ok || !slices.Equal(res.Reload.RestartKeys, []string{"remote.ssh"}) || len(res.Settings) != 2 {
+		t.Errorf("result %+v", res)
+	}
+	var info api.SystemInfo
+	do("GET", "/v1/system/info", "", &info)
+	if info.SettingsRestartKeys == nil || !slices.Equal(*info.SettingsRestartKeys, []string{"remote.ssh"}) || info.SettingsError != nil ||
+		info.LogLevel == nil || *info.LogLevel != api.LogLevelDebug {
+		t.Errorf("restart keys %v, error %v, level %v", info.SettingsRestartKeys, info.SettingsError, info.LogLevel)
+	}
+
+	// With the level error, the log has no line of a reload.
+	reloads := func() int {
+		t.Helper()
+		b, err := os.ReadFile(p.DaemonLog())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(b), "reload requested")
+	}
+	var level api.LogLevelSettings
+	do("PUT", "/v1/system/log-level", `{"level": "error"}`, &level)
+	before := reloads()
+	reloadAPI(t, c)
+	if n := reloads(); n != before {
+		t.Errorf("%d lines at the level error, want %d", n, before)
+	}
+	do("PUT", "/v1/system/log-level", `{"level": "info"}`, &level)
+	reloadAPI(t, c)
+	if n := reloads(); n != before+1 {
+		t.Errorf("%d lines at the level info, want %d", n, before+1)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}

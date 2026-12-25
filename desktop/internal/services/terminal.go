@@ -30,9 +30,11 @@ const (
 	TerminalShell = "shell"
 )
 
-// shellCommand starts a login shell in the guest: bash when the guest has
-// it, else sh. The command is fixed; it holds no input of the front end.
-var shellCommand = []string{"/bin/sh", "-c", `if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec sh -l`}
+// shellCommand starts a login shell in the guest: the login shell of the user
+// when it is Zsh or fish, else bash when the guest has it, else sh. It is the
+// command of the shell agent (agents.ShellCommand). The command is fixed; it
+// holds no input of the front end.
+var shellCommand = []string{"/bin/sh", "-c", `case "$SHELL" in */zsh|*/fish) [ -x "$SHELL" ] && exec "$SHELL" -l;; esac; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l`}
 
 // TerminalInfo tells the front end how to attach to a terminal session.
 type TerminalInfo struct {
@@ -47,6 +49,13 @@ type TerminalInfo struct {
 	Number int `json:"number,omitempty"`
 	// Stream is the name of the Wails stream to open for the session.
 	Stream string `json:"stream"`
+	// Started tells that this call started the agent. It is false for a
+	// shell, for an agent that ran already and for a daemon of an earlier
+	// version.
+	Started bool `json:"started"`
+	// Resumed tells that this call started the agent with its last
+	// conversation.
+	Resumed bool `json:"resumed"`
 }
 
 // ExecInfo is a terminal session in the registry.
@@ -191,16 +200,7 @@ type TerminalService struct {
 // are the size of the terminal, from 1 to 1000; 0 gives 80 by 24. The
 // command starts when the front end attaches.
 func (s *TerminalService) Open(ctx context.Context, sandbox, kind string, cols, rows int) (*TerminalInfo, error) {
-	if err := checkID("sandbox", sandbox); err != nil {
-		return nil, err
-	}
-	if cols == 0 && rows == 0 {
-		cols, rows = 80, 24
-	}
-	if cols < 1 || cols > MaxTerminalSize || rows < 1 || rows > MaxTerminalSize {
-		return nil, invalidf("the terminal size must be from 1 to %d columns and rows", MaxTerminalSize)
-	}
-	req := api.ExecCreate{Tty: ptr(true), Stdin: ptr(true), Cols: &cols, Rows: &rows}
+	req := api.ExecCreate{}
 	switch kind {
 	case TerminalAgent:
 		req.Agent = ptr(true)
@@ -210,6 +210,40 @@ func (s *TerminalService) Open(ctx context.Context, sandbox, kind string, cols, 
 	default:
 		return nil, invalidf("the terminal kind must be agent or shell")
 	}
+	return s.open(ctx, sandbox, kind, req, cols, rows)
+}
+
+// Continue is Open for the agent session, but an agent that does not run
+// goes on with its last conversation. An agent with no earlier conversation
+// starts a new one, and an agent that runs keeps its conversation: Started
+// and Resumed of the result tell this.
+func (s *TerminalService) Continue(ctx context.Context, sandbox string, cols, rows int) (*TerminalInfo, error) {
+	if err := checkID("sandbox", sandbox); err != nil {
+		return nil, err
+	}
+	if err := checkAgentRun(ctx, s.d.Client); err != nil {
+		return nil, err
+	}
+	info, err := s.open(ctx, sandbox, TerminalAgent, api.ExecCreate{Agent: ptr(true), Resume: ptr(true)}, cols, rows)
+	var ce *client.Error
+	if errors.As(err, &ce) && ce.Reason == client.ReasonAgentRunning {
+		return s.open(ctx, sandbox, TerminalAgent, api.ExecCreate{Agent: ptr(true)}, cols, rows)
+	}
+	return info, err
+}
+
+// open makes the session of req with a terminal.
+func (s *TerminalService) open(ctx context.Context, sandbox, kind string, req api.ExecCreate, cols, rows int) (*TerminalInfo, error) {
+	if err := checkID("sandbox", sandbox); err != nil {
+		return nil, err
+	}
+	if cols == 0 && rows == 0 {
+		cols, rows = 80, 24
+	}
+	if cols < 1 || cols > MaxTerminalSize || rows < 1 || rows > MaxTerminalSize {
+		return nil, invalidf("the terminal size must be from 1 to %d columns and rows", MaxTerminalSize)
+	}
+	req.Tty, req.Stdin, req.Cols, req.Rows = ptr(true), ptr(true), &cols, &rows
 	if err := s.d.Execs.reserve(); err != nil {
 		return nil, err
 	}
@@ -218,7 +252,10 @@ func (s *TerminalService) Open(ctx context.Context, sandbox, kind string, cols, 
 		s.d.Execs.release()
 		return nil, err
 	}
-	return terminalInfo(s.d.Execs.commit(ExecInfo{ID: x.Id, Sandbox: sandbox, Kind: kind})), nil
+	info := terminalInfo(s.d.Execs.commit(ExecInfo{ID: x.Id, Sandbox: sandbox, Kind: kind}))
+	info.Started = x.Started != nil && *x.Started
+	info.Resumed = info.Started && x.Resumed != nil && *x.Resumed
+	return info, nil
 }
 
 func terminalInfo(x ExecInfo) *TerminalInfo {

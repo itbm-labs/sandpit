@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // shortPath returns the path p with short names (8.3). It skips the test
@@ -20,7 +21,7 @@ func shortPath(t *testing.T, p string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	buf := make([]uint16, maxLongPath)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n, err := windows.GetShortPathName(in, &buf[0], uint32(len(buf)))
 	if err != nil {
 		t.Fatal(err)
@@ -43,8 +44,8 @@ func TestWindowsShortSkillStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	short := shortPath(t, store)
-	if got := longHostPath(short); !sameHostPath(got, store) {
-		t.Errorf("longHostPath(%q) = %q, want %q", short, got, store)
+	if got := realpath.Long(short); !sameHostPath(got, store) {
+		t.Errorf("realpath.Long(%q) = %q, want %q", short, got, store)
 	}
 	got, err := te.mi.readSkillStore("sb", short)
 	if err != nil || !got["review"] {
@@ -63,8 +64,8 @@ func TestWindowsShortSkillStore(t *testing.T) {
 		wantSandboxError(t, err, CodeForbidden, ReasonKitInvalid)
 	}
 	missing := filepath.Join(base, "missing")
-	if got := longHostPath(missing); got != missing {
-		t.Errorf("longHostPath(%q) = %q", missing, got)
+	if got := realpath.Long(missing); got != missing {
+		t.Errorf("realpath.Long(%q) = %q", missing, got)
 	}
 }
 
@@ -88,7 +89,7 @@ func TestWindowsProtectedMount(t *testing.T) {
 			t.Logf("skip %s: %v", p, err)
 			continue
 		}
-		_, err := te.mi.checkMounts([]backend.Mount{{Source: p, Destination: "/data"}})
+		_, err := te.mi.checkMounts([]backend.Mount{{Source: p, Destination: "/data"}}, "/home/agent")
 		if err == nil || err.Code != CodeForbidden {
 			t.Errorf("%s: error %v, want %s", p, err, CodeForbidden)
 		}
@@ -97,7 +98,7 @@ func TestWindowsProtectedMount(t *testing.T) {
 	if err := os.Mkdir(ok, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := te.mi.checkMounts([]backend.Mount{{Source: `\\?\` + ok, Destination: "/data"}})
+	got, err := te.mi.checkMounts([]backend.Mount{{Source: `\\?\` + ok, Destination: "/data"}}, "/home/agent")
 	if err != nil || len(got) != 1 || got[0].Source != ok {
 		t.Errorf("a good folder: %+v, %v", got, err)
 	}

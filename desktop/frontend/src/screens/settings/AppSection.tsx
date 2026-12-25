@@ -1,6 +1,6 @@
 // The App part of the Settings screen: the preferences of the desktop app.
 // The editor is one of a fixed list of editors, or the program file of one
-// of them. With editor_remote, VS Code and Cursor open the sandbox over
+// of them. With editor_remote, the editors with SSH open the sandbox over
 // SSH. The Go side checks the preferences again before it saves them. The
 // colours change as soon as the user selects them: that choice has no Save
 // button, and it does not save the other changes of the form.
@@ -234,7 +234,7 @@ export function AppSection() {
                 <Untrusted value={form.editor} max={Limits.path} />
               </p>
             ) : null}
-            <p className="help">Automatic uses the first of {names.slice(0, 4).join(", ")} that the app finds.</p>
+            <p className="help">Automatic uses the first of {names.slice(0, -2).join(", ")} that the app finds.</p>
             {pickProblem ? (
               <p className="settings-problem" role="alert">
                 {pickProblem}
@@ -247,11 +247,12 @@ export function AppSection() {
                 onChange={(e) => change({ editor_remote: e.target.checked })}
                 data-testid="app-editor-remote"
               />{" "}
-              Open VS Code and Cursor in the sandbox (SSH)
+              Open the editor in the sandbox (SSH)
             </label>
             <p className="help" data-testid="app-editor-remote-help">
-              VS Code and Cursor then open the files in the sandbox over SSH, also when the sandbox has no folder on the host. The editor
-              needs its Remote - SSH extension. The other editors always open the host folder of the sandbox.
+              VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf then open the files in the sandbox over SSH, also when the sandbox
+              has no folder on the host. The editor needs its SSH extension. Windsurf has it built in. The other editors always open the
+              host folder of the sandbox.
             </p>
           </div>
 
@@ -290,7 +291,7 @@ export function AppSection() {
                 onChange={(e) => change({ notifications: e.target.checked })}
                 data-testid="app-notifications"
               />{" "}
-              Show notifications for approvals and alerts
+              Show notifications for approvals, alerts and agents
             </label>
             <label>
               <input

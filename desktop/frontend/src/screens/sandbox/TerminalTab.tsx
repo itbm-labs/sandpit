@@ -9,10 +9,11 @@ import { Icon } from "../../components/Icon.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
+import { continues, continueTaken } from "../../lib/continue.ts";
 import { type api, TerminalService } from "../../lib/services.ts";
 import { keyText, leaveKeys, onMac } from "../../lib/shortcuts.ts";
 import { FontSizes, keepFontSize, type Signal, storedFontSize } from "../../lib/terminal.ts";
-import { isRunning } from "./model.ts";
+import { hasConversations, isRunning } from "./model.ts";
 import { type Kind, type Status, type TerminalActions, TerminalView } from "./TerminalView.tsx";
 
 export interface TerminalTabProps {
@@ -21,6 +22,8 @@ export interface TerminalTabProps {
   busy: boolean;
   /** onStart starts the sandbox. */
   onStart: () => void;
+  /** onStartToContinue starts the sandbox with no agent session. It tells if the sandbox runs. */
+  onStartToContinue: () => PromiseLike<boolean>;
 }
 
 /** MaxShells is the most shells of a sandbox. The app has a limit for all terminals (bridge.MaxStreams). */
@@ -67,7 +70,7 @@ function statusText(st: Status, kind: Kind): string {
   }
 }
 
-export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
+export function TerminalTab({ sandbox, busy, onStart, onStartToContinue }: TerminalTabProps) {
   const [sessions, setSessions] = useState<Session[]>([agent]);
   const [activeID, setActiveID] = useState(agent.id);
   const [statuses, setStatuses] = useState<Record<number, Status>>({});
@@ -78,6 +81,9 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
   const tabs = useRef<HTMLDivElement>(null);
   const nextID = useRef(1);
   const running = isRunning(sandbox);
+  // goOn tells that the agent goes on with a conversation of the history.
+  const [goOn] = useState(() => continues(sandbox.id));
+  useEffect(() => continueTaken(sandbox.id), [sandbox.id]);
   // waits tells that the sandbox runs soon with no action of the user.
   const waits = String(sandbox.state) === "creating" || String(sandbox.state) === "starting";
   const sandboxID = sandbox.id;
@@ -178,6 +184,13 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
   const zoom = (a: "larger" | "smaller" | "normal") =>
     setFontSize((n) => keepFontSize(a === "normal" ? FontSizes.normal : n + (a === "larger" ? 1 : -1)));
   const view = () => views.current.get(active.id);
+  const startToContinue = async () => {
+    const terminal = views.current.get(agent.id);
+    terminal?.resumeNext(true);
+    if (!(await onStartToContinue())) {
+      terminal?.resumeNext(false);
+    }
+  };
   const connected = status.state === "open";
   const mac = onMac();
   const key = (k: string) => (mac ? `⌘${k}` : `Ctrl+${k}`);
@@ -264,6 +277,11 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
             {status.state === "exited" && active.kind === "shell" ? "Start again" : "Connect again"}
           </button>
         )}
+        {running && active.kind === "agent" && hasConversations(sandbox) && status.state === "exited" ? (
+          <button type="button" className="btn small" onClick={() => view()?.connect(true)} data-testid="terminal-continue">
+            Continue the last conversation
+          </button>
+        ) : null}
       </div>
       {waits ? (
         <div className="note info" role="status" data-testid="terminal-waits">
@@ -277,6 +295,11 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           <button type="button" className="btn small primary" onClick={onStart} disabled={busy}>
             Start
           </button>
+          {hasConversations(sandbox) ? (
+            <button type="button" className="btn small" onClick={() => void startToContinue()} disabled={busy} data-testid="terminal-start-continue">
+              Start and continue the last conversation
+            </button>
+          ) : null}
         </div>
       ) : null}
       {sessions.map((s) => (
@@ -296,6 +319,7 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
             shown={s.id === active.id}
             fontSize={fontSize}
             label={`Terminal, ${labelOf(s)}`}
+            resumeFirst={goOn && s.kind === "agent"}
             onOpened={(execID, number) => setSessions((old) => old.map((x) => (x.id === s.id ? { ...x, execID, number } : x)))}
             onStatus={(st) => setStatuses((old) => ({ ...old, [s.id]: st }))}
             onTitle={(t) => setTitles((old) => ({ ...old, [s.id]: t }))}

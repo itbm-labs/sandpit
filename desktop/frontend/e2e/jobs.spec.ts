@@ -44,12 +44,15 @@ test("the guide takes a new user to the terminal of the first sandbox", async ({
   await expect(page.getByTestId("screen-secrets")).toBeVisible();
   await hold(page, "build");
   await page.getByTestId("nav-sandboxes").click();
-  const row = page.getByTestId("job-row");
-  await expect(row).toContainText("Step 2 of 4");
+  const row = page.getByTestId("sandbox-row");
+  await expect(row.getByTestId("job-state")).toHaveText("Building");
   await page.screenshot({ path: "test-results/screens/sandboxes-job.png" });
   await row.getByRole("link", { name: "claude-new-project" }).click();
+  await expect(page.getByTestId("job-detail")).toContainText("downloading the files of the agent");
   await hold(page, "");
-  await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+\/terminal$/);
+  // The sandbox exists before the build ends, so the page of the sandbox
+  // shows the job, and then its first tab, the terminal.
+  await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+(\/terminal)?$/);
   await expect(page.getByTestId("terminal-status")).toHaveText("Connected to the agent session.");
 });
 
@@ -87,8 +90,7 @@ test("Cancel stops the job, and a failed job can start again", async ({ page }) 
     await dialog.getByRole("button", { name: "Create" }).click();
   };
   await create();
-  await page.getByRole("button", { name: "Show the build output" }).click();
-  await expect(page.getByTestId("build-log-text")).toContainText("RUN curl");
+  await expect(page.getByTestId("job-detail")).toContainText("downloading the files of the agent");
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByTestId("toast")).toContainText("You cancelled the new sandbox gemini-api.");
   await expect(page.getByTestId("sandbox-row")).toHaveCount(4);

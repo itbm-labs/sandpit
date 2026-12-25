@@ -107,7 +107,7 @@ func TestRuleWarnings(t *testing.T) {
 		{"a deny rule of the template", network("sb", "tpl.example"), []string{"comes from the template"}},
 		{"a wildcard", network("", "*.blocked.example"), []string{"denies *.blocked.example, and"}},
 		{"a wildcard that is only denied in part", network("", "**.blocked.example"), nil},
-		{"a loopback address", network("", "127.0.0.1:8080"), []string{"address of the sandbox itself", "host.sandpit.internal:8080"}},
+		{"a loopback address", network("", "127.0.0.1:8080"), []string{"opens 127.0.0.1:8080 on the host, for example for an MCP server", "reaches the sandbox itself", "allow host.sandpit.internal:8080"}},
 		{"http with no connection", http("", "api.unknown.example"),
 			[]string{"No rule allows connections to api.unknown.example", "sandpit policy allow network api.unknown.example"}},
 		{"http in a sandbox", http("sb", "api.unknown.example:8443"),
@@ -161,6 +161,30 @@ func TestRuleWarningsOtherScope(t *testing.T) {
 	r = mustAdd(t, e, Rule{Action: Allow, Kind: KindHTTP, Hosts: []string{"api.scoped.example"}, Methods: []string{"GET"}, Sandbox: "sb2"})
 	if got := e.RuleWarnings(r); len(got) != 1 {
 		t.Errorf("warnings %q, want one", got)
+	}
+}
+
+// A rule for an address can open a host name with this address. It does not
+// hide that no rule names the host of an http rule.
+func TestRuleWarningsAddressRule(t *testing.T) {
+	e := adviceEngine(t, Options{})
+	http := func(host string) string {
+		r := mustAdd(t, e, Rule{Action: Allow, Kind: KindHTTP, Hosts: []string{host}, Methods: []string{"GET"}, Sandbox: "sb"})
+		return strings.Join(e.RuleWarnings(r), "\n")
+	}
+	mustAdd(t, e, Rule{Action: Allow, Kind: KindNetwork, Hosts: []string{"127.0.0.1:9123"}})
+	if got := http("a.unknown.example"); !strings.Contains(got, "No rule names a.unknown.example,") || !strings.Contains(got, "sandpit policy allow network a.unknown.example --sandbox sb") {
+		t.Errorf("a name with an address rule: %q", got)
+	}
+	if got := http("b.unknown.example:443"); !strings.HasPrefix(got, "No rule allows connections to b.unknown.example:443,") {
+		t.Errorf("an address rule for another port: %q", got)
+	}
+	if got := http("127.0.0.1"); got != "" {
+		t.Errorf("the address of the rule: %q", got)
+	}
+	mustAdd(t, e, Rule{Action: Allow, Kind: KindNetwork, Hosts: []string{"c.unknown.example"}})
+	if got := http("c.unknown.example"); got != "" {
+		t.Errorf("a name with its own rule: %q", got)
 	}
 }
 

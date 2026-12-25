@@ -480,8 +480,8 @@ func TestBrowserBadFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := newBrowserListener(ln, g.agent.log, func(*net.UnixConn) guestproto.BrowserOpen {
-		return guestproto.BrowserOpen{Command: "a\x1bb"}
+	bad := newBrowserListener(ln, g.agent.log, func(*net.UnixConn) (guestproto.BrowserOpen, processTerminal) {
+		return guestproto.BrowserOpen{Command: "a\x1bb"}, processTerminal{}
 	})
 	browsers.mu.Lock()
 	old := browsers.m[g.agent]

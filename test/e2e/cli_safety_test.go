@@ -49,7 +49,7 @@ func TestCopyFromSandboxDestinationLinks(t *testing.T) {
 		{"cp", n + ":/tmp/out", filepath.Join(ws, "dist", "authorized_keys")},
 	} {
 		r := d.Run(t, args...)
-		if r.Code != 1 || !strings.Contains(r.Stderr, "symbolic link") && !strings.Contains(r.Stderr, "cannot open") {
+		if r.Code != 125 || !strings.Contains(r.Stderr, "symbolic link") && !strings.Contains(r.Stderr, "cannot open") {
 			t.Errorf("sandpit %s: %s", strings.Join(args, " "), r)
 		}
 		unchanged(strings.Join(args, " "))
@@ -114,7 +114,7 @@ func TestRunDetachRestartsAgent(t *testing.T) {
 		}
 		return nil
 	})
-	if r := d.Run(t, "run", "-d", "shell", ws); r.Code != 0 || !strings.Contains(r.Stdout, "Sandbox "+n+" runs (running).") {
+	if r := d.Run(t, "run", "-d", "shell", ws); r.Code != 0 || !strings.Contains(r.Stdout, "Sandbox "+n+" runs in the background.") {
 		t.Fatalf("run -d: %s", r)
 	}
 	Poll(t, time.Minute, "the agent session runs again", func() error {

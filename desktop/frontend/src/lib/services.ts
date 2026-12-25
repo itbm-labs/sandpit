@@ -5,6 +5,7 @@ export {
   AppService,
   ApprovalService,
   DisplayService,
+  HistoryService,
   JobService,
   KitService,
   McpService,
@@ -13,9 +14,11 @@ export {
   SandboxService,
   SecretService,
   SystemService,
+  TaskService,
   TemplateService,
   TerminalService,
   UpdateService,
+  UsageService,
 } from "../bindings/github.com/itbm-labs/sandpit/desktop/internal/services/index.ts";
 
 export type * from "../bindings/github.com/itbm-labs/sandpit/desktop/internal/services/models.ts";

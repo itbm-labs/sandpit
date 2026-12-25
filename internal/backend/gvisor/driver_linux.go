@@ -10,8 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,19 +20,20 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/backend/mountpoint"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
-	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
-	startTimeout      = 60 * time.Second
-	readyPollInterval = 100 * time.Millisecond
+	startTimeout     = 60 * time.Second
+	exitPollInterval = 10 * time.Millisecond
 	// guestStopExtra is the shortest wait for the answer and the exit of
 	// the guest agent, also when the stop timeout is 0.
 	guestStopExtra  = 2 * time.Second
@@ -54,6 +55,8 @@ type driver struct {
 	settings func() config.Settings
 	log      *slog.Logger
 	scopes   *userScopes
+	// newPlan is userns.NewPlan. Tests change it.
+	newPlan func() (userns.Plan, error)
 
 	mu       sync.Mutex
 	locks    map[string]*sync.Mutex
@@ -73,7 +76,7 @@ func newDriver(opts Options) (backend.Driver, error) {
 	if opts.Paths.DataDir == "" || opts.Paths.RuntimeDir == "" {
 		return nil, errors.New("gvisor: the data and runtime folders are not set")
 	}
-	d := &driver{opts: opts, locks: map[string]*sync.Mutex{}, children: map[string]*child{}, scopes: newUserScopes()}
+	d := &driver{opts: opts, locks: map[string]*sync.Mutex{}, children: map[string]*child{}, scopes: newUserScopes(), newPlan: userns.NewPlan}
 	d.settings = opts.Settings
 	if d.settings == nil {
 		d.settings = config.Defaults
@@ -168,10 +171,10 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 	}
 	for i, s := range spec.Shadows {
 		if !filepath.IsAbs(s.GuestPath) || filepath.Clean(s.GuestPath) != s.GuestPath || s.GuestPath == "/" {
-			return "", "", fmt.Errorf("shadow folder %d: bad guest path %q", i, s.GuestPath)
+			return "", "", fmt.Errorf("%s %d: bad guest path %q", shadowKind(s), i, s.GuestPath)
 		}
 		if !strings.HasPrefix(filepath.Clean(s.HostDir), data+"/") {
-			return "", "", fmt.Errorf("shadow folder %d: %s is not in the sandbox folder %s", i, s.HostDir, data)
+			return "", "", fmt.Errorf("%s %d: %s is not in the sandbox folder %s", shadowKind(s), i, s.HostDir, data)
 		}
 	}
 	return data, run, nil
@@ -223,18 +226,39 @@ func prepareData(data string, spec *backend.Spec) error {
 		}
 	}
 	for _, s := range spec.Shadows {
-		if err := os.MkdirAll(s.HostDir, 0o755); err != nil {
+		if err := makeShadowData(s); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// makeShadowData makes the folder or the empty file with the data of a
+// shadow when it does not exist.
+func makeShadowData(s backend.Shadow) error {
+	if !s.File {
+		return os.MkdirAll(s.HostDir, 0o755)
+	}
+	if err := os.MkdirAll(filepath.Dir(s.HostDir), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.HostDir, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 // dockerArgs returns the dockerd arguments of this backend. The netstack of
 // gVisor has no full netfilter, so dockerd must not change the iptables
 // rules. The guest agent adds one source NAT rule for the Docker networks
-// instead (Config.DockerSNAT). The MTU of the Docker networks is the MTU of
-// the guest link.
+// instead (Config.DockerSNAT). The Docker networks keep an MTU of 1500, as
+// on any other host: programs in containers know it, and user networks have
+// it in any case. The guest link has a larger MTU (netconf.TAPMTU), so it
+// takes each packet of a container.
 func dockerArgs() []string {
 	return []string{"--iptables=false", "--ip6tables=false", "--mtu=" + strconv.Itoa(netconf.MTU)}
 }
@@ -248,12 +272,13 @@ type guestFile struct {
 // writeGuestFiles writes the guest-files folder: the guest config, the CA
 // certificate, resolv.conf, hosts and the mount point of sandpit-init.
 // With Docker, the config also has the dockerd arguments of this backend,
-// the source NAT rule and the legacy iptables programs. The guest agent
-// adds only the flags of the registry mirror (Config.RegistryMirror). In
-// review mode, the config has Config.Review with the "user.overlay."
-// attributes, and the folder has the prune list
-// (guestproto.ReviewPruneName), an empty JSON array when the spec has no
-// items. The helper reads the prune list before it mounts the overlay.
+// the source NAT rule, the legacy iptables programs and the announcement of
+// the containers. The guest agent adds only the flags of the registry
+// mirror (Config.RegistryMirror). In review mode, the config has
+// Config.Review with the "user.overlay." attributes, and the folder has the
+// prune list (guestproto.ReviewPruneName), an empty JSON array when the
+// spec has no items. The helper reads the prune list before it mounts the
+// overlay.
 func writeGuestFiles(dir string, spec *backend.Spec) error {
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		return err
@@ -275,6 +300,7 @@ func writeGuestFiles(dir string, spec *backend.Spec) error {
 		g.DockerArgs = append(dockerArgs(), g.DockerArgs...)
 		g.DockerSNAT = true
 		g.DockerLegacyIPTables = true
+		g.DockerAnnounce = true
 	}
 	g.Review = nil
 	m, review := reviewMount(spec)
@@ -332,71 +358,35 @@ func hostsFile(name, hostname string) string {
 	return b.String()
 }
 
-// makeShadowMountPoints makes the folder of each shadow folder in the host
-// workspace when it does not exist. Otherwise runsc would make it through
-// the gofer, with a guest owner. The workspace content is untrusted, so
-// os.Root refuses links that lead out of the workspace. The driver never
-// writes to the host folder of a review mount: runsc makes those mount
-// points in the merged view of the overlay, so in the upper layer.
+// makeShadowMountPoints makes the folder or the empty file of each shadow
+// in the host workspace when it does not exist. Otherwise runsc would make
+// it through the gofer, with a guest owner. The driver never writes to the
+// host folder of a review mount: runsc makes those mount points in the
+// merged view of the overlay, so in the upper layer.
 func makeShadowMountPoints(spec *backend.Spec) error {
 	for _, s := range spec.Shadows {
-		var best *backend.Mount
-		for i := range spec.Mounts {
-			m := &spec.Mounts[i]
-			if strings.HasPrefix(s.GuestPath, m.Destination+"/") && (best == nil || len(m.Destination) > len(best.Destination)) {
-				best = m
-			}
-		}
-		if best == nil {
+		i := mountpoint.Find(spec.Mounts, s.GuestPath)
+		if i < 0 {
 			continue // In the root file system: runsc makes it in the overlay.
 		}
+		best := &spec.Mounts[i]
 		if best.Review {
 			continue // In the review overlay: runsc makes it in the upper layer.
 		}
 		rel := strings.TrimPrefix(s.GuestPath, best.Destination+"/")
-		if err := mkdirInRoot(best.Source, rel); err != nil {
-			return fmt.Errorf("make the mount point of the shadow folder %s: %w", s.GuestPath, err)
+		if err := mountpoint.Make(best.Source, rel, s.File); err != nil {
+			return fmt.Errorf("make the mount point of the %s %s: %w", shadowKind(s), s.GuestPath, err)
 		}
 	}
 	return nil
 }
 
-func mkdirInRoot(base, rel string) error {
-	fi, err := os.Stat(base)
-	if err != nil {
-		return err
+// shadowKind returns "shadow file" or "shadow folder".
+func shadowKind(s backend.Shadow) string {
+	if s.File {
+		return "shadow file"
 	}
-	st, _ := fi.Sys().(*syscall.Stat_t)
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	cur := ""
-	for _, part := range strings.Split(rel, "/") {
-		cur = path.Join(cur, part)
-		err := root.Mkdir(cur, 0o755)
-		switch {
-		case err == nil:
-			if os.Geteuid() == 0 && st != nil {
-				// A root daemon gives the folder the owner of the workspace.
-				if err := root.Lchown(cur, int(st.Uid), int(st.Gid)); err != nil {
-					return err
-				}
-			}
-		case errors.Is(err, fs.ErrExist):
-			fi, err := root.Lstat(cur)
-			if err != nil {
-				return err
-			}
-			if !fi.IsDir() {
-				return fmt.Errorf("%s exists and is not a folder", filepath.Join(base, cur))
-			}
-		default:
-			return err
-		}
-	}
-	return nil
+	return "shadow folder"
 }
 
 func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
@@ -412,8 +402,15 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if err := d.waitUnlocked(ctx, data); err != nil {
 		return err
 	}
-	if fi, err := os.Stat(spec.Image.RootfsDir); err != nil || !fi.IsDir() || !filepath.IsAbs(spec.Image.RootfsDir) {
-		return fmt.Errorf("the template root file system %q is not a folder", spec.Image.RootfsDir)
+	lowers := spec.Image.Rootfs()
+	if len(lowers) == 0 {
+		return errors.New("the template has no root file system")
+	}
+	for i, dir := range lowers {
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !filepath.IsAbs(dir) {
+			return fmt.Errorf("the template root file system %q is not a folder", dir)
+		}
+		lowers[i] = filepath.Clean(dir)
 	}
 	for _, m := range spec.Mounts {
 		fi, err := os.Stat(m.Source)
@@ -485,9 +482,10 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		Hostname:   hostname,
 		RuntimeDir: run,
 		DataDir:    data,
-		LowerDir:   filepath.Clean(spec.Image.RootfsDir),
+		LowerDirs:  lowers,
 		InitPath:   initPath,
 		Runsc:      vmmconf.Runsc{Path: runsc, Platform: platform(settings), ExtraFlags: settings.Runsc.ExtraFlags},
+		MTU:        netconf.TAPMTU,
 		Plan:       plan,
 		Mounts:     mounts,
 		Review:     review,
@@ -585,9 +583,11 @@ func (d *driver) waitReady(ctx context.Context, id string, c *child) error {
 	defer cancel()
 	helperOK := false
 	var lastErr error
-	tick := time.NewTicker(readyPollInterval)
-	defer tick.Stop()
+	start := time.Now()
+	next := time.NewTimer(0)
+	defer next.Stop()
 	for {
+		next.Reset(helperproc.ReadyDelay(time.Since(start)))
 		if !helperOK {
 			if lastErr = d.pingHelper(ctx, id); lastErr == nil {
 				helperOK = true
@@ -610,7 +610,7 @@ func (d *driver) waitReady(ctx context.Context, id string, c *child) error {
 				return fmt.Errorf("%s did not answer in time (%v)", what, lastErr)
 			}
 			return fmt.Errorf("%s did not answer in time", what)
-		case <-tick.C:
+		case <-next.C:
 		}
 	}
 }
@@ -752,7 +752,7 @@ func (d *driver) shutdownHelper(ctx context.Context, id string, timeout time.Dur
 func (d *driver) waitExit(ctx context.Context, id string, pid int, timeout time.Duration) bool {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(exitPollInterval)
 	defer tick.Stop()
 	for {
 		if !d.alive(id, pid) {
@@ -935,8 +935,9 @@ func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
 
 func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
 	return d.dial(id, func(run string) (net.Conn, error) {
-		// The guest controls this folder (it is /run/sandpit in the
-		// guest), so the dial must not follow a link that the guest made.
+		// In a sandbox of an older helper, the guest controls this folder
+		// (it is /run/sandpit in the guest), so the dial must not follow a
+		// link that the guest made.
 		return d.dialAgent(ctx, filepath.Join(run, vmmconf.GuestDir, vmmconf.AgentSocket))
 	})
 }
@@ -1015,24 +1016,7 @@ func (d *driver) exportChanges(ctx context.Context, id string, o backend.ExportO
 	case !fi.IsDir():
 		return backend.ExportStats{}, fmt.Errorf("the disk of sandbox %s is not a folder", id)
 	}
-	lo := overlay.LayerOptions{
-		Exclude:    o.Exclude,
-		MapOwner:   plan.HostToGuest,
-		UserXattr:  plan.Rootless,
-		MaxBytes:   o.MaxBytes,
-		MaxEntries: o.MaxEntries,
-	}
-	var st overlay.LayerStats
-	if plan.Rootless {
-		st, err = d.exportWithVMM(ctx, plan, upper, lo, w)
-	} else {
-		st, err = overlay.WriteLayer(ctx, upper, lo, w)
-	}
-	out := backend.ExportStats{Entries: st.Entries, Bytes: st.Bytes}
-	for _, p := range st.Skipped {
-		out.Skipped = append(out.Skipped, "/"+p)
-	}
-	return out, err
+	return d.exportUpper(ctx, upper, o, w, plan)
 }
 
 func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) error {
@@ -1042,17 +1026,48 @@ func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) 
 	if !filepath.IsAbs(dst) || filepath.Clean(dst) != dst || dst == "/" {
 		return fmt.Errorf("bad target folder %q", dst)
 	}
-	abs := make([]string, len(layers))
-	for i, l := range layers {
-		a, err := filepath.Abs(l)
-		if err != nil {
-			return err
-		}
-		abs[i] = a
+	abs, err := absPaths(layers)
+	if err != nil {
+		return err
 	}
 	plan, err := userns.NewPlan()
 	if err != nil {
 		return err
 	}
 	return d.unpack(ctx, plan, abs, dst)
+}
+
+// UnpackStack unpacks the layers of an image into several folders, each
+// above the ones before it (Image.RootfsDirs). It implements
+// templates.StackUnpacker.
+func (d *driver) UnpackStack(ctx context.Context, folders []unpack.Folder, work string) error {
+	folders = slices.Clone(folders)
+	for i := range folders {
+		abs, err := absPaths(folders[i].Layers)
+		if err != nil {
+			return err
+		}
+		folders[i].Layers = abs
+	}
+	plan, err := userns.NewPlan()
+	if err != nil {
+		return err
+	}
+	return d.unpackStack(ctx, plan, folders, work)
+}
+
+// StacksRootfs tells that Start accepts Image.RootfsDirs. It implements
+// backend.RootfsStacker.
+func (d *driver) StacksRootfs() bool { return true }
+
+func absPaths(names []string) ([]string, error) {
+	out := make([]string, len(names))
+	for i, n := range names {
+		a, err := filepath.Abs(n)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = a
+	}
+	return out, nil
 }

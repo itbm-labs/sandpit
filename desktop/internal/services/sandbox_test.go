@@ -101,6 +101,20 @@ func TestCPUSamplesClamp(t *testing.T) {
 	if r := c.rows(sb(2)); r[0].CPUPercent != nil {
 		t.Errorf("CPU with no time = %v", *r[0].CPUPercent)
 	}
+	// Another part of the app lists the sandboxes a moment later: it gets the
+	// same value, and the next sample measures from the first of the two.
+	clk.add(time.Second)
+	if r := c.rows(sb(5e8 + 1)); r[0].CPUPercent == nil || *r[0].CPUPercent != 50 {
+		t.Errorf("CPU = %v, want 50", r[0].CPUPercent)
+	}
+	clk.add(10 * time.Millisecond)
+	if r := c.rows(sb(51e7 + 1)); r[0].CPUPercent == nil || *r[0].CPUPercent != 50 {
+		t.Errorf("CPU after a short time = %v, want 50", r[0].CPUPercent)
+	}
+	clk.add(990 * time.Millisecond)
+	if r := c.rows(sb(6e8 + 1)); r[0].CPUPercent == nil || *r[0].CPUPercent != 10 {
+		t.Errorf("CPU = %v, want 10", r[0].CPUPercent)
+	}
 	// A sandbox that is gone is forgotten.
 	c.rows(nil)
 	if len(c.last) != 0 {
@@ -231,6 +245,75 @@ func TestSandboxLifecycle(t *testing.T) {
 	}
 	if _, err := e.set.Sandbox.Wait(ctx, ""); errCode(err) != CodeInvalid {
 		t.Fatalf("Wait with no ID = %v", err)
+	}
+}
+
+func TestSandboxRemoveWithWorktree(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.srv.AddSandbox(api.Sandbox{Name: "wt", Agent: "shell", State: api.SandboxStateStopped, Workspace: ptr("/src/app.worktrees/x")})
+	e.srv.Lock()
+	e.srv.WorktreeRefusal = "the worktree has 1 file that is not committed: a.txt"
+	e.srv.Unlock()
+	if _, err := e.set.Sandbox.RemoveWithWorktree(ctx, "wt", true); errCode(err) != CodeConflict {
+		t.Fatalf("RemoveWithWorktree of a worktree with work = %v", err)
+	}
+	e.srv.Lock()
+	e.srv.WorktreeRefusal = ""
+	e.srv.Unlock()
+	op, err := e.set.Sandbox.RemoveWithWorktree(ctx, "wt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set.Sandbox.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Lock()
+	defer e.srv.Unlock()
+	if len(e.srv.RemovedWorktrees) != 1 {
+		t.Errorf("removed worktrees %v", e.srv.RemovedWorktrees)
+	}
+	if _, err := e.set.Sandbox.RemoveWithWorktree(ctx, "", false); errCode(err) != CodeInvalid {
+		t.Errorf("RemoveWithWorktree with no ID = %v", err)
+	}
+}
+
+// TestCreateSensitiveFolder checks that the user accepts a folder with
+// private data in a native dialog, and that the front end cannot.
+func TestCreateSensitiveFolder(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	home := t.TempDir()
+	e.srv.SensitiveFolders = map[string]string{home: "the workspace is your \x1bhome folder"}
+	req := api.SandboxCreate{Agent: "claude", Workspace: &home, AllowSensitiveFolders: ptr(true)}
+
+	_, err := e.set.Sandbox.Create(ctx, req)
+	if errCode(err) != CodeForbidden || AsError(err).Hint != sensitiveHint {
+		t.Errorf("Create after the answer no = %v", err)
+	}
+	if e.dialogs.confirms() != 1 || !strings.HasPrefix(e.dialogs.messages[0], "The workspace is your  home folder.\n\n") {
+		t.Errorf("dialogs %q", e.dialogs.messages)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 1 {
+		t.Errorf("%d create requests, want 1", n)
+	}
+
+	e.dialogs.answer = true
+	op, err := e.set.Sandbox.Create(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set.Sandbox.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 3 || e.dialogs.confirms() != 2 {
+		t.Errorf("%d create requests and %d dialogs, want 3 and 2", n, e.dialogs.confirms())
+	}
+
+	// A usual folder needs no answer.
+	ws := t.TempDir()
+	if _, err := e.set.Sandbox.Create(ctx, api.SandboxCreate{Agent: "claude", Workspace: &ws}); err != nil || e.dialogs.confirms() != 2 {
+		t.Errorf("Create = %v with %d dialogs", err, e.dialogs.confirms())
 	}
 }
 

@@ -59,6 +59,8 @@ class Sandpit < Formula
       (pkgshare/"apparmor").install "packaging/apparmor/sandpit"
     end
 
+    man1.install Dir["share/man/man1/*"]
+    man8.install Dir["share/man/man8/*"]
     generate_completions_from_executable(bin/"sandpit", "completion")
   end
 

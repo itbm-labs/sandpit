@@ -6,17 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/editor"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/termenv"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -30,6 +36,9 @@ type Deps struct {
 	Stderr io.Writer
 	// Getenv reads an environment variable of the CLI process.
 	Getenv func(string) string
+	// LookupEnv is Getenv that also tells if the variable is set. Nil uses
+	// Getenv, or os.LookupEnv when that is nil too.
+	LookupEnv func(string) (string, bool)
 	// Getwd returns the current folder.
 	Getwd func() (string, error)
 	// NewClient makes an API client for a host value ("" is the local
@@ -40,6 +49,8 @@ type Deps struct {
 	// Notify and StopNotify subscribe to OS signals, as in os/signal.
 	Notify     func(c chan<- os.Signal, sig ...os.Signal)
 	StopNotify func(c chan<- os.Signal)
+	// Ignored tells if the process ignores an OS signal, as in os/signal.
+	Ignored func(sig os.Signal) bool
 	// Paths returns the host folders of Sandpit.
 	Paths func() (paths.Paths, error)
 	// NewClientOptions makes an API client for a host value with options:
@@ -56,15 +67,21 @@ type Deps struct {
 	// ProxyCommand of the SSH entries of sandpit editor. Nil:
 	// os.Executable.
 	Executable func() (string, error)
-	// GitHubToken returns the token of the GitHub CLI for github.com, or ""
-	// (sandpit secret import). Nil: the output of "gh auth token".
-	GitHubToken func(context.Context) string
 	// LookPath finds a program in PATH: the editors of sandpit editor and
 	// the sandpit program. Nil: exec.LookPath.
 	LookPath func(string) (string, error)
 	// EditorRunner runs the editors of sandpit editor. Nil:
 	// editor.ExecRunner, which runs the programs of this computer.
 	EditorRunner editor.Runner
+	// HTTPTransport is the transport of the downloads of the CLI. Nil:
+	// http.DefaultTransport.
+	HTTPTransport http.RoundTripper
+	// GiveBack gives the files of subordinate IDs back to the user, for
+	// sandpit fix-ownership. Nil runs sandpit-vmm (package ownership).
+	GiveBack func(ctx context.Context, paths []string, o ownership.Options) (ownership.Report, error)
+	// DiskFree returns the free disk space of the file system of a folder,
+	// for the image archive of a build. Nil: diskspace.Free.
+	DiskFree func(dir string) (int64, error)
 }
 
 // Terminal controls the terminal.
@@ -100,15 +117,52 @@ type app struct {
 	probes *probes
 	// hosts is the store of the saved remote hosts (hostStore).
 	hosts *hostcreds.Store
+	// sshConns, when it is not 0, is the largest number of ssh processes of c.
+	// A command sets it before the first call of client.
+	sshConns int
 	// tgt is the daemon of c.
 	tgt target
+	// sysInfo is the answer of the daemon to the checks of doctor, or nil.
+	sysInfo *api.SystemInfo
+	// proxyHost is the host of the proxy that doctor names, or empty.
+	proxyHost string
 	// started is the time at which this command made or started the sandbox,
 	// on the clock of the daemon. It is zero when the sandbox ran before
 	// (see blockWatch).
 	started time.Time
+	// renewEvery is the time between two renewals of the lease on a builder
+	// sandbox.
+	renewEvery time.Duration
 	// ctx is the context of a command that uses the daemon (needsDaemon),
 	// else nil. With it, client prepares the local daemon (readyLocal).
 	ctx context.Context
+	// detachSeq are the keys that end an attach, or nil before the first
+	// use (see detachKeys).
+	detachSeq *[]byte
+	// info is the answer of the daemon to daemonInfo, or nil before the
+	// first call.
+	info *api.SystemInfo
+	// args are the arguments of the command line, with no program name.
+	args []string
+	// noCredential is the service whose missing credential ensureCredential
+	// told, or "".
+	noCredential string
+	// stopSignal is the signal that ended a context of signalContext, or
+	// nil. It gives the exit code of a command that a signal stopped.
+	stopSignal *atomic.Pointer[os.Signal]
+}
+
+// clientOptions returns the options of each client of the CLI. getenv reads
+// the environment of the user, and term is the terminal.
+func clientOptions(getenv func(string) string, term Terminal) []client.Option {
+	env := termenv.FromEnv(getenv)
+	if len(env) == 0 && !term.StdinIsTerminal() && !term.StdoutIsTerminal() {
+		env = nil // A script tells nothing about a terminal.
+	}
+	return []client.Option{
+		client.WithUserAgent("sandpit-cli/" + version.Version),
+		client.WithTerminal(env),
+	}
 }
 
 func newApp(d Deps) *app {
@@ -121,6 +175,13 @@ func newApp(d Deps) *app {
 	if d.Stderr == nil {
 		d.Stderr = os.Stderr
 	}
+	switch getenv := d.Getenv; {
+	case d.LookupEnv != nil:
+	case getenv == nil:
+		d.LookupEnv = os.LookupEnv
+	default:
+		d.LookupEnv = func(k string) (string, bool) { v := getenv(k); return v, v != "" }
+	}
 	if d.Getenv == nil {
 		d.Getenv = os.Getenv
 	}
@@ -129,13 +190,12 @@ func newApp(d Deps) *app {
 	}
 	if d.NewClient == nil {
 		d.NewClient = func(host string) (*client.Client, error) {
-			return client.New(host, client.WithUserAgent("sandpit-cli/"+version.Version))
+			return client.New(host, clientOptions(d.Getenv, d.Terminal)...)
 		}
 	}
 	if d.NewClientOptions == nil {
 		d.NewClientOptions = func(host string, opts ...client.Option) (*client.Client, error) {
-			all := append([]client.Option{client.WithUserAgent("sandpit-cli/" + version.Version)}, opts...)
-			return client.New(host, all...)
+			return client.New(host, append(clientOptions(d.Getenv, d.Terminal), opts...)...)
 		}
 	}
 	if d.Terminal == nil {
@@ -147,22 +207,35 @@ func newApp(d Deps) *app {
 	if d.StopNotify == nil {
 		d.StopNotify = stopSignals
 	}
+	if d.Ignored == nil {
+		d.Ignored = signal.Ignored
+	}
 	if d.Paths == nil {
 		d.Paths = paths.Default
 	}
-	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
+	if d.GiveBack == nil {
+		d.GiveBack = giveBackFiles
+	}
+	if d.DiskFree == nil {
+		d.DiskFree = diskspace.Free
+	}
+	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes(), renewEvery: builderRenew, stopSignal: new(atomic.Pointer[os.Signal])}
 }
 
 // NewRootCommand returns the sandpit command tree.
 func NewRootCommand(d Deps) *cobra.Command { return newApp(d).rootCmd() }
 
 // Run runs the CLI with args and returns the exit code.
-func Run(d Deps, args []string) int {
-	a := newApp(d)
+func Run(d Deps, args []string) int { return newApp(d).run(args) }
+
+func (a *app) run(args []string) int {
+	a.args = args
 	root := a.rootCmd()
 	root.SetArgs(args)
-	err := root.ExecuteContext(context.Background())
-	return a.report(err)
+	cmd, err := root.ExecuteContextC(context.Background())
+	code := a.report(err)
+	a.updateHint(cmd, code)
+	return code
 }
 
 func (a *app) rootCmd() *cobra.Command {
@@ -172,8 +245,9 @@ func (a *app) rootCmd() *cobra.Command {
 		Long: `Sandpit runs coding agents in sandboxes. Each sandbox has its own kernel,
 disk and network. The daemon (sandpitd) applies the network policy and keeps
 the credentials on the host.`,
-		Example: `  sandpit secret set anthropic
+		Example: `  sandpit setup
   sandpit run claude
+  sandpit secret set anthropic
   sandpit policy log --follow
   sandpit policy allow network api.stripe.com --sandbox claude-my-app`,
 		Version:       version.String(),
@@ -204,7 +278,7 @@ the credentials on the host.`,
 	root.SetOut(a.out)
 	root.SetErr(a.errOut)
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return &usageError{msg: err.Error(), cmd: cmd.CommandPath()}
+		return &usageError{msg: err.Error(), cmd: cmd.CommandPath(), hint: a.agentFlagHint(cmd, err)}
 	})
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
@@ -218,7 +292,7 @@ the credentials on the host.`,
 		&cobra.Group{ID: "files", Title: "Commands and files:"},
 		&cobra.Group{ID: "net", Title: "Network:"},
 		&cobra.Group{ID: "creds", Title: "Credentials:"},
-		&cobra.Group{ID: "tpl", Title: "Templates and kits:"},
+		&cobra.Group{ID: "tpl", Title: "Agents, templates and kits:"},
 		&cobra.Group{ID: "more", Title: "Projects and integrations:"},
 		&cobra.Group{ID: "sys", Title: "System:"},
 	)
@@ -228,14 +302,16 @@ the credentials on the host.`,
 			root.AddCommand(c)
 		}
 	}
-	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.logsCmd(), a.statsCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
-	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
+	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.waitCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.logsCmd(), a.statsCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd(), a.checkpointCmd(), a.forkCmd(), a.taskCmd())
+	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd(), a.prCmd(), a.guardCmd(), a.historyCmd(), a.fixOwnershipCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
-	add("tpl", a.templateCmd(), a.kitCmd())
-	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
-	add("sys", a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
+	add("tpl", a.agentCmd(), a.templateCmd(), a.kitCmd(), a.skillCmd())
+	add("more", a.initCmd(), a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
+	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.cacheCmd(), a.usageCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.upgradeCmd(), a.systemCmd(), a.hostCmd())
+	a.addOtherNames(root)
 	a.completeFlags(root)
+	a.completeArgs(root)
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
 	return root
@@ -275,6 +351,9 @@ func (a *app) client() (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.sshConns > 0 && strings.HasPrefix(t.host, "ssh://") {
+		t.opts = append(t.opts, client.WithSSHConnections(a.sshConns))
+	}
 	var c *client.Client
 	if len(t.opts) == 0 {
 		c, err = a.d.NewClient(t.host)
@@ -297,14 +376,16 @@ func (a *app) client() (*client.Client, error) {
 	return c, nil
 }
 
-// signalContext returns a context that ends at SIGINT or SIGTERM.
+// signalContext returns a context that ends at SIGINT, SIGTERM or SIGHUP
+// (see cancelSignals).
 func (a *app) signalContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	ch := make(chan os.Signal, 2)
-	a.d.Notify(ch, os.Interrupt, sigTerm)
+	a.d.Notify(ch, a.cancelSignals()...)
 	go func() {
 		select {
-		case <-ch:
+		case sig := <-ch:
+			a.stopSignal.Store(&sig)
 			cancel()
 		case <-ctx.Done():
 		}
@@ -360,7 +441,7 @@ func (a *app) canAsk() bool { return !a.noInput && a.term.StdinIsTerminal() }
 // question.
 func (a *app) confirm(question, command string) error {
 	if !a.canAsk() {
-		return &cmdError{msg: "this command needs a confirmation", hint: "Run: " + command}
+		return &cmdError{msg: "this command needs a confirmation: " + question, hint: "Run: " + command}
 	}
 	fmt.Fprintf(a.errOut, "%s [y/N] ", question)
 	ans, err := a.readLine()
@@ -371,7 +452,7 @@ func (a *app) confirm(question, command string) error {
 	case "y", "yes":
 		return nil
 	}
-	return &cmdError{msg: "cancelled"}
+	return errDeclined
 }
 
 // waitOp waits for an operation and prints its progress to stderr.
@@ -424,19 +505,38 @@ func flagChanged(fs *pflag.FlagSet, name string) bool {
 	return f != nil && f.Changed
 }
 
-// pollSandbox waits until a sandbox leaves the creating and starting
-// states.
+// pollSandbox waits until a sandbox leaves the creating, starting and
+// stopping states. Another command or client changes the sandbox then, so
+// pollSandbox tells what it waits for and shows the progress of that
+// operation.
 func (a *app) pollSandbox(ctx context.Context, c *client.Client, name string) (*api.Sandbox, error) {
 	delay := 100 * time.Millisecond
-	for {
+	opID, last := "", ""
+	for first := true; ; first = false {
 		sb, err := c.GetSandbox(ctx, name)
+		if client.IsNotFound(err) && opID != "" {
+			// The create failed, or the other command cancelled it.
+			if op, operr := c.GetOperation(ctx, opID); operr == nil && op.Kind == api.OperationKindSandboxCreate && op.Error != nil {
+				return nil, &sandpitError{msg: "the other command did not make sandbox " + clean(name) + ": " + oneLine(op.Error.Message), hint: "Run the command again."}
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		switch sb.State {
-		case "creating", "starting", "stopping":
+		case api.SandboxStateCreating, api.SandboxStateStarting, api.SandboxStateStopping:
 		default:
 			return sb, nil
+		}
+		if first {
+			a.infof("Sandbox %s is in the state %s. This command waits for the end of that operation.", clean(sb.Name), clean(string(sb.State)))
+		}
+		// An older daemon does not name the operation.
+		if opID = str(sb.Operation); opID != "" {
+			if op, err := c.GetOperation(ctx, opID); err == nil && str(op.Progress) != "" && *op.Progress != last {
+				last = *op.Progress
+				a.infof("%s: %s", clean(sb.Name), clean(last))
+			}
 		}
 		select {
 		case <-ctx.Done():

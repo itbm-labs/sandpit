@@ -15,6 +15,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/recordrule"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -302,11 +303,37 @@ func (a *app) printLogSummary(records []api.NetworkRecord) error {
 	if slices.ContainsFunc(groups, func(g *logGroup) bool { return g.Host == audit.ManyHosts }) {
 		a.infof("\nThe host %s stands for more than one host. The sandbox made too many records, so the log has only their number.", audit.ManyHosts)
 	}
+	// A denied name and the denied connection to it need one command: the
+	// one of the connection, which has the port.
+	type dest struct{ sandbox, host string }
+	connected := map[dest]bool{}
+	// The last time that a rule allowed a connection to a host and port.
+	type port struct {
+		dest
+		port int
+	}
+	allowed := map[port]time.Time{}
+	for _, g := range groups {
+		if p := (port{dest{g.Sandbox, g.Host}, g.Port}); g.Decision == string(api.NetworkRecordDecisionAllow) && g.Last.After(allowed[p]) {
+			allowed[p] = g.Last
+		}
+		if g.Decision == string(api.NetworkRecordDecisionDeny) && g.rec.PathType != api.PathTypeDns && a.allowHint(g.rec).isCommand {
+			connected[dest{g.Sandbox, g.Host}] = true
+		}
+	}
 	n := 0
 	seen := map[string]bool{}
 	for _, g := range groups {
 		h := a.allowHint(g.rec)
-		if g.Decision != string(api.NetworkRecordDecisionDeny) || !h.isCommand || seen[h.text] || n == maxAllowHints {
+		if g.Decision != string(api.NetworkRecordDecisionDeny) || !h.isCommand || seen[h.text] || n == maxAllowHints ||
+			g.rec.PathType == api.PathTypeDns && connected[dest{g.Sandbox, g.Host}] {
+			continue
+		}
+		// The user allowed the host after the last denied connection. For a
+		// request that the gateway denied in an allowed connection, the
+		// command stays necessary.
+		if g.rec.RuleId != policy.RuleHTTPNarrowed && !strings.HasPrefix(g.rec.RuleId, "r-") && g.rec.PathType != api.PathTypeIntercepted &&
+			allowed[port{dest{g.Sandbox, g.Host}, g.Port}].After(g.Last) {
 			continue
 		}
 		if n == 0 {
@@ -337,7 +364,7 @@ type allowHint struct {
 func (a *app) allowHint(r api.NetworkRecord) allowHint {
 	scope := ""
 	if r.Sandbox != "" {
-		scope = " --sandbox " + shellWord(r.Sandbox)
+		scope = " --sandbox " + shellquote.Word(r.Sandbox)
 	}
 	host, port := recordHost(r), r.Port
 	dns := r.PathType == api.PathTypeDns
@@ -357,11 +384,15 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 	case id == policy.RuleHTTPNarrowed:
 		cmd := "policy allow http " + target + " --method " + httpMethod(str(r.Method))
 		if p := policy.PathPattern(str(r.Path)); p != "" {
-			cmd += " --path " + shellWord(p)
+			cmd += " --path " + shellquote.Word(p)
 		}
 		return allowHint{text: a.sandpitCmd(cmd + scope), isCommand: true}
 	case id == policy.RulePrivateAddress:
 		ip, _ := netip.ParseAddr(host)
+		if r.PathType == api.PathTypeMcp && ip.IsLoopback() {
+			// The MCP gateway connects from the host.
+			return network
+		}
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() {
 			return allowHint{text: "The address is the sandbox itself. For a service on the host, use " + netconf.HostName + "."}
 		}
@@ -378,7 +409,7 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 	case id == policy.RuleHostServices:
 		return network
 	case strings.HasPrefix(id, "r-"):
-		return allowHint{text: a.sandpitCmd("policy rm " + shellWord(id)), isCommand: true}
+		return allowHint{text: a.sandpitCmd("policy rm " + shellquote.Word(id)), isCommand: true}
 	}
 	return allowHint{text: "See the reason: " + a.sandpitCmd("policy log --decision deny"+scope)}
 }

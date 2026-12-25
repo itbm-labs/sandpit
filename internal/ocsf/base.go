@@ -23,6 +23,7 @@ var baseFields = map[string][]string{
 		"sandbox.id", "sandbox.name", "sandbox.agent", "sandbox.mode", "sandbox.backend", "sandbox.state",
 		"template.id", "template.ref", "template.digest"},
 	events.TypePortState:           {"sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"},
+	events.TypePortListen:          {"sandbox", "guest_port", "state", "process", "agent"},
 	events.TypeSSHSignature:        {"sandbox", "fingerprint", "comment", "purpose", "decision", "scope"},
 	events.TypeReview:              {"sandbox", "action", "applied", "discarded", "refused", "conflicts"},
 	events.TypeOAuthBrowser:        {"sandbox", "decision", "reason", "host", "path", "login", "redirect_port"},
@@ -33,6 +34,10 @@ var baseFields = map[string][]string{
 	events.TypeMCPServer:           {"sandbox", "server", "state", "error"},
 	events.TypeDisplayConnected:    displayFields,
 	events.TypeDisplayDisconnected: displayFields,
+	// The message of both types is a text of the agent, for example the
+	// first line of its answer, so a record does not have it.
+	events.TypeAgentState:   {"sandbox", "agent", "state", "previous", "since", "source", "guess"},
+	events.TypeNotification: {"sandbox", "agent", "event", "title", "shown_by"},
 }
 
 // displayFields are the data fields of the display events.
@@ -82,7 +87,7 @@ func baseEvent(raw []byte, e events.Event, m Meta, src source) (Record, bool) {
 	}
 	rec := newRecord(ClassBaseEvent, activityOther, e.Type, e.Time, m, src)
 	msg := e.Type
-	for _, k := range []string{"state", "decision", "action"} {
+	for _, k := range []string{"state", "decision", "action", "event"} {
 		if s, ok := data[k].(string); ok && s != "" {
 			msg += ": " + s
 			break

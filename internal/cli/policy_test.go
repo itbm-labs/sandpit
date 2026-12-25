@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +110,32 @@ func TestPolicyCheck(t *testing.T) {
 	if err := json.Unmarshal([]byte(h.out()), &res); err != nil || res.Decision != api.PolicyCheckResultDecisionDeny {
 		t.Errorf("json = %q (%v)", h.out(), err)
 	}
+	if h.errs() != "" {
+		t.Errorf("stderr of json = %q", h.errs())
+	}
+
+	// A denied destination gives the command that allows it.
+	for _, tt := range []struct {
+		rule string
+		org  bool
+		args []string
+		want string
+	}{
+		{"preset:default-deny", false, []string{"evil.example:8443", "--sandbox", "box"}, "To allow it, run: sandpit policy allow network evil.example:8443 --sandbox box\n"},
+		{"builtin:http-not-allowed", false, []string{"https://evil.example/a/b", "--method", "post"}, "To allow it, run: sandpit policy allow http evil.example:443 --method POST --path /a/b\n"},
+		{"r-7", false, []string{"evil.example"}, "To remove the rule that denies it, run: sandpit policy rm r-7\n"},
+		{"builtin:private-address", false, []string{"10.0.0.5:22"}, "To allow it, run: sandpit policy allow network 10.0.0.5:22\n"},
+		{"builtin:private-address", false, []string{"localhost:22"}, "The address is the sandbox itself. For a service on the host, use host.sandpit.internal.\n"},
+		{"org:no-evil", true, []string{"evil.example"}, "Hint: " + orgAdminHint + "\n"},
+	} {
+		host, port, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(tt.args[0], "https://"), "/a/b"), ":")
+		n, _ := strconv.Atoi(cmp.Or(port, "443"))
+		h.srv.CheckResult = &api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionDeny, Host: host, Port: n, RuleId: tt.rule, Org: &tt.org}
+		h.mustRun(0, append([]string{"policy", "check"}, tt.args...)...)
+		if h.errs() != tt.want {
+			t.Errorf("%v with %s: stderr %q, want %q", tt.args, tt.rule, h.errs(), tt.want)
+		}
+	}
 }
 
 func TestPolicyLsRmReset(t *testing.T) {
@@ -145,7 +173,7 @@ func TestPolicyLsRmReset(t *testing.T) {
 	}
 
 	// No terminal: the command stops and names the -f form.
-	if code := h.run("policy", "rm", "--sandbox", "box"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy rm --sandbox box -f") {
+	if code := h.run("policy", "rm", "--sandbox", "box"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy rm --sandbox box -f") {
 		t.Errorf("rm --sandbox with no terminal: exit %d, %q", code, h.errs())
 	}
 	// A terminal and a "y" answer.
@@ -165,7 +193,7 @@ func TestPolicyLsRmReset(t *testing.T) {
 	}
 	h.term.isTerm = false
 
-	if code := h.run("--no-input", "policy", "reset"); code != 1 || !strings.Contains(h.errs(), "Run: sandpit policy reset -f") {
+	if code := h.run("--no-input", "policy", "reset"); code != 125 || !strings.Contains(h.errs(), "Run: sandpit policy reset -f") {
 		t.Errorf("reset --no-input: exit %d, %q", code, h.errs())
 	}
 	// reset also removes the env rules of a scope that has no other rules.
@@ -207,11 +235,11 @@ func TestPolicyInit(t *testing.T) {
 		t.Errorf("empty answer: %s", *got.Default)
 	}
 	h.stdin = strings.NewReader("9\n")
-	if code := h.run("policy", "init"); code != 1 {
+	if code := h.run("policy", "init"); code != 125 {
 		t.Errorf("bad answer: exit %d", code)
 	}
 
-	if code := h.run("--no-input", "policy", "init"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy init --preset balanced") {
+	if code := h.run("--no-input", "policy", "init"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy init --preset balanced") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("policy", "init", "--preset", "open"); code != 125 {

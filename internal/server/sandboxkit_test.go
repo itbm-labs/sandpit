@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -87,7 +88,8 @@ func TestGetSandboxKit(t *testing.T) {
 		Selections: []kits.Selection{{
 			Reference: "docker.io/acme/kit:1",
 			Selected:  []spec.SelectionRecord{{Path: "capabilities[0]", Members: []string{"a"}}},
-			Skipped:   []spec.SelectionRecord{{Path: "capabilities[1]", Members: []string{"b"}}},
+			Skipped:   []spec.SelectionRecord{{Path: "capabilities[1]", Members: []string{"b", "c", "d"}}},
+			Types:     map[string]string{"b": "volume@1", "c": "port@1", "d": "volume@1"},
 		}},
 		Phase: kits.PhaseRuntime,
 	}
@@ -105,6 +107,14 @@ func TestGetSandboxKit(t *testing.T) {
 	sel, skip := (*out.Selection.Selected)[0], (*out.Selection.Skipped)[0]
 	if sel["kit"] != "docker.io/acme/kit:1" || sel["path"] != "capabilities[0]" || skip["path"] != "capabilities[1]" {
 		t.Errorf("selection %v %v", sel, skip)
+	}
+	// The types of the members, each one time. A state of an older daemon
+	// has none.
+	if types, ok := sel["types"]; ok {
+		t.Errorf("types %v", types)
+	}
+	if got := fmt.Sprint(skip["types"]); got != "[volume@1 port@1]" {
+		t.Errorf("types %s", got)
 	}
 	if out.Surface == nil {
 		t.Error("no surface")

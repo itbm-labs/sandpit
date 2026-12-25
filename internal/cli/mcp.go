@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -27,6 +30,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/mcpserve"
 	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/internal/version"
@@ -222,6 +226,7 @@ func (a *app) mcpServe(cmd *cobra.Command, f *mcpServeFlags) error {
 		Scope:          acc.Scope,
 		Tools:          tools,
 		WorkspaceRoots: roots,
+		Logger:         warn,
 	})
 	if err != nil {
 		return &sandpitError{msg: strings.TrimPrefix(err.Error(), "mcpserve: "), hint: mcpServeHint(err, f.readOnly)}
@@ -398,6 +403,9 @@ const (
 	maxMCPDescription = 100
 	// maxMCPError is the longest error text of a server in a table.
 	maxMCPError = 160
+	// maxMCPReason is the longest error text of a server on its own line.
+	// The end of the text has the error output of a local server.
+	maxMCPReason = 1000
 	// maxMCPRowServers is the largest number of servers that the MCP row
 	// of sandpit inspect names.
 	maxMCPRowServers = 8
@@ -1003,6 +1011,7 @@ func (a *app) mcpAdd(cmd *cobra.Command, name string, spec api.McpServerSpec, f 
 		a.warnf("the definition came from an environment file. It now has the source user, so sandpit env down does not remove it.")
 	}
 	a.mcpNoSandbox(ctx, c, name, f.sandbox)
+	a.mcpPrivateAddress(ctx, c, str(spec.Url), f.sandbox)
 	a.mcpNextSteps(srv, f.sandbox)
 	return nil
 }
@@ -1029,6 +1038,29 @@ func (a *app) mcpNoSandbox(ctx context.Context, c *client.Client, name, sandbox 
 	}
 	a.warnf("no sandbox %s exists.%s The definition applies when you make a sandbox with this name. To remove the definition, run: sandpit mcp rm %s%s",
 		clean(sandbox), near, name, mcpScopeFlag(sandbox))
+}
+
+// mcpPrivateAddress warns when the URL of a remote server has a private or
+// loopback address that no rule allows. The gateway needs no rule for the
+// other servers. A check that fails gives no warning.
+func (a *app) mcpPrivateAddress(ctx context.Context, c *client.Client, u, sandbox string) {
+	p, err := url.Parse(u)
+	if err != nil {
+		return
+	}
+	if ip, err := netip.ParseAddr(p.Hostname()); err != nil || !ip.IsPrivate() && !ip.IsLoopback() {
+		return
+	}
+	req := api.PolicyCheckRequest{Url: &u}
+	if sandbox != "" {
+		req.Sandbox = &sandbox
+	}
+	res, err := c.CheckPolicy(ctx, req)
+	if err != nil || res.Decision != api.PolicyCheckResultDecisionDeny || res.RuleId != policy.RulePrivateAddress {
+		return
+	}
+	h := a.allowHint(api.NetworkRecord{Host: res.Host, Port: res.Port, RuleId: res.RuleId, PathType: api.PathTypeMcp, Sandbox: sandbox})
+	a.warnf("the network policy blocks private addresses, so the gateway cannot connect to %s. To allow it, run: %s", clean(net.JoinHostPort(res.Host, strconv.Itoa(res.Port))), h.text)
 }
 
 // mcpNextSteps tells the user what a definition needs before the gateway
@@ -1681,8 +1713,9 @@ with "sandpit mcp login".`,
 }
 
 func (a *app) mcpStatusCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "status SANDBOX",
+	var check bool
+	cmd := &cobra.Command{
+		Use:   "status SANDBOX [--check]",
 		Short: "Show the MCP servers of a sandbox and their state",
 		Long: `Status shows the MCP gateway of a sandbox, and the MCP servers that the
 sandbox can use, with their state:
@@ -1700,8 +1733,14 @@ sandbox can use, with their state:
 
 TOOLS is the number of tools that agents can use. HELPER is the helper
 sandbox of a local server. The error texts come from the servers, so
-status shows them as escaped text.`,
-		Example:           `  sandpit mcp status claude-my-app`,
+status shows them as escaped text.
+
+For a stopped server, LAST RESULT is the last known state and its time,
+for example from "sandpit mcp tools". TOOLS and ERROR are then of that
+time. With --check, the gateway connects to each server now, which can
+take up to 30 seconds. The sandbox must run.`,
+		Example: `  sandpit mcp status claude-my-app
+  sandpit mcp status claude-my-app --check`,
 		Args:              exactArgs(1, "one SANDBOX name"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1709,7 +1748,14 @@ status shows them as escaped text.`,
 			if err != nil {
 				return err
 			}
-			m, err := c.SandboxMCP(cmd.Context(), args[0], false)
+			var m *api.SandboxMcp
+			if check {
+				if _, m, err = runningMCP(cmd.Context(), c, args[0]); m != nil {
+					m.Tools = nil
+				}
+			} else {
+				m, err = c.SandboxMCP(cmd.Context(), args[0], false)
+			}
 			if err != nil {
 				return err
 			}
@@ -1726,33 +1772,32 @@ status shows them as escaped text.`,
 				return nil
 			}
 			fmt.Fprintln(a.out)
-			t := newTable(a.out, "NAME", "SCOPE", "TRANSPORT", "STATE", "TOOLS", "HELPER", "LAST CALL", "ERROR")
+			t := newTable(a.out, "NAME", "SCOPE", "TRANSPORT", "STATE", "TOOLS", "HELPER", "LAST CALL", "LAST RESULT", "ERROR")
 			for _, s := range m.Servers {
 				last := ""
 				if s.LastCallAt != nil {
 					last = ago(*s.LastCallAt)
 				}
-				t.row(mcpCell(s.Name), mcpCell(s.Scope), mcpCell(string(s.Transport)), mcpCell(string(s.State)), strconv.Itoa(s.Tools),
-					mcpCell(str(s.Helper)), last, termtext.OneLine(str(s.Error), maxMCPError))
+				tools, text := s.Tools, str(s.Error)
+				if r := s.LastResult; r != nil {
+					tools, text = r.Tools, cmp.Or(str(r.Error), text)
+				}
+				t.row(mcpCell(s.Name), mcpCell(s.Scope), mcpCell(string(s.Transport)), mcpCell(string(s.State)), strconv.Itoa(tools),
+					mcpCell(str(s.Helper)), last, mcpResultCell(s.LastResult), termtext.OneLine(text, maxMCPError))
 			}
 			if err := t.flush(); err != nil {
 				return err
 			}
 			for _, s := range m.Servers {
-				flag := ""
-				if s.Scope != "global" {
-					flag = mcpScopeFlag(s.Scope)
-				}
-				switch s.State {
-				case api.McpServerStatusStateNeedsApproval:
-					a.infof("Approve %s with: sandpit mcp approve %s%s", mcpCell(s.Name), mcpCell(s.Name), mcpCell(flag))
-				case api.McpServerStatusStateNeedsLogin:
-					a.infof("Log in to %s with: sandpit mcp login %s%s", mcpCell(s.Name), mcpCell(s.Name), mcpCell(flag))
+				if h := mcpStateHint(s, args[0]); h != "" {
+					a.infof("%s", h)
 				}
 			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&check, "check", false, "connect to each server now")
+	return cmd
 }
 
 func (a *app) mcpToolsCmd() *cobra.Command {
@@ -1766,6 +1811,8 @@ gateway connects to each server to list its tools, which can take up to
 server. ALLOWED is no for a tool that --allow-tool or --deny-tool of the
 definition blocks.
 
+When a server gives no tools, the command tells why on standard error.
+
 The tool names and descriptions come from the MCP servers, so they are
 untrusted. Tools shows them as escaped text, and cuts long descriptions.
 Use --format json to see the full descriptions.`,
@@ -1778,18 +1825,7 @@ Use --format json to see the full descriptions.`,
 			if err != nil {
 				return err
 			}
-			ctx := cmd.Context()
-			sb, err := c.GetSandbox(ctx, args[0])
-			if err != nil {
-				return err
-			}
-			if sb.State != api.SandboxStateRunning {
-				return &cmdError{
-					msg:  fmt.Sprintf("sandbox %s does not run (state %s)", clean(sb.Name), clean(string(sb.State))),
-					hint: "The gateway lists the tools of a sandbox that runs. Start it with: sandpit start " + sb.Name,
-				}
-			}
-			m, err := c.SandboxMCP(ctx, sb.Id, true)
+			sb, m, err := runningMCP(cmd.Context(), c, args[0])
 			if err != nil {
 				return err
 			}
@@ -1797,6 +1833,13 @@ Use --format json to see the full descriptions.`,
 				return &cmdError{msg: fmt.Sprintf("sandbox %s has no MCP gateway", clean(sb.Name)),
 					hint: "See: sandpit mcp status " + sb.Name}
 			}
+			defer func() {
+				for _, s := range m.Servers {
+					if server == "" || s.Name == server || s.Scope+"/"+s.Name == server {
+						a.mcpNoTools(s, args[0])
+					}
+				}
+			}()
 			var tools []api.McpTool
 			for _, t := range deref(m.Tools) {
 				if server == "" || t.Server == server || strings.HasSuffix(t.Server, "/"+server) {
@@ -1825,18 +1868,7 @@ Use --format json to see the full descriptions.`,
 			for _, t := range tools {
 				tb.row(mcpCell(t.Server), mcpCell(t.Name), yesNo(t.Allowed), termtext.OneLine(str(t.Description), maxMCPDescription))
 			}
-			if err := tb.flush(); err != nil {
-				return err
-			}
-			for _, s := range m.Servers {
-				if server != "" && s.Name != server && s.Scope+"/"+s.Name != server {
-					continue
-				}
-				if s.State != api.McpServerStatusStateReady && s.State != api.McpServerStatusStateDisabled {
-					a.infof("The list has no tools of the server %s (state %s). See: sandpit mcp status %s", mcpCell(s.Name), mcpCell(string(s.State)), clean(sb.Name))
-				}
-			}
-			return nil
+			return tb.flush()
 		},
 	}
 	cmd.Flags().StringVar(&server, "server", "", "list only the tools of this MCP server")

@@ -2,7 +2,8 @@
 // TypeScript and Python SDKs in sdk/typescript and sdk/python. It serves
 // the daemon API with the fake daemon of package clienttest and fixed test
 // data (see fixtures.go). It runs no sandbox: a command session runs
-// clienttest.DefaultExec. make sdk-fake builds it as bin/sandpit-sdk-fake.
+// clienttest.DefaultExec. Port 7 of each running sandbox has an echo server
+// (see ports.go). make sdk-fake builds it as bin/sandpit-sdk-fake.
 //
 // Usage:
 //
@@ -116,6 +117,7 @@ type options struct {
 	requireToken bool
 	scope        api.TokenScope
 	events       time.Duration
+	agentStates  bool
 	dropEvents   int
 	approval     bool
 	opPolls      int
@@ -148,6 +150,7 @@ func parseFlags(args []string, stderr io.Writer) (options, int, bool) {
 	fs.BoolVar(&o.requireToken, "require-token", false, "each request needs the token of the fake, also on the socket (--tls sets it)")
 	scope := fs.String("scope", "admin", "the scope of the token of the fake: read, run or admin")
 	fs.DurationVar(&o.events, "events", 0, "send a test network event at this interval, for example 1s (default: no test events)")
+	fs.BoolVar(&o.agentStates, "agent-states", false, "with --events, also change the state of the agent of a sandbox each time: working, then finished")
 	fs.IntVar(&o.dropEvents, "drop-events", 0, "close each event stream after this number of events, once for each stream (default: never)")
 	fs.BoolVar(&o.approval, "approval", false, "add a network approval that waits, and send its event")
 	fs.IntVar(&o.opPolls, "op-polls", 1, "the number of polls of an operation before it finishes")
@@ -219,7 +222,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stdout, l)
 	}
 	if o.events > 0 {
-		go d.tick(ctx, o.events)
+		go d.tick(ctx, o.events, o.agentStates)
 	}
 	<-ctx.Done()
 	return 0
@@ -234,6 +237,7 @@ type daemon struct {
 	bundle    string
 	host      string
 	front     *tlsFront
+	echo      io.Closer
 	// n counts the test events.
 	n int
 }
@@ -264,6 +268,9 @@ func start(o options, stderr io.Writer) (_ *daemon, err error) {
 	}
 	d.host = d.fake.Host()
 	loadFixtures(d.fake)
+	if d.echo, err = startEcho(d.fake); err != nil {
+		return nil, fmt.Errorf("start the echo server: %w", err)
+	}
 	d.fake.Lock()
 	d.fake.OpPolls = max(o.opPolls, 1)
 	d.fake.DropEventsAfter = o.dropEvents
@@ -314,6 +321,9 @@ func (d *daemon) lines() []string {
 func (d *daemon) close() {
 	if d.front != nil {
 		d.front.close()
+	}
+	if d.echo != nil {
+		_ = d.echo.Close()
 	}
 	if d.fake != nil {
 		d.fake.Close()

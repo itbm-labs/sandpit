@@ -164,7 +164,9 @@ func TestPolicyLogSummary(t *testing.T) {
 	mine.RuleId = "r-7"
 	allowed := deniedRecord(now, "box", "ok.example", 443)
 	allowed.Decision, allowed.RuleId, allowed.BytesSent = api.NetworkRecordDecisionAllow, "r-1", ptr(int64(1024))
-	recs := []api.NetworkRecord{narrowed, bad, mine, allowed, allowed, allowed, allowed}
+	name := deniedRecord(now, "box", "cdn.playwright.dev", 53)
+	name.PathType = api.PathTypeDns
+	recs := []api.NetworkRecord{narrowed, bad, mine, allowed, allowed, allowed, allowed, name}
 	for i := range 3 {
 		recs = append(recs, deniedRecord(now.Add(time.Duration(i)*time.Second), "box", "cdn.playwright.dev", 443))
 	}
@@ -189,17 +191,45 @@ func TestPolicyLogSummary(t *testing.T) {
 	if strings.Contains(h.errs(), "The host *") {
 		t.Errorf("stderr %q tells about a summary record", h.errs())
 	}
+	if strings.Contains(h.errs(), "cdn.playwright.dev --sandbox") {
+		t.Errorf("commands %q have a command for the name and for the connection", h.errs())
+	}
 	if strings.Contains(h.errs(), "$(id)") || strings.Contains(h.out()+h.errs(), "\x1b") || strings.Contains(h.errs(), "ok.example") {
 		t.Errorf("commands %q", h.errs())
 	}
 	h.mustRun(0, "policy", "log", "--summary", "--format", "json")
 	var list []logGroup
-	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 5 || list[0].Count != 3 || !list[0].First.Equal(now) || !list[0].Last.Equal(now.Add(2*time.Second)) {
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 6 || list[0].Count != 3 || !list[0].First.Equal(now) || !list[0].Last.Equal(now.Add(2*time.Second)) {
 		t.Errorf("json %q (%v)", h.out(), err)
 	}
 	reqs := h.srv.RequestsTo("GET", "/v1/policy/log")
 	if q, _ := url.ParseQuery(reqs[len(reqs)-1].Query); q.Get("limit") != "10000" {
 		t.Errorf("query %v", q)
+	}
+}
+
+// The summary gives no command for a host that a rule allows now. A denied
+// request in an allowed connection still needs its command.
+func TestPolicyLogSummaryAllowedNow(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	rec := func(at time.Time, host, rule string, allow bool) api.NetworkRecord {
+		r := deniedRecord(at, "box", host, 443)
+		r.RuleId = rule
+		if allow {
+			r.Decision = api.NetworkRecordDecisionAllow
+		}
+		return r
+	}
+	post := rec(now, "http.example", "builtin:http-not-allowed", false)
+	post.Method, post.Path, post.PathType = ptr("POST"), ptr("/x"), api.PathTypeIntercepted
+	setRecords(h,
+		rec(now, "now.example", "preset:default-deny", false), rec(now.Add(time.Second), "now.example", "r-1", true),
+		rec(now, "before.example", "r-2", true), rec(now.Add(time.Second), "before.example", "preset:default-deny", false),
+		post, rec(now.Add(time.Second), "http.example", "r-3", true))
+	h.mustRun(0, "policy", "log", "--summary")
+	if e := h.errs(); strings.Contains(e, "now.example") || !strings.Contains(e, "allow network before.example:443") || !strings.Contains(e, "allow http http.example:443 --method POST") {
+		t.Errorf("commands %q", e)
 	}
 }
 
@@ -308,6 +338,7 @@ func TestAllowHint(t *testing.T) {
 		{"IPv6", rec("preset:default-deny", "2001:db8::1", 22, nil), "sandpit policy allow network [2001:db8::1]:22 --sandbox box", true, ""},
 		{"private", rec("builtin:private-address", "10.0.0.5", 22, nil), "sandpit policy allow network 10.0.0.5:22 --sandbox box", true, ""},
 		{"loopback", rec("builtin:private-address", "127.0.0.1", 22, nil), "host.sandpit.internal", false, ""},
+		{"loopback for the MCP gateway", rec("builtin:private-address", "127.0.0.1", 3000, path(api.PathTypeMcp)), "sandpit policy allow network 127.0.0.1:3000 --sandbox box", true, ""},
 		{"localhost", rec("builtin:private-address", "localhost", 22, nil), "host.sandpit.internal", false, ""},
 		{"blocked range", rec("builtin:private-address", "169.254.169.254", 80, nil), "blocked range", false, ""},
 		{"host service", rec("builtin:host-services", "host.sandpit.internal", 3000, nil), "sandpit policy allow network host.sandpit.internal:3000 --sandbox box", true, ""},

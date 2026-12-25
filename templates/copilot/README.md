@@ -1,9 +1,9 @@
 # Sandpit template for GitHub Copilot CLI
 
 The official template `copilot` adds GitHub Copilot CLI to the
-[base template](../base/README.md). The `copilot` agent of Sandpit uses this
+[base template](../base/README.md) `docker`. The `copilot` agent of Sandpit uses this
 template. Sandpit does not publish the image. The Sandpit binaries contain
-this folder, and the first `sandpit run copilot` builds the template on your
+this folder, and the first `sandpit run copilot` makes the template on your
 computer. See
 [Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
@@ -17,6 +17,7 @@ $ sandpit run copilot
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `copilot` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["copilot","--yolo","--no-auto-update","--disable-client-telemetry"]` |
 | `io.sandpit.agent.services` | `["github","copilot"]` |
 | `io.sandpit.agent.rules` | `["api.github.com:443","**.githubcopilot.com:443","copilot-proxy.githubusercontent.com:443"]` |
@@ -39,7 +40,8 @@ $ sandpit run copilot
 - The sandbox allows the hosts of the `copilot` service on port 443 in all
   policy presets.
 - The auto-updater and the client telemetry are off. To get a new version
-  of Copilot CLI, upgrade Sandpit.
+  of Copilot CLI, use `sandpit agent update copilot`. See
+  [Agent versions](../../docs/templates.md#agent-versions).
 - The image keeps the `LICENSE.md` files of the Copilot CLI npm packages, in
   `/usr/local/lib/node_modules/@github/copilot`. The licence allows
   redistribution only with a copy of this file.
@@ -47,23 +49,25 @@ $ sandpit run copilot
 
 ## Build
 
-The first `sandpit run copilot` builds the template. To build it before
+The first `sandpit run copilot` makes the template. To make it before
 that, or again after an update of the base template:
 
 ```console
 $ sandpit template build --official copilot
 ```
 
-The network policy must allow `registry.npmjs.org:443` and Docker Hub. See
-[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
+The daemon downloads the packages from `registry.npmjs.org` and checks
+their SHA-512.
 
 `COPILOT_VERSION` is the npm version of `@github/copilot`. Each Sandpit
-release pins one version. To build another version, give the template a name
-of your own:
+release pins one version. To build another version from the Dockerfile, give
+the template a name of your own:
 
 ```console
 $ sandpit template build --official copilot --build-arg COPILOT_VERSION=1.0.117 -t my-copilot:1
 $ sandpit run copilot --template my-copilot:1
 ```
 
-`--base` changes the base image.
+`--base` changes the base image. This build runs in a builder sandbox, and
+the network policy must allow its hosts. See
+[Customise an agent template](../../docs/templates.md#customise-an-agent-template).

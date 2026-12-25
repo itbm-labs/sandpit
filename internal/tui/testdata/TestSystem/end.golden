@@ -1,13 +1,13 @@
- Sandpit   1 Sandboxes    2 Approvals    3 Network    4 Secrets    5 Templates   [6 System]    live 
+ Sandpit  1 Sandboxes  2 Approvals  3 Network  4 Secrets  5 Templates  [6 System]  7 Tasks     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-   Organisation policy    none
-   Secret store           file
-   Registry mirror        on at http://registry.sandpit.internal:5000; cache 5.0 MiB of 20.0 GiB
-   MCP gateway            on for new sandboxes; 0 server definitions
-   Kit spec               3.0.0-m.14
-
- Paths
-   socket                 /run/sandpit/sandpitd.sock
+   droid                  built-in   build at first use
+   gemini                 built-in   build at first use
+   goose                  built-in   build at first use
+   grok                   built-in   build at first use
+   kiro                   built-in   build at first use
+   opencode               built-in   build at first use
+   pi                     built-in   build at first use
+   shell                  built-in   pull at first use
 
  Disk use
    Templates              3.0 GiB
@@ -24,7 +24,7 @@
    Memory                 4.0 GiB
    Disk                   64.0 GiB
    MCP gateway            on for new sandboxes
-   Template base          ghcr.io/itbm-labs/sandpit/base:1
+   Template base          ghcr.io/itbm-labs/sandpit/base:1-docker
    Agent claude           ghcr.io/itbm-labs/sandpit-claude:2026.12
- Read at 12:00:00. Press r to read again. Lines 17-42 of 42.
+ Read at 12:00:00. Press r to read again. Lines 33-58 of 58.
  ↑/k up • ↓/j down • ? help • q quit

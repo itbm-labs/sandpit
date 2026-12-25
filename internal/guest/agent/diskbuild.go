@@ -3,8 +3,6 @@
 package agent
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +11,6 @@ import (
 	"os"
 	"slices"
 	"sync"
-
-	"github.com/klauspost/compress/gzip"
-	"github.com/klauspost/compress/zstd"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/templates/unpack"
@@ -30,18 +25,21 @@ const (
 	maxBuildBytes int64 = 2 * unpack.DefaultMaxBytes
 	// maxMediaType is the longest media type of a layer.
 	maxMediaType = 255
-	// zstdMaxWindow limits the memory of the zstd decoder, as the unpack
-	// package does: 128 MiB, the largest window of "zstd --long".
-	zstdMaxWindow = 1 << 27
+	// buildReadAhead is the memory for the decompressed data of the next
+	// layers. The builder VM has 1 GiB of memory, and a zstd layer can need
+	// 128 MiB of it (see unpack.ReadAhead).
+	buildReadAhead int64 = 128 << 20
 )
 
-// buildTarget is the new base disk of a builder VM. Stage 0 makes its file
-// system and mounts it. With a build target, sandpit-init serves only
+// buildTarget is the new disk of a builder VM: a base disk, or a layers disk
+// above a base disk. Stage 0 makes its file system and mounts it. With a build target, sandpit-init serves only
 // hello, health, shutdown and guestproto.OpDiskBuild, and the hello answer
 // lists guestproto.FeatureDiskBuild. A sandbox has no build target, so its
 // hello answer does not list the feature, and it refuses the operation.
 type buildTarget struct {
-	// dir is the root folder of the file system of the disk.
+	// dir is the folder for the files of the layers: the root folder of
+	// the new base disk, or the overlay with the new layers disk above its
+	// base disk.
 	dir string
 	// finish runs after the layers are in dir: it writes the data to the
 	// disk and makes the file system read-only. Nil does nothing.
@@ -88,7 +86,7 @@ func (a *agent) featureList() []string {
 }
 
 // diskBuild handles guestproto.OpDiskBuild. In a builder VM, it unpacks
-// the layers that the daemon sends into the new base disk, with the unpack
+// the layers that the daemon sends into the new disk, with the unpack
 // package of the templates. Thus the parser of the untrusted layers runs
 // in the VM, not on the host. The guestproto package describes the stream.
 // In a sandbox, diskBuild refuses the call.
@@ -184,6 +182,9 @@ var errBuildTooLarge = errors.New("the unpacked layers are larger than the size 
 // zstd tar. As in the unpack package, the magic bytes give the
 // compression. limit is the largest number of unpacked bytes of all the
 // layers together.
+//
+// While one layer goes to the disk, the guest already decompresses the
+// next ones (layerSplit, unpack.ReadAhead).
 func unpackStream(ctx context.Context, layers []guestproto.Layer, r io.Reader, dst string, limit int64) error {
 	opts := unpack.Options{}
 	if os.Geteuid() == 0 {
@@ -197,30 +198,34 @@ func unpackStream(ctx context.Context, layers []guestproto.Layer, r io.Reader, d
 	opts.MaxBytes = limit
 	b := &byteBudget{left: limit}
 	buf := make([]byte, 64<<10)
-	for i, l := range layers {
-		lr := &io.LimitedReader{R: r, N: l.Size}
-		if err := unpackLayer(ctx, lr, dst, opts, b, buf); err != nil {
+	split := newLayerSplit(layers, r, splitMemory)
+	ahead := unpack.NewReadAhead(ctx, len(layers), buildReadAhead, split.open)
+	defer ahead.Close()
+	defer split.close() // first: a worker of ahead can wait for bytes
+	for i := range layers {
+		if err := unpackLayer(ctx, ahead, dst, opts, b, buf); err != nil {
 			return fmt.Errorf("layer %d of %d: %w", i+1, len(layers), err)
 		}
-		if lr.N > 0 {
-			return fmt.Errorf("layer %d of %d: the stream ended after %d of %d bytes", i+1, len(layers), l.Size-lr.N, l.Size)
+		// A decompressor reads to the end of its input, so no bytes are
+		// left. Make sure of it.
+		if n := split.unread(i); n > 0 {
+			return fmt.Errorf("layer %d of %d: the layer has %d bytes after its compressed data", i+1, len(layers), n)
 		}
 	}
 	return nil
 }
 
-// unpackLayer unpacks one layer. It reads the whole layer, so that the
-// gzip checksum is checked and the next layer starts at the right byte.
-func unpackLayer(ctx context.Context, r *io.LimitedReader, dst string, opts unpack.Options, b *byteBudget, buf []byte) error {
+// unpackLayer unpacks the next layer of ahead. It reads the whole layer, so
+// that the gzip checksum is checked.
+func unpackLayer(ctx context.Context, ahead *unpack.ReadAhead, dst string, opts unpack.Options, b *byteBudget, buf []byte) error {
 	if b.left <= 0 {
 		return errBuildTooLarge
 	}
-	dr, closeFn, err := decompressLayer(r)
+	r, err := ahead.Next()
 	if err != nil {
 		return err
 	}
-	defer closeFn()
-	cr := &budgetReader{r: dr, b: b}
+	cr := &budgetReader{r: r, b: b}
 	if err := unpack.Tar(ctx, cr, dst, opts); err != nil {
 		if errors.Is(err, errBuildTooLarge) {
 			return errBuildTooLarge
@@ -235,52 +240,11 @@ func unpackLayer(ctx context.Context, r *io.LimitedReader, dst string, opts unpa
 		}
 		_, err := cr.Read(buf)
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("read the layer: %w", err)
 		}
-	}
-	// A decompressor reads to the end of its input, so only a stream that
-	// ended early leaves layer bytes. Make sure of it.
-	if r.N > 0 {
-		n, err := io.CopyBuffer(io.Discard, r, buf)
-		if err != nil {
-			return fmt.Errorf("read the layer: %w", err)
-		}
-		if n > 0 {
-			return fmt.Errorf("the layer has %d bytes after its compressed data", n)
-		}
-	}
-	return nil
-}
-
-// decompressLayer returns a reader of the tar stream of a layer. The
-// magic bytes give the compression.
-func decompressLayer(r io.Reader) (io.Reader, func(), error) {
-	br := bufio.NewReaderSize(r, 1<<20)
-	magic, err := br.Peek(4)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, fmt.Errorf("read the layer: %w", err)
-	}
-	switch {
-	case bytes.HasPrefix(magic, []byte{0x1f, 0x8b}):
-		zr, err := gzip.NewReader(br)
-		if err != nil {
-			return nil, nil, fmt.Errorf("read the gzip layer: %w", err)
-		}
-		return zr, func() { zr.Close() }, nil
-	case bytes.HasPrefix(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}):
-		zr, err := zstd.NewReader(br,
-			zstd.WithDecoderConcurrency(1),
-			zstd.WithDecoderLowmem(true),
-			zstd.WithDecoderMaxWindow(zstdMaxWindow))
-		if err != nil {
-			return nil, nil, fmt.Errorf("read the zstd layer: %w", err)
-		}
-		return zr, zr.Close, nil
-	default:
-		return br, func() {}, nil
 	}
 }
 

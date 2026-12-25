@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -69,6 +70,9 @@ kits:
 
 // builtRef matches the default reference of a kit build.
 var builtRef = regexp.MustCompile(`^sandpit\.invalid/kit/wl:[0-9a-f]{12}$`)
+
+// stoppedBuilder matches the row of a stopped builder sandbox in sandpit ls.
+var stoppedBuilder = regexp.MustCompile(`(?m)^sandpit-build-\S+ +builder +stopped `)
 
 // TestKitBuild builds kit folders with sandpit kit build in a builder
 // sandbox, with the pinned kit frontend from Docker Hub:
@@ -133,9 +137,15 @@ func TestKitBuild(t *testing.T) {
 	if got := imageDigest(t, wlImage); got != wl.Digest {
 		t.Errorf("the layout has the image %s, the kit store %s", got, wl.Digest)
 	}
-	if out := d.MustRun(t, "ls", "-a").Stdout; strings.Contains(out, "sandpit-build-") {
-		t.Errorf("a builder sandbox stays:\n%s", out)
-	}
+	// The builder sandbox has the build cache for the next build. It stops
+	// after the end of the command.
+	Poll(t, 30*time.Second, "the builder sandbox stops", func() error {
+		out := d.MustRun(t, "ls", "-a").Stdout
+		if n := strings.Count(out, "sandpit-build-"); n > 1 || n != len(stoppedBuilder.FindAllString(out, -1)) {
+			return fmt.Errorf("want one builder sandbox at most, and it must be stopped:\n%s", out)
+		}
+		return nil
+	})
 
 	// A create with the folder uses the kit of the build: the folder and
 	// the build argument did not change.

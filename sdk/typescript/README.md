@@ -140,6 +140,19 @@ error and closes. Call `close`, stop the loop, or abort the `signal` to end
 the stream. `Sandpit.close` also ends each open event stream with a
 `RequestError`.
 
+To know what an agent does now, read `agent_status` of a sandbox. It is not
+set when the daemon does not know the state. An `agent.state` event tells
+each change:
+
+```ts
+const states = await sandpit.events({ types: ["agent.state"], sandbox: "my-box" });
+for await (const ev of states) {
+  if (["finished", "failed", "waiting-input", "waiting-permission"].includes(String(ev.data.state))) {
+    break;
+  }
+}
+```
+
 The SDK refuses a line longer than 1 MiB and event data larger than 4 MiB.
 
 `ocsfEvents` returns the same events as OCSF records. It takes `types`,
@@ -164,7 +177,9 @@ answer that is not JSON lines, for example from an older daemon, gives a
 `attach` connects to a command session of `createExec`:
 
 ```ts
-const exec = await sandpit.createExec(id, { cmd: ["sh"], tty: true, stdin: true });
+import { DEFAULT_DETACH_KEYS } from "sandpit-sdk";
+
+const exec = await sandpit.createExec("my-box", { cmd: ["sh"], tty: true, stdin: true });
 const session = await sandpit.attach(exec.id, {
   stdin: process.stdin,
   stdout: process.stdout,
@@ -219,6 +234,14 @@ characters from them. Do not trust the text.
 of the server against the key of `sandboxSSH`. The sandbox must run. Each
 WebSocket message of the stream is at most 1 MiB.
 
+## Connections to a port
+
+`dialPort` connects to a TCP port on the loopback address of a running
+sandbox. The port needs no published port. It returns a Node.js `Duplex`
+stream. `end` tells the server that no more data comes, and the stream
+still gives the answer. After the `end` event of the stream, call `end`
+too. A port with no server gives the reason `port_closed`.
+
 ## Files
 
 `copyFrom` returns a tar stream of a path in a sandbox. `copyTo` sends a
@@ -229,16 +252,21 @@ before you write them to the host.
 
 ## Other streams
 
-Some helpers send or return a tar stream or a stream of lines:
+Some helpers send or return a tar stream, a file or a stream of lines:
 
 | Helper | Stream |
 | --- | --- |
+| `daemonProfile` | Returns a performance profile of the daemon (only on the local socket). |
 | `exportSandbox` | Returns the move bundle of a stopped sandbox. |
+| `exportTemplate` | Returns a template as an image archive. |
+| `historyFiles` | Returns the files of a conversation in the history as a tar stream. |
+| `historyTranscript` | Returns a conversation in the history as Markdown. |
 | `importSandbox` | Sends a move bundle, and returns the operation. |
 | `importTemplate` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
+| `addSkill` | Sends the tar stream of a skill, and returns the skill. |
 | `ocsfEvents` | Returns the event stream as OCSF records, one JSON object on each line. The stream stays open. See [Events](#events). |
 | `policyLogOCSF` | Returns the network log as OCSF records, one JSON object on each line. |
-| `sandboxPatch` | Returns the patch of a sandbox in review mode. |
+| `sandboxPatch` | Returns the patch of a sandbox in review or clone mode. |
 
 A returned stream is a web `ReadableStream`. Read it to the end, or cancel
 it. An import does not send its stream again when the connection breaks.

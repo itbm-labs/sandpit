@@ -11,6 +11,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // OAuth logins of agents.
@@ -40,7 +41,9 @@ import (
 // them to the kit hooks that declare them (kitMCPEnv). With the gateway
 // off, startFiles sends the removal files of the adapter: the guest agent
 // removes an entry of Sandpit, for example from a saved template, and
-// keeps an entry of the user. The MCP files need a guest agent with
+// keeps an entry of the user. The same is true for an agent that needs a
+// server behind the gateway (agents.MCPAdapter.NeedsServers) while there is
+// none (Options.MCPServers). The MCP files need a guest agent with
 // guestproto.FeatureAgentFiles2. At a start the guest agent is the one of
 // the daemon. pushAgentFiles leaves such files out for an older guest
 // agent of a running sandbox, with a warning.
@@ -80,7 +83,7 @@ func (m *manager) browserShim() bool {
 // oauthAdapter returns the OAuth adapter of the agent of a sandbox when
 // the sandbox binds its service.
 func oauthAdapter(sb *Sandbox) (agents.Agent, bool) {
-	ag, ok := agents.Lookup(sb.Agent)
+	ag, ok := sb.adapter(nil)
 	if !ok || ag.OAuth == nil || sb.Creds == nil {
 		return agents.Agent{}, false
 	}
@@ -119,6 +122,15 @@ func (m *manager) agentFiles(sb *Sandbox) ([]guestproto.AgentFile, *Error) {
 			sb.Name, service, cleanText(err.Error(), maxErrText))
 	}
 	out := guestAgentFiles(files)
+	if key := keyPlaceholder(sb, service); key != "" {
+		// A file with the placeholder of the API key belongs to Sandpit
+		// (agents.Setup), so the login replaces it.
+		for i := range out {
+			if out[i].Marker != "" {
+				out[i].Owned = []string{key}
+			}
+		}
+	}
 	if err := guestproto.ValidateAgentFiles(out); err != nil {
 		return nil, newError(CodeInternal, "", "the agent files of sandbox %s are not valid: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
@@ -126,24 +138,42 @@ func (m *manager) agentFiles(sb *Sandbox) ([]guestproto.AgentFile, *Error) {
 }
 
 // startFiles returns the agent files for guestproto.Config.Files at a
-// start: the files of the OAuth adapter, then the MCP files (mcpFiles).
-// An error of the OAuth files goes to the log, and the sandbox starts with
-// no OAuth files: the agent can still use an API key or a login in the
-// sandbox. MCP files that do not go with the OAuth files go to the log,
-// and the sandbox starts with no MCP files.
-func (m *manager) startFiles(sb *Sandbox) []guestproto.AgentFile {
+// start: the files of the OAuth adapter, then the MCP files (mcpFiles),
+// then the setup files (setupFiles). For a kit sandbox, setup are the setup
+// files, which it gets later. left are the setup files that setupFiles
+// leaves out. launch is the start command of the agent, and env is its
+// environment. An error of the OAuth files goes to
+// the log, and the sandbox starts with no OAuth files: the agent can still
+// use an API key or a login in the sandbox. MCP files and setup files that
+// do not go with the other files go to the log, and the sandbox starts
+// without them.
+func (m *manager) startFiles(sb *Sandbox, launch []string, env map[string]string) (files, setup []guestproto.AgentFile, left []string) {
 	files, xerr := m.agentFiles(sb)
 	if xerr != nil {
 		m.log.Warn("the sandbox starts with no agent files", "sandbox", sb.Name, "err", xerr.Message)
 		files = nil
 	}
-	mcp := m.mcpFiles(sb)
-	if len(mcp) == 0 {
+	login := len(files) > 0
+	files = m.addFiles(sb, files, "the sandbox starts with no MCP gateway entry", m.mcpFiles(sb))
+	setup, left = m.setupFiles(sb, launch, env, login)
+	if sb.Kit != nil {
+		return files, setup, left
+	}
+	return m.addFiles(sb, files, noSetupFiles, setup), nil, left
+}
+
+// noSetupFiles is the log message for setup files that a guest does not get.
+const noSetupFiles = "the sandbox does not get the answers to the first questions of the agent"
+
+// addFiles returns files with more. When the files do not go together, it
+// writes the message msg to the log, and returns files.
+func (m *manager) addFiles(sb *Sandbox, files []guestproto.AgentFile, msg string, more []guestproto.AgentFile) []guestproto.AgentFile {
+	if len(more) == 0 {
 		return files
 	}
-	all := append(slices.Clip(files), mcp...)
+	all := append(slices.Clip(files), more...)
 	if err := guestproto.ValidateAgentFiles(all); err != nil {
-		m.log.Warn("the sandbox starts with no MCP gateway entry", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
+		m.log.Warn(msg, "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
 		return files
 	}
 	return all
@@ -159,17 +189,18 @@ func (m *manager) mcpGateway(sb *Sandbox) bool {
 
 // mcpFiles returns the MCP files of the agent adapter of a sandbox for a
 // start: the entry with the URL and the token when the sandbox has the
-// MCP gateway, else the removal files. A helper sandbox and an agent with
-// no MCP adapter get no files.
+// MCP gateway, else the removal files. An agent that shows an error for a
+// gateway with no servers gets the entry only when a server exists. A helper
+// sandbox and an agent with no MCP adapter get no files.
 func (m *manager) mcpFiles(sb *Sandbox) []guestproto.AgentFile {
 	if sb.Helper != nil {
 		return nil
 	}
-	ag, ok := agents.Lookup(sb.Agent)
+	ag, ok := sb.adapter(nil)
 	if !ok || ag.MCP == nil {
 		return nil
 	}
-	if m.mcpGateway(sb) {
+	if m.mcpGateway(sb) && (!ag.MCP.NeedsServers || m.hasMCPServers(sb)) {
 		return guestAgentFiles(ag.MCPFiles(netconf.MCPURL, sb.MCPToken))
 	}
 	return guestAgentFiles(ag.MCPRemovalFiles(netconf.MCPURL))
@@ -184,17 +215,20 @@ func (m *manager) mcpGuestEnv(sb *Sandbox) map[string]string {
 	return map[string]string{agents.GuestEnvMCPURL: netconf.MCPURL, agents.GuestEnvMCPToken: sb.MCPToken}
 }
 
-// files2Only leaves out the files that need guestproto.FeatureAgentFiles2
-// (guestproto.AgentFile.NeedsFiles2) when the guest agent does not have
-// the feature. It returns the files to send and the number of files that
-// it left out.
-func files2Only(files []guestproto.AgentFile, features []string) ([]guestproto.AgentFile, int) {
-	if slices.Contains(features, guestproto.FeatureAgentFiles2) {
+// supportedFiles leaves out the files that need a feature that the guest
+// agent does not have: guestproto.FeatureAgentFiles2
+// (guestproto.AgentFile.NeedsFiles2) or guestproto.FeatureAgentFiles3
+// (guestproto.AgentFile.NeedsFiles3). It returns the files to send and the
+// number of files that it left out.
+func supportedFiles(files []guestproto.AgentFile, features []string) ([]guestproto.AgentFile, int) {
+	has2 := slices.Contains(features, guestproto.FeatureAgentFiles2)
+	has3 := slices.Contains(features, guestproto.FeatureAgentFiles3)
+	if has2 && has3 {
 		return files, 0
 	}
 	out := make([]guestproto.AgentFile, 0, len(files))
 	for _, f := range files {
-		if !f.NeedsFiles2() {
+		if (has2 || !f.NeedsFiles2()) && (has3 || !f.NeedsFiles3()) {
 			out = append(out, f)
 		}
 	}
@@ -209,6 +243,53 @@ func files2Only(files []guestproto.AgentFile, features []string) ([]guestproto.A
 // its next start, so it is not an error. A sandbox with no files to write
 // gets no call.
 func (m *manager) pushAgentFiles(ctx context.Context, e *entry) error {
+	return m.pushFiles(ctx, e, m.agentFiles)
+}
+
+// hasMCPServers tells if the MCP gateway has a server for the sandbox. It
+// is true when the daemon cannot tell it yet.
+func (m *manager) hasMCPServers(sb *Sandbox) bool {
+	return m.mcpServers == nil || m.mcpServers(sb.Name, sb.Agent)
+}
+
+// MCPServersChanged tells the manager that the MCP servers of the scope
+// (secrets.ScopeGlobal or a sandbox name) changed. The running sandboxes
+// whose agent gets the gateway entry only with a server get the new
+// configuration file in the background. The agent reads it at its next
+// start. A stopped sandbox gets the file at its next start.
+func (m *Manager) MCPServersChanged(scope string) { m.impl.mcpServersChanged(scope) }
+
+func (m *manager) mcpServersChanged(scope string) {
+	m.mu.Lock()
+	var targets []*entry
+	for _, e := range m.byID {
+		if e.gone || (e.sb.State != StateRunning && e.sb.State != StateStarting) {
+			continue
+		}
+		if scope != secrets.ScopeGlobal && e.sb.Name != scope {
+			continue
+		}
+		if ag, ok := e.sb.adapter(nil); ok && ag.MCP != nil && ag.MCP.NeedsServers {
+			targets = append(targets, e)
+		}
+	}
+	m.mu.Unlock()
+	for _, e := range targets {
+		m.goBackground(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), agentFilesTimeout)
+			defer cancel()
+			err := m.pushFiles(ctx, e, func(sb *Sandbox) ([]guestproto.AgentFile, *Error) { return m.mcpFiles(sb), nil })
+			if err != nil {
+				m.log.Warn("the sandbox did not get the new MCP gateway entry; its next start writes it",
+					"sandbox", m.entryName(e), "err", cleanText(err.Error(), maxErrText))
+			}
+		})
+	}
+}
+
+// pushFiles sends the agent files that make returns for the sandbox to its
+// guest. See pushAgentFiles.
+func (m *manager) pushFiles(ctx context.Context, e *entry, files func(*Sandbox) ([]guestproto.AgentFile, *Error)) error {
 	if err := lockEntry(ctx, e); err != nil {
 		return asError(err, CodeUnavailable)
 	}
@@ -223,11 +304,17 @@ func (m *manager) pushAgentFiles(ctx context.Context, e *entry) error {
 	if sb.State != StateRunning || rt == nil {
 		return nil
 	}
-	files, xerr := m.agentFiles(sb)
+	list, xerr := files(sb)
 	if xerr != nil {
 		return xerr
 	}
-	if len(files) == 0 {
+	return m.sendFiles(ctx, rt, sb, list)
+}
+
+// sendFiles sends agent files to the guest of a running sandbox. No files
+// means no call. The caller holds the operation lock.
+func (m *manager) sendFiles(ctx context.Context, rt *runtime, sb *Sandbox, list []guestproto.AgentFile) error {
+	if len(list) == 0 {
 		return nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, agentFilesTimeout)
@@ -240,15 +327,15 @@ func (m *manager) pushAgentFiles(ctx context.Context, e *entry) error {
 		return newError(CodeUnavailable, "Stop and start the sandbox: the next start writes the files. Run: sandpit stop "+sb.Name+" && sandpit start "+sb.Name,
 			"the guest agent of sandbox %s cannot write agent files", sb.Name)
 	}
-	files, left := files2Only(files, features)
+	list, left := supportedFiles(list, features)
 	if left > 0 {
 		m.log.Warn("the guest agent of the sandbox is too old for some agent files; the next start writes them",
 			"sandbox", sb.Name, "files", left)
 	}
-	if len(files) == 0 {
+	if len(list) == 0 {
 		return nil
 	}
-	resp, err := rt.call(cctx, guestproto.Request{Op: guestproto.OpAgentFiles, Files: files})
+	resp, err := rt.call(cctx, guestproto.Request{Op: guestproto.OpAgentFiles, Files: list})
 	if err != nil && resp.Error == "" {
 		return guestError(sb.Name, err)
 	}
@@ -257,7 +344,7 @@ func (m *manager) pushAgentFiles(ctx context.Context, e *entry) error {
 		return newError(CodeUnavailable, "See the logs of the sandbox: sandpit logs "+sb.Name,
 			"the guest agent of sandbox %s did not write the agent files: %s", sb.Name, cleanText(resp.Error, maxErrText))
 	}
-	m.log.Info("sent the agent files to the sandbox", "sandbox", sb.Name, "files", len(files))
+	m.log.Info("sent the agent files to the sandbox", "sandbox", sb.Name, "files", len(list))
 	return nil
 }
 
@@ -297,7 +384,7 @@ func guestAgentFiles(files []agents.GuestFile) []guestproto.AgentFile {
 	out := make([]guestproto.AgentFile, len(files))
 	for i, f := range files {
 		out[i] = guestproto.AgentFile{Path: f.Path, Merge: f.Merge, KeepIfSet: f.KeepIfSet, Marker: f.Marker, Mode: f.Mode,
-			Format: f.Format, Under: f.Under, OwnedPrefix: f.OwnedPrefix}
+			Format: f.Format, Under: f.Under, OwnedPrefix: f.OwnedPrefix, Rule: f.Rule, Owned: f.Owned}
 	}
 	return out
 }

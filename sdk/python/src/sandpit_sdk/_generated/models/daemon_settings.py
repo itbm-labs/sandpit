@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.daemon_settings_ports_auto_publish import DaemonSettingsPortsAutoPublish
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -26,9 +27,18 @@ class DaemonSettings:
         file (str): The path of the settings file.
         templates_base_image (str | Unset): The reference of the base image of templates (`templates.base_image`, or the
             default).
-        agents (DaemonSettingsAgents | Unset): The template of each agent that the settings change (`agents`): agent
-            name to template reference.
+        agents (DaemonSettingsAgents | Unset): The template of each agent whose template the settings change
+            (`agents.<name>.template`): agent name to template reference, or to the short name of a base template.
         mcp_gateway (bool | Unset): True when new sandboxes get the MCP gateway (`mcp.gateway`).
+        ports_auto_publish (DaemonSettingsPortsAutoPublish | Unset): What happens with a port that a program in a
+            sandbox listens on
+            and that is not published (`ports.auto_publish`). With `off`, a
+            client can show the port. With `ask`, a client asks the user if
+            the daemon must publish the port. With `on`, the daemon publishes
+            the port itself.
+        agent_config (str | Unset): `share` when the sandboxes get the configuration files of the
+            user for the agent (`agent_config`), else `off`. Not set when the
+            settings file has no value, which means `off`.
     """
 
     backend: str
@@ -37,6 +47,8 @@ class DaemonSettings:
     templates_base_image: str | Unset = UNSET
     agents: DaemonSettingsAgents | Unset = UNSET
     mcp_gateway: bool | Unset = UNSET
+    ports_auto_publish: DaemonSettingsPortsAutoPublish | Unset = UNSET
+    agent_config: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -54,6 +66,12 @@ class DaemonSettings:
 
         mcp_gateway = self.mcp_gateway
 
+        ports_auto_publish: str | Unset = UNSET
+        if not isinstance(self.ports_auto_publish, Unset):
+            ports_auto_publish = self.ports_auto_publish.value
+
+        agent_config = self.agent_config
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -69,6 +87,10 @@ class DaemonSettings:
             field_dict["agents"] = agents
         if mcp_gateway is not UNSET:
             field_dict["mcp_gateway"] = mcp_gateway
+        if ports_auto_publish is not UNSET:
+            field_dict["ports_auto_publish"] = ports_auto_publish
+        if agent_config is not UNSET:
+            field_dict["agent_config"] = agent_config
 
         return field_dict
 
@@ -95,6 +117,15 @@ class DaemonSettings:
 
         mcp_gateway = d.pop("mcp_gateway", UNSET)
 
+        _ports_auto_publish = d.pop("ports_auto_publish", UNSET)
+        ports_auto_publish: DaemonSettingsPortsAutoPublish | Unset
+        if isinstance(_ports_auto_publish, Unset):
+            ports_auto_publish = UNSET
+        else:
+            ports_auto_publish = DaemonSettingsPortsAutoPublish(_ports_auto_publish)
+
+        agent_config = d.pop("agent_config", UNSET)
+
         daemon_settings = cls(
             backend=backend,
             resources=resources,
@@ -102,6 +133,8 @@ class DaemonSettings:
             templates_base_image=templates_base_image,
             agents=agents,
             mcp_gateway=mcp_gateway,
+            ports_auto_publish=ports_auto_publish,
+            agent_config=agent_config,
         )
 
         daemon_settings.additional_properties = d

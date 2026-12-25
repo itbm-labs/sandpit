@@ -629,6 +629,49 @@ func TestOAuthMisuseBeforeEndpoint(t *testing.T) {
 	})
 }
 
+// TestCredentialHostOfProvider: Codex with an API key asks chatgpt.com for
+// its models, when the refresh of its model list is on. The gateway blocks
+// the request with a usual deny record and with no alert.
+func TestCredentialHostOfProvider(t *testing.T) {
+	oh := newOAuthHarness(t, true)
+	if err := oh.store.Set(secrets.ScopeGlobal, "openai", []byte("sk-real-openai-0123456789")); err != nil {
+		t.Fatal(err)
+	}
+	alerts, stop := oh.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+	defer stop()
+	c := oh.client(false)
+	resp, out := get(t, c, "GET", "https://chatgpt.com/backend-api/codex/models", nil,
+		map[string]string{"Authorization": "Bearer " + placeholder(oh.sb, "openai")})
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(out, policy.RuleCredentialHost) || strings.Contains(out, "misuse") {
+		t.Fatalf("%d %s", resp.StatusCode, out)
+	}
+	// The page tells what Sandpit does. It does not tell that the host
+	// refuses the credential, because Sandpit did not ask the host.
+	if !strings.Contains(out, "Sandpit does not send the credential of the sandbox to this host.") || strings.Contains(out, "sandpit policy allow") {
+		t.Errorf("page:\n%s", out)
+	}
+	r := oh.waitRecord("deny", func(r audit.Record) bool { return r.Host == "chatgpt.com" && r.Method == "GET" })
+	if r.Kind != audit.KindNetwork || r.RuleID != policy.RuleCredentialHost || r.Decision != "deny" || r.Status != http.StatusForbidden ||
+		!strings.Contains(r.Reason, "openai") {
+		t.Errorf("record %+v", r)
+	}
+
+	// The first alert is the one of a real misuse.
+	resp, _ = get(t, c, "GET", "https://chatgpt.com/backend-api/codex/models", nil,
+		map[string]string{"X-Other": placeholder(oh.sb, "anthropic")})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("misuse: %d", resp.StatusCode)
+	}
+	select {
+	case e := <-alerts:
+		if a := e.Data.(events.Alert); a.Details["service"] != "anthropic" {
+			t.Errorf("alert %+v", a)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("no alert for the misuse")
+	}
+}
+
 func TestOAuthEndpointsOff(t *testing.T) {
 	// With no OAuth endpoints, the gateway sends the requests upstream as
 	// before.
@@ -684,12 +727,18 @@ func TestOAuthSandboxServices(t *testing.T) {
 	}
 	inj := credentials.NewInjectorOptions(credentials.InjectorOptions{Store: secrets.NewMemory()})
 	f := func(o Options, c *credentials.Sandbox) *flow {
-		return &flow{g: &gw{opts: o}, sb: &Sandbox{Name: sandboxName, Creds: c}}
+		return &flow{g: &gw{opts: o}, sb: &Sandbox{Name: sandboxName, Creds: c}, creds: c}
 	}
 
 	got := f(Options{OAuth: px, Injector: inj}, creds).oauthSandbox()
 	if got == nil || got.Name != sandboxName || strings.Join(got.Services, ",") != "anthropic,openai" {
 		t.Errorf("oauthSandbox = %+v", got)
+	}
+	// The agent of the sandbox makes its own login with the provider of a
+	// binding that takes only an API key, so the endpoints do not get it.
+	creds.SetKeyOnly([]string{"openai"})
+	if got := f(Options{OAuth: px, Injector: inj}, creds).oauthSandbox(); got == nil || strings.Join(got.Services, ",") != "anthropic" {
+		t.Errorf("with an openai binding for a key only: oauthSandbox = %+v", got)
 	}
 	github, err := credentials.NewSandbox(sandboxName, []string{"github"})
 	if err != nil {

@@ -79,6 +79,8 @@ func fakeSSHMain(mode string, args []string) int {
 	case "big":
 		os.Stdout.Write(bytes.Repeat([]byte("x"), 70<<10))
 		return 0
+	case "empty":
+		return 0
 	case "badjson":
 		fmt.Println("Welcome to the build server!")
 		fmt.Println(`{"token": {"id": "x"}, "value": "sandpit_`)

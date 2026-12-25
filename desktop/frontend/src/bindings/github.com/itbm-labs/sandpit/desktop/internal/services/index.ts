@@ -4,6 +4,7 @@
 import * as AppService from "./appservice.js";
 import * as ApprovalService from "./approvalservice.js";
 import * as DisplayService from "./displayservice.js";
+import * as HistoryService from "./historyservice.js";
 import * as JobService from "./jobservice.js";
 import * as KitService from "./kitservice.js";
 import * as McpService from "./mcpservice.js";
@@ -12,13 +13,16 @@ import * as PrefsService from "./prefsservice.js";
 import * as SandboxService from "./sandboxservice.js";
 import * as SecretService from "./secretservice.js";
 import * as SystemService from "./systemservice.js";
+import * as TaskService from "./taskservice.js";
 import * as TemplateService from "./templateservice.js";
 import * as TerminalService from "./terminalservice.js";
 import * as UpdateService from "./updateservice.js";
+import * as UsageService from "./usageservice.js";
 export {
     AppService,
     ApprovalService,
     DisplayService,
+    HistoryService,
     JobService,
     KitService,
     McpService,
@@ -27,9 +31,11 @@ export {
     SandboxService,
     SecretService,
     SystemService,
+    TaskService,
     TemplateService,
     TerminalService,
-    UpdateService
+    UpdateService,
+    UsageService
 };
 
 export {
@@ -42,6 +48,7 @@ export {
 } from "./models.js";
 
 export type {
+    AgentChoice,
     AgentTemplate,
     AgentTemplates,
     AppInfo,
@@ -53,6 +60,7 @@ export type {
     BuildLog,
     BuildRequest,
     Computer,
+    ContinueResult,
     DaemonStart,
     DaemonState,
     DisplayInfo,
@@ -68,18 +76,30 @@ export type {
     LoginPrompt,
     McpChange,
     McpRemoteRequest,
+    McpResult,
     McpServer,
     McpServerList,
     McpStatus,
     McpTool,
     PatchText,
     PrefsState,
+    PullRequestCommit,
+    PullRequestFile,
+    PullRequestPreview,
+    PullRequestResult,
+    PullRequestSource,
+    PullRequestText,
     RecordRule,
     SandboxKit,
+    SandboxLogs,
     SandboxMcp,
     SandboxRow,
     ServiceStatus,
     SinkHeader,
+    TaskLog,
     TerminalInfo,
+    Transcript,
+    TranscriptItem,
+    UsageData,
     UsagePoint
 } from "./models.js";

@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// hostChangeTime tells that changeTime is the change time of the host entry.
+const hostChangeTime = true
+
 // changeTime gives the change time (ctime) of a host entry. The conflict
 // check compares it with ReviewEntry.Since.
 func changeTime(fi fs.FileInfo) time.Time {

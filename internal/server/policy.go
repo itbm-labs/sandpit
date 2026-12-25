@@ -86,7 +86,10 @@ func (s *server) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Info("approval settings changed", "enabled", a.Enabled, "timeout_seconds", a.TimeoutSeconds)
 	}
-	if body.Default != nil && policy.Preset(*body.Default) != s.opts.Policy.Preset() {
+	// A preset that is in use already changes nothing. But when the user
+	// selects the default preset, the policy file gets it, so that the file
+	// shows the choice.
+	if body.Default != nil && (policy.Preset(*body.Default) != s.opts.Policy.Preset() || !s.opts.Policy.PresetSaved()) {
 		if err := s.opts.Policy.SetPreset(policy.Preset(*body.Default)); err != nil {
 			s.writeError(w, r, s.policyChangeError(err))
 			return
@@ -389,8 +392,10 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, invalid("%q is not a valid host name or IP address", t.host))
 		return
 	}
-	keys := s.injector.HostKeys(t.host)
-	intercept := s.opts.Policy.Intercept(sbName, t.host, t.port) || s.bound(r.Context(), sbName, t.host) || keys != credentials.KeysAny
+	// With the port, as in the gateway: a custom secret can have one.
+	hp := net.JoinHostPort(t.host, strconv.Itoa(int(t.port)))
+	keys := s.injector.HostKeys(hp)
+	intercept := s.opts.Policy.Intercept(sbName, t.host, t.port) || s.bound(r.Context(), sbName, hp) || keys != credentials.KeysAny
 	if t.http && d.Action == policy.Allow && (d.HTTPRules || intercept) {
 		preq.Phase, preq.Method, preq.Path = policy.PhaseHTTP, t.method, t.path
 		d = s.opts.Policy.Decide(ctx, preq)
@@ -420,9 +425,9 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// bound tells if host has a credential binding with a secret. For a
-// sandbox, it uses the bindings of that sandbox. With no sandbox, it uses
-// all available services and the custom secrets of the global scope, each
+// bound tells if host, with its port, has a credential binding with a secret.
+// For a sandbox, it uses the bindings of that sandbox. With no sandbox, it
+// uses all available services and the custom secrets of the global scope, each
 // with a global secret.
 func (s *server) bound(_ context.Context, sandboxName, host string) bool {
 	if sandboxName != "" && s.mgr != nil {

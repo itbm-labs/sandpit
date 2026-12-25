@@ -23,13 +23,16 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // How NewPlan found a sandbox (Item.FoundBy).
@@ -106,6 +109,9 @@ type Item struct {
 	// RemovePorts are ports that overlap a port of the file.
 	AddPorts    []api.Port
 	RemovePorts []api.Port
+	// RetryPorts are published ports of the file that the daemon could not
+	// open. The publish of the same port tries again.
+	RetryPorts []api.Port
 	// Secrets are the custom secrets that Apply defines. Apply asks for
 	// each value.
 	Secrets []SecretChange
@@ -119,9 +125,18 @@ type Item struct {
 	// RemoveMCP are the names of the MCP server definitions with the
 	// source env in the scope of the sandbox that the file does not have.
 	RemoveMCP []string
+	// RunSetup tells that Apply runs setup lines in the sandbox that
+	// exists: the setup did not complete (LabelSetup), or RerunSetup. It
+	// starts with the line at the index SetupFrom. A new sandbox always
+	// runs all setup lines.
+	RunSetup  bool
+	SetupFrom int
 	// Sensitive lists the parts of the entry that widen what the sandbox
 	// can do. A caller shows them before it asks the user.
 	Sensitive []string
+	// Settings lists the other parts of the entry, for example the
+	// template and the env variables.
+	Settings []Change
 	// Warnings are notes for the user, for example a sandbox with no
 	// labels.
 	Warnings []string
@@ -215,12 +230,24 @@ func (it *Item) Name() string {
 	return str(it.Request.Name)
 }
 
+// Creates returns the items whose sandbox Apply creates. With recreate,
+// these are also the sandboxes with drift.
+func (p *Plan) Creates(recreate bool) []*Item {
+	var out []*Item
+	for _, it := range p.Items {
+		if it.Action() == ActionCreate || recreate && len(it.Drift) > 0 {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // Action returns what Apply does to the sandbox, with no recreate.
 func (it *Item) Action() Action {
 	switch {
 	case it.Sandbox == nil:
 		return ActionCreate
-	case len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.Secrets)+len(it.AddMCP)+len(it.RemoveMCP) > 0:
+	case it.RunSetup, len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.RetryPorts)+len(it.Secrets)+len(it.AddMCP)+len(it.RemoveMCP) > 0:
 		return ActionUpdate
 	case it.Sandbox.State != api.SandboxStateRunning:
 		return ActionStart
@@ -249,13 +276,18 @@ func (it *Item) Changes() []Change {
 		if d := it.Request.Display; d != nil {
 			what += ", with a display of " + display.Size{Width: d.Width, Height: d.Height}.String()
 		}
+		if len(s.Caches) > 0 {
+			what += ", with the package caches of the project for " + strings.Join(s.Caches, ", ")
+		}
 		add(false, "%s", what)
 		for _, x := range it.Sensitive {
 			if strings.HasPrefix(x, "the workspace") || strings.HasPrefix(x, "the mount") ||
-				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") {
+				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") || strings.HasPrefix(x, "adds the kit") ||
+				strings.HasPrefix(x, sensitiveModel) || strings.HasPrefix(x, sensitiveAsk) {
 				add(true, "%s", x)
 			}
 		}
+		out = append(out, it.Settings...)
 	} else if it.Sandbox.State != api.SandboxStateRunning {
 		add(false, "start the sandbox %s", cleanText(it.Sandbox.Name, 128))
 	}
@@ -274,6 +306,9 @@ func (it *Item) Changes() []Change {
 	for _, p := range it.AddPorts {
 		add(!portLoopback(p), "publish the port %s", portText(p))
 	}
+	for _, p := range it.RetryPorts {
+		add(false, "try again to open the published port %s", portText(p))
+	}
 	for _, sc := range it.Secrets {
 		add(true, "define the custom secret %s for %s (%s; asks for the value)", sc.Name, customText(specHosts(sc.Spec), specPlaces(sc.Spec)), sc.Reason)
 	}
@@ -288,7 +323,11 @@ func (it *Item) Changes() []Change {
 	}
 	if it.Sandbox == nil {
 		for _, line := range s.Setup {
-			add(false, "run once in the guest: %s", quote(line, 256))
+			add(false, "run once in the guest: %s", planQuote(line, maxPlanLine))
+		}
+	} else if it.RunSetup {
+		for i, line := range s.Setup[it.SetupFrom:] {
+			add(false, "run the setup line %d in the guest: %s", it.SetupFrom+i+1, planQuote(line, maxPlanLine))
 		}
 	}
 	return out
@@ -335,9 +374,24 @@ func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Pl
 	// paths that Apply uses.
 	paths := f.allHostPaths()
 	p := &Plan{File: f, Digest: f.digestOf(paths)}
+	info, err := c.SystemInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A daemon that can change labels also keeps the state of the setup, and
+	// shows all that drift compares.
+	updates := slices.Contains(strs(info.Features), api.FeatureUpdateLabels)
 	var errs []error
 	for _, s := range specs {
-		it, err := planItem(ctx, c, f, s, paths[s.Key], services, secrets)
+		if s.Dev != nil && !slices.Contains(strs(info.Features), api.FeatureBaseImage) {
+			errs = append(errs, f.errAt(join("sandboxes", s.Key)+".devcontainer", "the daemon is older than this program and cannot use a dev container; update Sandpit, then run sandpit daemon restart"))
+			continue
+		}
+		if err := f.checkAgent(ctx, c, s); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		it, err := planItem(ctx, c, f, s, paths[s.Key], services, secrets, updates)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -347,17 +401,23 @@ func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Pl
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
+	p.warnSamePorts()
 	return p, nil
 }
 
 // planItem plans the entry s. real are the real host paths of its
-// workspace and mount sources (hostPaths).
-func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []string, services []api.Service, secrets []api.Secret) (*Item, error) {
+// workspace and mount sources (hostPaths). updates tells that the daemon has
+// api.FeatureUpdateLabels.
+func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []string, services []api.Service, secrets []api.Secret, updates bool) (*Item, error) {
 	req, err := f.request(s)
 	if err != nil {
 		return nil, err
 	}
+	if updates && len(s.Setup) > 0 {
+		(*req.Labels)[LabelSetup] = newSetupState(s.Setup, 0).String()
+	}
 	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req, real), realPaths: real, mcp: f.mcpDefs(s)}
+	it.Settings = settings(s, req, it.Sensitive)
 	if s.Mode == "mountless" && s.Workspace != "" {
 		it.Warnings = append(it.Warnings, "a mountless sandbox has no workspace, so env up ignores the workspace of the entry")
 	}
@@ -396,6 +456,23 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 		return it, nil
 	}
 	it.Drift = drift(req, s, sb)
+	if updates && !slices.Equal(s.AgentArgs, strs(sb.AgentArgs)) {
+		it.Drift = append(it.Drift, Drift{Field: "agent_args", File: argsText(s.AgentArgs), Sandbox: argsText(strs(sb.AgentArgs))})
+	}
+	if s.Dev != nil && sb.Labels != nil {
+		if have := (*sb.Labels)[LabelDevcontainer]; have != DevcontainerLabel(s.Dev) {
+			it.Drift = append(it.Drift, Drift{Field: "devcontainer", File: "version " + DevcontainerLabel(s.Dev), Sandbox: strings.TrimSpace("version " + defaultString(cleanText(have, 32), "none"))})
+		}
+	}
+	if sb.Labels != nil {
+		// A sandbox of an earlier version has no label.
+		if have := (*sb.Labels)[LabelVars]; have != "" && have != varsLabel(s.Env) {
+			it.Drift = append(it.Drift, Drift{Field: "env", File: "version " + varsLabel(s.Env), Sandbox: "version " + cleanText(have, 32)})
+		}
+	}
+	if updates {
+		it.planSetup()
+	}
 	if err := it.diffLive(ctx, c, secrets); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Key, err)
 	}
@@ -416,7 +493,7 @@ func (it *Item) diffLive(ctx context.Context, c *client.Client, secrets []api.Se
 	if err != nil {
 		return err
 	}
-	it.AddPorts, it.RemovePorts = diffPorts(desiredPorts(it.Spec), ports)
+	it.AddPorts, it.RemovePorts, it.RetryPorts = diffPorts(desiredPorts(it.Spec), ports)
 	it.Secrets = diffSecrets(it.Spec, name, secrets)
 	it.MissingSecrets = missingSecrets(it.Spec, name, secrets)
 	return it.diffScopeMCP(ctx, c, name)
@@ -467,7 +544,19 @@ func (it *Item) diffScopeMCP(ctx context.Context, c *client.Client, name string)
 
 // errAt returns an error of the file at the position of field.
 func (f *File) errAt(field, format string, args ...any) error {
-	return &Error{File: f.Path, Pos: f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)}
+	return newError(f.Path, f.posOf(field), field, format, args...)
+}
+
+// argsText returns agent arguments as text for a drift.
+func argsText(args []string) string {
+	if len(args) == 0 {
+		return "none"
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		out = append(out, quote(a, 64))
+	}
+	return cleanText(strings.Join(out, " "), 256)
 }
 
 // resolvePath returns the host path of a path in the file: "~" and "~/"
@@ -483,6 +572,19 @@ func resolvePath(dir, p string) string {
 		return filepath.Clean(p)
 	}
 	return filepath.Join(dir, p)
+}
+
+// varsLabel returns the value of LabelVars for the variables env. The
+// daemon does not show the variables of a sandbox, so the label has only 16
+// bits of their digest: enough to see a change, and too few to confirm a
+// guess of a value.
+func varsLabel(env map[string]string) string {
+	b, _ := json.Marshal(env) // sorts the names
+	if len(env) == 0 {
+		b = nil
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:2])
 }
 
 // printableLabel tells if s is a valid label value for the daemon.
@@ -506,7 +608,7 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	if !printableLabel(f.Path) {
 		return req, &Error{File: f.Path, Msg: fmt.Sprintf("the path of the file must be printable text of at most %d bytes, because it becomes the label %s", maxLabelValue, LabelFile)}
 	}
-	req.Labels = &map[string]string{LabelFile: f.Path, LabelKey: s.Key}
+	req.Labels = &map[string]string{LabelFile: f.Path, LabelKey: s.Key, LabelVars: varsLabel(s.Env)}
 	if s.Name != "" {
 		req.Name = ptr(s.Name)
 	}
@@ -532,7 +634,7 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 			if _, err := os.Stat(src); err != nil {
 				return req, f.errAt(index(field+".mounts", i)+".source", "the mount source %s does not exist", cleanText(src, 1024))
 			}
-			mt := api.Mount{Source: src, Destination: path.Clean(m.Target)}
+			mt := api.Mount{Source: src, Destination: cleanTarget(m.Target)}
 			if m.ReadOnly {
 				mt.ReadOnly = ptr(true)
 			}
@@ -551,6 +653,13 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	}
 	if len(s.Shadows) > 0 {
 		req.Shadows = ptr(slices.Clone(s.Shadows))
+	}
+	if len(s.Caches) > 0 {
+		names := make([]api.PackageCacheName, 0, len(s.Caches))
+		for _, c := range s.Caches {
+			names = append(names, api.PackageCacheName(c))
+		}
+		req.Caches = &names
 	}
 	if len(s.Env) > 0 {
 		req.Env = ptr(maps.Clone(s.Env))
@@ -572,6 +681,15 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	if size, ok := s.displaySize(); ok {
 		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
 	}
+	f.kitRequest(s, &req)
+	if s.Dev != nil {
+		(*req.Labels)[LabelDevcontainer] = DevcontainerLabel(s.Dev)
+		if s.Dev.Image != "" {
+			req.BaseImage = ptr(s.Dev.Image)
+		}
+	}
+	req.Model = s.Model.request()
+	req.Ask = s.Ask
 	return req, nil
 }
 
@@ -720,11 +838,30 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 				cleanText(m.Source, 1024), cleanText(m.Destination, 1024), access))
 		}
 	}
+	if req.Kits != nil {
+		for _, k := range *req.Kits {
+			// The daemon asks for the permissions of the kit at the create.
+			text := "adds the kit " + quote(k.Ref, 1024)
+			if IsKitFolder(k.Ref) || gitsource.Is(k.Ref) {
+				text += ", which the create builds"
+			}
+			out = append(out, text)
+		}
+	}
 	for _, h := range s.Network.Allow {
 		out = append(out, "network rule: allow "+quote(h, 256))
 	}
 	for _, name := range s.Network.Groups {
 		out = append(out, "network rule: allow group "+groupText(name))
+	}
+	for _, name := range s.Network.GitHubRepos {
+		if r, err := ParseGitHubRepo(name); err == nil {
+			can := "read and change"
+			if r.ReadOnly {
+				can = "read"
+			}
+			out = append(out, fmt.Sprintf("network rules: %s the repository %s on GitHub", can, r))
+		}
 	}
 	for _, h := range s.Network.Deny {
 		out = append(out, "network rule: deny "+quote(h, 256))
@@ -761,12 +898,13 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 	}
 	for _, p := range desiredPorts(s) {
 		if ip := p.Mapping().HostIP; !ip.IsLoopback() {
-			out = append(out, fmt.Sprintf("publishes the port %s on an address that other computers can connect to", p.Mapping().HostAddr()))
+			out = append(out, fmt.Sprintf("publishes the port %s on an address that other computers can connect to", portText(portRequest(p))))
 		}
 	}
 	if s.Backend == "gvisor" {
 		out = append(out, "uses the gvisor backend, which isolates the sandbox less strongly than a microVM")
 	}
+	out = append(out, s.modelSensitive()...)
 	for _, d := range f.mcpDefs(s) {
 		out = append(out, mcpSensitive(d))
 	}
@@ -940,7 +1078,8 @@ func sameHostFolder(a, b string) bool {
 
 // drift returns the create-time fields of sb that differ from the entry.
 // It compares only the fields that the file sets and that the API shows:
-// the env variables and the agent arguments are not in the API.
+// the env variables are not in the API, and an older daemon does not show the
+// agent arguments, so planItem compares them.
 func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	var out []Drift
 	add := func(field, file, have string) {
@@ -959,14 +1098,28 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	if req.Workspace != nil && !sameHostFolder(str(sb.Workspace), *req.Workspace) {
 		add("workspace", cleanText(*req.Workspace, 256), defaultString(str(sb.Workspace), "none"))
 	}
-	if s.Template != "" {
+	if b, ok := officialtemplates.LookupBase(s.Template); ok {
+		// The sandbox can start from a base template that has more. A daemon
+		// that does not tell the base template gives no drift.
+		if have := str(sb.Template.Base); !officialtemplates.BaseCovers(have, b.Name) {
+			add("template", b.Name, have)
+		}
+	} else if s.Template != "" {
 		want := s.Template
 		if n, err := imageref.Normalise(want); err == nil {
 			want = n
 		}
-		if want != sb.Template.Ref && s.Template != sb.Template.Ref {
-			add("template", quote(s.Template, 256), sb.Template.Ref)
+		have := sb.Template.Ref
+		if k := sb.Kit; k != nil && boolOr(k.AgentBase) {
+			// The template under the mixin kits.
+			have = str(k.AgentTemplate)
 		}
+		if want != have && s.Template != have {
+			add("template", quote(s.Template, 256), have)
+		}
+	}
+	if file, have, ok := kitDrift(req, sb); ok {
+		add("kits", cleanText(file, 512), have)
 	}
 	switch s.Backend {
 	case "", "auto":
@@ -996,7 +1149,7 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	if req.Mounts != nil {
 		for _, m := range *req.Mounts {
 			want := mountText(m)
-			i := slices.IndexFunc(now.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
+			i := MountAt(now.Mounts, m.Destination)
 			if i < 0 {
 				add("mounts", want, "no mount at "+m.Destination)
 				continue
@@ -1009,6 +1162,19 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	}
 	if !sameShadows(s.Shadows, strs(now.Shadows)) {
 		add("shadows", strings.Join(s.Shadows, ", "), defaultString(strings.Join(strs(now.Shadows), ", "), "none"))
+	}
+	wantCaches, haveCaches := slices.Sorted(slices.Values(s.Caches)), []string{}
+	if sb.Caches != nil {
+		for _, c := range sb.Caches.Names {
+			haveCaches = append(haveCaches, string(c))
+		}
+		slices.Sort(haveCaches)
+	}
+	switch {
+	case !slices.Equal(wantCaches, haveCaches):
+		add("caches", defaultString(strings.Join(wantCaches, ", "), "none"), defaultString(cleanText(strings.Join(haveCaches, ", "), 256), "none"))
+	case sb.Caches != nil && sb.Caches.Scope != api.PackageCacheScopeProject:
+		add("caches", "shared by the project", "shared by all projects")
 	}
 	haveSSH := sb.SshAgent != nil && boolOr(sb.SshAgent.Enabled)
 	switch {
@@ -1035,18 +1201,19 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	if want != have {
 		add("display", want, have)
 	}
+	s.modelDrift(sb, add)
 	return out
 }
 
-// sameShadows tells if the shadow folders of the file (workspace paths)
-// are the shadow folders of the sandbox (guest paths).
+// sameShadows tells if the shadows of the file (workspace paths) are the
+// shadows of the sandbox (guest paths). The suffix ":file" gives the type of
+// a path, and the sandbox does not show it. The sandbox has the paths that a
+// pattern gave at the create, which can be none, and not the pattern.
 func sameShadows(want, have []string) bool {
-	if len(want) != len(have) {
-		return false
-	}
 	used := make([]bool, len(have))
+	var patterns []review.Pattern
 	for _, w := range want {
-		w = path.Clean(filepath.ToSlash(w))
+		w = path.Clean(filepath.ToSlash(strings.TrimSuffix(w, ":file")))
 		found := false
 		for i, h := range have {
 			if !used[i] && (h == w || strings.HasSuffix(h, "/"+w)) {
@@ -1054,11 +1221,53 @@ func sameShadows(want, have []string) bool {
 				break
 			}
 		}
-		if !found {
+		if found {
+			continue
+		}
+		p, err := review.ParsePattern(w)
+		if err != nil || !review.IsPattern(w) {
+			return false
+		}
+		patterns = append(patterns, p)
+	}
+	for i, h := range have {
+		if !used[i] && !slices.ContainsFunc(patterns, func(p review.Pattern) bool { return matchEnd(p, h) }) {
 			return false
 		}
 	}
 	return true
+}
+
+// matchEnd tells if the pattern p matches the guest path h, for some
+// workspace folder in h.
+func matchEnd(p review.Pattern, h string) bool {
+	for ok := true; ok; _, h, ok = strings.Cut(h, "/") {
+		if h != "" && (p.Match(h, false) || p.Match(h, true)) {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanTarget returns the clean form of the target of a mount. "~/" stays: the
+// daemon knows the home folder of the sandbox.
+func cleanTarget(t string) string {
+	if rest, ok := strings.CutPrefix(t, "~/"); ok {
+		return "~" + path.Clean("/"+rest)
+	}
+	return path.Clean(t)
+}
+
+// MountAt returns the index in have of the mount with the destination dst of a
+// request, or -1. have are the mounts of a sandbox: the daemon wrote the home
+// folder of the sandbox in place of "~".
+func MountAt(have []api.Mount, dst string) int {
+	return slices.IndexFunc(have, func(h api.Mount) bool {
+		if rest, ok := strings.CutPrefix(dst, "~/"); ok {
+			return h.Destination == "/home/agent/"+rest || h.Destination == "/root/"+rest
+		}
+		return h.Destination == dst
+	})
 }
 
 func mountText(m api.Mount) string {
@@ -1084,7 +1293,8 @@ func sizeText(n int64) string {
 
 // desiredRules returns the env rules of an entry for the sandbox name:
 // one network rule for each allow and deny host, one group rule for each
-// group, and one HTTP rule for each http item.
+// group, the rules of each GitHub repository, and one HTTP rule for each http
+// item.
 func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 	src := api.PolicyRuleCreateSourceEnv
 	rule := func(decision api.RuleDecision, kind api.RuleKind, hosts, methods, paths []string) api.PolicyRuleCreate {
@@ -1119,6 +1329,15 @@ func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 		r := rule(api.RuleDecisionAllow, api.Group, []string{}, nil, nil)
 		r.Groups = &[]string{name}
 		add(r)
+	}
+	for _, name := range s.Network.GitHubRepos {
+		repo, err := ParseGitHubRepo(name)
+		if err != nil {
+			continue // The check of the file refuses it.
+		}
+		for _, r := range repo.Rules() {
+			add(rule(api.RuleDecisionAllow, api.RuleKind(r.Kind), r.Hosts, r.Methods, r.Paths))
+		}
 	}
 	for _, h := range s.Network.Deny {
 		add(rule(api.RuleDecisionDeny, api.Network, []string{h}, nil, nil))
@@ -1249,19 +1468,31 @@ func ruleText(decision, kind string, hosts, methods, paths []string) string {
 	return s
 }
 
-// desiredPorts returns the port specs of an entry. Validate checked them.
+// desiredPorts returns the ports of an entry, with one spec for each port
+// of a range. Validate checked them. The ports with a host port come
+// first, so that a free host port never takes the host port of another
+// port of the entry.
 func desiredPorts(s *Spec) []portfwd.Spec {
-	var out []portfwd.Spec
+	var fixed, free []portfwd.Spec
 	for _, p := range s.Ports {
-		if spec, err := portfwd.ParseSpec(p); err == nil {
-			out = append(out, spec)
+		specs, err := portfwd.ParseSpec(p)
+		if err != nil {
+			continue
+		}
+		for _, spec := range specs {
+			if spec.HostPort == 0 {
+				free = append(free, spec)
+			} else {
+				fixed = append(fixed, spec)
+			}
 		}
 	}
-	return out
+	return append(fixed, free...)
 }
 
 // portRequest returns the publish request of a port spec. With no host
-// address, the daemon uses 127.0.0.1.
+// address, the daemon uses 127.0.0.1. With the host port 0, it selects a
+// free host port.
 func portRequest(p portfwd.Spec) api.Port {
 	out := api.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort), Protocol: ptr(api.PortProtocolTcp)}
 	if p.HostIP.IsValid() {
@@ -1287,12 +1518,33 @@ func apiMapping(p api.Port) portfwd.Mapping {
 }
 
 // diffPorts returns the ports of want that are not published, and the
-// published ports that overlap a port of want with another mapping.
-func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
+// published ports that overlap a port of want with another mapping. A port
+// of want with a free host port is published when its guest port has a host
+// port on the same host address. A port that the daemon published itself
+// (ports.auto_publish) goes away with its program, so it is in add: the
+// publish of the same port keeps it. A port of want that the daemon could not
+// open is in retry.
+func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove, retry []api.Port) {
 	removed := make([]bool, len(have))
 	for _, w := range want {
 		m := w.Mapping()
-		if slices.ContainsFunc(have, func(h api.Port) bool { return apiMapping(h).SameAs(m) }) {
+		i := slices.IndexFunc(have, func(h api.Port) bool {
+			hm := apiMapping(h)
+			if w.HostPort == 0 {
+				return hm.SameGuest(m)
+			}
+			return hm.SameAs(m)
+		})
+		if i >= 0 {
+			switch h := have[i]; {
+			case h.State != nil && *h.State == api.PortStateFailed:
+				// Keep a host port that the daemon selected.
+				p := portRequest(w)
+				p.HostPort = h.HostPort
+				retry = append(retry, p)
+			case h.Auto != nil && *h.Auto:
+				add = append(add, portRequest(w))
+			}
 			continue
 		}
 		add = append(add, portRequest(w))
@@ -1303,11 +1555,23 @@ func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
 			}
 		}
 	}
-	return add, remove
+	return add, remove, retry
 }
 
-// portText returns a port as text, for example 127.0.0.1:8080 -> 3000/tcp.
-func portText(p api.Port) string { return apiMapping(p).String() }
+// portText returns a port as text, for example 127.0.0.1:8080 -> 3000/tcp,
+// or 127.0.0.1:(free port) -> 3000/tcp when the daemon selects the host
+// port.
+func portText(p api.Port) string {
+	m := apiMapping(p)
+	if m.HostPort != 0 {
+		return m.String()
+	}
+	host := m.HostIP.String()
+	if m.HostIP.Is6() {
+		host = "[" + host + "]"
+	}
+	return fmt.Sprintf("%s:(free port) -> %d/%s", host, m.GuestPort, portfwd.ProtocolTCP)
+}
 
 // portLoopback tells if a port listens on a loopback address only.
 func portLoopback(p api.Port) bool { return apiMapping(p).HostIP.IsLoopback() }

@@ -77,7 +77,9 @@ func (s *server) GetSandboxDiff(w http.ResponseWriter, r *http.Request, id api.S
 		return
 	}
 	stat := deref(params.Stat)
-	d, err := m.Diff(r.Context(), id, sandbox.DiffOptions{Paths: deref(params.Path), Stat: stat})
+	d, err := m.Diff(r.Context(), id, sandbox.DiffOptions{
+		Paths: deref(params.Path), Stat: stat, Git: deref(params.Git), Ignored: deref(params.Ignored),
+	})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -92,7 +94,9 @@ func (s *server) GetSandboxDiff(w http.ResponseWriter, r *http.Request, id api.S
 // status is sent, the server breaks the connection, so that the client
 // does not take a cut patch for a complete one.
 func (s *server) GetSandboxPatch(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.GetSandboxPatchParams) {
-	s.writePatch(w, r, id, params.Path, params.Context, nil)
+	s.writePatch(w, r, id, params.Context, sandbox.PatchOptions{
+		Paths: deref(params.Path), Binary: deref(params.Binary), Git: deref(params.Git), Ignored: deref(params.Ignored),
+	})
 }
 
 // PostSandboxPatch implements api.ServerInterface. It is GetSandboxPatch
@@ -105,25 +109,28 @@ func (s *server) PostSandboxPatch(w http.ResponseWriter, r *http.Request, id api
 		s.writeError(w, r, err)
 		return
 	}
-	s.writePatch(w, r, id, body.Paths, body.Context, expectList(body.Expect))
+	s.writePatch(w, r, id, body.Context, sandbox.PatchOptions{
+		Paths: deref(body.Paths), Binary: deref(body.Binary), Git: deref(body.Git), Ignored: deref(body.Ignored),
+		Expect: expectList(body.Expect),
+	})
 }
 
-// writePatch writes the patch of the paths with the context lines (nil
-// means review.DefaultContext) and the expect items.
-func (s *server) writePatch(w http.ResponseWriter, r *http.Request, id api.SandboxID, paths *[]string, contextLines *int, expect []review.Expect) {
+// writePatch writes the patch with the options o and the context lines (nil
+// means review.DefaultContext).
+func (s *server) writePatch(w http.ResponseWriter, r *http.Request, id api.SandboxID, contextLines *int, o sandbox.PatchOptions) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	lines := review.DefaultContext
+	o.Context = review.DefaultContext
 	if contextLines != nil {
-		lines = *contextLines
-		if lines < 0 || lines > review.MaxContext {
-			s.writeError(w, r, invalid("context must be from 0 to %d, not %d", review.MaxContext, lines))
+		o.Context = *contextLines
+		if o.Context < 0 || o.Context > review.MaxContext {
+			s.writeError(w, r, invalid("context must be from 0 to %d, not %d", review.MaxContext, o.Context))
 			return
 		}
 	}
-	rc, err := m.Patch(r.Context(), id, sandbox.PatchOptions{Paths: deref(paths), Context: lines, Expect: expect})
+	rc, err := m.Patch(r.Context(), id, o)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -221,6 +228,12 @@ func applyRequest(b api.ReviewApply) review.ApplyRequest {
 		Discard:   deref(b.Discard),
 		DryRun:    deref(b.DryRun),
 		Overwrite: deref(b.Overwrite),
+
+		Merge:           deref(b.Merge),
+		ConflictMarkers: deref(b.ConflictMarkers),
+		SkipConflicts:   deref(b.SkipConflicts),
+
+		Ignored: deref(b.Ignored),
 	}
 	req.Expect = expectList(b.Expect)
 	return req

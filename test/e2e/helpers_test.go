@@ -325,7 +325,7 @@ func requireIPv6(t testing.TB) {
 }
 
 // simpleName is the form of a program name for staticProgram and of an
-// agent name in SANDPIT_E2E_AGENT_TEMPLATES.
+// agent or a base template in the lists of parseTemplateRefs.
 var simpleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // The programs that staticProgram built in this run.
@@ -455,6 +455,13 @@ const (
 	defaultGitTemplate = "alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7"
 )
 
+// defaultBaseTemplate is the base template that a new installation uses.
+const defaultBaseTemplate = "ghcr.io/itbm-labs/sandpit/base:1"
+
+// BaseTemplate returns the template of BenchmarkStart/base: the value of
+// SANDPIT_E2E_BASE_TEMPLATE, else defaultBaseTemplate.
+func BaseTemplate() string { return envOr("SANDPIT_E2E_BASE_TEMPLATE", defaultBaseTemplate) }
+
 // DockerTemplate returns the template of the Docker Engine tests:
 // SANDPIT_E2E_DOCKER_TEMPLATE, else defaultDockerTemplate.
 func DockerTemplate() string { return envOr("SANDPIT_E2E_DOCKER_TEMPLATE", defaultDockerTemplate) }
@@ -477,7 +484,7 @@ func envOr(key, def string) string {
 // name the agent. It fails the test when the variable is not valid.
 func AgentTemplate(t testing.TB, agent string) string {
 	t.Helper()
-	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
+	m, err := parseTemplateRefs(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
 	if err != nil {
 		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
 	}
@@ -488,28 +495,29 @@ func AgentTemplate(t testing.TB, agent string) string {
 	return ref
 }
 
-// parseAgentTemplates parses the value of SANDPIT_E2E_AGENT_TEMPLATES:
-// AGENT=REF items with commas between them, for example
+// parseTemplateRefs parses the value of SANDPIT_E2E_AGENT_TEMPLATES or
+// SANDPIT_E2E_BASE_TEMPLATES: NAME=REF items with commas between them, for
+// example
 // "copilot=docker-archive:/tmp/copilot.tar,kiro=registry.example.com/team/kiro:1".
-// It returns the template reference of each agent.
-func parseAgentTemplates(v string) (map[string]string, error) {
+// It returns the template reference of each name.
+func parseTemplateRefs(v string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, item := range strings.Split(v, ",") {
 		item = strings.TrimSpace(item)
 		if item == "" {
 			continue
 		}
-		agent, ref, ok := strings.Cut(item, "=")
-		agent, ref = strings.TrimSpace(agent), strings.TrimSpace(ref)
+		name, ref, ok := strings.Cut(item, "=")
+		name, ref = strings.TrimSpace(name), strings.TrimSpace(ref)
 		switch {
 		case !ok || ref == "":
-			return nil, fmt.Errorf("the item %q is not AGENT=REF", item)
-		case !simpleName.MatchString(agent):
-			return nil, fmt.Errorf("%q is not an agent name", agent)
-		case out[agent] != "":
-			return nil, fmt.Errorf("the agent %s has two templates", agent)
+			return nil, fmt.Errorf("the item %q is not NAME=REF", item)
+		case !simpleName.MatchString(name):
+			return nil, fmt.Errorf("%q is not the name of an agent or a base template", name)
+		case out[name] != "":
+			return nil, fmt.Errorf("%s has two templates", name)
 		}
-		out[agent] = ref
+		out[name] = ref
 	}
 	return out, nil
 }
@@ -1073,17 +1081,17 @@ func TestHarness(t *testing.T) {
 		}
 	})
 	t.Run("agent templates", func(t *testing.T) {
-		got, err := parseAgentTemplates(" copilot=docker-archive:/tmp/a=b.tar, kiro = registry.example.com/team/kiro:1 ,")
+		got, err := parseTemplateRefs(" copilot=docker-archive:/tmp/a=b.tar, kiro = registry.example.com/team/kiro:1 ,")
 		want := map[string]string{"copilot": "docker-archive:/tmp/a=b.tar", "kiro": "registry.example.com/team/kiro:1"}
 		if err != nil || !maps.Equal(got, want) {
-			t.Errorf("parseAgentTemplates = %v, %v; want %v", got, err, want)
+			t.Errorf("parseTemplateRefs = %v, %v; want %v", got, err, want)
 		}
-		if got, err := parseAgentTemplates(""); err != nil || len(got) != 0 {
-			t.Errorf("parseAgentTemplates of an empty value = %v, %v", got, err)
+		if got, err := parseTemplateRefs(""); err != nil || len(got) != 0 {
+			t.Errorf("parseTemplateRefs of an empty value = %v, %v", got, err)
 		}
 		for _, in := range []string{"copilot", "copilot=", "=ref", "Copilot=ref", "a=x,a=y"} {
-			if got, err := parseAgentTemplates(in); err == nil {
-				t.Errorf("parseAgentTemplates(%q) = %v, want an error", in, got)
+			if got, err := parseTemplateRefs(in); err == nil {
+				t.Errorf("parseTemplateRefs(%q) = %v, want an error", in, got)
 			}
 		}
 	})
@@ -1128,9 +1136,10 @@ func testFakeNetRecords(t *testing.T) {
 		return string(b)
 	}
 
-	// Each trusted name has a certificate of the test CA.
+	// Each trusted name has a certificate of the test CA. The registries
+	// are the real ones until a test sets their handlers.
 	for _, n := range fakeNames {
-		if n == untrustedName {
+		if n == untrustedName || slices.Contains(registryNames, n) {
 			continue
 		}
 		req, _ := http.NewRequest(http.MethodGet, "https://"+n+"/name", nil)

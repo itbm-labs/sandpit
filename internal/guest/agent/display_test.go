@@ -74,6 +74,9 @@ func fakeXvnc(args []string) int {
 	return 1
 }
 
+// displayImage, when it is set, adds files to the image of displayGuest.
+var displayImage func(root string)
+
 // displayGuest starts a guest with a display of 800x600. With xvnc set,
 // the image has the fake Xvnc. It returns the guest and the port of the
 // VNC server.
@@ -113,6 +116,9 @@ func displayGuest(t *testing.T, xvnc bool, mode string) (*testGuest, string) {
 		}
 		if err := os.Symlink(exe, o.root.path("/usr/bin/Xvnc")); err != nil {
 			t.Fatal(err)
+		}
+		if displayImage != nil {
+			displayImage(o.root.path("/"))
 		}
 	})
 	return g, port

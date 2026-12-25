@@ -9,22 +9,14 @@
 # you can correct the code or the test (see "Unit tests on Windows and macOS" in
 # docs/dev/testing.md).
 
-internal/backend/gvisor/runscpath TestFind # runsc is a Linux program: the test looks for its execute bit.
-
 internal/backend/plugin TestCheckAddr TestCheckEndpoint TestCheckPlugin TestMemCalls # Unix paths, which are not absolute on Windows.
 internal/backend/plugin TestSpecToPlugin # Unix paths, which are not absolute on Windows.
 
-internal/cli TestAttachTTYSignalsEndAttach TestDaemonStartStopLaunchd TestDaemonStopPIDFile # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestDaemonStopShutdownAPI TestDaemonStopStartupEntry TestDaemonStopWaitsForProcess # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestAttachTTYSignalsEndAttach TestDaemonStopPIDFile # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
 internal/cli TestDoctorSSHAgentNoDaemon # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestAutostart TestAutostartLine TestAutostartService TestDaemonRestart # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestDaemonStartRootWarning TestUninstall TestUninstallCustomFolders # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestUninstallProblems TestUninstallSandboxStays TestUninstallStartsDaemon # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestVersionWarning # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestAttachInput TestTUIAttach TestTUIShell # The terminal of the test is a file or a pipe, and not a Windows console.
-internal/cli TestCpOutDestinationLinks TestCpOutOneTopEntry TestKitBuild TestSplitLayoutSpec # File modes, file names or link errors of Unix.
-internal/cli TestDiffPathsAndContext TestDoctorSSHAgent TestEnvUpAsksForNewFile # Unix paths, or error texts of Unix.
-internal/cli TestFirstUseBaseFallback TestImportImageNotFile TestKitBuildErrors TestMoveCredentials # Unix paths, or error texts of Unix.
+internal/cli TestAutostart TestUninstall # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestAttachInput # Windows cannot stop a read of a pipe that waits.
+internal/cli TestDoctorSSHAgent TestMoveCredentials # Unix paths, or error texts of Unix.
 
 internal/config TestCredentialHelperKeys TestDriverPluginKeys TestEventSinkKeys TestHookKeys # Unix paths, which are not absolute on Windows.
 internal/config TestNewKeys TestOAuthMirrorKeys TestReloadNewKeys TestReloadRemoteMCPSinkKeys # Unix paths, which are not absolute on Windows.
@@ -32,15 +24,14 @@ internal/config TestRemoteKeys TestSetApprovalsKeepsNewKeys TestSetDefaults # Un
 internal/config TestSetDefaultsKeepsOtherKeys TestSetDefaultsPlugin TestValidateBackendPlugin # Unix paths, which are not absolute on Windows.
 internal/config TestValidateEventSinks # Unix paths, which are not absolute on Windows.
 
-internal/daemon TestNotifyReady TestOrgPolicySIGHUP TestRefusesFileAtSocketPath TestRun # The test uses the Unix socket of the daemon, or a signal.
-internal/daemon TestRunTokens TestStaleSocketAndPID TestStopEndsEventStream # The test uses the Unix socket of the daemon, or a signal.
+internal/daemon TestNotifyReady TestRefusesFileAtSocketPath TestRun # The test uses the Unix socket of the daemon, or a signal.
+internal/daemon TestStaleSocketAndPID # The test uses the Unix socket of the daemon, or a signal.
 
 internal/sandbox TestAgentLog TestCreateStartStopRemove TestDirClipboard # File modes of Unix.
 internal/sandbox TestGitGuardBaselineAfterRestart # File modes of Unix.
 internal/sandbox TestKitCreateRestartRecreate TestKitDockerAuthStart TestKitGitIdentity # File modes of Unix.
 internal/sandbox TestKitHostMount TestKitVolumeLifecycle # File modes of Unix.
 internal/sandbox TestHooks TestKitHooksNeverHost # The hook of the test is a shell script.
-internal/sandbox TestCreateFinished TestKitPhaseResume # The hook of the test is a batch file on Windows, which no Windows host ran before.
 internal/sandbox TestKitSSHInstallOnly TestKitSSHNeedsGuest TestKitSSHOrg TestKitSSHRuntime # The SSH agent of the test has a Unix socket.
 internal/sandbox TestSSHAgentApprovals TestSSHAgentConfirmGrants TestSSHAgentConnectionLimit # The SSH agent of the test has a Unix socket.
 internal/sandbox TestSSHAgentDaemonRestart TestSSHAgentForwarding TestSSHAgentHostUnavailable # The SSH agent of the test has a Unix socket.
@@ -50,7 +41,7 @@ internal/sandbox TestCloneModeChecks TestFileEventsCap TestFileEventsReplay Test
 internal/sandbox TestForgedCommonDirIsNotMounted TestGuestConfig TestGuestPathUnix # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestKitContextLabel TestKitContextStart TestLinkedExtraMount # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestMountsLinkedWorktree TestMoveKitPlanChecks TestMoveShadowDirs TestOfficialTemplateWorktree # Paths of a Unix host: the guest path is the same as the host path.
-internal/sandbox TestParseState TestParseStateLabels TestParseStatePorts TestReviewCreateRules # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestReviewCreateRules # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestReviewLinkedWorktree TestReviewPaths TestShadows TestUpdateMounts # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestWorktreeChecksBeforeGit TestWorktreeOption TestWorktreeRefusesCommandKeys # Paths of a Unix host: the guest path is the same as the host path.
 
@@ -65,10 +56,7 @@ internal/templates TestEnsureDisk TestEnsureDiskFailure # Windows does not repla
 
 internal/vmm/krun TestCheckLibPath TestCheckVM # The libkrun backend is only for Linux.
 
-internal/vmm/vmmconf TestKrunRoundTrip TestRoundTrip TestVMSpec TestVZRoundTrip TestValidate # Unix paths, which are not absolute on Windows.
-internal/vmm/vmmconf TestValidateKind TestValidateReview TestValidateVZ # Unix paths, which are not absolute on Windows.
-
-internal/vmm/vmspec TestParseErrors TestParseRoundTrip TestValidateErrors TestValidateSample # Unix paths, which are not absolute on Windows.
+internal/vmm/vmmconf TestRoundTrip TestValidate TestValidateReview # The gVisor backend is only for Linux.
 
 internal/vmm/vz TestCappedLog TestSeatbeltProfile # The vz backend is only for macOS.
 

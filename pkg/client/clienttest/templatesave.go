@@ -117,8 +117,7 @@ func (s *Server) SaveTemplate(w http.ResponseWriter, r *http.Request, _ api.Save
 		}
 		s.Templates = append(s.Templates, tpl)
 		op.Template = &tpl
-		c := *sb
-		op.Sandbox = &c
+		op.Sandbox = opSandbox(sb)
 	})
 	writeJSON(w, http.StatusAccepted, op)
 }

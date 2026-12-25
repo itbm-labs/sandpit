@@ -96,6 +96,10 @@ func TestFind(t *testing.T) {
 		"/Users/me/Applications/Cursor.app/Contents/Resources/app/bin/cursor": 0o755,
 		`C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe`:       0o666,
 		`C:\Tools\cursor.cmd`: 0o666,
+		"/opt/codium":         0o755,
+		"/opt/windsurf":       0o755,
+		"/Users/me/.codeium/windsurf/bin/devin-desktop":                                     0o755,
+		`C:\Users\me\AppData\Local\Programs\Microsoft VS Code Insiders\Code - Insiders.exe`: 0o666,
 	}
 	tests := []struct {
 		name, goos, editor string
@@ -112,6 +116,12 @@ func TestFind(t *testing.T) {
 		{name: "relative HOME", goos: "darwin", env: map[string]string{"HOME": "me"}, wantErr: "cannot find VS Code"},
 		{name: "not found", goos: "linux", editor: "cursor", wantErr: "cannot find Cursor"},
 		{name: "unknown", goos: "linux", editor: "vim", wantErr: `unknown editor "vim"`},
+		{name: "codium", goos: "linux", editor: "codium", path: map[string]string{"codium": "/opt/codium"}, wantName: "codium", wantProg: "/opt/codium"},
+		{name: "windsurf with the old name", goos: "linux", editor: "windsurf", path: map[string]string{"windsurf": "/opt/windsurf"}, wantName: "windsurf", wantProg: "/opt/windsurf"},
+		{name: "windsurf with the new name", goos: "darwin", editor: "windsurf", env: map[string]string{"HOME": "/Users/me"}, wantName: "windsurf", wantProg: "/Users/me/.codeium/windsurf/bin/devin-desktop"},
+		{name: "windows insiders", goos: "windows", editor: "code-insiders",
+			path:     map[string]string{"code-insiders": `C:\Users\me\AppData\Local\Programs\Microsoft VS Code Insiders\bin\code-insiders.cmd`},
+			wantName: "code-insiders", wantProg: `C:\Users\me\AppData\Local\Programs\Microsoft VS Code Insiders\Code - Insiders.exe`},
 		{name: "windows batch", goos: "windows", editor: "code",
 			path:     map[string]string{"code": `C:\Users\me\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd`},
 			wantName: "code", wantProg: `C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe`},
@@ -137,6 +147,37 @@ func TestFind(t *testing.T) {
 				t.Errorf("Find = %s %s, want %s %s", e.Name, prog, tt.wantName, tt.wantProg)
 			}
 		})
+	}
+}
+
+// TestEditorsTable checks that each editor has what the CLI and the desktop
+// app need.
+func TestEditorsTable(t *testing.T) {
+	seen := map[string]bool{}
+	for _, e := range Editors {
+		if e.Name == "" || e.Title == "" || e.Command == "" || e.windowsExe == "" || len(e.ServerHosts) == 0 {
+			t.Errorf("%+v is not complete", e)
+		}
+		for _, goos := range []string{"linux", "darwin", "windows"} {
+			if len(e.appPaths[goos]) == 0 {
+				t.Errorf("%s has no usual path on %s", e.Name, goos)
+			}
+		}
+		for _, f := range append(e.Commands(), e.windowsExe) {
+			if got, ok := ByProgram(f); !ok || got.Name != e.Name {
+				t.Errorf("ByProgram(%q) = %s, %v; want %s", f, got.Name, ok, e.Name)
+			}
+		}
+		if seen[e.Name] {
+			t.Errorf("two editors have the name %s", e.Name)
+		}
+		seen[e.Name] = true
+	}
+	if e, ok := ByProgram("vim"); ok {
+		t.Errorf("ByProgram(vim) = %s", e.Name)
+	}
+	if got, want := NameList(), "code, cursor, code-insiders, codium, windsurf or zed"; got != want {
+		t.Errorf("NameList = %q, want %q", got, want)
 	}
 }
 
@@ -245,6 +286,36 @@ func TestRenderConfigGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "config-windows.golden", wcfg)
+}
+
+func TestRenderWildcards(t *testing.T) {
+	entries := testEntries(t)
+	b, err := RenderWildcards(testFiles(), entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "wildcards.golden", b)
+	// The blocks are not entries.
+	if got, err := ParseConfig(b); err != nil || len(got) != 0 {
+		t.Errorf("ParseConfig = %+v, %v", got, err)
+	}
+
+	f := testFiles()
+	if b, err := RenderWildcards(f, nil); err != nil || b != nil {
+		t.Errorf("no program: %q, %v", b, err)
+	}
+	f.CLI = "/opt/sandpit"
+	if b, err := RenderWildcards(f, nil); err != nil || !strings.Contains(string(b), `ProxyCommand "/opt/sandpit" --host "local" editor proxy --alias -- '%h'`) {
+		t.Errorf("no entry: %q, %v", b, err)
+	}
+	f.CLI = "/opt/$(x)/sandpit"
+	if _, err := RenderWildcards(f, nil); err == nil {
+		t.Error("a program path that a shell reads: no error")
+	}
+	f.GOOS = "windows"
+	if b, err := RenderWildcards(f, entries); err != nil || b != nil {
+		t.Errorf("Windows: %q, %v", b, err)
+	}
 }
 
 func TestRenderConfigRefuses(t *testing.T) {
@@ -750,6 +821,20 @@ func TestLaunchAndExtensions(t *testing.T) {
 	}
 	if err := Launch(ctx, "/usr/bin/code", "vscode-remote://ssh-remote+x.example.com/", r); err == nil {
 		t.Error("Launch with a URI that FolderURI does not make: no error")
+	}
+	zed, _ := Lookup("zed")
+	uri, err := zed.URI("box.sandpit", "/home/agent/my project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Launch(ctx, "/usr/bin/zed", uri, r); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/usr/bin/zed", "ssh://box.sandpit/home/agent/my%20project"}; !slices.Equal(r.started[1], want) {
+		t.Errorf("started %q, want %q", r.started[1], want)
+	}
+	if err := Launch(ctx, "/usr/bin/zed", "ssh://x.example.com/", r); err == nil {
+		t.Error("Launch with a URL that Editor.URI does not make: no error")
 	}
 	r.err = errors.New("exec failed")
 	if err := Launch(ctx, "/usr/bin/code", uri, r); err == nil || !strings.Contains(err.Error(), "start the editor code") {

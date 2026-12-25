@@ -277,7 +277,7 @@ func TestAnswerManyApprovals(t *testing.T) {
 
 	// approve --all asks first.
 	fill()
-	h.mustRun(1, "approve", "--all")
+	h.mustRun(125, "approve", "--all")
 	has(t, h.errs(), "box wants one.example.com:443", "sandpit approve --all --yes")
 	h.term.isTerm = true
 	h.stdin = strings.NewReader("n\n")

@@ -17,6 +17,11 @@ export const LogLimit = 200;
 /** MaxRows is the most rows that the Network tab keeps. */
 export const MaxRows = 500;
 
+/** hasConversations tells that the agent of a sandbox can have a conversation to continue: a shell has none. */
+export function hasConversations(sb: api.Sandbox): boolean {
+  return sb.agent !== "shell";
+}
+
 /** tabLabels are the labels of the tabs. */
 export const tabLabels: Record<SandboxTab, string> = {
   terminal: "Terminal",
@@ -24,6 +29,8 @@ export const tabLabels: Record<SandboxTab, string> = {
   display: "Display",
   network: "Network",
   diff: "Changes",
+  checkpoints: "Checkpoints",
+  logs: "Logs",
   settings: "Settings",
 };
 

@@ -32,6 +32,9 @@ type flow struct {
 	hdr   helperproto.StreamHeader
 	log   *slog.Logger
 	start time.Time
+	// creds are the credential bindings of the sandbox at the start of the
+	// connection, or nil.
+	creds *credentials.Sandbox
 
 	mu sync.Mutex
 	// once holds the destinations that the user allowed once for this
@@ -48,6 +51,7 @@ func newFlow(ctx context.Context, g *gw, sb *Sandbox, st *sbState, h helperproto
 		hdr:   h,
 		log:   g.log.With("sandbox", sb.Name),
 		start: time.Now(),
+		creds: sb.CurrentCreds(),
 	}
 }
 
@@ -176,7 +180,7 @@ func (f *flow) auditFailed(r audit.Record) audit.Record {
 // read a real value (for example in a workspace file) can put it there. No
 // record, event or log line has a secret value.
 func (f *flow) redact(r audit.Record) audit.Record {
-	return redactRecord(f.g.redactValues(f.sb.Creds), r)
+	return redactRecord(f.g.redactValues(f.creds), r)
 }
 
 // redactValues returns the values that redactRecord removes for a sandbox
@@ -294,7 +298,7 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 	if u.dec.Action != policy.Allow || !u.byName() {
 		return nil
 	}
-	if canIntercept && f.needsIntercept(u.host, u.port, u.dec) {
+	if canIntercept && f.needsIntercept(u.host, u.ip, u.port, u.dec) {
 		return nil
 	}
 	addrs, err := f.g.checkedAddrs(f.ctx, f.sb, u)
@@ -314,13 +318,17 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 // needsIntercept tells if the gateway must decrypt TLS for the host: for a
 // credential binding, for a registry login of docker-auth@1, for HTTP rules
 // or for a host that takes only the credentials of the gateway
-// (credentials.only_injected).
-func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool {
+// (credentials.only_injected). ip is the destination when the guest gives no
+// host name. Only HTTP rules and the binding of a custom secret can be for an
+// address.
+func (f *flow) needsIntercept(host string, ip netip.Addr, port uint16, d policy.Decision) bool {
 	if d.HTTPRules {
 		return true
 	}
+	inj := f.g.opts.Injector
 	if host == "" {
-		return false
+		return ip.IsValid() && inj != nil && f.creds != nil &&
+			inj.Bound(f.creds, net.JoinHostPort(addrString(ip), strconv.Itoa(int(port))))
 	}
 	if f.g.opts.Policy.Intercept(f.sb.Name, host, port) {
 		return true
@@ -329,8 +337,8 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 	if credentials.DockerAuthFor(f.sb.ID).Intercepts(host, port) {
 		return true
 	}
-	inj, hp := f.g.opts.Injector, net.JoinHostPort(host, strconv.Itoa(int(port)))
-	return inj != nil && (inj.HostKeys(hp) != credentials.KeysAny || f.sb.Creds != nil && inj.Bound(f.sb.Creds, hp))
+	hp := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	return inj != nil && (inj.HostKeys(hp) != credentials.KeysAny || f.creds != nil && inj.Bound(f.creds, hp))
 }
 
 // oauthSandbox returns the sandbox for the OAuth endpoints: its name and
@@ -339,12 +347,12 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 // injector, or the sandbox binds no such service. With no injector, no
 // credential check runs before the endpoints and no scrub runs after them.
 func (f *flow) oauthSandbox() *oauth.Sandbox {
-	if f.g.opts.OAuth == nil || f.g.opts.Injector == nil || f.sb.Creds == nil {
+	if f.g.opts.OAuth == nil || f.g.opts.Injector == nil || f.creds == nil {
 		return nil
 	}
 	var services []string
-	for _, b := range f.sb.Creds.Bindings {
-		if b.Custom || slices.Contains(services, b.Service) {
+	for _, b := range f.creds.Bindings {
+		if b.Custom || b.KeyOnly || slices.Contains(services, b.Service) {
 			continue
 		}
 		if svc, ok := credentials.LookupService(b.Service); ok && svc.Available() && svc.OAuth != "" {
@@ -361,16 +369,24 @@ func (f *flow) oauthSandbox() *oauth.Sandbox {
 // credential-misuse, a log line and an alert. None has a secret value:
 // the value can be in the host or the path, so they use the redacted
 // record. r is the record of the request, with its method, path, status,
-// bytes and duration. Over the limit of the sandbox, one summary at the end
-// of the time window stands for the request (see credentials.MisuseLimiter).
+// bytes and duration. A placeholder that went to another host of its own
+// provider gives a usual deny record, with no alert: Codex with an API key
+// asks chatgpt.com for its models, for example, when the refresh of its
+// model list is on. Over the limit of the sandbox, one summary at the end
+// of the time window stands for a misuse (see credentials.MisuseLimiter).
 func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	r.Decision = string(policy.Deny)
-	r.RuleID = ruleCredentialMisuse
+	r.RuleID = misuseRule(m)
 	r.Reason = m.Error()
-	r.Kind = audit.KindCredentialMisuse
 	if r.Status == 0 {
 		r.Status = http.StatusForbidden
 	}
+	if m.SameProvider {
+		r = f.audit(r)
+		f.log.Info("gateway: a credential is not for this host of its provider", "host", r.Host, "service", m.Service, "where", m.Where)
+		return
+	}
+	r.Kind = audit.KindCredentialMisuse
 	r = f.redact(r)
 	if !f.st.misuse.Allow(time.Now(), m.Service, r.Host, func(s credentials.MisuseSummary) { f.misuseSummary(r, m, s) }) {
 		return
@@ -454,4 +470,12 @@ func (f *flow) ownKeyAlert(host, reason string) {
 		Message: "The sandbox used a credential that is not from Sandpit for " + host + ". The gateway blocked the request. A program in the sandbox can use the key of another person to send data to the account of that person.",
 		Details: map[string]string{"sandbox": f.sb.Name, "host": host, "reason": reason},
 	})
+}
+
+// misuseRule returns the rule ID of a blocked credential.
+func misuseRule(m *credentials.Misuse) string {
+	if m.SameProvider {
+		return policy.RuleCredentialHost
+	}
+	return ruleCredentialMisuse
 }

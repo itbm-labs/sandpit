@@ -1,4 +1,4 @@
- Sandpit   1 Sandboxes    2 Approvals    3 Network    4 Secrets    5 Templates   [6 System]    live 
+ Sandpit  1 Sandboxes  2 Approvals  3 Network  4 Secrets  5 Templates  [6 System]  7 Tasks     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
  Daemon
    Health                 ok
@@ -25,6 +25,6 @@
  Paths
    socket                 /run/sandpit/sandpitd.sock
 
- Disk use
- Read at 12:00:00. Press r to read again. Lines 1-26 of 42.
+ Agents
+ Read at 12:00:00. Press r to read again. Lines 1-26 of 58.
  ↑/k up • ↓/j down • ? help • q quit

@@ -9,6 +9,37 @@ import * as prefs$0 from "../prefs/models.js";
 import * as api$0 from "../../../pkg/api/models.js";
 
 /**
+ * AgentChoice is an agent for "New sandbox". The texts are cleaned.
+ */
+export interface AgentChoice {
+    /**
+     * Name is the name of the agent, for the create.
+     */
+    "name": string;
+
+    /**
+     * Description is one line that tells what the agent is, or "".
+     */
+    "description": string;
+
+    /**
+     * Own tells that the agent has an agent file of the user.
+     */
+    "own": boolean;
+
+    /**
+     * Changed tells that the agent file changes a built-in agent.
+     */
+    "changed": boolean;
+
+    /**
+     * Error tells why the agent file is not valid, or "". A create with the
+     * agent then fails.
+     */
+    "error": string;
+}
+
+/**
  * AgentTemplate is the template that a new sandbox of an agent uses.
  */
 export interface AgentTemplate {
@@ -18,7 +49,8 @@ export interface AgentTemplate {
     "agent": string;
 
     /**
-     * Ref is the template reference.
+     * Ref is the template reference. It is empty when the daemon must ask
+     * the vendor for the newest version of the agent first.
      */
     "ref": string;
 
@@ -27,6 +59,12 @@ export interface AgentTemplate {
      * example claude-code. It is empty for another template.
      */
     "official"?: string;
+
+    /**
+     * Version is the version of the agent in a new sandbox, or empty when it
+     * is not known.
+     */
+    "version"?: string;
 
     /**
      * State tells if the host has the template.
@@ -45,13 +83,15 @@ export interface AgentTemplates {
     "base_image": string;
 
     /**
-     * BaseReady tells that the host has the base image. Without it, the
-     * first build also downloads the base image.
+     * BaseReady tells that the host has the base image, or an official
+     * agent template that has its layers. Without it, the first build also
+     * downloads the base image.
      */
     "base_ready": boolean;
 
     /**
-     * Agents has the agents with an official template, and the shell.
+     * Agents has the agents with an official template, the shell, and the
+     * agents with an agent file of the user.
      */
     "agents": AgentTemplate[] | null;
 }
@@ -290,6 +330,32 @@ export interface Computer {
 }
 
 /**
+ * ContinueResult tells how the user goes on with a conversation after
+ * ContinueIn.
+ */
+export interface ContinueResult {
+    /**
+     * Sandbox is the ID of the sandbox.
+     */
+    "sandbox": string;
+
+    /**
+     * Had tells that the conversation is from this sandbox and that it is
+     * still there, so ContinueIn copied nothing.
+     */
+    "had": boolean;
+
+    /**
+     * Opens tells that TerminalService.Continue opens this conversation. It
+     * is false when the sandbox ran before, because its agent then has
+     * another conversation open, and when the agent opens a later
+     * conversation of the sandbox. The user must then use the command of the
+     * agent that opens an earlier conversation.
+     */
+    "opens": boolean;
+}
+
+/**
  * DaemonStart is the state of the start of the daemon by this app.
  */
 export interface DaemonStart {
@@ -377,8 +443,8 @@ export interface EditorInfo {
     "available": boolean;
 
     /**
-     * SSH tells that the editor can open a sandbox over SSH: VS Code
-     * (code) and Cursor (cursor). See prefs.Prefs.EditorRemote.
+     * SSH tells that the editor can open a sandbox over SSH, for example
+     * VS Code (code). See prefs.Prefs.EditorRemote.
      */
     "ssh": boolean;
 }
@@ -394,7 +460,7 @@ export interface EditorResult {
     "ssh": boolean;
 
     /**
-     * Editor is the name of the editor for SSH: VS Code or Cursor. It is
+     * Editor is the name of the editor for SSH, for example VS Code. It is
      * empty for the host folder.
      */
     "editor"?: string;
@@ -497,8 +563,8 @@ export interface HelperKeys {
 }
 
 /**
- * Job is the state of a job of the app. The texts come from the daemon, a
- * registry and a builder sandbox: show them only as text.
+ * Job is the state of a job of the app. The texts come from the daemon and
+ * a registry: show them only as text.
  */
 export interface Job {
     "id": string;
@@ -519,7 +585,7 @@ export interface Job {
     "phase": JobPhase;
 
     /**
-     * Detail is the last progress text of the daemon or of the build.
+     * Detail is the last progress text of the daemon.
      */
     "detail"?: string;
 
@@ -530,13 +596,6 @@ export interface Job {
      */
     "done_bytes": number;
     "total_bytes": number;
-
-    /**
-     * Step and Steps are the step of the build that runs, and the number of
-     * the steps. They are 0 when the build did not tell them.
-     */
-    "step": number;
-    "steps": number;
 
     /**
      * Agent, Folder and Mode are values of the create request.
@@ -559,11 +618,6 @@ export interface Job {
     "official"?: string;
 
     /**
-     * Build is the ID of the build for TemplateService.BuildLog, or empty.
-     */
-    "build"?: string;
-
-    /**
      * Sandbox is the ID of the sandbox when the daemon has it.
      */
     "sandbox"?: string;
@@ -580,6 +634,13 @@ export interface Job {
     "reused": boolean;
 
     /**
+     * Continue tells that the new sandbox has a conversation of the history,
+     * and that its agent does not run yet: open the agent session with
+     * TerminalService.Continue.
+     */
+    "continue": boolean;
+
+    /**
      * Cancelling tells that the user cancelled the job, and that the job
      * removes what it made.
      */
@@ -587,7 +648,8 @@ export interface Job {
 
     /**
      * Note is a text for the user about the end of the job, for example
-     * that the daemon continues a download.
+     * that the daemon continues a download, or that it used another base
+     * image.
      */
     "note"?: string;
 
@@ -616,8 +678,7 @@ export enum JobKind {
     JobSandbox = "sandbox",
 
     /**
-     * JobBuild builds an official agent template, and first downloads the
-     * base image.
+     * JobBuild builds an official agent template on the newest base image.
      */
     JobBuild = "build",
 
@@ -644,7 +705,8 @@ export enum JobPhase {
     PhaseDownload = "download",
 
     /**
-     * PhaseBuild builds the official agent template.
+     * PhaseBuild builds the official agent template: the daemon downloads
+     * the files of the agent and adds them to the base image.
      */
     PhaseBuild = "build",
 
@@ -853,6 +915,24 @@ export interface McpRemoteRequest {
 }
 
 /**
+ * McpResult is the last known result of an MCP server in a sandbox, with
+ * cleaned text. The error can come from the server.
+ */
+export interface McpResult {
+    /**
+     * State is ready, starting, stopped, failed, needs_login or denied.
+     */
+    "state": string;
+    "tools": number;
+    "error": string;
+
+    /**
+     * At is the time of the result (RFC 3339).
+     */
+    "at": string;
+}
+
+/**
  * McpServer is an MCP server definition for the front end, with cleaned
  * text. It has the names of the headers and of the environment variables
  * of the server, not their values. A definition from an environment file
@@ -1024,6 +1104,12 @@ export interface McpStatus {
      * LastCallAt is the time of the last tool call (RFC 3339), or "".
      */
     "last_call_at": string;
+
+    /**
+     * LastResult is the last known result of a server with the state
+     * stopped, or nil.
+     */
+    "last_result"?: McpResult | null;
 }
 
 /**
@@ -1107,6 +1193,162 @@ export interface PrefsState {
 }
 
 /**
+ * PullRequestCommit is a commit that the pull request gets.
+ */
+export interface PullRequestCommit {
+    "id": string;
+    "subject": string;
+    "author": string;
+
+    /**
+     * Local tells that the commit is not from the sandbox. The push publishes
+     * it too.
+     */
+    "local"?: boolean;
+}
+
+/**
+ * PullRequestFile is a file that the pull request changes.
+ */
+export interface PullRequestFile {
+    "path": string;
+
+    /**
+     * Change is added, modified, deleted and so on (api.ReviewChangeKind).
+     */
+    "change": string;
+    "binary"?: boolean;
+    "lines_added": number;
+    "lines_deleted": number;
+}
+
+/**
+ * PullRequestPreview is a pull request before the push. The commits and the
+ * paths come from the sandbox: show them only as text.
+ */
+export interface PullRequestPreview {
+    /**
+     * ID is for OpenPullRequest.
+     */
+    "id": string;
+    "repository": string;
+    "branch": string;
+    "base"?: string;
+
+    /**
+     * Commit is the newest commit of the branch.
+     */
+    "commit": string;
+
+    /**
+     * Title and Body are the texts of the CLI for the user to change.
+     */
+    "title": string;
+
+    /**
+     * TitleIsDefault tells that the agent made no commit, so Title does not
+     * describe the work.
+     */
+    "title_is_default": boolean;
+    "body": string;
+
+    /**
+     * Remote and RemoteURL tell where the push goes.
+     */
+    "remote"?: string;
+    "remote_url"?: string;
+
+    /**
+     * Target and TargetURL tell which repository gets the pull request, when
+     * it is not the one of the push: the remote upstream of a fork.
+     */
+    "target"?: string;
+    "target_url"?: string;
+
+    /**
+     * Problem and ProblemHint tell why the branch cannot go to a remote.
+     * OpenPullRequest then fails.
+     */
+    "problem"?: string;
+    "problem_hint"?: string;
+    "commit_count": number;
+    "commits": PullRequestCommit[] | null;
+    "file_count": number;
+    "lines_added": number;
+    "lines_deleted": number;
+    "files": PullRequestFile[] | null;
+    "warnings": string[] | null;
+}
+
+/**
+ * PullRequestResult is the result of OpenPullRequest.
+ */
+export interface PullRequestResult {
+    /**
+     * Pushed is false when the user did not agree to the push.
+     */
+    "pushed": boolean;
+
+    /**
+     * Opened tells that there is a pull request. Else the user opens it on the
+     * page of URL.
+     */
+    "opened": boolean;
+
+    /**
+     * URL is the page of the pull request, or the page for a new one, or "".
+     */
+    "url"?: string;
+
+    /**
+     * Note tells why the app did not open the pull request.
+     */
+    "note"?: string;
+}
+
+/**
+ * PullRequestSource selects the work of a pull request.
+ */
+export interface PullRequestSource {
+    /**
+     * Branch is the name of the branch. Empty: the default of the CLI.
+     */
+    "branch"?: string;
+
+    /**
+     * Base is the branch that gets the changes. Empty: the default branch of
+     * the remote.
+     */
+    "base"?: string;
+
+    /**
+     * Message is the message of the commit with the files that are not in a
+     * commit. Empty: a standard text.
+     */
+    "message"?: string;
+
+    /**
+     * From is for the sandbox of a task: "result" (the saved result),
+     * "sandbox" (the files that the sandbox has now) or "" (the result when
+     * there is one).
+     */
+    "from"?: string;
+}
+
+/**
+ * PullRequestText are the texts of the user.
+ */
+export interface PullRequestText {
+    "title": string;
+    "body"?: string;
+
+    /**
+     * Draft opens the pull request as a draft.
+     */
+    "draft"?: boolean;
+}
+
+/**
  * RecordRule asks for a rule from a row of the network log.
  */
 export interface RecordRule {
@@ -1184,6 +1426,19 @@ export interface SandboxKit {
      * Surface is the permission surface of the kits as sorted lines.
      */
     "surface": string[] | null;
+}
+
+/**
+ * SandboxLogs are the last lines of the logs of a sandbox. The messages are
+ * untrusted data of the sandbox: show them only as text.
+ */
+export interface SandboxLogs {
+    "lines": api$0.SandboxLogEntry[] | null;
+
+    /**
+     * Cut tells that there are earlier lines that the app left out.
+     */
+    "cut": boolean;
 }
 
 /**
@@ -1298,6 +1553,26 @@ export interface SinkHeader {
 }
 
 /**
+ * TaskLog is a part of the output of an attempt.
+ */
+export interface TaskLog {
+    /**
+     * Text has no control characters except line feeds and tabs.
+     */
+    "text": string;
+
+    /**
+     * Next is the offset for the next call.
+     */
+    "next": number;
+
+    /**
+     * Skipped is the number of the bytes before Text that the app left out.
+     */
+    "skipped": number;
+}
+
+/**
  * TemplateState tells if the host has a template, and how it gets it.
  */
 export enum TemplateState {
@@ -1326,7 +1601,7 @@ export enum TemplateState {
 
     /**
      * TemplateUnavailable: the template is an official agent template of
-     * another Sandpit version or base image, so nothing can make it.
+     * another Sandpit version or base image, so the daemon cannot make it.
      */
     TemplateUnavailable = "unavailable",
 };
@@ -1360,6 +1635,75 @@ export interface TerminalInfo {
      * Stream is the name of the Wails stream to open for the session.
      */
     "stream": string;
+
+    /**
+     * Started tells that this call started the agent. It is false for a
+     * shell, for an agent that ran already and for a daemon of an earlier
+     * version.
+     */
+    "started": boolean;
+
+    /**
+     * Resumed tells that this call started the agent with its last
+     * conversation.
+     */
+    "resumed": boolean;
+}
+
+/**
+ * Transcript is the text of a conversation.
+ */
+export interface Transcript {
+    "items": TranscriptItem[] | null;
+
+    /**
+     * Earlier is the number of the parts before Items that the app left out.
+     */
+    "earlier": number;
+}
+
+/**
+ * TranscriptItem is one part of a conversation.
+ */
+export interface TranscriptItem {
+    /**
+     * Kind is user, agent, tool, result or note.
+     */
+    "kind": string;
+
+    /**
+     * Time is the time of the part (RFC 3339), or "".
+     */
+    "time"?: string;
+
+    /**
+     * Tool is the name of the tool of a tool call.
+     */
+    "tool"?: string;
+    "text": string;
+
+    /**
+     * Failed tells that a tool gave an error.
+     */
+    "failed"?: boolean;
+
+    /**
+     * Cut is the number of bytes that are not in Text.
+     */
+    "cut"?: number;
+}
+
+/**
+ * UsageData is a usage report with the sentences that go below it.
+ */
+export interface UsageData {
+    "report": api$0.UsageReport | null;
+
+    /**
+     * Notes tell what the numbers do not have, for example models with no
+     * price. Show them with the numbers: a cost is only an estimate.
+     */
+    "notes": string[] | null;
 }
 
 /**

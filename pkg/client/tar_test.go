@@ -481,3 +481,83 @@ func TestExtractTarRoot(t *testing.T) {
 	}
 	checkOutsideUnchanged(t, outside)
 }
+
+// TestExtractTarSkipsLinks checks what a caller gets that skips the refused
+// links and special files: their kind and target, and all other entries.
+func TestExtractTarSkipsLinks(t *testing.T) {
+	dst, outside := sandboxDirs(t)
+	data := makeTar(t,
+		entry{name: "d/", typ: tar.TypeDir},
+		entry{name: "d/abs", typ: tar.TypeSymlink, link: "/etc/passwd"},
+		entry{name: "d/up", typ: tar.TypeSymlink, link: "../../outside/secret"},
+		entry{name: "d/hard", typ: tar.TypeLink, link: "../outside/secret"},
+		entry{name: "d/pipe", typ: tar.TypeFifo},
+		entry{name: "d/z.txt", typ: tar.TypeReg, body: "z"},
+		entry{name: "../evil", typ: tar.TypeReg, body: "x"},
+	)
+	var got []UnsafeEntryError
+	err := ExtractTar(bytes.NewReader(data), dst, ExtractOptions{OnRefused: func(e *UnsafeEntryError) error {
+		got = append(got, *e)
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []UnsafeEntryError{
+		{Name: "d/abs", Kind: UnsafeLink, Link: "/etc/passwd"},
+		{Name: "d/up", Kind: UnsafeLink, Link: "../../outside/secret"},
+		{Name: "d/hard", Kind: UnsafeLink, Link: "../outside/secret"},
+		{Name: "d/pipe", Kind: UnsafeSpecial},
+		{Name: "../evil", Kind: UnsafeName},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("refused entries %+v", got)
+	}
+	for i := range want {
+		if got[i].Reason == "" {
+			t.Errorf("no reason for %s", got[i].Name)
+		}
+		got[i].Reason = ""
+		if got[i] != want[i] {
+			t.Errorf("entry %d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "d", "z.txt")); err != nil || string(b) != "z" {
+		t.Errorf("the file after the links: %q %v", b, err)
+	}
+	checkOutsideUnchanged(t, outside)
+}
+
+// TestExtractTarCleanup checks which files stay after a stream that breaks.
+func TestExtractTarCleanup(t *testing.T) {
+	data := makeTar(t,
+		entry{name: "d/", typ: tar.TypeDir},
+		entry{name: "d/a", typ: tar.TypeReg, body: "a"},
+		entry{name: "d/big", typ: tar.TypeReg, body: strings.Repeat("b", 4096)},
+	)
+	data = data[:len(data)-3072]
+	extract := func(t *testing.T, dst string, opts ExtractOptions) {
+		t.Helper()
+		if err := ExtractTar(bytes.NewReader(data), dst, opts); err == nil {
+			t.Fatal("no error for a stream that breaks")
+		}
+	}
+	exists := func(parts ...string) bool {
+		_, err := os.Lstat(filepath.Join(parts...))
+		return err == nil
+	}
+
+	dst, _ := sandboxDirs(t)
+	extract(t, dst, ExtractOptions{Rename: "new"})
+	if !exists(dst, "new", "a") || exists(dst, "new", "big") {
+		t.Error("without Cleanup: want the complete file and not the partial file")
+	}
+	extract(t, dst, ExtractOptions{Rename: "clean", Cleanup: true})
+	if exists(dst, "clean") {
+		t.Error("the folder that the stream made stays")
+	}
+	extract(t, dst, ExtractOptions{Rename: "new", Cleanup: true})
+	if !exists(dst, "new", "a") {
+		t.Error("a folder that existed before the stream is away")
+	}
+}

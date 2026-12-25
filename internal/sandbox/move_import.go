@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -42,6 +43,9 @@ const (
 	// envLabelPrefix starts the keys of the labels of an environment file.
 	// These labels do not move.
 	envLabelPrefix = "io.sandpit.env."
+	// taskLabelPrefix starts the keys of the labels of a task (package
+	// tasks). A copy of a sandbox of a task is not a part of the task.
+	taskLabelPrefix = "io.sandpit.task"
 	// maxMoveRules is the largest number of rules in a bundle.
 	maxMoveRules = 1024
 	// maxListed is the largest number of names in one warning.
@@ -61,8 +65,8 @@ const (
 // longer than importTimeout.
 var errMoveTimeout = errors.New("the sandbox import took too long")
 
-// moveCreate is what an import gives to createWith: the parts of the new
-// sandbox that a create request does not have.
+// moveCreate is what an import or a fork gives to createWith: the parts of
+// the new sandbox that a create request does not have.
 type moveCreate struct {
 	// id is the ID of the new sandbox. The import chooses it first,
 	// because the template of the sandbox names it.
@@ -84,6 +88,8 @@ type moveCreate struct {
 	// with kits, only dockerd@1 turns the Docker Engine on, and the agent
 	// labels of the image do not apply.
 	kits bool
+	// fork is what a fork adds, or nil (fork.go).
+	fork *forkCreate
 	// shadowDirs are the folders of the shadow folders on the disk image
 	// (importSpec).
 	shadowDirs []string
@@ -254,8 +260,13 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, errInvalid("", "the manifest of the bundle is not valid: %s", cleanText(err.Error(), maxErrText))
 	}
 	var kitExt *move.KitExtension
+	var agentExt *move.AgentExtension
+	var access move.AccessExtension
 	if ext := man.Extensions; ext != nil {
-		kitExt = ext.Kit
+		kitExt, agentExt = ext.Kit, ext.Agent
+		if ext.Access != nil {
+			access = *ext.Access
+		}
 		if len(ext.Unknown) > 0 {
 			pl.problem(ProblemFormatUnknown, "Use the same version of Sandpit on the two hosts.",
 				"the bundle has data that this version of Sandpit cannot read: %s", listNames(ext.Unknown))
@@ -291,9 +302,16 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	}
 
 	// The agent and the mode.
-	ag, agErr := lookupAgent(man.Sandbox.Agent)
+	ag, agDef, agErr := m.resolveAgent(man.Sandbox.Agent)
 	if agErr != nil {
+		if a := man.Sandbox.Agent; agentdef.ValidName(a) && !m.agents.Has(a) {
+			// The user of this host decides what an agent gets, so a
+			// bundle does not carry the agent file.
+			agErr.Hint = "If " + a + " is an agent of your own: " + addAgentHint(a)
+		}
 		pl.problem(ProblemAgentUnknown, agErr.Hint, "%s", agErr.Message)
+	} else {
+		checkMovedFile(pl, ag.Name, agentExt, agDef)
 	}
 	mode := Mode(man.Sandbox.Mode)
 	workdir := ""
@@ -379,7 +397,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			extra = append(extra, backend.Mount{Source: src, Destination: mt.Destination, ReadOnly: mt.ReadOnly})
 		}
 	}
-	if _, xerr := m.checkMounts(extra); xerr != nil {
+	if _, xerr := m.checkMounts(extra, ""); xerr != nil {
 		return nil, nil, xerr
 	}
 	if mode == ModeReview {
@@ -387,8 +405,11 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			return nil, nil, xerr
 		}
 	}
+	if xerr := m.checkSensitive(CreateRequest{AllowSensitive: o.AllowSensitive}, ws.RealPath, extra); xerr != nil {
+		pl.problem(ProblemSensitiveFolder, moveSensitiveHint, "%s", xerr.Message)
+	}
 
-	// The shadow folders: paths in the workspace of the source become
+	// The shadows: paths in the workspace of the source become
 	// paths in the workspace of this host.
 	var shadows, shadowDirs []string
 	if mode == ModeDirect || mode == ModeReview {
@@ -399,6 +420,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			if base == "" || !ok || rel == "" {
 				dropped++
 				continue
+			}
+			if slices.Contains(man.Sandbox.ShadowFiles, sh) {
+				rel += shadowFileSuffix
 			}
 			shadows = append(shadows, rel)
 		}
@@ -412,7 +436,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			shadowDirs = append(shadowDirs, sh)
 		}
 		if dropped > 0 {
-			pl.warn("%d shadow folders are not in the workspace, so they are left out.", dropped)
+			pl.warn("%d shadow paths are not in the workspace, so they are left out.", dropped)
 		}
 		if ws.Path != "" {
 			if _, xerr := resolveShadows(shadows, ws); xerr != nil {
@@ -421,10 +445,34 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		}
 	}
 
+	// The start folder: a folder in the workspace of the source becomes the
+	// same folder in the workspace of this host.
+	startDir := movedStartDir(man.Sandbox)
+	if man.Sandbox.StartDir != "" {
+		var guestShadows []string
+		for _, sh := range shadows {
+			if !strings.HasSuffix(sh, shadowFileSuffix) {
+				guestShadows = append(guestShadows, path.Join(guestPath(ws.Path), sh))
+			}
+		}
+		xerr := checkStartDir(startDir)
+		if xerr == nil && startDir != "" && (mode == ModeMountless || ws.Path != "") {
+			_, xerr = resolveStartDir(startDir, mode, ws, extra, guestShadows)
+		}
+		if xerr != nil || startDir == "" {
+			startDir = ""
+			pl.warn("The agent started in the folder %s. This host does not have that folder, so the agent starts in the default folder.",
+				cleanText(man.Sandbox.StartDir, 256))
+		}
+	}
+
 	// The labels, the environment, the arguments and the SSH agent.
 	labels := map[string]string{}
 	envLabels := false
 	for k, v := range man.Sandbox.Labels {
+		if strings.HasPrefix(k, taskLabelPrefix) {
+			continue
+		}
 		if strings.HasPrefix(k, envLabelPrefix) {
 			envLabels = true
 			continue
@@ -442,9 +490,8 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if xerr != nil {
 		return nil, nil, xerr
 	}
-	// Only the daemon sets the labels of an MCP helper sandbox, and a
-	// helper never moves.
-	if xerr := checkHelperLabels(nil, labels); xerr != nil {
+	// An MCP helper and the sandbox of a personal setup never move.
+	if xerr := checkReservedLabels(labels); xerr != nil {
 		return nil, nil, xerr
 	}
 	env, xerr := checkEnv(man.Sandbox.Env)
@@ -476,6 +523,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if xerr := checkOrgDisplay(oc, !disp.IsZero()); xerr != nil {
 		xerr.Hint = "Ask your administrator to allow the display on this host. A display is fixed at create, so the sandbox cannot move without it. Run: sandpit policy org show"
 		return nil, nil, xerr
+	}
+
+	// The model server and the permission prompts.
+	model, ask := movedAgent(agentExt)
+	if agErr == nil {
+		if xerr := checkMovedAgent(pl, ag, model, ask, kitExt != nil, s); xerr != nil {
+			return nil, nil, xerr
+		}
 	}
 
 	// The resources.
@@ -520,7 +575,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			pl.warn("The Docker data of the sandbox does not move. Docker in the sandbox starts with no images and no containers.")
 		}
 		if len(shadows) > 0 {
-			pl.warn("The shadow folders start empty.")
+			pl.warn("The shadow folders and files start empty.")
 		}
 	}
 
@@ -619,9 +674,15 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			Display:   disp,
 			Labels:    labels,
 			Accounts:  accounts,
+			Workdir:   startDir,
+			NoMCP:     access.NoMCP,
+			Model:     model,
+			Ask:       ask,
 
-			RestartPolicy: policy,
-			IdleTimeout:   idle,
+			NoCredentials:  access.NoCredentials,
+			RestartPolicy:  policy,
+			IdleTimeout:    idle,
+			AllowSensitive: o.AllowSensitive,
 		},
 		shadowDirs:    shadowDirs,
 		workdir:       workdir,
@@ -636,6 +697,21 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		kit:           kit,
 	}
 	return p, spec, nil
+}
+
+// movedStartDir returns the start folder of a moved sandbox in the form of a
+// create request: relative for a folder in the working folder of the
+// source, else absolute. It is empty when the manifest has no valid path.
+func movedStartDir(sb move.Sandbox) string {
+	switch {
+	case !isAbsClean(sb.StartDir):
+		return ""
+	case sb.Workdir == "" || !guestWithin(sb.StartDir, sb.Workdir):
+		return sb.StartDir
+	case sb.StartDir == sb.Workdir:
+		return "."
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(sb.StartDir, sb.Workdir), "/")
 }
 
 // secretWarnings returns the warnings about the secrets of the manifest:
@@ -800,7 +876,7 @@ func planError(p *ImportPlan) *Error {
 		code = CodeUnavailable
 	case ProblemKitMissing:
 		code = CodeConflict
-	case ProblemKitApprovalRequired:
+	case ProblemKitApprovalRequired, ProblemSensitiveFolder:
 		code = CodeForbidden
 	}
 	msg := pr.Message
@@ -810,8 +886,11 @@ func planError(p *ImportPlan) *Error {
 		msg += fmt.Sprintf(" (and %d more problems)", n)
 	}
 	out := &Error{Code: code, Message: msg, Hint: pr.Hint}
-	if pr.Code == ProblemKitApprovalRequired {
+	switch pr.Code {
+	case ProblemKitApprovalRequired:
 		out.Reason = ReasonKitApprovalRequired
+	case ProblemSensitiveFolder:
+		out.Reason = ReasonSensitiveFolder
 	}
 	return out
 }
@@ -1281,7 +1360,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	warnings = append(warnings, w...)
 	for _, p := range spec.ports {
-		if _, err := m.publishPortMapping(ctx, id, p); err != nil {
+		if _, err := m.publishPortMapping(ctx, id, p, publishOptions{}); err != nil {
 			warnings = append(warnings, fmt.Sprintf("The port %s is not published: %s", p.HostAddr(), asError(err, CodeInternal).Message))
 		}
 	}
@@ -1472,8 +1551,7 @@ func moveTemplateError(ctx context.Context, err error) *Error {
 	case ctx.Err() != nil:
 		return asError(ctx.Err(), CodeUnavailable)
 	case isDiskFull(err):
-		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
-			"not enough free disk space for the sandbox import: %s", cleanText(err.Error(), maxErrText))
+		return diskFullError("for the sandbox import", err)
 	}
 	return newError(CodeInternal, "", "cannot keep the template of the imported sandbox: %s", cleanText(err.Error(), maxErrText))
 }
@@ -1513,16 +1591,23 @@ func (m *manager) addMovedRules(name string, rules []policy.Rule) ([]string, err
 	return warnings, nil
 }
 
-// checkMoveLocked checks the new sandbox of an import in createWith: the
-// name and the ID must be free, and no sandbox of the agent may use the
-// workspace. The import never uses a sandbox that exists. The caller
-// holds m.mu.
+// checkMoveLocked checks the new sandbox of an import or a fork in
+// createWith: the name and the ID must be free, and no sandbox of the agent
+// may use the workspace of an import. An import and a fork never use a
+// sandbox that exists. The caller holds m.mu.
 func (m *manager) checkMoveLocked(mv *moveCreate, name, agent string, mode Mode, ws workspace.Info) *Error {
 	if e := m.byName[name]; e != nil {
+		if mv.fork != nil {
+			return errForkName(name)
+		}
 		return newError(CodeConflict, "Give another name with --name.", "the name %s is taken on this host", name)
 	}
 	if m.byID[mv.id] != nil {
 		return newError(CodeConflict, "Try again.", "the sandbox ID %s is taken", mv.id)
+	}
+	if mv.fork != nil {
+		// A fork can share the workspace with its source.
+		return nil
 	}
 	if mode == ModeDirect || mode == ModeReview {
 		if e := m.findReuseLocked(agent, mode, ws, nil); e != nil {
@@ -1600,7 +1685,16 @@ func (m *manager) removeMovedTemplate(sb *Sandbox) {
 		return
 	}
 	t, err := m.tpl.Get(sb.Template.Digest)
-	if err != nil || !movedTemplate(t, sb.ID) {
+	if err != nil {
+		return
+	}
+	id := sb.ID
+	if o := t.Config.Labels[LabelMovedSandbox]; sb.ForkedFrom != nil && o != "" {
+		// A fork of a moved sandbox uses the same template, and it can be
+		// the last user.
+		id = o
+	}
+	if !movedTemplate(t, id) {
 		return
 	}
 	switch err := m.tpl.Remove(t.Digest, m.digestInUse); {

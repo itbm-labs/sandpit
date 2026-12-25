@@ -24,6 +24,23 @@ func newStore(t *testing.T) *Store {
 	return st
 }
 
+// An OAuth login needs https, so Put refuses a definition that can never
+// have one.
+func TestPutOAuthNeedsHTTPS(t *testing.T) {
+	st := newStore(t)
+	srv := remoteServer()
+	srv.Auth = Auth{OAuth: true}
+	srv.URL = "http://127.0.0.1:3000/mcp"
+	var fe *FieldError
+	if _, err := st.Put(srv); !errors.As(err, &fe) || fe.Field != "auth.oauth" {
+		t.Errorf("http with OAuth: %v", err)
+	}
+	srv.URL = "https://127.0.0.1:3000/mcp"
+	if _, err := st.Put(srv); err != nil {
+		t.Errorf("https with OAuth: %v", err)
+	}
+}
+
 func mustPut(t *testing.T, st *Store, s Server) Server {
 	t.Helper()
 	out, err := st.Put(s)

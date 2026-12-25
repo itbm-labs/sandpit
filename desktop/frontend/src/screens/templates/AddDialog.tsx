@@ -9,6 +9,7 @@ import { jobPath } from "../../components/JobWatch.tsx";
 import { Modal } from "../../components/Modal.tsx";
 import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
+import { FeatureBaseTemplates, useFeature } from "../../lib/features.ts";
 import { formatPercent } from "../../lib/format.ts";
 import { isDone, jobPercent, phaseWord, putJob, useJobs } from "../../lib/jobs.ts";
 import { href } from "../../lib/router.ts";
@@ -23,6 +24,7 @@ export interface AddDialogProps {
 
 export function AddDialog({ onClose }: AddDialogProps) {
   const ids = useId();
+  const baseNames = useFeature(FeatureBaseTemplates);
   const [ref, setRef] = useState("");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState("");
@@ -138,6 +140,12 @@ export function AddDialog({ onClose }: AddDialogProps) {
             </div>
             <p className="help" id={`${ids}-help`}>
               Type the reference of an image that has the tools of your project, for example the base image of Sandpit.
+              {baseNames ? (
+                <>
+                  {" "}
+                  For a base template of Sandpit, type <code>slim</code>, <code>docker</code> or <code>full</code>.
+                </>
+              ) : null}
             </p>
           </div>
           {problem ? (

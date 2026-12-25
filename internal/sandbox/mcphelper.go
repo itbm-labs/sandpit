@@ -79,14 +79,15 @@ const (
 // HelperInfo tells that a sandbox is a helper sandbox, and which sandbox
 // it serves. The create sets it, and it does not change after that.
 type HelperInfo struct {
-	// Kind is the kind of the helper: HelperKindMCP.
+	// Kind is the kind of the helper: HelperKindMCP or HelperKindBuild.
 	Kind string `json:"kind"`
 	// Parent is the name of the sandbox that the helper serves.
 	Parent string `json:"parent"`
 	// ParentID is the ID of that sandbox. A new sandbox with the same name
 	// gets new helpers.
 	ParentID string `json:"parent_id"`
-	// Server is the key of the MCP server: "<scope>/<name>".
+	// Server is the key of the MCP server: "<scope>/<name>". A builder
+	// (HelperKindBuild) has none, and it has no SecretEnv and no Spec.
 	Server string `json:"server"`
 	// SecretEnv maps each guest variable of the secrets of the server to
 	// a secret name: the name of a credential service or of a custom
@@ -117,8 +118,9 @@ func (h *HelperInfo) ServerName() string {
 	return name
 }
 
-// helperPlan is the helper part of a create request. Only EnsureHelper
-// makes it, so a client of the API cannot make a helper sandbox.
+// helperPlan is the helper part of a create request. Only EnsureHelper and
+// runAgentBuild make it, so a client of the API cannot make a helper
+// sandbox.
 type helperPlan struct {
 	info HelperInfo
 	// allow are the host patterns of the network_allow list of the
@@ -135,7 +137,7 @@ type helperPlan struct {
 
 // newHelperPlan checks the definition of a stdio MCP server and returns
 // the plan of its helper sandbox, with no parent.
-func newHelperPlan(srv mcpdef.Server) (*helperPlan, *Error) {
+func newHelperPlan(srv mcpdef.Server, userAgent func(name string) bool) (*helperPlan, *Error) {
 	if srv.Transport != mcpdef.TransportStdio {
 		return nil, errInvalid("Only a stdio MCP server runs in a helper sandbox.", "the MCP server %s is not a stdio server", cleanText(srv.Name, 64))
 	}
@@ -144,8 +146,8 @@ func newHelperPlan(srv mcpdef.Server) (*helperPlan, *Error) {
 	}
 	// mcpdef checks only the syntax of the agent names and of the image.
 	for _, a := range srv.Agents {
-		if _, ok := agents.Lookup(a); !ok {
-			return nil, errInvalid("Use the names of agents that Sandpit knows, for example claude or codex.",
+		if _, ok := agents.Lookup(a); !ok && !userAgent(a) {
+			return nil, errInvalid("Correct the agents of the MCP server. To see the agents, run: sandpit agent ls",
 				"the MCP server %s names the unknown agent %s", srv.Name, cleanText(a, 64))
 		}
 	}
@@ -260,20 +262,25 @@ func checkHelperDefaults(def mcpdef.Resources, res backend.Resources) *Error {
 	return nil
 }
 
-// checkHelperLabels refuses the labels of a helper, LabelMCPParent and
-// LabelMCPServer, in a create request that is not the create of a helper.
-// Other keys that start with "sandpit.mcp." stay allowed: "sandpit mcp
-// serve" gives each sandbox that it makes the label sandpit.mcp.created.
-func checkHelperLabels(plan *helperPlan, labels map[string]string) *Error {
-	if plan != nil {
-		return nil
-	}
-	for _, k := range []string{LabelMCPParent, LabelMCPServer} {
+// reservedLabels are the labels that only the daemon sets: those of an MCP
+// helper and of the sandbox of the personal setup. Other keys that start with
+// "sandpit.mcp." stay allowed: "sandpit mcp serve" gives each sandbox that it
+// makes the label sandpit.mcp.created.
+var reservedLabels = []string{LabelMCPParent, LabelMCPServer, LabelPersonal}
+
+// checkReservedLabels refuses the reserved labels in the labels of a request
+// that does not come from the daemon itself.
+func checkReservedLabels(labels map[string]string) *Error {
+	for _, k := range reservedLabels {
 		if _, ok := labels[k]; ok {
-			return errInvalid("Only the daemon sets the labels sandpit.mcp.parent and sandpit.mcp.server of an MCP helper sandbox.", "the label key %s is reserved", k)
+			return errReservedLabel(k)
 		}
 	}
 	return nil
+}
+
+func errReservedLabel(key string) *Error {
+	return errInvalid("Only the daemon sets this label, for a sandbox that it makes itself. Use another label.", "the label key %s is reserved", key)
 }
 
 // setHelperFields sets the helper fields of a new sandbox: the helper info
@@ -353,11 +360,13 @@ func checkHelperState(sb *Sandbox) error {
 		return nil
 	}
 	switch {
-	case h.Kind != HelperKindMCP:
+	case h.Kind != HelperKindMCP && h.Kind != HelperKindBuild:
 		return &Error{Code: CodeInvalid, Message: "unknown helper kind " + quoteKey(cleanText(h.Kind, 40))}
 	case validateName(h.Parent) != nil || !validID(h.ParentID):
 		return &Error{Code: CodeInvalid, Message: "the helper sandbox has a bad parent"}
-	case !validServerKey(h.Server):
+	case h.Kind == HelperKindBuild && (h.Server != "" || len(h.SecretEnv) > 0):
+		return &Error{Code: CodeInvalid, Message: "the builder has an MCP server"}
+	case h.Kind == HelperKindMCP && !validServerKey(h.Server):
 		return &Error{Code: CodeInvalid, Message: "the helper sandbox has a bad MCP server key"}
 	case sb.Mode != ModeMountless:
 		return &Error{Code: CodeInvalid, Message: "a helper sandbox must be mountless"}
@@ -699,7 +708,7 @@ func (m *manager) waitOp(ctx context.Context, opID string) error {
 
 // ensureHelper implements Manager.EnsureHelper.
 func (m *manager) ensureHelper(ctx context.Context, parentKey string, srv mcpdef.Server) (string, error) {
-	plan, xerr := newHelperPlan(srv)
+	plan, xerr := newHelperPlan(srv, m.agents.Has)
 	if xerr != nil {
 		return "", xerr
 	}
@@ -874,7 +883,9 @@ type helperJob struct {
 // checkHelpers makes the helpers follow their sandboxes. It removes with
 // force a helper whose sandbox is gone. It stops a running helper whose
 // sandbox does not run, and a running helper that had no use for
-// mcp.helper.idle_timeout (when the setting is not 0).
+// mcp.helper.idle_timeout (when the setting is not 0). It also removes the
+// builder of an agent template whose sandbox is not being made any more:
+// the create removes its builder, but a daemon that stops cannot.
 func (m *manager) checkHelpers() {
 	s := m.settings()
 	idle, callTimeout := s.MCPHelperIdleTimeout(), s.MCPCallTimeout()
@@ -892,11 +903,12 @@ func (m *manager) checkHelpers() {
 		}
 		p := m.byID[h.ParentID]
 		switch {
-		case p == nil || p.gone || p.sb.Name != h.Parent || p.sb.State == StateRemoving:
+		case p == nil || p.gone || p.sb.Name != h.Parent || p.sb.State == StateRemoving,
+			h.Kind == HelperKindBuild && p.sb.State != StateCreating:
 			if e.sb.State != StateRemoving {
 				jobs = append(jobs, helperJob{id: id, name: e.sb.Name, reason: "its sandbox is gone", remove: true})
 			}
-		case e.sb.State != StateRunning:
+		case h.Kind == HelperKindBuild, e.sb.State != StateRunning:
 		case p.sb.State != StateRunning && p.sb.State != StateStarting:
 			jobs = append(jobs, helperJob{id: id, name: e.sb.Name, reason: "its sandbox does not run"})
 		case idle > 0 && helperIdleLocked(e, now, idle, callTimeout):
@@ -952,7 +964,18 @@ func (m *manager) startHelperProcess(ctx context.Context, key string, argv []str
 	if sb.Helper == nil {
 		return nil, errInvalid("Give the name of an MCP helper sandbox.", "sandbox %s is not a helper sandbox", sb.Name)
 	}
-	x, err := m.exec(ctx, sb.ID, ExecRequest{Cmd: argv, Env: env, Stdin: true})
+	return m.startHelperExec(ctx, sb.ID, ExecRequest{Cmd: argv, Env: env})
+}
+
+// startHelperExec starts the process of req in the helper sandbox id. The
+// process has standard input and no terminal.
+func (m *manager) startHelperExec(ctx context.Context, id string, req ExecRequest) (*HelperProcess, error) {
+	e, xerr := m.lookup(id)
+	if xerr != nil {
+		return nil, xerr
+	}
+	req.Stdin, req.TTY = true, false
+	x, err := m.exec(ctx, id, req)
 	if err != nil {
 		return nil, err
 	}
@@ -983,7 +1006,7 @@ func (m *manager) startHelperProcess(ctx context.Context, key string, argv []str
 	go p.readLoop()
 	if gone {
 		p.Kill()
-		return nil, errNotFound(key)
+		return nil, errNotFound(id)
 	}
 	return p, nil
 }

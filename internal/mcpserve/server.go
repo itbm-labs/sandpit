@@ -218,22 +218,21 @@ func New(opts Options) (*Server, error) {
 func (s *Server) Tools() []string { return slices.Clone(s.tools) }
 
 // ServeStdio serves one MCP session on the standard input and output of
-// the process, until the client closes the input or ctx ends. Then it
-// calls Close. It returns nil when the client closed the input, or the
-// error of ctx.
+// the process, as ServeIO does.
 func (s *Server) ServeStdio(ctx context.Context) error {
-	defer s.Close()
-	return s.serve(ctx, &mcp.StdioTransport{MaxLineLength: maxLine})
+	return s.ServeIO(ctx, os.Stdin, os.Stdout)
 }
 
-// ServeIO serves one MCP session on r and w, as ServeStdio does on the
-// standard input and output: one JSON-RPC message on each line. It
-// returns nil when the client closes r, or the error of ctx when ctx
-// ends. Then it calls Close. It does not close r or w.
+// ServeIO serves one MCP session on r and w: one JSON-RPC message on each
+// line. It returns nil when the client closes r, or the error of ctx when
+// ctx ends. Then it calls Close. It does not close r or w. A line that is
+// not a JSON-RPC message gets an error, and the session goes on
+// (messageLines).
 func (s *Server) ServeIO(ctx context.Context, r io.Reader, w io.Writer) error {
 	defer s.Close()
-	t := &mcp.IOTransport{Reader: io.NopCloser(r), Writer: nopWriteCloser{w}, MaxLineLength: maxLine}
-	ss, err := s.mcp.Connect(ctx, t, nil)
+	out := &lockedWriter{w: w}
+	in := newMessageLines(r, out, maxLine, s.log)
+	ss, err := s.mcp.Connect(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: out, MaxLineLength: maxLine + 1}, nil)
 	if err != nil {
 		return err
 	}
@@ -247,16 +246,6 @@ func (s *Server) ServeIO(ctx context.Context, r io.Reader, w io.Writer) error {
 		<-done
 		return ctx.Err()
 	}
-}
-
-// nopWriteCloser is an io.WriteCloser whose Close does nothing.
-type nopWriteCloser struct{ io.Writer }
-
-func (nopWriteCloser) Close() error { return nil }
-
-// serve serves one MCP session on a transport.
-func (s *Server) serve(ctx context.Context, t mcp.Transport) error {
-	return s.mcp.Run(ctx, t)
 }
 
 // Close kills the commands that still run: it sends SIGKILL and waits a

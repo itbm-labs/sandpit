@@ -25,6 +25,15 @@ import * as api$0 from "../../../pkg/api/models.js";
 import * as $models from "./models.js";
 
 /**
+ * ChangeSettings changes settings of appSettings in settings.yaml, and
+ * returns all of them. A list with no items is the value "[]". The change
+ * applies at once.
+ */
+export function ChangeSettings($set: api$0.SettingValue[] | null): $CancellablePromise<api$0.Setting[] | null> {
+    return $Call.ByID(3219806280, $set);
+}
+
+/**
  * DaemonSettings returns the default backend and resources of the daemon.
  */
 export function DaemonSettings(): $CancellablePromise<api$0.DaemonSettings | null> {
@@ -80,6 +89,14 @@ export function LogsAfter(offset: number, n: number): $CancellablePromise<logs$0
 }
 
 /**
+ * PackageCaches lists the package caches. The daemon finds the size of each
+ * one, so the call can take some seconds.
+ */
+export function PackageCaches(): $CancellablePromise<api$0.PackageCache[] | null> {
+    return $Call.ByID(427118700);
+}
+
+/**
  * Plugins returns the driver plug-ins of the daemon: their backend names,
  * programs, SHA-256 sums, states and capabilities. A plug-in comes from
  * the settings of the daemon. The app cannot add one. The text in the
@@ -96,6 +113,14 @@ export function Plugins(): $CancellablePromise<api$0.DriverPlugin[] | null> {
  */
 export function RemoteAccess(): $CancellablePromise<api$0.RemoteAccess | null> {
     return $Call.ByID(1881193489);
+}
+
+/**
+ * RemovePackageCache removes a package cache and its files. The daemon does
+ * not remove a cache that a running sandbox uses.
+ */
+export function RemovePackageCache(id: string): $CancellablePromise<void> {
+    return $Call.ByID(146723727, id);
 }
 
 /**
@@ -139,6 +164,14 @@ export function ServiceStatus(): $CancellablePromise<$models.ServiceStatus | nul
  */
 export function SetSinkCredential(name: string, headers: $models.SinkHeader[] | null): $CancellablePromise<void> {
     return $Call.ByID(3009358053, name, headers);
+}
+
+/**
+ * Settings returns the settings of appSettings, in this order. An older
+ * daemon can have less of them.
+ */
+export function Settings(): $CancellablePromise<api$0.Setting[] | null> {
+    return $Call.ByID(1262480784);
 }
 
 /**

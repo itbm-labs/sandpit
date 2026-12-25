@@ -7,18 +7,18 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # Docker Agent has no npm package. The build downloads the release binary
 # for Linux from GitHub and checks its SHA-256. GitHub sends the download
 # to its asset host, release-assets.githubusercontent.com.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -60,57 +60,37 @@ RUN set -eux; \
     rm -rf "${tmp}"
 
 # The agent file /etc/docker-agent/sandpit.yaml. It is the default agent of
-# Docker Agent with one more toolset: the MCP gateway of the sandbox (the
-# entry "mcp-gateway"). The entry reads the variables MCP_GATEWAY_URL and
-# MCP_SENTINEL_TOKEN_NAME when Docker Agent runs, so the file holds no
-# token. When the gateway is off, the variables are not set. Then the entry
-# cannot start, and Docker Agent continues with its other tools.
+# Docker Agent with one more toolset: the MCP gateway of the sandbox. The
+# comments of sandpit.yaml explain each difference.
 #
-# Docker Agent does not connect to a remote MCP server that has a private
-# address, such as an RFC 1918 address, unless the entry has
-# "allow_private_ips: true". The gateway address of the sandbox is a private
-# address, so the entry sets this field. The field applies only to this
-# entry.
+# The build checks, with no network, that Docker Agent reads the file, keeps
+# the gateway toolset and loads the tools of the agent. The tool list needs
+# a model, so the check sets OPENAI_API_KEY to "none". It sends no request.
+# The build also stops if the default agent of the pinned version has
+# another configuration version, instruction or setting than sandpit.yaml.
 #
-# The build applies the flavour "sandpit" to the default agent with
-# "docker-agent debug config", with no network. Then it checks that Docker
-# Agent reads the file, keeps the entry and loads the tools of the agent.
-# The tool list needs a model, so the check sets OPENAI_API_KEY to "none".
-# It sends no request. If a new version of Docker Agent changes the
-# configuration format, the build stops.
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/docker-agent
+COPY --chmod=0644 sandpit.yaml /etc/docker-agent/sandpit.yaml
 RUN --network=none set -eux; \
+    file=/etc/docker-agent/sandpit.yaml; \
     tmp="$(mktemp -d)"; \
     export HOME="${tmp}" TELEMETRY_ENABLED=false DOCKER_AGENT_HIDE_TELEMETRY_BANNER=1; \
     docker-agent debug config default > "${tmp}/default.yaml"; \
-    grep -qx 'agents:' "${tmp}/default.yaml"; \
-    if grep -qx 'flavors:' "${tmp}/default.yaml"; then echo "the default agent has flavours" >&2; exit 1; fi; \
-    { cat "${tmp}/default.yaml"; printf '%s\n' \
-      'flavors:' \
-      '  sandpit:' \
-      '    agents:' \
-      '      root:' \
-      '        toolsets+:' \
-      '          - type: mcp' \
-      '            name: mcp-gateway' \
-      '            allow_private_ips: true' \
-      '            remote:' \
-      '              url: ${env.MCP_GATEWAY_URL}' \
-      '              transport_type: streamable' \
-      '              headers:' \
-      '                Authorization: Bearer ${env.MCP_SENTINEL_TOKEN_NAME}'; \
-    } > "${tmp}/in.yaml"; \
-    docker-agent debug config "${tmp}/in.yaml" sandpit > "${tmp}/sandpit.yaml"; \
-    docker-agent debug config "${tmp}/sandpit.yaml" > "${tmp}/check.yaml"; \
-    cmp "${tmp}/sandpit.yaml" "${tmp}/check.yaml"; \
+    docker-agent debug config "${file}" > "${tmp}/sandpit.yaml"; \
+    same='^version:|^    (description|instruction|add_environment_info|add_prompt_files|skills):|^    - [A-Z]'; \
+    grep -E "${same}" "${tmp}/default.yaml" > "${tmp}/default.fields"; \
+    grep -E "${same}" "${tmp}/sandpit.yaml" > "${tmp}/sandpit.fields"; \
+    test "$(wc -l < "${tmp}/sandpit.fields")" -eq 7; \
+    diff "${tmp}/default.fields" "${tmp}/sandpit.fields"; \
     test "$(grep -c 'type: mcp$' "${tmp}/sandpit.yaml")" -eq 1; \
     grep -qF 'name: mcp-gateway' "${tmp}/sandpit.yaml"; \
     grep -qx '      allow_private_ips: true' "${tmp}/sandpit.yaml"; \
     grep -qF 'url: ${env.MCP_GATEWAY_URL}' "${tmp}/sandpit.yaml"; \
     grep -qF 'Authorization: Bearer ${env.MCP_SENTINEL_TOKEN_NAME}' "${tmp}/sandpit.yaml"; \
-    OPENAI_API_KEY=none timeout 60 docker-agent debug toolsets "${tmp}/sandpit.yaml" > "${tmp}/toolsets" 2>&1; \
+    OPENAI_API_KEY=none timeout 60 docker-agent debug toolsets "${file}" > "${tmp}/toolsets" 2>&1; \
     test "$(grep -c 'tool(s) for root:' "${tmp}/toolsets")" -eq 1; \
-    install -d -m 0755 /etc/docker-agent; \
-    install -m 0644 "${tmp}/sandpit.yaml" /etc/docker-agent/sandpit.yaml; \
     rm -rf "${tmp}"
 
 # The sandbox is the isolation boundary, so Docker Agent runs with all tool
@@ -119,6 +99,7 @@ RUN --network=none set -eux; \
 # The variables turn off the telemetry, its banner and the
 # first-run tour.
 LABEL io.sandpit.agent.name="docker-agent" \
+      io.sandpit.agent.version="${DOCKER_AGENT_VERSION}" \
       io.sandpit.agent.command='["docker-agent","run","--yolo","/etc/docker-agent/sandpit.yaml"]' \
       io.sandpit.agent.services='["anthropic","openai","google","aws","openrouter","groq","mistral","xai","github"]' \
       io.sandpit.agent.rules='["api.anthropic.com:443","api.openai.com:443","generativelanguage.googleapis.com:443","openrouter.ai:443","api.groq.com:443","api.mistral.ai:443","api.x.ai:443","models.dev:443"]' \

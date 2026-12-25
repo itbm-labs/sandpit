@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -118,6 +119,18 @@ func TestErrorMapping(t *testing.T) {
 	}
 	if e := toAPIError(fmt.Errorf("write policy file: %w", syscall.ENOSPC)); e.Hint != diskspace.Hint || !strings.HasPrefix(e.Message, diskspace.Message) {
 		t.Errorf("a full disk: %+v", e)
+	}
+	if e := toAPIError(fmt.Errorf("x: %w", &policy.ConflictError{ID: "r-1a2b3c4d"})); e.Status != 409 || !strings.HasSuffix(e.Hint, "sandpit policy rm r-1a2b3c4d") {
+		t.Errorf("a rule conflict: %+v", e)
+	}
+	for err, cmd := range map[error]string{
+		policy.ErrRuleNotFound: "sandpit policy ls",
+		approvals.ErrNotFound:  "sandpit approvals",
+		secrets.ErrNotFound:    "sandpit secret ls",
+	} {
+		if e := toAPIError(fmt.Errorf("x: %w", err)); !strings.HasSuffix(e.Hint, cmd) {
+			t.Errorf("%v: hint %q, want the command %q", err, e.Hint, cmd)
+		}
 	}
 	e := toAPIError(&sandbox.Error{Code: sandbox.CodeNotFound, Message: "m", Hint: "h"})
 	if e.Hint != "h" {
@@ -563,6 +576,35 @@ func TestSystemInfo(t *testing.T) {
 	}
 	if u := du.Sandboxes[1]; deref(u.LimitBytes) != 9000 || deref(u.State) != api.SandboxStateStopped {
 		t.Errorf("df of a sandbox %+v", u)
+	}
+	newFakeTasks(t, h, t.TempDir())
+	h.expect(http.StatusOK, "GET", "/v1/system/df", nil, &du)
+	if deref(du.TaskBytes) != 2048 || du.TotalBytes != 7000+2048 {
+		t.Errorf("df with tasks %+v", du)
+	}
+}
+
+// TestSystemInfoCheckBackend checks that the default backend comes after the
+// new checks of the manager.
+func TestSystemInfoCheckBackend(t *testing.T) {
+	var checked atomic.Bool
+	h := newHarness(t, func(o *Options) {
+		o.Drivers = map[string]backend.Driver{"libkrun": fakeDriver{check: backend.Check{Name: "libkrun", Reason: "from the driver"}}}
+		o.CheckBackend = func(_ context.Context, n string) backend.Check {
+			checked.Store(true)
+			return backend.Check{Name: n, Available: true}
+		}
+		o.DefaultBackend = func() string {
+			if !checked.Load() {
+				return "gvisor"
+			}
+			return "libkrun"
+		}
+	})
+	var info api.SystemInfo
+	h.expect(http.StatusOK, "GET", "/v1/system/info", nil, &info)
+	if info.DefaultBackend != "libkrun" || len(info.Backends) != 1 || !info.Backends[0].Available {
+		t.Errorf("info %+v", info)
 	}
 }
 

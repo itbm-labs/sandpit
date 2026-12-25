@@ -132,25 +132,40 @@ func (s *store) pruneDryRun(o PruneOptions) *PruneResult {
 	res.FreedBytes = res.LeftoverBytes
 	res.Templates = s.unusedTemplates(o)
 
-	// The blobs that only the removed templates use.
+	// The folders, the disks and the blobs that only the removed templates
+	// use. Each one counts one time.
 	gone := map[string]bool{}
 	for _, t := range res.Templates {
 		gone[t.Digest] = true
-		res.FreedBytes += t.SizeBytes + t.BaseDiskBytes
 	}
 	var blobs []string
 	s.mu.Lock()
 	stay := map[string]bool{}
+	files := map[string]int64{}
 	for d, r := range s.recs {
 		if gone[d] {
 			blobs = append(blobs, r.allBlobs()...)
-			continue
+		} else {
+			for _, b := range r.allBlobs() {
+				stay[b] = true
+			}
 		}
-		for _, b := range r.allBlobs() {
-			stay[b] = true
+		for _, p := range r.trees() {
+			files[p.Path] = p.Bytes
+			stay[p.Path] = stay[p.Path] || !gone[d]
+		}
+		for _, p := range r.disks() {
+			name := disksName + "/" + p.Name
+			files[name] = p.Bytes
+			stay[name] = stay[name] || !gone[d] || s.diskHolds[p.Name] > 0
 		}
 	}
 	s.mu.Unlock()
+	for name, n := range files {
+		if !stay[name] {
+			res.FreedBytes += n
+		}
+	}
 	slices.Sort(blobs)
 	for _, b := range slices.Compact(blobs) {
 		if stay[b] {
@@ -194,6 +209,11 @@ func (s *store) unusedTemplates(o PruneOptions) []*Template {
 // writing: a pull unpacks the files before it records the template.
 func (s *store) orphanTrees(inUse func(string) bool) []string {
 	entries, _ := os.ReadDir(s.rootfsPath)
+	// The folder of a base image can be the lowest one of an agent template,
+	// also when the template of the base image is gone.
+	s.mu.Lock()
+	trees := s.usedTreesLocked()
+	s.mu.Unlock()
 	var out []string
 	for _, e := range entries {
 		h := v1.Hash{Algorithm: "sha256", Hex: e.Name()}
@@ -204,7 +224,7 @@ func (s *store) orphanTrees(inUse func(string) bool) []string {
 			continue
 		}
 		s.mu.Lock()
-		known := s.recs[h.String()] != nil || s.leases[h.String()] > 0
+		known := s.recs[h.String()] != nil || s.leases[h.String()] > 0 || trees[rootfsName+"/"+e.Name()] > 0
 		s.mu.Unlock()
 		if known || inUse != nil && inUse(h.String()) {
 			continue

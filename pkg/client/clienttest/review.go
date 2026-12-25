@@ -25,6 +25,8 @@ import (
 //
 //   - A sandbox that does not exist gives 404 not_found. A sandbox that is
 //     not in review mode gives 400 invalid_argument.
+//   - A sandbox in clone mode gives the diff and the patch of SetReview, with
+//     ReviewDiff.Clone, also when it is stopped.
 //   - A stopped sandbox of a backend other than gvisor gives 409 conflict
 //     with the hint to start it, because the microVM backends cannot read
 //     the changes of a stopped sandbox. A sandbox in another state that
@@ -36,6 +38,9 @@ import (
 //     400 invalid_argument, as for patch and apply. Without stat, the changes have no line
 //     counts. A diff of all changes sets Sandbox.review (pending, files
 //     and checked_at).
+//   - ReviewDiff.Git and Ignored of SetReview are the counts of the diff and
+//     of the result of apply. The parameter git or ignored makes them 0: the
+//     fake has no list of these changes.
 //   - GET diff/patch gives the sections of the patch whose "diff --git"
 //     line names a selected path, or all of the patch with no paths.
 //     POST diff/patch takes the paths and the context in the body. With
@@ -45,7 +50,10 @@ import (
 //   - POST apply plans each selected change as the daemon does: refused
 //     changes are refused, conflicts and expect digests that are not the
 //     digests of the change block all writes unless overwrite is true,
-//     and dry_run plans only. An apply or a discard that is not a dry run
+//     and dry_run plans only. With merge, a change in conflict that is not
+//     binary is a merge. When its conflict text has the words "same lines",
+//     the merge needs conflict_markers, and has one conflict. With
+//     skip_conflicts, the other changes are done. An apply or a discard that is not a dry run
 //     and that is not blocked removes the done changes from the diff,
 //     sets Sandbox.review (pending, files and applied_at), and sends a
 //     review event. A path that selects no change gives 400 invalid_argument.
@@ -69,6 +77,10 @@ const (
 const (
 	reasonSkipped      = "another change is in conflict, so apply writes nothing"
 	reasonOverwrite    = "overwrite of a conflict: "
+	reasonMerged       = "the host version has the changes of the host and of the sandbox"
+	reasonMarkers      = "the file has 1 conflict with conflict markers; correct the file on the host"
+	noMergeBinary      = "; no merge: the file is not a text file"
+	noMergeLines       = "; no merge: the host and the sandbox changed the same lines (1 conflict)"
 	conflictNewChanged = "the sandbox entry is not the entry of the diff that you saw"
 	conflictOldChanged = "the host entry is not the entry of the diff that you saw"
 	conflictGone       = "the change is not in the diff now"
@@ -141,6 +153,15 @@ func (s *Server) reviewOf(sb *api.Sandbox) *reviewData {
 	return nil
 }
 
+// diffSandbox finds a sandbox for a diff or a patch: a sandbox in clone mode,
+// also stopped, or a sandbox of reviewSandbox. The caller holds s.mu.
+func (s *Server) diffSandbox(w http.ResponseWriter, id string) *api.Sandbox {
+	if sb := s.find(id); sb != nil && sb.Mode == api.Clone {
+		return sb
+	}
+	return s.reviewSandbox(w, id)
+}
+
 // reviewSandbox finds a sandbox for a review call and checks its mode and
 // state. It writes the error and returns nil when the call cannot run.
 // The caller holds s.mu.
@@ -181,11 +202,11 @@ func reviewPaths(w http.ResponseWriter, sb *api.Sandbox, in []string) ([]string,
 	}
 	var bases []string
 	if sb.Workspace != nil && *sb.Workspace != "" {
-		bases = append(bases, path.Clean(*sb.Workspace))
+		bases = append(bases, guestPath(*sb.Workspace))
 	}
 	for _, m := range sb.Mounts {
 		if m.Review != nil && *m.Review {
-			bases = append(bases, path.Clean(m.Destination), path.Clean(m.Source))
+			bases = append(bases, path.Clean(m.Destination), guestPath(m.Source))
 		}
 	}
 	var out []string
@@ -246,7 +267,7 @@ func selectedBy(p string, paths []string) (string, bool) {
 func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.SandboxID, params api.GetSandboxDiffParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sb := s.reviewSandbox(w, id)
+	sb := s.diffSandbox(w, id)
 	if sb == nil {
 		return
 	}
@@ -281,13 +302,29 @@ func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.S
 		out.Workspace = *sb.Workspace
 	}
 	out.Totals = reviewTotals(out.Changes)
-	if len(paths) == 0 {
+	if sb.Mode != api.Clone {
+		out.Git, out.Ignored = hiddenChanges(out, params.Git, params.Ignored)
+	}
+	if len(paths) == 0 && sb.Mode == api.Review {
 		info := reviewInfo(sb)
 		info.Pending, info.Files = len(out.Changes), reviewFiles(out.Changes)
 		info.CheckedAt = ptr(time.Now().UTC())
 		sb.Review = &info
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// hiddenChanges gives the counts of the changes that are not in the list of
+// d: those of SetReview, or 0 when the request shows these changes.
+func hiddenChanges(d api.ReviewDiff, showGit, showIgnored *bool) (*api.ReviewGitChanges, *api.ReviewIgnoredChanges) {
+	g, ig := d.Git, d.Ignored
+	if g == nil || showGit != nil && *showGit {
+		g = &api.ReviewGitChanges{}
+	}
+	if ig == nil || showIgnored != nil && *showIgnored {
+		ig = &api.ReviewIgnoredChanges{Paths: []api.ReviewIgnoredPath{}}
+	}
+	return g, ig
 }
 
 // GetSandboxPatch implements api.ServerInterface.
@@ -330,7 +367,7 @@ func (s *Server) writePatch(w http.ResponseWriter, id api.SandboxID, reqPaths *[
 		return
 	}
 	s.mu.Lock()
-	sb := s.reviewSandbox(w, id)
+	sb := s.diffSandbox(w, id)
 	if sb == nil {
 		s.mu.Unlock()
 		return
@@ -506,9 +543,15 @@ func (s *Server) ApplySandboxChanges(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusBadRequest, "invalid_argument", ae.msg, ae.hint)
 		return
 	}
+	res.Git, res.Ignored = hiddenChanges(rd.diff, nil, req.Ignored)
 	rd.applies = append(rd.applies, copyApply(req))
 	dryRun := req.DryRun != nil && *req.DryRun
 	discard := req.Discard != nil && *req.Discard
+	if !dryRun && !discard && len(done) > 0 && s.checkpoints.apply && hostFiles(sb) {
+		cp := s.newCheckpointLocked(sb, "", api.CheckpointReasonApply, []api.CheckpointPart{api.CheckpointPartWorkspace})
+		s.setCheckpointsLocked(sb, append(s.checkpoints.lists[sb.Id], cp))
+		res.Checkpoint = &cp.Id
+	}
 	if !dryRun && len(done) > 0 {
 		kept := rd.diff.Changes[:0]
 		for _, c := range rd.diff.Changes {
@@ -545,7 +588,11 @@ func planApply(name string, d api.ReviewDiff, paths []string, expect []api.Revie
 	discard := req.Discard != nil && *req.Discard
 	dryRun := req.DryRun != nil && *req.DryRun
 	overwrite := req.Overwrite != nil && *req.Overwrite
+	merge, markers, skip := deref(req.Merge), deref(req.ConflictMarkers), deref(req.SkipConflicts)
 	res := api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: dryRun}
+	if discard && (merge || markers || skip) || overwrite && (merge || skip) || markers && !merge {
+		return res, nil, &applyError{"the apply request is not valid: the options for conflicts do not work together", ""}
+	}
 	if len(paths) == 0 && d.Truncated != nil && *d.Truncated {
 		return res, nil, &applyError{"the list of changes is not complete, so apply needs the paths of the changes", "Name the paths to apply."}
 	}
@@ -589,6 +636,19 @@ func planApply(name string, d api.ReviewDiff, paths []string, expect []api.Revie
 		case oldChanged:
 			it.Status, it.Reason = api.ReviewApplyItemStatusConflict, ptr(conflictOldChanged)
 		}
+		if merge && it.Status == api.ReviewApplyItemStatusConflict && !it.hard {
+			sameLines := strings.Contains(*it.Reason, "same lines")
+			switch {
+			case deref(c.Binary):
+				it.Reason = ptr(*it.Reason + noMergeBinary)
+			case sameLines && !markers:
+				it.Reason = ptr(*it.Reason + noMergeLines)
+			case sameLines:
+				it.Action, it.Status, it.Reason, it.MergeConflicts = api.ReviewApplyItemActionMerge, api.ReviewApplyItemStatusPlanned, ptr(reasonMarkers), ptr(1)
+			default:
+				it.Action, it.Status, it.Reason = api.ReviewApplyItemActionMerge, api.ReviewApplyItemStatusPlanned, ptr(reasonMerged)
+			}
+		}
 		items = append(items, it)
 	}
 	for _, p := range paths {
@@ -622,7 +682,8 @@ func planApply(name string, d api.ReviewDiff, paths []string, expect []api.Revie
 		switch {
 		case it.Status == api.ReviewApplyItemStatusConflict && overwrite && !it.hard:
 			it.Status, it.Reason = api.ReviewApplyItemStatusPlanned, ptr(reasonOverwrite+deref(it.Reason))
-		case it.Status == api.ReviewApplyItemStatusPlanned && blocked && !overwrite:
+		case it.Status == api.ReviewApplyItemStatusPlanned && blocked && !overwrite && !skip:
+			it.MergeConflicts = nil
 			it.Status, it.Reason = api.ReviewApplyItemStatusSkipped, ptr(reasonSkipped)
 		}
 		if it.Status == api.ReviewApplyItemStatusPlanned && !dryRun {

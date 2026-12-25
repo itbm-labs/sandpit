@@ -45,7 +45,7 @@ function JobItemRow({ job, onError }: { job: JobItem; onError: (title: string, e
         <span className="tpl-op-progress">
           <ProgressBar percent={job.cancelling ? null : jobPercent(job)} label={phaseTitle(job, job.phase)} text={text} />
           <span className="muted" data-testid="tpl-job-progress">
-            {text || "Waiting…"}
+            <Untrusted value={text || job.detail} max={200} empty="Waiting…" />
           </span>
         </span>
       )}

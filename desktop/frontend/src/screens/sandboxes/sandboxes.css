@@ -21,6 +21,17 @@
   color: var(--muted);
 }
 
+.agents .field-error {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-group {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .agent-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
@@ -372,4 +383,36 @@ th[aria-sort="descending"] .th-sort::after {
 
 .setup-problems .badge {
   flex: none;
+}
+
+/* Room for all columns in a window of the usual size. The limits of
+   columnsFor (list.ts) agree with this. There is a reserve for wider system
+   fonts. With less room, the table drops a column (SandboxTable.tsx). */
+@container (max-width: 1000px) {
+  .sandboxes .table td,
+  .sandboxes .table th {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .sandboxes .cell-clip:not(.name) {
+    max-width: clamp(110px, 13.5cqi, 420px);
+  }
+}
+
+/* The state of the agent is below the state of the sandbox, so that the
+   column stays narrow. In a narrow table, the time goes on its own line. */
+.agent-line:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  margin-top: 4px;
+}
+
+/* The package managers of the package caches, on one or two lines. */
+.cache-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
 }

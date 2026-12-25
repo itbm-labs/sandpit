@@ -241,6 +241,7 @@ func checkOrgPolicy(t *testing.T, p *api.OrgPolicy) {
 		}{
 			{"backends", c.Backends}, {"kit capabilities", c.DeniedKitCapabilities}, {"helpers", c.Helpers},
 			{"kits", c.KitsAllowed}, {"sinks", c.Sinks}, {"workspace modes", c.WorkspaceModes},
+			{"signed images", c.SignedImages},
 		} {
 			orgList(t, l.what, l.p, maxOrgList, maxOrgItem)
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -235,7 +236,7 @@ func TestPullLayout(t *testing.T) {
 		t.Errorf("size %d usage %d", tmpl.SizeBytes, s.Usage())
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"pulling oci-layout:", "copying layer 1/2", "unpacking 2 layers", "pulled "} {
+	for _, want := range []string{"pulling oci-layout:", "copying the image (", "unpacking 2 layers", "pulled "} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("progress has no %q:\n%s", want, joined)
 		}
@@ -389,6 +390,46 @@ func push(t *testing.T, ref string, img v1.Image) {
 	}
 	if err := remote.Write(r, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// rewriteHost sends each request to the host of a test registry, as a proxy
+// does. It keeps the hosts of the requests.
+type rewriteHost struct {
+	to string
+
+	mu    sync.Mutex
+	hosts map[string]int
+}
+
+func (h *rewriteHost) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.mu.Lock()
+	h.hosts[r.URL.Host]++
+	h.mu.Unlock()
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = "http", h.to
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestTransport checks that each registry call of a pull uses the transport
+// of the store.
+func TestTransport(t *testing.T) {
+	s, _, _ := openStore(t)
+	host := testRegistry(t)
+	push(t, host+"/test/img:1", testImage(t, runtime.GOARCH, nil, nil))
+	tr := &rewriteHost{to: host, hosts: map[string]int{}}
+	s.SetTransport(tr)
+	if _, err := s.Pull(context.Background(), "registry.example.com/test/img:1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := tr.hosts["registry.example.com"]; n < 3 || len(tr.hosts) != 1 {
+		t.Errorf("requests: %v", tr.hosts)
+	}
+	// The image is no kit, so only the requests matter here.
+	tr.hosts = map[string]int{}
+	_, _ = s.PullKit(context.Background(), "registry.example.com/test/img:1", nil)
+	if n := tr.hosts["registry.example.com"]; n < 2 || len(tr.hosts) != 1 {
+		t.Errorf("requests of a kit: %v", tr.hosts)
 	}
 }
 
@@ -1019,5 +1060,19 @@ func TestSplitLayoutTag(t *testing.T) {
 		if p, tag := splitLayoutTag(tt.in); p != tt.path || tag != tt.tag {
 			t.Errorf("%s %q: %q %q, want %q %q", tt.goos, tt.in, p, tag, tt.path, tt.tag)
 		}
+	}
+}
+
+func TestAgentVersion(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "1.2.3": "1.2.3", "v1.2.3-rc.1+x": "v1.2.3-rc.1+x", "nightly": "nightly",
+		"1.2 3": "", "1.2.3\n": "", "\x1b[2J": "", "1.2.3\u202e": "", strings.Repeat("1", 65): "",
+	} {
+		if got := AgentVersion(map[string]string{LabelAgentVersion: in}); got != want {
+			t.Errorf("AgentVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := AgentVersion(nil); got != "" {
+		t.Errorf("no labels: %q", got)
 	}
 }

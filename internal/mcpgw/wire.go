@@ -181,8 +181,14 @@ type ServiceOptions struct {
 	// not see the stops of the sandboxes, and only the check every minute
 	// drops the state of a sandbox that stopped.
 	Bus *events.Bus
+	// Changed is called after a change of a definition of the scope: "global"
+	// or a sandbox name. It must not block. Nil does nothing.
+	Changed func(scope string)
 	// Logger gets the log lines of the Service. Nil means no log.
 	Logger *slog.Logger
+	// UserAgent tells if name is an agent of the user (package agentdef),
+	// for the agent list of a server. Nil means that the user has none.
+	UserAgent func(name string) bool
 }
 
 // Service is the MCP gateway of the daemon. Its methods are safe for
@@ -197,6 +203,9 @@ type Service struct {
 	// startProcess starts a process in a helper sandbox. Tests replace
 	// it.
 	startProcess func(ctx context.Context, helper string, argv []string, env map[string]string) (StdioProcess, error)
+
+	// handshakes remembers how the sessions with the stdio servers start.
+	handshakes handshakes
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -348,10 +357,10 @@ func (s *Service) Get(scope, name string) (mcpdef.Server, error) {
 // An error of the definition wraps mcpdef.ErrInvalid, and a full scope or
 // file wraps mcpdef.ErrLimit. An error of the file is a *FileError.
 func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
-	if err := mcpdef.Validate(srv); err != nil {
+	if err := mcpdef.ValidateNew(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
-	if err := checkNames(srv); err != nil {
+	if err := s.checkNames(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
 	var oldImage string
@@ -363,20 +372,34 @@ func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition saved", "definition", out)
+	s.changed(out.Scope)
 	if out.Transport == mcpdef.TransportStdio && out.Image != "" && out.Image != oldImage {
 		s.pull(out)
 	}
 	return out, nil
 }
 
+// changed calls ServiceOptions.Changed.
+func (s *Service) changed(scope string) {
+	if s.opts.Changed != nil {
+		s.opts.Changed(scope)
+	}
+}
+
+// Serves tells if the gateway has a server that an agent in a sandbox can
+// use: a definition that is approved and enabled.
+func (s *Service) Serves(sandboxName, agent string) bool {
+	return len(s.defs.ForSandbox(sandboxName, agent)) > 0
+}
+
 // checkNames checks the names that mcpdef checks only for their syntax:
-// each agent must be an agent of Sandpit, and the image must be a template
-// reference.
-func checkNames(srv mcpdef.Server) error {
+// each agent must be an agent of Sandpit or of the user, and the image must
+// be a template reference.
+func (s *Service) checkNames(srv mcpdef.Server) error {
 	for _, a := range srv.Agents {
-		if _, ok := agents.Lookup(a); !ok {
+		if _, ok := agents.Lookup(a); !ok && (s.opts.UserAgent == nil || !s.opts.UserAgent(a)) {
 			return &mcpdef.FieldError{Field: "agents",
-				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent of Sandpit, for example claude or codex", strconv.Quote(cleanText(a, 64)))}
+				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent, for example claude or codex (sandpit agent ls shows them)", strconv.Quote(cleanText(a, 64)))}
 		}
 	}
 	if srv.Image != "" {
@@ -439,6 +462,7 @@ func (s *Service) Approve(scope, name string) (mcpdef.Server, error) {
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition approved", "definition", out)
+	s.changed(out.Scope)
 	return out, nil
 }
 
@@ -455,6 +479,7 @@ func (s *Service) Remove(ctx context.Context, scope, name string) (mcpdef.Server
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition removed", "definition", old)
+	s.changed(old.Scope)
 	s.removeHelpers(ctx, old.Key())
 	s.removeLogin(ctx, old)
 	return old, nil
@@ -503,7 +528,13 @@ func (s *Service) Count() int { return s.defs.Count() }
 
 // Reload reads the file of the definitions again. With an error, the old
 // definitions stay.
-func (s *Service) Reload() error { return s.defs.Reload() }
+func (s *Service) Reload() error {
+	if err := s.defs.Reload(); err != nil {
+		return err
+	}
+	s.changed(mcpdef.ScopeGlobal)
+	return nil
+}
 
 // AuthStates returns the auth state of each definition of list, in the
 // same order: AuthNone, AuthSecret, AuthMissing, or a state of the OAuth
@@ -603,6 +634,7 @@ func (s *Service) connect(_ context.Context, sb Sandbox, srv mcpdef.Server) (Ups
 			OnEnd: func(state State, text string) {
 				s.publish(sb.Name, sb.ID, server, state, text)
 			},
+			handshakes: &s.handshakes,
 		})
 		if err != nil {
 			return nil, err

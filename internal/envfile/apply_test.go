@@ -120,6 +120,28 @@ func (e *testEnv) recorder(t *testing.T) *execRecorder {
 	return r
 }
 
+// TestApplyRunningAgent checks that a second Apply neither starts an agent
+// that runs, nor tells that it does.
+func TestApplyRunningAgent(t *testing.T) {
+	for _, tt := range []struct {
+		running bool
+		want    string
+	}{{true, ""}, {false, "web: Starting the agent"}} {
+		e := newTestEnv(t)
+		f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude}\n")
+		e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+			State: api.SandboxStateRunning, Labels: labels(f, "web"), AgentSession: &api.AgentSession{Running: tt.running}})
+		out := &fakeOutput{}
+		res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{}, Output: out})
+		if err != nil || res.Items[0].Action != ResultUnchanged {
+			t.Fatalf("running %v: Apply = %+v, %v", tt.running, res, err)
+		}
+		if got := out.text(); got != tt.want {
+			t.Errorf("running %v: output %q, want %q", tt.running, got, tt.want)
+		}
+	}
+}
+
 func TestApplyGroups(t *testing.T) {
 	const file = "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    network: {groups: [playwright]}\n"
 	e := newTestEnv(t)
@@ -156,7 +178,7 @@ func TestApplyTwice(t *testing.T) {
 	pr := &fakePrompter{value: secretValue}
 	out := &fakeOutput{}
 	var before []api.SandboxCreate
-	opts := ApplyOptions{Prompter: pr, Output: out, BeforeCreate: func(_ context.Context, req api.SandboxCreate) error {
+	opts := ApplyOptions{Prompter: pr, Output: out, beforeCreate: func(_ context.Context, req api.SandboxCreate) error {
 		before = append(before, req)
 		return nil
 	}}
@@ -173,7 +195,7 @@ func TestApplyTwice(t *testing.T) {
 		t.Fatalf("result item %+v", ri)
 	}
 	if len(before) != 1 || str(before[0].Name) != "web-dev" {
-		t.Fatalf("BeforeCreate calls %+v", before)
+		t.Fatalf("beforeCreate calls %+v", before)
 	}
 	if got := rec.list(); !slices.Equal(got, []string{"sh -c npm ci", "sh -c make build"}) {
 		t.Fatalf("commands %q", got)
@@ -295,6 +317,53 @@ func TestApplyStopped(t *testing.T) {
 	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
 	if err != nil || res.Items[0].Action != ResultStarted {
 		t.Fatalf("Apply = %+v, %v", res, err)
+	}
+}
+
+// TestApplyFreePort checks that env up tells the host port that the daemon
+// selected, and that the next env up keeps it.
+func TestApplyFreePort(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	out := &fakeOutput{}
+	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, ports: [3000]}\n")
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Output: out}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Published 127.0.0.1:3000 -> 3000/tcp"; !strings.Contains(out.text(), want) {
+		t.Fatalf("output %q has no %q", out.text(), want)
+	}
+	if it := e.plan(t, f).Item("web"); it.Action() != ActionNone {
+		t.Fatalf("second plan: %+v, action %s", it, it.Action())
+	}
+}
+
+// TestApplyFailedPort checks that a second Apply tries a failed port again,
+// and that a port that stays failed is a warning and stops nothing.
+func TestApplyFailedPort(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, ports: [\"8080:3000\"]}\n")
+	e.recorder(t)
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		State: api.SandboxStateRunning, Labels: labels(f, "web"),
+		Ports: &[]api.Port{{HostIp: ptr("127.0.0.1"), HostPort: 8080, GuestPort: 3000, Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateFailed)}}})
+	e.srv.Lock()
+	e.srv.FailPublish = &api.Error{Code: "conflict", Message: "the host address 127.0.0.1:8080 is in use", Hint: ptr("Stop the other program.")}
+	e.srv.Unlock()
+	out := &fakeOutput{}
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{}, Output: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.text(), "web: Starting the agent") {
+		t.Errorf("Apply did not continue after the port: %s", out.text())
+	}
+	want := "sandbox claude-x cannot open the published port 127.0.0.1:8080 -> 3000/tcp: the host address 127.0.0.1:8080 is in use (Stop the other program.)"
+	if ri := res.Items[0]; ri.Action != ResultUnchanged || !slices.Contains(ri.Warnings, want) {
+		t.Fatalf("result %+v", ri)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes/claude-x/ports")); n != 1 {
+		t.Fatalf("%d publish requests, want 1", n)
 	}
 }
 
@@ -433,6 +502,46 @@ func testApplyCreateInterrupted(t *testing.T, oldDaemon bool) {
 	}
 }
 
+// Apply shows each new progress text of the create and the start: a create
+// can download a template for minutes.
+func TestApplyProgress(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	e.srv.Lock()
+	e.srv.OpPolls = 3
+	e.srv.Unlock()
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n")
+	out := &fakeOutput{}
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Output: out}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.text()
+	if want := "web: Creating the sandbox\nweb: step 1\nweb: step 2\nweb: step 3\nweb: Starting sandbox "; !strings.Contains(text, want) {
+		t.Errorf("output %q, want %q", text, want)
+	}
+	if n := strings.Count(text, "web: step 2\n"); n != 2 {
+		t.Errorf("%d lines of step 2, want one for the create and one for the start: %q", n, text)
+	}
+}
+
+// CreateError changes the error of a create.
+func TestApplyCreateError(t *testing.T) {
+	e := newTestEnv(t)
+	e.srv.Lock()
+	e.srv.RefuseCreate = &api.Error{Code: "not_found", Message: "no template"}
+	e.srv.Unlock()
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n")
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{CreateError: func(_ context.Context, err error) error {
+		if !client.IsNotFound(err) {
+			t.Errorf("error %v", err)
+		}
+		return errors.New("start the daemon again")
+	}})
+	if err == nil || err.Error() != "web: start the daemon again" || res.Items[0].Error != "start the daemon again" {
+		t.Errorf("Apply = %+v, %v", res, err)
+	}
+}
+
 func TestApplyRequiredSecret(t *testing.T) {
 	e := newTestEnv(t)
 	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    secrets: {require: [github]}\n  api:\n    agent: codex\n    mode: mountless\n")
@@ -462,7 +571,13 @@ func TestApplySetupFails(t *testing.T) {
 	if ri := res.Items[0]; ri.Action != ResultCreated || ri.Setup != 1 || ri.Error == "" {
 		t.Fatalf("result %+v", ri)
 	}
-	// The sandbox stays, and the setup does not run again.
+	// The sandbox stays. With a daemon that cannot keep the state of the
+	// setup, the setup does not run again.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		delete(*sb.Labels, LabelSetup)
+	}
+	e.srv.Unlock()
 	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{value: secretValue}})
 	if err != nil || res.Items[0].Action != ResultUnchanged {
 		t.Fatalf("second Apply = %+v, %v", res.Items, err)
@@ -562,7 +677,7 @@ func TestApplyBeforeCreateFails(t *testing.T) {
 	e := newTestEnv(t)
 	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude}\n")
 	boom := errors.New("no template")
-	_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{BeforeCreate: func(context.Context, api.SandboxCreate) error { return boom }})
+	_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{beforeCreate: func(context.Context, api.SandboxCreate) error { return boom }})
 	if !errors.Is(err, boom) {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -599,11 +714,12 @@ func TestDown(t *testing.T) {
 	if _, err := Down(ctx, e.c, f, nil, DownOptions{Remove: true}); !errors.Is(err, ErrNeedInput) {
 		t.Fatalf("remove with no prompter: %v", err)
 	}
+	e.srv.SetCheckpoints("web-dev", api.Checkpoint{Id: "cp-00000001", Reason: api.CheckpointReasonManual}, api.Checkpoint{Id: "cp-00000002", Reason: api.CheckpointReasonRestore})
 	pr := &fakePrompter{}
 	if _, err := Down(ctx, e.c, f, nil, DownOptions{Remove: true, Prompter: pr}); !errors.Is(err, ErrDeclined) {
 		t.Fatalf("remove declined: %v", err)
 	}
-	if len(pr.questions) != 1 || !strings.Contains(pr.questions[0], "web-dev") {
+	if len(pr.questions) != 1 || !strings.Contains(pr.questions[0], "web-dev") || !strings.HasSuffix(pr.questions[0], " are lost. The checkpoints that you made are lost too (web-dev: 1).") {
 		t.Fatalf("questions %q", pr.questions)
 	}
 	e.srv.Lock()

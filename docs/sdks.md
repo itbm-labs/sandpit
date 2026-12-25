@@ -208,6 +208,124 @@ These helpers do the work of `sandpit update`, `sandpit restart`,
 An older daemon does not have these calls. It answers with the status 404
 or 405.
 
+## Give an agent one task
+
+An agent can do one task with no terminal, and then end. The prompt goes to
+`createExec` or `create_exec` with `agent`. The daemon selects the right
+command for each agent. The exit code of the session is the exit code of
+the agent.
+
+TypeScript:
+
+```ts
+const op = await sp.createSandbox({ agent: "claude", workspace: "/home/me/src/app", start: true, start_agent: false });
+const name = (await sp.wait(op.id)).sandbox!.name;
+const task = await sp.createExec(name, { agent: true, prompt: "fix the failing test" });
+const session = await sp.attach(task.id, { stdout: process.stdout, stderr: process.stderr });
+console.log("exit code", await session.wait());
+```
+
+Python:
+
+```python
+op = sp.create_sandbox(
+    {"agent": "claude", "workspace": "/home/me/src/app", "start": True, "start_agent": False}
+)
+name = sp.wait(op.id).sandbox.name
+task = sp.create_exec(name, {"agent": True, "prompt": "fix the failing test"})
+with sp.attach(task.id) as session:
+    print("exit code", session.run(stdout=sys.stdout.buffer, stderr=sys.stderr.buffer))
+```
+
+- `start_agent: false` starts the sandbox with no agent session in a
+  terminal. To start a stopped sandbox in this way, use
+  `startSandbox(id, { startAgent: false })` or
+  `start_sandbox(id, start_agent=False)`.
+- With `resume: true`, the agent goes on with its last conversation. If
+  there is none, the agent starts a new one, and `resumed` of the answer is
+  false.
+- A daemon that has these fields has `agent-run` in the `features` of
+  `systemInfo` or `system_info`. A daemon of an earlier version refuses
+  them.
+
+See [Run an agent](api.md#run-an-agent) for all the fields.
+
+## Checkpoints and forks
+
+A checkpoint is a saved state of a sandbox. A fork is a new sandbox that
+starts from the state of another one. See
+[Checkpoints and forks](checkpoints.md).
+
+These programs save a state, run a command, go back to the state, and make a
+fork.
+
+TypeScript:
+
+```ts
+await sp.wait((await sp.createCheckpoint("sdk-demo", { name: "before" })).id);
+await sp.createExec("sdk-demo", { cmd: ["rm", "-rf", "/home/agent/work"], detach: true });
+await sp.wait((await sp.restoreCheckpoint("sdk-demo", "before")).id);
+await sp.wait((await sp.forkSandbox("sdk-demo", { name: "sdk-try", start: true })).id);
+```
+
+Python:
+
+```python
+sp.wait(sp.create_checkpoint("sdk-demo", {"name": "before"}).id)
+sp.create_exec("sdk-demo", {"cmd": ["rm", "-rf", "/home/agent/work"], "detach": True})
+sp.wait(sp.restore_checkpoint("sdk-demo", "before").id)
+sp.wait(sp.fork_sandbox("sdk-demo", {"name": "sdk-try", "start": True}).id)
+```
+
+## Tasks and branches
+
+A task runs one prompt in more than one sandbox. See
+[Parallel agents and pull requests](parallel-agents.md).
+
+These programs start a task with two agents, wait for the end, and make a
+branch from the first attempt whose check passed.
+
+TypeScript:
+
+```ts
+let task = await sp.createTask({
+  prompt: "Fix the login test",
+  agents: ["claude", "codex"],
+  check: "npm test",
+  sandbox: { agent: "claude", workspace: "/home/me/src/my-app", mode: "clone" },
+});
+while (task.active) {
+  await new Promise((done) => setTimeout(done, 5000));
+  task = await sp.getTask(task.id);
+}
+const best = task.attempts.find((a) => a.check?.passed);
+if (best) {
+  console.log((await sp.pickTaskAttempt(task.id, best.number)).branch);
+}
+```
+
+Python:
+
+```python
+task = sp.create_task(
+    {
+        "prompt": "Fix the login test",
+        "agents": ["claude", "codex"],
+        "check": "npm test",
+        "sandbox": {"agent": "claude", "workspace": "/home/me/src/my-app", "mode": "clone"},
+    }
+)
+while task.active:
+    time.sleep(5)
+    task = sp.get_task(task.id)
+best = next((a for a in task.attempts if a.check and a.check.passed), None)
+if best:
+    print(sp.pick_task_attempt(task.id, best.number).branch)
+```
+
+`createBranch` and `create_branch` make a branch from the work of any
+sandbox. No call pushes a branch to a remote repository.
+
 ## Text and files from a sandbox
 
 Some data comes from the guest, for example the output of a command, the

@@ -23,7 +23,7 @@ describe("Settings screen", () => {
   it("shows the list of the parts and the first part", async () => {
     renderPart();
     const tabs = screen.getAllByRole("link").map((a) => a.textContent);
-    expect(tabs).toEqual(["Daemon", "Remote access", "Defaults", "Plug-ins", "Approvals", "App", "Updates", "Daemon log", "Event sinks", "Doctor"]);
+    expect(tabs).toEqual(["Daemon", "Remote access", "Defaults", "Plug-ins", "History", "Approvals", "Notifications", "App", "Updates", "Daemon log", "Event sinks", "Doctor"]);
     expect(screen.getByTestId("settings-tab-daemon").getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("settings-tab-log").getAttribute("href")).toBe("#/settings/log");
     expect(await screen.findByTestId("settings-daemon")).toBeTruthy();
@@ -46,6 +46,10 @@ describe("Daemon part", () => {
     expect(part.textContent).toContain("/home/dev/.local/state/sandpit/sandpitd.log");
     expect(screen.getByTestId("daemon-service").dataset.installed).toBe("yes");
     expect(part.textContent).toContain("systemd user service");
+    const disk = screen.getByTestId("daemon-disk").textContent;
+    expect(disk).toContain("Kit volumes1020 MiB");
+    expect(disk).toContain("Tasks3.00 MiBTotal");
+    expect(disk).toMatch(/History5\.\d+ MiB \(not in the total\)/);
     expect(mockCalls("SystemService.ServiceStatus").length).toBeGreaterThan(0);
   });
 
@@ -109,6 +113,24 @@ describe("Defaults part", () => {
     ]);
     expect(mockState().settings.backend).toBe("libkrun");
     expect(save.disabled).toBe(true);
+  });
+
+  it("shares the agent configuration only after the user turns it on", async () => {
+    renderPart("defaults");
+    const box = (await screen.findByTestId("defaults-agent-config")) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByTestId("defaults-note").textContent).toContain("Saved the defaults"));
+    expect(mockCalls("SystemService.UpdateDaemonSettings").map((c) => c.args)).toEqual([[{ agent_config: "share" }]]);
+    expect(box.checked).toBe(true);
+  });
+
+  it("does not show the agent configuration for an old daemon", async () => {
+    mockState().info.features = undefined;
+    renderPart("defaults");
+    await screen.findByTestId("defaults-backend");
+    expect(screen.queryByTestId("defaults-agent-config")).toBeNull();
   });
 
   it("shows why a backend is not available, and refuses a bad size", async () => {
@@ -196,9 +218,10 @@ describe("App part", () => {
   it("turns off the editor over SSH", async () => {
     renderPart("app");
     const remote = (await screen.findByTestId("app-editor-remote")) as HTMLInputElement;
+    expect(screen.getByLabelText("Open the editor in the sandbox (SSH)")).toBe(remote);
     expect(remote.checked).toBe(true);
     expect(screen.getByText(/Editor for “Open in an editor”/)).toBeTruthy();
-    expect(screen.getByTestId("app-editor-remote-help").textContent).toContain("Remote - SSH extension");
+    expect(screen.getByTestId("app-editor-remote-help").textContent).toContain("needs its SSH extension");
     fireEvent.click(remote);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
@@ -209,7 +232,7 @@ describe("App part", () => {
   it("refuses a program that is not one of the editors", async () => {
     renderPart("app");
     fireEvent.click(await screen.findByTestId("app-editor-pick"));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("code, cursor, zed"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("code, cursor, code-insiders, codium, windsurf, zed"));
     expect(mockCalls("AppService.PickFile").length).toBe(1);
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });

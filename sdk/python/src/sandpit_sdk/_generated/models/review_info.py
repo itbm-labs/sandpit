@@ -18,18 +18,22 @@ class ReviewInfo:
 
     Attributes:
         pending (int): The number of changes that are not applied, at the last check. The changes are lost when you
-            remove the sandbox.
+            remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
         files (int | Unset): The number of the changes in `pending` without the folders that
             only hold other changes. A new folder with nothing in it counts.
             An older daemon does not send it.
         checked_at (datetime.datetime | Unset): The time of the last check of the changes.
         applied_at (datetime.datetime | Unset): The time of the last apply or discard.
+        unchecked (bool | Unset): True when the sandbox can have more changes than `pending` tells:
+            it ran after the last check, or the daemon could not count the
+            changes at the stop.
     """
 
     pending: int
     files: int | Unset = UNSET
     checked_at: datetime.datetime | Unset = UNSET
     applied_at: datetime.datetime | Unset = UNSET
+    unchecked: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +49,8 @@ class ReviewInfo:
         if not isinstance(self.applied_at, Unset):
             applied_at = self.applied_at.isoformat()
 
+        unchecked = self.unchecked
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -58,6 +64,8 @@ class ReviewInfo:
             field_dict["checked_at"] = checked_at
         if applied_at is not UNSET:
             field_dict["applied_at"] = applied_at
+        if unchecked is not UNSET:
+            field_dict["unchecked"] = unchecked
 
         return field_dict
 
@@ -82,11 +90,14 @@ class ReviewInfo:
         else:
             applied_at = datetime.datetime.fromisoformat(_applied_at)
 
+        unchecked = d.pop("unchecked", UNSET)
+
         review_info = cls(
             pending=pending,
             files=files,
             checked_at=checked_at,
             applied_at=applied_at,
+            unchecked=unchecked,
         )
 
         review_info.additional_properties = d

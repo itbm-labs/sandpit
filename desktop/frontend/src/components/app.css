@@ -89,6 +89,7 @@ a {
 
 a:hover,
 p a:not(.btn),
+dd a:not(.btn),
 .muted a:not(.btn) {
   text-decoration: underline;
 }

@@ -36,11 +36,14 @@ export const EventTypes = {
   alert: "alert",
   operation: "operation",
   portState: "port.state",
+  portListen: "port.listen",
   sshSignature: "ssh.signature",
   review: "review",
   oauthBrowser: "oauth.browser",
   oauthLogin: "oauth.login",
   oauthRefresh: "oauth.refresh",
+  agentState: "agent.state",
+  notification: "notification",
 } as const;
 
 /** MaxBatch is the largest number of events that the store takes from one batch. */

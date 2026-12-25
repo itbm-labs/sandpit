@@ -88,6 +88,13 @@ def sync_detailed(
     the host port at once. When the sandbox is stopped, the daemon opens
     the host port at the next start.
 
+    With `host_port` 0, the daemon selects a free host port: the number
+    of the guest port when it is free, else a port from the system. The
+    answer has the host port. The daemon keeps it in the record, so the
+    host port stays the same when the sandbox or the daemon starts again.
+    When the guest port already has a record with the same host address,
+    the answer is that record.
+
     A publish that is identical to a record gives `201` and the record
     again. If the port of that record has the state `failed`, the daemon
     tries to open it again. The daemon ignores the read-only fields in the
@@ -137,6 +144,13 @@ def sync(
     the host port at once. When the sandbox is stopped, the daemon opens
     the host port at the next start.
 
+    With `host_port` 0, the daemon selects a free host port: the number
+    of the guest port when it is free, else a port from the system. The
+    answer has the host port. The daemon keeps it in the record, so the
+    host port stays the same when the sandbox or the daemon starts again.
+    When the guest port already has a record with the same host address,
+    the answer is that record.
+
     A publish that is identical to a record gives `201` and the record
     again. If the port of that record has the state `failed`, the daemon
     tries to open it again. The daemon ignores the read-only fields in the
@@ -180,6 +194,13 @@ async def asyncio_detailed(
     The daemon keeps the record. When the sandbox runs, the daemon opens
     the host port at once. When the sandbox is stopped, the daemon opens
     the host port at the next start.
+
+    With `host_port` 0, the daemon selects a free host port: the number
+    of the guest port when it is free, else a port from the system. The
+    answer has the host port. The daemon keeps it in the record, so the
+    host port stays the same when the sandbox or the daemon starts again.
+    When the guest port already has a record with the same host address,
+    the answer is that record.
 
     A publish that is identical to a record gives `201` and the record
     again. If the port of that record has the state `failed`, the daemon
@@ -227,6 +248,13 @@ async def asyncio(
     The daemon keeps the record. When the sandbox runs, the daemon opens
     the host port at once. When the sandbox is stopped, the daemon opens
     the host port at the next start.
+
+    With `host_port` 0, the daemon selects a free host port: the number
+    of the guest port when it is free, else a port from the system. The
+    answer has the host port. The daemon keeps it in the record, so the
+    host port stays the same when the sandbox or the daemon starts again.
+    When the guest port already has a record with the same host address,
+    the answer is that record.
 
     A publish that is identical to a record gives `201` and the record
     again. If the port of that record has the state `failed`, the daemon

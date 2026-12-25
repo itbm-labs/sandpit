@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/parallel"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -28,6 +32,9 @@ const (
 // minCustomValue is the shortest value of a custom secret, after the white
 // space at the start and the end is removed, as in the daemon.
 const minCustomValue = 8
+
+// secretTries is how many times Apply asks for a value that is too short.
+const secretTries = 3
 
 var (
 	// ErrDeclined is the error when the user answers no.
@@ -52,9 +59,19 @@ type ApplyOptions struct {
 	// Yes answers yes to each confirmation. It does not answer the
 	// questions for secret values.
 	Yes bool
-	// BeforeCreate, when set, runs before each create. For example, the
-	// CLI builds an official agent template that the host does not have.
-	BeforeCreate func(ctx context.Context, req api.SandboxCreate) error
+	// CreateError, when set, changes the error of a create. The caller can
+	// so tell the user what to do with an older daemon.
+	CreateError func(ctx context.Context, err error) error
+	// RunCreate, when set, runs the create req of the entry key: it calls
+	// send, waits for the end of the operation, and asks the user to approve
+	// the permissions of the kits. After an answer it can change req and call
+	// send one more time. It returns the last operation, or nil when no
+	// create started. Without RunCreate, Apply asks nothing, and an approval
+	// waits in the daemon.
+	RunCreate func(ctx context.Context, key string, req *api.SandboxCreate, send func() (*api.Operation, error)) (*api.Operation, error)
+	// beforeCreate, when set, runs before each create. The tests use it to
+	// change the host between the plan and the create.
+	beforeCreate func(ctx context.Context, req api.SandboxCreate) error
 }
 
 // DownOptions change Down.
@@ -124,6 +141,52 @@ func (a *applier) confirm(ctx context.Context, question string) (bool, error) {
 	return a.o.Prompter.Confirm(ctx, question)
 }
 
+// lostCheckpoints returns the sentence of a question about the checkpoints
+// that go with the sandboxes list, or "". Without a question, it asks nothing
+// from the daemon.
+func (a *applier) lostCheckpoints(ctx context.Context, list ...*api.Sandbox) (string, error) {
+	if a.o.Yes {
+		return "", nil
+	}
+	var made []string
+	for _, sb := range list {
+		n, err := UserCheckpoints(ctx, a.c, sb)
+		if err != nil {
+			return "", err
+		}
+		if n > 0 {
+			made = append(made, fmt.Sprintf("%s: %d", cleanText(sb.Name, 128), n))
+		}
+	}
+	if len(made) == 0 {
+		return "", nil
+	}
+	slices.Sort(made)
+	return " The checkpoints that you made are lost too (" + strings.Join(made, ", ") + ").", nil
+}
+
+// UserCheckpoints returns the number of checkpoints of a sandbox that the user
+// made. The daemon made the others, and it also removes them itself.
+func UserCheckpoints(ctx context.Context, c *client.Client, sb *api.Sandbox) (int, error) {
+	if sb.Checkpoints == nil || *sb.Checkpoints <= 0 {
+		return 0, nil
+	}
+	list, err := c.ListCheckpoints(ctx, sb.Id)
+	if err != nil {
+		if client.IsNotFound(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, cp := range list {
+		if cp.Reason == api.CheckpointReasonManual {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // Apply makes the sandboxes of p as the file tells: see the package
 // documentation. It works on each item in order, and continues with the
 // next item after an error. It returns the result of each item, and the
@@ -174,7 +237,11 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 	if sb != nil && len(it.Drift) > 0 {
 		recreate := false
 		if a.o.Recreate {
-			ok, err := a.confirm(ctx, fmt.Sprintf("Remove sandbox %s and create it again? Its disk and the changes in it are lost.", cleanText(sb.Name, 128)))
+			lost, err := a.lostCheckpoints(ctx, sb)
+			if err != nil {
+				return ri, err
+			}
+			ok, err := a.confirm(ctx, fmt.Sprintf("Remove sandbox %s and create it again? Its disk and the changes in it are lost.%s", cleanText(sb.Name, 128), lost))
 			if err != nil {
 				return ri, err
 			}
@@ -192,8 +259,11 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 			if err := checkPaths(it); err != nil {
 				return ri, err
 			}
+			if err := a.checkModel(ctx, it.Request); err != nil {
+				return ri, err
+			}
 			a.out.Progress(it.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-			if err := a.remove(ctx, sb.Name); err != nil {
+			if err := a.remove(ctx, sb.Name, &ri); err != nil {
 				return ri, err
 			}
 			// The daemon removes the MCP server definitions of the scope
@@ -227,6 +297,14 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 	if err != nil {
 		return ri, err
 	}
+	if it.RunSetup {
+		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, it.SetupFrom, &ri)
+		ri.Setup = n
+		if err != nil {
+			return ri, err
+		}
+		changed = true
+	}
 	if err := a.startAgent(ctx, it.Key, sb, &ri); err != nil {
 		return ri, err
 	}
@@ -246,7 +324,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 // tells: secrets, env rules, ports, start, setup and agent. When a step
 // before the setup fails, it removes the new sandbox again, so that the
 // next Apply creates it again and runs the setup. When the setup fails,
-// the sandbox stays.
+// the sandbox stays, and the next Apply continues the setup (LabelSetup).
 func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, action string) (ResultItem, error) {
 	if action == "" {
 		action = ResultCreated
@@ -264,7 +342,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		// Remove the sandbox also when ctx is cancelled.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if rerr := a.remove(rctx, sb.Name); rerr != nil {
+		if rerr := a.remove(rctx, sb.Name, &ri); rerr != nil {
 			a.warn(&ri, "cannot remove the new sandbox "+cleanText(sb.Name, 128)+": "+cleanText(rerr.Error(), 512))
 			ri.Action = action
 			return ri, err
@@ -286,8 +364,14 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		return undo(err)
 	}
 	ri.Action = action
+	if d := it.Spec.Dev; d != nil && d.User != "" {
+		_, stderr := a.out.SetupOutput(it.Key)
+		if err := AdoptUser(ctx, a.c, sb.Name, d.User, stderr); err != nil {
+			a.warn(&ri, "cannot give the agent the files of the user "+d.User+" of the image: "+cleanText(err.Error(), 512))
+		}
+	}
 	if len(it.Spec.Setup) > 0 {
-		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup)
+		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, 0, &ri)
 		ri.Setup = n
 		if err != nil {
 			return ri, err
@@ -300,17 +384,29 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 	return ri, nil
 }
 
+// wait waits for the operation op, and shows each new progress text of the
+// daemon, for example the amount of a download.
+func (a *applier) wait(ctx context.Context, key string, op *api.Operation) (*api.Operation, error) {
+	last := ""
+	return a.c.Wait(ctx, op.Id, client.OnProgress(func(op api.Operation) {
+		if p := cleanText(str(op.Progress), 512); p != "" && p != last {
+			last = p
+			a.out.Progress(key, p)
+		}
+	}))
+}
+
 // run waits until the state of sb settles, and starts sb when it does not
 // run. It tells if it started sb.
 func (a *applier) run(ctx context.Context, key string, sb *api.Sandbox, ri *ResultItem) (*api.Sandbox, bool, error) {
-	sb, err := a.settle(ctx, sb)
+	sb, err := a.settle(ctx, key, sb)
 	if err != nil {
 		return nil, false, err
 	}
 	started := false
 	if sb.State != api.SandboxStateRunning {
 		a.out.Progress(key, "Starting sandbox "+cleanText(sb.Name, 128))
-		if sb, err = a.start(ctx, sb.Name); err != nil {
+		if sb, err = a.start(ctx, key, sb.Name); err != nil {
 			return nil, false, err
 		}
 		started = true
@@ -321,8 +417,14 @@ func (a *applier) run(ctx context.Context, key string, sb *api.Sandbox, ri *Resu
 }
 
 // startAgent starts the agent session of sb when it does not run, with no
-// terminal attached, and reads the sandbox again.
+// terminal attached, and reads the sandbox again. The list of the sandboxes
+// does not have the agent session, so startAgent reads the sandbox first.
 func (a *applier) startAgent(ctx context.Context, key string, sb *api.Sandbox, ri *ResultItem) error {
+	if sb.AgentSession == nil {
+		if nsb, err := a.c.GetSandbox(ctx, sb.Name); err == nil {
+			sb = nsb
+		}
+	}
 	if s := sb.AgentSession; s == nil || !s.Running {
 		a.out.Progress(key, "Starting the agent")
 		if _, err := a.c.CreateExec(ctx, sb.Name, api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}); err != nil {
@@ -345,29 +447,35 @@ const createWait = 5 * time.Minute
 // folders than the plan, it removes the new sandbox again. So the next
 // Apply creates it again and runs the setup.
 func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sandbox, error) {
+	if err := it.checkDevImage(); err != nil {
+		return nil, err
+	}
 	if err := checkPaths(it); err != nil {
 		return nil, err
 	}
-	if a.o.BeforeCreate != nil {
-		if err := a.o.BeforeCreate(ctx, it.Request); err != nil {
+	if a.o.beforeCreate != nil {
+		if err := a.o.beforeCreate(ctx, it.Request); err != nil {
 			return nil, err
 		}
 	}
 	a.out.Progress(it.Key, "Creating the sandbox")
-	op, err := a.c.CreateSandbox(ctx, it.Request)
-	if err != nil {
-		return nil, err
+	createError := func(err error) error {
+		if a.o.CreateError != nil {
+			return a.o.CreateError(ctx, err)
+		}
+		return err
 	}
-	done, err := a.c.Wait(ctx, op.Id)
+	send := func() (*api.Operation, error) {
+		op, err := a.c.CreateSandbox(ctx, it.Request)
+		return op, oldModelErr(err)
+	}
+	done, err := a.runCreate(ctx, it, send)
 	if err != nil {
-		if done != nil && done.State == api.OperationStateFailed {
-			// The daemon removed the sandbox again.
-			return nil, err
+		if done == nil || done.State == api.OperationStateFailed {
+			// No create started, or the daemon removed the sandbox again.
+			return nil, createError(err)
 		}
 		// Ctrl-C or a failed poll: the daemon continues the create.
-		if done == nil {
-			done = op
-		}
 		a.discard(ctx, it.Key, done, ri)
 		return nil, err
 	}
@@ -382,6 +490,23 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 	return sb, nil
 }
 
+// runCreate runs the create of it with send, and waits for its end. The
+// operation is nil when no create started.
+func (a *applier) runCreate(ctx context.Context, it *Item, send func() (*api.Operation, error)) (*api.Operation, error) {
+	if a.o.RunCreate != nil {
+		return a.o.RunCreate(ctx, it.Key, &it.Request, send)
+	}
+	op, err := send()
+	if err != nil {
+		return nil, err
+	}
+	done, err := a.wait(ctx, it.Key, op)
+	if done == nil {
+		done = op
+	}
+	return done, err
+}
+
 // newSandbox returns the sandbox of a create operation that succeeded.
 func (a *applier) newSandbox(ctx context.Context, op *api.Operation) (*api.Sandbox, error) {
 	if op.Sandbox != nil {
@@ -394,8 +519,10 @@ func (a *applier) newSandbox(ctx context.Context, op *api.Operation) (*api.Sandb
 }
 
 // discard removes the sandbox of the create operation op, also when ctx is
-// cancelled. When op did not end, discard first waits for its end, for at
-// most createWait. When the sandbox stays, it adds a warning to ri.
+// cancelled. When op did not end, discard first cancels it, and waits for its
+// end, for at most createWait: the daemon does not cancel the create of a
+// sandbox that is complete, and an older daemon cancels no create. When the
+// sandbox stays, it adds a warning to ri.
 func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri *ResultItem) {
 	name := ""
 	switch {
@@ -421,7 +548,7 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 			// create.
 			name = done.Sandbox.Name
 		case err != nil:
-			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays, and the next env up does not run its setup lines. Remove it (sandpit rm -f "+
+			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays and is not complete. Remove it (sandpit rm -f "+
 				cleanText(name, 128)+"): "+cleanText(err.Error(), 512))
 			return
 		case done.Sandbox != nil:
@@ -434,7 +561,7 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 	a.out.Progress(key, "Removing the new sandbox "+cleanText(name, 128)+", because it is not complete")
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if err := a.remove(rctx, name); err != nil {
+	if err := a.remove(rctx, name, ri); err != nil {
 		a.warn(ri, "cannot remove the new sandbox "+cleanText(name, 128)+": "+cleanText(err.Error(), 512))
 	}
 }
@@ -471,7 +598,7 @@ func checkCreated(it *Item, sb *api.Sandbox) error {
 	if it.Request.Mounts != nil {
 		for _, m := range *it.Request.Mounts {
 			src := ""
-			if i := slices.IndexFunc(sb.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination }); i >= 0 {
+			if i := MountAt(sb.Mounts, m.Destination); i >= 0 {
 				src = sb.Mounts[i].Source
 			}
 			have = append(have, src)
@@ -538,6 +665,18 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 		if got != nil && got.State != nil && *got.State == api.PortStateFailed {
 			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(*got)+portError(*got))
+		} else if got != nil && p.HostPort == 0 {
+			// The daemon selected the host port.
+			a.out.Progress(s.Key, "Published "+portText(*got))
+		}
+		changed = true
+	}
+	for _, p := range live.RetryPorts {
+		a.out.Progress(s.Key, "Trying again to open the published port "+portText(p))
+		// The port stays failed when this does not work, as after a start.
+		if _, err := a.c.PublishPort(ctx, name, p); err != nil {
+			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(p)+": "+cleanText(err.Error(), 512))
+			continue
 		}
 		changed = true
 	}
@@ -622,8 +761,16 @@ func (a *applier) askSecrets(ctx context.Context, key string, changes []SecretCh
 		if err != nil {
 			return err
 		}
-		if len(strings.TrimSpace(value)) < minCustomValue {
-			return fmt.Errorf("the value of the custom secret %s must have at least %d bytes", sc.Name, minCustomValue)
+		// Ask again after a value that is too short, so that a typing error
+		// does not stop the command.
+		for try := 1; len(strings.TrimSpace(value)) < minCustomValue; try++ {
+			if try == secretTries {
+				return fmt.Errorf("the value of the custom secret %s must have at least %d bytes", sc.Name, minCustomValue)
+			}
+			a.out.Warn(key, fmt.Sprintf("the value of the custom secret %s must have at least %d bytes; type it again", sc.Name, minCustomValue))
+			if value, err = a.o.Prompter.Secret(ctx, prompt); err != nil {
+				return err
+			}
 		}
 		a.values[sc.Name] = value
 	}
@@ -670,8 +817,11 @@ func transient(s api.SandboxState) bool {
 }
 
 // settle waits until the state of sb does not change by itself.
-func (a *applier) settle(ctx context.Context, sb *api.Sandbox) (*api.Sandbox, error) {
+func (a *applier) settle(ctx context.Context, key string, sb *api.Sandbox) (*api.Sandbox, error) {
 	delay := 100 * time.Millisecond
+	if transient(sb.State) {
+		a.out.Progress(key, "Waiting for sandbox "+cleanText(sb.Name, 128)+", which is in the state "+cleanText(string(sb.State), 32))
+	}
 	for transient(sb.State) {
 		t := time.NewTimer(delay)
 		select {
@@ -690,13 +840,14 @@ func (a *applier) settle(ctx context.Context, sb *api.Sandbox) (*api.Sandbox, er
 	return sb, nil
 }
 
-// start starts a sandbox and returns it.
-func (a *applier) start(ctx context.Context, name string) (*api.Sandbox, error) {
-	op, err := a.c.StartSandbox(ctx, name)
+// start starts a sandbox and returns it. The agent does not start, because the
+// setup lines come first (startAgent).
+func (a *applier) start(ctx context.Context, key, name string) (*api.Sandbox, error) {
+	op, err := a.c.StartSandboxNoAgent(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if op, err = a.c.Wait(ctx, op.Id); err != nil {
+	if op, err = a.wait(ctx, key, op); err != nil {
 		return nil, err
 	}
 	if op.Sandbox != nil {
@@ -725,45 +876,21 @@ func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
 	return sb, err
 }
 
-// remove removes a sandbox and its disk, also when it runs.
-func (a *applier) remove(ctx context.Context, name string) error {
+// remove removes a sandbox and its disk, also when it runs. It adds the
+// warnings of the daemon to ri, for example about commits that the remove
+// deleted.
+func (a *applier) remove(ctx context.Context, name string, ri *ResultItem) error {
 	op, err := a.c.RemoveSandbox(ctx, name, true)
 	if err != nil {
 		return err
 	}
-	_, err = a.c.Wait(ctx, op.Id)
-	return err
-}
-
-// setup runs the setup lines in the guest with "sh -c", as the agent user
-// in the work folder of the sandbox. It stops at the first line that
-// fails, and returns the number of lines that ran with success.
-func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines []string) (int, error) {
-	stdout, stderr := a.out.SetupOutput(key)
-	for i, line := range lines {
-		a.out.Progress(key, fmt.Sprintf("Running setup line %d of %d", i+1, len(lines)))
-		req := api.ExecCreate{Cmd: &[]string{"sh", "-c", line}}
-		if wd := str(sb.Workdir); wd != "" {
-			req.Workdir = &wd
-		}
-		x, err := a.c.CreateExec(ctx, sb.Name, req)
-		if err != nil {
-			return i, fmt.Errorf("setup line %d: %w", i+1, err)
-		}
-		sess, err := a.c.Attach(ctx, x.Id, client.AttachOptions{Stdout: stdout, Stderr: stderr})
-		if err != nil {
-			return i, fmt.Errorf("setup line %d: %w", i+1, err)
-		}
-		code, err := sess.Wait()
-		if err != nil {
-			return i, fmt.Errorf("setup line %d: %w", i+1, err)
-		}
-		if code != 0 {
-			return i, fmt.Errorf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
-				"fix the line, remove the sandbox and apply the file again", i+1, code)
+	op, err = a.c.Wait(ctx, op.Id)
+	if err == nil && op.Sandbox != nil && op.Sandbox.Warnings != nil {
+		for _, w := range *op.Sandbox.Warnings {
+			a.warn(ri, cleanText(w, 1024))
 		}
 	}
-	return len(lines), nil
+	return err
 }
 
 // Down stops the sandboxes of the entries keys of f, or removes them with
@@ -781,6 +908,11 @@ func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownO
 	a := &applier{c: c, o: ApplyOptions{Prompter: o.Prompter, Yes: o.Yes}, out: outputOf(o.Output)}
 	res := &Result{Items: []ResultItem{}}
 	var errs []error
+	// The results have the order of the file.
+	order := map[string]int{}
+	for i, s := range specs {
+		order[s.Key] = i
+	}
 	found := map[string]*api.Sandbox{}
 	var names []string
 	for _, s := range specs {
@@ -798,7 +930,11 @@ func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownO
 		names = append(names, cleanText(sb.Name, 128))
 	}
 	if o.Remove && len(names) > 0 {
-		ok, err := a.confirm(ctx, fmt.Sprintf("Remove the sandboxes %s and their disks? The changes in them are lost.", strings.Join(names, ", ")))
+		lost, err := a.lostCheckpoints(ctx, slices.Collect(maps.Values(found))...)
+		if err != nil {
+			return res, err
+		}
+		ok, err := a.confirm(ctx, fmt.Sprintf("Remove the sandboxes %s and their disks? The changes in them are lost.%s", strings.Join(names, ", "), lost))
 		if err != nil {
 			return res, err
 		}
@@ -806,41 +942,67 @@ func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownO
 			return res, ErrDeclined
 		}
 	}
-	for _, s := range specs {
+	// Stop or remove some at the same time: each one can take seconds.
+	type downResult struct {
+		ri  ResultItem
+		err error
+	}
+	a.out = &lockedOutput{out: a.out}
+	specs = slices.DeleteFunc(slices.Clone(specs), func(s *Spec) bool { return found[s.Key] == nil })
+	parallel.Results(specs, parallel.Limit, func(s *Spec) downResult {
 		sb := found[s.Key]
-		if sb == nil {
-			continue
-		}
 		ri := ResultItem{Key: s.Key, Name: sb.Name, State: string(sb.State), Sandbox: sb}
+		if err := ctx.Err(); err != nil {
+			// The user stopped the command before the work for this entry.
+			return downResult{ri, err}
+		}
 		err := a.down(ctx, &ri, o.Remove)
-		if err != nil {
-			ri.Action = ResultFailed
-			ri.Error = cleanText(err.Error(), 2048)
-			errs = append(errs, fmt.Errorf("%s: %w", s.Key, err))
+		return downResult{ri, err}
+	}, func(s *Spec, r downResult) {
+		if r.err != nil {
+			r.ri.Action = ResultFailed
+			r.ri.Error = cleanText(r.err.Error(), 2048)
+			errs = append(errs, fmt.Errorf("%s: %w", s.Key, r.err))
 		}
-		res.Items = append(res.Items, ri)
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	// Keep the order of the file.
-	order := map[string]int{}
-	for i, s := range specs {
-		order[s.Key] = i
-	}
+		res.Items = append(res.Items, r.ri)
+	})
 	sortItems(res.Items, order)
 	return res, errors.Join(errs...)
 }
 
+// lockedOutput makes an Output safe for use by more than one goroutine.
+type lockedOutput struct {
+	mu  sync.Mutex
+	out Output
+}
+
+func (o *lockedOutput) Progress(key, msg string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.out.Progress(key, msg)
+}
+
+func (o *lockedOutput) Warn(key, msg string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.out.Warn(key, msg)
+}
+
+func (o *lockedOutput) SetupOutput(key string) (stdout, stderr io.Writer) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.out.SetupOutput(key)
+}
+
 // down stops or removes the sandbox of ri.
 func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
-	sb, err := a.settle(ctx, ri.Sandbox)
+	sb, err := a.settle(ctx, ri.Key, ri.Sandbox)
 	if err != nil {
 		return err
 	}
 	if remove {
 		a.out.Progress(ri.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-		if err := a.remove(ctx, sb.Name); err != nil {
+		if err := a.remove(ctx, sb.Name, ri); err != nil {
 			return err
 		}
 		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil
@@ -861,6 +1023,16 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 	}
 	ri.Action, ri.State, ri.Sandbox = ResultStopped, string(sb.State), sb
 	return nil
+}
+
+// FindSandbox finds the sandbox of the entry key of f: by its labels, else by
+// the name of the entry. It returns nil when the entry has no sandbox.
+func FindSandbox(ctx context.Context, c *client.Client, f *File, key string) (*api.Sandbox, error) {
+	specs, err := f.selectSpecs([]string{key})
+	if err != nil {
+		return nil, err
+	}
+	return findDown(ctx, c, f, specs[0])
 }
 
 // findDown finds the sandbox of an entry for Down: by its labels, else by

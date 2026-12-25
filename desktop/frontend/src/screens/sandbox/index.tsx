@@ -1,5 +1,6 @@
 // The Sandbox detail screen: the header with the name and the state of one
-// sandbox, and the tabs Terminal, Overview, Display, Network, Changes and Settings.
+// sandbox, and the tabs Terminal, Overview, Display, Network, Changes,
+// Checkpoints, Logs and Settings.
 // The Display tab shows only for a sandbox with a display. The Changes tab
 // shows only for a sandbox in review mode. The screen loads the
 // sandbox every 5 seconds while it shows, and at once after an event about
@@ -12,7 +13,7 @@
 // use the ID that the daemon gives back.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { AgentBadge, agentText } from "../../components/AgentBadge.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
@@ -27,16 +28,23 @@ import { type api, SandboxService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import type { SandboxTab, ScreenProps } from "../../routes.tsx";
 import { JobPanel } from "../job/JobPanel.tsx";
+import { RemoveDialog, removeSandbox } from "../sandboxes/RemoveDialog.tsx";
+import { CheckpointsTab } from "./CheckpointsTab.tsx";
 import { DiffTab } from "./DiffTab.tsx";
 import { DisplayTab } from "./DisplayTab.tsx";
 import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
+import { LogsTab } from "./LogsTab.tsx";
 import { NetworkTab } from "./NetworkTab.tsx";
 import { OverviewTab } from "./OverviewTab.tsx";
+import { PullRequestDialog } from "./PullRequestDialog.tsx";
 import { SettingsTab } from "./SettingsTab.tsx";
 import { TerminalTab } from "./TerminalTab.tsx";
 import "./sandbox.css";
 
 /** sandboxCrumbs is the way back from a sandbox to the list. */
+/** taskLabel is the label of the sandbox of an attempt (internal/tasks). */
+const taskLabel = "io.sandpit.task";
+
 const sandboxCrumbs = [{ label: "Sandboxes", path: "/sandboxes" }] as const;
 
 interface Failure {
@@ -55,7 +63,9 @@ function Subtitle({ sandbox: sb, busy }: { sandbox: api.Sandbox; busy: string })
   const mode = typeof sb.mode === "string" && Object.hasOwn(modeNames, sb.mode) ? modeNames[sb.mode] : "";
   return (
     <span className="sandbox-sub" data-testid="sandbox-subtitle">
-      <StateBadge state={sb.state} detail={sb.error} /> <Untrusted value={sb.agent} max={64} />
+      <StateBadge state={sb.state} detail={sb.error} /> <AgentBadge sandbox={sb} since />
+      {agentText(sb) ? " · " : " "}
+      <Untrusted value={sb.agent} max={64} />
       {mode ? ` · ${mode}` : ""} · <Untrusted value={sb.backend} max={64} />
       {busy ? <span className="muted"> · {busy}…</span> : null}
     </span>
@@ -72,6 +82,7 @@ function SandboxDetail({ params }: ScreenProps) {
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState<Failure | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [pulling, setPulling] = useState(false);
   const [diffSupported, setDiffSupported] = useState(true);
   const [terminalSeen, setTerminalSeen] = useState(false);
   const live = useRef(true);
@@ -123,7 +134,7 @@ function SandboxDetail({ params }: ScreenProps) {
 
   const refresh = usePoll(load, PollInterval, !gone && (!daemon.known || daemon.connected));
   useEvents(
-    { types: [EventTypes.sandboxState, EventTypes.operation, EventTypes.review] },
+    { types: [EventTypes.sandboxState, EventTypes.agentState, EventTypes.operation, EventTypes.review] },
     (ev) => {
       const target = typeof ev.data.target === "string" ? ev.data.target : "";
       const mine = sb ? isOfSandbox(ev, sb) || target === sb.id || target === sb.name : ev.sandbox === key || target === key;
@@ -171,19 +182,20 @@ function SandboxDetail({ params }: ScreenProps) {
       void runOp("Starting", "Cannot start the sandbox", () => SandboxService.Start(sb.id));
     }
   };
+  const startToContinue = async () =>
+    sb ? runOp("Starting", "Cannot start the sandbox", () => SandboxService.StartToContinue(sb.id)) : false;
   const stop = () => {
     if (sb) {
       void runOp("Stopping", "Cannot stop the sandbox", () => SandboxService.Stop(sb.id));
     }
   };
-  const confirmRemove = async () => {
+  const confirmRemove = async (worktree: boolean) => {
     const target = sb;
     setRemoving(false);
     if (!target) {
       return;
     }
-    const force = isRunning(target) || target.state === ("starting" as api.SandboxState);
-    const ok = await runOp("Removing", "Cannot remove the sandbox", () => SandboxService.Remove(target.id, force));
+    const ok = await runOp("Removing", "Cannot remove the sandbox", () => removeSandbox(target, worktree));
     if (ok && live.current) {
       navigate("/sandboxes");
     }
@@ -214,6 +226,11 @@ function SandboxDetail({ params }: ScreenProps) {
       subtitle={sb ? <Subtitle sandbox={sb} busy={busy} /> : gone ? "" : "Loading the sandbox…"}
       actions={
         <>
+          {sb && !job && String(sb.mode) !== "mountless" ? (
+            <button type="button" className="btn" onClick={() => setPulling(true)} disabled={actionBusy} data-testid="header-pull-request">
+              Pull request…
+            </button>
+          ) : null}
           {sb && isRunning(sb) ? (
             <button type="button" className="btn" onClick={stop} disabled={actionBusy} data-testid="header-stop">
               Stop
@@ -247,7 +264,8 @@ function SandboxDetail({ params }: ScreenProps) {
               <Untrusted value={sb.error} max={Limits.message} empty="the daemon gave no reason." multiline />
             </p>
             <p className="hint">
-              Start the sandbox again. If the error comes back, look at the <a href={href("/settings/log")}>daemon log</a> or run the{" "}
+              Start the sandbox again. If the error comes back, look at the{" "}
+              <a href={href(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: "logs" }))}>logs of the sandbox</a> and at the <a href={href("/settings/log")}>daemon log</a>, or run the{" "}
               <a href={href("/settings/doctor")}>doctor</a>.
             </p>
           </div>
@@ -279,7 +297,7 @@ function SandboxDetail({ params }: ScreenProps) {
           ) : null}
           {terminalSeen ? (
             <div hidden={tab !== "terminal"} className="tab-panel">
-              <TerminalTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} />
+              <TerminalTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} onStartToContinue={startToContinue} />
             </div>
           ) : null}
           {tab === "overview" ? <OverviewTab key={sb.id} sandbox={sb} /> : null}
@@ -293,7 +311,20 @@ function SandboxDetail({ params }: ScreenProps) {
           {tab === "diff" && isReview(sb) && diffSupported ? <DiffTab key={sb.id} sandbox={sb} onUnsupported={() => setDiffSupported(false)} /> : null}
           {tab === "diff" && !isReview(sb) ? (
             <div className="note info" data-testid="diff-not-review">
-              <p>The Changes view is only for a sandbox in review mode. This sandbox writes to the workspace directly.</p>
+              <p>
+                The Changes view is only for a sandbox in review mode.{" "}
+                {sb.clone ? (
+                  <>
+                    This sandbox works in a clone. To see its changes, run{" "}
+                    <code>
+                      sandpit diff <Untrusted value={sb.name} max={64} />
+                    </code>{" "}
+                    in a terminal.
+                  </>
+                ) : (
+                  "This sandbox writes to the workspace directly."
+                )}
+              </p>
             </div>
           ) : null}
           {tab === "diff" && isReview(sb) && !diffSupported ? (
@@ -301,24 +332,16 @@ function SandboxDetail({ params }: ScreenProps) {
               <p>This version of the daemon cannot show the changes.</p>
             </div>
           ) : null}
+          {tab === "checkpoints" ? <CheckpointsTab key={sb.id} sandbox={sb} busy={actionBusy} /> : null}
+          {tab === "logs" ? <LogsTab key={sb.id} sandbox={sb} /> : null}
           {tab === "settings" ? (
             <SettingsTab key={sb.id} sandbox={sb} busy={actionBusy ? busy || "Waiting" : ""} onStart={start} onStop={stop} onRemove={() => setRemoving(true)} />
           ) : null}
         </>
       ) : null}
+      {pulling && sb ? <PullRequestDialog sandbox={sb} saved={Object.hasOwn(sb.labels ?? {}, taskLabel)} onClose={() => setPulling(false)} /> : null}
       {removing && sb ? (
-        <ConfirmDialog title="Remove the sandbox?" confirmLabel="Remove" danger onConfirm={() => void confirmRemove()} onCancel={() => setRemoving(false)}>
-          <p>
-            Sandpit removes the sandbox{" "}
-            <strong>
-              <Untrusted value={sb.name} max={64} />
-            </strong>{" "}
-            and its disk.
-            {isRunning(sb) ? " The sandbox runs now. Sandpit stops it first." : ""}
-          </p>
-          {isReview(sb) ? <p className="muted">The changes that you did not apply go away with the sandbox.</p> : null}
-          {sb.mode === ("direct" as api.WorkspaceMode) ? <p className="muted">The files in the workspace folder on the host stay.</p> : null}
-        </ConfirmDialog>
+        <RemoveDialog sandboxes={[sb]} onConfirm={(worktree) => void confirmRemove(worktree)} onCancel={() => setRemoving(false)} />
       ) : null}
     </Page>
   );

@@ -1,0 +1,22 @@
+[
+  {
+    "path": ".config/goose/sandpit.json",
+    "mode": "0600",
+    "format": "json",
+    "under": "extensions",
+    "owned_prefix": "http://mcp.sandpit.internal:",
+    "merge": {
+      "mcp-gateway": {
+        "description": "The MCP servers of the Sandpit MCP gateway",
+        "enabled": true,
+        "headers": {
+          "Authorization": "Bearer sandpit-mcp-0123456789abcdef0123456789abcdef"
+        },
+        "name": "mcp-gateway",
+        "timeout": 300,
+        "type": "streamable_http",
+        "uri": "http://mcp.sandpit.internal:8811/mcp"
+      }
+    }
+  }
+]

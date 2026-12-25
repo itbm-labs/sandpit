@@ -27,6 +27,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -58,7 +59,10 @@ type Options struct {
 	Drivers   map[string]backend.Driver
 	// DefaultBackend returns the backend that a new sandbox gets.
 	DefaultBackend func() string
-	Logger         *slog.Logger
+	// CheckBackend checks a backend of Drivers now, and keeps the result
+	// for the next create. Nil means the check of the driver.
+	CheckBackend func(ctx context.Context, name string) backend.Check
+	Logger       *slog.Logger
 	// CustomSecrets holds the definitions of the custom secrets. The
 	// gateway and the sandbox manager must use the same store. With nil,
 	// the API refuses to make a custom secret.
@@ -79,6 +83,17 @@ type Options struct {
 	// /v1/system/reload calls it. With nil, the endpoint answers 503
 	// unavailable.
 	Reload func() ReloadReport
+	// SystemProxy returns the proxy of the settings of the operating system
+	// that the daemon uses when nothing else gives one, or "", and tells if
+	// these settings have a proxy script. It can be nil.
+	SystemProxy func() (proxy string, script bool)
+	// RestartKeys returns the settings with a new value that applies only
+	// after a restart of the daemon. Nil means none.
+	RestartKeys func() []string
+	// LogLevel returns the level of the daemon log. PUT
+	// /v1/system/log-level changes it. With nil, or a nil result, the
+	// endpoint answers 503 unavailable.
+	LogLevel func() *slog.LevelVar
 	// OAuth runs the OAuth logins on the host (POST
 	// /v1/secrets/{scope}/{name}/login), and revokes an OAuth record that
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login
@@ -103,6 +118,8 @@ type Options struct {
 	Remote RemoteAccess
 	// KitGrants holds the kit grants.
 	KitGrants KitGrantStore
+	// Skills holds the skills of the user.
+	Skills SkillStore
 	// MCP is the MCP gateway.
 	MCP MCPService
 	// MCPLogins runs the OAuth logins of MCP servers.
@@ -111,8 +128,17 @@ type Options struct {
 	Org OrgPolicy
 	// Sinks are the event sinks.
 	Sinks SinkService
+	// Notifications makes the notifications about the agents. With nil,
+	// SystemInfo has no notifications.
+	Notifications NotificationService
+	// Usage has the tokens of the agents and the budgets. With nil, its
+	// endpoints give not_implemented.
+	Usage UsageService
 	// Plugins lists the driver plug-ins.
 	Plugins PluginLister
+	// Tasks runs the tasks (tasks.go). With nil, their endpoints answer
+	// 503 unavailable.
+	Tasks TaskService
 	// DaemonID is the stable ID of this daemon, for
 	// SystemInfo.daemon_id.
 	DaemonID string

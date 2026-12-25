@@ -322,6 +322,8 @@ func TestMCPServerErrors(t *testing.T) {
 			map[string]any{"transport": "http", "url": "https://mcp.example.com/mcp", "agents": []string{"nobody"}}, "agents"},
 		{"credential header", 400, "invalid_argument", "PUT", "/v1/mcp/servers/global/github",
 			map[string]any{"transport": "http", "url": "https://mcp.example.com/mcp", "headers": map[string]string{"Authorization": "Bearer abc"}}, "Authorization"},
+		{"oauth with http", 400, "invalid_argument", "PUT", "/v1/mcp/servers/global/github",
+			map[string]any{"transport": "http", "url": "http://192.0.2.1/mcp", "auth": map[string]any{"oauth": true}}, "https URL"},
 		{"bad list scope", 400, "invalid_argument", "GET", "/v1/mcp/servers?scope=-x", nil, "scope"},
 		{"global as sandbox", 400, "invalid_argument", "GET", "/v1/mcp/servers?sandbox=global", nil, "sandbox"},
 		{"get missing", 404, "not_found", "GET", "/v1/mcp/servers/global/nothing", nil, "global/nothing"},
@@ -608,6 +610,22 @@ func TestMCPHooks(t *testing.T) {
 		mgr.mu.Unlock()
 		if got != c.noMCP {
 			t.Errorf("mcp %v: NoMCP %v, want %v", c.mcp, got, c.noMCP)
+		}
+	}
+	for _, c := range []struct {
+		credentials any
+		none        bool
+	}{{false, true}, {true, false}, {nil, false}} {
+		body := map[string]any{"agent": "shell", "workspace": "/home/u/proj"}
+		if c.credentials != nil {
+			body["credentials"] = c.credentials
+		}
+		h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", body, nil)
+		mgr.mu.Lock()
+		got := mgr.lastReq.NoCredentials
+		mgr.mu.Unlock()
+		if got != c.none {
+			t.Errorf("credentials %v: NoCredentials %v, want %v", c.credentials, got, c.none)
 		}
 	}
 	rec.expect(t, "filterHelpers", func() {

@@ -220,6 +220,7 @@ The `types` key selects the event types that a sink gets. With no
 | `alert` | The daemon found a problem, for example a credential that went to the wrong host. |
 | `operation` | A long operation, such as a create, started or ended. |
 | `port.state` | A published port changed its state. |
+| `port.listen` | A program in a sandbox started or stopped to listen on a TCP port. |
 | `ssh.signature` | A sandbox asked the SSH agent for a signature. |
 | `ssh.session` | An SSH session to a sandbox opened or closed. |
 | `display.connected`, `display.disconnected` | A viewer connected to the display of a sandbox, or disconnected. |
@@ -229,6 +230,8 @@ The `types` key selects the event types that a sink gets. With no
 | `token` | An API token was made or revoked, or the daemon refused a token. |
 | `kit.phase`, `mcp.server` | A kit or an MCP server of a sandbox changed its state. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed. |
+| `agent.state` | The agent of a sandbox works, waits for the user, finished or failed. The record does not have the message of the agent. |
+| `notification` | The daemon told the user about an agent or an approval. The record has the title, but not the message. |
 
 A sink never gets an event of another type.
 
@@ -270,7 +273,7 @@ once when 512 events wait.
 | `FAILED` | The sends that failed. |
 | `QUEUED` | The events that wait. |
 | `LAST SUCCESS` | The time of the last send that worked. |
-| `ERROR` | Why the last send failed, or why the sink is disabled. |
+| `ERROR` | Why the sink fails now, or why it is disabled. The API also gives the last error of a sink that works again. |
 
 A sink is `disabled` when its entry is not valid, or when this version of
 Sandpit does not have its type or format. A disabled sink gets no events.

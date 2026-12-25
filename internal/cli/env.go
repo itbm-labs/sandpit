@@ -8,13 +8,15 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
-	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -25,17 +27,21 @@ import (
 
 // envUpFlags are the flags of "sandpit env up".
 type envUpFlags struct {
-	file     string
+	envFileFlags
 	yes      bool
 	dryRun   bool
 	recreate bool
+	// setup runs the setup lines again.
+	setup bool
+	// allowSensitive accepts the home folder and the folders with keys.
+	allowSensitive bool
 }
 
 // envDownFlags are the flags of "sandpit env down".
 type envDownFlags struct {
-	file string
-	rm   bool
-	yes  bool
+	envFileFlags
+	rm  bool
+	yes bool
 }
 
 func (a *app) envCmd() *cobra.Command {
@@ -46,19 +52,23 @@ secrets, the MCP servers and the setup lines of each sandbox. Put the file
 in the folder of the project. Then "sandpit env up" makes and starts the
 sandboxes, and "sandpit env down" stops them.
 
+Each person can put their own changes in sandpit.local.yaml in the same
+folder. Do not commit that file. The commands merge it into sandpit.yaml.
+With --no-local, they ignore it.
+
 The file cannot run a command on the host and cannot hold a secret value.
 See docs/environment-files.md for the keys of the file.
 
-On a remote host (--host), env up and env down stop with an error: the
-file and its folders are on this computer. Run them on the server.`
-	cmd.AddCommand(a.envUpCmd(), a.envDownCmd())
+On a remote host (--host), the env commands stop with an error: the file
+and its folders are on this computer. Run them on the server.`
+	cmd.AddCommand(a.envUpCmd(), a.envDownCmd(), a.envExecCmd(), a.envLogsCmd(), a.envSchemaCmd())
 	return cmd
 }
 
 func (a *app) envUpCmd() *cobra.Command {
 	var o envUpFlags
 	cmd := &cobra.Command{
-		Use:   "up [KEY...] [-f FILE] [--yes] [--dry-run] [--recreate]",
+		Use:   "up [KEY...] [-f FILE] [--arg NAME=VALUE] [--yes] [--dry-run] [--recreate] [--setup]",
 		Short: "Create and start the sandboxes of sandpit.yaml",
 		Long: `Up makes the sandboxes of an environment file as the file tells, and starts
 them. Each entry of the file is one sandbox. With KEYs, up works only on
@@ -67,6 +77,10 @@ these entries.
 Up looks for sandpit.yaml in the current folder, then in each parent
 folder. The search stops after the first folder that has .git, or at your
 home folder. Give another file with -f FILE.
+
+A file sandpit.local.yaml next to sandpit.yaml holds your own values, for
+example other host ports. Up and down merge it with sandpit.yaml. Do not
+add this file to version control.
 
 An agent in a sandbox can change the file. So up shows the plan and asks
 before it applies a file that is new, or that changed after you accepted
@@ -81,7 +95,14 @@ secrets, adds its network rules, publishes its ports, defines its MCP
 servers and starts it. Then up runs the setup lines of the entry one time,
 and starts the agent. For a sandbox that exists, up changes its network
 rules, ports, custom secrets and MCP servers as the file tells, starts it
-and starts the agent. The setup lines do not run again.
+and starts the agent.
+
+When a setup line fails, the sandbox stays. Correct the line and run up
+again: up continues with that line. Setup lines that ran do not run again,
+also when they change. With --setup, up runs all setup lines again.
+
+The args key of the file declares arguments. Give their values with
+--arg NAME=VALUE.
 
 Up defines the MCP servers of the file (the mcp key) in the scope of each
 sandbox. The daemon does not approve them. Up shows a warning for each MCP
@@ -103,14 +124,17 @@ The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
   sandpit env up --dry-run
   sandpit env up web -f ~/src/app/sandpit.yaml
   sandpit env up --yes --format json
+  sandpit env up --arg node=24
   sandpit env up --recreate`,
 		RunE: func(cmd *cobra.Command, args []string) error { return a.envUp(cmd, args, o) },
 	}
 	fs := cmd.Flags()
-	fs.StringVarP(&o.file, "file", "f", "", "path of the environment file (default: sandpit.yaml in this folder or in a parent folder)")
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted")
+	o.add(cmd, true)
 	fs.BoolVar(&o.yes, "yes", false, "accept the plan and answer yes to each question; up still asks for secret values")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "show the plan and change nothing")
 	fs.BoolVar(&o.recreate, "recreate", false, "remove each sandbox with drift and create it again, after a question")
+	fs.BoolVar(&o.setup, "setup", false, "run the setup lines again in the sandboxes that exist")
 	return cmd
 }
 
@@ -138,7 +162,7 @@ The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return a.envDown(cmd, args, o) },
 	}
 	fs := cmd.Flags()
-	fs.StringVarP(&o.file, "file", "f", "", "path of the environment file (default: sandpit.yaml in this folder or in a parent folder)")
+	o.add(cmd, true)
 	fs.BoolVar(&o.rm, "rm", false, "remove the sandboxes and their disks, after a question")
 	fs.BoolVar(&o.yes, "yes", false, "do not ask before a removal")
 	return cmd
@@ -159,7 +183,7 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	if err := a.refuseRemoteEnv(cmd); err != nil {
 		return err
 	}
-	f, err := a.loadEnvFile(cmd, o.file, keys)
+	f, err := a.loadEnvFile(cmd, &o.envFileFlags, keys)
 	if err != nil {
 		return err
 	}
@@ -169,9 +193,25 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
+	if !o.dryRun {
+		unlock, err := a.lockEnv(ctx, f)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	a.warnTrackedLocal(ctx, f)
 	plan, err := envfile.NewPlan(ctx, c, f, keys)
 	if err != nil {
 		return envError(err)
+	}
+	if o.setup {
+		plan.RerunSetup()
+	}
+	for _, it := range plan.Items {
+		if err := a.checkBaseTemplate(ctx, c, str(it.Request.Template)); err != nil {
+			return err
+		}
 	}
 	store, err := a.envTrustStore()
 	if err != nil {
@@ -207,7 +247,7 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 			if !a.canAsk() {
 				return &sandpitError{
 					msg:  fmt.Sprintf("env up must ask before it applies the environment file %s: %s", f.Path, trustText(trust)),
-					hint: "Examine the plan above. Then run: " + envCommand("up", f, o.file != "", keys, "--yes", o.recreate),
+					hint: "Examine the plan above. Then run: " + envCommand("up", f, o.file != "", keys, o.hint("--yes"), o.recreate),
 				}
 			}
 			ok, err := a.askYesNo(ctx, "Apply this plan, and trust this version of the file?")
@@ -215,21 +255,40 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 				return err
 			}
 			if !ok {
-				return &cmdError{msg: "cancelled"}
+				return errDeclined
 			}
 		}
 		if err := store.Trust(f.Path, plan.Digest); err != nil {
 			return &sandpitError{msg: "cannot write the trust store: " + err.Error()}
 		}
 	}
+	// Before the first change, so that a refused folder changes nothing.
+	for _, it := range plan.Creates(o.recreate) {
+		if o.allowSensitive {
+			it.Request.AllowSensitiveFolders = ptr(true)
+		}
+		if err := a.allowSensitive(ctx, c, &it.Request); err != nil {
+			return err
+		}
+	}
+	if err := a.buildEnvKits(cmd, plan, o.recreate); err != nil {
+		return err
+	}
+	if err := a.buildEnvImages(ctx, cmd, c, plan, o.recreate); err != nil {
+		return err
+	}
 	out := &envOutput{a: a}
 	res, err := envfile.Apply(ctx, c, plan, envfile.ApplyOptions{
+		RunCreate: func(ctx context.Context, key string, req *api.SandboxCreate, send func() (*api.Operation, error)) (*api.Operation, error) {
+			out.flush()
+			return a.runEnvCreate(ctx, c, key, req, send)
+		},
 		Prompter: a.envPrompter(),
 		Output:   out,
 		Recreate: o.recreate,
 		Yes:      o.yes,
-		BeforeCreate: func(ctx context.Context, req api.SandboxCreate) error {
-			return a.ensureOfficial(ctx, c, req)
+		CreateError: func(ctx context.Context, err error) error {
+			return a.officialError(ctx, c, err)
 		},
 	})
 	out.flush()
@@ -248,12 +307,63 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	return err
 }
 
+// runEnvCreate runs the create req of the entry key with send, and waits for
+// its end. When the kits of the sandbox need an approval, it asks as sandpit
+// create does (runKitOp). It returns the last operation, or nil when no
+// create started.
+func (a *app) runEnvCreate(ctx context.Context, c *client.Client, key string, req *api.SandboxCreate, send func() (*api.Operation, error)) (*api.Operation, error) {
+	kits := a.requestKits(ctx, c, *req)
+	run := func() (*api.Operation, bool, error) {
+		op, err := send()
+		if err != nil {
+			return nil, false, err
+		}
+		var done *api.Operation
+		asked := false
+		if len(kits) > 0 {
+			done, asked, err = a.waitKitOp(ctx, c, op.Id, key, str(req.Name))
+		} else {
+			done, err = a.waitOp(ctx, c, op.Id, key)
+		}
+		if done == nil {
+			done = op
+		}
+		return done, asked, err
+	}
+	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), agent: req.Agent, kits: kits, reject: &req.RejectCapabilities, run: run})
+}
+
+// buildEnvKits builds the kit folders and the Git kits of the creates of the
+// plan, and puts the references of the new kits in the requests. It runs
+// after the user trusted the file, because a build runs the code of the kit
+// in a builder sandbox.
+func (a *app) buildEnvKits(cmd *cobra.Command, plan *envfile.Plan, recreate bool) error {
+	for _, it := range plan.Creates(recreate) {
+		if it.Request.Kits == nil {
+			continue
+		}
+		refs := *it.Request.Kits
+		for i, k := range refs {
+			if !needsKitBuild(k.Ref) {
+				continue
+			}
+			built, err := a.folderKit(cmd, k)
+			if err != nil {
+				return err
+			}
+			refs[i] = built
+		}
+	}
+	return nil
+}
+
 // envDown runs "sandpit env down".
 func (a *app) envDown(cmd *cobra.Command, keys []string, o envDownFlags) error {
 	if err := a.refuseRemoteEnv(cmd); err != nil {
 		return err
 	}
-	f, err := a.loadEnvFile(cmd, o.file, keys)
+	o.lookup = true
+	f, err := a.loadEnvFile(cmd, &o.envFileFlags, keys)
 	if err != nil {
 		return err
 	}
@@ -268,9 +378,9 @@ func (a *app) envDown(cmd *cobra.Command, keys []string, o envDownFlags) error {
 	out.flush()
 	switch {
 	case errors.Is(err, envfile.ErrDeclined):
-		return &cmdError{msg: "cancelled"}
+		return errDeclined
 	case errors.Is(err, envfile.ErrNeedInput):
-		return &sandpitError{msg: err.Error(), hint: "Run: " + envCommand("down", f, o.file != "", keys, "--rm --yes", false)}
+		return &sandpitError{msg: err.Error(), hint: "Run: " + envCommand("down", f, o.file != "", keys, o.hint("--rm --yes"), false)}
 	}
 	if res != nil {
 		if perr := a.printEnvResult(f, res); perr != nil && err == nil {
@@ -280,13 +390,17 @@ func (a *app) envDown(cmd *cobra.Command, keys []string, o envDownFlags) error {
 	return err
 }
 
-// loadEnvFile finds and loads the environment file: file, else
+// loadEnvFile finds and loads the environment file: o.file, else
 // sandpit.yaml in the current folder or in a parent folder. It checks that
 // the file has the entries keys.
-func (a *app) loadEnvFile(cmd *cobra.Command, file string, keys []string) (*envfile.File, error) {
+func (a *app) loadEnvFile(cmd *cobra.Command, o *envFileFlags, keys []string) (*envfile.File, error) {
+	opts, err := o.load(cmd)
+	if err != nil {
+		return nil, err
+	}
 	var path string
-	if file != "" {
-		p, err := a.absPath(file)
+	if o.file != "" {
+		p, err := a.absPath(o.file)
 		if err != nil {
 			return nil, err
 		}
@@ -302,14 +416,18 @@ func (a *app) loadEnvFile(cmd *cobra.Command, file string, keys []string) (*envf
 		}
 		p, err := envfile.Find(wd, home)
 		if errors.Is(err, envfile.ErrNotFound) {
-			return nil, &sandpitError{msg: err.Error(), hint: "Make a sandpit.yaml file in the folder of the project, or give the file with -f FILE."}
+			give := "--file FILE"
+			if f := cmd.Flags().ShorthandLookup("f"); f != nil && f.Name == "file" {
+				give = "-f FILE"
+			}
+			return nil, &sandpitError{msg: err.Error(), hint: "Make the file with sandpit init in the folder of the project, or give the file with " + give + "."}
 		}
 		if err != nil {
 			return nil, &sandpitError{msg: err.Error()}
 		}
 		path = p
 	}
-	f, err := envfile.Load(path)
+	f, err := envfile.LoadWith(path, opts)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, &sandpitError{msg: fmt.Sprintf("the environment file %s does not exist", path)}
 	}
@@ -322,6 +440,19 @@ func (a *app) loadEnvFile(cmd *cobra.Command, file string, keys []string) (*envf
 		}
 	}
 	return f, nil
+}
+
+// warnTrackedLocal shows a warning when Git tracks the local file of f. The
+// values of one person are not for the other persons of the project.
+func (a *app) warnTrackedLocal(ctx context.Context, f *envfile.File) {
+	if f.Local == "" {
+		return
+	}
+	// With no git and with no work tree, there is nothing to tell.
+	if tracked, err := workspace.IsTracked(ctx, f.Local); err == nil && tracked {
+		a.warnf("Git tracks %s, a file for your own values. Run: git rm --cached %s. Then add %s to .gitignore.",
+			clean(f.Local), shellquote.Word(f.Local), clean(filepath.Base(f.Local)))
+	}
 }
 
 // envError returns an error of NewPlan. An error of the daemon keeps its
@@ -379,10 +510,10 @@ func (p envPrompter) Secret(ctx context.Context, prompt string) (string, error) 
 	return string(bytes.TrimSpace(b)), nil
 }
 
-// askYesNo asks a yes or no question on stderr and reads the answer from
-// stdin. The read runs in a goroutine, so that Ctrl-C stops the wait.
-func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
-	fmt.Fprintf(a.errOut, "%s [y/N] ", clean(question))
+// readAnswer is readLine for a context of signalContext. The read runs in a
+// goroutine, so that Ctrl-C stops the wait. The error is then the one of the
+// context.
+func (a *app) readAnswer(ctx context.Context) (string, error) {
 	type result struct {
 		ans string
 		err error
@@ -392,18 +523,27 @@ func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
 		ans, err := a.readLine()
 		ch <- result{ans, err}
 	}()
-	var r result
 	select {
-	case r = <-ch:
+	case r := <-ch:
+		return r.ans, r.err
 	case <-ctx.Done():
-		fmt.Fprintln(a.errOut)
-		return false, ctx.Err()
+		return "", ctx.Err()
 	}
-	if r.err != nil {
+}
+
+// askYesNo asks a yes or no question on stderr and reads the answer from
+// stdin.
+func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
+	fmt.Fprintf(a.errOut, "%s [y/N] ", clean(question))
+	ans, err := a.readAnswer(ctx)
+	if err != nil {
 		fmt.Fprintln(a.errOut)
-		return false, &cmdError{msg: "no answer: " + r.err.Error()}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, &cmdError{msg: "no answer: " + err.Error()}
 	}
-	switch strings.ToLower(r.ans) {
+	switch strings.ToLower(ans) {
 	case "y", "yes":
 		return true, nil
 	}
@@ -451,6 +591,15 @@ func (a *app) readNoEcho(ctx context.Context, prompt string) ([]byte, error) {
 		return nil, &cmdError{msg: "read the secret: " + r.err.Error()}
 	}
 	return r.b, nil
+}
+
+// readKey is readNoEcho for a command that does not handle Ctrl-C itself.
+// Ctrl-C and SIGTERM give context.Canceled, and so the exit code of the
+// signal, after the terminal has its echo again.
+func (a *app) readKey(ctx context.Context, prompt string) ([]byte, error) {
+	ctx, stop := a.signalContext(ctx)
+	defer stop()
+	return a.readNoEcho(ctx, prompt)
 }
 
 // envOutput shows the progress of env up and env down on stderr. The
@@ -566,7 +715,10 @@ func planAction(it *envfile.Item, recreate bool) string {
 // printEnvPlan writes the plan of a file for the user.
 func (a *app) printEnvPlan(w io.Writer, p *envfile.Plan, trust string, recreate bool) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Plan for %s (%s):\n", clean(p.File.Path), trustText(trust))
+	fmt.Fprintf(&b, "Plan for %s (%s):\n", clean(p.File.Title()), trustText(trust))
+	if args := p.File.ArgsText(); args != "" {
+		fmt.Fprintf(&b, "Arguments: %s\n", oneLine(args))
+	}
 	marked := false
 	for _, it := range p.Items {
 		b.WriteString("\n")
@@ -587,27 +739,21 @@ func (a *app) printEnvPlan(w io.Writer, p *envfile.Plan, trust string, recreate 
 		default:
 			fmt.Fprintf(&b, "%s: no change to the sandbox %s\n", it.Key, name)
 		}
-		shown := map[string]bool{}
-		for _, ch := range it.Changes() {
-			mark := "-"
-			if ch.Sensitive {
-				mark, marked = "!", true
-			}
-			fmt.Fprintf(&b, "  %s %s\n", mark, oneLine(ch.Text))
-			shown[ch.Text] = true
-		}
-		var extra []string
-		for _, s := range it.Sensitive {
-			if !shown[s] {
-				extra = append(extra, s)
+		show := func(list []envfile.Change) {
+			for _, ch := range list {
+				mark := "-"
+				if ch.Sensitive {
+					mark, marked = "!", true
+				}
+				fmt.Fprintf(&b, "  %s %s\n", mark, oneLine(ch.Text))
 			}
 		}
-		if len(extra) > 0 {
-			b.WriteString("  The entry gives the sandbox these items:\n")
-			for _, s := range extra {
-				fmt.Fprintf(&b, "  ! %s\n", oneLine(s))
+		show(it.Changes())
+		if details := it.Details(); len(details) > 0 {
+			if it.Sandbox != nil {
+				b.WriteString("  The entry gives the sandbox these items:\n")
 			}
-			marked = true
+			show(details)
 		}
 		for _, warn := range it.Warnings {
 			fmt.Fprintf(&b, "  Warning: %s\n", oneLine(warn))
@@ -624,6 +770,9 @@ func (a *app) printEnvPlan(w io.Writer, p *envfile.Plan, trust string, recreate 
 type envPlanJSON struct {
 	// File is the absolute path of the environment file.
 	File string `json:"file"`
+	// LocalFile is the absolute path of the local file that is merged into
+	// the file, or empty.
+	LocalFile string `json:"local_file,omitempty"`
 	// Trust is new, changed, trusted or unknown.
 	Trust string `json:"trust"`
 	// Digest is the digest that the trust store keeps for the file.
@@ -640,10 +789,13 @@ type envPlanItemJSON struct {
 	// Action is create, update, start, none or recreate.
 	Action string `json:"action"`
 	// FoundBy is labels, name or workspace.
-	FoundBy        string              `json:"found_by,omitempty"`
-	Changes        []envChangeJSON     `json:"changes"`
-	Drift          []envDriftJSON      `json:"drift,omitempty"`
-	Sensitive      []string            `json:"sensitive,omitempty"`
+	FoundBy   string          `json:"found_by,omitempty"`
+	Changes   []envChangeJSON `json:"changes"`
+	Drift     []envDriftJSON  `json:"drift,omitempty"`
+	Sensitive []string        `json:"sensitive,omitempty"`
+	// Settings are the other parts of the entry, for example the template
+	// and the env variables.
+	Settings       []envChangeJSON     `json:"settings,omitempty"`
 	MissingSecrets []string            `json:"missing_secrets,omitempty"`
 	Warnings       []string            `json:"warnings,omitempty"`
 	Secrets        []envSecretPlanJSON `json:"secrets,omitempty"`
@@ -683,7 +835,7 @@ type envSecretPlanJSON struct {
 
 // envPlanJSONOf returns the JSON form of a plan.
 func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
-	out := envPlanJSON{File: p.File.Path, Trust: trust, Digest: p.Digest, Items: []envPlanItemJSON{}}
+	out := envPlanJSON{File: p.File.Path, LocalFile: p.File.Local, Trust: trust, Digest: p.Digest, Items: []envPlanItemJSON{}}
 	for _, it := range p.Items {
 		j := envPlanItemJSON{
 			Key:            it.Key,
@@ -697,6 +849,9 @@ func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
 		}
 		if it.Sandbox != nil {
 			j.State = string(it.Sandbox.State)
+		}
+		for _, ch := range it.Settings {
+			j.Settings = append(j.Settings, envChangeJSON{Text: ch.Text, Sensitive: ch.Sensitive})
 		}
 		for _, ch := range it.Changes() {
 			j.Changes = append(j.Changes, envChangeJSON{Text: ch.Text, Sensitive: ch.Sensitive})
@@ -756,21 +911,21 @@ func (a *app) printEnvResult(f *envfile.File, res *envfile.Result) error {
 	return t.flush()
 }
 
-// shellWord returns s as one word for a POSIX shell.
-func shellWord(s string) string { return termtext.ShellWord(s) }
-
 // envCommand returns the command line of env up or env down with the
 // extra flags, for a hint. It has -f FILE when the user gave a file.
 func envCommand(verb string, f *envfile.File, withFile bool, keys []string, extra string, recreate bool) string {
-	parts := []string{"sandpit", "env", verb, extra}
+	parts := []string{"sandpit", "env", verb}
+	if extra != "" {
+		parts = append(parts, extra)
+	}
 	if recreate {
 		parts = append(parts, "--recreate")
 	}
 	if withFile {
-		parts = append(parts, "-f", shellWord(f.Path))
+		parts = append(parts, "-f", shellquote.Word(f.Path))
 	}
 	for _, k := range keys {
-		parts = append(parts, shellWord(k))
+		parts = append(parts, shellquote.Word(k))
 	}
 	return strings.Join(parts, " ")
 }

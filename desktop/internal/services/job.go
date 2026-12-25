@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
@@ -30,14 +29,14 @@ const (
 	maxFinishedJobs = 20
 	// maxJobDetail is the longest progress text of a job in bytes.
 	maxJobDetail = 256
-	// jobPoll is the time between two looks at the daemon operation or at
-	// the build of a job.
+	// jobPoll is the time between two looks at the daemon operation of a
+	// job.
 	jobPoll = 500 * time.Millisecond
 	// jobCall is the longest time of one call of a job that must also run
 	// when the user cancelled the job.
 	jobCall = 30 * time.Second
 	// jobStop is the longest time that a cancelled job waits until the
-	// build or the sandbox is gone.
+	// sandbox is gone.
 	jobStop = 2 * time.Minute
 	// maxPollFails is the most polls in a row that can fail because the
 	// daemon does not answer, for example while it starts again.
@@ -55,8 +54,7 @@ type JobKind string
 const (
 	// JobSandbox makes a sandbox, and first the template that it needs.
 	JobSandbox JobKind = "sandbox"
-	// JobBuild builds an official agent template, and first downloads the
-	// base image.
+	// JobBuild builds an official agent template on the newest base image.
 	JobBuild JobKind = "build"
 	// JobPull downloads a template.
 	JobPull JobKind = "pull"
@@ -69,7 +67,8 @@ type JobPhase string
 const (
 	// PhaseDownload downloads the base image or the template.
 	PhaseDownload JobPhase = "download"
-	// PhaseBuild builds the official agent template.
+	// PhaseBuild builds the official agent template: the daemon downloads
+	// the files of the agent and adds them to the base image.
 	PhaseBuild JobPhase = "build"
 	// PhaseCreate makes and starts the sandbox.
 	PhaseCreate JobPhase = "create"
@@ -112,8 +111,8 @@ func (n NetworkAccess) rule(name string) api.PolicyRuleCreate {
 	return api.PolicyRuleCreate{Decision: d, Kind: api.Network, Hosts: []string{allHosts}, Sandbox: &name}
 }
 
-// Job is the state of a job of the app. The texts come from the daemon, a
-// registry and a builder sandbox: show them only as text.
+// Job is the state of a job of the app. The texts come from the daemon and
+// a registry: show them only as text.
 type Job struct {
 	ID   string  `json:"id"`
 	Kind JobKind `json:"kind"`
@@ -125,17 +124,13 @@ type Job struct {
 	// that runs now, or the one in which the job ended.
 	Phases []JobPhase `json:"phases"`
 	Phase  JobPhase   `json:"phase"`
-	// Detail is the last progress text of the daemon or of the build.
+	// Detail is the last progress text of the daemon.
 	Detail string `json:"detail,omitempty"`
 	// DoneBytes and TotalBytes tell how far a download is. TotalBytes is 0
 	// when the daemon does not tell it: at the start and the end of the
 	// phase, and always with a daemon of an old version.
 	DoneBytes  int64 `json:"done_bytes"`
 	TotalBytes int64 `json:"total_bytes"`
-	// Step and Steps are the step of the build that runs, and the number of
-	// the steps. They are 0 when the build did not tell them.
-	Step  int `json:"step"`
-	Steps int `json:"steps"`
 	// Agent, Folder and Mode are values of the create request.
 	Agent  string `json:"agent,omitempty"`
 	Folder string `json:"folder,omitempty"`
@@ -147,8 +142,6 @@ type Job struct {
 	// Official is the name of its official agent template, or empty.
 	Template string `json:"template,omitempty"`
 	Official string `json:"official,omitempty"`
-	// Build is the ID of the build for TemplateService.BuildLog, or empty.
-	Build string `json:"build,omitempty"`
 	// Sandbox is the ID of the sandbox when the daemon has it.
 	Sandbox string `json:"sandbox,omitempty"`
 	// Started tells that the sandbox of the request runs at the end.
@@ -156,11 +149,16 @@ type Job struct {
 	// Reused tells that the daemon had a sandbox for this agent and folder
 	// already, so the job made no new one.
 	Reused bool `json:"reused"`
+	// Continue tells that the new sandbox has a conversation of the history,
+	// and that its agent does not run yet: open the agent session with
+	// TerminalService.Continue.
+	Continue bool `json:"continue"`
 	// Cancelling tells that the user cancelled the job, and that the job
 	// removes what it made.
 	Cancelling bool `json:"cancelling"`
 	// Note is a text for the user about the end of the job, for example
-	// that the daemon continues a download.
+	// that the daemon continues a download, or that it used another base
+	// image.
 	Note string `json:"note,omitempty"`
 	// Error tells why the job failed.
 	Error      *Error     `json:"error,omitempty"`
@@ -183,21 +181,21 @@ var (
 // user opens another screen or when the page loads again. Each change of a
 // job goes to the front end as the event EventJob.
 //
-// The daemon does not build templates, so the job does what "sandpit run"
-// does: it downloads the base image, builds the official agent template
-// with the CLI, and makes the sandbox.
+// The daemon does the work, also the build of an official agent template: a
+// job follows an operation of the daemon and shows its progress.
 type JobService struct {
 	d    *Deps
 	jobs *jobs
 }
 
 // CreateSandbox starts a job that makes a sandbox. It returns when the
-// daemon accepted the request, or when only the official agent template is
-// missing. Every other problem of the request, for example a folder that
-// does not exist, is an error here, so that the user can correct the
-// request before a long download.
+// daemon accepted the request. Each problem of the request, for example a
+// folder that does not exist, is an error here, so that the user can correct
+// the request before a long download.
 //
-// A host path of the request can start with "~", for the home folder.
+// A host path of the request can start with "~", for the home folder. As
+// SandboxService.Create, CreateSandbox asks the user in a native dialog
+// before the sandbox gets a folder with private data.
 //
 // network is NetworkDefault, or gives the new sandbox a network rule of its
 // own before its first start. A create of a sandbox that exists already does
@@ -205,11 +203,11 @@ type JobService struct {
 //
 // When a job with the same request runs, CreateSandbox returns that job.
 func (s *JobService) CreateSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*Job, error) {
-	return s.jobs.createSandbox(ctx, req, network)
+	return s.jobs.createSandbox(ctx, req, network, "")
 }
 
 // BuildTemplate starts a job that builds the official agent template name,
-// for example claude-code.
+// for example claude-code, on the newest base image.
 func (s *JobService) BuildTemplate(ctx context.Context, name string) (*Job, error) {
 	return s.jobs.buildTemplate(ctx, name)
 }
@@ -223,7 +221,7 @@ func (s *JobService) PullTemplate(ctx context.Context, ref string) (*Job, error)
 // of their start.
 func (s *JobService) List(context.Context) []Job { return s.jobs.list() }
 
-// Cancel cancels a job. The job then stops the download or the build, or
+// Cancel cancels a job. The job then stops the operation of the daemon, or
 // removes the new sandbox, and ends in the state cancelled. It never
 // removes a sandbox that the daemon had before the job. Cancel of a
 // finished job does nothing.
@@ -249,9 +247,8 @@ func (s *JobService) ServiceShutdown() error {
 
 // jobs runs the jobs.
 type jobs struct {
-	d      *Deps
-	builds *builds
-	poll   time.Duration
+	d    *Deps
+	poll time.Duration
 	// life ends when the app ends.
 	life context.Context
 	end  context.CancelFunc
@@ -267,9 +264,6 @@ type jobs struct {
 	starting map[*place]bool
 	seq      int
 	rev      int64
-	// making holds the templates that a job makes now, by reference. The
-	// channel closes when the job stops to make it.
-	making map[string]chan struct{}
 	// seen holds the IDs of the sandboxes that a create of this app run
 	// gave.
 	seen map[string]bool
@@ -292,6 +286,9 @@ type jobKey struct {
 	// request and network are the values of a JobSandbox.
 	request api.SandboxCreate
 	network NetworkAccess
+	// history is the ID of the conversation that the new sandbox gets, or
+	// empty (HistoryService.ContinueInNew).
+	history string
 }
 
 // same tells if two jobs do the same work. A second click on Create, or the
@@ -310,11 +307,8 @@ type place struct {
 	err   error
 }
 
-func newJobs(d *Deps, b *builds) *jobs {
-	s := &jobs{
-		d: d, builds: b, poll: jobPoll, m: map[string]*job{}, starting: map[*place]bool{},
-		making: map[string]chan struct{}{}, seen: map[string]bool{},
-	}
+func newJobs(d *Deps) *jobs {
+	s := &jobs{d: d, poll: jobPoll, m: map[string]*job{}, starting: map[*place]bool{}, seen: map[string]bool{}}
 	s.life, s.end = context.WithCancel(context.Background())
 	return s
 }
@@ -562,7 +556,7 @@ func (s *jobs) retry(ctx context.Context, id string) (*Job, error) {
 	var next *Job
 	switch info.Kind {
 	case JobSandbox:
-		next, err = s.createSandbox(ctx, key.request, key.network)
+		next, err = s.createSandbox(ctx, key.request, key.network, key.history)
 	case JobBuild:
 		next, err = s.buildTemplate(ctx, info.Official)
 	default:
@@ -626,7 +620,9 @@ func checkCreate(req api.SandboxCreate, network NetworkAccess) error {
 	return invalidf("the network access must be allow-all, deny-all or empty")
 }
 
-func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*Job, error) {
+// createSandbox starts a JobSandbox. The new sandbox gets the conversation
+// history of the history, when it is not empty.
+func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess, history string) (*Job, error) {
 	if err := checkCreate(req, network); err != nil {
 		return nil, err
 	}
@@ -634,13 +630,15 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network
 	if err != nil {
 		return nil, err
 	}
-	key := jobKey{kind: JobSandbox, request: req, network: network}
-	return s.begin(ctx, key, func() (Job, func(*job) error, error) { return s.prepareCreate(ctx, req, network) })
+	// Only the user can accept a folder with private data (Deps.createSandbox).
+	req.AllowSensitiveFolders = nil
+	key := jobKey{kind: JobSandbox, request: req, network: network, history: history}
+	return s.begin(ctx, key, func() (Job, func(*job) error, error) { return s.prepareCreate(ctx, req, network, history) })
 }
 
-// prepareCreate makes the sandbox of a JobSandbox, or finds that its
-// official agent template is missing. It returns the job.
-func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (Job, func(*job) error, error) {
+// prepareCreate makes the sandbox of a JobSandbox. It returns the job. A
+// sandbox that existed before does not get the conversation history.
+func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network NetworkAccess, history string) (Job, func(*job) error, error) {
 	// The image of a sandbox with kits comes from its workload kit.
 	var need templateNeed
 	var host *hostTemplates
@@ -649,7 +647,7 @@ func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network
 		if err != nil {
 			return Job{}, nil, err
 		}
-		host, need = h, h.need(req.Agent, str(req.Template))
+		host, need = h, h.need(req.Agent, str(req.Template), req.Display != nil)
 	}
 	info := Job{
 		Agent: cleanText(req.Agent, 128), Folder: cleanText(str(req.Workspace), 4096), Name: cleanText(str(req.Name), 256),
@@ -658,32 +656,48 @@ func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network
 	if req.Mode != nil {
 		info.Mode = cleanText(string(*req.Mode), 32)
 	}
-	if need.build != nil {
-		info.Official = need.build.Name
-	}
-	// The daemon checks the request before it looks for the official agent
-	// template. So a create that cannot work fails here, and not after the
-	// build.
+	info.Official = need.official
 	made, err := s.makeSandbox(ctx, req, network)
-	switch {
-	case err == nil:
-		if need.state == TemplateDownload && !made.reused {
-			info.Phases = append(info.Phases, PhaseDownload)
+	if err != nil {
+		if need.state == TemplateBuild && AsError(err).Code == CodeNotFound {
+			err = s.oldDaemon(ctx, err)
 		}
-	case need.state == TemplateBuild && AsError(err).Code == CodeNotFound:
-		if !host.has(host.base) {
+		return Job{}, nil, err
+	}
+	if made.reused && history != "" {
+		return Job{}, nil, &Error{Code: CodeConflict, Message: "you have a sandbox for this agent and this folder already",
+			Hint: "Give the new sandbox a name, or copy the conversation to the sandbox that exists."}
+	}
+	switch {
+	case made.reused:
+	case need.state == TemplateDownload:
+		info.Phases = append(info.Phases, PhaseDownload)
+	case need.state == TemplateBuild:
+		if !host.hasBase(need.base) {
 			info.Phases = append(info.Phases, PhaseDownload)
 		}
 		info.Phases = append(info.Phases, PhaseBuild)
-	default:
-		return Job{}, nil, err
 	}
 	info.Phases = append(info.Phases, PhaseCreate)
 	if p := str(req.Workspace); p != "" {
 		// The list is only a help for the next sandbox.
 		_ = s.d.Recent.Add(p)
 	}
-	return info, func(j *job) error { return s.runCreate(j, host, need, made) }, nil
+	return info, func(j *job) error { return s.runCreate(j, made) }, nil
+}
+
+// oldDaemon returns the error of a daemon of an earlier version, which
+// cannot make the official agent templates, or err for another daemon.
+func (s *jobs) oldDaemon(ctx context.Context, err error) error {
+	info, ierr := s.d.Client.SystemInfo(ctx)
+	if ierr != nil || info.Features != nil && slices.Contains(*info.Features, api.FeatureOfficialTemplates) {
+		return err
+	}
+	return &Error{
+		Code:    CodeNotImplemented,
+		Message: "the daemon is of an earlier version and cannot make the template of the agent",
+		Hint:    "Restart the daemon in Settings. The sandboxes keep running.",
+	}
 }
 
 // beforeRules returns the request that makes the sandbox. A sandbox that
@@ -717,9 +731,11 @@ func (s *jobs) makeSandbox(ctx context.Context, req api.SandboxCreate, network N
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	ctx, cancel := callContext(ctx)
-	defer cancel()
-	op, err := s.d.Client.CreateSandbox(ctx, beforeRules(req, network))
+	op, err := s.d.createSandbox(ctx, beforeRules(req, network), func(req api.SandboxCreate) (*api.Operation, error) {
+		ctx, cancel := callContext(ctx)
+		defer cancel()
+		return s.d.Client.CreateSandbox(ctx, req)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -734,19 +750,8 @@ func (s *jobs) makeSandbox(ctx context.Context, req api.SandboxCreate, network N
 	return made, nil
 }
 
-// runCreate runs a JobSandbox. made is the sandbox, or nil when the official
-// agent template of need is missing.
-func (s *jobs) runCreate(j *job, host *hostTemplates, need templateNeed, made *madeSandbox) error {
-	if made == nil {
-		if err := s.makeTemplate(j, host.base, need, false); err != nil {
-			return err
-		}
-		s.phase(j, PhaseCreate)
-		var err error
-		if made, err = s.makeSandbox(j.ctx, j.key.request, j.key.network); err != nil {
-			return err
-		}
-	}
+// runCreate runs a JobSandbox. made is the sandbox.
+func (s *jobs) runCreate(j *job, made *madeSandbox) error {
 	err := s.finishCreate(j, made)
 	if !errors.Is(context.Cause(j.ctx), errJobCancelled) {
 		return err
@@ -802,12 +807,32 @@ func (s *jobs) finishCreate(j *job, made *madeSandbox) error {
 			return err
 		}
 	}
+	if j.key.history != "" {
+		if err := s.addConversation(j, made); err != nil {
+			return err
+		}
+	}
 	if sb := end.Sandbox; sb != nil {
 		s.update(j, func(i *Job) {
 			i.Name = cleanText(sb.Name, 256)
 			i.Sandbox = cleanText(sb.Id, 256)
 		})
 	}
+	return nil
+}
+
+// addConversation copies the conversation of the job from the history to its
+// new sandbox. The user asked for a sandbox with this conversation, so the
+// sandbox does not stay when the copy fails.
+func (s *jobs) addConversation(j *job, made *madeSandbox) error {
+	if err := s.d.Client.RestoreHistory(j.ctx, j.key.history, made.id); err != nil {
+		if j.ctx.Err() == nil && s.removeSandbox(made.id) != nil {
+			s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the new sandbox. Remove it in Sandboxes." })
+		}
+		e := AsError(err)
+		return &Error{Code: e.Code, Message: "cannot copy the conversation to the new sandbox: " + e.Message, Hint: e.Hint}
+	}
+	s.update(j, func(i *Job) { i.Continue = true })
 	return nil
 }
 
@@ -924,17 +949,25 @@ func (s *jobs) buildTemplate(ctx context.Context, name string) (*Job, error) {
 		if err != nil {
 			return Job{}, nil, err
 		}
-		ref, err := t.Ref(h.base)
-		if err != nil {
-			return Job{}, nil, invalidf("the base image of the settings is not valid: %v", err)
+		need := h.need(t.Agent, "", false)
+		if need.official != t.Name {
+			// The settings have another template for the agent. The daemon
+			// makes the official one on the base image of the settings.
+			need = templateNeed{base: h.base, official: t.Name}
+			need.ref, _ = t.Ref(h.base)
 		}
-		info := Job{Agent: t.Agent, Template: ref, Official: t.Name}
-		if !h.has(h.base) {
+		info := Job{Agent: t.Agent, Template: cleanText(need.ref, 1024), Official: t.Name}
+		if !h.hasBase(need.base) {
 			info.Phases = append(info.Phases, PhaseDownload)
 		}
 		info.Phases = append(info.Phases, PhaseBuild)
-		need := templateNeed{ref: ref, state: TemplateBuild, build: &t}
-		return info, func(j *job) error { return s.makeTemplate(j, h.base, need, true) }, nil
+		ctx, cancel := callContext(ctx)
+		defer cancel()
+		op, err := s.d.Client.MakeAgentTemplate(ctx, t.Agent, "")
+		if err != nil {
+			return Job{}, nil, s.oldDaemon(ctx, err)
+		}
+		return info, func(j *job) error { return s.followPull(j, op) }, nil
 	})
 }
 
@@ -954,74 +987,14 @@ func (s *jobs) pullTemplate(ctx context.Context, ref string) (*Job, error) {
 	})
 }
 
-// makeTemplate makes the official agent template of need: it downloads the
-// base image when the host does not have it, and builds the template with
-// the CLI. Without again, it does nothing when the host has the template.
-// Only one job at a time makes a template; the others wait for it.
-func (s *jobs) makeTemplate(j *job, base string, need templateNeed, again bool) error {
-	unlock, err := s.lockTemplate(j, need.ref)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	h, err := loadHostTemplates(j.ctx, s.d)
-	if err != nil {
-		return err
-	}
-	if !again && h.has(need.ref) {
-		return nil
-	}
-	if !h.has(base) {
-		s.phase(j, PhaseDownload)
-		ctx, cancel := callContext(j.ctx)
-		op, err := s.d.Client.PullTemplate(ctx, base)
-		cancel()
-		if err != nil {
-			return err
-		}
-		if err := s.followPull(j, op); err != nil {
-			return err
-		}
-	}
-	s.phase(j, PhaseBuild)
-	return s.build(j, need.build.Name)
-}
-
-// lockTemplate waits until no other job makes the template ref.
-func (s *jobs) lockTemplate(j *job, ref string) (func(), error) {
-	key := ref
-	if n, err := imageref.Normalise(ref); err == nil {
-		key = n
-	}
-	for {
-		s.mu.Lock()
-		ch, busy := s.making[key]
-		if !busy {
-			ch = make(chan struct{})
-			s.making[key] = ch
-			s.mu.Unlock()
-			return func() {
-				s.mu.Lock()
-				delete(s.making, key)
-				s.mu.Unlock()
-				close(ch)
-			}, nil
-		}
-		s.mu.Unlock()
-		s.update(j, func(i *Job) { i.Detail = "Another job makes this template. This job waits until it ends." })
-		select {
-		case <-ch:
-		case <-j.ctx.Done():
-			return nil, j.ctx.Err()
-		}
-	}
-}
-
 // followPull waits for the end of a template pull. A cancel of the job
 // cancels the pull.
 func (s *jobs) followPull(j *job, op *api.Operation) error {
-	_, err := s.follow(j, op.Id)
+	end, err := s.follow(j, op.Id)
 	if !errors.Is(context.Cause(j.ctx), errJobCancelled) {
+		if err == nil {
+			s.noteWarnings(j, end)
+		}
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), jobCall)
@@ -1036,6 +1009,19 @@ func (s *jobs) followPull(j *job, op *api.Operation) error {
 		}
 	}
 	return errJobCancelled
+}
+
+// noteWarnings shows the warnings of a pull, for example that the registry
+// does not have the base image and that the daemon used another one.
+func (s *jobs) noteWarnings(j *job, op *api.Operation) {
+	if op.Warnings == nil || len(*op.Warnings) == 0 {
+		return
+	}
+	var notes []string
+	for _, w := range *op.Warnings {
+		notes = append(notes, sentence(w))
+	}
+	s.update(j, func(i *Job) { i.Note = cleanText(strings.Join(notes, " "), maxErrorText) })
 }
 
 // errDaemonStopped tells that the daemon stopped and started again while the
@@ -1104,8 +1090,8 @@ func (s *jobs) follow(j *job, opID string) (*api.Operation, error) {
 	}
 }
 
-// showOperation copies the progress of an operation into the job. A create
-// that downloads its template is in the phase PhaseDownload.
+// showOperation copies the progress of an operation into the job, with the
+// phase of the work that the operation does now.
 func (s *jobs) showOperation(j *job, op *api.Operation) {
 	s.update(j, func(i *Job) {
 		i.Detail = cleanText(str(op.Progress), maxJobDetail)
@@ -1113,105 +1099,54 @@ func (s *jobs) showOperation(j *job, op *api.Operation) {
 		if d := op.Download; d != nil && d.TotalBytes > 0 {
 			i.TotalBytes = d.TotalBytes
 			i.DoneBytes = min(max(d.DoneBytes, 0), d.TotalBytes)
-			// The daemon names the layer that started last. Beside the
-			// bytes of all layers, its size only confuses.
-			if strings.HasPrefix(i.Detail, "downloading layer ") {
-				i.Detail = ""
-			}
 		}
-		if op.Kind != api.OperationKindSandboxCreate {
-			return
-		}
-		switch {
-		case i.TotalBytes > 0 && slices.Contains(i.Phases, PhaseDownload):
+		if i.TotalBytes > 0 && !slices.Contains(i.Phases, PhaseDownload) && i.Phase == PhaseBuild {
+			// The registry has a newer base image, or the host lost the image
+			// after the start of the job.
+			i.Phases = append([]JobPhase{PhaseDownload}, i.Phases...)
 			i.Phase = PhaseDownload
-		case i.TotalBytes == 0 && i.Detail != "" && !downloadText.MatchString(i.Detail):
-			i.Phase = PhaseCreate
+		}
+		i.Phase = nextPhase(*i)
+		if i.TotalBytes > 0 {
+			// The job shows the bytes. A second text with the same bytes only
+			// confuses.
+			i.Detail = bytesText.ReplaceAllString(i.Detail, "")
 		}
 	})
 }
 
-// downloadText matches the progress texts of the daemon before and while it
-// downloads a template. A daemon of an old version tells only the texts,
-// not the bytes.
-var downloadText = regexp.MustCompile(`^(pulling|resolved|downloading|copying) `)
-
-// phase starts the next phase of a job.
-func (s *jobs) phase(j *job, p JobPhase) {
-	s.update(j, func(i *Job) {
-		if !slices.Contains(i.Phases, p) {
-			// The host lost the base image after the start of the job.
-			i.Phases = append([]JobPhase{p}, i.Phases...)
-		}
-		i.Phase = p
-		i.Detail = ""
-		i.DoneBytes, i.TotalBytes = 0, 0
-	})
-}
-
-// build builds an official agent template with the CLI. A cancel of the job
-// stops the CLI, which removes its builder sandbox.
-func (s *jobs) build(j *job, name string) error {
-	id, err := s.builds.start(BuildRequest{Official: name})
-	if err != nil {
-		return err
-	}
-	s.update(j, func(i *Job) { i.Build = id })
-	t := time.NewTicker(s.poll)
-	defer t.Stop()
-	done := j.ctx.Done()
-	var giveUp <-chan time.Time
-	for {
-		st, err := s.builds.status(id)
-		if err != nil {
-			return err
-		}
-		s.update(j, func(i *Job) {
-			i.Detail = buildDetail(st.last)
-			i.Step, i.Steps = st.step, st.steps
-		})
-		if st.info.Done {
-			return s.buildError(name, st)
-		}
-		select {
-		case <-t.C:
-		case <-done:
-			done = nil
-			if !errors.Is(context.Cause(j.ctx), errJobCancelled) {
-				// The TemplateService stops the builds at the end of the
-				// app.
-				return j.ctx.Err()
-			}
-			if err := s.builds.cancel(id); err != nil {
-				return err
-			}
-			giveUp = time.After(jobStop)
-		case <-giveUp:
-			s.update(j, func(i *Job) { i.Note = "The build did not stop yet. See Templates for its output." })
-			return errJobCancelled
-		}
-	}
-}
-
-// buildError returns the error of a finished build, or nil.
-func (s *jobs) buildError(name string, st buildStatus) error {
+// nextPhase returns the phase of the job i from its progress. It never goes
+// back: the daemon downloads the base image and the files of the agent at the
+// same time.
+func nextPhase(i Job) JobPhase {
+	next := i.Phase
 	switch {
-	case st.info.Cancelled:
-		return errJobCancelled
-	case st.info.ExitCode == 0 && st.info.Error == "":
-		return nil
+	case i.TotalBytes > 0:
+		next = PhaseDownload
+	case i.Detail == "" || waitText.MatchString(i.Detail):
+	case i.Official != "" && buildText.MatchString(i.Detail):
+		next = PhaseBuild
+	default:
+		next = PhaseCreate
 	}
-	msg, hint := st.info.Error, ""
-	if msg == "" {
-		if l, err := s.builds.log(st.info.ID); err == nil {
-			msg, hint = cliError(l.Lines)
-		}
+	if to := slices.Index(i.Phases, next); to > slices.Index(i.Phases, i.Phase) {
+		return next
 	}
-	if msg == "" {
-		msg = "the build ended with exit code " + strconv.Itoa(st.info.ExitCode)
-	}
-	return &Error{Code: CodeInternal, Message: "cannot build the " + name + " template: " + msg, Hint: buildHint(hint)}
+	return i.Phase
 }
+
+// The progress texts of the daemon for the work on a template. Each other
+// text of a create is about the sandbox.
+var (
+	// waitText is a text before and while the daemon downloads an image. It
+	// does not change the phase. A daemon of an old version tells only the
+	// texts, not the bytes.
+	waitText = regexp.MustCompile(`^(pulling|resolved|downloading (the image|the base image|layer)|copying|making the template|looking for|getting the checksums) `)
+	// buildText is a text of the build of an official agent template.
+	buildText = regexp.MustCompile(`^(using the base image|downloading|the store has|the template does not share|wrote|unpacking|building|built|made|template) `)
+	// bytesText is the text of the daemon for the bytes of an image.
+	bytesText = regexp.MustCompile(`^downloading (the image|the base image|layer)[^;]*(; )?`)
+)
 
 func str(p *string) string {
 	if p == nil {

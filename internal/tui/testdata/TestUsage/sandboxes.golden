@@ -1,0 +1,30 @@
+ [1 Sandboxes]  2 Approvals  3 Network  4 Secrets  5 Templates  6 System  7 Tasks  > Usage     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  SANDBOX    AGENT            REQUESTS  INPUT  OUTPUT  CACHE R  CACHE W  TOTAL          COST
+> shop       claude                 12   1.2k     34k     5.6M        0   5.6M         $1.23
+  old\x1b[2J codex (removed)         3    100       0        0        0    100  subscription
+  TOTAL                             15   1.3k     34k     5.6M        0   5.6M         $1.23
+
+  The costs are estimates, not an invoice.
+  A subscription paid for 100 tokens. They have no price of their own.
+  The traffic of shop to openai is missing. Sandpit reads it only when it holds the credential: see
+  "sandpit secret set openai".
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Tokens and estimated cost in the last 30 days, for each sandbox.
+ ↑/k up • ↓/j down • b group • p time • esc back • ? help • q quit

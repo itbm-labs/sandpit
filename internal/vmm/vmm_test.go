@@ -41,7 +41,7 @@ func testConfig(rootless bool) *vmmconf.Config {
 		Hostname:   "claude-app",
 		RuntimeDir: "/run/user/1000/sandpit/sb/0123456789ab",
 		DataDir:    "/home/me/.local/share/sandpit/sandboxes/0123456789ab",
-		LowerDir:   "/home/me/.local/share/sandpit/templates/rootfs/abc",
+		LowerDirs:  []string{"/home/me/.local/share/sandpit/templates/rootfs/abc"},
 		InitPath:   "/usr/lib/sandpit/sandpit-init",
 		Runsc:      vmmconf.Runsc{Path: "/usr/bin/runsc", Platform: "systrap", ExtraFlags: []string{"--debug"}},
 		Mounts: []backend.Mount{
@@ -68,7 +68,7 @@ func TestBuildSpecRootless(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(s.Process.Args, []string{"/.sandpit/bin/sandpit-init"}) || s.Process.User.UID != 0 || s.Process.Cwd != "/" || s.Process.Terminal {
+	if !reflect.DeepEqual(s.Process.Args, []string{"/.sandpit/bin/sandpit-init", "-conns-fd=3"}) || s.Process.User.UID != 0 || s.Process.Cwd != "/" || s.Process.Terminal {
 		t.Errorf("process %+v", s.Process)
 	}
 	if !slices.Contains(s.Process.Env, "LANG=C.UTF-8") || !slices.Contains(s.Process.Env, defaultPath) {
@@ -119,10 +119,10 @@ func TestBuildSpecRootless(t *testing.T) {
 	}{
 		{"/.sandpit", files, true},
 		{"/.sandpit/bin/sandpit-init", "/usr/lib/sandpit/sandpit-init", true},
-		{"/run/sandpit", c.RuntimeDir + "/guest", false},
 		{"/etc/resolv.conf", files + "/resolv.conf", true},
 		{"/etc/hosts", files + "/hosts", true},
-		{"/home/me/app", "/home/me/app", false},
+		// The workspace has a shadow, so its source is the stage.
+		{"/home/me/app", c.DataDir + "/stage/0", false},
 		{"/ref", "/home/me/ref", true},
 		{"/home/me/app/node_modules", c.DataDir + "/shadow/0", false},
 		{"/var/lib/docker", c.DataDir + "/docker", false},
@@ -142,6 +142,13 @@ func TestBuildSpecRootless(t *testing.T) {
 			t.Errorf("mount %s = %+v", ck.dst, m)
 		}
 	}
+	// The guest gets no folder of the runtime folder of the host. Its agent
+	// gets the connections of the daemon from the helper.
+	for _, m := range s.Mounts {
+		if strings.HasPrefix(m.Source, c.RuntimeDir) {
+			t.Errorf("the guest has a mount of the runtime folder: %+v", m)
+		}
+	}
 	if idx["/.sandpit/bin/sandpit-init"] < idx["/.sandpit"] {
 		t.Error("the init binary is mounted before /.sandpit")
 	}
@@ -153,9 +160,8 @@ func TestBuildSpecRootless(t *testing.T) {
 			t.Errorf("no %s mount", d)
 		}
 	}
-	// The SSH agent socket folder is a small tmpfs of gVisor, so that the
-	// socket is never a socket file on the host. The workspace and the
-	// other mounts come after it and cannot cover it.
+	// The SSH agent socket folder is a small tmpfs of gVisor. The workspace
+	// and the other mounts come after it and cannot cover it.
 	if i, ok := idx[guestproto.SSHAgentSocketDir]; !ok {
 		t.Errorf("no %s mount", guestproto.SSHAgentSocketDir)
 	} else {
@@ -164,8 +170,8 @@ func TestBuildSpecRootless(t *testing.T) {
 		if m.Type != "tmpfs" || m.Source != "tmpfs" || !reflect.DeepEqual(m.Options, want) {
 			t.Errorf("mount %s = %+v", guestproto.SSHAgentSocketDir, m)
 		}
-		if i < idx["/run/sandpit"] || i > idx["/home/me/app"] {
-			t.Errorf("the SSH agent folder is mounted at index %d, not between /run/sandpit and the workspace", i)
+		if i < idx["/.sandpit"] || i > idx["/home/me/app"] {
+			t.Errorf("the SSH agent folder is mounted at index %d, not between /.sandpit and the workspace", i)
 		}
 	}
 	// The folder of the BROWSER shim is a small tmpfs of gVisor too.
@@ -179,8 +185,8 @@ func TestBuildSpecRootless(t *testing.T) {
 		if m.Type != "tmpfs" || m.Source != "tmpfs" || !reflect.DeepEqual(m.Options, want) {
 			t.Errorf("mount %s = %+v", guestproto.BrowserSocketDir, m)
 		}
-		if i < idx["/run/sandpit"] || i > idx["/home/me/app"] {
-			t.Errorf("the BROWSER folder is mounted at index %d, not between /run/sandpit and the workspace", i)
+		if i < idx["/.sandpit"] || i > idx["/home/me/app"] {
+			t.Errorf("the BROWSER folder is mounted at index %d, not between /.sandpit and the workspace", i)
 		}
 	}
 	// The kit folder is a tmpfs of gVisor that only guest root can open.
@@ -192,8 +198,8 @@ func TestBuildSpecRootless(t *testing.T) {
 		if m.Type != "tmpfs" || m.Source != "tmpfs" || !reflect.DeepEqual(m.Options, want) {
 			t.Errorf("mount %s = %+v", guestproto.KitDir, m)
 		}
-		if i < idx["/run/sandpit"] || i > idx["/home/me/app"] {
-			t.Errorf("the kit folder is mounted at index %d, not between /run/sandpit and the workspace", i)
+		if i < idx["/.sandpit"] || i > idx["/home/me/app"] {
+			t.Errorf("the kit folder is mounted at index %d, not between /.sandpit and the workspace", i)
 		}
 	}
 	if _, ok := idx[guestproto.ReviewDir]; ok {
@@ -236,10 +242,10 @@ func TestRunscArgs(t *testing.T) {
 	c.Docker = true
 	got := runscArgs(c)
 	want := []string{
-		"--root=" + c.RuntimeDir + "/runsc", "--platform=systrap", "--network=sandbox", "--host-uds=create",
+		"--root=" + c.RuntimeDir + "/runsc", "--platform=systrap", "--network=sandbox", "--host-uds=none",
 		"--overlay2=none", "--allow-suid", "--ignore-cgroups", "--net-raw", "--allow-packet-socket-write",
 		"--in-sandbox-cgroup=v2", "--debug",
-		"run", "--bundle", c.RuntimeDir + "/bundle", "0123456789ab",
+		"run", "--pass-fd=3:3", "--bundle", c.RuntimeDir + "/bundle", "0123456789ab",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("args\n got %v\nwant %v", got, want)
@@ -535,7 +541,7 @@ func TestBuildSpecReview(t *testing.T) {
 		// The order: the review folder, the view of the upper layer and
 		// the merged view come after the system mounts and before the
 		// extra mounts, and the shadow folders cover the merged view.
-		order := []string{"/run/sandpit", guestproto.BrowserSocketDir, guestproto.KitDir, guestproto.ReviewDir, guestproto.ReviewUpperDir,
+		order := []string{"/.sandpit", guestproto.BrowserSocketDir, guestproto.KitDir, guestproto.ReviewDir, guestproto.ReviewUpperDir,
 			"/home/me/app", "/ref", "/home/me/app/node_modules"}
 		for i := 1; i < len(order); i++ {
 			if idx[order[i-1]] >= idx[order[i]] {
@@ -587,6 +593,28 @@ func runHere(t *testing.T, stdin string, args ...string) (int, []byte) {
 	return code, <-got
 }
 
+// readBatches reads the review batches in data up to the last one. Nothing
+// can come after the last batch.
+func readBatches(t *testing.T, data []byte) []guestproto.ReviewEntry {
+	t.Helper()
+	r := bytes.NewReader(data)
+	var list []guestproto.ReviewEntry
+	for {
+		b, err := guestproto.ReadReviewBatch(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, b.Entries...)
+		if b.Done {
+			break
+		}
+	}
+	if r.Len() != 0 {
+		t.Errorf("%d bytes after the last batch", r.Len())
+	}
+	return list
+}
+
 // TestReviewCommands runs "review-list" and "review-get" in this process.
 // With no sync variable, they do not wait for a user namespace.
 func TestReviewCommands(t *testing.T) {
@@ -611,21 +639,7 @@ func TestReviewCommands(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("review-list gave exit code %d", code)
 	}
-	r := bytes.NewReader(out)
-	var list []guestproto.ReviewEntry
-	for {
-		b, err := guestproto.ReadReviewBatch(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		list = append(list, b.Entries...)
-		if b.Done {
-			break
-		}
-	}
-	if r.Len() != 0 {
-		t.Errorf("%d bytes after the last batch", r.Len())
-	}
+	list := readBatches(t, out)
 	var paths []string
 	for _, e := range list {
 		paths = append(paths, e.Path)
@@ -635,6 +649,15 @@ func TestReviewCommands(t *testing.T) {
 	}
 	if list[0].Opaque != userXattr || list[1].Size != 4 || list[1].SHA256 == "" || list[2].Link != outside {
 		t.Errorf("the entries %+v", list)
+	}
+
+	// A scan has no SHA-256.
+	code, out = runHere(t, "", "review-list", "--src="+upper, "--plan="+plan, "--no-hash")
+	if code != 0 {
+		t.Fatalf("review-list --no-hash gave exit code %d", code)
+	}
+	if scan := readBatches(t, out); len(scan) != 3 || scan[1].Path != "d/f" || scan[1].Size != 4 || scan[1].SHA256 != "" {
+		t.Errorf("the scan %+v", scan)
 	}
 
 	code, out = runHere(t, `["d/f","out","d"]`, "review-get", "--src="+upper, "--plan="+plan)
@@ -961,6 +984,15 @@ func TestMountReview(t *testing.T) {
 	}
 	if fi, err := os.Lstat(filepath.Join(base, "run", vmmconf.ReviewDir)); err != nil || !fi.IsDir() {
 		t.Errorf("the mount point: %v", err)
+	}
+	// The list of the start has the entries after the prune and before the
+	// changes in the merged view.
+	boot, err := os.ReadFile(filepath.Join(base, "data", "review", guestproto.ReviewBootName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list := readBatches(t, boot); len(list) != 1 || list[0].Path != "stale.txt" {
+		t.Errorf("the list of the start: %+v", list)
 	}
 
 	// A new upper folder gets the mode of the workspace. With no prune

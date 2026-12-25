@@ -12,9 +12,19 @@ license = "Apache-2.0"
 # A copy of the LICENSE of the repository. TestSDKLicence checks it.
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
+authors = [{ name = "The Sandpit Authors" }]
+keywords = ["ai-agents", "claude-code", "codex", "coding-agents", "gvisor", "mcp", "microvm", "sandbox"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AnyIO",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
 dependencies = [
@@ -32,6 +42,10 @@ test = [
 ]
 
 [project.urls]
+Homepage = "https://github.com/itbm-labs/sandpit"
+Documentation = "https://github.com/itbm-labs/sandpit/blob/main/docs/sdks.md"
+Issues = "https://github.com/itbm-labs/sandpit/issues"
+Changelog = "https://github.com/itbm-labs/sandpit/blob/main/CHANGELOG.md"
 Source = "https://github.com/itbm-labs/sandpit/tree/main/sdk/python"
 
 [tool.hatch.build.targets.wheel]

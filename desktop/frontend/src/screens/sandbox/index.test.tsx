@@ -37,7 +37,7 @@ describe("Sandbox screen", () => {
     await loaded();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("claude-sandpit");
     expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Running");
-    expect(tabNames()).toEqual(["Terminal", "Overview", "Display", "Network", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Display", "Network", "Checkpoints", "Logs", "Settings"]);
     const settings = screen.getByTestId("tab-settings");
     expect(settings.getAttribute("aria-current")).toBe("page");
     expect(settings.getAttribute("href")).toBe("#/sandboxes/sb-7f3a9c/settings");
@@ -77,7 +77,7 @@ describe("Sandbox screen", () => {
   it("shows the Changes tab with the number of changes for a sandbox in review mode", async () => {
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await loaded();
-    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Changes5", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Changes5", "Checkpoints", "Logs", "Settings"]);
     await waitFor(() => expect(screen.getAllByTestId("change-row").length).toBe(8));
   });
 
@@ -110,7 +110,7 @@ describe("Sandbox screen", () => {
   });
 
   it("tells that a tab is not known", async () => {
-    renderScreen({ id: "sb-7f3a9c", tab: "logs" });
+    renderScreen({ id: "sb-7f3a9c", tab: "files" });
     await loaded();
     expect(screen.getByTestId("unknown-tab")).toBeTruthy();
   });
@@ -120,6 +120,12 @@ describe("Sandbox screen", () => {
     await loaded();
     expect(screen.getByTestId("diff-not-review")).toBeTruthy();
     expect(mockCalls("SandboxService.Diff")).toEqual([]);
+  });
+
+  it("names the command for the changes of a clone", async () => {
+    renderScreen({ id: "sb-c4e512", tab: "diff" });
+    await loaded();
+    expect(screen.getByTestId("diff-not-review").textContent).toContain("run sandpit diff gemini-docs in a terminal");
   });
 
   it("opens the terminal by default and keeps it when another tab shows", async () => {
@@ -186,7 +192,7 @@ describe("Sandbox screen", () => {
     });
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await waitFor(() => expect(screen.getByTestId("diff-unsupported")).toBeTruthy());
-    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Checkpoints", "Logs", "Settings"]);
   });
 
   it("shows the name of the xss scenario as text", async () => {

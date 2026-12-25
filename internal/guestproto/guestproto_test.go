@@ -2,7 +2,9 @@ package guestproto
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"reflect"
@@ -52,6 +54,89 @@ func TestClient(t *testing.T) {
 	}
 	if _, err := c.Call(Request{Op: "nope"}); err == nil || err.Error() != "unknown op" {
 		t.Fatalf("want guest error, got %v", err)
+	}
+}
+
+// silent answers hello, and reads each other request to its end.
+type silent struct {
+	started chan struct{}
+	ended   chan error
+}
+
+func (h silent) Serve(req Request, st net.Conn) {
+	defer st.Close()
+	if req.Op == OpHello {
+		WriteJSON(st, Response{OK: true, Version: Version})
+		return
+	}
+	h.started <- struct{}{}
+	_, err := st.Read(make([]byte, 1))
+	h.ended <- err
+}
+
+// A call whose context ends closes its stream, so that the guest sees that
+// the client has gone.
+func TestClientContext(t *testing.T) {
+	a, b := net.Pipe()
+	h := silent{started: make(chan struct{}, 1), ended: make(chan error, 1)}
+	go Serve(b, h)
+	c, _, err := NewClient(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, call := range []func(context.Context) error{
+		func(ctx context.Context) error { _, err := c.CallContext(ctx, Request{Op: OpExecStart}); return err },
+		func(ctx context.Context) error {
+			_, _, err := c.StreamContext(ctx, Request{Op: OpExecAttach})
+			return err
+		},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		got := make(chan error, 1)
+		go func() { got <- call(ctx) }()
+		<-h.started
+		cancel()
+		select {
+		case err := <-got:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("the call returned %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the call did not return after the end of its context")
+		}
+		select {
+		case err := <-h.ended:
+			if err != io.EOF {
+				t.Errorf("the guest read %v, want EOF", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the guest does not see the end of the call")
+		}
+		if err := call(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("a call with an ended context returned %v", err)
+		}
+	}
+}
+
+// The end of the context after the return does not change the stream.
+func TestStreamAfterContext(t *testing.T) {
+	a, b := net.Pipe()
+	go Serve(b, echo{})
+	c, _, err := NewClient(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	st, _, err := c.StreamContext(ctx, Request{Op: OpFilesGet, Path: "/x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	time.Sleep(20 * time.Millisecond)
+	if data, err := io.ReadAll(st); err != nil || string(data) != "tar-data" {
+		t.Fatalf("read %q, %v", data, err)
 	}
 }
 
@@ -166,6 +251,9 @@ func TestJSONRoundTrip(t *testing.T) {
 		`"shadows":[{"index":0,"guest_path":"/w/node_modules"}],`+
 		`"net":{"mac":"02:00:00:00:00:01","address":"192.168.127.2/30","gateway":"192.168.127.1","mtu":1500},`+
 		`"docker_dir":"/var/lib/docker"}`)
+	roundTrip(t, BootConfig{Mode: BootModeSandbox, BaseSerial: "a", LayersSerial: "b", RWSerial: "c"},
+		`{"mode":"sandbox","base_serial":"a","layers_serial":"b","rw_serial":"c","shares":null,"shadows":null,`+
+			`"net":{"mac":"","address":"","gateway":"","mtu":0},"docker_dir":""}`)
 	roundTrip(t, BootConfig{Mode: BootModeBuild},
 		`{"mode":"build","base_serial":"","rw_serial":"","shares":null,"shadows":null,`+
 			`"net":{"mac":"","address":"","gateway":"","mtu":0},"docker_dir":""}`)
@@ -175,8 +263,8 @@ func TestJSONRoundTrip(t *testing.T) {
 	roundTrip(t, Request{Op: OpDiskBuild, Layers: []Layer{{MediaType: "m", Size: 1}}},
 		`{"op":"disk.build","layers":[{"media_type":"m","size":1}]}`)
 	roundTrip(t, Request{Op: OpSSHAgentAccept}, `{"op":"ssh-agent.accept"}`)
-	roundTrip(t, Response{OK: true, Version: Version, Features: []string{FeatureFSEvents}, Limited: []string{LimitedDockerNetwork}},
-		`{"ok":true,"version":1,"features":["fs-events"],"limited":["docker-network"]}`)
+	roundTrip(t, Response{OK: true, Version: Version, Features: []string{FeatureFSEvents}, Limited: []string{LimitedDockerNetwork}, Boot: "prepare the agent user"},
+		`{"ok":true,"version":1,"features":["fs-events"],"limited":["docker-network"],"boot":"prepare the agent user"}`)
 	// An answer with no features and no limits has no such keys, as the
 	// answer of an older guest agent.
 	roundTrip(t, Response{OK: true, Version: Version}, `{"ok":true,"version":1}`)
@@ -256,7 +344,7 @@ func TestJSONRoundTripNewTypes(t *testing.T) {
 // The new Config fields have snake_case keys, and an older config with no
 // such keys still parses.
 func TestConfigFields(t *testing.T) {
-	cfg := Config{SSHAgent: true, DockerSNAT: true, DockerLegacyIPTables: true}
+	cfg := Config{SSHAgent: true, DockerSNAT: true, DockerLegacyIPTables: true, DockerAnnounce: true, DockerContainerCA: true}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +353,7 @@ func TestConfigFields(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"ssh_agent", "docker_snat", "docker_legacy_iptables"} {
+	for _, k := range []string{"ssh_agent", "docker_snat", "docker_legacy_iptables", "docker_announce", "docker_container_ca"} {
 		if m[k] != true {
 			t.Errorf("key %q is %v, want true", k, m[k])
 		}
@@ -274,14 +362,14 @@ func TestConfigFields(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if !back.SSHAgent || !back.DockerSNAT || !back.DockerLegacyIPTables {
+	if !back.SSHAgent || !back.DockerSNAT || !back.DockerLegacyIPTables || !back.DockerAnnounce || !back.DockerContainerCA {
 		t.Errorf("got %+v after a round trip", back)
 	}
 	var old Config
 	if err := json.Unmarshal([]byte(`{"sandbox_id":"s1","docker":true}`), &old); err != nil {
 		t.Fatal(err)
 	}
-	if old.SSHAgent || old.DockerSNAT || old.DockerLegacyIPTables || !old.Docker {
+	if old.SSHAgent || old.DockerSNAT || old.DockerLegacyIPTables || old.DockerAnnounce || old.DockerContainerCA || !old.Docker {
 		t.Errorf("an older config gives %+v", old)
 	}
 }
@@ -304,6 +392,7 @@ func TestWireValues(t *testing.T) {
 		{BootModeSandbox, "sandbox"},
 		{BootModeBuild, "build"},
 		{DiskSerialBase, "sandpit-base"},
+		{DiskSerialLayers, "sandpit-layers"},
 		{DiskSerialRW, "sandpit-rw"},
 		{FSCreate, "create"},
 		{FSWrite, "write"},
@@ -314,6 +403,10 @@ func TestWireValues(t *testing.T) {
 		{OpReviewList, "review.list"},
 		{OpReviewGet, "review.get"},
 		{FeatureReview, "review"},
+		{FeatureReviewScan, "review-scan"},
+		{OpReviewBoot, "review.boot"},
+		{OpReviewSync, "review.sync"},
+		{FeatureReviewSync, "review-sync"},
 		{ReviewDir, "/run/sandpit-review"},
 		{ReviewUpperDir, "/run/sandpit-review/upper"},
 		{ReviewLowerDir, "/run/sandpit-review/lower"},
@@ -325,6 +418,13 @@ func TestWireValues(t *testing.T) {
 		{ReviewOther, "other"},
 		{OpBrowserAccept, "browser.accept"},
 		{FeatureBrowser, "browser"},
+		{OpAgentState, "agent.state"},
+		{FeatureAgentState, "agent-state"},
+		{AgentStateDir, "/run/sandpit-browser/state"},
+		{AgentStateSocket, "/run/sandpit-browser/state/state.sock"},
+		{AgentStateCommand, "/run/sandpit-browser/state/sandpit-agent-state"},
+		{AgentStateWaiting, "/run/sandpit-browser/state/waiting"},
+		{AgentStateEnv, "SANDPIT_AGENT_STATE"},
 		{OpAgentFiles, "agent.files"},
 		{FeatureAgentFiles, "agent-files"},
 		{BrowserSocketDir, "/run/sandpit-browser"},
@@ -354,6 +454,11 @@ func TestWireValues(t *testing.T) {
 		{FeatureSSHServer, "ssh-server"},
 		{SFTPServerName, "sandpit-sftp-server"},
 		{FeatureAgentFiles2, "agent-files-2"},
+		{FeatureAgentFiles3, "agent-files-3"},
+		{OpAgentEnv, "agent.env"},
+		{FeatureAgentEnv, "agent-env"},
+		{AgentFileRuleDefaults, "defaults"},
+		{AgentFileRuleCreate, "create"},
 		{AgentFileFormatJSON, "json"},
 		{AgentFileFormatTOMLTable, "toml-table"},
 	} {
@@ -372,7 +477,7 @@ func TestWireValues(t *testing.T) {
 		MaxReviewGetPaths != 4096 || MaxReviewPrune != 200000 || MaxReviewHashBytes != 16<<30 {
 		t.Error("a review limit changed")
 	}
-	if MaxBrowserURL != 8<<10 || MaxAgentFiles != 8 || MaxAgentFileSize != 64<<10 || MaxAgentFilePath != 256 {
+	if MaxBrowserURL != 8<<10 || MaxAgentFiles != 8 || MaxAgentFileSize != 64<<10 || MaxAgentFileData != 4<<20 || MaxAgentFileOwned != 16 || MaxAgentFilePath != 256 {
 		t.Error("a BROWSER or agent file limit changed")
 	}
 	if FrameLayerData != 32 || FrameLayerEnd != 33 || MaxLayerData != 256<<10 || MaxLayerData+1 > MaxFrame {

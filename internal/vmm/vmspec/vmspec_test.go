@@ -9,27 +9,28 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 func sample() *VM {
 	return &VM{
 		CPUs:      2,
 		MemoryMiB: 2048,
-		BootDir:   "/data/sandboxes/0123456789ab/guest-files",
-		InitPath:  "/usr/lib/sandpit/sandpit-init",
+		BootDir:   hosttest.Path("/data/sandboxes/0123456789ab/guest-files"),
+		InitPath:  hosttest.Path("/usr/lib/sandpit/sandpit-init"),
 		Disks: []Disk{
-			{ID: "sandpit-base", Path: "/data/templates/disks/abc.ext4", ReadOnly: true},
-			{ID: "sandpit-rw", Path: "/data/sandboxes/0123456789ab/disk.img"},
+			{ID: "sandpit-base", Path: hosttest.Path("/data/templates/disks/abc.ext4"), ReadOnly: true},
+			{ID: "sandpit-rw", Path: hosttest.Path("/data/sandboxes/0123456789ab/disk.img")},
 		},
 		Shares: []Share{
-			{Tag: "m0", Path: "/home/me/app"},
-			{Tag: "m1", Path: "/home/me/ref", ReadOnly: true},
+			{Tag: "m0", Path: hosttest.Path("/home/me/app")},
+			{Tag: "m1", Path: hosttest.Path("/home/me/ref"), ReadOnly: true},
 		},
-		Agent:     Agent{Port: 1024, Socket: "/run/user/1000/sandpit/sb/0123456789ab/agent.sock"},
+		Agent:     Agent{Port: 1024, Socket: hosttest.Path("/run/user/1000/sandpit/sb/0123456789ab/agent.sock")},
 		Net:       &Net{FD: 3, MAC: "5a:94:ef:e4:0c:de"},
-		Console:   Console{FD: 4, Log: "/run/user/1000/sandpit/sb/0123456789ab/vmm.log"},
-		Libkrun:   "/usr/lib/sandpit/libkrun.so.1",
-		Libkrunfw: "/usr/lib/sandpit/libkrunfw.so.5",
+		Console:   Console{FD: 4, Log: hosttest.Path("/run/user/1000/sandpit/sb/0123456789ab/vmm.log")},
+		Libkrun:   hosttest.Path("/usr/lib/sandpit/libkrun.so.1"),
+		Libkrunfw: hosttest.Path("/usr/lib/sandpit/libkrunfw.so.5"),
 	}
 }
 
@@ -46,22 +47,22 @@ func TestValidateSample(t *testing.T) {
 	}
 	// A network socket by path.
 	p := sample()
-	p.Net = &Net{Path: "/run/net.sock", MAC: "02:00:00:00:00:02"}
+	p.Net = &Net{Path: hosttest.Path("/run/net.sock"), MAC: "02:00:00:00:00:02"}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	// A stream network card (OpenVMM): no descriptor and no path.
 	s := sample()
 	s.Net = &Net{Stream: true, MAC: "5a:94:ef:e4:0c:de"}
-	s.Libkrun, s.Libkrunfw, s.Kernel = "", "", "/lib/sandpit/guest/vmlinux"
+	s.Libkrun, s.Libkrunfw, s.Kernel = "", "", hosttest.Path("/lib/sandpit/guest/vmlinux")
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestValidateErrors(t *testing.T) {
-	long := "/" + strings.Repeat("a", MaxPath)
-	sock := "/" + strings.Repeat("s", MaxSocketPath)
+	long := hosttest.Path("/") + strings.Repeat("a", MaxPath)
+	sock := hosttest.Path("/") + strings.Repeat("s", MaxSocketPath)
 	tests := []struct {
 		name string
 		edit func(*VM)
@@ -73,11 +74,11 @@ func TestValidateErrors(t *testing.T) {
 		{"much memory", func(v *VM) { v.MemoryMiB = MaxMemoryMiB + 1 }, "memory"},
 		{"no boot folder", func(v *VM) { v.BootDir = "" }, "boot_dir is empty"},
 		{"relative boot folder", func(v *VM) { v.BootDir = "guest-files" }, "absolute clean"},
-		{"unclean boot folder", func(v *VM) { v.BootDir = "/data/../etc" }, "absolute clean"},
-		{"zero byte", func(v *VM) { v.InitPath = "/usr/lib/sandpit/x\x00y" }, "zero byte"},
+		{"unclean boot folder", func(v *VM) { v.BootDir = hosttest.Path("/data/../etc") }, "absolute clean"},
+		{"zero byte", func(v *VM) { v.InitPath = hosttest.Path("/usr/lib/sandpit/x\x00y") }, "zero byte"},
 		// JSON would change these bytes to U+FFFD, and libkrun refuses them.
-		{"share not UTF-8", func(v *VM) { v.Shares[0].Path = "/home/me/caf\xe9" }, "UTF-8"},
-		{"socket not UTF-8", func(v *VM) { v.Agent.Socket = "/run/\xff.sock" }, "UTF-8"},
+		{"share not UTF-8", func(v *VM) { v.Shares[0].Path = hosttest.Path("/home/me/caf\xe9") }, "UTF-8"},
+		{"socket not UTF-8", func(v *VM) { v.Agent.Socket = hosttest.Path("/run/\xff.sock") }, "UTF-8"},
 		{"long path", func(v *VM) { v.Libkrun = long }, "bytes"},
 		{"relative libkrun", func(v *VM) { v.Libkrun = "libkrun.so.1" }, "libkrun"},
 		{"relative libkrunfw", func(v *VM) { v.Libkrunfw = "./libkrunfw.so.5" }, "libkrunfw"},
@@ -96,7 +97,7 @@ func TestValidateErrors(t *testing.T) {
 		{"relative image", func(v *VM) { v.Disks[0].Path = "disk.img" }, "absolute"},
 		{"many shares", func(v *VM) {
 			for i := range MaxShares {
-				v.Shares = append(v.Shares, Share{Tag: fmt.Sprintf("x%d", i), Path: "/x"})
+				v.Shares = append(v.Shares, Share{Tag: fmt.Sprintf("x%d", i), Path: hosttest.Path("/x")})
 			}
 		}, "shares"},
 		{"empty tag", func(v *VM) { v.Shares[0].Tag = "" }, "bad tag"},
@@ -108,14 +109,14 @@ func TestValidateErrors(t *testing.T) {
 		{"any agent port", func(v *VM) { v.Agent.Port = 1<<32 - 1 }, "vsock port"},
 		{"no agent socket", func(v *VM) { v.Agent.Socket = "" }, "agent.socket is empty"},
 		{"long agent socket", func(v *VM) { v.Agent.Socket = sock }, "too long"},
-		{"net with fd and path", func(v *VM) { v.Net.Path = "/run/net.sock" }, "not both"},
+		{"net with fd and path", func(v *VM) { v.Net.Path = hosttest.Path("/run/net.sock") }, "not both"},
 		{"net with nothing", func(v *VM) { v.Net.FD = 0 }, "give fd or path"},
 		{"net on stderr", func(v *VM) { v.Net.FD = 2 }, "file descriptor"},
 		{"net and console on one fd", func(v *VM) { v.Console.FD = v.Net.FD }, "same descriptor"},
 		{"net with a big fd", func(v *VM) { v.Net.FD = 1 << 40 }, "file descriptor"},
 		{"net with a long path", func(v *VM) { v.Net.FD, v.Net.Path = 0, sock }, "too long"},
 		{"stream net with fd", func(v *VM) { v.Net.Stream = true }, "no fd and no path"},
-		{"stream net with path", func(v *VM) { v.Net.FD, v.Net.Path, v.Net.Stream = 0, "/run/net.sock", true }, "no fd and no path"},
+		{"stream net with path", func(v *VM) { v.Net.FD, v.Net.Path, v.Net.Stream = 0, hosttest.Path("/run/net.sock"), true }, "no fd and no path"},
 		{"stream net with no MAC", func(v *VM) { v.Net.FD, v.Net.Stream, v.Net.MAC = 0, true, "" }, "bad MAC"},
 		{"stream net with gateway MAC", func(v *VM) { v.Net.FD, v.Net.Stream, v.Net.MAC = 0, true, netconf.GatewayMAC }, "gateway"},
 		{"no MAC", func(v *VM) { v.Net.MAC = "" }, "bad MAC"},

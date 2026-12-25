@@ -22,6 +22,11 @@ func (c *fakeClipboard) Text() (string, bool) {
 	return c.text, !c.none
 }
 
+func (c *fakeClipboard) SetText(text string) bool {
+	c.text = text
+	return !c.none
+}
+
 // The shells of a sandbox have numbers. They stay after the user leaves the
 // terminals, and Shells forgets a shell that ended.
 func TestTerminalShells(t *testing.T) {

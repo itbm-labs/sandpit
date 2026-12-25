@@ -22,6 +22,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
@@ -387,7 +388,7 @@ func TestBootShare(t *testing.T) {
 	if err := json.Unmarshal(data, &g); err != nil {
 		t.Fatal(err)
 	}
-	if !g.Docker || len(g.DockerArgs) != 0 || g.DockerSNAT || g.DockerLegacyIPTables {
+	if !g.Docker || len(g.DockerArgs) != 0 || g.DockerSNAT || g.DockerLegacyIPTables || g.DockerAnnounce {
 		t.Errorf("config.json Docker settings: docker %v, args %q, snat %v, legacy %v", g.Docker, g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables)
 	}
 	if g.SandboxID != testID || g.Name != "test-box" || g.Hostname != "test-box" || g.Env["HTTPS_PROXY"] == "" {
@@ -436,6 +437,25 @@ func TestMakeMountPoints(t *testing.T) {
 			t.Errorf("no mount point %s: %v", p, err)
 		}
 	}
+	// The mount point of a shadow file is a file. An existing file stays.
+	if err := os.WriteFile(filepath.Join(ws, ".env"), []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec.Shadows[0].File = true
+	for name, want := range map[string]string{".env": "SECRET", "conf/new.env": ""} {
+		spec.Shadows[0].GuestPath = "/home/me/app/" + name
+		if err := makeMountPoints(spec); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(ws, name)); err != nil || string(b) != want {
+			t.Errorf("the mount point %s = %q, %v; want %q", name, b, err, want)
+		}
+	}
+	spec.Shadows[0].GuestPath = "/home/me/app/web"
+	if err := makeMountPoints(spec); err == nil || !strings.Contains(err.Error(), "is a folder, not a file") {
+		t.Errorf("makeMountPoints of a shadow file on a folder = %v", err)
+	}
+	spec.Shadows[0].File = false
 	// A link on the path of a mount point is refused, also when it
 	// points into the workspace.
 	if err := os.Mkdir(filepath.Join(ws, "real"), 0o755); err != nil {
@@ -1155,6 +1175,60 @@ func TestHelperAbort(t *testing.T) {
 	}
 }
 
+// A template with a layers disk gives the VM a third disk, read-only.
+func TestStartLayersDisk(t *testing.T) {
+	shortTimeouts(t)
+	setMode(t, modeSandbox)
+	d := testDriver(t)
+	killLeftover(t, d)
+	spec := testSpec(t, d)
+	spec.Image.LayersDisk = filepath.Join(t.TempDir(), "layers.ext4")
+	ctx := context.Background()
+	if err := d.Prepare(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(ctx, spec); err == nil || !strings.Contains(err.Error(), "the layers disk") {
+		t.Fatalf("Start with a missing layers disk = %v", err)
+	}
+	if err := os.WriteFile(spec.Image.LayersDisk, make([]byte, 4096), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	// The fake helper checks the serial and the mode of the disk.
+	if err := d.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := vmmconf.Load(filepath.Join(spec.RuntimeDir, vmmconf.ConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(cfg.VM.Disks); n != 3 || cfg.VM.Disks[2].Path != spec.Image.LayersDisk || !cfg.VM.Disks[2].ReadOnly {
+		t.Errorf("vmm.json disks: %+v", cfg.VM.Disks)
+	}
+	if err := d.Stop(ctx, testID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// libkrun has only 11 devices on x86-64, and a layers disk uses one.
+func TestStacksDisks(t *testing.T) {
+	for _, tc := range []struct {
+		kind, arch string
+		mounts     int
+		want       bool
+	}{
+		{vmmconf.KindLibkrun, "amd64", 0, true},
+		{vmmconf.KindLibkrun, "amd64", 2, true},
+		{vmmconf.KindLibkrun, "amd64", 3, false},
+		{vmmconf.KindLibkrun, "arm64", 20, true},
+		{vmmconf.KindVZ, "arm64", 20, true},
+		{vmmconf.KindOpenVMM, "amd64", 20, true},
+	} {
+		if got := stacksDisks(tc.kind, tc.arch, tc.mounts); got != tc.want {
+			t.Errorf("%s on %s with %d mounts: %v, want %v", tc.kind, tc.arch, tc.mounts, got, tc.want)
+		}
+	}
+}
+
 func TestStartNoBaseDisk(t *testing.T) {
 	d := testDriver(t)
 	spec := testSpec(t, d)
@@ -1216,6 +1290,12 @@ func TestInterfaces(t *testing.T) {
 	}
 	if di, ok := drv.(backend.DiskImager); !ok || !di.UsesBaseDisk() {
 		t.Error("the driver is not a DiskImager")
+	}
+	if ds, ok := drv.(backend.DiskStacker); !ok || !ds.StacksDisks(1) {
+		t.Error("the driver is not a DiskStacker")
+	}
+	if _, ok := drv.(templates.LayersDiskBuilder); !ok {
+		t.Error("the driver is not a LayersDiskBuilder")
 	}
 	if g, ok := drv.(backend.DiskGrower); !ok || !g.GrowsDisk() {
 		t.Error("the driver is not a DiskGrower")

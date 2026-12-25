@@ -35,14 +35,16 @@ version: ${DESKTOP_PKG_VERSION}
 version_schema: semver
 section: devel
 priority: optional
-maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
+# The same address as in .goreleaser.yaml.
+maintainer: The Sandpit Authors <itbm-labs@users.noreply.github.com>
 vendor: The Sandpit Authors
 homepage: https://github.com/itbm-labs/sandpit
 license: Apache-2.0
 description: |-
   Desktop app of Sandpit.
   Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
-  isolated sandboxes with a deny-by-default network policy. The desktop
+  isolated sandboxes. The default network policy allows only known hosts,
+  such as model APIs, package registries and code hosts. The desktop
   app shows the sandboxes, the network policy, the secrets and the
   templates of the Sandpit daemon of the user. It asks the user to approve
   network connections and SSH signatures.
@@ -132,6 +134,14 @@ contents:
     file_info:
       mode: 0644
 
+# The same compression as in .goreleaser.yaml. The release job signs the .rpm
+# package later (scripts/package-repository.sh sign).
+deb:
+  compression: zstd:19
+
 rpm:
   summary: Desktop app of Sandpit
   group: Development/Tools
+  # The default is the name of the computer, and then two builds differ.
+  buildhost: sandpit
+  compression: zstd:19

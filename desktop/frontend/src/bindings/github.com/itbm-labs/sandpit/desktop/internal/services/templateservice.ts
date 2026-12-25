@@ -19,8 +19,9 @@ import * as api$0 from "../../../pkg/api/models.js";
 import * as $models from "./models.js";
 
 /**
- * Agents tells for each built-in agent which template a new sandbox uses,
- * and if the host has it.
+ * Agents tells for each agent which template a new sandbox uses, and if the
+ * host has it: the built-in agents, and the agents with an agent file of the
+ * user.
  */
 export function Agents(): $CancellablePromise<$models.AgentTemplates | null> {
     return $Call.ByID(2156302756);

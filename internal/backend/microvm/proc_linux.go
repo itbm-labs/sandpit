@@ -54,10 +54,12 @@ func startProcess(vmmPath string, args []string, logf *os.File, dieWithDaemon bo
 	return cmd, nil
 }
 
-// namespaceHint adds advice to an error of a start in new namespaces.
+// namespaceHint adds advice to an error of a start in new namespaces. Here
+// ENOSPC is the limit of the user for namespaces, and not a full disk, so
+// the error does not keep its kind.
 func namespaceHint(err error) error {
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EUSERS) {
-		return fmt.Errorf("%w; the host does not allow new user and network namespaces for this user", err)
+		return fmt.Errorf("%v; the host does not allow new user and network namespaces for this user", err)
 	}
 	return err
 }

@@ -69,10 +69,15 @@ func TestLifecycle(t *testing.T) {
 
 	// ls shows the running sandbox in the table, with -q and in JSON.
 	r = d.MustRun(t, "ls")
-	if !regexp.MustCompile(`(?m)^NAME\s+AGENT\s+STATE\s+MODE\s+WORKSPACE\s+BACKEND\s+PORTS\s+LAST USED\s+CREATED$`).MatchString(r.Stdout) {
+	// The column ACTIVITY is there only when the daemon knows the state of
+	// an agent, for example "starting (0s)".
+	if !regexp.MustCompile(`(?m)^NAME\s+AGENT\s+STATE(\s+ACTIVITY)?\s+MODE\s+WORKSPACE\s+BACKEND\s+PORTS\s+LAST USED\s+CREATED$`).MatchString(r.Stdout) {
 		t.Errorf("ls has no header:\n%s", r.Stdout)
 	}
 	row := tableRow(r.Stdout, name)
+	if i := slices.Index(row, "direct"); i > 3 && strings.Contains(r.Stdout, " ACTIVITY ") {
+		row = slices.Delete(row, 3, i)
+	}
 	if len(row) < 6 || row[1] != "shell" || row[2] != "running" || row[3] != "direct" || row[4] != ws || row[5] != Backend() {
 		t.Errorf("ls row of %s: %q\n%s", name, row, r.Stdout)
 	}
@@ -292,7 +297,7 @@ func TestPrune(t *testing.T) {
 
 	// With no terminal, prune needs -f.
 	r := d.Run(t, "prune")
-	if r.Code != 1 || !strings.Contains(r.Stderr, "sandpit prune -f") {
+	if r.Code != 125 || !strings.Contains(r.Stderr, "sandpit prune -f") {
 		t.Errorf("prune with no confirmation: %s", r)
 	}
 	if n := len(listJSON(t, d, "-a")); n != 3 {

@@ -10,6 +10,7 @@ import { type api, JobService } from "../../lib/services.ts";
 import { baseImage, officialRef } from "../../mock/data.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
+import { emit } from "../../mock/runtime.ts";
 import SandboxesScreen from "./index.tsx";
 import { agentReadiness, Agents } from "./model.ts";
 
@@ -47,6 +48,7 @@ describe("New sandbox dialog", () => {
     renderScreen();
     const dialog = await openDialog();
     await waitFor(() => expect(card(dialog, "claude").textContent).toContain("Ready"));
+    expect(card(dialog, "claude").textContent).toContain("Anthropic · 2.1.0");
     expect(card(dialog, "codex").textContent).toContain("Ready");
     expect(card(dialog, "gemini").textContent).toContain("First build");
     expect(card(dialog, "shell").textContent).toContain("Ready");
@@ -128,6 +130,8 @@ describe("New sandbox dialog", () => {
     type(dialog, "Disk", "20g");
     type(dialog, "Environment variables", "NODE_ENV=test\nDEBUG=1");
     type(dialog, "Agent arguments", "--continue 'one two'");
+    await waitFor(() => expect(d.getByLabelText("Your own configuration of the agent")).toBeTruthy());
+    type(dialog, "Your own configuration of the agent", "share");
     fireEvent.click(d.getByRole("button", { name: "Add a folder", hidden: true }));
     type(dialog, "Folder 1", "~/docs");
     type(dialog, "Path of folder 1 in the sandbox", "/docs");
@@ -141,7 +145,7 @@ describe("New sandbox dialog", () => {
     fireEvent.click(d.getByLabelText("Let the agent sign with SSH keys of this computer"));
     fireEvent.click(d.getByLabelText(/^deploy/));
     fireEvent.click(d.getByLabelText("Give the agent the MCP servers of Sandpit"));
-    expect(d.getByTestId("advanced-changed").textContent).toBe("(12 changed)");
+    expect(d.getByTestId("advanced-changed").textContent).toBe("(13 changed)");
     fireEvent.click(d.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(window.location.hash).toMatch(/^#\/jobs\/job-/));
     expect(mockCalls("JobService.CreateSandbox").map((c) => c.args)).toEqual([
@@ -155,6 +159,7 @@ describe("New sandbox dialog", () => {
           resources: { cpus: 2, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
           env: { NODE_ENV: "test", DEBUG: "1" },
           agent_args: ["--continue", "one two"],
+          agent_config: true,
           mounts: [
             { source: "~/docs", destination: "/docs", read_only: true },
             { source: "/home/dev/src/new-project", destination: "" },
@@ -345,6 +350,7 @@ describe("the readiness of an agent", () => {
   it("tells about the download of the base image", () => {
     expect(agentReadiness(list({}), "claude")).toMatchObject({ badge: "First download", style: "info" });
     expect(agentReadiness(list({}), "claude")?.help).toContain("(about 1.5 GB)");
+    expect(agentReadiness(list({ base_image: `${baseImage}-docker` }), "claude")?.help).toContain("(about 260 MB)");
     // The size of another base image is not known.
     expect(agentReadiness(list({ base_image: "registry.example/base:2" }), "claude")?.help).not.toContain("GB");
     expect(agentReadiness(list({ base_ready: true }), "claude")?.badge).toBe("First build");
@@ -361,18 +367,31 @@ describe("the readiness of an agent", () => {
 describe("the jobs in the table", () => {
   const create = (agent: string) => act(async () => void (await JobService.CreateSandbox({ agent, workspace: "/home/dev/src/api", mode: "direct" as api.WorkspaceMode }, "" as never)));
 
-  it("shows a job before the daemon has the sandbox, and cancels it", async () => {
+  it("shows a job from the build of the template on, and cancels it", async () => {
     mockState().jobHold = "build";
     renderScreen();
     await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(4));
     await create("gemini");
+    // The daemon has the sandbox from the start.
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(5));
+    const row = screen.getAllByTestId("sandbox-row").find((r) => r.textContent?.includes("gemini-api")) as HTMLElement;
+    await waitFor(() => expect(within(row).getByTestId("job-state").textContent).toBe("Building"));
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel the new sandbox gemini-api" }));
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(4));
+    expect(screen.queryByTestId("job-row")).toBeNull();
+  });
+
+  it("shows a job whose sandbox is not in the list yet", async () => {
+    renderScreen();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(4));
+    act(() =>
+      emit("sandpit:job", { id: "job-9", rev: 1, kind: "sandbox", state: "running", phases: ["download", "create"], phase: "download", done_bytes: 1 << 20, total_bytes: 2 << 20, agent: "gemini", folder: "/home/dev/src/api", sandbox: "sb-new" }),
+    );
     const row = await screen.findByTestId("job-row");
     expect(row.textContent).toContain("gemini-api");
-    await waitFor(() => expect(within(row).getByTestId("job-state").textContent).toBe("BuildingStep 2 of 4"));
-    expect(within(row).getByRole("link").getAttribute("href")).toMatch(/^#\/jobs\/job-/);
-    fireEvent.click(within(row).getByRole("button", { name: "Cancel the new sandbox gemini-api" }));
-    await waitFor(() => expect(screen.queryByTestId("job-row")).toBeNull());
-    expect(screen.getAllByTestId("sandbox-row").length).toBe(4);
+    expect(within(row).getByTestId("job-state").textContent).toBe("Downloading1.00 MiB of 2.00 MiB (50 %)");
+    expect(within(row).getByRole("link").getAttribute("href")).toMatch(/^#\/jobs\/job-9$/);
+    expect(within(row).getByRole("button", { name: "Cancel the new sandbox gemini-api" })).toBeTruthy();
   });
 
   it("shows the progress in the row of the sandbox when the daemon has it", async () => {

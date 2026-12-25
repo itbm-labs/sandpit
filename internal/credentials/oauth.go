@@ -168,6 +168,38 @@ func (i *Injector) provider(svc Service) *oauthProvider {
 	return providers[svc.OAuth]
 }
 
+// bindingProvider returns the OAuth provider of the service of a binding,
+// or nil. A binding that takes only an API key has no provider.
+func (i *Injector) bindingProvider(b Binding, svc Service) *oauthProvider {
+	if b.KeyOnly {
+		return nil
+	}
+	return i.provider(svc)
+}
+
+// takes tells if the binding can use a value of the service. A binding
+// that takes only an API key cannot use an OAuth record.
+func (b Binding) takes(svc Service, value []byte) bool {
+	return !b.KeyOnly || ValueFormatOf(svc, value) != ValueOAuth
+}
+
+func (s *Sandbox) setKeyOnly(services []string) bool {
+	if s == nil {
+		return false
+	}
+	changed := false
+	for i, b := range s.Bindings {
+		if b.Custom || b.Kit != nil {
+			continue
+		}
+		if only := slices.Contains(services, b.Service); only != b.KeyOnly {
+			s.Bindings[i].KeyOnly = only
+			changed = true
+		}
+	}
+	return changed
+}
+
 // errOAuthProvider is the error of an OAuth record of another provider.
 var errOAuthProvider = errors.New("the OAuth record is for another provider")
 
@@ -271,6 +303,16 @@ func (v value) ownsHost(host string, port uint16) bool {
 		}
 	}
 	return v.cs.matchHost(host, port)
+}
+
+// ofProvider tells if the host belongs to the provider of a built-in
+// service: a host of the service, or an API or token host of its OAuth
+// provider. The binding of v can own the host or not (see ownsHost).
+func (v value) ofProvider(host string, port uint16) bool {
+	if v.b.Custom || v.b.Kit != nil || !v.cs.svc.Available() {
+		return false
+	}
+	return v.cs.matchHost(host, port) || v.prov != nil && v.prov.matchHost(host, port)
 }
 
 // injectOAuth writes the access token of the OAuth record of v into a

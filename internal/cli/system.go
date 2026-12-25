@@ -28,7 +28,7 @@ import (
 
 func (a *app) daemonCmd() *cobra.Command {
 	cmd := groupCmd("daemon", "Start, stop and check the daemon")
-	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonRestartCmd(), a.daemonReloadCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
+	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonRestartCmd(), a.daemonInstallCmd(), a.daemonUninstallCmd(), a.daemonStatusCmd(), a.daemonReloadCmd(), a.daemonLogsCmd(), a.daemonLogLevelCmd())
 	return cmd
 }
 
@@ -152,14 +152,33 @@ func (a *app) daemonBinary() (string, error) {
 			exe = r
 		}
 		p := filepath.Join(filepath.Dir(exe), daemonExe())
-		if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
-			return p, nil
+		for _, p := range []string{brewOptPath(p), p} {
+			if p == "" {
+				continue
+			}
+			if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
+				return p, nil
+			}
 		}
 	}
 	if p, err := a.probes.lookPath("sandpitd"); err == nil {
 		return p, nil
 	}
 	return "", &sandpitError{msg: "cannot find sandpitd next to the sandpit binary or in PATH", hint: "Install Sandpit, or put sandpitd in PATH."}
+}
+
+// brewOptPath returns the path of a program of Homebrew that stays the same
+// after an upgrade: PREFIX/Cellar/NAME/VERSION/bin/X is also
+// PREFIX/opt/NAME/bin/X. The service of the daemon keeps its path, and
+// Homebrew removes the folder of the old version. brewOptPath returns "" for
+// another path.
+func brewOptPath(p string) string {
+	prefix, rest, ok := strings.Cut(filepath.ToSlash(p), "/Cellar/")
+	parts := strings.SplitN(rest, "/", 3)
+	if !ok || len(parts) != 3 {
+		return ""
+	}
+	return filepath.FromSlash(prefix + "/opt/" + parts[0] + "/" + parts[2])
 }
 
 // localDaemon checks that the CLI uses the socket of the local daemon of
@@ -213,8 +232,8 @@ log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
 at login, so start also runs sandpitd in the background. Start waits until
 the daemon answers.
 
-The desktop app installs the service. A package or "make install" can also
-install the systemd user unit.
+"sandpit daemon install" and the desktop app install the service. A package
+or "make install" can also install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -232,14 +251,16 @@ SANDPIT_HOST.`,
 			switch st, _ := probeDaemon(ctx, c, answerWait); st {
 			case daemonRuns:
 				a.infof("The daemon runs already.")
-				if info := systemInfo(ctx, c); info != nil {
-					a.noteVersion(info.Version)
-				}
+				a.noteDaemonVersion(ctx, c)
 				return nil
 			case daemonHangs:
 				return a.hungError()
 			}
-			return a.startDaemon(ctx, c, wait, false)
+			if err := a.startDaemon(ctx, c, wait, false); err != nil {
+				return err
+			}
+			a.noteDaemonVersion(ctx, c)
+			return nil
 		},
 	}
 	cmd.Flags().DurationVar(&wait, "timeout", startWait, "how long to wait for the daemon")
@@ -321,6 +342,11 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 			}
 			fmt.Fprintf(a.out, "Sandboxes: %d (%d running). Backend: %s. Preset: %s. Secret store: %s.\n",
 				info.SandboxesTotal, info.SandboxesRunning, clean(info.DefaultBackend), info.Preset, clean(info.SecretStore))
+			if info.SettingsError != nil {
+				a.warnf("The settings file has an error: %s. The daemon uses the settings from before the error. Correct the file: sandpit settings edit",
+					strings.TrimSuffix(oneLine(*info.SettingsError), "."))
+			}
+			a.restartNote(strs(info.SettingsRestartKeys))
 			if a.isLocal(c) {
 				a.noteVersion(info.Version)
 			}
@@ -518,11 +544,21 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.
+empties the cache of the registry mirror, and removes the build cache and the
+package caches that sandboxes share. It first stops the tasks, because a task
+makes new sandboxes. Secrets, templates and the results of the tasks stay.
+
+Reset asks first. The question gives the changes of review mode that are not
+applied, the work in clone mode that is not on the host, and the checkpoints
+that you made. This work is lost with the disks.
+
+The conversations of the agents stay, in the history on this computer. Reset
+first copies the conversations of the running sandboxes there. To remove
+them, run: sandpit history prune --all
 
 With --all, it removes everything: also the templates, the secrets, the
-settings, the user service of the daemon and the folders of Sandpit, as
-sandpit uninstall does.`,
+settings, the conversations in the history, the user service of the daemon
+and the folders of Sandpit, as sandpit uninstall does.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if all {
@@ -537,9 +573,31 @@ sandpit uninstall does.`,
 			if err != nil {
 				return err
 			}
+			active, err := activeTasks(ctx, c)
+			if err != nil {
+				return err
+			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror?", len(list))
+				l, err := a.lossesWith(ctx, c, list)
+				if err != nil {
+					return err
+				}
+				// The question is about all sandboxes, so it does not list them.
+				l.running = nil
+				q := l.before() + fmt.Sprintf("Remove all %d sandboxes and their disks", len(list)) + l.lose(", lose ") + ", reset the policy, empty the registry mirror and remove the package caches? The conversations of the agents stay in the history." + l.after()
+				if len(active) > 0 {
+					q = fmt.Sprintf("Stop %s (%s). ", plural(len(active), "task"), taskNames(active)) + q
+				}
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
+					return err
+				}
+			}
+			if len(active) > 0 {
+				if err := a.stopTasks(ctx, c, active); err != nil {
+					return err
+				}
+				// A task can have made a sandbox since the first list.
+				if list, err = c.ListSandboxes(ctx, nil); err != nil {
 					return err
 				}
 			}
@@ -552,7 +610,7 @@ sandpit uninstall does.`,
 			if len(names) > 0 {
 				a.working("Removing", names)
 				rmErr = eachParallel(a, names, func(name string) (struct{}, error) {
-					_, err := a.removeSandbox(ctx, c, name, true)
+					_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
 					if client.IsNotFound(err) {
 						err = nil
 					}
@@ -568,20 +626,74 @@ sandpit uninstall does.`,
 			if err != nil {
 				return err
 			}
+			if n, err := clearCaches(ctx, c); err != nil {
+				return err
+			} else if n > 0 {
+				a.infof("Removed %s.", plural(n, "package cache"))
+			}
+			// A daemon of an earlier version has no build cache.
+			if _, err := c.ClearBuildCache(ctx); err != nil && !client.IsUnknownCall(err) {
+				return err
+			}
 			if rmErr != nil {
 				return rmErr
 			}
-			if !mirrored {
+			if mirrored {
+				a.infof("Removed %d sandboxes. The policy is reset. The cache of the registry mirror is empty (%s removed).", len(names), humanSize(freed))
+			} else {
 				a.infof("Removed %d sandboxes. The policy is reset.", len(names))
-				return nil
 			}
-			a.infof("Removed %d sandboxes. The policy is reset. The cache of the registry mirror is empty (%s removed).", len(names), humanSize(freed))
+			// An earlier daemon has no history, and an error here does not
+			// make the reset fail.
+			if kept, err := c.ListHistory(ctx, &api.ListHistoryParams{}); err == nil && len(kept) > 0 {
+				verb := "stay"
+				if len(kept) == 1 {
+					verb = "stays"
+				}
+				a.infof("%s %s in the history. To remove %s, run: sandpit history prune --all", plural(len(kept), "conversation"), verb, itThem(len(kept)))
+			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
 	cmd.Flags().BoolVar(&all, "all", false, "remove everything of Sandpit, as sandpit uninstall does")
 	return cmd
+}
+
+// stopTasks stops the tasks of list, because a task makes new sandboxes.
+func (a *app) stopTasks(ctx context.Context, c *client.Client, list []api.Task) error {
+	for _, t := range list {
+		if _, err := c.StopTask(ctx, t.Id, 0); err != nil && !client.IsNotFound(err) {
+			return err
+		}
+	}
+	a.infof("Stopped %s.", plural(len(list), "task"))
+	return nil
+}
+
+// activeTasks returns the tasks with an attempt that did not end. An older
+// daemon has no tasks.
+func activeTasks(ctx context.Context, c *client.Client) ([]api.Task, error) {
+	list, err := c.ListTasks(ctx)
+	var e *client.Error
+	if errors.As(err, &e) && (e.Code == client.CodeNotImplemented || e.Status == http.StatusNotFound) {
+		return nil, nil
+	}
+	return slices.DeleteFunc(list, func(t api.Task) bool { return !t.Active }), err
+}
+
+// taskNames names the first tasks of a list for a question.
+func taskNames(list []api.Task) string {
+	const most = 5
+	var names []string
+	for _, t := range list[:min(len(list), most)] {
+		names = append(names, clean(t.Name))
+	}
+	s := strings.Join(names, ", ")
+	if n := len(list) - len(names); n > 0 {
+		s += fmt.Sprintf(" and %d more", n)
+	}
+	return s
 }
 
 // clearMirror empties the cache of the registry mirror. It returns the
@@ -612,6 +724,29 @@ type versionInfo struct {
 	Daemon *api.SystemInfo `json:"daemon"`
 }
 
+// fill adds the version of this CLI.
+func (v *versionInfo) fill() {
+	v.Client.Version = version.String()
+	v.Client.API = version.APIVersion
+	v.Client.Go = runtime.Version()
+	v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+}
+
+// write writes the versions as text. noDaemon takes the place of the version
+// of a daemon that gave no answer.
+func (v *versionInfo) write(w io.Writer, noDaemon string) {
+	fmt.Fprintf(w, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
+	if v.Daemon == nil {
+		fmt.Fprintf(w, "Daemon: %s\n", noDaemon)
+		return
+	}
+	d := clean(v.Daemon.Version)
+	if cm := str(v.Daemon.Commit); cm != "" {
+		d += " (" + clean(cm) + ")"
+	}
+	fmt.Fprintf(w, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
+}
+
 func (a *app) versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
@@ -619,10 +754,7 @@ func (a *app) versionCmd() *cobra.Command {
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var v versionInfo
-			v.Client.Version = version.String()
-			v.Client.API = version.APIVersion
-			v.Client.Go = runtime.Version()
-			v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+			v.fill()
 			var derr error
 			local := false
 			if c, err := a.client(); err == nil {
@@ -636,18 +768,13 @@ func (a *app) versionCmd() *cobra.Command {
 			if a.jsonOut() {
 				return a.printJSON(v)
 			}
-			fmt.Fprintf(a.out, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
-			if v.Daemon != nil {
-				d := clean(v.Daemon.Version)
-				if cm := str(v.Daemon.Commit); cm != "" {
-					d += " (" + clean(cm) + ")"
-				}
-				fmt.Fprintf(a.out, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
-				if local {
-					a.noteVersion(v.Daemon.Version)
-				}
-			} else {
-				fmt.Fprintf(a.out, "Daemon: not reachable (%s)\n", clean(apiMessage(derr)))
+			noDaemon := ""
+			if derr != nil {
+				noDaemon = "not reachable (" + clean(apiMessage(derr)) + ")"
+			}
+			v.write(a.out, noDaemon)
+			if local && v.Daemon != nil {
+				a.noteVersion(v.Daemon.Version)
 			}
 			return nil
 		},
@@ -675,7 +802,7 @@ func (a *app) systemCmd() *cobra.Command {
 			a.printInfo(info)
 			return nil
 		},
-	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd())
+	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd(), a.systemProfileCmd())
 	return cmd
 }
 

@@ -19,6 +19,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/signing"
 )
 
 // The values of apiVersion and kind.
@@ -140,6 +141,9 @@ type Document struct {
 	// cannot remove or change them. They use the format of the
 	// event_sinks key of the settings.
 	EventSinks []config.EventSink `json:"event_sinks,omitempty"`
+	// Signatures are the signature rules for the images of kits and
+	// templates. The rules of the user add to them.
+	Signatures []signing.Rule `json:"signatures,omitempty"`
 }
 
 // Metadata names a document and tells when it is valid.
@@ -261,6 +265,7 @@ type rawDocument struct {
 	Kits       rawKits            `yaml:"kits"`
 	Mirror     rawMirror          `yaml:"mirror"`
 	EventSinks []config.EventSink `yaml:"event_sinks"`
+	Signatures []signing.Rule     `yaml:"signatures"`
 }
 
 type rawMetadata struct {
@@ -415,6 +420,7 @@ func (r *rawDocument) document() (*Document, error) {
 			DeniedCapabilities: emptyNil(r.Kits.DeniedCapabilities),
 		},
 		EventSinks: r.EventSinks,
+		Signatures: r.Signatures,
 	}
 	var err error
 	if d.Metadata.Issued, err = parseTime("metadata.issued", r.Metadata.Issued); err != nil {
@@ -527,6 +533,9 @@ func (d *Document) Validate() error {
 		return err
 	}
 	if err := d.Kits.validate(); err != nil {
+		return err
+	}
+	if err := signing.CheckRules(d.Signatures); err != nil {
 		return err
 	}
 	if err := config.ValidateEventSinks(d.EventSinks); err != nil {

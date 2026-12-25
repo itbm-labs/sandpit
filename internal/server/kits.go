@@ -196,6 +196,7 @@ func inspectRequest(body api.KitInspectRequest) (sandbox.KitInspectRequest, *api
 	if body.RejectCapabilities != nil {
 		req.RejectCapabilities = slices.Clone(*body.RejectCapabilities)
 	}
+	req.Agent = deref(body.Agent)
 	return req, nil
 }
 
@@ -223,6 +224,7 @@ func apiKit(k sandbox.KitInfo) api.Kit {
 		PulledAt:     t.PulledAt,
 		Capabilities: []string{},
 		InUse:        ptr(k.InUse),
+		SignedBy:     slicePtr(t.SignedBy),
 	}
 	if len(t.Refs) > 0 {
 		out.Refs = ptr(slices.Clone(t.Refs))

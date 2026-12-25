@@ -308,6 +308,18 @@ func TestSpecToPlugin(t *testing.T) {
 		t.Fatalf("a base_disk plug-in did not get the base disk: %v", err)
 	}
 
+	// A plug-in that does not know shadow files would mount the file as a
+	// folder, or show the file of the host.
+	secret := testSpec(id, memData, memRun)
+	secret.Shadows = []backend.Shadow{{GuestPath: "/work/.env", HostDir: secret.DataDir + "/shadow/0", File: true}}
+	if _, err := d.specToPlugin(secret); !errors.Is(err, driverplugin.ErrUnsupported) || !strings.Contains(err.Error(), "cannot hide the file /work/.env") {
+		t.Errorf("a shadow file for a plug-in with no shadow_file: %v", err)
+	}
+	withFiles := newTestDriver(nil, driverplugin.Info{Kind: driverplugin.KindContainer, Capabilities: []driverplugin.Capability{driverplugin.CapShadowFile}})
+	if ps, err := withFiles.specToPlugin(secret); err != nil || len(ps.Shadows) != 1 || !ps.Shadows[0].File {
+		t.Errorf("a shadow file: %+v, %v", ps, err)
+	}
+
 	for name, mod := range map[string]func(s *backend.Spec){
 		"bad id":          func(s *backend.Spec) { s.ID = "XYZ" },
 		"other data dir":  func(s *backend.Spec) { s.DataDir = "/elsewhere/" + id },

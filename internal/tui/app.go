@@ -18,11 +18,11 @@
 //
 // # Tabs and views
 //
-// Each tab (Sandboxes, Approvals, Network, Secrets, Templates, System) is
-// in a file of its own, and registers itself with registerTab in an init
-// function. A view, for example the detail of a sandbox, opens on top of a
-// tab, and Esc closes it. A tab or a view asks a yes or no question with
-// ask (confirm.go). The shared data and the API client are in env
+// Each tab (Sandboxes, Approvals, Network, Secrets, Templates, System,
+// Tasks) is in a file of its own, and registers itself with registerTab in
+// an init function. A view, for example the detail of a sandbox, opens on
+// top of a tab, and Esc closes it. A tab or a view asks a yes or no question
+// with ask (confirm.go). The shared data and the API client are in env
 // (data.go).
 package tui
 
@@ -75,17 +75,21 @@ type Options struct {
 	// dashboard reads NO_COLOR and TERM. Run also gives these two values
 	// to Bubble Tea, which selects the colours of the terminal with them.
 	Getenv func(string) string
-	// Attach attaches the terminal to the agent session of a sandbox, or
-	// to a new shell when shell is true. The dashboard gives the terminal
-	// to Attach, and takes it back when Attach returns. Nil turns off the
-	// keys that attach.
-	Attach func(ctx context.Context, sandbox string, shell bool) error
+	// Attach attaches the terminal to a session of a sandbox. The dashboard
+	// gives the terminal to Attach, and takes it back when Attach returns.
+	// Nil turns off the keys that attach.
+	Attach func(ctx context.Context, sandbox string, s Session) error
 	// OpenEditor opens a sandbox in an editor. As for Attach, the
 	// dashboard gives the terminal to OpenEditor, and takes it back when
 	// OpenEditor returns. An error that wraps ErrQuit or ErrInterrupted
 	// stops the dashboard, as for Attach. Nil turns off the key that opens
 	// an editor.
 	OpenEditor func(ctx context.Context, sandbox string) error
+	// Create turns on the key that creates a sandbox. Nil turns it off.
+	Create *CreateOptions
+	// DetachKeys names the keys that end an attach, for example "Ctrl-P
+	// Ctrl-Q". Empty means that no keys do.
+	DetachKeys string
 	// Sandbox, when it is not empty, is the sandbox that the dashboard
 	// shows first.
 	Sandbox string
@@ -223,7 +227,7 @@ func capturing(t tab) bool {
 // tabSpec is a tab that a file registers.
 type tabSpec struct {
 	// order is the place in the tab bar: 1 Sandboxes, 2 Approvals,
-	// 3 Network, 4 Secrets, 5 Templates, 6 System.
+	// 3 Network, 4 Secrets, 5 Templates, 6 System, 7 Tasks.
 	order int
 	make  func(*env) tab
 }
@@ -243,7 +247,7 @@ var openDetail func(e *env, sandbox string) tab
 // attachSandbox, when it is not nil, returns the command that attaches the
 // terminal to a sandbox with Options.Attach. The file of the attach sets it
 // in an init function.
-var attachSandbox func(e *env, sandbox string, shell bool) tea.Cmd
+var attachSandbox func(e *env, sandbox string, s Session) tea.Cmd
 
 // Messages of the app.
 type (
@@ -304,7 +308,10 @@ func newModel(ctx context.Context, o Options) *model {
 	sort.SliceStable(specs, func(i, j int) bool { return specs[i].order < specs[j].order })
 	m := &model{e: e, keys: newGlobalKeys(), help: help.New(), filters: map[tab]string{}}
 	m.help.Styles = e.st.help
-	e.bodyHeight = m.bodyHeight()
+	e.bodyHeight, e.bodyWidth = m.bodyHeight(), defaultWidth
+	e.idle = func(t tab) bool {
+		return m.top() == t && !capturing(t) && !m.filtering && !m.showHelp && e.prompt == nil
+	}
 	for _, s := range specs {
 		m.tabs = append(m.tabs, s.make(e))
 	}
@@ -362,6 +369,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.e.bodyHeight = m.bodyHeight()
+		m.e.bodyWidth, _ = m.size()
 		m.help.SetWidth(msg.Width)
 		return m, m.broadcast(msg)
 	case tea.KeyPressMsg:
@@ -392,6 +400,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			relist = relist || msg.state.up && !wasUp
 		}
 		if len(msg.events) > 0 {
+			m.e.noteAlerts(msg.events)
 			if m.e.applyEvents(msg.events) {
 				relist = true
 			}
@@ -407,6 +416,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.e.setError("Cannot "+msg.verb.String()+" "+msg.sandbox, msg.err)
 		} else {
 			m.e.status = msg.verb.done() + " " + termtext.OneLine(msg.sandbox, maxText) + "."
+		}
+		return m, tea.Batch(m.e.list(), m.broadcast(msg))
+	case startCheckpointMsg:
+		return m, msg.start()
+	case checkpointDoneMsg:
+		if msg.err != nil {
+			m.e.status = ""
+			m.e.setError(msg.what, msg.err)
+		} else {
+			m.e.status = msg.done
 		}
 		return m, tea.Batch(m.e.list(), m.broadcast(msg))
 	case statusMsg:
@@ -634,19 +653,31 @@ func (m *model) render() string {
 	return strings.Join(lines, "\n")
 }
 
+// tabForm is the form of a tab that is not active in the tab bar.
+type tabForm int
+
+const (
+	// tabWide has a space on each side of the name.
+	tabWide tabForm = iota
+	// tabTight has only the number and the name.
+	tabTight
+	// tabNumbers has only the number.
+	tabNumbers
+)
+
 // tabBar renders the first line: the tabs, the open views, the state of
 // the event stream and the time of the last list. When the line is too
 // long for the screen, the bar leaves out the time of the last list, then
-// puts one space between the tabs, then leaves out the name Sandpit, then
-// the state of the stream, and then shows only the number of each tab
-// that is not active.
+// the spaces around the names of the tabs, then the name Sandpit, then the
+// state of the stream, and then shows only the number of each tab that is
+// not active.
 func (m *model) tabBar(w int) string {
 	st := m.e.st
 	type piece struct {
 		text  string
 		style lipgloss.Style
 	}
-	pieces := func(title, compact bool) []piece {
+	pieces := func(title bool, form tabForm) []piece {
 		var out []piece
 		if title {
 			out = append(out, piece{"Sandpit", st.title})
@@ -656,8 +687,10 @@ func (m *model) tabBar(w int) string {
 			switch {
 			case i == m.active:
 				out = append(out, piece{"[" + label + "]", st.tabActive})
-			case compact:
+			case form == tabNumbers:
 				out = append(out, piece{strconv.Itoa(i + 1), st.tabIdle})
+			case form == tabTight:
+				out = append(out, piece{label, st.tabIdle})
 			default:
 				out = append(out, piece{" " + label + " ", st.tabIdle})
 			}
@@ -673,23 +706,26 @@ func (m *model) tabBar(w int) string {
 		full += " · updated " + m.e.listedAt.Format("15:04:05")
 	}
 	variants := []struct {
-		sep            string
-		title, compact bool
-		right          string
+		sep   string
+		title bool
+		form  tabForm
+		right string
 	}{
-		{"  ", true, false, full},
-		{"  ", true, false, stream},
-		{" ", true, false, stream},
-		{" ", false, false, stream},
-		{" ", false, false, ""},
-		{" ", false, true, stream},
-		{" ", false, true, ""},
+		{"  ", true, tabWide, full},
+		{"  ", true, tabWide, stream},
+		{" ", true, tabWide, stream},
+		{"  ", true, tabTight, stream},
+		{"  ", false, tabTight, stream},
+		{" ", false, tabTight, stream},
+		{" ", false, tabTight, ""},
+		{" ", false, tabNumbers, stream},
+		{" ", false, tabNumbers, ""},
 	}
 	var plain string
 	for _, v := range variants {
 		plain = " "
 		styled := " "
-		for i, p := range pieces(v.title, v.compact) {
+		for i, p := range pieces(v.title, v.form) {
 			if i > 0 {
 				plain += v.sep
 				styled += v.sep

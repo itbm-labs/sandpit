@@ -1,7 +1,11 @@
 diff --git a/big.txt b/big.txt
+old mode 100644
+new mode 100644
 Binary files a/big.txt and b/big.txt differ
 diff --git a/img.bin b/img.bin
+index f584f4041fdb85307f985f76fce8c128a0d12921..6bf43ff3d587ad74038d677c18d19d07d7c9f76e 100644
 Binary files a/img.bin and b/img.bin differ
 diff --git a/new.bin b/new.bin
 new file mode 100644
+index 0000000000000000000000000000000000000000..20b5be91886d0b6f26dc98a225c0dac05fe2c86e
 Binary files /dev/null and b/new.bin differ

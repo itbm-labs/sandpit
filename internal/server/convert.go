@@ -25,33 +25,44 @@ import (
 // environment, agent arguments or credential placeholders.
 func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	out := api.Sandbox{
-		Id:        sb.ID,
-		Name:      sb.Name,
-		Agent:     sb.Agent,
-		Workspace: ptrIf(sb.Workspace),
-		Mode:      api.WorkspaceMode(sb.Mode),
-		Backend:   sb.Backend,
-		Template:  api.TemplateRef{Ref: sb.Template.Ref, Digest: ptrIf(sb.Template.Digest)},
-		State:     api.SandboxState(sb.State),
-		Error:     ptrIf(sb.Error),
-		Resources: apiResources(sb.Resources),
-		Mounts:    apiMounts(sb.Mounts),
-		Shadows:   slicePtr(sb.Shadows),
-		Workdir:   ptrIf(sb.Workdir),
-		CreatedAt: sb.CreatedAt,
-		StartedAt: timePtr(sb.StartedAt),
-		Limited:   slicePtr(sb.Limited),
-		Warnings:  slicePtr(sb.Warnings),
-		Services:  slicePtr(sb.Services),
+		Id:          sb.ID,
+		Name:        sb.Name,
+		Agent:       sb.Agent,
+		Workspace:   ptrIf(sb.Workspace),
+		Mode:        api.WorkspaceMode(sb.Mode),
+		Backend:     sb.Backend,
+		Template:    api.TemplateRef{Ref: sb.Template.Ref, Digest: ptrIf(sb.Template.Digest), Base: ptrIf(sb.Template.Base)},
+		State:       api.SandboxState(sb.State),
+		Error:       ptrIf(sb.Error),
+		Resources:   apiResources(sb.Resources),
+		Mounts:      apiMounts(sb.Mounts),
+		Shadows:     slicePtr(sb.Shadows),
+		Workdir:     ptrIf(sb.WorkFolder()),
+		CreatedAt:   sb.CreatedAt,
+		StartedAt:   timePtr(sb.StartedAt),
+		Limited:     slicePtr(sb.Limited),
+		Warnings:    slicePtr(sb.Warnings),
+		Services:    slicePtr(sb.Services),
+		AgentArgs:   slicePtr(sb.AgentArgs),
+		AgentConfig: sb.AgentConfig,
+
+		AgentChanged: ptrIf(sb.AgentChanged),
+		Ask:          ptrIf(sb.Ask),
+		Model:        apiModel(sb.Model),
 	}
+	out.ShadowFiles = slicePtr(sandbox.ShadowFilesOf(sb.Shadows, sb.ShadowFiles))
 	if sb.State == sandbox.StateError && sb.Repair != "" {
 		// In another state, an operation runs that completes the sandbox.
 		out.Repair = ptr(api.SandboxRepair(sb.Repair))
+	}
+	if sb.NoPersonal {
+		out.Personal = ptr(false)
 	}
 	out.StopReason = ptrIf(sb.StopReason)
 	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
 		out.DiskStopBytes = &n
 	}
+	out.HistoryGap = ptrIf(sb.HistoryGap)
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
 	if sb.CPUUsage > 0 {
@@ -68,6 +79,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
 	}
+	out.AgentStatus = apiAgentStatus(sb.AgentStatus)
 	if len(sb.PortStatus) > 0 {
 		ports := make([]api.Port, 0, len(sb.PortStatus))
 		for _, p := range sb.PortStatus {
@@ -75,13 +87,28 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		}
 		out.Ports = &ports
 	}
+	if len(sb.Listening) > 0 {
+		ls := make([]api.ListeningPort, 0, len(sb.Listening))
+		for _, l := range sb.Listening {
+			ls = append(ls, api.ListeningPort{GuestPort: int(l.GuestPort), Process: ptrIf(l.Process), Agent: ptrIf(l.Agent), Published: l.Published})
+		}
+		out.ListeningPorts = &ls
+	}
 	out.SshAgent = apiSSHAgent(sb.SSHAgent)
 	if !sb.Display.IsZero() {
 		out.Display = &api.DisplaySize{Width: sb.Display.Width, Height: sb.Display.Height}
 	}
-	if c := sb.Clone; c != nil {
-		out.Clone = &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready}
+	if sb.Clone != nil {
+		out.Clone = apiCloneInfo(sb.Clone)
 	}
+	if wt := sb.Worktree; wt != nil {
+		out.Worktree = &api.WorktreeInfo{Repository: wt.Repo, Branch: wt.Branch, NewBranch: wt.NewBranch}
+	}
+	if c := sb.CopiedFiles; c != nil {
+		out.CopiedFiles = &api.CopiedFiles{Count: c.Count, Names: append([]string{}, c.Names...)}
+	}
+	out.SharedWith = slicePtr(sb.SharedWith)
+	out.Guard = apiGuardInfo(sb.Guard)
 	if sb.Mode == sandbox.ModeReview {
 		out.Review = apiReviewInfo(sb.Review)
 	}
@@ -89,12 +116,45 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	if f := sb.ForkedFrom; f != nil {
+		out.ForkedFrom = &api.ForkSource{Id: f.ID, Name: f.Name, Checkpoint: ptrIf(f.Checkpoint)}
+	}
+	out.Checkpoints = ptrIf(sb.Checkpoints)
 	if len(sb.Accounts) > 0 {
 		out.Accounts = ptr(maps.Clone(sb.Accounts))
 	}
 	fillSandboxLifecycle(&out, sb)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
+	fillSandboxCaches(&out, sb)
+	fillSandboxBuilder(&out, sb)
+	return out
+}
+
+// apiCloneInfo converts the clone of a sandbox in clone mode. The numbers
+// are set only after a check, so that a client can tell "no commits" from
+// "not known". The names of the branches and the note come from the guest.
+func apiCloneInfo(c *sandbox.CloneState) *api.CloneInfo {
+	out := &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready, Origin: ptrIf(c.Origin), Note: ptrIf(c.Note)}
+	if !c.Ready {
+		return out
+	}
+	unknown := c.Unknown()
+	out.Unchecked = &unknown
+	if c.CheckedAt.IsZero() {
+		return out
+	}
+	out.CheckedAt = timePtr(c.CheckedAt)
+	unfetched, unmerged, files, stashes := c.UnfetchedCommits, c.UnmergedCommits, c.UncommittedFiles, c.Stashes
+	out.UnfetchedCommits, out.UnmergedCommits, out.UncommittedFiles, out.Stashes = &unfetched, &unmerged, &files, &stashes
+	out.Branch, out.Head = ptrIf(c.Branch), ptrIf(c.Head)
+	if len(c.Branches) > 0 {
+		list := make([]api.CloneBranch, 0, len(c.Branches))
+		for _, b := range c.Branches {
+			list = append(list, api.CloneBranch{Name: b.Name, Commit: b.Commit})
+		}
+		out.Branches = &list
+	}
 	return out
 }
 
@@ -121,8 +181,10 @@ func fillSandboxLifecycle(out *api.Sandbox, sb *sandbox.Sandbox) {
 	if !slices.Equal(p.Mounts, sb.Mounts) {
 		out.Pending.Mounts = ptr(apiMounts(p.Mounts))
 	}
-	if !slices.Equal(p.Shadows, sb.Shadows) {
+	files := sandbox.ShadowFilesOf(p.Shadows, p.ShadowFiles)
+	if !slices.Equal(p.Shadows, sb.Shadows) || !slices.Equal(files, sandbox.ShadowFilesOf(sb.Shadows, sb.ShadowFiles)) {
 		out.Pending.Shadows = ptr(append([]string{}, p.Shadows...))
+		out.Pending.ShadowFiles = slicePtr(files)
 	}
 }
 
@@ -154,12 +216,14 @@ func apiReviewInfo(st *review.State) *api.ReviewInfo {
 		out.Pending = max(st.Pending, 0)
 		out.CheckedAt = timePtr(st.CheckedAt)
 		out.AppliedAt = timePtr(st.AppliedAt)
+		unchecked := st.Unchecked
+		out.Unchecked = &unchecked
 	}
 	return out
 }
 
-// apiReviewDiff converts the changes of a sandbox in review mode. name and
-// workspace are the sandbox name and the host workspace. With stat, each
+// apiReviewDiff converts the changes of a sandbox in review or clone mode.
+// name and workspace are the sandbox name and the host workspace. With stat, each
 // change that is not binary has line counts. The paths and the link
 // targets come from the guest: the API sends them as data.
 func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.ReviewDiff {
@@ -167,8 +231,25 @@ func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.Review
 	if d == nil {
 		return out
 	}
+	if c := d.Clone; c != nil {
+		out.Clone = &api.CloneDiff{Base: c.Base, Head: c.Head, Branch: ptrIf(c.Branch), Commits: c.Commits, Uncommitted: c.Uncommitted}
+	} else {
+		// These fields are always set in review mode, so that a client can
+		// tell this daemon from an older one, which has all the changes in the
+		// list.
+		out.Git, out.Ignored = apiGitChanges(d.Git), apiIgnoredChanges(d.Ignored)
+	}
 	for i := range d.Changes {
-		out.Changes = append(out.Changes, apiReviewChange(&d.Changes[i], stat))
+		c := apiReviewChange(&d.Changes[i], stat)
+		if d.Clone != nil {
+			// Git does not give the sizes, and 0 would say "empty".
+			for _, side := range []*api.ReviewSide{c.Old, c.New} {
+				if side != nil {
+					side.Size = nil
+				}
+			}
+		}
+		out.Changes = append(out.Changes, c)
 	}
 	t := d.Totals()
 	out.Totals = api.ReviewTotals{
@@ -185,6 +266,18 @@ func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.Review
 	out.Truncated = ptrIf(d.Truncated)
 	out.Hidden = ptrIf(max(d.Hidden, 0))
 	out.Warnings = slicePtr(d.Warnings)
+	return out
+}
+
+func apiGitChanges(g review.GitChanges) *api.ReviewGitChanges {
+	return &api.ReviewGitChanges{Changes: g.Changes, Commits: g.Commits, CommitsUnknown: g.CommitsUnknown, Stash: g.Stash}
+}
+
+func apiIgnoredChanges(c review.IgnoredChanges) *api.ReviewIgnoredChanges {
+	out := &api.ReviewIgnoredChanges{Changes: c.Changes, Paths: make([]api.ReviewIgnoredPath, 0, len(c.Paths)), MorePaths: c.MorePaths}
+	for _, p := range c.Paths {
+		out.Paths = append(out.Paths, api.ReviewIgnoredPath{Path: p.Path, Changes: p.Changes})
+	}
 	return out
 }
 
@@ -230,11 +323,16 @@ func apiReviewSide(s *review.Side) *api.ReviewSide {
 // apiReviewApplyResult converts the result of an apply or a discard.
 func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
 	out := api.ReviewApplyResult{
-		Items:     make([]api.ReviewApplyItem, 0, len(res.Items)),
-		DryRun:    res.DryRun,
-		Applied:   res.Applied,
-		Refused:   res.Refused,
-		Conflicts: res.Conflicts,
+		Items:      make([]api.ReviewApplyItem, 0, len(res.Items)),
+		DryRun:     res.DryRun,
+		Applied:    res.Applied,
+		Refused:    res.Refused,
+		Conflicts:  res.Conflicts,
+		Checkpoint: ptrIf(res.Checkpoint),
+
+		CheckpointWarning: ptrIf(res.CheckpointWarning),
+		Git:               apiGitChanges(res.Git),
+		Ignored:           apiIgnoredChanges(res.Ignored),
 	}
 	for _, it := range res.Items {
 		out.Items = append(out.Items, api.ReviewApplyItem{
@@ -242,6 +340,8 @@ func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
 			Action: api.ReviewApplyItemAction(it.Action),
 			Status: api.ReviewApplyItemStatus(it.Status),
 			Reason: ptrIf(it.Reason),
+
+			MergeConflicts: ptrIf(it.MergeConflicts),
 		})
 	}
 	return out
@@ -323,6 +423,7 @@ func apiPort(p sandbox.PortStatus) api.Port {
 		Error:       ptrIf(msg),
 		CreatedAt:   timePtr(p.CreatedAt),
 		Connections: ptr(max(p.Connections, 0)),
+		Auto:        ptrIf(p.Auto),
 	}
 }
 
@@ -347,7 +448,7 @@ func copyInt(p *int) *int {
 }
 
 func apiExec(x *sandbox.Exec) api.Exec {
-	return api.Exec{
+	out := api.Exec{
 		Id:        x.ID,
 		SandboxId: x.SandboxID,
 		Cmd:       nonNil(append([]string(nil), x.Cmd...)),
@@ -356,6 +457,12 @@ func apiExec(x *sandbox.Exec) api.Exec {
 		ExitCode:  copyInt(x.ExitCode),
 		CreatedAt: x.CreatedAt,
 	}
+	if x.Agent {
+		started, resumed, conversation := x.Started, x.Resumed, x.Conversation
+		out.Started, out.Resumed, out.Conversation = &started, &resumed, &conversation
+		out.PromptConversation = ptrIf(x.PromptConversation)
+	}
+	return out
 }
 
 func apiSandboxError(e *sandbox.Error) api.Error {
@@ -374,8 +481,12 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Target:     ptrIf(op.Target),
 		State:      api.OperationState(op.State),
 		Progress:   ptrIf(op.Progress),
+		Revision:   ptrIf(op.Revision),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
+		Checkpoint: apiCheckpoint(op.Checkpoint),
+		Branch:     apiBranch(op.Branch),
+		Warnings:   slicePtr(op.Warnings),
 		Reused:     op.Reused,
 	}
 	if op.Err != nil {
@@ -388,6 +499,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 	}
 	if op.Login != nil {
 		out.Login = apiSecretLogin(op.Login)
+		if op.Kind == sandbox.OpSecretLogin && op.State == sandbox.OpSucceeded {
+			out.Login.Sandboxes = apiCredentialSandboxes(op.Sandboxes)
+		}
 	}
 	if d := op.Download; d != nil {
 		out.Download = &api.Download{DoneBytes: d.DoneBytes, TotalBytes: d.TotalBytes}
@@ -397,7 +511,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		if s.mgr != nil {
 			for _, ti := range s.mgr.Templates() {
 				if ti.Template != nil && ti.ID == t.ID {
-					info.InUse, info.Agent = ti.InUse, ti.Agent
+					info.InUse, info.Agent, info.Space = ti.InUse, ti.Agent, ti.Space
 					break
 				}
 			}
@@ -437,6 +551,17 @@ func apiSecretLogin(l *oauth.HostLogin) *api.SecretLogin {
 		ExpiresAt:       timePtr(l.ExpiresAt),
 		AccountEmail:    ptrIf(l.AccountEmail),
 	}
+}
+
+// apiCredentialSandboxes converts the sandboxes of a credential push to the
+// API model. The list is never nil, so that a client can see that the daemon
+// gives a credential to running sandboxes: an earlier version has no list.
+func apiCredentialSandboxes(list []sandbox.CredentialSandbox) *[]api.CredentialSandbox {
+	out := make([]api.CredentialSandbox, len(list))
+	for i, s := range list {
+		out[i] = api.CredentialSandbox{Name: s.Name, Restart: api.CredentialSandboxRestart(s.Restart)}
+	}
+	return &out
 }
 
 // apiSecretOAuth converts an OAuth record to the API model. The model has
@@ -481,20 +606,35 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		labels = &l
 	}
 	out := api.Template{
-		Id:        t.ID,
-		Ref:       t.Ref,
-		Digest:    t.Digest,
-		SizeBytes: t.SizeBytes,
-		PulledAt:  t.PulledAt,
-		Agent:     ptrIf(ti.Agent),
-		Workdir:   ptrIf(t.Config.Workdir),
-		Labels:    labels,
-		InUse:     ti.InUse,
+		Id:           t.ID,
+		Ref:          t.Ref,
+		Refs:         slicePtr(t.Refs),
+		Digest:       t.Digest,
+		SizeBytes:    t.SizeBytes,
+		PulledAt:     t.PulledAt,
+		Agent:        ptrIf(ti.Agent),
+		AgentVersion: ptrIf(templates.AgentVersion(t.Config.Labels)),
+		Workdir:      ptrIf(t.Config.Workdir),
+		Labels:       labels,
+		InUse:        ti.InUse,
+		SignedBy:     slicePtr(t.SignedBy),
 	}
 	// Only a template with a base disk has base_disk_bytes.
 	if t.BaseDisk != "" {
 		n := t.BaseDiskBytes
 		out.BaseDiskBytes = &n
+	}
+	// The space is zero for a template that a removal took since the list.
+	if n := ti.Space.Bytes; n > 0 {
+		shared := ti.Space.Shared()
+		out.DiskBytes, out.SharedBytes = &n, &shared
+		if len(ti.Space.Shares) > 0 {
+			shares := make([]api.TemplateShare, 0, len(ti.Space.Shares))
+			for _, sh := range ti.Space.Shares {
+				shares = append(shares, api.TemplateShare{Id: sh.ID, Bytes: sh.Bytes})
+			}
+			out.Shares = &shares
+		}
 	}
 	return out
 }

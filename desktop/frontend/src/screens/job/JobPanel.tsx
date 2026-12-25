@@ -1,20 +1,15 @@
 // <JobPanel> shows one job of the app: its phases, the progress of the
-// phase that runs, Cancel, the output of the build, and the error with
-// "Try again". The page of the job and the page of a sandbox that a job
-// makes use it.
+// phase that runs, Cancel, and the error with "Try again". The page of the
+// job and the page of a sandbox that a job makes use it.
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { ProgressBar } from "../../components/ProgressBar.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
-import { EventNames } from "../../lib/events.ts";
 import { isDone, type JobItem, jobPercent, type JobPhase, phaseTitle, progressText, retryJob } from "../../lib/jobs.ts";
-import { JobService, TemplateService } from "../../lib/services.ts";
-import { Limits } from "../../lib/text.ts";
-import { BuildOutput } from "../templates/BuildOutput.tsx";
-import { type BuildSource, useBuilds } from "../templates/useBuilds.ts";
+import { JobService } from "../../lib/services.ts";
 import "../templates/templates.css";
 import "./job.css";
 
@@ -49,51 +44,7 @@ export function phaseState(job: JobItem, phase: JobPhase): PhaseState {
   return job.state === "running" ? "running" : "failed";
 }
 
-const templateBuilds: BuildSource = {
-  event: EventNames.build,
-  list: () => TemplateService.Builds(),
-  log: (id) => TemplateService.BuildLog(id),
-  cancel: (id) => TemplateService.CancelBuild(id),
-};
-
-interface JobOutputProps {
-  build: string;
-  title: string;
-  onClose: () => void;
-  /** asked is true when the user selected the output, and false when it opened after a failed build. */
-  asked: boolean;
-}
-
-/** JobOutput shows the output of the build of a job. */
-function JobOutput({ build, title, onClose, asked }: JobOutputProps) {
-  const b = useBuilds(templateBuilds, () => undefined);
-  const { showLog } = b;
-  useEffect(() => {
-    void showLog(build);
-  }, [build, showLog]);
-  // The app does not keep the output of old builds. A user who did not ask
-  // for the output gets no second error message.
-  const drop = b.logError !== null && !asked;
-  const closeRef = useRef(onClose);
-  useEffect(() => {
-    closeRef.current = onClose;
-  });
-  useEffect(() => {
-    if (drop) {
-      closeRef.current();
-    }
-  }, [drop]);
-  if (drop) {
-    return null;
-  }
-  return <BuildOutput title={title} info={b.builds.find((x) => x.id === build) ?? null} log={b.log} error={b.logError} onClose={onClose} heading="h2" />;
-}
-
 export function JobPanel({ job, onRetry }: JobPanelProps) {
-  // null: the user did not select a state yet. The output is then open after
-  // a failed build, because it has the reason.
-  const [shown, setShown] = useState<boolean | null>(null);
-  const output = shown ?? (job.state === "failed" && job.phase === "build");
   const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
   const [asked, setAsked] = useState(false);
   const running = !isDone(job);
@@ -117,7 +68,6 @@ export function JobPanel({ job, onRetry }: JobPanelProps) {
     if (r.error) {
       setFailure({ title: "Cannot start the job again", error: r.error });
     } else if (r.value) {
-      setShown(null);
       onRetry(r.value);
     }
   };
@@ -165,13 +115,7 @@ export function JobPanel({ job, onRetry }: JobPanelProps) {
             Try again
           </button>
         ) : null}
-        {job.build ? (
-          <button type="button" className="btn" onClick={() => setShown(!output)} aria-expanded={output} data-testid="job-output">
-            {output ? "Hide the build output" : "Show the build output"}
-          </button>
-        ) : null}
       </div>
-      {job.build && output ? <JobOutput build={job.build} title={job.official || job.template.slice(0, Limits.short)} onClose={() => setShown(false)} asked={shown === true} /> : null}
     </section>
   );
 }

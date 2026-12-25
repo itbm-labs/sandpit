@@ -240,7 +240,7 @@ A decision hook has the keys of the setting `decision_hooks`:
 | Key | Value |
 | --- | --- |
 | `helpers` | The credential helpers that a secret can use. Empty: all. |
-| `import_env` | `sandpit secret import-env`. |
+| `import_env` | `sandpit secret import-env` and `sandpit secret import`. |
 
 ### kits
 
@@ -254,6 +254,32 @@ part between `/` characters. A part `**` matches any number of parts. A
 pattern with no tag and no digest also matches the reference with a tag
 or a digest. A capability with no namespace is in
 `com.docker.sandbox`. A capability with no version matches each version.
+
+`allowed` also limits the sources of kits. A kit that a user builds from a
+folder or a Git repository has the reference `sandpit.invalid/kit/NAME`, or
+the reference of `kit build -t`. An OCI layout has a reference that starts
+with `oci-layout:`. When the list has only patterns of your registry, users
+can still give such a name to a kit that they built. To prevent that, also
+use [signatures](#signatures).
+
+### signatures
+
+The images of kits and templates that need a signature. The key has the
+format of the setting `signatures`:
+
+```yaml
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFUHglVyondunw9muuPx5iK6kAly94X72cNq2+pWEfSk"]
+```
+
+| Key | Value |
+| --- | --- |
+| `images` | Patterns of image references, as in `kits.allowed`. |
+| `keys` | PEM or SSH public keys. A signature of one of them is enough. |
+
+An image must obey the rules of the organisation and the rules of the user.
+See [Signatures](configuration.md#signatures).
 
 ### mirror and event_sinks
 
@@ -542,7 +568,7 @@ sandboxes get their network back at once.
 | `display: off` | `--display` fails with `org_locked`. The start of a sandbox with a display, a move of it to this host and each new viewer connection also fail with `org_locked`. |
 | `plugins: off` | The daemon does not start driver plug-ins. After you allow them again, restart the daemon. A sandbox on a plug-in backend fails with `org_locked`. |
 | `helpers` | `sandpit secret set --helper H` fails when H is not in the list. |
-| `import_env: off` | `sandpit secret import-env` fails. The CLI checks this, because the daemon cannot tell where a secret value comes from. |
+| `import_env: off` | `sandpit secret import-env` and `sandpit secret import` fail, and `sandpit setup` skips the import. The CLI checks this, because the daemon cannot tell where a secret value comes from. |
 | `kits.allowed`, `kits.denied_capabilities` | A kit or a capability that is not allowed fails with `org_locked`. When the policy denies `host-port@1`, a running sandbox cannot open new connections of its kit host ports. |
 | `mirror.host_credentials: off` | The registry mirror does not use the registry credentials of the host. |
 

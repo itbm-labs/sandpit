@@ -225,6 +225,50 @@ func TestNewKeys(t *testing.T) {
 	}
 }
 
+// Both keys of clone are on by default.
+func TestCloneKeys(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":                       true,
+		"clone:\n":               true,
+		"clone:\n  KEY: ~\n":     true,
+		"clone:\n  KEY: true\n":  true,
+		"clone:\n  KEY: false\n": false,
+	} {
+		for key, get := range map[string]func(Settings) bool{"auto_fetch": Settings.CloneAutoFetch, "origin": Settings.CloneOrigin} {
+			in := strings.ReplaceAll(in, "KEY", key)
+			p := filepath.Join(t.TempDir(), "settings.yaml")
+			if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := Load(p); err != nil || get(s) != want {
+				t.Errorf("%q: %v %v, want %v", in, get(s), err, want)
+			}
+		}
+	}
+}
+
+// Both keys of guard are on by default.
+func TestGuardKeys(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":                       true,
+		"guard:\n":               true,
+		"guard:\n  KEY: ~\n":     true,
+		"guard:\n  KEY: true\n":  true,
+		"guard:\n  KEY: false\n": false,
+	} {
+		for key, get := range map[string]func(Settings) bool{"revert_git_config": Settings.GuardRevertGitConfig, "host_files": Settings.GuardHostFiles} {
+			in := strings.ReplaceAll(in, "KEY", key)
+			p := filepath.Join(t.TempDir(), "settings.yaml")
+			if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := Load(p); err != nil || get(s) != want {
+				t.Errorf("%q: %v %v, want %v", in, get(s), err, want)
+			}
+		}
+	}
+}
+
 // A reload applies a new ssh_agent.socket at once, and keeps the old
 // settings when the new file has an error.
 func TestReloadNewKeys(t *testing.T) {
@@ -303,15 +347,19 @@ func TestSetApprovalsKeepsComments(t *testing.T) {
 	}
 }
 
-// templates.base_image: a registry reference, or empty for the default of
-// the build.
+// templates.base_image: a short name, a registry reference, or empty for
+// the default of the build.
 func TestTemplatesBaseImage(t *testing.T) {
 	for _, tc := range []struct {
 		in, want, err string
 	}{
-		{"", "ghcr.io/itbm-labs/sandpit/base:1", ""},
-		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
-		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: slim\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
+		{"templates:\n  base_image: docker\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: full\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"templates:\n  base_image: docker:latest\n", "docker:latest", ""},
 		{"templates:\n  base_image: registry.example.com/sandpit/base:1\n", "registry.example.com/sandpit/base:1", ""},
 		{"templates:\n  base_image: localhost:5000/base@sha256:" + strings.Repeat("a", 64) + "\n", "localhost:5000/base@sha256:" + strings.Repeat("a", 64), ""},
 		{"templates:\n  base_image: Bad/Name:1\n", "", "templates.base_image: the base image reference \"Bad/Name:1\" is not valid"},
@@ -333,8 +381,37 @@ func TestTemplatesBaseImage(t *testing.T) {
 			t.Errorf("%q: BaseImage = %q, want %q", tc.in, s.BaseImage(), tc.want)
 		}
 	}
-	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1" {
+	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
 		t.Errorf("zero settings: BaseImage = %q", (Settings{}).BaseImage())
+	}
+}
+
+// templates.build_cache_size: 0, or at least 1GiB. A file with no value has
+// the default.
+func TestTemplatesBuildCacheSize(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int64
+		err  string
+	}{
+		{"", 20 << 30, ""},
+		{"templates:\n  build_cache_size: ~\n", 20 << 30, ""},
+		{"templates:\n  base_image: registry.example.com/base:1\n", 20 << 30, ""},
+		{"templates:\n  build_cache_size: 0\n", 0, ""},
+		{"templates:\n  build_cache_size: 1GiB\n", 1 << 30, ""},
+		{"templates:\n  build_cache_size: 512MiB\n", 0, "templates.build_cache_size must be 0 or at least 1GiB, not 512MiB"},
+	} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if err := os.WriteFile(p, []byte(tc.in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(p)
+		switch {
+		case tc.err == "" && (err != nil || s.BuildCacheMaxBytes() != tc.want):
+			t.Errorf("%q: %d, %v, want %d", tc.in, s.BuildCacheMaxBytes(), err, tc.want)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%q: error %v, want %q", tc.in, err, tc.err)
+		}
 	}
 }
 
@@ -376,8 +453,11 @@ func TestOAuthMirrorDefaults(t *testing.T) {
 	// A Settings value that Load did not make has the same switches. Its
 	// zero mirror.max_size means no cache.
 	var zero Settings
-	if !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.MirrorMaxBytes() != 0 {
-		t.Errorf("zero settings: %v %v %v %v %d", zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
+	if !zero.DockerContainerCAEnabled() || !Defaults().DockerContainerCAEnabled() {
+		t.Error("docker_container_ca is not on by default")
+	}
+	if !zero.HostTimeZoneEnabled() || !zero.AgentSetupEnabled("claude") || !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.AgentConfigShared() || zero.MirrorMaxBytes() != 0 {
+		t.Errorf("zero settings: %v %v %v %v %v %d", zero.HostTimeZoneEnabled(), zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
 	}
 }
 
@@ -388,6 +468,31 @@ func TestOAuthMirrorKeys(t *testing.T) {
 		want func(Settings) bool
 		err  string
 	}{
+		{"container CA off", "docker_container_ca: false\n",
+			func(s Settings) bool { return !s.DockerContainerCAEnabled() && s.DockerEnabled() }, ""},
+		{"no auto publish", "backend: auto\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishOff }, ""},
+		{"auto publish on", "ports:\n  auto_publish: on\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishOn }, ""},
+		{"auto publish off", "ports:\n  auto_publish: \"off\"\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishOff }, ""},
+		{"auto publish ask", "ports:\n  auto_publish: ask\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishAsk }, ""},
+		{"bad auto publish", "ports:\n  auto_publish: yes please\n", nil, "ports.auto_publish must be off, ask or on"},
+		{"host time zone off", "host_time_zone: false\n",
+			func(s Settings) bool { return !s.HostTimeZoneEnabled() }, ""},
+		{"host time zone on", "host_time_zone: true\n",
+			func(s Settings) bool { return s.HostTimeZone != nil && s.HostTimeZoneEnabled() }, ""},
+		{"agent setup off for one agent", "agent_setup:\n  claude: false\n",
+			func(s Settings) bool { return !s.AgentSetupEnabled("claude") && s.AgentSetupEnabled("codex") }, ""},
+		{"agent setup on for one agent", "agent_setup: {\"*\": false, codex: true}\n",
+			func(s Settings) bool { return !s.AgentSetupEnabled("claude") && s.AgentSetupEnabled("codex") }, ""},
+		{"agent setup of no agent", "agent_setup: {claud: false}\n", nil, `agent_setup: "claud" is not an agent; use one of antigravity, claude, `},
+		{"agent config", "agent_config: share\n",
+			func(s Settings) bool { return s.AgentConfigShared() }, ""},
+		{"agent config off", "agent_config: off\n",
+			func(s Settings) bool { return !s.AgentConfigShared() && s.AgentConfig == AgentConfigOff }, ""},
+		{"agent config with a bad value", "agent_config: true\n", nil, `agent_config must be share or off, not "true"`},
 		{"browser shim off", "oauth:\n  browser_shim: false\n",
 			func(s Settings) bool { return !s.BrowserShimEnabled() }, ""},
 		{"browser shim on", "oauth:\n  browser_shim: true\n",
@@ -430,7 +535,7 @@ func TestOAuthMirrorKeys(t *testing.T) {
 		{"tiny mirror", "mirror:\n  max_size: 1\n", nil, "mirror.max_size must be 0 or at least 1GiB, not 1"},
 		{"mirror size just too small", "mirror:\n  max_size: 1073741823\n", nil, "mirror.max_size must be 0 or at least 1GiB, not 1073741823"},
 		{"negative mirror", "mirror:\n  max_size: -1g\n", nil, `bad size "-1g"`},
-		{"mirror size text", "mirror:\n  max_size: lots\n", nil, `bad size "lots"`},
+		{"mirror size text", "mirror:\n  max_size: lots\n", nil, `line 2: bad size "lots"; use for example 512MiB or 4GiB`},
 		{"mirror enabled text", "mirror:\n  enabled: sometimes\n", nil, "cannot unmarshal"},
 		{"relative openvmm", "microvm:\n  openvmm_path: openvmm.exe\n", nil,
 			`microvm.openvmm_path must be an absolute path, not "openvmm.exe"; the daemon does not expand ~ or variables`},
@@ -686,7 +791,7 @@ func TestMCPKeys(t *testing.T) {
 		{"long idle", "mcp:\n  helper:\n    idle_timeout: 25h\n", nil, "mcp.helper.idle_timeout must be 0 or from 1m0s to 24h0m0s, not 25h0m0s"},
 		{"negative idle", "mcp:\n  helper:\n    idle_timeout: -1m\n", nil, "mcp.helper.idle_timeout must be 0 or from"},
 		{"gateway text", "mcp:\n  gateway: maybe\n", nil, "cannot unmarshal"},
-		{"call text", "mcp:\n  call_timeout: soon\n", nil, `bad duration "soon"`},
+		{"call text", "mcp:\n  call_timeout: soon\n", nil, `line 2: bad duration "soon"; use for example 30s, 2m or 1h`},
 		// 18446744075 seconds wrap around to 1.29 seconds in a
 		// time.Duration: the number must not pass the range check.
 		{"call in too many seconds", "mcp:\n  call_timeout: 18446744075\n", nil, `bad duration "18446744075": use at most 9223372036 seconds`},
@@ -900,7 +1005,7 @@ func TestRateLimitKeys(t *testing.T) {
 		{"longest name", "credentials:\n  rate_limits:\n    " + strings.Repeat("a", 64) + ": 1/h\n", func(s Settings) bool { return len(s.Credentials.RateLimits) == 1 }, ""},
 		{"long kit name", "credentials:\n  rate_limits:\n    kit:" + strings.Repeat("a", 60) + ": 1/h\n", func(s Settings) bool { return len(s.Credentials.RateLimits) == 1 }, ""},
 		{"zero", "credentials:\n  rate_limits:\n    a: 0/s\n", nil, `bad rate limit "0/s"; use N/s, N/m or N/h with N from 1 to 999999, for example 100/m`},
-		{"leading zero", "credentials:\n  rate_limits:\n    a: 01/s\n", nil, `bad rate limit "01/s"`},
+		{"leading zero", "credentials:\n  rate_limits:\n    a: 01/s\n", nil, `line 3: bad rate limit "01/s"`},
 		{"too large", "credentials:\n  rate_limits:\n    a: 1000000/s\n", nil, `bad rate limit "1000000/s"`},
 		{"day", "credentials:\n  rate_limits:\n    a: 5/d\n", nil, `bad rate limit "5/d"`},
 		{"long unit", "credentials:\n  rate_limits:\n    a: 5/min\n", nil, `bad rate limit "5/min"`},
@@ -1238,6 +1343,24 @@ func TestShortText(t *testing.T) {
 	}
 }
 
+func TestSignatures(t *testing.T) {
+	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFUHglVyondunw9muuPx5iK6kAly94X72cNq2+pWEfSk"
+	s, err := loadText(t, "signatures:\n  - images: [\"ghcr.io/acme/**\"]\n    keys: [\""+key+"\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Signatures) != 1 || s.Signatures[0].Images[0] != "ghcr.io/acme/**" || s.Signatures[0].Keys[0] != key {
+		t.Errorf("signatures %+v", s.Signatures)
+	}
+	// A rule that no image can obey is an error, not a rule that Sandpit leaves
+	// out.
+	for _, bad := range []string{"[{images: [a/b]}]", "[{images: [a/b], keys: [no-key]}]"} {
+		if _, err := loadText(t, "signatures: "+bad+"\n"); err == nil || !strings.Contains(err.Error(), "signatures[0].keys") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
 func TestDefaultMemory(t *testing.T) {
 	const gib = 1 << 30
 	for _, tt := range []struct {
@@ -1247,6 +1370,7 @@ func TestDefaultMemory(t *testing.T) {
 		{"linux", 512 << 20, 512 << 20},
 		{"linux", 16 * gib, 8 * gib},
 		{"linux", 128 * gib, 32 * gib},
+		{"linux", 16473148 << 10, 8043 << 20},
 		{"windows", 8 * gib, 4 * gib},
 		{"darwin", 4 * gib, 2 * gib},
 		{"darwin", 8 * gib, 4 * gib},

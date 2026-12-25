@@ -8,6 +8,9 @@ import (
 	"syscall"
 )
 
+// noBlock is the flag of an open that does not wait when the file is a FIFO.
+const noBlock = syscall.O_NONBLOCK
+
 // openNoBlock opens a file to read, and does not wait when the file is a
 // FIFO.
 func openNoBlock(name string) (*os.File, error) {

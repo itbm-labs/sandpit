@@ -7,19 +7,29 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 # The npm version of OpenCode (the package opencode-ai). Change it only
 # when you upgrade Sandpit.
 ARG OPENCODE_VERSION=1.19.6
+# The integrity values of the npm packages (the "dist.integrity" field of the
+# registry). Sandpit makes this template from the packages with no Docker,
+# and checks each download against these values (templates/layer.go). This
+# Dockerfile does not read them: npm checks its downloads against the
+# registry. After a change of the version, run "make agent-pins".
+ARG OPENCODE_INTEGRITY=sha512-x0yTvlq3Cyhp3z1IhsNlktLa9M/FSbpMWiDlcGljKMTlBKdHM/um/03JedJa71N2yNlHkOvOPI0H4tbyXuuGwA==
+ARG OPENCODE_INTEGRITY_AMD64=sha512-SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==
+# The binary for an amd64 CPU with no AVX2.
+ARG OPENCODE_INTEGRITY_AMD64_BASELINE=sha512-514i1cj8ZGcgQKXg3EqAe2YVV5ID7EK3u6LuIqsSPhpVnWDwWjiJejYzhOWHbRMYpfbVbt6DHabs9BUbwHn7zg==
+ARG OPENCODE_INTEGRITY_ARM64=sha512-WnlZe6BgxKMeauniWrfiKNSq2tkz4FGwAdsBMeN5WPwsxURVu6Qm2eQuv1SvmJYGEmNKxyVfX3m1worvcP+c9Q==
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -45,14 +55,11 @@ RUN set -eux; \
 # prompts, because the sandbox is the isolation boundary. The build checks
 # the configuration that OpenCode resolves, with no network, so that a
 # change of the configuration keys in a new version stops the build.
-RUN install -d -m 0755 /etc/opencode \
- && printf '%s\n' \
-      '{' \
-      '  "autoupdate": false,' \
-      '  "share": "disabled",' \
-      '  "permission": "allow"' \
-      '}' > /etc/opencode/opencode.json \
- && chmod 0644 /etc/opencode/opencode.json
+#
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/opencode
+COPY --chmod=0644 opencode.json /etc/opencode/opencode.json
 RUN --network=none set -eux; \
     tmp="$(mktemp -d)"; \
     cd "${tmp}"; \
@@ -63,6 +70,7 @@ RUN --network=none set -eux; \
     rm -rf "${tmp}"
 
 LABEL io.sandpit.agent.name="opencode" \
+      io.sandpit.agent.version="${OPENCODE_VERSION}" \
       io.sandpit.agent.command='["opencode"]' \
       io.sandpit.agent.services='["anthropic","openai","google","aws","openrouter","groq","mistral","xai","github"]' \
       io.sandpit.agent.rules='["models.opencode.ai:443","opencode.ai:443","api.anthropic.com:443","api.openai.com:443","generativelanguage.googleapis.com:443","openrouter.ai:443","api.groq.com:443","api.mistral.ai:443","api.x.ai:443"]' \

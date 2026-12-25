@@ -1,7 +1,7 @@
 // The Sandboxes screen: the list of the sandboxes with their agent,
 // workspace, backend, state, CPU and memory, and the actions: open a
 // terminal, start or stop, remove, open the folder and open in an editor.
-// With the preference "Open VS Code and Cursor in the sandbox", the Go side
+// With the preference "Open the editor in the sandbox", the Go side
 // opens the editor over SSH and returns notes, which show in a note above
 // the table.
 // The bar over the table filters the list and works on the selected
@@ -34,8 +34,8 @@ import type { ScreenProps } from "../../routes.tsx";
 import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
 import { ListBar } from "./ListBar.tsx";
 import { applyView, type BulkAction, defaultView, isFiltered, jobMatches, setListView, toggleRange, useListView } from "./list.ts";
-import { type Action, isRunning, listChanges, PollInterval, sortRows, summary } from "./model.ts";
-import { RemoveDialog } from "./RemoveDialog.tsx";
+import { type Action, listChanges, PollInterval, sortRows, summary } from "./model.ts";
+import { RemoveDialog, removeSandbox } from "./RemoveDialog.tsx";
 import { type JobAction, SandboxTable } from "./SandboxTable.tsx";
 import { Setup } from "./Setup.tsx";
 
@@ -58,17 +58,14 @@ interface Op {
   label: string;
   /** verb is the action in the title of an error. */
   verb: string;
-  call: (sb: api.Sandbox) => PromiseLike<api.Operation | null>;
+  /** worktree is only for remove: it removes the Git worktree too. */
+  call: (sb: api.Sandbox, worktree: boolean) => PromiseLike<api.Operation | null>;
 }
 
 const ops: Record<BulkAction, Op> = {
   start: { label: "Starting", verb: "start", call: (sb) => SandboxService.Start(sb.id) },
   stop: { label: "Stopping", verb: "stop", call: (sb) => SandboxService.Stop(sb.id) },
-  remove: {
-    label: "Removing",
-    verb: "remove",
-    call: (sb) => SandboxService.Remove(sb.id, isRunning(sb) || String(sb.state) === "starting"),
-  },
+  remove: { label: "Removing", verb: "remove", call: removeSandbox },
 };
 
 /** MaxFailures is the most errors of one action that the screen shows. */
@@ -127,7 +124,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
     }
   }, [daemon.connected]);
 
-  // The preference "Open VS Code and Cursor in the sandbox" lets a sandbox
+  // The preference "Open the editor in the sandbox" lets a sandbox
   // with no host folder open in an editor. The Go side decides again.
   useEffect(() => {
     void attempt(PrefsService.Get()).then((r) => {
@@ -162,7 +159,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
   // poll starts again when the daemon answers.
   const refresh = usePoll(load, PollInterval, !offline);
   useEvents(
-    { types: [EventTypes.sandboxState, EventTypes.operation] },
+    { types: [EventTypes.sandboxState, EventTypes.agentState, EventTypes.operation] },
     (ev) => {
       if (listChanges(ev)) {
         refresh();
@@ -185,11 +182,11 @@ export default function SandboxesScreen(_props: ScreenProps) {
 
   // runOp runs an action that returns an operation, waits for its end, and
   // lists the sandboxes again. It returns the error of the action, or null.
-  const runOp = async (action: BulkAction, sb: api.Sandbox): Promise<AppError | null> => {
+  const runOp = async (action: BulkAction, sb: api.Sandbox, worktree: boolean): Promise<AppError | null> => {
     const op = ops[action];
     setBusyFor(sb.id, op.label);
     try {
-      const started = await op.call(sb);
+      const started = await op.call(sb, worktree);
       refresh();
       if (started?.id) {
         await SandboxService.Wait(started.id);
@@ -209,11 +206,11 @@ export default function SandboxesScreen(_props: ScreenProps) {
 
   // run runs an action on one or more sandboxes. An error of one sandbox
   // does not stop the action on the others.
-  const run = async (action: BulkAction, targets: readonly api.Sandbox[]) => {
+  const run = async (action: BulkAction, targets: readonly api.Sandbox[], worktree = false) => {
     setFailure(null);
     const failed: Array<{ name: string; error: AppError }> = [];
     await eachAtOnce(targets, MaxAtOnce, async (sb) => {
-      const error = await runOp(action, sb);
+      const error = await runOp(action, sb, worktree);
       if (error) {
         failed.push({ name: cleanText(sb.name, 64), error });
       }
@@ -276,14 +273,14 @@ export default function SandboxesScreen(_props: ScreenProps) {
     }
   };
 
-  const confirmRemove = () => {
+  const confirmRemove = (worktree: boolean) => {
     if (!removing) {
       return;
     }
     // A sandbox can start or stop while the question shows.
     const now = removing.map((sb) => rows?.find((r) => r.sandbox.id === sb.id)?.sandbox ?? sb);
     setRemoving(null);
-    void run("remove", now);
+    void run("remove", now, worktree);
   };
 
   const onCreated = (job: JobItem) => {

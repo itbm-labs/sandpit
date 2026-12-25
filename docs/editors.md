@@ -1,13 +1,15 @@
-# Open sandboxes in VS Code and Cursor
+# Open sandboxes in an editor
 
-This page explains how to open a sandbox in VS Code or Cursor over SSH. It
-also covers `ssh` and `sftp`, the SSH files of Sandpit, the limits, the
+This page explains how to open a sandbox in VS Code, Cursor, Zed or a similar
+editor over SSH, and how to use JetBrains Gateway, Neovim, `ssh` and `sftp`
+with a sandbox. It also covers the SSH files of Sandpit, the limits, the
 security rules and how to correct problems.
 
 ## How the connection works
 
-VS Code and Cursor have an extension that opens a folder over SSH. With it,
-the editor runs its server and its extensions in the sandbox, not on this
+VS Code, Cursor and similar editors can open a folder over SSH. Zed needs no
+extension for this. The editor runs its server and its extensions in the
+sandbox, not on this
 computer. The editor shows the files of the sandbox. So it also works for a
 sandbox with no folder on the host.
 
@@ -31,12 +33,25 @@ key and no password. Your access to the daemon API is the authentication.
 
 You need these items on this computer:
 
-- VS Code with the extension Remote - SSH (`ms-vscode-remote.remote-ssh`),
-  or Cursor with the extension Remote SSH (`anysphere.remote-ssh`).
-- The command-line program of the editor: `code` for VS Code, or `cursor`
-  for Cursor. Sandpit looks in `PATH` first, then in the usual install
-  folders.
+- One of the editors in this table, with its SSH extension.
+- The command-line program of the editor. Sandpit looks in `PATH` first,
+  then in the usual install folders.
 - The OpenSSH client program `ssh`.
+
+| Editor | `--editor` | Program | SSH extension |
+| --- | --- | --- | --- |
+| VS Code | `code` | `code` | Remote - SSH (`ms-vscode-remote.remote-ssh`) |
+| Cursor | `cursor` | `cursor` | Remote SSH (`anysphere.remote-ssh`) |
+| VS Code Insiders | `code-insiders` | `code-insiders` | Remote - SSH (`ms-vscode-remote.remote-ssh`) |
+| VSCodium | `codium` | `codium` | Open Remote - SSH (`jeanp413.open-remote-ssh`) |
+| Windsurf (Devin Desktop) | `windsurf` | `devin-desktop` or `windsurf` | None. The SSH support is built in. |
+
+The Remote - SSH extension of Microsoft does not work in VSCodium. Do not
+install a different SSH extension in Windsurf, because it conflicts with
+the built-in support.
+
+VS Code Insiders, VSCodium and Windsurf are not tested with a real editor.
+Their entries follow the documentation of each editor.
 
 The server of the editor needs a Linux template with glibc, for example a
 template that is based on Debian or Ubuntu. The templates of Sandpit are
@@ -75,8 +90,8 @@ These options change what `open` does:
 
 | Option | What it does |
 | --- | --- |
-| `--editor code` or `--editor cursor` | Opens the sandbox in this editor. With no `--editor`, Sandpit uses VS Code if it is on this computer, else Cursor. |
-| `--path FOLDER` | Opens another folder of the sandbox, for example `--path /home/agent/workspace/docs`. |
+| `--editor NAME` | Opens the sandbox in this editor, for example `--editor cursor`. With no `--editor`, Sandpit uses the first editor of the table in [Before you start](#before-you-start) that is on this computer. |
+| `--path FOLDER` | Opens another folder of the sandbox, for example `--path /home/agent/workspace/docs`. The folder must exist in the sandbox. |
 | `--yes` | Adds the Include line with no question. |
 
 With `--no-input`, or with no terminal, `open` does not ask. It stops and
@@ -107,8 +122,59 @@ daemon. It also removes the entries of the sandboxes that do not exist now.
 You can also connect from the editor. In VS Code, run the command
 **Remote-SSH: Connect to Host**, and type the host alias.
 
-Run `sandpit editor setup` again after you make or remove sandboxes.
-`sandpit editor open` writes only the entry of its sandbox.
+On macOS and Linux, one setup is enough. The SSH file also has an entry for
+the sandboxes that you make later, so `ssh NEW-NAME.sandpit` works at once.
+The first connection writes the entry of the new sandbox.
+
+Run `sandpit editor setup` again to show the new sandboxes in the host list
+of an editor before the first connection, and to remove the entries of old
+sandboxes. On Windows, run it after you make a sandbox.
+
+## Use another program
+
+Each program that runs `ssh`, or that reads `~/.ssh/config` with its
+`ProxyCommand`, can connect to a sandbox. Run `sandpit editor setup` one
+time, then use the host alias, for example `claude-my-app.sandpit`.
+
+### JetBrains Gateway
+
+1. Run `sandpit editor setup`.
+2. In JetBrains Gateway, make a new SSH connection.
+3. For the host, type the host alias. For the user name, type `agent`.
+4. For the authentication type, select **OpenSSH config and authentication
+   agent**. The other types do not use the `ProxyCommand`.
+5. Select the IDE and the folder of the project in the sandbox.
+
+Gateway downloads the IDE into the sandbox, or uploads it from this
+computer. For the download, allow the hosts that the policy log shows. See
+[The server download](#the-server-download). The IDE needs more memory than
+an agent: give the sandbox 8 GiB or more with `--memory`.
+
+Sandpit has no test with JetBrains Gateway.
+
+### Zed
+
+`sandpit editor open NAME --editor zed` opens the working folder. You can
+also open another folder:
+
+```console
+$ zed ssh://claude-my-app.sandpit/home/agent/workspace
+```
+
+### Neovim
+
+To edit one file of the sandbox with the Neovim of this computer:
+
+```console
+$ nvim scp://claude-my-app.sandpit//home/agent/workspace/README.md
+```
+
+To run Neovim in the sandbox, with your own configuration, add `neovim` and
+your dotfiles to [your personal setup](personal.md):
+
+```console
+$ ssh -t claude-my-app.sandpit nvim
+```
 
 ## Host aliases
 
@@ -139,7 +205,7 @@ configuration folder:
 
 | File | Contents |
 | --- | --- |
-| `config` | One `Host` block for each sandbox. |
+| `config` | One `Host` block for each sandbox, and on macOS and Linux one block for the new sandboxes of each daemon. |
 | `known_hosts` | The host key of each sandbox, from the daemon. |
 
 The files have mode 0600, and the folder has mode 0700. Sandpit replaces
@@ -188,7 +254,19 @@ Host claude-my-app.sandpit
 ```
 
 `User` is the agent user of the sandbox. `ssh` checks the host key with
-the `known_hosts` file of Sandpit, and it refuses a different key.
+the `known_hosts` file of Sandpit, and it refuses a different key. The proxy
+writes the key of the daemon into this file before `ssh` reads it.
+
+After the entries of the sandboxes, the file has the entry for new sandboxes:
+
+```text
+Host *.sandpit "!*'*"
+  User agent
+  ProxyCommand "/usr/local/bin/sandpit" --host "local" editor proxy --alias -- '%h'
+```
+
+It has the other options too, except `HostKeyAlias`. The first connection to
+a sandbox whose agent user is not `agent` can fail. Then connect again.
 
 ### Set up SSH by hand
 
@@ -223,8 +301,13 @@ these hosts, on port 443:
 | --- | --- |
 | VS Code | `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com` |
 | Cursor | `downloads.cursor.com`, `cursor.blob.core.windows.net` |
+| VS Code Insiders | `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com` |
+| VSCodium | `github.com`, `release-assets.githubusercontent.com` |
+| Windsurf (Devin Desktop) | `windsurf-stable.codeiumdata.com` |
+| Zed | `zed.dev`, and the hosts to which it sends the download |
 
-The `balanced` preset of the network policy does not allow these hosts.
+The `balanced` preset of the network policy allows only the hosts of
+VSCodium.
 `sandpit editor open` checks the policy of the sandbox. If the policy
 blocks a host, or asks first, `open` shows a warning with the commands
 that allow the hosts.
@@ -259,6 +342,9 @@ does not need the download hosts. To use this method:
 
 VS Code then downloads the server on this computer and copies it into the
 sandbox over SSH.
+
+Zed has the setting `upload_binary_over_ssh` for the same purpose. Set it to
+`true` for the host in `ssh_connections` of the Zed settings.
 
 The extensions that the editor installs in the sandbox can need other
 hosts. To find the blocked hosts, read the policy log of the sandbox:
@@ -355,22 +441,13 @@ The token of the host needs the scope `run` or `admin`. See
 ## A new sandbox with an old name
 
 Each sandbox has its own host key. If you remove a sandbox and make a new
-sandbox with the same name, the new sandbox has a new key. `ssh` then
-refuses the connection, with the message `Host key verification failed`.
+sandbox with the same name, the new sandbox has a new key. The proxy gets the
+key from the daemon and writes it into the `known_hosts` file of Sandpit at
+the next connection, so you do nothing.
 
-To write the new key:
-
-1. Open the sandbox again:
-
-   ```console
-   $ sandpit editor open claude-my-app
-   ```
-
-2. Or, to write the keys of all the sandboxes, run setup again:
-
-   ```console
-   $ sandpit editor setup
-   ```
+An entry in an SSH configuration of your own, with another `known_hosts`
+file, keeps the old key. Then `ssh` shows `Host key verification failed`. To
+get the new entry, run `sandpit editor config claude-my-app`.
 
 ## Stop, start and limits
 
@@ -436,8 +513,8 @@ See [security.md](security.md) for the security model of Sandpit.
 These parts are not tested:
 
 - On Windows, the SSH configuration of the user is
-  `%USERPROFILE%\.ssh\config`. Sandpit runs `Code.exe` or `Cursor.exe`,
-  never a batch file. It cannot check the SSH extension there.
+  `%USERPROFILE%\.ssh\config`. Sandpit runs the `.exe` file of the editor,
+  for example `Code.exe`, never a batch file. It cannot check the SSH extension there.
 - On Windows, the editor uses the OpenSSH client of Windows.
 - On macOS, Sandpit also looks for the editors in `/Applications` and
   `~/Applications`.
@@ -462,8 +539,8 @@ VS Code names another file, add the line to that file.
 
 ### ssh shows "Host key verification failed"
 
-The sandbox has a new host key, because it is a new sandbox with an old
-name. Run `sandpit editor open NAME` or `sandpit editor setup` again. See
+The `known_hosts` file does not have the host key of the sandbox. Run
+`sandpit editor setup` again. With an SSH entry of your own, see
 [A new sandbox with an old name](#a-new-sandbox-with-an-old-name).
 
 ### The editor stops while it downloads its server
@@ -472,12 +549,20 @@ The network policy of the sandbox blocks the download hosts. Allow the
 hosts, or let VS Code download the server on this computer. See
 [The server download](#the-server-download).
 
-### Sandpit cannot find VS Code or Cursor
+### Sandpit cannot find the editor
 
-The message is `cannot find VS Code (code) or Cursor (cursor) on this
-computer`. Put the command-line program of the editor in `PATH`. In VS
-Code on macOS, run the command **Shell Command: Install 'code' command in
-PATH**.
+The message starts with `cannot find` and ends with `on this computer`.
+Put the command-line program of the editor in `PATH`. In VS Code on macOS,
+run the command **Shell Command: Install 'code' command in PATH**.
+
+### Sandpit shows "the folder ... does not exist in sandbox"
+
+`--path` names a folder that is not in the sandbox. Give the absolute path
+of a folder in the sandbox, or make the folder first:
+
+```console
+$ sandpit exec claude-my-app -- mkdir -p /home/agent/workspace/docs
+```
 
 ### Sandpit shows a warning about the extension
 

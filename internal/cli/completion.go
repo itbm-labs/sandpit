@@ -67,7 +67,7 @@ func (a *app) completeFrom(cmd *cobra.Command, args []string, list func(ctx cont
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	// A name that is on the command line already is not a new name.
-	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(args, n) })
+	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(args, completionName(n)) })
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
@@ -109,6 +109,19 @@ func (a *app) completeTemplates(cmd *cobra.Command, args []string, _ string) ([]
 	})
 }
 
+// completeSkills completes the names of the skills on the host.
+func (a *app) completeSkills(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	return a.completeFrom(cmd, args, func(ctx context.Context, c *client.Client) ([]string, error) {
+		list, err := c.ListSkills(ctx)
+		var names []string
+		for _, s := range list {
+			names = append(names, s.Name)
+		}
+		slices.Sort(names)
+		return slices.Compact(names), err
+	})
+}
+
 // completeHosts completes the names of the saved remote hosts.
 func (a *app) completeHosts(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	names := []string{"local"}
@@ -124,11 +137,15 @@ func (a *app) completeHosts(*cobra.Command, []string, string) ([]string, cobra.S
 
 // completeCreate completes the arguments of run and create: the agent, then
 // the folders of the workspace.
-func (a *app) completeCreate(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func (a *app) completeCreate(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 || looksLikePath(toComplete) {
 		return nil, cobra.ShellCompDirectiveFilterDirs
 	}
-	var names []string
+	// The daemon also knows the agents of the user.
+	names := a.agentWords(cmd, func(api.AgentInfo) bool { return true })
+	if len(names) > 0 {
+		return names, cobra.ShellCompDirectiveNoFileComp
+	}
 	for _, ag := range agents.Builtin() {
 		if ag.Available() {
 			names = append(names, ag.Name)

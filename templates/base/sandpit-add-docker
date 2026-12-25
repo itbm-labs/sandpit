@@ -1,0 +1,94 @@
+#!/bin/bash
+# sandpit-add-docker installs the Docker Engine with the Buildx and Compose
+# plugins from the apt repository of Docker.
+#
+# The build of the base template base:1-docker runs it. In a sandbox of the
+# slim base template, run it as root: sudo sandpit-add-docker. The packages
+# stay on the disk of the sandbox.
+set -euo pipefail
+
+# The OpenPGP fingerprint of the repository key.
+key_fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+key=/etc/apt/keyrings/docker.asc
+policy=/usr/sbin/policy-rc.d
+sock=/var/run/docker.sock
+
+die() {
+  printf 'sandpit-add-docker: %s\n' "$@" >&2
+  exit 1
+}
+
+[ "$(id -u)" = 0 ] || die "run this command as root: sudo sandpit-add-docker"
+if [ -x /usr/bin/dockerd ]; then
+  echo "The Docker Engine is installed already."
+  exit 0
+fi
+
+# The package scripts must not start dockerd: sandpit-init starts it on the
+# first use of the Docker socket.
+made_policy=
+sources=
+finish() {
+  rm -f "${key}.new"
+  if [ -n "${sources}" ]; then
+    rm -rf "${sources}"
+  fi
+  if [ -n "${made_policy}" ]; then
+    rm -f "${policy}"
+  fi
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+install -d -m 0755 "${key%/*}"
+curl -fsSL --proto '=https' --retry 3 -o "${key}.new" https://download.docker.com/linux/debian/gpg \
+  || die "cannot download the key of the Docker repository." \
+    "The network policy of the sandbox must allow download.docker.com:443 and deb.debian.org:80."
+gpg --show-keys --with-colons "${key}.new" 2> /dev/null | grep -q "^fpr:::::::::${key_fpr}:" \
+  || die "the key of the Docker repository has another fingerprint."
+chmod 0644 "${key}.new"
+mv "${key}.new" "${key}"
+# shellcheck source=/dev/null
+. /etc/os-release
+echo "deb [arch=$(dpkg --print-architecture) signed-by=${key}] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
+  > /etc/apt/sources.list.d/docker.list
+
+# Docker does not need the repository of GitHub CLI, and the default network
+# policy of a sandbox does not allow it. So apt-get uses the other sources.
+sources="$(mktemp -d)"
+chmod 0755 "${sources}"
+find /etc/apt/sources.list.d -maxdepth 1 -type f ! -name github-cli.list -exec cp {} "${sources}/" \;
+
+if [ ! -e "${policy}" ]; then
+  made_policy=1
+  printf '#!/bin/sh\nexit 101\n' > "${policy}"
+  chmod 0755 "${policy}"
+fi
+export DEBIAN_FRONTEND=noninteractive
+{
+  apt-get -o "Dir::Etc::SourceParts=${sources}" update \
+    && apt-get -o "Dir::Etc::SourceParts=${sources}" install -y --no-install-recommends \
+      docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+} || die "cannot install the Docker packages. Look at the messages of apt-get above." \
+  "The network policy of the sandbox must allow download.docker.com:443 and deb.debian.org:80."
+rm -rf /var/lib/apt/lists/*
+
+# In the build of a template, this is the end. In a sandbox, sandpit-init
+# makes the Docker socket.
+[ -d /.sandpit ] || exit 0
+for _ in $(seq 1 20); do
+  if [ -S "${sock}" ]; then
+    echo "The Docker Engine is ready. It starts at the first Docker command."
+    exit 0
+  fi
+  sleep 0.5
+done
+name="$(uname -n)"
+cat <<END
+The Docker Engine is installed. To use it, restart the sandbox. Run these
+commands on the host:
+
+    sandpit stop ${name}
+    sandpit start ${name}
+END

@@ -149,6 +149,9 @@ func (b block) hint() string {
 			"service needs the value there, run on the host:\n\n  " + b.place.Command() + "\n"
 	case b.ownKey != nil:
 		return b.ownKey.Hint()
+	case ruleID == policy.RuleCredentialHost:
+		return "Sandpit does not send the credential of the sandbox to this host. The API key and\n" +
+			"the login of one provider have different hosts. No network rule changes this.\n"
 	case ruleID == policy.RulePrivateAddress:
 		return b.privateHint()
 	case ruleID == policy.RuleHTTPNarrowed && strings.HasPrefix(reason, "The HTTP rules of the kits "):

@@ -29,6 +29,16 @@ const names = () => screen.queryAllByTestId("sandbox-name").map((e) => e.textCon
 const box = (name: string) => screen.getByRole("checkbox", { name: `Select ${name}` }) as HTMLInputElement;
 const all = () => screen.getByRole("checkbox", { name: "Select all sandboxes in the list" }) as HTMLInputElement;
 
+// openNewSandbox opens the dialog. The button works only while the app has a
+// connection to the daemon.
+async function openNewSandbox(): Promise<HTMLElement> {
+  startDaemonWatch();
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "New sandbox" });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  return screen.getByTestId("new-sandbox");
+}
+
 describe("Sandboxes screen", () => {
   it("lists the sandboxes by name", async () => {
     renderScreen();
@@ -42,6 +52,18 @@ describe("Sandboxes screen", () => {
     expect(screen.getByText("4 sandboxes, 2 running")).toBeTruthy();
     expect(within(row("sb-7f3a9c")).getByTestId("sandbox-cpu").textContent).toBe("23 %");
     expect(within(row("sb-c4e512")).getByTestId("sandbox-cpu").textContent).toBe("-");
+  });
+
+  it("tells what an agent does, and lists again when that changes", async () => {
+    startEvents();
+    renderScreen();
+    await rows();
+    expect(within(row("sb-7f3a9c")).getByTestId("agent-badge").textContent).toBe("Waits for permission");
+    expect(within(row("sb-2b81d0")).queryByTestId("agent-badge")).toBeNull();
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-7f3a9c")!;
+    sb.agent_status = { ...sb.agent_status!, state: "finished" as NonNullable<typeof sb.agent_status>["state"] };
+    act(() => sendEvents([{ type: "agent.state", sandbox: "claude-sandpit", data: { state: "finished" } }]));
+    await waitFor(() => expect(within(row("sb-7f3a9c")).getByTestId("agent-badge").textContent).toBe("Finished"));
   });
 
   it("shows the empty state", async () => {
@@ -71,6 +93,72 @@ describe("Sandboxes screen", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(3));
     expect(mockCalls("SandboxService.Remove").map((c) => c.args)).toEqual([["sb-7f3a9c", true]]);
+  });
+
+  it("tells that a remove loses conversations", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-c4e512");
+    sb!.history_gap = "The history can miss the last conversations of the agent.";
+    renderScreen();
+    await rows();
+    fireEvent.click(within(row("sb-c4e512")).getByRole("button", { name: "More actions for gemini-docs" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
+    expect(screen.getByTestId("confirm-dialog").textContent).toContain(
+      "The history can miss the last conversations of the agent. To copy the conversations first,",
+    );
+  });
+
+  it("tells which work of a clone goes away with the sandbox", async () => {
+    renderScreen();
+    await rows();
+    fireEvent.click(within(row("sb-c4e512")).getByRole("button", { name: "More actions for gemini-docs" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
+    expect(screen.getAllByTestId("remove-clone").map((p) => p.textContent)).toEqual([
+      "The clone has 1 file that is not committed. This work is lost.",
+    ]);
+    expect(screen.queryByTestId("remove-worktree")).toBeNull();
+  });
+
+  it("removes the Git worktree only when the user selects it", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-7f3a9c");
+    if (!sb) {
+      throw new Error("no sandbox");
+    }
+    sb.worktree = { branch: "feat/x", new_branch: true, repository: "/home/dev/src/app" };
+    renderScreen();
+    await rows();
+    const open = () => {
+      fireEvent.click(within(row("sb-7f3a9c")).getByRole("button", { name: "More actions for claude-sandpit" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
+      return screen.getByTestId("confirm-dialog");
+    };
+    let dialog = open();
+    expect(dialog.textContent).toContain("The worktree and its branch stay on the host.");
+    fireEvent.click(within(dialog).getByTestId("remove-worktree"));
+    expect(dialog.textContent).toContain("Sandpit refuses this when the worktree has work that is lost");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    // A new question starts with the box off.
+    dialog = open();
+    expect((within(dialog).getByTestId("remove-worktree") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(dialog).getByTestId("remove-worktree"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(3));
+    expect(mockCalls("SandboxService.RemoveWithWorktree").map((c) => c.args)).toEqual([["sb-7f3a9c", true]]);
+    expect(mockCalls("SandboxService.Remove")).toEqual([]);
+  });
+
+  it("names the sandboxes with work in a clone first in a long question", async () => {
+    const docs = mockState().sandboxes.find((s) => s.id === "sb-c4e512")!;
+    docs.name = "zz-docs";
+    for (let i = 0; i < 10; i++) {
+      mockState().sandboxes.push({ ...docs, id: `sb-0000${i}`, name: `a${i}`, mode: "mountless" as typeof docs.mode, clone: undefined });
+    }
+    renderScreen();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(14));
+    fireEvent.click(all());
+    fireEvent.click(screen.getByTestId("bulk-remove"));
+    const items = Array.from(screen.getByTestId("remove-names").querySelectorAll("li")).map((e) => e.textContent);
+    expect(items[0]).toBe("zz-docsThe clone has 1 file that is not committed. This work is lost.");
+    expect(items.at(-1)).toBe("and 4 more");
   });
 
   it("does not remove when the user cancels", async () => {
@@ -208,6 +296,41 @@ describe("Sandboxes screen", () => {
     expect(screen.queryByTestId("editor-note")).toBeNull();
   });
 
+  it("lists the agents of the user in New sandbox", async () => {
+    renderScreen();
+    await rows();
+    const dialog = await openNewSandbox();
+    const own = await within(dialog).findByRole("group", { name: "Your agents" });
+    expect(within(own).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["acme"]);
+    expect(within(dialog).queryByTestId("agent-help")).toBeNull();
+    fireEvent.click(within(own).getByRole("radio"));
+    expect(within(dialog).getByTestId("agent-help").textContent).toBe("The agent of the Acme team");
+    expect(dialog.textContent).not.toContain("The shell needs no sign-in");
+    fireEvent.change(within(dialog).getByLabelText("Workspace folder"), { target: { value: "/home/dev/src/web" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(mockCalls("JobService.CreateSandbox").length).toBe(1));
+    expect(mockCalls("JobService.CreateSandbox")[0].args[0]).toEqual({ agent: "acme", mode: "direct", start: true, workspace: "/home/dev/src/web" });
+  });
+
+  it("does not create a sandbox of an agent file that is not valid", async () => {
+    resetMock("xss", { opDelay: 0 });
+    renderScreen();
+    await rows();
+    const dialog = await openNewSandbox();
+    const broken = await within(dialog).findByTestId("agent-broken");
+    expect(broken.textContent).toContain("broken (the agent file is not valid)");
+    fireEvent.change(within(dialog).getByLabelText("Workspace folder"), { target: { value: "/home/dev/src/web" } });
+    fireEvent.click(within(broken).getByRole("radio"));
+    expect(within(dialog).getByTestId("agent-problem").textContent).toContain(`The agent file of broken is not valid: ${probes.img}`);
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create" }).disabled).toBe(true);
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(mockCalls("JobService.CreateSandbox").length).toBe(0);
+    fireEvent.click(within(within(dialog).getByTestId("agent-acme")).getByRole("radio"));
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create" }).disabled).toBe(false);
+    expect(dialog.querySelector("img, iframe, script, svg")).toBeNull();
+    expect(dialog.textContent).not.toMatch(/[\u202A-\u202E\u2066-\u2069\u200B]/);
+  });
+
   it("shows hostile names as text", async () => {
     resetMock("xss", { opDelay: 0 });
     const { container } = renderScreen();
@@ -241,6 +364,7 @@ describe("the list of the Sandboxes screen", () => {
     const state = screen.getByRole("combobox", { name: "Show the sandboxes with this state" });
     expect(Array.from(state.querySelectorAll("option")).map((o) => o.textContent)).toEqual([
       "All states (4)",
+      "Agent waits for you (1)",
       "Running (2)",
       "Stopped (1)",
       "Error (1)",
@@ -317,7 +441,7 @@ describe("the list of the Sandboxes screen", () => {
     const dialog = screen.getByRole("dialog", { name: "Remove 3 sandboxes?" });
     expect(Array.from(dialog.querySelectorAll("li")).map((e) => e.textContent)).toEqual([
       "codex-webapp (runs now) (review mode)",
-      "gemini-docs",
+      "gemini-docsThe clone has 1 file that is not committed. This work is lost.",
       "shell-scratch",
     ]);
     expect(dialog.textContent).toContain("One of them runs now. Sandpit stops it first.");

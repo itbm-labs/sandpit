@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -181,7 +182,7 @@ func setSSHSocket(path string) string {
 	if path == "" {
 		path = "/PATH/TO/SOCKET"
 	}
-	return "sandpit settings set ssh_agent.socket " + shellWord(oneLine(path))
+	return "sandpit settings set ssh_agent.socket " + shellquote.Word(oneLine(path))
 }
 
 // settingsSSHSocket returns ssh_agent.socket from settings.yaml, or "".

@@ -102,12 +102,12 @@ func (m *manager) restart(_ context.Context, key string, timeout time.Duration) 
 			// A sandbox that cannot start must not stop.
 			return nil, nil, checkRepair(sb)
 		}
-		if timeout > 0 {
-			m.reviewAtStop(ctx, e)
-		}
-		m.progress(opID, sb.Name)("stopping the sandbox")
 		// Also when the daemon stops before the start ends.
 		m.update(e, func(s *Sandbox) { s.StartAgain = true })
+		if timeout > 0 {
+			m.checkAtStop(ctx, e, timeout, cloneStopTimeout, m.progress(opID, sb.Name))
+		}
+		m.progress(opID, sb.Name)("stopping the sandbox")
 		// Not the context of the operation: a stop of the daemon does not
 		// leave a sandbox that is half stopped. Close waits for the
 		// operations.
@@ -120,8 +120,10 @@ func (m *manager) restart(_ context.Context, key string, timeout time.Duration) 
 			// The user wants the sandbox to run, also when this start fails.
 			m.update(e, func(s *Sandbox) { s.KeepRunning = true })
 		}
-		sb, _ := m.snapshot(e)
-		sb.PortStatus = m.portStatus(e)
+		sb := m.answer(e)
+		if err == nil {
+			m.warnModel(ctx, sb)
+		}
 		return sb, nil, err
 	})
 }

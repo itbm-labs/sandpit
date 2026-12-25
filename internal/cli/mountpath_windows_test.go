@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,9 +34,41 @@ func TestWindowsMountPaths(t *testing.T) {
 	if _, err := a.parseMount(cmd, `\\server\share`); err == nil || !strings.Contains(err.Error(), "SRC:DST") {
 		t.Errorf("network share with no DST: %v", err)
 	}
-	got, err := a.reviewPaths(cmd, []string{`C:\src\app\x.txt`, `sub\y.txt`})
-	if err != nil || len(got) != 2 || got[0] != "/c/src/app/x.txt" || got[1] != "sub/y.txt" {
-		t.Errorf("review paths %q, %v", got, err)
+}
+
+// TestWindowsReviewPaths checks the PATHs of diff: an absolute path becomes
+// the path that the sandbox sees, and a relative path starts at the current
+// folder in the workspace.
+func TestWindowsReviewPaths(t *testing.T) {
+	h, ws := newReviewHarness(t)
+	if err := os.MkdirAll(filepath.Join(ws, "src", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.wd = filepath.Join(ws, "src")
+	h.mustRun(0, "diff", "box", "--name-only", filepath.Join(ws, "app", "x.txt"), `sub\y.txt`)
+	want := []string{"/" + strings.ToLower(ws[:1]) + filepath.ToSlash(ws[2:]) + "/app/x.txt", "src/sub/y.txt"}
+	if got := queryOf(t, h, "GET", "/v1/sandboxes/box/diff")["path"]; !slices.Equal(got, want) {
+		t.Errorf("the paths %q, want %q", got, want)
+	}
+}
+
+// TestWindowsAbsPath checks the paths that are not absolute, and that do not
+// start at the current folder.
+func TestWindowsAbsPath(t *testing.T) {
+	h := newHarness(t)
+	h.wd = `D:\work`
+	h.env["HOME"] = `C:\Users\me`
+	a := newApp(h.deps())
+	for in, want := range map[string]string{
+		`\src\app`: `D:\src\app`, "/src/app": `D:\src\app`, "/": `D:\`, `src\app`: `D:\work\src\app`, "C:/src/": `C:\src`,
+		`~\src`: `C:\Users\me\src`, "~/src": `C:\Users\me\src`, "~": `C:\Users\me`, "~src": `D:\work\~src`,
+	} {
+		if got, err := a.absPath(in); err != nil || got != want {
+			t.Errorf("absPath(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	if got, err := a.absPath("Q:x"); err != nil || !strings.HasPrefix(got, `Q:\`) {
+		t.Errorf("absPath of a folder of a drive = %q, %v", got, err)
 	}
 }
 

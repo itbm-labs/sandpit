@@ -1,8 +1,11 @@
 package review
 
 import (
+	"context"
 	"encoding/hex"
+	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +24,24 @@ type State struct {
 	// Compare hides their changes, and the next start removes the entries
 	// from the upper layer.
 	Discarded map[string]Record `json:"discarded,omitempty"`
-	// Pending is the number of changes at the last check.
+	// Base holds the version of the host entry that the sandbox started
+	// from, for each path in the upper layer (see Record). The conflict
+	// check compares the host with it.
+	Base map[string]Base `json:"base,omitempty"`
+	// ScannedAt is the start of the last complete scan of the upper layer
+	// that Record used. Before the first scan, it is the time when the
+	// sandbox was made.
+	ScannedAt time.Time `json:"scanned_at,omitzero"`
+	// Boot is the time before the last start of the sandbox, when nobody
+	// read the list of the upper layer of that start yet
+	// (guestproto.OpReviewBoot). The start pruned the upper layer, so the
+	// records of the pruned paths must go before the next Compare.
+	Boot time.Time `json:"boot,omitzero"`
+	// Unrecorded is the start of the last complete scan before Base had no room
+	// for the record of a path. It is zero while each path has a record.
+	Unrecorded time.Time `json:"unrecorded,omitzero"`
+	// Pending is the number of changes at the last check, with no Git data
+	// and no ignored paths.
 	Pending int `json:"pending"`
 	// Folders is the number of the changes in Pending that are only a
 	// folder (Change.IsFolder) and that hold another change. A folder with
@@ -31,6 +51,22 @@ type State struct {
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	// AppliedAt is the time of the last apply or discard.
 	AppliedAt time.Time `json:"applied_at,omitzero"`
+	// Unchecked tells that the sandbox could write files after the last check,
+	// so Pending can be too small. The caller sets it at a start.
+	Unchecked bool `json:"unchecked,omitempty"`
+
+	// rev counts the changes of the records (see Rev).
+	rev uint64
+}
+
+// Rev gives a number that changes with each change of the records of s. Clone
+// keeps it, so the caller can tell if a copy still has the same records. It
+// is not in the JSON form.
+func (s *State) Rev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.rev
 }
 
 // Record tells what apply or discard did with one upper entry.
@@ -49,6 +85,10 @@ type Record struct {
 	// RawName tells that the upper entry had RawName set. The prune list
 	// leaves such a record out, because its path is not the real name.
 	RawName bool `json:"raw_name,omitempty"`
+	// Undone tells that Undo put an older version of the host entry back
+	// after the apply. The prune list leaves such a record out, so the
+	// change stays in the sandbox. A new apply makes a new record.
+	Undone bool `json:"undone,omitempty"`
 	// At is the time of the apply or the discard.
 	At time.Time `json:"at,omitzero"`
 }
@@ -61,6 +101,7 @@ func (s *State) Clone() *State {
 	c := *s
 	c.Applied = maps.Clone(s.Applied)
 	c.Discarded = maps.Clone(s.Discarded)
+	c.Base = maps.Clone(s.Base)
 	return &c
 }
 
@@ -70,7 +111,7 @@ func (s *State) Clone() *State {
 // entry that is still the same, so the sandbox sees the host version of the
 // path again.
 //
-// PruneList leaves out a record with RawName, a file record with no
+// PruneList leaves out a record with RawName or Undone, a file record with no
 // SHA-256 (the prune never removes it), and a record that
 // guestproto.CheckReviewPrune refuses. It keeps the list within
 // guestproto.MaxReviewPrune items and guestproto.MaxReviewPruneFile bytes,
@@ -111,7 +152,7 @@ func (s *State) PruneList() []guestproto.ReviewPrune {
 // pruneItem gives the prune item of the record r at path p. It gives false
 // when the prune list must leave the record out.
 func pruneItem(p string, r Record) (guestproto.ReviewPrune, bool) {
-	if r.RawName {
+	if r.RawName || r.Undone {
 		return guestproto.ReviewPrune{}, false
 	}
 	item := guestproto.ReviewPrune{Path: p, Type: r.Type}
@@ -166,32 +207,124 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 	return s
 }
 
+// Undo gives a copy of s after a program of the daemon put older versions of
+// the host entries changed back in the folder root, for example a restore of
+// a checkpoint. The changes that an apply copied to these paths are then
+// changes that wait for an apply again, and the next start keeps them in the
+// upper layer. changed are relative slash paths. A folder above a changed
+// path counts too. n is the number of the records that changed.
+//
+// was is the state that belongs to the older versions, or nil. Its base
+// records tell which host version the sandbox started from, so the changes
+// have the conflicts and the merges of before the apply. For a path with no
+// such record, the host version now is the base: the change has no conflict.
+// The same is true for the entries of changed that the sandbox hides, when
+// CheckHidden found no change of them in was.
+func (s *State) Undo(ctx context.Context, root *os.Root, changed []string, was *State) (st *State, n int, err error) {
+	st = s.Clone()
+	if st == nil {
+		return nil, 0, nil
+	}
+	written, touched := writtenPaths(changed)
+	h := newHostFS(ctx, root)
+	a := &applier{h: h}
+	for p, r := range st.Applied {
+		if !touched[p] {
+			continue
+		}
+		fi, err := h.lstat(p)
+		if err != nil {
+			return nil, 0, err
+		}
+		now := DigestAbsent
+		switch {
+		case fi == nil:
+		case fi.IsDir():
+			now = "dir"
+		default:
+			side, err := a.hostSide(p, fi)
+			if err != nil {
+				return nil, 0, err
+			}
+			now = sideDigest(side)
+		}
+		if now != r.Host {
+			// With the version of the sandbox, the change is applied again.
+			r.Host, r.Undone = now, now != r.Guest
+			st.Applied[p] = r
+			st.undoBase(p, r, fi, now, was)
+			n++
+		}
+	}
+	return st, n + st.rehide(h, written, touched, was), nil
+}
+
+// undoBase replaces the base record of the path p after an undo. r is its new
+// record of Applied, and fi and now are the host entry and its digest.
+func (s *State) undoBase(p string, r Record, fi fs.FileInfo, now string, was *State) {
+	b, ok := Base{}, false
+	if was != nil {
+		b, ok = was.Base[p]
+	}
+	if !ok {
+		b = Base{Digest: now, After: nanos(s.ScannedAt)}
+		if fi != nil {
+			b.Mode, b.Time = UnixMode(fi.Mode()), changeTime(fi).UnixNano()
+			switch m := fi.Mode(); {
+			case m.IsRegular():
+				b.Type, b.Size = TypeFile, fi.Size()
+			case m.IsDir():
+				b.Type = TypeDir
+			case m&fs.ModeSymlink != 0:
+				b.Type = TypeSymlink
+			default:
+				b.Type = TypeOther
+			}
+		}
+		if r.Type == guestproto.ReviewDirectory {
+			b.Hides, b.Made = s.Base[p].Hides, b.Type != TypeDir
+		} else {
+			b.Hides = b.Type == TypeDir
+		}
+	}
+	if s.Base == nil {
+		s.Base = map[string]Base{}
+	}
+	s.Base[p] = b
+	s.rev++
+}
+
 // Observe updates s after a Compare that gave d, at the time at:
 //
-//   - When the guest list was complete, it drops each record of Applied
-//     and Discarded whose path has no upper entry: the prune removed the
-//     entry, or the sandbox removed it.
+//   - When the guest list was complete, it drops each record of Applied,
+//     Discarded and Base whose path has no upper entry: the prune removed
+//     the entry, or the sandbox removed it. It keeps the records under a
+//     removed folder.
+//   - When the host and the sandbox have the same entry at a path now, that
+//     entry is the new Base.
 //   - When the diff has all paths (no CompareOptions.Paths), it sets
-//     Pending and Folders to the number of changes and CheckedAt to at.
+//     Pending and Folders to the number of changes and CheckedAt to at. The
+//     Git data and the ignored paths do not count, also when the diff shows
+//     them. It also clears Unchecked: while the sandbox runs, the caller must
+//     set it again.
 func (s *State) Observe(d *Diff, at time.Time) {
 	if s == nil || d == nil {
 		return
 	}
 	if !d.listTruncated {
-		for p := range s.Applied {
-			if _, ok := d.entries[p]; !ok {
-				delete(s.Applied, p)
-			}
-		}
-		for p := range s.Discarded {
-			if _, ok := d.entries[p]; !ok {
-				delete(s.Discarded, p)
-			}
+		s.dropGone(d.entries, nil)
+	}
+	for p, c := range d.converged {
+		if b, ok := s.Base[p]; ok && b == c.old {
+			c.new.After = at.UnixNano()
+			s.Base[p] = c.new
+			s.rev++
 		}
 	}
 	if !d.filtered {
-		s.Pending, s.Folders = len(d.Changes), countFolders(d.Changes)
+		s.Pending, s.Folders = d.pending, countFolders(d.Changes)
 		s.CheckedAt = at
+		s.Unchecked = false
 	}
 }
 
@@ -205,13 +338,21 @@ func (s *State) Files() int {
 }
 
 // countFolders gives the number of the changes that are only a folder and
-// that hold another change. The changes are sorted by path (Diff.Changes),
-// so the first change in a folder comes directly after the folder.
+// that hold another change. It does not look at the Git data and the ignored
+// paths. The changes are sorted by path (Diff.Changes), so the first change in
+// a folder comes directly after the folder.
 func countFolders(changes []Change) int {
-	n := 0
-	for i := range len(changes) - 1 {
-		if changes[i].IsFolder() && strings.HasPrefix(changes[i+1].Path, changes[i].Path+"/") {
+	n, last := 0, ""
+	for i := range changes {
+		c := &changes[i]
+		if c.extra {
+			continue
+		}
+		if last != "" && strings.HasPrefix(c.Path, last+"/") {
 			n++
+		}
+		if last = ""; c.IsFolder() {
+			last = c.Path
 		}
 	}
 	return n

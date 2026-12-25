@@ -83,8 +83,9 @@ func TestJobNetworkRuleBeforeEnd(t *testing.T) {
 	}
 }
 
-// Another client makes the sandbox of the request while the job builds the
-// template. The job never removes this sandbox and never changes its rules.
+// Another client makes the sandbox of the request first, and the daemon still
+// makes its template. The job never removes this sandbox and never changes
+// its rules.
 func TestJobOtherClientDuringBuild(t *testing.T) {
 	ctx := context.Background()
 	for _, old := range []bool{false, true} {
@@ -95,23 +96,23 @@ func TestJobOtherClientDuringBuild(t *testing.T) {
 				e.srv.NoReused = old
 				e.srv.Unlock()
 				e.addTemplate(officialtemplates.DefaultBaseImage())
+				e.polls(100000)
 				req := claudeRequest(t)
+				if _, err := e.set.Sandbox.Create(ctx, req); err != nil {
+					t.Fatal(err)
+				}
 				j, err := e.set.Job.CreateSandbox(ctx, req, network)
 				if err != nil {
 					t.Fatal(err)
 				}
-				b := e.nextBuild()
-				e.addTemplate(officialRef(t, "claude-code"))
-				if _, err := e.set.Sandbox.Create(ctx, req); err != nil {
-					t.Fatal(err)
+				if !slices.Equal(j.Phases, []JobPhase{PhaseCreate}) {
+					t.Errorf("phases %v: the job makes no template", j.Phases)
 				}
-				e.polls(100000)
-				b.end(0)
 				waitFor(t, "the sandbox of the job", func() bool { return e.job(j.ID).Sandbox != "" })
-				e.polls(1)
 				if err := e.set.Job.Cancel(ctx, j.ID); err != nil {
 					t.Fatal(err)
 				}
+				e.polls(1)
 				end := e.end(j.ID)
 				if end.State != JobCancelled || !end.Reused || end.Note == "" {
 					t.Errorf("the job %+v", end)

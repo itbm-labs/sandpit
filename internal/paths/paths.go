@@ -8,11 +8,12 @@
 //     environment files, the settings of the desktop app, the API tokens,
 //     the remote hosts of the CLI, the MCP server definitions, the kit
 //     grants, the credential helper references and helpers, the SSH files
-//     of the editor integration).
+//     of the editor integration, the agent files of the user).
 //   - Data: $XDG_DATA_HOME/sandpit (templates, template base disks, sandbox
 //     disks, the cache of the registry mirror, the certificates of the TLS
 //     listener, the import staging folder, the daemon ID, the kit build
-//     cache, kit volumes and host mounts, driver plug-in files).
+//     cache, the image archives of the builds, kit volumes and host mounts,
+//     driver plug-in files).
 //   - State: $XDG_STATE_HOME/sandpit (audit log, daemon log, OAuth
 //     placeholders, the state of the organisation policy).
 //   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, remote socket, helper and
@@ -181,6 +182,18 @@ func (p Paths) SandboxesDir() string { return filepath.Join(p.DataDir, "sandboxe
 // SandboxDataDir holds the disk and the state file of one sandbox.
 func (p Paths) SandboxDataDir(id string) string { return filepath.Join(p.SandboxesDir(), id) }
 
+// CheckpointsDir holds one folder for each sandbox with checkpoints. It is
+// not in the data folder of the sandbox, so that the checkpoints do not
+// count for the disk limit of the sandbox.
+func (p Paths) CheckpointsDir() string { return filepath.Join(p.DataDir, "checkpoints") }
+
+// TasksDir has the tasks of "sandpit task": one folder for each task, with
+// its prompt, its logs and its results.
+func (p Paths) TasksDir() string { return filepath.Join(p.DataDir, "tasks") }
+
+// SandboxCheckpointsDir holds the checkpoints of one sandbox.
+func (p Paths) SandboxCheckpointsDir(id string) string { return filepath.Join(p.CheckpointsDir(), id) }
+
 // SandboxRuntimeDir holds the sockets and the runtime files of one sandbox.
 func (p Paths) SandboxRuntimeDir(id string) string {
 	return filepath.Join(p.RuntimeDir, "sb", id)
@@ -202,6 +215,10 @@ func (p Paths) AuditLog() string { return filepath.Join(p.StateDir, "audit.jsonl
 // DaemonLog is the log file of the daemon.
 func (p Paths) DaemonLog() string { return filepath.Join(p.StateDir, "sandpitd.log") }
 
+// GuardDir holds the alerts of the workspace guards, and the copies of the Git
+// hooks and config values that they removed. The folder has mode 0700.
+func (p Paths) GuardDir() string { return filepath.Join(p.StateDir, "guard") }
+
 // SandboxLogsDir holds one folder with logs for each sandbox. They are not in
 // the data folder of the sandbox, because its helper process can write there:
 // a link in place of a log could then send the output of a guest to another
@@ -211,6 +228,15 @@ func (p Paths) SandboxLogsDir() string { return filepath.Join(p.StateDir, "sandb
 // SandboxLogDir holds the logs of one sandbox: the output of its agent and
 // the log of its helper.
 func (p Paths) SandboxLogDir(id string) string { return filepath.Join(p.SandboxLogsDir(), id) }
+
+// AgentsDir holds the agent files of the user, NAME.yaml (package agentdef).
+func (p Paths) AgentsDir() string { return filepath.Join(p.ConfigDir, "agents") }
+
+// AgentBuildLog is the log file of the last build of the template of an
+// agent file. The caller checks the name of the agent.
+func (p Paths) AgentBuildLog(agent string) string {
+	return filepath.Join(p.StateDir, "agent-builds", agent+".log")
+}
 
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }
@@ -227,10 +253,22 @@ func (p Paths) OAuthStateFile() string {
 // and blobs, which the mirror finds by their digests.
 func (p Paths) MirrorDir() string { return filepath.Join(p.DataDir, "mirror") }
 
+// HistoryDir returns the folder of the conversations of the agents that the
+// daemon keeps (package history).
+func (p Paths) HistoryDir() string { return filepath.Join(p.DataDir, "history") }
+
+// UsageDir returns the folder of the token numbers of the agents and the
+// budgets of the sandboxes (package usage).
+func (p Paths) UsageDir() string { return filepath.Join(p.DataDir, "usage") }
+
 // EnvTrustFile holds the environment files (sandpit.yaml) that the user
 // trusts: the absolute path and the SHA-256 digest of each file. The file
 // has mode 0600.
 func (p Paths) EnvTrustFile() string { return filepath.Join(p.ConfigDir, "env-trust.json") }
+
+// CLIShownFile holds the names of the warnings that the CLI shows one time
+// and that it showed already.
+func (p Paths) CLIShownFile() string { return filepath.Join(p.StateDir, "cli-shown.json") }
 
 // DesktopSettingsFile holds the settings of the desktop app. The daemon
 // does not read it.
@@ -281,9 +319,22 @@ func (p Paths) KitGrantsFile() string { return filepath.Join(p.ConfigDir, "kit-g
 // KitBuildsFile is the index of the local cache of "sandpit kit build".
 func (p Paths) KitBuildsFile() string { return filepath.Join(p.DataDir, "kit-builds.json") }
 
+// AgentVersionsFile is the record of the agent versions: the newest version
+// of each agent, and the checksums of the versions that this computer used.
+func (p Paths) AgentVersionsFile() string { return filepath.Join(p.DataDir, "agent-versions.json") }
+
+// BuildsDir holds the image archives of the builds that run: "sandpit
+// template build" and "sandpit kit build" copy the image of the builder
+// sandbox there. An archive can be larger than a /tmp in memory.
+func (p Paths) BuildsDir() string { return filepath.Join(p.DataDir, "builds") }
+
 // VolumesDir holds the kit volumes. A volume stays when its sandbox is
 // removed.
 func (p Paths) VolumesDir() string { return filepath.Join(p.DataDir, "volumes") }
+
+// PackageCachesDir holds the package caches that sandboxes share. A cache
+// stays when its sandboxes are removed.
+func (p Paths) PackageCachesDir() string { return filepath.Join(p.DataDir, "package-caches") }
 
 // HostMountsDir holds the host mounts of kits.
 func (p Paths) HostMountsDir() string { return filepath.Join(p.DataDir, "host-mounts") }
@@ -292,6 +343,11 @@ func (p Paths) HostMountsDir() string { return filepath.Join(p.DataDir, "host-mo
 // digest and the serial of the last good bundle, for the expiry and
 // serial checks.
 func (p Paths) OrgPolicyStateFile() string { return filepath.Join(p.StateDir, "org-policy.json") }
+
+// NotificationsFile holds the last notifications about the agents, so that
+// a restart of the daemon does not repeat them. It has no text of an agent.
+// The file has mode 0600.
+func (p Paths) NotificationsFile() string { return filepath.Join(p.StateDir, "notifications.json") }
 
 // SecretHelpersFile holds the credential helper references of the
 // secrets: the helper and the key of each secret that a helper gives. It
@@ -303,6 +359,9 @@ func (p Paths) SecretHelpersFile() string {
 // CredentialHelpersDir is the default folder of the credential helpers
 // (the setting credential_helpers.dirs).
 func (p Paths) CredentialHelpersDir() string { return filepath.Join(p.ConfigDir, "helpers") }
+
+// SkillsDir keeps the skills that the user adds (package skills).
+func (p Paths) SkillsDir() string { return filepath.Join(p.DataDir, "skills") }
 
 // PluginsDir holds the sockets and the logs of the driver plug-ins.
 func (p Paths) PluginsDir() string { return filepath.Join(p.DataDir, "plugins") }

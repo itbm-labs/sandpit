@@ -48,6 +48,33 @@
     "commands": ["sandpit create claude /home/dev/src/api --template ghcr.io/acme/agent:1.2 --cpus 2 --memory 1536MiB --disk 68719476737"]
   },
   {
+    "name": "a base template",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/api", "template": "slim" },
+    "commands": ["sandpit create claude /home/dev/src/api --template slim"]
+  },
+  {
+    "name": "the configuration of the user for the agent",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/api", "agent_config": true },
+    "commands": ["sandpit create claude /home/dev/src/api --agent-config"]
+  },
+  {
+    "name": "no configuration of the user for the agent",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/api", "agent_config": false },
+    "commands": ["sandpit create claude /home/dev/src/api --agent-config=false"]
+  },
+  {
+    "name": "package caches for all projects",
+    "request": {
+      "agent": "claude",
+      "mode": "direct",
+      "start": true,
+      "workspace": "/home/dev/src/api",
+      "caches": ["npm", "go"],
+      "cache_scope": "all"
+    },
+    "commands": ["sandpit create claude /home/dev/src/api --cache npm --cache go --cache-scope all"]
+  },
+  {
     "name": "more folders in review mode",
     "request": {
       "agent": "claude",

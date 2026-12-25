@@ -346,6 +346,60 @@ func TestTerminal(t *testing.T) {
 	}
 }
 
+// TestContinue checks the start with no agent session and the session that
+// goes on with the last conversation.
+func TestContinue(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.srv.AddSandbox(api.Sandbox{Id: "t1", Name: "off", Agent: "claude", State: api.SandboxStateStopped})
+	e.srv.Conversation = true
+	op, err := e.set.Sandbox.StartToContinue(ctx, "off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set.Sandbox.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.srv.RequestsTo("POST", "/v1/sandboxes/off/start"); len(r) != 1 || !strings.Contains(r[0].Query, "start_agent=false") {
+		t.Errorf("start requests %+v", r)
+	}
+	info, err := e.set.Terminal.Continue(ctx, "off", 100, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Started || !info.Resumed || info.Kind != TerminalAgent || info.Stream != StreamAttach {
+		t.Errorf("Continue = %+v, want the last conversation", info)
+	}
+	if x, _ := e.srv.Exec(info.ExecID); x.Request.Resume == nil || !*x.Request.Resume || *x.Request.Cols != 100 {
+		t.Errorf("exec request %+v", x.Request)
+	}
+	// An agent that runs keeps its conversation.
+	if info, err = e.set.Terminal.Continue(ctx, "off", 0, 0); err != nil || info.Started || info.Resumed {
+		t.Errorf("Continue with an agent that runs = %+v, %v", info, err)
+	}
+	if e.set.Execs.pending != 0 {
+		t.Errorf("%d slots are not free", e.set.Execs.pending)
+	}
+
+	e.srv.Lock()
+	e.srv.Info.Features = nil
+	e.srv.Unlock()
+	if _, err := e.set.Terminal.Continue(ctx, "off", 0, 0); errCode(err) != CodeNotImplemented {
+		t.Errorf("Continue with an old daemon = %v", err)
+	}
+	if _, err := e.set.Sandbox.StartToContinue(ctx, "off"); errCode(err) != CodeNotImplemented {
+		t.Errorf("StartToContinue with an old daemon = %v", err)
+	}
+	for _, id := range []string{"", "a\nb"} {
+		if _, err := e.set.Terminal.Continue(ctx, id, 0, 0); errCode(err) != CodeInvalid {
+			t.Errorf("Continue(%q) = %v", id, err)
+		}
+		if _, err := e.set.Sandbox.StartToContinue(ctx, id); errCode(err) != CodeInvalid {
+			t.Errorf("StartToContinue(%q) = %v", id, err)
+		}
+	}
+}
+
 func TestExecsLimit(t *testing.T) {
 	x := NewExecs()
 	for i := range MaxTerminals {

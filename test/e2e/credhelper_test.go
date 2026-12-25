@@ -224,6 +224,23 @@ func TestCredentialHelper(t *testing.T) {
 		h.setFail(t, false)
 	})
 
+	t.Run("command", func(t *testing.T) {
+		// The helper exec runs a command of the settings.
+		prog := filepath.Join(t.TempDir(), "get-token")
+		if err := os.WriteFile(prog, []byte("#!/bin/sh\nexec cat \"$1\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		d.MustRun(t, "settings", "set", "credential_helpers.commands.e2e-token", "--", prog, h.valueFile)
+		h.setValue(t, value1+"\n")
+		d.MustRun(t, "secret", "set", "anthropic", "--helper", "exec", "--key", "e2e-token")
+		call(t, value1)
+		if r := d.Run(t, "secret", "set", "anthropic", "--helper", "exec", "--key", "typo"); r.Code == 0 || !strings.Contains(r.Stderr, "credential_helpers.commands") {
+			t.Errorf("a key with no command: exit %d\n%s", r.Code, r.Stderr)
+		}
+		h.setValue(t, value3)
+		d.MustRun(t, "secret", "set", "anthropic", "--helper", "e2e", "--key", h.key)
+	})
+
 	t.Run("restart", func(t *testing.T) {
 		d.Restart(t)
 		sec := secretOf(t, d, "global", "anthropic")

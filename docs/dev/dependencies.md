@@ -38,6 +38,8 @@ of this list: Go, GNU make, Git and a C compiler.
 - For the SDKs in `sdk/`: Node.js 20.18.1 or later with npm, and Python
   3.11 or later with the `venv` module. See
   [docs/sdks.md](../sdks.md#test-the-sdks).
+- For the documentation site (`make docs-site`): Python 3.11 or later with the
+  `venv` module. The first run needs network access to PyPI.
 - For the desktop app (the Go module in `desktop/`): Node.js 22 (22.22.2
   or later) with npm, and the development packages of GTK 4 and WebKitGTK
   6.0. On Debian and Ubuntu 24.04 or later, install `libgtk-4-dev` and
@@ -104,6 +106,7 @@ Each version is pinned, so that a build gives the same result each time.
 | The agents and the tools of the templates | The `ARG` lines of the Dockerfiles in `templates/` |
 | npm packages | `package-lock.json` in `desktop/frontend` and in `sdk/typescript` |
 | The development tools of the Python SDK | `sdk/python/requirements-dev.txt` |
+| The generator of the documentation site | `website/requirements.txt` |
 | GitHub Actions, by full commit SHA | `.github/workflows` |
 
 `.github/dependabot.yml` lists the dependencies for which Dependabot opens

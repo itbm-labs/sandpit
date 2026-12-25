@@ -312,16 +312,18 @@ func TestMenuLimitAndLabels(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		connected        bool
-		running, pending int
-		want             string
+		connected                 bool
+		running, waiting, pending int
+		want                      string
 	}{
-		{false, 0, 0, "Sandpit: the daemon does not run"},
-		{true, 0, 0, "Sandpit: 0 running"},
-		{true, 2, 1, "Sandpit: 2 running, 1 approval waits"},
-		{true, 2, 3, "Sandpit: 2 running, 3 approvals wait"},
+		{false, 0, 0, 0, "Sandpit: the daemon does not run"},
+		{true, 0, 0, 0, "Sandpit: 0 running"},
+		{true, 2, 0, 1, "Sandpit: 2 running, 1 approval waits"},
+		{true, 2, 0, 3, "Sandpit: 2 running, 3 approvals wait"},
+		{true, 2, 1, 0, "Sandpit: 2 running, 1 agent waits for you"},
+		{true, 3, 2, 1, "Sandpit: 3 running, 2 agents wait for you, 1 approval waits"},
 	} {
-		if got := Tooltip(tc.connected, tc.running, tc.pending); got != tc.want {
+		if got := Tooltip(tc.connected, tc.running, tc.waiting, tc.pending); got != tc.want {
 			t.Errorf("Tooltip = %q, want %q", got, tc.want)
 		}
 	}

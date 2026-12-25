@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -78,10 +79,10 @@ var kitOptionFlags = []string{
 // register adds the kit flags to fs. With recreate, the help tells what
 // a recreate keeps when a flag is not given.
 func (f *kitFlags) register(fs *pflag.FlagSet, recreate bool) {
-	kitHelp := "kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first"
+	kitHelp := "kit REF[,NAME=VALUE...] with its arguments (repeatable). Mixin kits add to the agent. A workload kit comes first and replaces the agent. A kit folder ./DIR or a Git URL builds first"
 	rejectHelp := "optional capability type of the kits to turn off, for example volume@1 (repeatable)"
 	if recreate {
-		kitHelp = "new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first"
+		kitHelp = "new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR or a Git URL builds first"
 		rejectHelp = "optional capability type of the kits to turn off, for example volume@1 (repeatable; the default keeps the types that the sandbox turned off; --reject-capability '' turns them all on again)"
 	}
 	fs.StringArrayVar(&f.kits, "kit", nil, kitHelp)
@@ -161,9 +162,8 @@ func (a *app) kitOptions(cmd *cobra.Command, f *kitFlags) (*api.KitOptions, erro
 
 // buildKits adds the kit flags of run and create to req: the kits with
 // their arguments, the types to turn off and the kit options. The types
-// to turn off and the kit options need at least one --kit. A sandbox with
-// kits gets its image from its workload kit, so --template does not work
-// with --kit.
+// to turn off and the kit options need at least one --kit. The template
+// works only with mixin kits: the daemon refuses it for a workload kit.
 func (a *app) buildKits(cmd *cobra.Command, f *createFlags, req *api.SandboxCreate) error {
 	// The checks of the flags come first: a kit folder in --kit builds,
 	// and that takes long.
@@ -177,9 +177,6 @@ func (a *app) buildKits(cmd *cobra.Command, f *createFlags, req *api.SandboxCrea
 			return usagef(cmd, "--reject-capability and the --kit-* option flags need --kit")
 		}
 		return nil
-	}
-	if f.template != "" {
-		return usagef(cmd, "--template does not work with --kit: the image of a sandbox with kits comes from its workload kit")
 	}
 	refs, err := a.kitRefs(cmd, f.kit.kits, "--kit")
 	if err != nil {
@@ -208,15 +205,17 @@ func rejectList(values []string) []string {
 // splitKitArg splits a kit value REF[,NAME=VALUE...] into the reference,
 // the argument names and the argument values, in order. Each comma that
 // comes before NAME= starts a new argument. Another comma is part of the
-// value before it. The error never has a part of s, because an argument
-// value can be a secret. It tells only the place of the problem.
+// value before it. The reference has "=" only in a Git URL, for example
+// https://HOST/PATH#ref=REF&path=FOLDER. The error never has a part of s,
+// because an argument value can be a secret. It tells only the place of the
+// problem.
 func splitKitArg(s string) (ref string, names, values []string, err error) {
 	parts := strings.Split(s, ",")
 	ref = parts[0]
 	switch {
 	case strings.TrimSpace(ref) == "":
 		return "", nil, nil, errors.New("the kit reference is missing")
-	case strings.Contains(ref, "="):
+	case strings.Contains(ref, "=") && !gitsource.Is(ref):
 		return "", nil, nil, errors.New("the value must start with the kit reference, before the arguments")
 	}
 	seen := map[string]bool{}
@@ -273,7 +272,7 @@ func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.Kit
 		if err != nil {
 			return nil, usagef(cmd, "bad %s value %d: %v. Use REF[,NAME=VALUE...]", what, i+1, err)
 		}
-		if !isFolderKit(k.Ref) {
+		if !needsKitBuild(k.Ref) {
 			if k.Ref, err = a.layoutRef(k.Ref); err != nil {
 				return nil, err
 			}
@@ -281,7 +280,7 @@ func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.Kit
 		out = append(out, k)
 	}
 	for i, k := range out {
-		if !isFolderKit(k.Ref) {
+		if !needsKitBuild(k.Ref) {
 			continue
 		}
 		built, err := a.folderKit(cmd, k)
@@ -358,7 +357,8 @@ var (
 // the sandbox, it shows the new permissions and asks in the terminal (see
 // answerKitApproval). names are the names of the sandbox that the caller
 // knows. waitKitOp also finds the name from the target of the operation.
-func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string, names ...string) (*api.Operation, error) {
+// asked tells that the operation asked an approval.
+func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string, names ...string) (op *api.Operation, asked bool, err error) {
 	known := map[string]bool{}
 	for _, n := range names {
 		if n != "" {
@@ -371,9 +371,8 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 	last := ""
 	delay := kitPollMin
 	for {
-		op, err := c.GetOperation(ctx, opID)
-		if err != nil {
-			return nil, err
+		if op, err = c.GetOperation(ctx, opID); err != nil {
+			return nil, asked, err
 		}
 		if p := str(op.Progress); p != "" && p != last {
 			last = p
@@ -381,7 +380,8 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 		}
 		if op.State == api.OperationStateSucceeded || op.State == api.OperationStateFailed {
 			// Wait gives the error of a failed operation.
-			return c.Wait(ctx, opID)
+			op, err = c.Wait(ctx, opID)
+			return op, asked, err
 		}
 		if listApprovals {
 			list, err := c.ListApprovals(ctx)
@@ -410,9 +410,9 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 				if !known[ap.Sandbox] {
 					continue
 				}
-				handled[ap.Id] = true
+				handled[ap.Id], asked = true, true
 				if err := a.answerKitApproval(ctx, c, ap); err != nil {
-					return nil, err
+					return nil, asked, err
 				}
 				delay = kitPollMin
 			}
@@ -421,7 +421,7 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return op, ctx.Err()
+			return op, asked, ctx.Err()
 		case <-t.C:
 		}
 		delay = min(delay*3/2, kitPollMax)
@@ -448,7 +448,12 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 	}
 	a.printKitPrompt(ap)
 	fmt.Fprint(a.errOut, "Allow the new permissions? y: yes, this time; a: always, and store a grant; N: no [y/a/N] ")
-	ans, err := a.readLine()
+	ans, err := a.readAnswer(ctx)
+	if ctx.Err() != nil {
+		// Ctrl-C: the caller cancels the operation, so it needs no answer.
+		fmt.Fprintln(a.errOut)
+		return ctx.Err()
+	}
 	if err != nil {
 		ans = ""
 	}
@@ -461,16 +466,9 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 		answer.Scope = ptr(api.ApprovalAnswerScopeAlways)
 	}
 	if answer.Decision == api.ApprovalAnswerDecisionAllow && ap.Kit != nil {
-		// The answer turns off a type, so ask one question for each
-		// type. The default is off: an optional capability gets no
-		// permission that the user did not turn on.
-		var reject []string
-		for _, o := range optionalTypes(deref(ap.Kit.Optional)) {
-			fmt.Fprintf(a.errOut, "Turn on the optional capability %s? [y/N] ", kitLine(o.text))
-			ans, err := a.readLine()
-			if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
-				reject = append(reject, o.typ)
-			}
+		reject, err := a.askOptionalTypes(ctx, deref(ap.Kit.Optional))
+		if err != nil {
+			return err
 		}
 		if len(reject) > 0 {
 			answer.Reject = &reject
@@ -814,7 +812,7 @@ func printSandboxKit(w io.Writer, name string, sk *api.SandboxKit) {
 	} else {
 		t := newTable(w, "KIT", "PATH", "NAME", "TYPES")
 		for _, rec := range selected {
-			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(recTypes(rec, "members"), ", ")))
+			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(memberTypes(rec), ", ")))
 		}
 		_ = t.flush()
 	}
@@ -825,7 +823,7 @@ func printSandboxKit(w io.Writer, name string, sk *api.SandboxKit) {
 	} else {
 		t := newTable(w, "KIT", "PATH", "NAME", "TYPES", "REASON")
 		for _, rec := range skipped {
-			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(recTypes(rec, "members"), ", ")), kitCell(skipReason(rec)))
+			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(memberTypes(rec), ", ")), kitCell(skipReason(rec)))
 		}
 		_ = t.flush()
 	}
@@ -854,6 +852,16 @@ func recTypes(rec map[string]any, key string) []string {
 		}
 	}
 	return out
+}
+
+// memberTypes returns the capability types of the members of a selection
+// record. An older daemon does not send the types: the function then
+// returns the paths of the members in the kit descriptor.
+func memberTypes(rec map[string]any) []string {
+	if t := recTypes(rec, "types"); len(t) > 0 {
+		return t
+	}
+	return recTypes(rec, "members")
 }
 
 // skipReason returns why a capability request was skipped: the types that
@@ -890,11 +898,11 @@ the permissions that you accept for a set of kits. Without a grant, a
 create asks for a kit approval.
 
 A kit folder on this computer (a reference that starts with ".", "/" or
-"~/") builds first: see sandpit kit build.
+"~/") or a Git URL builds first: see sandpit kit build.
 
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.`
-	cmd.AddCommand(a.kitPullCmd(), a.kitBuildCmd(), a.kitLsCmd(), a.kitInspectCmd(), a.kitRmCmd(), a.kitSelectionCmd(),
+	cmd.AddCommand(a.kitPullCmd(), a.kitBuildCmd(), a.kitPushCmd(), a.kitLsCmd(), a.kitInspectCmd(), a.kitRmCmd(), a.kitSelectionCmd(),
 		a.kitGrantsCmd(), a.kitGrantCmd(), a.kitRevokeCmd(), a.kitVolumesCmd(), a.kitHostMountsCmd())
 	return cmd
 }
@@ -994,10 +1002,19 @@ func (a *app) kitLsCmd() *cobra.Command {
 				}
 				return nil
 			}
-			t := newTable(a.out, "ID", "REFERENCE", "KIND", "NAME", "VERSION", "CAPABILITIES", "SIZE", "PULLED", "IN USE")
+			head := []string{"ID", "REFERENCE", "KIND", "NAME", "VERSION", "CAPABILITIES", "SIZE", "PULLED", "IN USE"}
+			signed := slices.ContainsFunc(list, func(k api.Kit) bool { return k.SignedBy != nil })
+			if signed {
+				head = append(head, signedHead)
+			}
+			t := newTable(a.out, head...)
 			for _, k := range list {
-				t.row(kitCell(k.Id), kitCell(k.Ref), kitCell(string(k.Kind)), kitCell(str(k.DisplayName)), kitCell(str(k.Version)),
-					fmt.Sprint(len(k.Capabilities)), humanSize(k.SizeBytes), ago(k.PulledAt), yesNo(k.InUse != nil && *k.InUse))
+				row := []string{kitCell(k.Id), kitCell(k.Ref), kitCell(string(k.Kind)), kitCell(str(k.DisplayName)), kitCell(str(k.Version)),
+					fmt.Sprint(len(k.Capabilities)), humanSize(k.SizeBytes), ago(k.PulledAt), yesNo(k.InUse != nil && *k.InUse)}
+				if signed {
+					row = append(row, signedCell(k.SignedBy))
+				}
+				t.row(row...)
 			}
 			return t.flush()
 		},
@@ -1028,12 +1045,14 @@ func (a *app) kitRmCmd() *cobra.Command {
 
 func (a *app) kitInspectCmd() *cobra.Command {
 	var reject []string
+	var agent string
 	cmd := &cobra.Command{
-		Use:   "inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]...",
+		Use:   "inspect REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]...",
 		Short: "Show the capabilities and the permissions of kits",
 		Long: `Inspect composes kits as a create does, and shows the result. It makes
 no sandbox and no grant. Give the workload kit first, then the mixin kits.
-Give the arguments of a kit after its reference, for example
+With mixin kits only, --agent names the agent that they add to. Give the
+arguments of a kit after its reference, for example
 ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
 layouts on the daemon host. A kit folder on this computer (./DIR) builds
 first and goes into the kit store, as with sandpit kit build.
@@ -1042,6 +1061,7 @@ The summary shows each capability and the decision of the daemon, the
 permissions of the kits, and the new permissions: the permissions that no
 grant covers. A create with new permissions asks for a kit approval.`,
 		Example: `  sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+  sandpit kit inspect --agent claude ghcr.io/acme/tools-kit:2
   sandpit kit inspect ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1`,
 		Args: minArgs(1, "one or more kit references"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1053,7 +1073,7 @@ grant covers. A create with new permissions asks for a kit approval.`,
 			if err != nil {
 				return err
 			}
-			req := api.KitInspectRequest{Kits: kits}
+			req := api.KitInspectRequest{Kits: kits, Agent: textPtr(agent)}
 			if r := rejectList(reject); len(r) > 0 {
 				req.RejectCapabilities = &r
 			}
@@ -1069,6 +1089,7 @@ grant covers. A create with new permissions asks for a kit approval.`,
 		},
 	}
 	cmd.Flags().StringArrayVar(&reject, "reject-capability", nil, "optional capability type of the kits to turn off, for example volume@1 (repeatable)")
+	cmd.Flags().StringVar(&agent, "agent", "", "built-in agent that mixin kits add to, for example claude (default shell)")
 	return cmd
 }
 
@@ -1144,19 +1165,22 @@ digest of each kit. Remove a grant with sandpit kit revoke ID.`,
 
 func (a *app) kitGrantCmd() *cobra.Command {
 	var reject []string
+	var agent string
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "grant REF[,NAME=VALUE...]... [--reject-capability TYPE]... [--yes]",
+		Use:   "grant REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]... [--yes]",
 		Short: "Store a grant for the permissions of kits",
 		Long: `Grant composes kits as a create does, shows their permissions, and asks
 before it stores a grant for them. Then a create with these kits needs no
 kit approval. Give the workload kit first, then the mixin kits, as at the
-create. A grant replaces the grant of the same kits.
+create. With mixin kits only, --agent names the agent of the create. A
+grant replaces the grant of the same kits.
 
 With --yes, grant does not ask. With --no-input, or when stdin is not a
 terminal, grant needs --yes when the kits have new permissions. A grant
 needs the admin scope.`,
 		Example: `  sandpit kit grant ghcr.io/acme/agent-kit:1
+  sandpit kit grant --agent claude ghcr.io/acme/tools-kit:2
   sandpit kit grant ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2 --reject-capability clipboard@1`,
 		Args: minArgs(1, "one or more kit references"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1169,7 +1193,7 @@ needs the admin scope.`,
 				return err
 			}
 			ctx := cmd.Context()
-			ireq := api.KitInspectRequest{Kits: kits}
+			ireq := api.KitInspectRequest{Kits: kits, Agent: textPtr(agent)}
 			r := rejectList(reject)
 			if len(r) > 0 {
 				ireq.RejectCapabilities = &r
@@ -1195,10 +1219,10 @@ needs the admin scope.`,
 				fmt.Fprint(a.errOut, "Store a grant for these permissions? [y/N] ")
 				ans, err := a.readLine()
 				if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
-					return &cmdError{msg: "cancelled"}
+					return errDeclined
 				}
 			}
-			greq := api.KitGrantRequest{Kits: kits, Accept: ptr(acceptTypes(ins))}
+			greq := api.KitGrantRequest{Kits: kits, Agent: textPtr(agent), Accept: ptr(acceptTypes(ins))}
 			if len(r) > 0 {
 				greq.RejectCapabilities = &r
 			}
@@ -1218,6 +1242,7 @@ needs the admin scope.`,
 		},
 	}
 	cmd.Flags().StringArrayVar(&reject, "reject-capability", nil, "optional capability type of the kits to turn off, for example volume@1 (repeatable)")
+	cmd.Flags().StringVar(&agent, "agent", "", "built-in agent that mixin kits add to, for example claude (default shell)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "store the grant and do not ask")
 	return cmd
 }
@@ -1367,7 +1392,7 @@ same name.`,
 	}
 	rm.Flags().StringVar(&rmSandbox, "sandbox", "", "the sandbox of the volumes")
 	_ = rm.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
-	cmd.AddCommand(ls, rm)
+	cmd.AddCommand(ls, rm, a.kitVolumesPruneCmd())
 	return cmd
 }
 
@@ -1504,12 +1529,24 @@ recreate shows the new permissions and asks.`,
 				return err
 			}
 			ctx := cmd.Context()
-			a.infof("Making sandbox %s again...", clean(name))
-			op, err := c.RecreateSandbox(ctx, name, req)
-			if err != nil {
-				return err
+			agent := ""
+			if len(kits) > 0 {
+				if sb, err := c.GetSandbox(ctx, name); err == nil {
+					agent = sb.Agent
+				}
 			}
-			if op, err = a.waitKitOp(ctx, c, op.Id, "recreate", name); err != nil {
+			a.infof("Making sandbox %s again...", clean(name))
+			op, err := a.runKitOp(ctx, c, kitOp{
+				name: name, agent: agent, kits: kits, reject: &req.RejectCapabilities,
+				run: func() (*api.Operation, bool, error) {
+					op, err := c.RecreateSandbox(ctx, name, req)
+					if err != nil {
+						return nil, false, err
+					}
+					return a.waitKitOp(ctx, c, op.Id, "recreate", name)
+				},
+			})
+			if err != nil {
 				return err
 			}
 			sb := op.Sandbox

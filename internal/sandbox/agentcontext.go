@@ -24,10 +24,14 @@ import (
 //     off, the file of the agent gets such an item too.
 //   - A file that is in the workspace or in a mount of the host gets no
 //     item. Sandpit never writes this text to the host.
-//   - A kit sandbox has no agent file of an adapter that Sandpit can rely
-//     on. Its kits name the profile files (kit_context.go), and the section
-//     of these files starts with the same text.
-//   - A helper sandbox has no agent, and gets no items.
+//   - A sandbox with a workload kit has no agent file of an adapter that
+//     Sandpit can rely on. Its kits name the profile files (kit_context.go),
+//     and the section of these files starts with the same text. With mixin
+//     kits on an agent, the section of a kit replaces this section in a file
+//     that both name.
+//   - An agent file that extends a built-in agent has the instruction file
+//     of that agent. Another agent file has none.
+//   - A helper, a builder and a setup sandbox have no agent, and get no items.
 //
 // The agent sends the section to its model with each request. Thus the text
 // is short: TestAgentContextText limits it.
@@ -35,12 +39,12 @@ import (
 // contextFiles returns guestproto.Config.Context for a start of sb. home is
 // the home folder of the agent user.
 func (m *manager) contextFiles(sb *Sandbox, home string) []guestproto.ContextFile {
-	if sb.Helper != nil || sb.Kit != nil || home == "" {
+	if sb.Helper != nil || sb.Builder != nil || sb.Setup != nil || hasWorkloadKit(sb) || home == "" {
 		return nil
 	}
 	on := m.settings().AgentContextEnabled()
 	own := ""
-	if ag, ok := agents.Lookup(sb.Agent); ok && on {
+	if ag, ok := sb.adapter(nil); ok && on {
 		own = ag.ContextFile
 	}
 	var out []guestproto.ContextFile

@@ -8,11 +8,11 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 
 	"github.com/itbm-labs/sandpit/internal/tokens"
-	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api/spec"
 )
 
 // The scope of each route. The server reads the extension x-sandpit-scope
-// of each operation from the spec that pkg/api embeds. The test
+// of each operation from the spec of package spec. The test
 // TestEveryOperationHasScope in package api reads the same spec.
 
 // scopeExtension is the OpenAPI extension that gives the token scope of
@@ -36,7 +36,7 @@ func (t scopeTable) need(pattern string) tokens.Scope {
 
 // loadScopes reads the scope table from the embedded spec once.
 var loadScopes = sync.OnceValues(func() (scopeTable, error) {
-	doc, err := api.GetSpec()
+	doc, err := spec.GetSpec()
 	if err != nil {
 		return nil, fmt.Errorf("read the embedded API spec: %w", err)
 	}

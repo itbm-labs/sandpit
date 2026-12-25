@@ -96,6 +96,7 @@ tests:
 | `SANDPIT_TEST_KVM_SMOKE` | Set it to `1` to run `TestKVMSmoke`. The test boots the guest kernel in the libkrun helper with a test init. It needs `/dev/kvm` and the two variables above. The `kvm-smoke` job of `.github/workflows/guest.yml` runs it. |
 | `SANDPIT_TEST_KVM_SECCOMP_LOG` | Set it to `1` to run `TestKVMSmoke` with the seccomp log mode of the helper. The kernel then logs each system call that the filter would refuse, and the call does not fail. |
 | `SANDPIT_TEST_MKE2FS` | A static `mke2fs` for the stage 0 test of the guest agent (`internal/guest/agent`). The default is `/usr/lib/sandpit/guest/<arch>/mke2fs`, then the `mke2fs` of the host. |
+| `SANDPIT_TEST_FREEZE_DIR` | A folder on a file system that nothing else uses, for example a loop device with ext4. `TestFreezeDisk` (`internal/guest/agent`) then freezes this file system with `FIFREEZE`. It needs root. |
 
 For example, with the artefacts of `packaging/guest` in `out/amd64`:
 
@@ -163,9 +164,11 @@ These variables change the end-to-end tests:
 | `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. On Windows, the programs have the `.exe` suffix, and the daemon also finds `sandpit-init` in `lib\guest\<arch>` next to the folder. |
 | `SANDPIT_E2E_OPENVMM` | The `openvmm.exe` program of the openvmm backend. The tests write it to `microvm.openvmm_path`. Without it, the daemon finds `openvmm.exe` next to `sandpitd.exe`. |
 | `SANDPIT_E2E_<NAME>` | A built copy of a test program in `test/e2e/testdata/<name>`. The variable has the name in upper case, with `_` for `-`. See [The test programs](#the-test-programs). |
+| `SANDPIT_E2E_BASE_TEMPLATE` | The template of `BenchmarkStart/base`. The default is `ghcr.io/itbm-labs/sandpit/base:1`. |
 | `SANDPIT_E2E_DOCKER_TEMPLATE` | The template of the Docker Engine tests. The default is `docker:29.10.1-dind`, pinned by digest. |
 | `SANDPIT_E2E_GIT_TEMPLATE` | The template of the clone mode tests. It must have Git. The default is `alpine/git:v2.54.1`, pinned by digest. |
-| `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. |
+| `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. `TestAgentSmokeTerminal` also needs a pseudo terminal, so it skips on Windows. |
+| `SANDPIT_E2E_BASE_TEMPLATES` | The base templates of `TestBaseTemplates`, as `NAME=REF` items with commas between them. The names are `slim`, `docker` and `full`. For example: `slim=docker-archive:/tmp/base-slim.tar`. The test of a name that is not in the list skips. |
 | `SANDPIT_E2E_SSHD` | The `sshd` program of the tests over SSH, for example `/usr/sbin/sshd`. Each test starts its own `sshd` as the test user on 127.0.0.1, with its own keys and configuration. The tests also need `ssh` in `PATH`. Without the variable, they skip. |
 | `SANDPIT_E2E_MOTO` | `1` or the URL of a moto server, for `TestCredentialHelperAWS`. With `1`, the test starts `moto_server` from `PATH`. The test also needs the AWS CLI (`aws`) in `PATH`. Without the variable, the test skips. |
 | `SANDPIT_E2E_ORG` | Set it to `1` to run the tests of the organisation policy. They need a test build of `bin/` (`GOFLAGS=-tags=e2e make build`), because only a test build reads `SANDPIT_ORG_POLICY_DIR`. As a normal user, they also need `SANDPIT_E2E_ORG_BUNDLES`. |
@@ -191,6 +194,7 @@ each run. When there is no `go` command, the test skips.
 | `test/e2e/testdata/portsrv` | `SANDPIT_E2E_PORTSRV` | The port publishing tests |
 | `test/e2e/testdata/sshagent` | `SANDPIT_E2E_SSHAGENT` | The SSH agent tests |
 | `test/e2e/testdata/fsbench` | `SANDPIT_E2E_FSBENCH` | The benchmarks |
+| `test/e2e/testdata/netbench` | `SANDPIT_E2E_NETBENCH` | The network benchmarks |
 | `test/e2e/testdata/fakebrowser` | `SANDPIT_E2E_FAKEBROWSER` | The OAuth tests. The test daemon runs it as `oauth.open_command`, in place of the web browser of the host. |
 | `test/e2e/testdata/oauthclient` | `SANDPIT_E2E_OAUTHCLIENT` | The OAuth tests. It is a small OAuth client in the guest, in place of an agent. |
 | `test/e2e/testdata/hostport` | `SANDPIT_E2E_HOSTPORT` | `TestKitHostPort` |
@@ -292,6 +296,8 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Environment files and sandbox labels | `internal/envfile`, `internal/policy`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestEnvFile`, `TestSandboxLabels` |
 | Template save | `internal/overlay`, `internal/templates`, `internal/templates/savelayer`, `internal/agents`, `internal/guest/agent`, `internal/vmm`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestTemplateSave`, `TestTemplateSaveRunning`, `TestTemplateSaveReview`; `TestKVMExportVM` in `internal/backend/microvm` (needs `/dev/kvm`) |
 | Move of a sandbox and template import | `internal/move`, `internal/templates`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli` | `TestMove`, `TestMoveDirect`, `TestMoveKeep`, `TestMoveKit`, `TestMoveMountless`, `TestMoveOverSSH`, `TestMoveOverTLS`, `TestMoveReviewPending`, `TestTemplateImport`, `TestTemplateImportErrors`, `TestTemplateImportRemote` |
+| Checkpoints and forks | `internal/diskcopy`, `internal/gitsnap`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/vmm`, `internal/guestproto`, `internal/guest/agent`, `internal/review`, `internal/config`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli`, `internal/tui`, `desktop/internal/services` | `TestCheckpoint`, `TestCheckpointApply`, `TestCheckpointDaemonKill`, `TestFork`, `TestForkClone` |
+| Tasks and pull requests | `internal/tasks`, `internal/workspace`, `internal/review`, `internal/sandbox`, `internal/config`, `internal/server`, `pkg/client`, `internal/cli`, `internal/tui` | None yet |
 
 ### Network and policy
 
@@ -317,7 +323,11 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Feature | Unit tests (packages) | End-to-end tests |
 | --- | --- | --- |
 | Copilot CLI, OpenCode and Kiro CLI | `internal/agents`, `internal/credentials`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build and Pi | `internal/agents`, `internal/credentials`, `internal/gateway`, `internal/sandbox`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Agent files (`sandpit agent`) | `internal/agentdef`, `internal/agentdef/agentapi`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestUserAgent`, `TestUserAgentBuildError`, `TestUserAgentOverride`, `TestUserAgentKit` |
+| Model servers (`--provider`) and permission prompts (`--ask`) | `internal/modelserver`, `internal/agents`, `internal/agentdef`, `internal/config`, `internal/sandbox`, `internal/server`, `internal/envfile`, `internal/cli` | `TestModelServer`, `TestModelServerSettings`; `TestModelServerAgents` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Base templates | `templates`, `internal/templates`, `internal/templates/basedigests`, `internal/sandbox`, `internal/config`, `internal/cli` | `TestBaseTemplates` with `SANDPIT_E2E_BASE_TEMPLATES` |
 | Kits | `internal/kits`, `internal/templates`, `internal/templates/layoutstage`, `internal/approvals`, `internal/credentials`, `internal/oauth`, `internal/portfwd`, `internal/sshagent`, `internal/hostopen`, `internal/guestproto`, `internal/guest/agent`, `internal/gateway`, `internal/sandbox`, `internal/server`, `internal/cli`, `test/kittck/adapter` | `TestKitPull`, `TestKitBuild`, `TestKitCreate`, `TestKitLifecycle`, `TestKitApproval`, `TestKitWidening`, `TestKitNetworkV1`, `TestKitNetworkV2`, `TestKitNetworkPhases`, `TestKitNetworkApproval`, `TestKitCredential`, `TestKitOAuth`, `TestKitDockerAuth`, `TestKitRegistry`, `TestKitClipboard`, `TestKitDockerd`, `TestKitDockerdNoEngine`, `TestKitConfine`, `TestKitHostPort`, `TestKitSSH`, `TestKitOpenURL`, `TestKitAutoRestart`, `TestKitSessions`, `TestKitSbx`, `TestKitContext`, `TestKitVolumes`; `TestKitTCK` with `SANDPIT_E2E_KIT_TCK=1` (see [The kit conformance suites](#the-kit-conformance-suites)) |
 | MCP gateway | `internal/mcpdef`, `internal/mcpgw`, `internal/gateway`, `internal/credentials`, `internal/agents`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestMCPGatewayRemote`, `TestMCPGatewayFilterAndAuth`, `TestMCPGatewayStateful`, `TestMCPGatewayStdio`, `TestMCPPolicyMisuse`; `scripts/mcp-config-check.sh` (see [The MCP configuration check](ci.md#the-mcp-configuration-check)) |
 | MCP server (`sandpit mcp serve`) | `internal/mcpserve`, `internal/agents`, `internal/cli` | `TestMCPServe`, `TestMCPServeHTTP` |
@@ -331,8 +341,9 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Remote daemons, API tokens and scopes | `internal/tokens`, `internal/remotetls`, `internal/hostcreds`, `internal/daemon`, `internal/server`, `api`, `pkg/client`, `internal/cli` | `TestRemoteSSH`, `TestRemoteTLS`, `TestRemoteSocketNeedsToken`, `TestHostAddOverSSH`, `TestToken`, `TestTokenScopes`, `TestLocalToken`. The tests over SSH need `SANDPIT_E2E_SSHD`. |
 | SSH endpoint and editors | `internal/editor`, `internal/guest/agent`, `internal/guestproto`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli` | `TestSSHEndpoint`, `TestEditorOpenSSH`, `TestEditorVSCodeServer` (needs `SANDPIT_E2E_VSCODE=1`) |
 | Display | `internal/display`, `internal/guest/agent`, `internal/guestproto`, `internal/sandbox`, `internal/server`, `internal/orgpolicy`, `pkg/client`, `internal/cli`, `desktop/internal/bridge`, `desktop/internal/services` | `TestDisplay` (installs TigerVNC, so it needs a network); `TestDesktopDisplay`, `TestDesktopRealDisplay` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
-| Terminal user interface | `internal/tui`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
+| Terminal user interface | `internal/tui`, `internal/termmode`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
 | SDKs for TypeScript and Python | `sdk/typescript` and `sdk/python` (`make sdk-test`), `test/sdkfake` | `TestSDKTypeScript`, `TestSDKPython`, `TestSDKTypeScriptSSH`, `TestSDKPythonSSH`. They need npm and Python, and the tests over SSH need `SANDPIT_E2E_SSHD`. |
+| First session with an agent: arguments of one run, `--prompt`, `--continue` and the agent configuration of the user | `internal/agents`, `internal/agentconfig`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli`, `internal/tui` | `TestAgentSmokeTerminal` with `SANDPIT_E2E_AGENT_TEMPLATES` for `claude`, `codex`, `gemini` or `opencode` |
 | Desktop app | All packages of `desktop/`, and the front end in `desktop/frontend` (Vitest and Playwright) | `TestDesktopNoSockets`, `TestDesktopTray`, `TestDesktopApproval`, `TestDesktopTerminal`, `TestDesktopNoFrames`, `TestDesktopScreens`, `TestDesktopKits`, `TestDesktopOrgPolicy`, `TestDesktopRealDaemon` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
 
 ### Run the end-to-end tests of a feature
@@ -486,7 +497,10 @@ code.
 
 | Package | Fuzz targets |
 | --- | --- |
+| `internal/agentconfig` | `FuzzResolve` |
+| `internal/agentdef` | `FuzzParse` |
 | `internal/agents` | `FuzzWithLabels` |
+| `internal/agentstate` | `FuzzCleanMessage`, `FuzzFilter`, `FuzzInputScanner`, `FuzzParseHook`, `FuzzTracker` |
 | `internal/approvals` | `FuzzKitText`, `FuzzSignatureText` |
 | `internal/audit` | `FuzzQuery` |
 | `internal/backend/helperproc` | `FuzzCleanLogTail`, `FuzzParsePID`, `FuzzParseProcArgs` |
@@ -494,61 +508,81 @@ code.
 | `internal/backend/plugin` | `FuzzEndpointCheck`, `FuzzStatusFromProto` |
 | `internal/backend/plugin/internal/gvisorplug` | `FuzzToBackendSpec` |
 | `internal/ca` | `FuzzLeafHost` |
-| `internal/cli` | `FuzzClean`, `FuzzEscapeTerminal`, `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzParseEnvFile`, `FuzzParseKitArg`, `FuzzSelectLayoutImage`, `FuzzSinkHeaderLines`, `FuzzStoreManifest`, `FuzzTokenCreateOutput`, `FuzzURLTarget` |
+| `internal/cli` | `FuzzClean`, `FuzzEscapeTerminal`, `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzIsolationOutput`, `FuzzMaskWriter`, `FuzzNoteSequence`, `FuzzParseEnvFile`, `FuzzParseEnvLines`, `FuzzParseKitArg`, `FuzzSelectLayoutImage`, `FuzzSinkHeaderLines`, `FuzzStoreManifest`, `FuzzTokenCreateOutput`, `FuzzURLTarget` |
 | `internal/config` | `FuzzRateLimit`, `FuzzSetKey`, `FuzzUnknownKeys` |
-| `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareGuest`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzScrubHost`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
+| `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzOpenSession`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareGuest`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzScrubHost`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
 | `internal/credhelper` | `FuzzHelperOutput`, `FuzzParseGetOutput`, `FuzzParseListOutput`, `FuzzParseVersionOutput` |
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
-| `internal/daemon` | `FuzzParseWinProxy` |
+| `internal/daemon` | `FuzzParseMacProxy`, `FuzzParseWinProxy` |
 | `internal/daemonlog` | `FuzzFormatter` |
+| `internal/devcontainer` | `FuzzRead` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
-| `internal/envfile` | `FuzzLoad` |
+| `internal/envfile` | `FuzzLoad`, `FuzzParseWithLocal` |
 | `internal/fsevents` | `FuzzParseEvents`, `FuzzParseNotify`, `FuzzStreamEvent` |
 | `internal/gateway` | `FuzzDNS`, `FuzzNarrowOnce` |
 | `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzEchoRequest`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
-| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzConfineConfig`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzTOMLTableGuard` |
-| `internal/guestproto` | `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
+| `internal/gitsnap` | `FuzzParseCache`, `FuzzParseChanges` |
+| `internal/gitsource` | `FuzzParse` |
+| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzParseTaskStat`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzSetTOMLKeys`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
+| `internal/guest/runcwrap` | `FuzzEditSpec`, `FuzzParseArgs` |
+| `internal/guestproto` | `FuzzAgentConfig`, `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadAgentState`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzReviewSync`, `FuzzSSHServe`, `FuzzSpliceKitProfile`, `FuzzValidateSeeds` |
 | `internal/helperproto` | `FuzzReadJSON` |
+| `internal/history` | `FuzzParse` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |
 | `internal/kits` | `FuzzCommentDescriptor`, `FuzzGrantStore`, `FuzzKitDescriptor`, `FuzzKitPlan`, `FuzzKitState`, `FuzzParseRef` |
 | `internal/mcpdef` | `FuzzParseMCPFile` |
 | `internal/mcpgw` | `FuzzOAuthAnswer`, `FuzzOAuthChallenge`, `FuzzOAuthMetadata`, `FuzzOAuthRecord`, `FuzzRedactResult`, `FuzzRoutePath`, `FuzzSanitizeTools`, `FuzzSessionID`, `FuzzStdioFrames` |
-| `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
+| `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzMessageLines`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
 | `internal/mirror` | `FuzzManifestCheck`, `FuzzParseRequest` |
+| `internal/modelserver` | `FuzzParse`, `FuzzParseModels` |
 | `internal/move` | `FuzzDiskExtent`, `FuzzManifest`, `FuzzReadBundle` |
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzCredentialFile`, `FuzzDeviceAnswer`, `FuzzKitSwap`, `FuzzKitTokenResponse`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
 | `internal/ocsf` | `FuzzFromAudit`, `FuzzFromEvent` |
 | `internal/orgpolicy` | `FuzzParseDocument`, `FuzzParsePublicKey`, `FuzzVerifyBundle` |
+| `internal/osc52` | `FuzzFilter` |
 | `internal/overlay` | `FuzzOverlayWalk`, `FuzzWriteLayer` |
 | `internal/policy` | `FuzzDecide`, `FuzzDecideOrg`, `FuzzDestMatcher`, `FuzzParseFile`, `FuzzParsePattern`, `FuzzPathPattern` |
 | `internal/portfwd` | `FuzzMappingJSON`, `FuzzParseHostIP`, `FuzzParseSpec`, `FuzzReverseFrame` |
 | `internal/recordrule` | `FuzzRule` |
+| `internal/registrymap` | `FuzzParse` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
-| `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
-| `internal/sandbox` | `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzValidateName`, `FuzzVolumeName` |
+| `internal/review` | `FuzzApplyRequest`, `FuzzBinaryPatch`, `FuzzCommitParents`, `FuzzCompare`, `FuzzIgnore`, `FuzzIndexPaths`, `FuzzMergeText`, `FuzzParseGitDiff`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzRecord`, `FuzzUnified` |
+| `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseCloneRange`, `FuzzParseExecID`, `FuzzParseJournal`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzProbeParser`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzReadManifest`, `FuzzReadScriptOutput`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzTagsParser`, `FuzzValidateName`, `FuzzVolumeName`, `FuzzWorkAnswer` |
+| `internal/scrub` | `FuzzSecrets`, `FuzzText` |
 | `internal/secrets` | `FuzzChunkHeader`, `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer`, `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit`, `FuzzPutCustomSecret` |
 | `internal/service` | `FuzzSystemdUnit` |
+| `internal/shellquote` | `FuzzPosixWord` |
+| `internal/signing` | `FuzzVerify` |
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
+| `internal/skills` | `FuzzParseHead`, `FuzzPut` |
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzBoundedSign`, `FuzzKnownHosts`, `FuzzParseSignData`, `FuzzSessionBind` |
+| `internal/tasks` | `FuzzOverlap` |
 | `internal/templates` | `FuzzKitManifest` |
+| `internal/templates/agentlayer` | `FuzzArchive` |
+| `internal/templates/agentversions` | `FuzzChecksum`, `FuzzGitHubRelease`, `FuzzManifest`, `FuzzRecord` |
 | `internal/templates/layoutstage` | `FuzzStageLayout` |
-| `internal/templates/savelayer` | `FuzzFilter`, `FuzzScanner` |
+| `internal/templates/savelayer` | `FuzzFilter`, `FuzzImageScanner`, `FuzzScanner` |
 | `internal/templates/unpack` | `FuzzCleanName`, `FuzzTar` |
+| `internal/termenv` | `FuzzParse` |
 | `internal/termlog` | `FuzzRecorder` |
+| `internal/termmode` | `FuzzTracker` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |
+| `internal/tui` | `FuzzReadPatch` |
+| `internal/update` | `FuzzParseChecksums`, `FuzzParseVersion`, `FuzzUnpack`, `FuzzVerifySignature` |
+| `internal/usage` | `FuzzReader` |
 | `internal/userns` | `FuzzFreeRange`, `FuzzParseSubIDs` |
-| `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |
+| `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseMemoryStat`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |
 | `internal/vmm/openvmm` | `FuzzParseHybridOK` |
 | `internal/vmm/vmmconf` | `FuzzParseStopInfo` |
 | `internal/vmm/vmspec` | `FuzzParse` |
 | `internal/vmm/vz` | `FuzzLineLog` |
-| `internal/workspace` | `FuzzDangerousKeys`, `FuzzParserMatchesGit` |
-| `pkg/client` | `FuzzCheckWindowsName`, `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle`, `FuzzSSEReader` |
+| `internal/workspace` | `FuzzCompareHostFile`, `FuzzDangerousKeys`, `FuzzEditGitConfig`, `FuzzParseLFSPointer`, `FuzzParserMatchesGit`, `FuzzPublicRemoteURL`, `FuzzReadBundle` |
+| `pkg/client` | `FuzzCheckWindowsName`, `FuzzDetacher`, `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle`, `FuzzSSEReader` |
 | `pkg/driverplugin` | `FuzzReplyFromProto`, `FuzzSpecFromProto` |
 | `test/kittck/adapter` | `FuzzAdapterArgs` |
 
@@ -568,7 +602,7 @@ $ go test -C desktop -run '^$' -fuzz '^FuzzParseOpen$' -fuzztime 30s ./internal/
 | `desktop/internal/opener` | `FuzzEditorURI` |
 | `desktop/internal/recent` | `FuzzParse` |
 | `desktop/internal/security` | `FuzzParseRuntimeCall` |
-| `desktop/internal/services` | `FuzzCLIError`, `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzParseBuildStep`, `FuzzSinkHeaders` |
+| `desktop/internal/services` | `FuzzCLIError`, `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzPlainLog`, `FuzzReadTranscript`, `FuzzSinkHeaders` |
 | `desktop/internal/update` | `FuzzCheckRelease`, `FuzzParseManifest` |
 
 ## The kit conformance suites
@@ -613,9 +647,11 @@ how to add a waiver.
 ## Benchmarks
 
 The benchmarks are in `test/e2e/bench_test.go`, with the build tags `e2e`
-and `bench`. They measure the start of a sandbox, exec, file operations,
-the time until the guest sees a change of the host, the replay of host file
-events, and memory, on one backend. They use the end-to-end harness, so
+and `bench`. They measure the start, the stop and the removal of a sandbox,
+exec and its output, file operations, the time until the guest sees a
+change of the host, the replay of host file events, new connections,
+downloads and uploads, the import of an image, and memory, on one backend.
+They use the end-to-end harness, so
 they need the same tools and variables as the end-to-end tests.
 [docs/design/benchmark.md](../design/benchmark.md) gives the method and
 the results.
@@ -642,6 +678,11 @@ The results go to `bench/<backend>-<host>.txt`. Git ignores the `bench`
 folder. The output goes to a `.part` file first. Only a run that passes and
 gives at least one benchmark result replaces the result file. A run in
 which all benchmarks skip, for example with no `runsc`, fails.
+
+To check a result file against hard limits, run `make bench-check` with the
+same variables. The limits are far above the noise. They find a change of
+the order of magnitude, for example a stop that waits for a timeout. See
+[Hard limits](../design/benchmark.md#hard-limits).
 
 The file workload is `test/e2e/testdata/fsbench`. The benchmarks also run
 it on the host, for the host baseline. On a host that is not Linux, they

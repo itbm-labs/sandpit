@@ -140,6 +140,13 @@ export function commandsOf({ request: r, network, host, windows, taken = [] }: C
     flag("--shadow", s);
   }
   flag("--worktree", r.worktree);
+  if (r.caches?.length) {
+    // PowerShell makes a list of a word with a comma, so the flag repeats.
+    for (const c of r.caches) {
+      flag("--cache", c);
+    }
+    flag("--cache-scope", r.cache_scope);
+  }
   if (r.ssh_agent?.enabled) {
     words.push("--ssh-agent");
     for (const k of r.ssh_agent.keys ?? []) {
@@ -148,6 +155,9 @@ export function commandsOf({ request: r, network, host, windows, taken = [] }: C
     if (r.ssh_agent.confirm === false) {
       words.push("--ssh-confirm=false");
     }
+  }
+  if (typeof r.agent_config === "boolean") {
+    words.push(r.agent_config ? "--agent-config" : "--agent-config=false");
   }
   if (r.mcp === false) {
     words.push("--no-mcp");

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   Code,
   HostError,
+  Reason,
   RequestError,
   Sandpit,
   SandpitError,
@@ -157,6 +158,24 @@ describe("client on a Unix socket", () => {
     expect((await sp.getSandbox("sdk-codex")).state).toBe("stopped");
   });
 
+  it("makes, compares and restores a checkpoint, and forks from it", async () => {
+    const made = await sp.wait((await sp.createCheckpoint("sdk-codex", { name: "good" })).id);
+    expect(made.kind).toBe("checkpoint.create");
+    const id = made.checkpoint?.id ?? "";
+    expect((await sp.getCheckpoint("sdk-codex", "latest")).id).toBe(id);
+    const diff = await sp.diffCheckpoint("sdk-codex", "good");
+    expect([diff.from, diff.to]).toEqual([id, "current"]);
+    const restored = await sp.wait((await sp.restoreCheckpoint("sdk-codex", "good", { parts: ["disk"] })).id);
+    expect(restored.checkpoint?.reason).toBe("restore");
+    expect((await sp.listCheckpoints("sdk-codex")).map((c) => c.reason)).toEqual(["manual", "restore"]);
+    const fork = await sp.wait((await sp.forkSandbox("sdk-codex", { name: "sdk-fork", checkpoint: "good" })).id);
+    expect(fork.sandbox?.forked_from).toMatchObject({ name: "sdk-codex", checkpoint: id });
+    await sp.wait((await sp.removeSandbox("sdk-fork", { force: true })).id);
+    expect((await sp.removeCheckpoint("sdk-codex", "good")).id).toBe(id);
+    const gone = await sp.getCheckpoint("sdk-codex", "good").catch((e: unknown) => e);
+    expect(isNotFound(gone)).toBe(true);
+  });
+
   it("changes the settings of a sandbox that runs and restarts it", async () => {
     const got = await sp.updateSandbox("sdk-claude", { resources: { cpus: 3 }, restart_policy: "unless-stopped" });
     expect(got.restart_policy).toBe("unless-stopped");
@@ -193,6 +212,19 @@ describe("client on a Unix socket", () => {
     expect(ex.id).toBeTruthy();
     const got = await sp.getExec(ex.id);
     expect(got.id).toBe(ex.id);
+  });
+
+  it("runs an agent with a conversation or a prompt", async () => {
+    expect((await sp.systemInfo()).features).toContain("agent-run");
+    await sp.wait((await sp.startSandbox("sdk-codex", { startAgent: false })).id);
+    const session = await sp.createExec("sdk-codex", { agent: true, resume: true, tty: true });
+    expect(session.started).toBe(true);
+    const err = await sp.createExec("sdk-codex", { agent: true, agent_args: ["--model", "x"] }).catch((e: unknown) => e);
+    expect((err as SandpitError).reason).toBe(Reason.AgentRunning);
+    const task = await sp.createExec("sdk-codex", { agent: true, prompt: "fix the failing test" });
+    expect(task.id).not.toBe(session.id);
+    expect(task.tty).toBe(false);
+    await sp.wait((await sp.stopSandbox("sdk-codex", { timeout: 5 })).id);
   });
 
   it("reads the templates, the rules, the log and the secrets", async () => {
@@ -279,6 +311,43 @@ describe("client on a Unix socket", () => {
     for (const l of lines) {
       expect(JSON.parse(l)).toHaveProperty("class_uid");
     }
+  });
+
+  it("adds, reads and removes an agent file", async () => {
+    const definition = "version: 1\nname: sdk-agent\nimage: acme/agent:1\ncommand: [agent]\npermission_flags: [--yes]\n";
+    const agent = await sp.addAgent({ definition, origin: "a test" });
+    expect(agent).toMatchObject({ name: "sdk-agent", source: "user", command: ["agent", "--yes"] });
+    expect((await sp.agent("sdk-agent")).definition).toBe(definition);
+    const names = (await sp.listAgents()).map((a) => a.name);
+    expect(names).toEqual(expect.arrayContaining(["claude", "shell", "sdk-agent"]));
+    expect(isConflict(await sp.addAgent({ definition }).catch((e: unknown) => e))).toBe(true);
+    const bad = await sp.addAgent({ definition: "version: 1\nname: sdk-agent\ncomand: [x]\n", replace: true }).catch((e: unknown) => e);
+    expect((bad as SandpitError).code).toBe(Code.Invalid);
+    expect((bad as SandpitError).message).toContain("3:1");
+    await sp.removeAgent("sdk-agent");
+    expect((await sp.agent("sdk-agent").catch((e: unknown) => e)) as SandpitError).toMatchObject({ code: Code.NotFound });
+  });
+
+  it("checks a model server", async () => {
+    const all = await sp.checkModel({ agent: "claude", model: { provider: "ollama" }, list_only: true });
+    expect(all.models?.map((m) => m.name)).toEqual(["coder:30b", "tiny:latest"]);
+    const one = await sp.checkModel({ agent: "claude", model: { provider: "ollama", name: "coder:30b" } });
+    expect(one.model).toMatchObject({ base_url: "http://localhost:11434", context_window: 65536 });
+    const bad = await sp.checkModel({ agent: "claude", model: { provider: "vllm", name: "coder" } }).catch((e: unknown) => e);
+    expect((bad as SandpitError).message).toContain("does not answer");
+  });
+
+  it("lists and updates the agents", async () => {
+    const claude = async (check = false) => (await sp.listAgents({ check })).find((a) => a.name === "claude");
+    const before = await claude();
+    expect(before?.version_setting).toBe("pinned");
+    expect(before?.version).toBe(before?.pinned_version);
+    const op = await sp.wait((await sp.updateAgent("claude", { version: "9.8.7" })).id);
+    expect(op.kind).toBe("agent.update");
+    expect(await claude(true)).toMatchObject({ version: "9.8.7", version_setting: "9.8.7", template_ready: true });
+    // With no version, the request asks for the newest version.
+    await sp.wait((await sp.updateAgent("codex")).id);
+    await expect(sp.updateAgent("shell")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("lists and answers an approval", async () => {

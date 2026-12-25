@@ -100,14 +100,13 @@ func TestCredentialHelperAWS(t *testing.T) {
 		t.Fatalf("ANTHROPIC_API_KEY in the guest is %q, want a placeholder", ph)
 	}
 
-	// call sends a request with the placeholder, and checks that the
-	// server got want.
-	call := func(t *testing.T, want string) {
+	// call sends a request with key, and checks that the server got want.
+	call := func(t *testing.T, key, want string) {
 		t.Helper()
 		before := len(f.RequestsTo("api.anthropic.com"))
 		g := d.wantStatus(t, name, fetch{
 			URL:     "https://api.anthropic.com/v1/messages",
-			Headers: []string{"x-api-key: $ANTHROPIC_API_KEY", "anthropic-version: 2023-06-01"},
+			Headers: []string{"x-api-key: " + key, "anthropic-version: 2023-06-01"},
 		}, http.StatusOK)
 		for _, v := range values {
 			if strings.Contains(g.Res.Stdout+g.Res.Stderr, v) {
@@ -124,12 +123,12 @@ func TestCredentialHelperAWS(t *testing.T) {
 	}
 
 	t.Run("string secret", func(t *testing.T) {
-		call(t, value1)
+		call(t, "$ANTHROPIC_API_KEY", value1)
 	})
 
 	t.Run("JSON field", func(t *testing.T) {
 		d.MustRun(t, "secret", "set", "anthropic", "--helper", "aws", "--key", jsonName+"#api_key")
-		call(t, value2)
+		call(t, "$ANTHROPIC_API_KEY", value2)
 	})
 
 	t.Run("missing secret", func(t *testing.T) {
@@ -141,18 +140,19 @@ func TestCredentialHelperAWS(t *testing.T) {
 			!strings.Contains(r.Stderr, "the secret anthropic has no value") || !strings.Contains(r.Stderr, "Hint: Check the key.") {
 			t.Fatalf("set a helper key with no value: %s", r)
 		}
-		// The secret counts as missing. The gateway sends the request as
-		// the guest made it, with the placeholder.
-		call(t, ph)
+		// The secret counts as missing. A new session does not get the
+		// variable. A program that has the placeholder can still use it:
+		// the gateway sends the request as the guest made it.
+		call(t, ph, ph)
 	})
 
 	t.Run("deleted secret", func(t *testing.T) {
 		// The secret goes away in AWS after the user set it. The user did
 		// not see an error in a command, so the daemon sends an alert.
 		d.MustRun(t, "secret", "set", "anthropic", "--helper", "aws", "--key", plainName)
-		call(t, value1)
+		call(t, "$ANTHROPIC_API_KEY", value1)
 		awsCLI("secretsmanager", "delete-secret", "--secret-id="+plainName, "--force-delete-without-recovery", "--output=json")
-		call(t, ph)
+		call(t, ph, ph)
 		Poll(t, 30*time.Second, "an alert credential-helper for the helper aws", func() error {
 			_, raw := events.events()
 			for _, e := range raw {

@@ -160,11 +160,15 @@ func TestParseProcStat(t *testing.T) {
 func TestListProcsFakeProc(t *testing.T) {
 	root := t.TempDir()
 	for name, stat := range map[string]string{
-		"1":   "1 (sandpit-init) S 0 1 1 0",
-		"42":  "42 (sleep) S 1 42 42 0",
-		"43":  "43 (zombie) Z 1 43 43 0",
-		"44":  "44 (sh) R 42 42 42 0",
+		"1":  "1 (sandpit-init) S 0 1 1 0",
+		"42": "42 (sleep) S 1 42 42 0",
+		"43": "43 (zombie) Z 1 43 43 0",
+		"44": "44 (sh) R 42 42 42 0",
+		// Threads of the kernel of a microVM.
+		"2":   "2 (kthreadd) S 0 0 0 0 -1 2129984 0 0",
+		"17":  "17 (kworker/0:1-events) I 2 0 0 0 -1 69238880 0 0",
 		"45":  "45 (bad",
+		"46":  "46 (x) S 1 46 46 34816 46 4194560 0 0",
 		"net": "",
 	} {
 		writeTestFile(t, filepath.Join(root, name, "stat"), stat, 0o644)
@@ -174,7 +178,7 @@ func TestListProcsFakeProc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]int{42: 42, 44: 42}
+	want := map[int]int{42: 42, 44: 42, 46: 46}
 	if len(procs) != len(want) {
 		t.Fatalf("got %+v, want %v", procs, want)
 	}

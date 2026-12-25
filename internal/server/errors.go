@@ -194,9 +194,19 @@ func toAPIErrorNoReason(err error) *apiError {
 	case errors.Is(err, policy.ErrInvalid), errors.Is(err, approvals.ErrInvalidAnswer):
 		return invalid("%s", err.Error())
 	case errors.Is(err, policy.ErrConflict):
-		return conflict("%s", err.Error()).withHint("Remove the old rule first: sandpit policy rm ID")
-	case errors.Is(err, policy.ErrRuleNotFound), errors.Is(err, approvals.ErrNotFound),
-		errors.Is(err, templates.ErrNotFound), errors.Is(err, secrets.ErrNotFound):
+		id := "ID"
+		var ce *policy.ConflictError
+		if errors.As(err, &ce) {
+			id = ce.ID
+		}
+		return conflict("%s", err.Error()).withHint("Remove the old rule first: sandpit policy rm " + id)
+	case errors.Is(err, policy.ErrRuleNotFound):
+		return notFound("%s", err.Error()).withHint("List the rules with: sandpit policy ls")
+	case errors.Is(err, approvals.ErrNotFound):
+		return notFound("%s", err.Error()).withHint("The request got an answer already, or its time ended. List the requests that wait with: sandpit approvals")
+	case errors.Is(err, secrets.ErrNotFound):
+		return notFound("%s", err.Error()).withHint("List the secrets and their scopes with: sandpit secret ls")
+	case errors.Is(err, templates.ErrNotFound):
 		return notFound("%s", err.Error())
 	case errors.Is(err, templates.ErrInUse):
 		return conflict("%s", err.Error()).withHint("Remove the sandboxes that use the template first.")

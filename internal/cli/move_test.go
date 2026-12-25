@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
@@ -84,7 +85,7 @@ func TestMove(t *testing.T) {
 func TestMoveOptions(t *testing.T) {
 	h := newHarness(t)
 	dst, _ := moveFakes(t, h, api.SandboxStateRunning)
-	h.mustRun(0, "--format", "json", "move", "box", dst.Host(), "--name", "box2", "--keep", "--no-start", "--drop-mounts")
+	h.mustRun(0, "--format", "json", "move", "box", dst.Host(), "--name", "box2", "--keep", "--no-start", "--drop-mounts", "--allow-sensitive-folders")
 	var out movedJSON
 	if err := json.Unmarshal([]byte(h.out()), &out); err != nil {
 		t.Fatalf("stdout %q: %v", h.out(), err)
@@ -99,7 +100,7 @@ func TestMoveOptions(t *testing.T) {
 		t.Errorf("target state %q", got)
 	}
 	imports := dst.SandboxImports()
-	if len(imports) != 1 || imports[0].Name != "box2" || imports[0].Start || !imports[0].DropMounts {
+	if len(imports) != 1 || imports[0].Name != "box2" || imports[0].Start || !imports[0].DropMounts || !imports[0].AllowSensitive {
 		t.Errorf("imports %+v", imports)
 	}
 
@@ -139,7 +140,7 @@ func TestMoveCheckProblems(t *testing.T) {
 	dst, sb := moveFakes(t, h, api.SandboxStateRunning)
 	dst.SetImportProblems(api.ImportProblem{Code: "no_space", Message: "the disk of the target has 1 GiB free", Hint: ptr("Free some space on the target.")})
 	code := h.run("move", "box", dst.Host())
-	if code != 1 {
+	if code != 125 {
 		t.Fatalf("exit %d, stderr %q", code, h.errs())
 	}
 	for _, want := range []string{
@@ -204,7 +205,7 @@ func TestMoveSecretsStay(t *testing.T) {
 	t.Run("no input", func(t *testing.T) {
 		h, dst, sb := setup(t)
 		code := h.run("--no-input", "move", "box", dst.Host(), "--name", "box2")
-		if code != 1 {
+		if code != 125 {
 			t.Fatalf("exit %d, stderr %q", code, h.errs())
 		}
 		for _, want := range []string{
@@ -271,6 +272,36 @@ func TestMoveSecretsStay(t *testing.T) {
 	})
 }
 
+func TestMoveCheckpointsStay(t *testing.T) {
+	cp := api.Checkpoint{Id: "cp-00000001", Reason: api.CheckpointReasonManual, Disk: &api.CheckpointDisk{Bytes: 1}}
+	h := newHarness(t)
+	dst, sb := moveFakes(t, h, api.SandboxStateRunning)
+	h.srv.SetCheckpoints("box", cp)
+	if code := h.run("--no-input", "move", "box", dst.Host()); code != 125 {
+		t.Fatalf("exit %d, stderr %q", code, h.errs())
+	}
+	wantTexts(t, "no input", h.errs(), "Warning: ", "you made 1 checkpoint of sandbox box", "Hint: Run: sandpit move box "+dst.Host()+" --force")
+	if changed(h.srv, sb) || len(dst.SandboxImports()) != 0 {
+		t.Errorf("the move changed something")
+	}
+
+	h.srv.Lock()
+	h.srv.Secrets["box/TOKEN"] = api.Secret{Name: "TOKEN", Scope: "box", Kind: "custom"}
+	h.srv.Unlock()
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "move", "box", dst.Host())
+	wantTexts(t, "answer yes", h.errs(), "TOKEN", "you made 1 checkpoint of sandbox box",
+		"These secrets and checkpoints stay here and are removed with the sandbox. Move anyway? [y/N] ",
+		"The remove of the sandbox on the source daemon deleted 1 checkpoint.")
+	if n := strings.Count(h.errs(), "Move anyway?"); n != 1 {
+		t.Errorf("%d questions, want 1:\n%s", n, h.errs())
+	}
+	if stateOf(h.srv, "box") != "" || stateOf(dst, "box") != api.SandboxStateRunning {
+		t.Errorf("the sandbox did not move")
+	}
+}
+
 func TestMoveErrors(t *testing.T) {
 	h := newHarness(t)
 	dst, sb := moveFakes(t, h, api.SandboxStateRunning)
@@ -292,7 +323,7 @@ func TestMoveErrors(t *testing.T) {
 	}
 
 	// The same daemon.
-	if code := h.run("move", "box", h.srv.Host()); code != 1 || !strings.Contains(h.errs(), "sandbox box is on the daemon of "+h.srv.Host()+" already") {
+	if code := h.run("move", "box", h.srv.Host()); code != 125 || !strings.Contains(h.errs(), "sandbox box is on the daemon of "+h.srv.Host()+" already") {
 		t.Errorf("same daemon: exit %d, stderr %q", code, h.errs())
 	}
 	if changed(h.srv, sb) || len(dst.SandboxImports()) != 0 {
@@ -313,10 +344,42 @@ func TestMoveCancelHint(t *testing.T) {
 		{fmt.Errorf("target daemon: %w; sandbox box did not start again on the source daemon: no disk", context.Canceled),
 			"The sandbox did not start again on the source. Start it with: sandpit --host build start box"},
 	} {
-		var ce *cmdError
-		if err := a.moveError(tc.err, "box", "other"); !errors.As(err, &ce) || ce.msg != "the move was cancelled" || !strings.Contains(ce.hint, tc.want) {
+		var ce *stopError
+		if err := a.moveError(tc.err, "box", "other"); !errors.As(err, &ce) || ce.code != exitInterrupted || ce.msg != "the move was cancelled" || !strings.Contains(ce.hint, tc.want) {
 			t.Errorf("%v: got %#v", tc.err, err)
 		}
+	}
+}
+
+// The next step of a warning about the source sandbox goes to the source
+// daemon, not to the local daemon.
+func TestMoveSourceHints(t *testing.T) {
+	h := newHarness(t)
+	dst, _ := moveFakes(t, h, api.SandboxStateRunning)
+	source := h.srv.Host()
+	h.mustRun(0, "--host", source, "move", "box", dst.Host(), "--keep")
+	if want := "Warning: Sandbox box on the source daemon is stopped. Start it with: sandpit --host " + source + " start box\n"; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr has no %q:\n%s", want, h.errs())
+	}
+
+	a := newApp(h.deps())
+	res := &client.MoveResult{WarningDetails: []client.MoveWarning{
+		{Kind: client.MoveWarningTarget, Message: "Port 80 changed."},
+		{Kind: client.MoveWarningSourceStays, Message: "Sandbox box is still on the source daemon (busy).", Sandbox: "box"},
+	}}
+	for _, tc := range []struct{ host, want string }{
+		{"", "Sandbox box is still on the source daemon (busy). Remove it there with: sandpit rm box"},
+		{"build", "Sandbox box is still on the source daemon (busy). Remove it there with: sandpit --host build rm box"},
+	} {
+		a.host = tc.host
+		if got := a.moveWarnings(res); len(got) != 2 || got[0] != "Port 80 changed." || got[1] != tc.want {
+			t.Errorf("host %q: warnings %q, want %q", tc.host, got, tc.want)
+		}
+	}
+	err := a.moveError(errors.New("target daemon: no space; sandbox box did not start again on the source daemon: no disk"), "box", "other")
+	var se *sandpitError
+	if !errors.As(err, &se) || se.hint != "Start the sandbox on the source with: sandpit --host build start box" {
+		t.Errorf("got %#v", err)
 	}
 }
 
@@ -388,8 +451,8 @@ func TestMoveCredentials(t *testing.T) {
 func TestMoveCommandLine(t *testing.T) {
 	a := newApp(newHarness(t).deps())
 	a.host = "build"
-	got := a.moveCommand("box", "ssh://me@x", moveOpts{name: "new name", workspace: "/srv/a", backend: "microvm", dropMounts: true, keep: true, noStart: true})
-	want := "sandpit --host build move box ssh://me@x --name 'new name' --workspace /srv/a --backend microvm --drop-mounts --keep --no-start"
+	got := a.moveCommand("box", "ssh://me@x", moveOpts{name: "new name", workspace: "/srv/a", backend: "microvm", dropMounts: true, allowSensitive: true, keep: true, noStart: true})
+	want := "sandpit --host build move box ssh://me@x --name " + shellQuoted("new name") + " --workspace /srv/a --backend microvm --drop-mounts --allow-sensitive-folders --keep --no-start"
 	if got != want {
 		t.Errorf("command\n%s\nwant\n%s", got, want)
 	}

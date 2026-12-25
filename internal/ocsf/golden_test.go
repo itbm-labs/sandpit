@@ -90,6 +90,12 @@ var goldenEvents = map[string]events.Event{
 		Details: map[string]string{"sandbox": "claude-app", "host": "attacker.example", "service": "anthropic"}}},
 	"event_alert_disk_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
 		Kind: events.AlertDiskLimit, Message: "Sandbox claude-app reached its disk limit of 20 GiB, so Sandpit stopped it."}},
+	"event_alert_host_disk": {Type: events.TypeAlert, Data: events.Alert{
+		Kind: events.AlertHostDisk, Message: "The disk of the host has only 6 GiB free. The largest sandbox is claude-app (12 GiB).",
+		Details: map[string]string{"free": "6442450944", "limit": "10737418240", "sandboxes": "claude-app"}}},
+	"event_alert_memory_usage": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
+		Kind: events.AlertMemoryUsage, Message: "Sandbox claude-app uses 3.7 GiB of memory, 92 percent of its limit of 4 GiB.",
+		Details: map[string]string{"sandbox": "claude-app", "bytes": "3972844748", "limit": "4294967296", "percent": "92"}}},
 	"event_alert_memory_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
 		Kind: events.AlertMemoryLimit, Message: "Sandbox claude-app stopped: the sandbox needed more than its memory limit of 4 GiB, so the kernel of the host stopped it.",
 		Details: map[string]string{"sandbox": "claude-app", "reason": "memory-limit", "limit": "4294967296"}}},
@@ -136,6 +142,14 @@ var goldenEvents = map[string]events.Event{
 		"login":   map[string]any{"authorize_url": "https://example.com/?state=" + canary}}},
 	"event_port_state": {Type: events.TypePortState, Sandbox: "claude-app", Data: map[string]any{
 		"sandbox": "claude-app", "host_ip": "127.0.0.1", "host_port": 3000, "guest_port": 3000, "protocol": "tcp", "state": "listening"}},
+	"event_agent_state": {Type: events.TypeAgentState, Sandbox: "claude-app", Data: events.AgentStateEvent{
+		Sandbox: "claude-app", Agent: "claude", State: "waiting-permission", Previous: "working",
+		Since: time.Date(2026, 3, 1, 9, 59, 58, 0, time.UTC), Source: "hook", Message: "wants to use Bash " + canary}},
+	"event_notification": {Type: events.TypeNotification, Sandbox: "claude-app", Data: events.NotificationEvent{
+		Sandbox: "claude-app", Agent: "claude", Event: "waiting-permission", Title: "claude-app waits for your permission",
+		Message: "wants to use Bash " + canary, ShownBy: events.ShownByDesktop}},
+	"event_port_listen": {Type: events.TypePortListen, Sandbox: "claude-app", Data: events.PortListenEvent{
+		Sandbox: "claude-app", GuestPort: 5173, State: events.PortListenOpen, Process: "node"}},
 	"event_ssh_signature": {Type: events.TypeSSHSignature, Sandbox: "claude-app", Data: map[string]any{
 		"sandbox": "claude-app", "fingerprint": "SHA256:abcdef", "comment": "me@laptop", "purpose": "ssh-auth", "decision": "allow", "scope": "sandbox"}},
 	"event_review": {Type: events.TypeReview, Sandbox: "claude-app", Data: events.Review{

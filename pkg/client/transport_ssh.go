@@ -26,7 +26,8 @@ const defaultSSHCommand = "ssh"
 
 // Limits of the SSH transport.
 const (
-	// maxSSHConns is the largest number of ssh processes of one client.
+	// maxSSHConns is the largest number of ssh processes of one client
+	// without WithSSHConnections.
 	maxSSHConns = 4
 	// maxSSHIdle is the largest number of idle ssh connections.
 	maxSSHIdle = 2
@@ -50,6 +51,13 @@ const (
 // with no path separator is looked up in PATH. The default is "ssh". The
 // variable SANDPIT_SSH_COMMAND does the same in NewFromEnv.
 func WithSSHCommand(path string) Option { return func(c *Client) { c.sshCommand = path } }
+
+// WithSSHConnections sets the largest number of ssh processes of the client
+// that run at the same time for an ssh:// host. The default is 4. Each open
+// connection to a port of a sandbox (DialPort), attach session and event stream
+// uses one, so a program that forwards ports needs more. A value below 1 is the
+// default.
+func WithSSHConnections(n int) Option { return func(c *Client) { c.sshConns = n } }
 
 // checkSSHCommand checks the path of the ssh program.
 func checkSSHCommand(path string) error {
@@ -119,13 +127,17 @@ func lastLine(s string) string {
 }
 
 // sshTransport is the transport of an ssh:// host. The address of each
-// request does not matter: each connection is a new ssh process.
-func sshTransport(h daemonHost, command string) *http.Transport {
+// request does not matter: each connection is a new ssh process. At most conns
+// run at a time, or maxSSHConns when conns is below 1.
+func sshTransport(h daemonHost, command string, conns int) *http.Transport {
+	if conns < 1 {
+		conns = maxSSHConns
+	}
 	d := &sshDialer{
 		command: command,
 		args:    h.dialStdioArgs(),
 		display: h.String(),
-		slots:   make(chan struct{}, maxSSHConns),
+		slots:   make(chan struct{}, conns),
 	}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -134,7 +146,7 @@ func sshTransport(h daemonHost, command string) *http.Transport {
 		DisableCompression:  true,
 		MaxIdleConns:        maxSSHIdle,
 		MaxIdleConnsPerHost: maxSSHIdle,
-		MaxConnsPerHost:     maxSSHConns,
+		MaxConnsPerHost:     conns,
 		IdleConnTimeout:     30 * time.Second,
 		ForceAttemptHTTP2:   false,
 	}
@@ -143,7 +155,7 @@ func sshTransport(h daemonHost, command string) *http.Transport {
 }
 
 // sshDialer starts the ssh processes of one client. slots holds one value
-// for each ssh process that runs, so that at most maxSSHConns run. The HTTP
+// for each ssh process that runs, so that at most cap(slots) run. The HTTP
 // transport alone cannot count them: it stops to count a connection that a
 // WebSocket takes over, and it keeps the connections for WebSockets apart
 // from the other connections.
@@ -175,7 +187,7 @@ func (d *sshDialer) dial(ctx context.Context) (net.Conn, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-t.C:
-			return nil, &UnreachableError{Socket: d.display, Err: fmt.Errorf("all %d ssh connections of the client are in use", maxSSHConns)}
+			return nil, &UnreachableError{Socket: d.display, Err: fmt.Errorf("all %d ssh connections of the client are in use", cap(d.slots))}
 		}
 	}
 	conn, err := startSSH(d.command, d.args, d.display, func() { <-d.slots })

@@ -1,7 +1,8 @@
 // The "New sandbox" dialog. The simple form asks for the agent, the mode,
-// the workspace folder, a name, the backend and the display. The Advanced
-// section has the other options of "sandpit create" (Advanced.tsx), and the
-// last part shows the command of the CLI that does the same.
+// the workspace folder, a name, the base template, the backend and the
+// display. The Advanced section has the other options of "sandpit create"
+// (Advanced.tsx), and the last part shows the command of the CLI that does
+// the same.
 //
 // Create starts a job that makes the sandbox (JobService.CreateSandbox). The
 // daemon checks every value before the job starts, so the dialog shows a
@@ -18,7 +19,9 @@ import { type JobItem, putJob } from "../../lib/jobs.ts";
 import { type api, JobService, type NetworkAccess, SandboxService, SystemService } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
 import { Advanced } from "./Advanced.tsx";
-import { AgentPicker, useAgentTemplates } from "./AgentPicker.tsx";
+import { AgentPicker, useAgentOptions, useAgentTemplates } from "./AgentPicker.tsx";
+import { findAgent } from "./agents.ts";
+import { BaseTemplate } from "./BaseTemplate.tsx";
 import { commandsOf } from "./command.ts";
 import { CommandFold } from "./CommandFold.tsx";
 import { appliesTo, checkForm, type Field as FieldName, fieldOrder, type Form, isAdvanced, newForm, type Problems } from "./create.ts";
@@ -113,6 +116,7 @@ function useLeft(): [ReadonlySet<string>, (id: string) => void] {
 
 export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) {
   const templates = useAgentTemplates();
+  const agents = useAgentOptions();
   const facts = useComputer();
   const { data: info } = useCall(() => SystemService.Info(), []);
   const { data: rows } = useCall(() => SandboxService.List(), []);
@@ -128,6 +132,8 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
   const errorBox = useRef<HTMLDivElement>(null);
 
   const change = (c: Partial<Form>) => setForm((f) => ({ ...f, ...c }));
+  // The daemon refuses an agent file that is not valid. The picker tells why.
+  const badAgent = !!findAgent(agents, form.agent)?.problem;
   const checked = checkForm(form, facts);
   const visible: Problems = {};
   for (const f of fieldOrder) {
@@ -162,7 +168,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
       return;
     }
     e.preventDefault();
-    if (saving) {
+    if (saving || badAgent) {
       return;
     }
     const bad = fieldOrder.find((f) => checked.problems[f] ?? checked.missing[f]);
@@ -202,7 +208,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" form="new-sandbox-form" className="btn primary" disabled={saving}>
+          <button type="submit" form="new-sandbox-form" className="btn primary" disabled={saving || badAgent}>
             {saving ? "Checking…" : "Create"}
           </button>
         </>
@@ -221,7 +227,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
         }}
       >
         <div>
-          <AgentPicker value={form.agent} onChange={(agent) => change({ agent })} templates={templates} autoFocus />
+          <AgentPicker value={form.agent} onChange={(agent) => change({ agent })} options={agents} templates={templates} autoFocus />
           <SignIn key={form.agent} agent={form.agent} compact testId="ns" />
         </div>
         <Field id="ns-mode" label="Mode" help={Modes.find((m) => m.mode === form.mode)?.help}>
@@ -267,6 +273,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
             />
           )}
         </Field>
+        <BaseTemplate value={form.base} onChange={(base) => change({ base })} problem={visible.base} />
         <div className="form-cols">
           <Field id="ns-backend" label="Backend">
             {(control) => (

@@ -7,9 +7,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -118,8 +121,8 @@ func TestCpStarts(t *testing.T) {
 	}{
 		{[]string{"cp", "--no-start", "box:/out", "dest"}, 125, api.SandboxStateStopped},
 		{[]string{"cp", "--no-start", "-", "box:/tmp"}, 125, api.SandboxStateStopped},
-		{[]string{"cp", "nothere", "box:/tmp"}, 1, api.SandboxStateStopped},
-		{[]string{"cp", "box:/out", "missing/x"}, 1, api.SandboxStateStopped},
+		{[]string{"cp", "nothere", "box:/tmp"}, 125, api.SandboxStateStopped},
+		{[]string{"cp", "box:/out", "missing/x"}, 125, api.SandboxStateStopped},
 		{[]string{"cp", "box:/out", "dest"}, 0, api.SandboxStateRunning},
 		{[]string{"cp", "a.txt", "box:/tmp"}, 0, api.SandboxStateRunning},
 		{[]string{"cp", "-", "box:/tmp"}, 0, api.SandboxStateRunning},
@@ -199,10 +202,10 @@ func TestCpOut(t *testing.T) {
 		t.Errorf("cp to - wrote %d bytes, want %d", len(h.out()), len(out))
 	}
 
-	if code := h.run("cp", "box:out", "missing/x"); code != 1 || !strings.Contains(h.errs(), "does not exist") {
+	if code := h.run("cp", "box:out", "missing/x"); code != 125 || !strings.Contains(h.errs(), "does not exist") {
 		t.Errorf("missing parent: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "box:out", "missing/"); code != 1 {
+	if code := h.run("cp", "box:out", "missing/"); code != 125 {
 		t.Errorf("missing folder: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("cp", "box:nope", "dest"); code != 125 || !strings.Contains(h.errs(), "no such file") {
@@ -216,7 +219,10 @@ func TestCpOut(t *testing.T) {
 	}
 }
 
-func TestCpOutRefusesUnsafeArchives(t *testing.T) {
+// TestCpOutUnsafeArchives checks that no entry of a hostile stream gets out of
+// the target folder. A bad name stops the copy. A link or a device file in the
+// folder is left out with a warning.
+func TestCpOutUnsafeArchives(t *testing.T) {
 	h := newHarness(t)
 	cpBox(h)
 	outside := h.workspace("outside")
@@ -232,6 +238,15 @@ func TestCpOutRefusesUnsafeArchives(t *testing.T) {
 		// bits.
 		"setuid": tarOf(t, ent{name: "evil/", typ: tar.TypeDir}, ent{name: "evil/suid", body: "#!/bin/sh", mode: 0o6755}),
 	}
+	hardlink := "absolute path"
+	if runtime.GOOS == "windows" {
+		hardlink = "name has a backslash"
+	}
+	skipped := map[string]string{
+		"link":     "Warning: cp skipped the link evil/l -> " + review.QuotePath(outside) + ": link target is an absolute path",
+		"hardlink": "Warning: cp skipped the link evil/h -> " + review.QuotePath(filepath.Join(outside, "keep")) + ": hard link target: " + hardlink,
+		"device":   "Warning: cp skipped evil/dev: device files are not allowed",
+	}
 	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -242,13 +257,21 @@ func TestCpOutRefusesUnsafeArchives(t *testing.T) {
 			h.srv.Unlock()
 			dest := h.workspace("dest-" + name)
 			code := h.run("cp", "box:/evil", dest)
-			if name == "setuid" {
+			_, statErr := os.Stat(filepath.Join(dest, "evil"))
+			switch {
+			case name == "setuid":
 				fi, err := os.Stat(filepath.Join(dest, "evil", "suid"))
 				if code != 0 || err != nil || fi.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 					t.Errorf("exit %d, stderr %q, file %v %v", code, h.errs(), fi, err)
 				}
-			} else if code != 1 || !strings.Contains(h.errs(), "Error: copy box:/evil") {
+			case skipped[name] != "":
+				if code != 0 || statErr != nil || !strings.Contains(h.errs(), skipped[name]) {
+					t.Errorf("exit %d, folder %v, stderr %q, want %q", code, statErr, h.errs(), skipped[name])
+				}
+			case code != 125 || !strings.Contains(h.errs(), "Error: copy box:/evil"):
 				t.Errorf("exit %d, stderr %q", code, h.errs())
+			case statErr == nil:
+				t.Error("the folder of the copy that failed stays")
 			}
 			ents, _ := os.ReadDir(outside)
 			if len(ents) != 1 || readFile(t, filepath.Join(outside, "keep")) != "keep" {
@@ -261,6 +284,102 @@ func TestCpOutRefusesUnsafeArchives(t *testing.T) {
 				return nil
 			})
 		})
+	}
+}
+
+// TestCpOutSkipsUnsafeLinks copies a folder with links to absolute paths, as
+// a Python venv has. The copy goes on after them.
+func TestCpOutSkipsUnsafeLinks(t *testing.T) {
+	h := newHarness(t)
+	cpBox(h)
+	bad := "venv/bad\x1b[2J"
+	if runtime.GOOS == "windows" {
+		// Windows allows no control character in a name, so a name with one
+		// stops the copy there.
+		h.srv.Lock()
+		h.srv.Files["box:/bad"] = tarOf(t, ent{name: "bad/", typ: tar.TypeDir}, ent{name: "bad/b\x1b[2J", typ: tar.TypeSymlink, link: "/x"})
+		h.srv.Unlock()
+		if code := h.run("cp", "box:/bad", "bad"); code != exitSandpit || !strings.Contains(h.errs(), "has a control character") || strings.Contains(h.errs(), "\x1b") {
+			t.Errorf("a bad name: exit %d, %q", code, h.errs())
+		}
+		bad = "venv/bad"
+	}
+	ents := []ent{
+		{name: "venv/", typ: tar.TypeDir},
+		{name: "venv/a.txt", body: "A"},
+		{name: "venv/python", typ: tar.TypeSymlink, link: "/usr/bin/python3"},
+		{name: bad, typ: tar.TypeSymlink, link: "/x\x1b[2J"},
+		{name: "venv/pipe", typ: tar.TypeFifo},
+		{name: "venv/python3", typ: tar.TypeSymlink, link: "a.txt"},
+	}
+	for range 9 {
+		ents = append(ents, ent{name: "venv/up", typ: tar.TypeSymlink, link: "../../up"})
+	}
+	ents = append(ents, ent{name: "venv/z.txt", body: "Z"})
+	h.srv.Lock()
+	h.srv.Files["box:/venv"] = tarOf(t, ents...)
+	// SRC is the link itself: there is nothing to copy.
+	h.srv.Files["box:/py"] = tarOf(t, ent{name: "py", typ: tar.TypeSymlink, link: "/usr/bin/python3"})
+	h.srv.Unlock()
+	h.mustRun(0, "cp", "box:/venv", "out")
+	// The message has the path in the form of the working folder.
+	out := filepath.Join(h.wd, "out")
+	if readFile(t, filepath.Join(out, "a.txt")) != "A" || readFile(t, filepath.Join(out, "z.txt")) != "Z" || readFile(t, filepath.Join(out, "python3")) != "A" {
+		t.Error("cp did not copy the files after a skipped link")
+	}
+	hosttest.CheckMode(t, out, 0o755)
+	for _, n := range []string{"python", "pipe", "up"} {
+		if _, err := os.Lstat(filepath.Join(out, n)); err == nil {
+			t.Errorf("cp made %s", n)
+		}
+	}
+	errs := h.errs()
+	for _, want := range []string{
+		"Warning: cp skipped the link venv/python -> /usr/bin/python3: link target is an absolute path",
+		"Warning: cp skipped venv/pipe: FIFOs are not allowed",
+		"Warning: cp skipped the link venv/up -> ../../up: link target points out of the target folder",
+		"Warning: cp skipped 2 more links or special files",
+		"Copied box:/venv to " + out,
+	} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("no %q in %q", want, errs)
+		}
+	}
+	if strings.Contains(errs, "\x1b") {
+		t.Errorf("a control character of the sandbox is in %q", errs)
+	}
+	if code := h.run("cp", "box:/py", "py"); code != exitSandpit || !strings.Contains(h.errs(), "link target is an absolute path") || !strings.Contains(h.errs(), "use -L") {
+		t.Errorf("cp of a link: exit %d, %q", code, h.errs())
+	}
+}
+
+// TestCpOutRemovesPartialFolder checks that a copy that fails leaves no folder
+// with only a part of the files, and that it keeps a folder of the user.
+func TestCpOutRemovesPartialFolder(t *testing.T) {
+	h := newHarness(t)
+	cpBox(h)
+	data := tarOf(t, ent{name: "d/", typ: tar.TypeDir}, ent{name: "d/a.txt", body: "A"}, ent{name: "d/b.txt", body: strings.Repeat("b", 4096)})
+	h.srv.Lock()
+	h.srv.Files["box:/d"] = data[:len(data)-4096]
+	h.srv.Unlock()
+	if code := h.run("cp", "box:/d", "new"); code != exitSandpit {
+		t.Fatalf("exit %d, %q", code, h.errs())
+	}
+	if _, err := os.Lstat(filepath.Join(h.wd, "new")); err == nil {
+		t.Error("the partial folder stays")
+	}
+	mine := h.workspace("mine/d")
+	if err := os.WriteFile(filepath.Join(mine, "keep"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.run("cp", "box:/d", "mine"); code != exitSandpit {
+		t.Fatalf("exit %d, %q", code, h.errs())
+	}
+	if readFile(t, filepath.Join(mine, "keep")) != "keep" {
+		t.Error("cp removed a file of the user")
+	}
+	if _, err := os.Lstat(filepath.Join(mine, "b.txt")); err == nil {
+		t.Error("a file with only a part of its data stays")
 	}
 }
 
@@ -288,7 +407,7 @@ func TestCpOutOneTopEntry(t *testing.T) {
 	h.srv.Unlock()
 	for _, dst := range []string{home, "~", "home/"} {
 		code := h.run("cp", "box:/evil", dst)
-		if code != 1 || !strings.Contains(h.errs(), "more than one top entry") {
+		if code != 125 || !strings.Contains(h.errs(), "more than one top entry") {
 			t.Errorf("cp box:/evil %s: exit %d, stderr %q", dst, code, h.errs())
 		}
 		if b := readFile(t, filepath.Join(home, ".bashrc")); b != "original" {
@@ -297,9 +416,7 @@ func TestCpOutOneTopEntry(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(home, ".ssh", "authorized_keys")); err == nil {
 			t.Fatalf("cp box:/evil %s wrote .ssh/authorized_keys", dst)
 		}
-		if fi, err := os.Stat(filepath.Join(home, ".ssh")); err != nil || fi.Mode().Perm() != 0o700 {
-			t.Fatalf("cp box:/evil %s changed .ssh: %v %v", dst, fi, err)
-		}
+		hosttest.CheckMode(t, filepath.Join(home, ".ssh"), 0o700)
 		h.wd = filepath.Dir(home)
 		h.env["HOME"] = home
 	}
@@ -369,16 +486,16 @@ func TestCpOutDestinationLinks(t *testing.T) {
 		args       []string
 		want, hint string
 	}{
-		{[]string{"cp", "box:/tmp/out", "./out"}, "out is a symbolic link (to ../../.bashrc) in a folder that a sandbox can write", ""},
+		{[]string{"cp", "box:/tmp/out", "./out"}, "out is a symbolic link (to " + filepath.FromSlash("../../.bashrc") + ") in a folder that a sandbox can write", ""},
 		{[]string{"cp", "box:/tmp/out", ws + "/out"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/out", "~/app/out"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/keys/.", "./dist"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/keys", "dist/"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/keys/.", "./dist/x/.."}, "is a symbolic link", ""},
-		{[]string{"cp", "box:/tmp/out", "./dist/authorized_keys"}, "cannot open " + ws + "/dist", "Hint: A sandbox can write " + ws},
-		{[]string{"cp", "box:/tmp/keys", "./dist/a/b/"}, "cannot open " + ws + "/dist", "Hint: A sandbox can write " + ws},
+		{[]string{"cp", "box:/tmp/out", "./dist/authorized_keys"}, "cannot open " + filepath.Join(ws, "dist"), "Hint: A sandbox can write " + ws},
+		{[]string{"cp", "box:/tmp/keys", "./dist/a/b/"}, "cannot open " + filepath.Join(ws, "dist"), "Hint: A sandbox can write " + ws},
 	} {
-		if code := h.run(tc.args...); code != 1 || !strings.Contains(h.errs(), tc.want) || !strings.Contains(h.errs(), tc.hint) {
+		if code := h.run(tc.args...); code != 125 || !strings.Contains(h.errs(), tc.want) || !strings.Contains(h.errs(), tc.hint) {
 			t.Errorf("sandpit %s: exit %d, stderr %q, want %q", strings.Join(tc.args, " "), code, h.errs(), tc.want)
 		}
 		unchanged(strings.Join(tc.args, " "))
@@ -473,16 +590,16 @@ func TestCpIn(t *testing.T) {
 	h.srv.Puts = nil
 	h.srv.Unlock()
 
-	if code := h.run("cp", "src", "box:/tmp/file"); code != 1 || !strings.Contains(h.errs(), "onto the file") {
+	if code := h.run("cp", "src", "box:/tmp/file"); code != 125 || !strings.Contains(h.errs(), "onto the file") {
 		t.Errorf("folder onto a file: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "src", "box:/nope/"); code != 1 || !strings.Contains(h.errs(), "does not exist") {
+	if code := h.run("cp", "src", "box:/nope/"); code != 125 || !strings.Contains(h.errs(), "does not exist") {
 		t.Errorf("missing guest folder: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "src/a.txt/.", "box:/tmp"); code != 1 {
+	if code := h.run("cp", "src/a.txt/.", "box:/tmp"); code != 125 {
 		t.Errorf("contents of a file: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("cp", "nothere", "box:/tmp"); code != 1 {
+	if code := h.run("cp", "nothere", "box:/tmp"); code != 125 {
 		t.Errorf("missing host path: exit %d, %q", code, h.errs())
 	}
 	// A missing sandbox is a Sandpit error, not a missing folder.

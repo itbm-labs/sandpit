@@ -230,6 +230,10 @@ const (
 // KitConfig is the part of the kit plan that runs in the guest
 // (Config.Kit).
 type KitConfig struct {
+	// AgentBase tells that the kits are mixins on the template of a
+	// built-in agent. The guest agent then sets up the Docker Engine as in
+	// a sandbox with no kits, unless Dockerd is set.
+	AgentBase bool `json:"agent_base,omitempty"`
 	// ImageUser runs the workload as the user of the image, and not as
 	// the agent user.
 	ImageUser bool `json:"image_user,omitempty"`
@@ -458,6 +462,18 @@ type PortReverse struct {
 	Proto string `json:"proto"`
 	// GuestPort is the port on the guest loopback address, 1 to 65535.
 	GuestPort uint16 `json:"guest_port"`
+}
+
+// WorkloadCommand returns the command that starts argv as the workload of
+// the kits. With sbx@1 (ImageUser), bash starts it, so that bash reads the
+// file of BASH_ENV first: bash -c with no terminal is not interactive. Then
+// exec gives the process to the workload. A nil KitConfig and an empty
+// command change nothing.
+func (k *KitConfig) WorkloadCommand(argv []string) []string {
+	if k == nil || !k.ImageUser || len(argv) == 0 {
+		return argv
+	}
+	return append([]string{"/bin/bash", "-c", `exec "$@"`, "bash"}, argv...)
 }
 
 // Validate checks a KitConfig:

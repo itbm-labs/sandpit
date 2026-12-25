@@ -59,6 +59,9 @@ func (r *Runner) Get(ctx context.Context, name, key string) (Value, error) {
 		return Value{}, &Error{Helper: cleanText(name, MaxNameLen), Verb: VerbGet, Code: -1, Err: ErrInvalid,
 			Reason: fmt.Sprintf("a key has 1 to %d printable characters", MaxKeyLen)}
 	}
+	if name == ExecName {
+		return r.execGet(ctx, c, key)
+	}
 	path, err := r.find(c, name)
 	if err != nil {
 		return Value{}, withVerb(err, VerbGet)
@@ -85,6 +88,9 @@ func (r *Runner) Get(ctx context.Context, name, key string) (Value, error) {
 // keys.
 func (r *Runner) List(ctx context.Context, name string) ([]Key, error) {
 	c := r.config()
+	if name == ExecName {
+		return execKeys(c), nil
+	}
 	path, err := r.find(c, name)
 	if err != nil {
 		return nil, withVerb(err, VerbList)
@@ -158,6 +164,9 @@ func (r *Runner) Helpers(ctx context.Context) []Helper {
 		})
 	}
 	wg.Wait()
+	if len(c.Commands) > 0 {
+		list = append(list, Helper{Name: ExecName, Path: execPath, Protocol: ProtocolVersion})
+	}
 	sortHelpers(list)
 	return list
 }
@@ -189,6 +198,15 @@ func (res *result) wipe() {
 // returns an *Error when the program did not run, did not exit in time
 // or the caller cancelled the call. A nil stdin gives an empty stdin.
 func (r *Runner) run(ctx context.Context, c Config, name, path, verb string, stdin []byte, timeout time.Duration) (*result, error) {
+	// The argv has the path and the verb only. The key goes on stdin, so
+	// that other users cannot see it in the process list.
+	return r.runArgs(ctx, c, name, verb, []string{path, verb}, stdin, timeout)
+}
+
+// runArgs is run for the program argv[0] with the other items of argv as
+// its arguments.
+func (r *Runner) runArgs(ctx context.Context, c Config, name, verb string, argv []string, stdin []byte, timeout time.Duration) (*result, error) {
+	path := argv[0]
 	select {
 	case r.sem <- struct{}{}:
 	case <-ctx.Done():
@@ -198,10 +216,8 @@ func (r *Runner) run(ctx context.Context, c Config, name, path, verb string, std
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// The argv has the path and the verb only. The key goes on stdin, so
-	// that other users cannot see it in the process list.
-	cmd := exec.CommandContext(cctx, path, verb)
-	cmd.Args = []string{path, verb}
+	cmd := exec.CommandContext(cctx, path, argv[1:]...)
+	cmd.Args = argv
 	cmd.Dir = filepath.Dir(path)
 	cmd.Env = r.env(c.PassEnv)
 	if stdin != nil {

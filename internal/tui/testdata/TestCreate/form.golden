@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]  2 Approvals  3 Network  4 Secrets  5 Templates  6 System  7 Tasks     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Create a sandbox                                                         │            
+            │                                                                          │            
+            │ Left and Right select a value of Agent and Mode.                         │            
+            │                                                                          │            
+            │ > Agent:    claude_                                                      │            
+            │             For example claude, codex, gemini.                           │            
+            │   Folder:   /home/me/src/new                                             │            
+            │   Mode:     direct                                                       │            
+            │   Name:                                                                  │            
+            │   Template:                                                              │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 3 sandboxes, 1 running
+ enter next • tab next field • ctrl+u clear the field • esc cancel • ctrl+c quit

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -18,6 +19,7 @@ import (
 type moveOpts struct {
 	name, workspace, backend string
 	dropMounts, keep         bool
+	allowSensitive           bool
 	start, noStart, force    bool
 }
 
@@ -58,8 +60,14 @@ Secret values and OAuth logins never move. The target uses its own
 secrets for the services and the custom secrets of the sandbox. Set them
 on the target host. A sandbox can have secrets in its own scope. Move
 removes these secrets with the sandbox on the source, so move shows their
-names and asks first. --force does not ask. With --no-input, move stops
-and shows the command with --force.
+names and asks first.
+
+The checkpoints of the sandbox do not move. Move removes them with the
+sandbox on the source, so move asks first when you made some of them. To
+keep them, use --keep.
+
+--force does not ask. With --no-input, move stops and shows the command
+with --force.
 
 The CLI connects to HOST with the saved credentials of the host.
 SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.`,
@@ -77,11 +85,12 @@ SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.`,
 	fs.StringVar(&o.name, "name", "", "name of the sandbox on the target (default: the same name)")
 	fs.StringVar(&o.workspace, "workspace", "", "workspace on the target host for direct and review mode: an absolute path of a folder that exists there (default: the same path)")
 	fs.BoolVar(&o.dropMounts, "drop-mounts", false, "leave out the extra mounts of the sandbox")
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount on the target that is the home folder of the user, that holds it, or that has keys or logins")
 	fs.StringVar(&o.backend, "backend", "", "backend of the sandbox on the target (default: the backend of the sandbox)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the sandbox on the source, stopped")
 	fs.BoolVar(&o.start, "start", false, "start the sandbox on the target (default: when it ran on the source)")
 	fs.BoolVar(&o.noStart, "no-start", false, "do not start the sandbox on the target")
-	fs.BoolVar(&o.force, "force", false, "do not ask before move removes the secrets of the sandbox on the source")
+	fs.BoolVar(&o.force, "force", false, "do not ask before move removes the secrets and the checkpoints of the sandbox on the source")
 	return cmd
 }
 
@@ -101,7 +110,7 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 	if err != nil {
 		return err
 	}
-	mo := client.MoveOptions{Name: o.name, DropMounts: o.dropMounts, Backend: o.backend, Keep: o.keep, Force: o.force}
+	mo := client.MoveOptions{Name: o.name, DropMounts: o.dropMounts, Backend: o.backend, Keep: o.keep, Force: o.force, AllowSensitive: o.allowSensitive}
 	if o.workspace != "" {
 		if dst.Remote() {
 			mo.Workspace, err = serverPath(cmd, "--workspace", o.workspace)
@@ -130,10 +139,12 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 	}
 	a.infof("Moving sandbox %s to %s...", clean(name), clean(host))
 	res, err := move(mo)
-	if errors.Is(err, client.ErrSecretsStay) {
-		a.warnf("%s", oneLine(err.Error()))
+	if stay := stayText(err); stay != "" {
+		for _, line := range strings.Split(err.Error(), "\n") { // one for each error
+			a.warnf("%s", oneLine(line))
+		}
 		retry := a.moveCommand(name, host, o) + " --force"
-		if err := a.confirm("These secrets stay here and are removed with the sandbox. Move anyway?", retry); err != nil {
+		if err := a.confirm("These "+stay+" stay here and are removed with the sandbox. Move anyway?", retry); err != nil {
 			return err
 		}
 		mo.Force = true
@@ -143,6 +154,21 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 		return a.moveError(err, name, host)
 	}
 	return a.printMoved(res, host)
+}
+
+// stayText names what stops a move because it stays on the source, or "" for
+// another error.
+func stayText(err error) string {
+	secrets, cps := errors.Is(err, client.ErrSecretsStay), errors.Is(err, client.ErrCheckpointsStay)
+	switch {
+	case secrets && cps:
+		return "secrets and checkpoints"
+	case secrets:
+		return "secrets"
+	case cps:
+		return "checkpoints"
+	}
+	return ""
 }
 
 // moveTarget makes the client of the target HOST of a move: a saved host
@@ -219,18 +245,18 @@ func (a *app) moveTarget(v string) (*client.Client, error) {
 func (a *app) moveCommand(name, host string, o moveOpts) string {
 	parts := []string{"sandpit"}
 	if a.host != "" {
-		parts = append(parts, "--host", shellWord(a.host))
+		parts = append(parts, "--host", shellquote.Word(a.host))
 	}
-	parts = append(parts, "move", shellWord(name), shellWord(host))
+	parts = append(parts, "move", shellquote.Word(name), shellquote.Word(host))
 	for _, f := range []struct{ flag, val string }{{"--name", o.name}, {"--workspace", o.workspace}, {"--backend", o.backend}} {
 		if f.val != "" {
-			parts = append(parts, f.flag, shellWord(f.val))
+			parts = append(parts, f.flag, shellquote.Word(f.val))
 		}
 	}
 	for _, f := range []struct {
 		flag string
 		on   bool
-	}{{"--drop-mounts", o.dropMounts}, {"--keep", o.keep}, {"--start", o.start}, {"--no-start", o.noStart}} {
+	}{{"--drop-mounts", o.dropMounts}, {"--allow-sensitive-folders", o.allowSensitive}, {"--keep", o.keep}, {"--start", o.start}, {"--no-start", o.noStart}} {
 		if f.on {
 			parts = append(parts, f.flag)
 		}
@@ -260,18 +286,52 @@ func (a *app) moveError(err error, name, host string) error {
 			hint: "Give another HOST. List the saved hosts with: sandpit host ls",
 		}
 	case errors.Is(err, context.Canceled):
-		hint := "When the move stopped the sandbox, it started it again on the source. See the sandbox with: sandpit ps"
-		if strings.Contains(err.Error(), "did not start again") {
-			// client.Move could not start the source sandbox again.
-			start := "sandpit start " + shellWord(name)
-			if a.host != "" {
-				start = "sandpit --host " + shellWord(a.host) + " start " + shellWord(name)
-			}
-			hint = "The sandbox did not start again on the source. Start it with: " + start
+		hint := "When the move stopped the sandbox, it started it again on the source. See the sandbox with: " + a.sourceCommand("ps", "")
+		if notRestarted(err) {
+			hint = "The sandbox did not start again on the source. Start it with: " + a.sourceCommand("start", name)
 		}
-		return &cmdError{msg: "the move was cancelled", hint: hint}
+		return &stopError{code: exitInterrupted, msg: "the move was cancelled", hint: hint}
+	case notRestarted(err):
+		return &sandpitError{msg: err.Error(), hint: "Start the sandbox on the source with: " + a.sourceCommand("start", name)}
 	}
 	return err
+}
+
+// notRestarted tells if client.Move stopped the source sandbox and could not
+// start it again.
+func notRestarted(err error) bool {
+	return strings.Contains(err.Error(), "did not start again on the source daemon")
+}
+
+// sourceCommand returns a command line for the source daemon of a move, for
+// a hint. The words are quoted for a shell.
+func (a *app) sourceCommand(command, name string) string {
+	parts := []string{"sandpit"}
+	if a.host != "" {
+		parts = append(parts, "--host", shellquote.Word(a.host))
+	}
+	parts = append(parts, command)
+	if name != "" {
+		parts = append(parts, shellquote.Word(name))
+	}
+	return strings.Join(parts, " ")
+}
+
+// moveWarnings returns the warnings of a move. A warning about the source
+// sandbox gets the command that corrects it.
+func (a *app) moveWarnings(res *client.MoveResult) []string {
+	out := make([]string, 0, len(res.WarningDetails))
+	for _, w := range res.WarningDetails {
+		text := w.Message
+		switch w.Kind {
+		case client.MoveWarningSourceStopped:
+			text += " Start it with: " + a.sourceCommand("start", w.Sandbox)
+		case client.MoveWarningSourceStays:
+			text += " Remove it there with: " + a.sourceCommand("rm", w.Sandbox)
+		}
+		out = append(out, text)
+	}
+	return out
 }
 
 // movedJSON is the JSON output of sandpit move.
@@ -284,14 +344,11 @@ type movedJSON struct {
 
 // printMoved shows the result of a move.
 func (a *app) printMoved(res *client.MoveResult, host string) error {
+	warnings := a.moveWarnings(res)
 	if a.jsonOut() {
-		w := res.Warnings
-		if w == nil {
-			w = []string{}
-		}
-		return a.printJSON(movedJSON{Sandbox: res.Sandbox, Target: host, Warnings: w, SourceRemoved: res.SourceRemoved})
+		return a.printJSON(movedJSON{Sandbox: res.Sandbox, Target: host, Warnings: warnings, SourceRemoved: res.SourceRemoved})
 	}
-	for _, w := range res.Warnings {
+	for _, w := range warnings {
 		a.warnf("%s", oneLine(w))
 	}
 	if a.quiet {

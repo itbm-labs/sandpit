@@ -226,6 +226,9 @@ type Broker struct {
 	mu        sync.Mutex
 	sandboxes map[string]*sandboxState
 	closed    bool
+
+	// results are the last results of the temporary states of Status.
+	results results
 }
 
 // New returns a Broker.
@@ -281,8 +284,35 @@ func (b *Broker) Forget(sandbox string) {
 	s := b.sandboxes[sandbox]
 	delete(b.sandboxes, sandbox)
 	b.mu.Unlock()
+	b.results.forget(sandbox)
 	if s != nil {
 		closeAll(s.retire())
+	}
+}
+
+// ForgetServer closes the upstreams of the server scope/name in all
+// sandboxes and drops its tool lists and its state. Call it when the login
+// of the server goes away: a kept list would show the server as ready.
+func (b *Broker) ForgetServer(scope, name string) {
+	b.mu.Lock()
+	all := make([]*sandboxState, 0, len(b.sandboxes))
+	for _, s := range b.sandboxes {
+		all = append(all, s)
+	}
+	b.mu.Unlock()
+	key := mcpdef.Server{Scope: scope, Name: name}.Key()
+	for _, s := range all {
+		s.mu.Lock()
+		ss := s.servers[name]
+		found := ss != nil && ss.def.Key() == key
+		if found {
+			ss.stale = true
+			s.synced = false
+		}
+		s.mu.Unlock()
+		if found {
+			s.sync()
+		}
 	}
 }
 
@@ -376,6 +406,9 @@ type serverState struct {
 	// closed is true when the definition changed or went away. A closed
 	// state takes no new upstream.
 	closed bool
+	// stale is true when the login of the server went away. The next sync
+	// replaces the state, also when the definition is the same.
+	stale bool
 	// connSem is full while the broker makes the upstream. A request that
 	// waits for it stops when its context is done.
 	connSem  chan struct{}
@@ -463,7 +496,7 @@ func forAgent(def mcpdef.Server, agent string) bool {
 }
 
 // sync reads the definitions again when they changed. It replaces the
-// state of each server whose definition changed. It closes the upstreams
+// state of each server whose definition changed or whose state is stale. It closes the upstreams
 // of the servers that went away or that the broker no longer serves.
 func (s *sandboxState) sync() {
 	defs := s.b.opts.Definitions
@@ -489,7 +522,8 @@ func (s *sandboxState) sync() {
 		seen[d.Name] = true
 		ss := s.servers[d.Name]
 		var names *listing
-		if ss != nil && (ss.def.Key() != d.Key() || !ss.def.SameSpec(d)) {
+		stale := ss != nil && ss.stale
+		if ss != nil && (ss.stale || ss.def.Key() != d.Key() || !ss.def.SameSpec(d)) {
 			if up := ss.retire(); up != nil {
 				closers = append(closers, up)
 			}
@@ -498,10 +532,11 @@ func (s *sandboxState) sync() {
 		}
 		if ss == nil {
 			ss = newServerState()
-			if !served(d, s.sb.Agent) && names != nil {
-				// Keep the tool names of the old definition with no
-				// time, so that a call to one of them gets the right
-				// error while the new definition waits for approval.
+			if (stale || !served(d, s.sb.Agent)) && names != nil {
+				// Keep the tool names of the old state with no time, so
+				// that a call to one of them gets the right error while
+				// the new definition waits for approval, or while the
+				// server waits for a login.
 				// The broker never serves a listing with no time.
 				ss.lists[kindTools] = cachedListing{l: names}
 			}
@@ -797,7 +832,7 @@ func (s *sandboxState) listing(ctx context.Context, ss *serverState, k kind, max
 	defer cancel()
 	l, err := fetchListing(lctx, up, k, def)
 	if err != nil {
-		return nil, err
+		return nil, waitFor(k.method(), err)
 	}
 	s.mu.Lock()
 	if !ss.closed {
@@ -834,6 +869,7 @@ func (s *sandboxState) view(ctx context.Context, rt route, k kind, maxAge time.D
 	if rt.server != "" && len(servers) == 0 {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidRequest, Message: fmt.Sprintf("The MCP server %s is not available.", rt.server)}
 	}
+	start := time.Now()
 	listings := make([]serverListing, len(servers))
 	errs := make([]error, len(servers))
 	var wg sync.WaitGroup
@@ -850,10 +886,16 @@ func (s *sandboxState) view(ctx context.Context, rt route, k kind, maxAge time.D
 	var ok []serverListing
 	for i, ss := range servers {
 		if errs[i] != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			timeout := s.callTimeout()
+			switch err := ctx.Err(); {
+			case errors.Is(err, context.DeadlineExceeded):
+				// The time of the caller is over (Service.Status), but the
+				// other servers did answer.
+				timeout = time.Since(start).Round(time.Second)
+			case err != nil:
+				return nil, err
 			}
-			guest := s.serverError(ss, errs[i], s.callTimeout())
+			guest := s.serverError(ss, errs[i], timeout)
 			if rt.server != "" {
 				return nil, guest
 			}
@@ -911,12 +953,11 @@ func (s *sandboxState) serverError(ss *serverState, err error, timeout time.Dura
 		state = serr.State()
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		text = fmt.Sprintf("The MCP server did not answer in %s.", timeout)
-		s.setState(ss, StateFailed, text)
-		return &jsonrpc.Error{Code: CodeUnavailable, Message: fmt.Sprintf("The MCP server %s did not answer in %s.", name, timeout)}
+		s.setState(ss, StateFailed, noAnswer("The MCP server", err, timeout))
+		return &jsonrpc.Error{Code: CodeUnavailable, Message: noAnswer("The MCP server "+name, err, timeout)}
 	}
 	s.setState(ss, state, text)
-	return &jsonrpc.Error{Code: CodeUnavailable, Message: fmt.Sprintf("The MCP server %s is not available (%s).", name, state)}
+	return unavailable(name, state)
 }
 
 // errorCode returns the JSON-RPC code of an error for a Call record.
@@ -983,20 +1024,22 @@ func (s *sandboxState) findTool(ctx context.Context, rt route, name string) (tar
 		if rt.server != "" && rt.server != ss.def.Name {
 			continue
 		}
-		l := ss.lists[kindTools].l
-		if l == nil {
+		if it := ss.knownTool(name); it != nil {
+			d := ss.def
+			waiting, key = &d, it.key
+			break
+		}
+	}
+	// A server that fails is not in the view. Tell the agent the cause when
+	// an earlier listing had the tool.
+	var failed string
+	var state State
+	for _, ss := range s.servers {
+		if !ss.served || ss.state == StateReady || ss.state == StateStopped {
 			continue
 		}
-		for _, it := range l.items {
-			n := ss.def.ToolPrefix + it.key
-			if n == name || ss.def.Name+collisionSep+n == name {
-				d := ss.def
-				waiting, key = &d, it.key
-				break
-			}
-		}
-		if waiting != nil {
-			break
+		if it := ss.knownTool(name); it != nil && it.allowed && (failed == "" || ss.def.Name < failed) {
+			failed, state = ss.def.Name, ss.state
 		}
 	}
 	s.mu.Unlock()
@@ -1005,11 +1048,38 @@ func (s *sandboxState) findTool(ctx context.Context, rt route, name string) (tar
 		return target{}, nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams,
 			Message: fmt.Sprintf("The MCP server %s waits for approval. Approve it on the host with sandpit mcp approve.", waiting.Name)}
 	}
+	if failed != "" {
+		return target{}, nil, unavailable(failed, state)
+	}
 	return target{}, nil, unknown
 }
 
+// knownTool returns the tool with the name of the guest in the last listing
+// of the server, or nil. The listing can be old. The caller holds the lock
+// of the sandbox state.
+func (ss *serverState) knownTool(name string) *item {
+	l := ss.lists[kindTools].l
+	if l == nil {
+		return nil
+	}
+	for i := range l.items {
+		n := ss.def.ToolPrefix + l.items[i].key
+		if n == name || ss.def.Name+collisionSep+n == name {
+			return &l.items[i]
+		}
+	}
+	return nil
+}
+
+// unavailable returns the error for a guest when a server is in a state
+// that takes no request.
+func unavailable(server string, state State) error {
+	return &jsonrpc.Error{Code: CodeUnavailable, Message: fmt.Sprintf("The MCP server %s is not available (%s).", server, state)}
+}
+
 // done finishes a forwarded request: it sets the state of the server,
-// records the Call and returns the error for the guest.
+// records the Call and returns the error for the guest. A request that the
+// gateway refused (refusedError) has its record already.
 func (s *sandboxState) done(ss *serverState, method, name string, start time.Time, timeout time.Duration, size int64, err error) error {
 	s.mu.Lock()
 	def := ss.def
@@ -1032,7 +1102,9 @@ func (s *sandboxState) done(ss *serverState, method, name string, start time.Tim
 		guest = s.serverError(ss, err, timeout)
 	}
 	c.Status = errorCode(guest)
-	s.record(c)
+	if refused := (*refusedError)(nil); !errors.As(err, &refused) {
+		s.record(c)
+	}
 	return guest
 }
 
@@ -1252,6 +1324,10 @@ type ServerStatus struct {
 	// sandbox definition that hides the global definition with the same
 	// name while it waits for approval or is disabled.
 	Warnings []string
+	// Last is the last known result of a server that has no connection now
+	// (StateStopped), from an earlier Status with tools. Nil means that
+	// there is none.
+	Last *LastResult
 }
 
 // ToolInfo is a tool of a server in a sandbox.
@@ -1288,7 +1364,8 @@ type SandboxStatus struct {
 // For a sandbox that has no state in the broker (for example a sandbox
 // that is stopped), Status uses a new state and closes its upstreams
 // before it returns, so that a status request does not keep a connection
-// or a helper process open for that sandbox.
+// or a helper process open for that sandbox. The broker keeps the result of
+// each server (LastResult) for the later status requests.
 func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStatus {
 	s, temp := b.statusState(sb)
 	if s == nil {
@@ -1300,6 +1377,7 @@ func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStat
 	s.sync()
 	var out SandboxStatus
 	if tools {
+		s.dropFailedView()
 		v, err := s.view(ctx, route{}, kindTools, statusTTL)
 		if err == nil {
 			out.Warnings = slices.Clone(v.warnings)
@@ -1323,6 +1401,10 @@ func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStat
 			globals[d.Name] = true
 		}
 	}
+	if temp && tools {
+		b.results.keep(s)
+	}
+	last := b.results.get(sb)
 	s.mu.Lock()
 	names := make([]string, 0, len(s.servers))
 	for name := range s.servers {
@@ -1349,6 +1431,9 @@ func (b *Broker) Status(ctx context.Context, sb Sandbox, tools bool) SandboxStat
 			if hides {
 				st.Warnings = append(st.Warnings, "This sandbox definition is disabled and hides the global definition with the same name. The sandbox gets no server with this name.")
 			}
+		}
+		if ss.served && ss.state == StateStopped && ss.err == "" {
+			st.Last = last.of(def)
 		}
 		if l := ss.lists[kindTools].l; l != nil && ss.served {
 			st.Tools = l.allowed
@@ -1539,25 +1624,48 @@ func (u *SessionUpstream) session(ctx context.Context) (*mcp.ClientSession, erro
 	defer cancel()
 	stop := context.AfterFunc(u.closing, cancel)
 	defer stop()
-	t, err := u.connect(cctx)
+	cs, err := u.dial(cctx, client)
 	if err == nil {
-		var cs *mcp.ClientSession
-		if cs, err = client.Connect(cctx, t, nil); err == nil {
-			u.mu.Lock()
-			if u.closed {
-				u.mu.Unlock()
-				_ = cs.Close()
-				return nil, errClosed
-			}
-			u.cs = cs
+		u.mu.Lock()
+		if u.closed {
 			u.mu.Unlock()
-			return cs, nil
+			_ = cs.Close()
+			return nil, errClosed
 		}
+		u.cs = cs
+		u.mu.Unlock()
+		return cs, nil
 	}
 	if u.closing.Err() != nil {
 		return nil, errClosed
 	}
 	return nil, err
+}
+
+// dial makes a transport and starts a session on it. It connects one more
+// time when the transport tells that this can help (discoverTransport).
+func (u *SessionUpstream) dial(ctx context.Context, client *mcp.Client) (*mcp.ClientSession, error) {
+	for try := 0; ; try++ {
+		t, err := u.connect(ctx)
+		if err != nil {
+			return nil, err
+		}
+		dt, _ := t.(*discoverTransport)
+		var opts *mcp.ClientSessionOptions
+		if dt != nil {
+			opts = dt.sessionOptions()
+		}
+		cs, err := client.Connect(ctx, t, opts)
+		if err == nil {
+			return cs, nil
+		}
+		if dt == nil {
+			return nil, waitFor(methodInitialize, err)
+		}
+		if !dt.again() || try > 0 || ctx.Err() != nil {
+			return nil, dt.failed(err)
+		}
+	}
 }
 
 // clientFor returns the client of the upstream. At the first connection,

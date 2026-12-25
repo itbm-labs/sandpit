@@ -1,0 +1,107 @@
+/* The Tasks screen */
+
+.task-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.task-prompt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 42ch;
+}
+
+.task-states,
+.task-commits {
+  display: block;
+  margin-top: 2px;
+}
+
+.task-hint,
+.task-dialog > p {
+  margin: 0;
+}
+
+.task-time,
+.task-changes {
+  white-space: nowrap;
+}
+
+.task-text {
+  margin: 0;
+  max-width: 100ch;
+  overflow-wrap: anywhere;
+}
+
+.task-go {
+  width: auto;
+  max-width: 190px;
+}
+
+.task-compare {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.task-compare .input {
+  width: auto;
+}
+
+.task-patch {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.task-file {
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.task-file > summary .badge {
+  margin-left: 8px;
+}
+
+.task-file-count {
+  margin-left: 8px;
+  font-weight: 400;
+}
+
+.task-file-note {
+  margin: 0;
+  padding: 4px 12px 12px;
+}
+
+.task-output {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-signin {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-signin li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.task-signin li > :first-child {
+  flex: none;
+  min-width: 90px;
+}
+
+.task-signin p {
+  margin: 0;
+}

@@ -258,6 +258,34 @@ for (const transport of ["unix", "tls"] as const) {
       expect(isNotFound(await sp.dialDisplay("nosuchsandbox").catch((e: unknown) => e))).toBe(true);
     });
 
+    it("carries the bytes of a connection to a port, with a half close", async () => {
+      // Port 7 of the fake has an echo server.
+      const conn = await sp.dialPort(running, 7);
+      const got: Buffer[] = [];
+      conn.on("data", (b: Buffer) => got.push(b));
+      const closed = new Promise<void>((resolve, reject) => {
+        conn.once("close", resolve);
+        conn.once("error", reject);
+      });
+      const big = Buffer.alloc(200 * 1024, 7);
+      conn.write("hello");
+      // The answer comes after the end of the request too.
+      conn.end(big);
+      await closed;
+      expect(Buffer.concat(got).equals(Buffer.concat([Buffer.from("hello"), big]))).toBe(true);
+    });
+
+    it("gives port_closed for a port with no server, and refuses a bad port", async () => {
+      const err = await sp.dialPort(running, 81).catch((e: unknown) => e);
+      expect(isConflict(err)).toBe(true);
+      expect((err as SandpitError).reason).toBe(Reason.PortClosed);
+      expect(isConflict(await sp.dialPort(stopped, 7).catch((e: unknown) => e))).toBe(true);
+      expect(isNotFound(await sp.dialPort("nosuchsandbox", 7).catch((e: unknown) => e))).toBe(true);
+      for (const port of [0, -1, 1.5, 65536, Number.NaN]) {
+        await expect(sp.dialPort(running, port)).rejects.toThrow(RangeError);
+      }
+    });
+
     it("copies files out of and into a sandbox", async () => {
       const tar = await readAll(await sp.copyFrom(running, "/home/sdk/hello.txt"));
       expect(tar.subarray(0, 9).toString()).toBe("hello.txt");

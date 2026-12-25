@@ -1,6 +1,7 @@
 package clienttest
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -50,6 +51,8 @@ const (
 type kitGrantState struct {
 	// grants by ID.
 	grants map[string]api.KitGrant
+	// agents holds the agent of the grants that a client stored, by ID.
+	agents map[string]string
 	// caps holds the capability types of each kit reference.
 	caps map[string][]string
 	// puts records the requests of PUT /v1/kits/grants.
@@ -76,7 +79,7 @@ func (s *Server) kitState() *kitGrantState {
 	if kitGrantStates.m == nil {
 		kitGrantStates.m = map[weak.Pointer[Server]]*kitGrantState{}
 	}
-	st := &kitGrantState{grants: map[string]api.KitGrant{}, caps: map[string][]string{}}
+	st := &kitGrantState{grants: map[string]api.KitGrant{}, agents: map[string]string{}, caps: map[string][]string{}}
 	kitGrantStates.m[wp] = st
 	runtime.AddCleanup(s, func(wp weak.Pointer[Server]) {
 		kitGrantStates.mu.Lock()
@@ -202,7 +205,31 @@ func (s *Server) PutKitGrant(w http.ResponseWriter, r *http.Request, _ api.PutKi
 		}
 	}
 	g := storeFakeKitGrant(st, refs, "", reject)
+	st.agents[g.Id] = cmp.Or(deref(body.Agent), "shell")
 	writeJSON(w, http.StatusOK, g)
+}
+
+// kitGrantError returns the error of a daemon with the approvals off for
+// kits that no grant covers, or nil. As in the daemon, a grant for mixin kits
+// covers only the agent of its request. The caller holds s.mu.
+func (s *Server) kitGrantError(agent string, kits []api.KitRefArgs) *api.Error {
+	if !s.KitsNeedGrant || len(kits) == 0 {
+		return nil
+	}
+	refs := make([]string, 0, len(kits))
+	ids := make([]string, 0, len(kits))
+	for _, k := range kits {
+		refs = append(refs, k.Ref)
+		ids = append(ids, fakeKitIdentity(k.Ref))
+	}
+	slices.Sort(ids)
+	st, id := s.kitState(), fakeGrantID(ids)
+	if _, ok := st.grants[id]; ok && (st.agents[id] == "" || st.agents[id] == cmp.Or(agent, "shell")) {
+		return nil
+	}
+	reason, hint := "kit_approval_required", "Check the permissions, and approve the kits with: sandpit kit grant "+strings.Join(refs, " ")
+	return &api.Error{Code: "forbidden", Reason: &reason, Hint: &hint,
+		Message: "the kits ask for 2 permissions that no grant covers, and approvals are off"}
 }
 
 // storeFakeKitGrant stores a grant for the kits refs, and returns it. A

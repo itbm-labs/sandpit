@@ -9,13 +9,19 @@
 // URL: demo (the default), xss, empty, down or org.
 
 import { defaultName } from "../lib/names.ts";
-import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
+import type { api, ApprovalItem, ApprovalQueue, Job, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
+import { demoCheckpointDiff } from "./checkpoints.ts";
 import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
+import { historyService } from "./history.ts";
 import { hasTemplate, jobService } from "./jobs.ts";
+import { logsOf } from "./logs.ts";
 import { probeText } from "./probes.ts";
 import { filesOf, isFolder, totalsOf } from "./review.ts";
 import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
+import { changeSettingKeys } from "./settingkeys.ts";
+import { pullRequests, taskService } from "./tasks.ts";
+import { usageService } from "./usage.ts";
 
 /** Full name of the services package, for the method IDs. */
 export const servicesPkg = "github.com/itbm-labs/sandpit/desktop/internal/services";
@@ -28,6 +34,9 @@ export interface RecordedCall {
 
 let state: MockState = stateFor("demo", Date.now());
 let calls: RecordedCall[] = [];
+/** sshEditors are the editors that open a sandbox over SSH. */
+const sshEditors = ["code", "cursor", "code-insiders", "codium", "windsurf"];
+
 const timers = new Set<ReturnType<typeof setTimeout>>();
 
 /** mockState returns the state of the mock. Tests can change it. */
@@ -107,6 +116,40 @@ export function sendEvents(events: Array<{ type: string; sandbox?: string; data?
     "sandpit:events",
     events.map((e, i) => ({ seq: Date.now() + i, time: now(), type: e.type, sandbox: e.sandbox ?? "", data: e.data ?? {} })),
   );
+}
+
+function checkpointsOf(sb: api.Sandbox): api.Checkpoint[] {
+  return (state.checkpoints[sb.id] ??= []);
+}
+
+/** findCheckpoint finds a checkpoint by its ID, its name or "latest". */
+function findCheckpoint(sb: api.Sandbox, key: string): api.Checkpoint {
+  const list = checkpointsOf(sb);
+  const cp = key === "latest" ? list.at(-1) : list.find((c) => c.id === key || c.name === key);
+  if (!cp) {
+    throw new MockError("not_found", `sandbox "${sb.name}" has no checkpoint "${key}"`);
+  }
+  return cp;
+}
+
+function addCheckpoint(sb: api.Sandbox, reason: string, name?: string | null, parts?: api.CheckpointPart[] | null): api.Checkpoint {
+  const has = (part: string) => !parts?.length || parts.some((p) => String(p) === part);
+  const cp: api.Checkpoint = {
+    id: nextID("cp"),
+    created_at: now(),
+    disk: has("disk") ? { bytes: 64 << 20 } : undefined,
+    reason: reason as api.CheckpointReason,
+    sandbox: sb.name,
+    sandbox_id: sb.id,
+  };
+  if (name) {
+    cp.name = name;
+  }
+  if (sb.workspace && sb.mode !== "clone" && has("workspace")) {
+    cp.workspace = { path: sb.workspace, files: 12, bytes: 48 << 10 };
+  }
+  sb.checkpoints = checkpointsOf(sb).push(cp);
+  return cp;
 }
 
 function setSandboxState(sb: api.Sandbox, st: string): void {
@@ -268,6 +311,18 @@ function rows() {
   }));
 }
 
+/** removeSandbox starts the operation that removes a sandbox. */
+function removeSandbox(sb: api.Sandbox, force: boolean): api.Operation {
+  if (sb.state === "running" && !force) {
+    throw new MockError("conflict", `the sandbox "${sb.name}" is running`, "Stop it first, or remove it with force.");
+  }
+  setSandboxState(sb, "removing");
+  return runOp("sandbox.remove", sb.id, () => {
+    state.sandboxes = state.sandboxes.filter((s) => s !== sb);
+    sendEvents([{ type: "sandbox.state", sandbox: sb.id, data: { name: sb.name, state: "removed" } }]);
+  });
+}
+
 service("SandboxService", {
   List: () => {
     needDaemon();
@@ -276,6 +331,10 @@ service("SandboxService", {
   Get: (id: string) => {
     needDaemon();
     return findSandbox(id);
+  },
+  Agents: () => {
+    needDaemon();
+    return state.agents;
   },
   Create: (req: api.SandboxCreate) => {
     needDaemon();
@@ -301,6 +360,16 @@ service("SandboxService", {
       setSandboxState(sb, "running");
     });
   },
+  StartToContinue: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    setSandboxState(sb, "starting");
+    return runOp("sandbox.start", sb.id, () => {
+      sb.started_at = now();
+      sb.error = undefined;
+      setSandboxState(sb, "running");
+    });
+  },
   Stop: (id: string) => {
     needDaemon();
     const sb = findSandbox(id);
@@ -314,23 +383,134 @@ service("SandboxService", {
   },
   Remove: (id: string, force: boolean) => {
     needDaemon();
+    return removeSandbox(findSandbox(id), force);
+  },
+  RemoveWithWorktree: (id: string, force: boolean) => {
+    needDaemon();
     const sb = findSandbox(id);
-    if (sb.state === "running" && !force) {
-      throw new MockError("conflict", `the sandbox "${sb.name}" is running`, "Stop it first, or remove it with force.");
+    if (!sb.worktree) {
+      throw new MockError("invalid_argument", `the workspace of the sandbox "${sb.name}" is not a linked Git worktree`, "Remove it without its worktree.");
     }
-    setSandboxState(sb, "removing");
-    return runOp("sandbox.remove", sb.id, () => {
-      state.sandboxes = state.sandboxes.filter((s) => s !== sb);
-      sendEvents([{ type: "sandbox.state", sandbox: sb.id, data: { name: sb.name, state: "removed" } }]);
-    });
+    return removeSandbox(sb, force);
   },
   Wait: (opID: string) => {
     needDaemon();
     return waitOp(opID);
   },
+  Checkpoints: (id: string) => {
+    needDaemon();
+    return checkpointsOf(findSandbox(id));
+  },
+  CreateCheckpoint: (id: string, req: api.CheckpointCreate) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    if (req.name && checkpointsOf(sb).some((c) => c.name === req.name)) {
+      throw new MockError("conflict", `sandbox "${sb.name}" has a checkpoint with the name "${req.name}"`, "Give another name.");
+    }
+    const op = runOp("checkpoint.create", sb.id, () => {
+      op.checkpoint = addCheckpoint(sb, "manual", req.name, req.parts);
+    });
+    return op;
+  },
+  RestoreCheckpoint: (id: string, checkpoint: string, req: api.CheckpointRestore) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const cp = findCheckpoint(sb, checkpoint);
+    const op = runOp("checkpoint.restore", sb.id, () => {
+      // As the daemon: the state of now stays in a new checkpoint.
+      op.checkpoint = addCheckpoint(sb, "restore", null, req.parts);
+      op.sandbox = sb;
+      const before = state.beforeApply[cp.id];
+      if (before && sb.review) {
+        state.diffs[sb.id] = before;
+        sb.review.pending = (before.changes ?? []).length;
+        sb.review.files = filesOf(before.changes ?? []);
+        sendEvents([{ type: "review", sandbox: sb.id }]);
+      }
+    });
+    return op;
+  },
+  CancelCheckpoint: (id: string) => {
+    needDaemon();
+    const op = state.operations.find((o) => o.id === id);
+    if (!op || op.finished_at) {
+      throw new MockError("conflict", `operation ${id} has ended, so it cannot be cancelled`);
+    }
+    op.state = "failed" as api.OperationState;
+    op.error = { code: "conflict", message: "the operation was cancelled" };
+    op.finished_at = now();
+  },
+  RemoveCheckpoint: (id: string, checkpoint: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const cp = findCheckpoint(sb, checkpoint);
+    state.checkpoints[sb.id] = checkpointsOf(sb).filter((c) => c !== cp);
+    sb.checkpoints = checkpointsOf(sb).length || undefined;
+    return cp;
+  },
+  DiffCheckpoint: (id: string, checkpoint: string, to: string, patch: boolean) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const from = findCheckpoint(sb, checkpoint);
+    const target = to && to !== "current" ? findCheckpoint(sb, to) : null;
+    const d: api.CheckpointDiff = {
+      from: from.id,
+      to: target?.id ?? "current",
+      ...demoCheckpointDiff({
+        disk: !!from.disk && (!target || !!target.disk),
+        workspace: !!from.workspace && (!target || !!target.workspace),
+        review: sb.mode === "review" && !!from.disk && (!target || !!target.disk),
+        patch,
+        xss: state.scenario === "xss",
+      }),
+    };
+    return d;
+  },
+  Fork: (id: string, req: api.SandboxFork) => {
+    needDaemon();
+    const src = findSandbox(id);
+    const cp = req.checkpoint ? findCheckpoint(src, req.checkpoint) : undefined;
+    const name = req.name || `${src.name}-fork`;
+    if (state.sandboxes.some((s) => s.name === name)) {
+      throw new MockError("conflict", `a sandbox with the name "${name}" exists`);
+    }
+    const sb: api.Sandbox = {
+      ...src,
+      id: nextID("sb"),
+      name,
+      checkpoints: undefined,
+      created_at: now(),
+      error: undefined,
+      forked_from: { id: src.id, name: src.name, checkpoint: cp?.id },
+      memory_usage_bytes: undefined,
+      ports: undefined,
+      started_at: null,
+      state: "creating" as api.SandboxState,
+      workspace: req.workspace || (req.worktree ? `${src.workspace}.worktrees/${req.worktree}` : src.workspace),
+      worktree: req.worktree ? { branch: req.worktree, repository: src.workspace ?? "", new_branch: true } : undefined,
+    };
+    state.sandboxes.push(sb);
+    const op = runOp("sandbox.fork", sb.id, () => {
+      if (req.start) {
+        sb.started_at = now();
+      }
+      setSandboxState(sb, req.start ? "running" : "stopped");
+      op.sandbox = sb;
+    });
+    return op;
+  },
   Usage: (id: string) => {
     needDaemon();
     return state.usage[findSandbox(id).id] ?? [];
+  },
+  Logs: (id: string, source: string, tail: number) => {
+    needDaemon();
+    return logsOf(state.sandboxLogs[findSandbox(id).id] ?? [], source, tail);
+  },
+  SaveLogs: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    return state.saveFolder ? `${state.saveFolder}/${sb.name}.log` : "";
   },
   OpenPort: (id: string, hostIP: string, hostPort: number) => {
     needDaemon();
@@ -359,7 +539,7 @@ service("SandboxService", {
     needDaemon();
     const sb = findSandbox(id);
     const editor = state.prefs.editor || "code";
-    const ssh = state.prefs.editor_remote && ["code", "cursor"].includes(editor);
+    const ssh = state.prefs.editor_remote && sshEditors.includes(editor);
     if (!ssh) {
       if (!sb.workspace && !sb.clone?.source) {
         throw new MockError("invalid_argument", `the sandbox "${sb.name}" has no host folder`);
@@ -460,7 +640,12 @@ service("SandboxService", {
       action: (req.discard ? "discard" : c.kind === "deleted" ? "delete" : "write") as api.ReviewApplyItemAction,
       status: (req.dry_run ? "planned" : "applied") as api.ReviewApplyItemStatus,
     }));
+    let checkpoint: string | undefined;
     if (!req.dry_run) {
+      if (!req.discard) {
+        checkpoint = addCheckpoint(sb, "apply", null, ["workspace" as api.CheckpointPart]).id;
+        state.beforeApply[checkpoint] = structuredClone(d);
+      }
       // The daemon makes the missing parent folders of a file, so these
       // are not changes any more.
       const made = (c: api.ReviewChange) => !req.discard && isFolder(c) && chosen.some((x) => x.path.startsWith(`${c.path}/`));
@@ -472,7 +657,7 @@ service("SandboxService", {
       }
       sendEvents([{ type: "review", sandbox: sb.id, data: { action: req.discard ? "discard" : "apply", applied: items.length } }]);
     }
-    return { items, dry_run: !!req.dry_run, applied: req.dry_run ? 0 : items.length, refused: 0, conflicts: 0 };
+    return { items, dry_run: !!req.dry_run, applied: req.dry_run ? 0 : items.length, refused: 0, conflicts: 0, checkpoint };
   },
 });
 
@@ -484,29 +669,33 @@ function shellsOf(sandbox: string) {
     .sort((a, b) => a.number - b.number);
 }
 
+/** openTerminal opens a terminal of a running sandbox. */
+function openTerminal(sandbox: string, kind: string, cols: number, rows: number, resumed: boolean) {
+  needDaemon();
+  const sb = findSandbox(sandbox);
+  if (kind !== "agent" && kind !== "shell") {
+    throw new MockError("invalid_argument", "the kind must be agent or shell");
+  }
+  if (cols < 1 || rows < 1) {
+    throw new MockError("invalid_argument", "the terminal size is not valid");
+  }
+  if (sb.state !== "running") {
+    throw new MockError("conflict", `the sandbox "${sb.name}" is not running`, "Start the sandbox first.");
+  }
+  const id = nextID("exec");
+  // As the app: a new shell gets the first number that is free.
+  const used = shellsOf(sb.id).map((e) => e.number);
+  let number = 1;
+  while (used.includes(number)) {
+    number++;
+  }
+  state.execs[id] = { sandbox: sb.id, kind, number: kind === "shell" ? number : undefined };
+  return { exec_id: id, sandbox, kind, stream: "sandpit.attach", number: state.execs[id].number, started: kind === "agent", resumed };
+}
+
 service("TerminalService", {
-  Open: (sandbox: string, kind: string, cols: number, rows: number) => {
-    needDaemon();
-    const sb = findSandbox(sandbox);
-    if (kind !== "agent" && kind !== "shell") {
-      throw new MockError("invalid_argument", "the kind must be agent or shell");
-    }
-    if (cols < 1 || rows < 1) {
-      throw new MockError("invalid_argument", "the terminal size is not valid");
-    }
-    if (sb.state !== "running") {
-      throw new MockError("conflict", `the sandbox "${sb.name}" is not running`, "Start the sandbox first.");
-    }
-    const id = nextID("exec");
-    // As the app: a new shell gets the first number that is free.
-    const used = shellsOf(sb.id).map((e) => e.number);
-    let number = 1;
-    while (used.includes(number)) {
-      number++;
-    }
-    state.execs[id] = { sandbox: sb.id, kind, number: kind === "shell" ? number : undefined };
-    return { exec_id: id, sandbox, kind, stream: "sandpit.attach", number: state.execs[id].number };
-  },
+  Open: (sandbox: string, kind: string, cols: number, rows: number) => openTerminal(sandbox, kind, cols, rows, false),
+  Continue: (sandbox: string, cols: number, rows: number) => openTerminal(sandbox, "agent", cols, rows, state.conversation),
   Shells: (sandbox: string) => {
     needDaemon();
     const sb = findSandbox(sandbox);
@@ -1473,7 +1662,8 @@ service("McpService", {
   },
 });
 
-service("JobService", jobService({ state: mockState, later, nextID, now, needDaemon, expandHome, newSandbox, addNetworkRule, setSandboxState, startSandbox }));
+const jobs = jobService({ state: mockState, later, nextID, now, needDaemon, expandHome, newSandbox, addNetworkRule, setSandboxState, startSandbox });
+service("JobService", jobs);
 
 service("TemplateService", {
   List: () => {
@@ -1488,7 +1678,8 @@ service("TemplateService", {
       agents: [...Object.keys(officialNames), "shell"].map((agent) => {
         const ref = agentRef(agent);
         const official = officialNames[agent];
-        return { agent, ref, official, state: hasTemplate(state, ref) ? "ready" : official ? "build" : "download" };
+        const version = official ? "2.1.0" : undefined;
+        return { agent, ref, official, version, state: hasTemplate(state, ref) ? "ready" : official ? "build" : "download" };
       }),
     };
   },
@@ -1850,10 +2041,40 @@ service("SystemService", {
   },
   DiskUsage: () => {
     needDaemon();
-    const sandboxes = state.sandboxes.map((s, i) => ({ id: s.id, name: s.name, bytes: (i + 1) * 700 * 1024 * 1024 }));
-    const templates = state.templates.reduce((n, t) => n + t.size_bytes, 0);
-    const total = templates + sandboxes.reduce((n, s) => n + s.bytes, 0);
-    return { sandboxes, templates_bytes: templates, mirror_bytes: 0, total_bytes: total };
+    const saved = (id: string) => (state.checkpoints[id] ?? []).reduce((n, c) => n + (c.disk?.bytes ?? 0) + (c.workspace?.bytes ?? 0), 0);
+    const sandboxes = state.sandboxes.map((s, i) => ({ id: s.id, name: s.name, bytes: (i + 1) * 700 * 1024 * 1024, checkpoint_bytes: saved(s.id) || undefined }));
+    const caches = state.caches.reduce((n, c) => n + (c.size_bytes ?? 0), 0);
+    const shares = new Map(state.templates.flatMap((t) => t.shares ?? []).map((s) => [s.id, s.bytes]));
+    const own = state.templates.reduce((n, t) => n + (t.disk_bytes ?? t.size_bytes) - (t.shared_bytes ?? 0), 0);
+    const templates = [...shares.values()].reduce((n, b) => n + b, own);
+    const volumes = state.volumes.map((v, i) => ({ name: v.name, sandbox: v.sandbox, bytes: (i + 1) * 340 * 1024 * 1024 }));
+    const tasks = 3 * 1024 * 1024;
+    const total = [...sandboxes, ...volumes].reduce((n, s) => n + s.bytes, templates + caches + tasks) + sandboxes.reduce((n, s) => n + (s.checkpoint_bytes ?? 0), 0);
+    return { sandboxes, volumes, templates_bytes: templates, mirror_bytes: 0, package_cache_bytes: caches || undefined, task_bytes: tasks, total_bytes: total };
+  },
+  PackageCaches: () => {
+    needDaemon();
+    return state.caches;
+  },
+  RemovePackageCache: (id: string) => {
+    needDaemon();
+    const pc = state.caches.find((c) => c.id === id);
+    if (!pc) {
+      throw new MockError("not_found", `no package cache ${id}`);
+    }
+    if (pc.in_use) {
+      throw new MockError("conflict", `a sandbox uses the package cache ${id}`, "Stop the sandbox first.");
+    }
+    state.caches = state.caches.filter((c) => c !== pc);
+  },
+  Settings: () => {
+    needDaemon();
+    return state.settingKeys;
+  },
+  ChangeSettings: (set: api.SettingValue[]) => {
+    needDaemon();
+    state.settingKeys = changeSettingKeys(state.settingKeys, set);
+    return state.settingKeys;
   },
   DaemonSettings: () => {
     needDaemon();
@@ -1869,6 +2090,9 @@ service("SystemService", {
     }
     if (u.resources) {
       state.settings.resources = { ...state.settings.resources, ...u.resources };
+    }
+    if (u.agent_config) {
+      state.settings.agent_config = u.agent_config;
     }
     return state.settings;
   },
@@ -1995,7 +2219,7 @@ service("PrefsService", {
     if (!["stable", "beta", "off"].includes(p.update_channel)) {
       throw new MockError("invalid_argument", "the update channel must be stable, beta or off");
     }
-    if (p.editor && !["code", "cursor", "zed", "subl", "idea", "goland"].includes(p.editor) && !p.editor.startsWith("/")) {
+    if (p.editor && ![...sshEditors, "zed", "subl", "idea", "goland"].includes(p.editor) && !p.editor.startsWith("/")) {
       throw new MockError("invalid_argument", "the editor is not in the list");
     }
     state.prefs = { ...p };
@@ -2004,6 +2228,9 @@ service("PrefsService", {
   Editors: () => [
     { name: "code", available: true, ssh: true },
     { name: "cursor", available: false, ssh: true },
+    { name: "code-insiders", available: false, ssh: true },
+    { name: "codium", available: false, ssh: true },
+    { name: "windsurf", available: false, ssh: true },
     { name: "zed", available: true, ssh: false },
     { name: "subl", available: false, ssh: false },
     { name: "idea", available: false, ssh: false },
@@ -2077,6 +2304,8 @@ function updateRules(): void {
   }
 }
 
+const taskHost = { state: mockState, needDaemon, findSandbox, nextID, expandHome, later };
+
 function installStep(steps: Array<() => void>): void {
   const next = steps.shift();
   if (!next) {
@@ -2087,6 +2316,13 @@ function installStep(steps: Array<() => void>): void {
     installStep(steps);
   });
 }
+
+service("TaskService", taskService(taskHost));
+service("SandboxService", pullRequests(taskHost));
+
+service("UsageService", usageService({ state: mockState, needDaemon, findSandbox }));
+
+service("HistoryService", historyService({ state: mockState, needDaemon, findSandbox, startSandbox, createSandbox: jobs.CreateSandbox as unknown as (req: api.SandboxCreate, network: string) => Job }));
 
 service("UpdateService", {
   State: () => updateStatus(),

@@ -583,6 +583,15 @@ func TestCheckImportProblems(t *testing.T) {
 			edit: func(t *testing.T, man *move.Manifest) {
 				man.Sandbox.Mounts = []move.Mount{{Source: filepath.Join(t.TempDir(), "gone"), Destination: "/data"}}
 			}},
+		{name: "sensitive workspace", code: ProblemSensitiveFolder, errCode: CodeForbidden,
+			edit: func(t *testing.T, man *move.Manifest) {
+				man.Sandbox.Mode = "direct"
+				man.Sandbox.Workspace = testHome(t)
+			}},
+		{name: "sensitive mount", code: ProblemSensitiveFolder, errCode: CodeForbidden,
+			edit: func(t *testing.T, man *move.Manifest) {
+				man.Sandbox.Mounts = []move.Mount{{Source: filepath.Join(testHome(t), ".ssh"), Destination: "/data"}}
+			}},
 		{name: "agent unknown", code: ProblemAgentUnknown, errCode: CodeInvalid,
 			edit: func(t *testing.T, man *move.Manifest) { man.Sandbox.Agent = "nosuch" }},
 		{name: "backend unavailable", code: ProblemBackendUnavailable, errCode: CodeUnavailable,
@@ -781,6 +790,73 @@ func TestMoveCloneBecomesMountless(t *testing.T) {
 	}
 	if hasWarning(plan, "re\npo") || !hasWarning(plan, "the clone stays on its disk, with its history") {
 		t.Fatalf("warnings %q", plan.Warnings)
+	}
+}
+
+// TestMovedStartDir checks the start folder of a moved sandbox: a folder in
+// the workspace of the source becomes the same folder in the workspace of
+// this host.
+// A move keeps credentials: false and mcp: false. A version of Sandpit that
+// does not know the extension refuses the import (TestCheckImportProblems).
+func TestMoveNoAccess(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	src.create(CreateRequest{Agent: "claude", Name: "closed", NoCredentials: true, NoMCP: true})
+	src.create(CreateRequest{Agent: "claude", Name: "open"})
+	for _, name := range []string{"closed", "open"} {
+		_, bundle, _ := moveSandbox(t, src, dst, name, ImportOptions{})
+		want := name == "closed"
+		got := dst.get(name)
+		none := got.Creds == nil || len(got.Creds.Bindings) == 0
+		if got.NoCredentials != want || got.NoMCP != want || none != want {
+			t.Errorf("%s: NoCredentials %v, NoMCP %v, no bindings %v", name, got.NoCredentials, got.NoMCP, none)
+		}
+		if bytes.Contains(bundle, []byte(`"extensions"`)) != want {
+			t.Errorf("%s: the bundle has extensions: %v", name, !want)
+		}
+	}
+}
+
+func TestMovedStartDir(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	sb := src.create(CreateRequest{Agent: "claude", Name: "mono", Mode: ModeMountless, Workdir: "sub"})
+	if man, err := src.m.ExportManifest(context.Background(), "mono"); err != nil || man.Sandbox.StartDir != sb.StartDir || sb.StartDir == "" {
+		t.Fatalf("the manifest has %+v, %v", man, err)
+	}
+	moveSandbox(t, src, dst, "mono", ImportOptions{})
+	if got := dst.get("mono"); got.WorkFolder() != sb.WorkFolder() {
+		t.Fatalf("mountless: the start folder %q, want %q", got.WorkFolder(), sb.WorkFolder())
+	}
+
+	ws := workspaceDir(t, "here")
+	if err := os.MkdirAll(filepath.Join(ws, "packages", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	man := baseManifest(sb.Template.Digest)
+	man.Sandbox.Mode, man.Sandbox.Workspace, man.Sandbox.Workdir = "direct", "/home/u/there", "/home/u/there"
+	for _, tt := range []struct {
+		dir, want string
+		warn      bool
+	}{
+		{"/home/u/there/packages/api", "packages/api", false},
+		{"/home/u/there", ".", false},
+		{"/srv/tools", "/srv/tools", false},
+		{"/home/u/there/gone", "", true},
+		{"/home/u/there/../x", "", true},
+		{"/home/u/a\nb", "", true},
+	} {
+		man.Sandbox.StartDir = tt.dir
+		plan, spec, err := dst.mi.checkImport(context.Background(), man, ImportOptions{Workspace: ws})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec == nil {
+			t.Fatalf("%q: the plan has problems: %+v", tt.dir, plan.Problems)
+		}
+		if spec.req.Workdir != tt.want || hasWarning(plan, "This host does not have that folder") != tt.warn {
+			t.Errorf("%q: the start folder %q, warnings %q", tt.dir, spec.req.Workdir, plan.Warnings)
+		}
 	}
 }
 

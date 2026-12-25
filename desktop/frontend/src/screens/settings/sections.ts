@@ -3,8 +3,8 @@
 // part, write a module that calls registerSection, and add one import line
 // to settings/index.tsx.
 //
-// The parts of this package use the orders 10, 15, 20, 25, 30, 40, 45, 50,
-// 55 and 60. A new part takes an order between them, for example 35.
+// The parts of this package use the orders 10, 15, 20, 25, 27, 30, 35,
+// 40, 45, 50, 55 and 60. A new part takes an order between them, for example 47.
 
 import type { ComponentType } from "react";
 

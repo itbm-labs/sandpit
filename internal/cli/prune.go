@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,9 +23,14 @@ func (a *app) pruneCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prune",
 		Short: "Remove all stopped sandboxes",
-		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.
+		Long: `Prune removes all stopped sandboxes, their disks and their checkpoints. It asks
+first. The question gives the checkpoints that you made, the changes of review
+mode that are not applied, and the work in clone mode that is not on the host:
+commits, files that are not committed and Git stash entries. This work is lost
+with the disks. The numbers of the changes and of the work come from the last
+check of each sandbox. The question also names the sandboxes whose
+conversations are perhaps not in the history (sandpit history). To copy them,
+start such a sandbox and stop it again.
 
 --filter selects the sandboxes. You can give it more than one time, and a
 sandbox must then agree with all filters:
@@ -38,7 +44,8 @@ sandbox must then agree with all filters:
 
 --dry-run shows what prune removes, and removes nothing.
 
-Prune does not remove templates. See sandpit template prune.`,
+Prune does not remove templates and package caches. See sandpit template prune
+and sandpit cache prune.`,
 		Example: `  sandpit prune
   sandpit prune --dry-run
   sandpit prune --filter until=7d`,
@@ -68,7 +75,7 @@ Prune does not remove templates. See sandpit template prune.`,
 			}
 			if len(list) == 0 {
 				if filter.text != nil {
-					return a.noneLeft("No stopped sandboxes that agree with the filter.")
+					return a.noneLeft("No stopped sandbox matches the filter.")
 				}
 				return a.noneLeft("No stopped sandboxes.")
 			}
@@ -77,15 +84,27 @@ Prune does not remove templates. See sandpit template prune.`,
 				for _, f := range filter.text {
 					argv = append(argv, "--filter", f)
 				}
-				if err := a.confirm(removeQuestion(plural(len(list), "stopped sandbox"), list), quoteArgs(argv)); err != nil {
+				q, err := a.removeQuestion(cmd.Context(), c, plural(len(list), "stopped sandbox"), list)
+				if err != nil {
+					return err
+				}
+				if err := a.confirm(q, quoteArgs(argv)); err != nil {
 					return err
 				}
 			}
 			names := sandboxNames(list)
 			a.working("Removing", names)
-			return a.eachOperation(names, func(name string) (*api.Operation, error) {
-				return a.removeSandbox(cmd.Context(), c, name, false)
-			}, nil)
+			var gone []*api.Sandbox
+			err = a.eachOperation(names, func(name string) (*api.Operation, error) {
+				return a.removeSandbox(cmd.Context(), c, name, false, c.RemoveSandbox)
+			}, func(name string, op *api.Operation) {
+				_ = a.historyAfterRemove(cmd.Context(), c, str(op.Target), name, false)
+				if i := slices.IndexFunc(list, func(sb api.Sandbox) bool { return sb.Name == name }); i >= 0 {
+					gone = append(gone, &list[i])
+				}
+			})
+			a.worktreeNotes(cmd.Context(), c, gone)
+			return err
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
@@ -120,15 +139,11 @@ func (a *app) printPruned(list []api.Sandbox) error {
 		a.infof("Prune removes nothing: there is no stopped sandbox that agrees.")
 		return nil
 	}
-	t := newTable(a.out, "NAME", "AGENT", "LAST USED", "DISK", "NOT APPLIED")
+	t := newTable(a.out, "NAME", "AGENT", "LAST USED", "DISK", "CHANGES")
 	total := int64(0)
 	for _, sb := range list {
 		total += val(sb.DiskUsageBytes)
-		pending := "-"
-		if sb.Review != nil && sb.Review.Pending > 0 {
-			pending = plural(sb.Review.Pending, "change")
-		}
-		t.row(sb.Name, sb.Agent, ago(lastUse(sb)), usedOf(sb.DiskUsageBytes, nil), pending)
+		t.row(sb.Name, sb.Agent, ago(lastUse(sb)), usedOf(sb.DiskUsageBytes, nil), cmp.Or(changesCell(&sb), "-"))
 	}
 	if err := t.flush(); err != nil {
 		return err
@@ -223,8 +238,10 @@ func (a *app) templatePruneCmd() *cobra.Command {
   - with --all, also each other template that no sandbox uses
 
 It asks first when it removes templates. The next sandbox that needs a removed
-template pulls it again. An official agent template that you remove is built
-again, and this can take some minutes.
+template downloads it again.
+
+A template of the build cache stays, because the builder sandboxes use it.
+Remove the build cache first with sandpit template cache prune.
 
 Prune does not remove kits. See sandpit kit rm.`,
 		Example: `  sandpit template prune
@@ -308,7 +325,7 @@ func (a *app) dfCmd() *cobra.Command {
 	var verbose bool
 	cmd := &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
+		Short: "Show the disk usage of templates, sandboxes, checkpoints and caches",
 		Long: `Df shows the disk space that Sandpit uses on the host.
 
 --verbose also shows each template, the volumes of kits, and the state, the disk
@@ -316,7 +333,12 @@ limit and the last use of each sandbox. It helps to find what you can remove:
 
   sandpit prune                 the stopped sandboxes
   sandpit template prune        the files of pulls that stopped
-  sandpit template prune --all  the templates that no sandbox uses`,
+  sandpit template prune --all  the templates that no sandbox uses
+  sandpit template cache prune  the build cache
+  sandpit cache prune           the package caches that no sandbox has
+  sandpit checkpoint rm         a checkpoint of a sandbox
+  sandpit task rm               a task, its results and its sandboxes
+  sandpit kit volumes prune     the volumes of sandboxes that you removed`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -356,7 +378,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	slices.SortFunc(templates, func(x, y api.Template) int { return strings.Compare(x.Ref, y.Ref) })
 	layers := du.TemplatesBytes - leftover
 	for _, tpl := range templates {
-		n := tpl.SizeBytes + val(tpl.BaseDiskBytes)
+		// The space that a removal of this template frees.
+		disk, shared := tpl.Space()
+		n := disk - shared
 		layers -= n
 		details := "in use"
 		if !tpl.InUse {
@@ -368,9 +392,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	}
 	if verbose && du.Templates != nil {
 		if du.LeftoverBytes == nil {
-			row("layers", "", max(layers, 0), "the downloaded layers, also of a pull that runs")
+			row("layers", "", max(layers, 0), "the shared layers of the templates, the kits, and the files of a pull that runs")
 		} else {
-			row("layers", "", max(layers, 0), "the downloaded layers of the templates and the kits")
+			row("layers", "", max(layers, 0), "the shared layers of the templates, and the kits")
 			row("leftovers", "", leftover, "the files of pulls that stopped")
 		}
 	} else {
@@ -388,6 +412,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 			details = append(details, "limit "+humanSize(*s.LimitBytes))
 		}
 		row("sandbox", s.Name, s.Bytes, strings.Join(details, ", "))
+		if n := val(s.CheckpointBytes); n > 0 {
+			row("checkpoints", s.Name, n, "")
+		}
 	}
 	volumes := int64(0)
 	for _, v := range val(du.Volumes) {
@@ -399,8 +426,17 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	if !verbose && volumes > 0 {
 		row("volumes", "", volumes, "")
 	}
+	if n := val(du.PackageCacheBytes); n > 0 {
+		row("package caches", "", n, "the caches of --cache that sandboxes share")
+	}
+	if n := val(du.TaskBytes); n > 0 {
+		row("tasks", "", n, "the logs and the results of sandpit task run")
+	}
 	if du.MirrorBytes != nil {
 		row("mirror", "", *du.MirrorBytes, "the cache of the registry mirror")
+	}
+	if n := val(du.BuildCacheBytes); n > 0 {
+		row("build cache", "", n, "the builder sandboxes of template build and kit build")
 	}
 	row("total", "", du.TotalBytes, "")
 	if err := t.flush(); err != nil {

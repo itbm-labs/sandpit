@@ -34,11 +34,11 @@ describe("the shortcuts of the shell", () => {
   it("go to the screens and to the settings", async () => {
     await shell();
     const seen: string[] = [];
-    for (const n of ["1", "2", "3", "4", "5", "6", "7", "8"]) {
+    for (const n of ["1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
       ctrl(n);
       seen.push(window.location.hash);
     }
-    expect(seen).toEqual(["#/sandboxes", "#/policy", "#/approvals", "#/secrets", "#/mcp", "#/templates", "#/kits", "#/settings"]);
+    expect(seen).toEqual(["#/sandboxes", "#/tasks", "#/history", "#/usage", "#/policy", "#/approvals", "#/secrets", "#/mcp", "#/templates"]);
     ctrl("1");
     ctrl(",");
     expect(window.location.hash).toBe("#/settings");
@@ -196,7 +196,7 @@ describe("the command palette", () => {
     expect(find("claude")[0]).toBe("Open claude-api");
     expect(find("web")[0]).toBe("Open web");
     expect(find("start web")).toEqual(["Start web"]);
-    expect(find("codex")).toEqual(["Open web", "Start web", "Show the overview of web", "Show the network requests of web", "Show the settings of web"]);
+    expect(find("codex")).toEqual(["Open web", "Start web", "Show the overview of web", "Show the network requests of web", "Show the checkpoints of web", "Show the settings of web"]);
     expect(find("mcp")).toEqual(["MCP servers"]);
     expect(find("")).not.toContain("Start web");
   });

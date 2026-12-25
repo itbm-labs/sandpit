@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,6 +154,120 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 	f.Secrets["global/github"] = api.Secret{Scope: "global", Name: "github", Kind: api.SecretKindService, Env: &[]string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: &[]string{"api.github.com", "github.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
 	f.Policy.Approvals = api.ApprovalSettings{Enabled: true, TimeoutSeconds: 60}
 	f.Info.Approvals = f.Policy.Approvals
+}
+
+// addDemoCheckpoints adds checkpoints to the first demo sandbox.
+func addDemoCheckpoints(f *clienttest.Server) {
+	now := time.Now().UTC().Truncate(time.Second)
+	cp := func(id, name string, reason api.CheckpointReason, age time.Duration, mib int64, files int) api.Checkpoint {
+		c := api.Checkpoint{
+			Id: id, Reason: reason, CreatedAt: now.Add(-age),
+			Disk:      &api.CheckpointDisk{Bytes: mib << 20, Shared: ptr(true)},
+			Workspace: &api.CheckpointWorkspace{Bytes: 3 << 20, Files: files, Path: "/home/demo/src/my-app"},
+		}
+		if name != "" {
+			c.Name = &name
+		}
+		return c
+	}
+	f.SetCheckpoints(
+		idClaude,
+		cp("cp-91c3d4e0", "", api.CheckpointReasonRun, 100*time.Minute, 38, 204),
+		cp("cp-5b1f0a72", "before-refactor", api.CheckpointReasonManual, 40*time.Minute, 50, 212),
+		cp("cp-2c9e7d10", "tests-green", api.CheckpointReasonManual, 12*time.Minute, 62, 219),
+	)
+}
+
+// addDemoTasks adds two tasks to a fake daemon: one that runs, and one that
+// ended.
+func addDemoTasks(f *clienttest.Server) {
+	now := time.Now().UTC().Truncate(time.Second)
+	ago := func(d time.Duration) *time.Time { return ptr(now.Add(-d)) }
+	base := strings.Repeat("4f2a9c1b", 5)
+	result := func(commits, files, added, deleted int) *api.TaskResult {
+		w := api.SandboxWork{Base: base, Commit: strings.Repeat("b7d03e5a", 5), CommitCount: commits, Commits: []api.WorkCommit{}, Warnings: []string{}}
+		for range commits {
+			w.Commits = append(w.Commits, api.WorkCommit{Id: w.Commit, Subject: "Keep the spaces of a password"})
+		}
+		return &api.TaskResult{Files: files, LinesAdded: added, LinesDeleted: deleted, Work: w}
+	}
+	passed := &api.TaskCheck{Passed: true, ExitCode: ptr(0), DurationMs: 41_000}
+	f.SetTasks(
+		api.Task{
+			Id: "7c1e90d2b4a6", Name: "fix-login", Mode: api.Clone, Repository: "/home/demo/src/my-app", Base: base,
+			Prompt: "The login test fails when the password has a space. Find the cause, fix it, and add a test.",
+			Check:  ptr("npm ci && npm test"), TimeoutS: ptr(7200), Active: true, CreatedAt: *ago(7 * time.Minute),
+			Attempts: []api.TaskAttempt{
+				{Number: 1, Agent: "claude", Sandbox: "fix-login-1", State: api.TaskStateSucceeded, StartedAt: ago(7 * time.Minute), FinishedAt: ago(168 * time.Second), EndedAt: ago(2 * time.Minute), ExitCode: ptr(0), Result: result(1, 2, 18, 3), Check: passed},
+				{Number: 2, Agent: "codex", Sandbox: "fix-login-2", State: api.TaskStateSucceeded, StartedAt: ago(7 * time.Minute), FinishedAt: ago(230 * time.Second), EndedAt: ago(3 * time.Minute), ExitCode: ptr(0), Result: result(1, 1, 2, 1), Check: &api.TaskCheck{ExitCode: ptr(1), DurationMs: 38_000}},
+				{Number: 3, Agent: "gemini", Sandbox: "fix-login-3", State: api.TaskStateRunning, StartedAt: ago(5 * time.Minute)},
+			},
+		},
+		api.Task{
+			Id: "1b9f3c70e8d5", Name: "dark-mode", Mode: api.Clone, Repository: "/home/demo/src/docs", Base: base,
+			Prompt: "Add a dark mode that follows the setting of the system.", CreatedAt: *ago(26 * time.Hour),
+			Attempts: []api.TaskAttempt{
+				{Number: 1, Agent: "claude", Sandbox: "dark-mode-1", State: api.TaskStateSucceeded, StartedAt: ago(26 * time.Hour), FinishedAt: ago(25*time.Hour + 48*time.Minute), EndedAt: ago(25*time.Hour + 48*time.Minute), ExitCode: ptr(0), Result: result(2, 6, 143, 22), Branch: ptr("sandpit/dark-mode-1")},
+			},
+		},
+	)
+}
+
+// addDemoHistory adds conversations to a fake daemon. The last one is of a
+// sandbox that is gone.
+func addDemoHistory(f *clienttest.Server) {
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, c := range []struct {
+		agent, sandbox, id, folder, title string
+		messages                          int
+		age                               time.Duration
+	}{
+		{"claude", nameClaude, idClaude, "/home/demo/src/my-app", "Fix the login test", 34, 6 * time.Minute},
+		{"codex", nameCodex, idCodex, "/home/demo/src/api", "Answer other methods with 405", 12, 50 * time.Minute},
+		{"claude", nameClaude, idClaude, "/home/demo/src/my-app", "Move the settings to one file", 58, 27 * time.Hour},
+		{"gemini", "gemini-blog", "sb-gone", "/home/demo/src/blog", "Write a page about backups", 21, 6 * 24 * time.Hour},
+	} {
+		at := now.Add(-c.age)
+		f.AddHistory(api.HistoryEntry{
+			Id: fmt.Sprintf("h-%d", i+1), Agent: c.agent, Sandbox: c.sandbox, SandboxId: c.id, Session: fmt.Sprintf("session-%d", i+1),
+			Title: &c.title, Messages: &c.messages, Workspace: &c.folder, SizeBytes: int64(c.messages) * 4096,
+			StartedAt: ptr(at.Add(-20 * time.Minute)), UpdatedAt: at, SavedAt: at, Transcript: true, CanContinue: true,
+		}, "# "+c.title+"\n")
+	}
+}
+
+// addDemoUsage adds the use of tokens to a fake daemon, and a budget for the
+// first demo sandbox.
+func addDemoUsage(f *clienttest.Server) {
+	item := func(requests, in, out, read int64, cost float64) api.UsageItem {
+		return api.UsageItem{Requests: requests, Tokens: api.UsageTokens{Input: in, Output: out, CacheRead: read, Total: in + out + read}, CostUsd: &cost}
+	}
+	var items, days []api.UsageItem
+	for _, s := range []struct {
+		name, id, agent string
+		item            api.UsageItem
+	}{
+		{nameClaude, idClaude, "claude", item(170, 310_000, 96_000, 5_200_000, 3.83)},
+		{nameCodex, idCodex, "codex", item(68, 120_000, 31_000, 1_400_000, 0.92)},
+		{"gemini-blog", "sb-gone", "gemini", item(18, 44_000, 9_000, 210_000, 0.11)},
+	} {
+		s.item.Sandbox, s.item.SandboxId, s.item.Agent = &s.name, &s.id, &s.agent
+		if s.id == "sb-gone" {
+			s.item.Removed = ptr(true)
+		}
+		items = append(items, s.item)
+	}
+	for i, share := range []int64{4, 9, 14, 6, 3, 17, 11} {
+		d := item(share*4, share*7_400, share*2_100, share*106_000, float64(share)*0.076)
+		d.Day = ptr(time.Now().UTC().AddDate(0, 0, i-6).Format(time.DateOnly))
+		days = append(days, d)
+	}
+	f.SetUsage(api.UsageReport{Items: items, Total: item(256, 474_000, 136_000, 6_810_000, 4.86)})
+	f.SetUsageGroup(api.UsageGroupDay, days...)
+	f.SetBudgetStatus(idClaude, api.BudgetStatus{
+		Budget:  api.Budget{CostUsd: ptr(5.0), Period: ptr(api.BudgetPeriodDay), Action: ptr(api.BudgetActionBlock)},
+		Limited: true, Source: api.BudgetStatusSourceSandbox, UsedCostUsd: 3.83, UsedTokens: 5_606_000, UnpricedModels: []string{},
+	})
 }
 
 // addDemoMCP adds MCP servers to a fake daemon: one with a secret, one that

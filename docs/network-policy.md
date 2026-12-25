@@ -112,6 +112,9 @@ The `default` key selects the preset.
 | `balanced` | The hosts of the preset rules and of your allow rules. This is the default. |
 | `deny-all` | Only the hosts of your allow rules and of the agent rules. |
 
+[`sandpit setup`](install.md#set-up-sandpit) asks for the preset when the file
+names none. To change it later, use `sandpit policy init --preset PRESET`.
+
 In all presets, deny rules win, and the
 [blocked ranges](#private-addresses-and-cidr-rules) stay blocked.
 
@@ -210,7 +213,16 @@ them to the policy file.
 | `opencode` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of its model providers |
 | `kiro` | The hosts of the `kiro` service. See [Kiro CLI](credentials.md#kiro-cli). |
 | `docker-agent` | `api.anthropic.com:443`, `api.openai.com:443`, `generativelanguage.googleapis.com:443`, `openrouter.ai:443`, `api.groq.com:443`, `api.mistral.ai:443`, `api.x.ai:443`, `models.dev:443` |
+| `antigravity` | `generativelanguage.googleapis.com:443`, `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443`, `daily-cloudcode-pa.googleapis.com:443` |
+| `cursor` | `api2.cursor.sh:443` |
+| `droid` | `api.factory.ai:443` |
+| `goose` | The API hosts of its model providers, as for `docker-agent` |
+| `grok` | `api.x.ai:443` |
+| `pi` | `pi.dev:443`, and the API hosts of its model providers |
 | `shell` | None |
+
+A sandbox with a [model server](local-models.md) has the rules of this
+server in the place of the rules of the model providers.
 
 The rules of `claude`, `codex` and `gemini` include the login and token
 hosts of their OAuth provider, so that an
@@ -218,10 +230,12 @@ hosts of their OAuth provider, so that an
 to `chatgpt.com` with a ChatGPT login. Gemini CLI sends its requests to
 `cloudcode-pa.googleapis.com` with a Google login. The rules of `gemini`
 do not include other Google hosts. Docker Agent gets its model catalogue
-from `models.dev`. A sandbox keeps the agent rules of
-its create. A sandbox that you made with an earlier version of Sandpit has
-only the API host, for example `api.anthropic.com:443`. To get the new
-rules, make the sandbox again, or add the rules for the sandbox.
+from `models.dev`, and Pi gets its model catalogue from `pi.dev`. The rules
+of `antigravity` include the token host and the API hosts of a login with a
+Google account. See [Antigravity](agents.md#antigravity). A sandbox keeps the
+agent rules of its create. A sandbox that you made with an earlier version
+of Sandpit has only the API host, for example `api.anthropic.com:443`. To get
+the new rules, make the sandbox again, or add the rules for the sandbox.
 
 `sandpit policy rm` cannot remove an agent rule, because the daemon sets the
 agent rules again at each start. To block a host of an agent rule, add a
@@ -341,6 +355,28 @@ Some rules cannot work. The command tells you about them:
   for example a deny rule for the same host, or when no network rule allows
   the host of an HTTP rule. The warning has the command that corrects the
   problem.
+- It adds the rule and shows a warning when the rule allows a loopback address
+  such as `127.0.0.1:9123`. The gateway uses this address on the host, so the
+  rule is correct for an MCP server there. But a program in the sandbox that
+  connects to the address reaches the sandbox itself. For such a program, allow
+  `host.sandpit.internal:PORT`.
+
+To add rules when you make a sandbox, use `--allow-network` and
+`--deny-network` of `sandpit run` and `sandpit create`:
+
+```console
+$ sandpit run claude --allow-network api.stripe.com:443 --deny-network telemetry.example.com
+```
+
+- Each host becomes one network rule of that sandbox, as with `--sandbox`.
+  Repeat the option, or separate the hosts with commas.
+- The rules are in place before the sandbox starts, so its first connection
+  obeys them.
+- When a rule is not correct, or when the
+  [organisation policy](#organisation-policy) does not allow it, the command
+  makes no sandbox.
+- For a sandbox that exists, `run` adds the rules that the sandbox does not
+  have.
 
 `sandpit policy rm --sandbox NAME` removes all your rules of one sandbox.
 `sandpit policy reset` removes all your rules, the approval rules and the env
@@ -473,6 +509,75 @@ For a host with an HTTP rule, the gateway decrypts TLS with the Sandpit CA.
 The guest trusts this CA. A program that pins its certificates, or that has
 its own trust store, can fail on such a host. See
 [Troubleshooting](troubleshooting.md#tls-errors-on-intercepted-hosts).
+
+### One repository on GitHub
+
+The `balanced` preset allows GitHub completely. Your token decides which
+repositories the agent can change, and the agent can read each public
+repository. To let a sandbox use only one repository:
+
+```console
+$ sandpit policy allow github-repo octo-org/octo-app --sandbox claude-my-app
+```
+
+- In place of `OWNER/NAME`, you can give the URL of the repository, or
+  `origin` for the Git remote of the current folder. An agent in direct mode
+  can change this remote, so look at the repository that the command prints.
+- With `--read-only`, the sandbox can clone and read the repository, and it
+  cannot push or change something with the API.
+- For more repositories, run the command one time for each of them.
+- In `sandpit.yaml`, use
+  [`network.github_repos`](environment-files.md#network-rules).
+
+The command adds normal rules, which `sandpit policy ls` shows. To remove
+them, use `sandpit policy rm` with their IDs. The rules work with each preset:
+
+| Host | What the sandbox can do |
+| --- | --- |
+| `github.com` | Clone, fetch and push over HTTPS, Git LFS, the web pages and the releases of the repository |
+| `api.github.com`, `uploads.github.com` | The REST API of the repository: the paths `/repos/OWNER/NAME/**` |
+| `raw.githubusercontent.com`, `codeload.github.com` | Read the files and the archives of the repository |
+| `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | All downloads. GitHub makes a signed URL for each file, and the URL does not name the repository. |
+
+These things do not work with the rules:
+
+- **GraphQL.** Its requests do not name a repository in the path, so a rule
+  can only open it for each repository of your token. `gh pr` and `gh issue`
+  use GraphQL. Use the REST API in place of them:
+
+  ```console
+  $ gh api repos/octo-org/octo-app/pulls -f title="Correct the parser" -f head=fix-parser -f base=main
+  ```
+
+  To open GraphQL, add a rule for the path `/graphql` with the method `POST`.
+  The agent can then read and change each repository of the token.
+- **Git over SSH.** SSH does not show the name of the repository to the
+  gateway. Use an `https://` remote.
+- **Other paths of the API**, for example `/user`, `/search` and `/gists`. The
+  next pages of some lists have URLs such as `/repositories/123/issues`. Add
+  a rule for the path with the number of your repository.
+- **Downloads from other repositories**, for example a tool from the releases
+  of another project. Add the command for that repository with `--read-only`.
+- **A renamed repository, and another letter case.** GitHub accepts the old
+  name and each letter case, but the rules have only the name that you give.
+  Use the present name, in the same form as in the URL of the Git remote.
+
+These things stay open:
+
+- An older `allow: http` rule for one of these hosts. A request needs to match
+  only one `allow: http` rule. The command names each such rule, and gives the
+  command that removes it.
+- The other hosts of GitHub, when a rule or the `allow-all` preset opens them.
+  `gist.github.com` takes a push to a gist, and `ssh.github.com` takes Git
+  over SSH. `balanced` does not allow these two hosts.
+- `ghcr.io` and the other hosts of GitHub Packages. Their paths name an owner
+  and a package, not a repository.
+- A fork. `POST /repos/OWNER/NAME/forks` is a path of the repository, and it
+  makes a repository in another account when your token permits it.
+
+The rules limit the sandbox, and not your token. For a second limit, use a
+[fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+for the same repository.
 
 ## Keys that are not yours
 
@@ -689,7 +794,12 @@ another sandbox is not possible.
 With an upstream proxy (`network.upstream_proxy`, or the proxy variables
 of the daemon), the gateway resolves each name on the host first. It
 checks the addresses, and then sends the name to the proxy. By default, it
-refuses a name that the host cannot resolve.
+refuses a name that the host cannot resolve. A SOCKS proxy gets the same
+checks as an HTTP proxy.
+
+The gateway connects to the hosts of `network.no_proxy` with no proxy. The
+host must then resolve the name itself, and it must have a route to the
+address.
 
 In some company networks, only the proxy resolves external names. For such
 a network, do these steps:
@@ -949,6 +1059,12 @@ The hook receives this JSON (on stdin for `exec`, as a POST body for `url`):
 - `method` and `path` are present only for a decision about one HTTP
   request (the `http` phase). `path` has no query string, because a query
   string can hold a secret.
+- The `http` phase occurs for plain HTTP, and for HTTPS when the gateway
+  decrypts TLS for the host. It decrypts TLS only for a host with an HTTP
+  rule or a credential. For each other HTTPS host, the hook decides about
+  the connection, and it does not see the method or the path.
+- `sandbox` is empty when a check is not for one sandbox, for example
+  `sandpit policy check` with no `--sandbox`.
 - At the `dns` phase, the sandbox asks for the address of a name that no
   rule lets resolve. Then `port` is 0, and the input has no `ip`, `method`
   or `path`. The daemon asks the hooks at this phase only when approvals
@@ -964,7 +1080,9 @@ The hook returns this JSON (on stdout for `exec`, as the response body for
 
 `decision` is `allow`, `deny` or an empty string. An empty string means that
 the hook does not decide. A failure, a timeout or bad output also means that
-the hook does not decide. The default timeout is 2 seconds.
+the hook does not decide. The default timeout is 2 seconds. The daemon log
+then has the warning `decision hook failed`, at most one time a minute for
+each hook. To see it, run `sandpit daemon logs`.
 
 An `exec` hook runs with no shell. It gets a small environment: the
 variable `SANDPIT_HOOK=decision` and some variables of the daemon, for
@@ -1250,6 +1368,7 @@ Built-in rule IDs:
 | `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can allow it. |
 | `builtin:http-not-allowed` | No `allow: http` rule matches the request. |
 | `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
+| `builtin:credential-host` | The request sent only the placeholder of a service to another host of the same provider. The gateway gives that credential to other hosts only. No network rule changes this decision. See [Another host of the same provider](credentials.md#another-host-of-the-same-provider). |
 | `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
 | `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
 | `builtin:dns-limit` | The sandbox sent too many SRV, TXT, MX and CNAME queries. See [Other DNS records](#other-dns-records). |
@@ -1263,6 +1382,7 @@ Built-in rule IDs:
 | `builtin:credential-rate-limit` | A credential binding of the sandbox is over its rate limit (`credentials.rate_limits`). The gateway did not send the request. It answers with HTTP 429 and a `Retry-After` header. An MCP call gets the MCP error `-32003`. See [Credentials](credentials.md). |
 | `builtin:credential-place` | The request has the placeholder of a custom secret only in a place where the gateway does not write the value, for example in the body. See [Places of a custom secret](credentials.md#places-of-a-custom-secret). |
 | `builtin:only-injected` | The setting `credentials.only_injected` is on, and the request does not have the credential of the gateway. See [Keys that are not yours](#keys-that-are-not-yours). |
+| `builtin:usage-budget` | The sandbox used its budget, and the budget has the action `block`. The gateway did not send the request to the model API. It answers with HTTP 400 and the error object of the API. See [Budgets](usage.md#budgets). |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |
@@ -1495,7 +1615,8 @@ $ sandpit policy check https://api.github.com/user --sandbox claude-my-app
 ```
 
 The result also tells you if the gateway decrypts TLS for the host. To
-check an HTTP rule, give the method, for example `--method POST`.
+check an HTTP rule, give the method, for example `--method POST`. For a
+denied destination, the command that allows it follows on standard error.
 
 The check uses the rules only. It does not know the published ports. So
 it can show `allow` for the host address of a published port, but the
@@ -1506,6 +1627,7 @@ gateway refuses the connection. See
 
 | Task | Command or rule |
 | --- | --- |
+| Let a sandbox use only one repository on GitHub | `sandpit policy allow github-repo OWNER/NAME --sandbox NAME` |
 | Allow what a tool needs | `sandpit policy groups`, then `sandpit policy allow group NAME --sandbox NAME` |
 | Find out what the policy blocked | `sandpit policy log --summary --decision deny --since 1d` |
 | Git over SSH to GitHub | `sandpit policy allow network github.com:22`, and `--ssh-agent --ssh-key KEY` when you make the sandbox (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
@@ -1513,3 +1635,4 @@ gateway refuses the connection. See
 | Block a telemetry host | `sandpit policy deny network telemetry.example.com` |
 | A database on the host | `sandpit policy allow network host.sandpit.internal:5432 --sandbox NAME` |
 | Only the model API, nothing else | `default: deny-all` in the policy file |
+| A model server on the host | No rule. Use `sandpit run AGENT --provider NAME --model MODEL`, which adds the rules for this server (see [Local models](local-models.md#network-access)) |

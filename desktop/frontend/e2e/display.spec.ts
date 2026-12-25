@@ -60,7 +60,7 @@ async function openDisplay(page: Page, url = "/#/sandboxes/sb-7f3a9c/display") {
 
 test("noVNC shows the screen of the sandbox and takes keys and clicks", async ({ page }) => {
   await openDisplay(page);
-  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Overview", "Display", "Network", "Settings"]);
+  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Overview", "Display", "Network", "Checkpoints", "Logs", "Settings"]);
   await expect(page.getByTestId("display-status")).toHaveText("Connected to the display.");
   await expect(page.getByTestId("display-size")).toHaveText("1280 × 800");
   await expect(page.getByTestId("display-name")).toHaveText("Desktop: claude-sandpit:99 (sandpit)");

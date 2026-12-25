@@ -163,7 +163,8 @@ The daemon can start each time you log in. To set this up:
 1. Go to **Settings** > **Daemon**.
 2. Under **Start at login**, select **Install the service**.
 
-The app installs a per-user service:
+In a terminal, `sandpit daemon install` does the same. Both install a
+per-user service:
 
 | System | Service |
 | --- | --- |
@@ -192,7 +193,12 @@ desktop. To select a theme, open **Settings** > **App**.
 ### Sandboxes
 
 The **Sandboxes** screen lists all sandboxes, with their agent, workspace,
-backend, state and resource use. Each row has buttons to open a terminal,
+backend, state and resource use. For a running sandbox, the state also
+tells what the agent does and for how long, for example **Waits for
+permission** 3 min (see [Agent status and notifications](agent-status.md)).
+Point to it to see the message of the agent. The number beside
+**Sandboxes** in the bar on the left side is the number of the agents that
+wait for you. Each row has buttons to open a terminal,
 to start or stop the sandbox, and a **More** menu. The menu opens the
 workspace folder, opens the sandbox in an editor (see
 [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
@@ -202,9 +208,11 @@ To find a sandbox in a long list:
 
 - Type a part of its name, agent, folder, backend or state in the filter
   above the list. With more words, a sandbox must have each word.
-- Select a state next to the filter, for example **Running**.
+- Select a state next to the filter, for example **Running**. Select
+  **Agent waits for you** to see only the sandboxes that need an answer.
 - Select the title of a column to sort the list. Select it again to change
-  the direction.
+  the direction. With **State**, the agents that wait for you are first. The
+  agent that waits for the longest time is at the top.
 
 To start, stop or remove more than one sandbox:
 
@@ -215,25 +223,39 @@ To start, stop or remove more than one sandbox:
 3. For **Remove**, read the names in the dialog, and select the button to
    remove them.
 
+Before the app removes a sandbox, it asks. For a sandbox in clone mode, the
+question gives the commits and the files that only the clone has: this work is
+lost. For one sandbox with a Git worktree, select **Remove also the Git
+worktree** to remove the worktree and its branch too. See
+[Workspaces](workspaces.md#make-a-worktree-for-a-parallel-agent).
+
 #### Make a sandbox
 
 To make a sandbox:
 
 1. Select **New sandbox**.
-2. Select the agent. The line below the agents shows if you are signed in.
-   If you are not, select **Sign in to** or **Set an API key**.
+2. Select the agent. The list has the built-in agents and
+   [your own agents](agents.md#your-own-agents). When an agent file is not
+   valid, the dialog shows its errors. Each card shows the version of the
+   agent that the sandbox gets. The line below the agents shows if you are
+   signed in. If you are not, select **Sign in to** or **Set an API key**.
 3. Select the workspace mode.
 4. Type the workspace folder, or select it with **Select…**. A path can
    start with `~/`. **Recent** has the last 10 folders that you used.
 5. Optional: type a name.
-6. Optional: select a backend.
-7. Optional: select a screen size in **Display**. The sandbox then gets a
+6. Optional: select a **Base template**: **Slim**, **Docker** or **Full**.
+   Without a selection, the sandbox uses the one in the settings, which is
+   **Docker** when you do not change it. See
+   [Base templates](templates.md#base-templates).
+7. Optional: select a backend.
+8. Optional: select a screen size in **Display**. The sandbox then gets a
    virtual screen, which you see in the **Display** tab (see
-   [The Display tab](#the-display-tab)). You cannot add or change the
-   display after you make the sandbox.
-8. Optional: open **Advanced**, and set the other options (see
+   [The Display tab](#the-display-tab)). A display needs the base template
+   **Full**, which is the default for a sandbox with a display. You cannot
+   add or change the display after you make the sandbox.
+9. Optional: open **Advanced**, and set the other options (see
    [The other options of a new sandbox](#the-other-options-of-a-new-sandbox)).
-9. Select **Create**.
+10. Select **Create**.
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
@@ -259,14 +281,16 @@ you changed. For the other options, for example `--account`, `--restart` and
 
 | Option | Meaning |
 | --- | --- |
-| **Template** | The image of the sandbox (see [templates.md](templates.md)). |
+| **Template** | The image of the sandbox (see [templates.md](templates.md)). With a template, leave **Base template** at its default. |
 | **Kits** | The kits of the sandbox, one on each line (see [kits.md](kits.md)). A sandbox with kits cannot have a template. |
 | **CPUs**, **Memory**, **Disk** | The limits of the sandbox. The grey text shows the default of the settings. A size is, for example, `8g` or `512m`. |
 | **Environment variables** | The variables of the agent, one `NAME=VALUE` on each line. The agent can read the values. For a key or a password, use a secret. |
 | **Agent arguments** | The arguments for each start of the agent. |
+| **Your own configuration of the agent** | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, or not. See [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent). |
 | **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
-| **Shadow folders** | Paths in the workspace that get their own folder in the sandbox, for example `node_modules`. |
+| **Shadow folders** | Paths in the workspace that get their own folder or file in the sandbox, for example `node_modules` or `.env*`. See [Shadow folders](workspaces.md#shadow-folders). |
 | **New Git worktree branch** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
+| **Package caches** | The package managers whose downloads the sandbox shares with other sandboxes. **Share the caches with** selects the sandboxes of this project or of all projects. Read [the risk](package-caches.md#the-risk) first. You cannot change the caches later. |
 | **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. You can remove the rule on the **Settings** tab of the sandbox. |
 | **Let the agent sign with SSH keys of this computer** | The sandbox can use the keys that you select. Sandpit asks you before each signature. |
 | **Give the agent the MCP servers of Sandpit** | Clear the box to turn the MCP gateway off for this sandbox. |
@@ -285,11 +309,11 @@ The card of each agent shows one of these marks:
 | Mark | Meaning |
 | --- | --- |
 | **Ready** | The template of the agent is on this computer. A new sandbox starts in seconds. |
-| **First build** | Sandpit builds the template before the first sandbox. This takes some minutes. |
+| **First build** | Sandpit builds the template before the first sandbox: it downloads the files of the agent, and adds them to the base image. This can take some minutes. |
 | **First download** | Sandpit downloads an image before the first sandbox: the base image of the agent templates, or the template of the agent. Then it builds the template, if the agent needs this. |
 | **Not available** | The settings of the daemon select a template that this version of Sandpit cannot build. |
 
-You do not have to prepare an agent. After you select **Create**, the app
+You do not have to prepare an agent. After you select **Create**, the daemon
 downloads and builds the template, and then makes the sandbox. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
 For the size of the download and the free disk that the build needs, see
@@ -299,8 +323,7 @@ For the size of the download and the free disk that the build needs, see
 
 After you select **Create**, the app shows a page with the steps of the
 work: the download, the build and the create. The page shows the size of
-the download, and the step of the build. **Show the build output** shows
-the output of the build.
+the download, and the last message of the daemon.
 
 ![The progress of a new sandbox](images/desktop/job.png)
 
@@ -313,20 +336,23 @@ the output of the build.
   that it downloaded, so the next download is shorter.
 - When the work fails, a message shows the error on each screen, and stays
   until you close it. Select **Show the job** to see the step that failed.
-  When a build fails, the page also shows the output of the build. Select
-  **Try again** to start the work again.
+  Select **Try again** to start the work again.
 
-When you quit the app, the app stops the build. The daemon continues a
-download and a create.
+When you quit the app, the daemon continues the work.
+
+If the folder is your home folder, holds it, or has keys or logins, a
+dialog tells you what the agent can read, and asks. If you select
+**Cancel**, the app makes no sandbox. See
+[Sensitive folders](workspaces.md#sensitive-folders).
 
 #### Open a sandbox in an editor
 
 **Open in an editor** in the **More** menu opens a sandbox in your editor.
 
-VS Code and Cursor open the sandbox over SSH. The editor then runs its
-server and its extensions in the sandbox, and it shows the files in the
-sandbox. This also works for a sandbox with no folder on the host. The app
-does the same steps as
+VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf open the sandbox
+over SSH. The editor then runs its server and its extensions in the
+sandbox, and it shows the files in the sandbox. This also works for a
+sandbox with no folder on the host. The app does the same steps as
 [`sandpit editor open`](cli.md#sandpit-editor-open):
 
 1. It writes the SSH host entry and the host key of the sandbox to the SSH
@@ -344,19 +370,19 @@ the network policy of the sandbox does not allow the hosts from which the
 editor downloads its server. Allow the hosts in the **Network** tab of the
 sandbox, or run the command in the note.
 
-The editor needs its SSH extension: Remote - SSH
-(`ms-vscode-remote.remote-ssh`) for VS Code, or Remote SSH
-(`anysphere.remote-ssh`) for Cursor. The app does not check the
+The editor needs its SSH extension, for example Remote - SSH
+(`ms-vscode-remote.remote-ssh`) for VS Code. See the table in
+[Before you start](editors.md#before-you-start). The app does not check the
 extension. `sandpit editor open NAME` shows a warning when the extension
 is missing.
 
 The other editors open the host folder of the sandbox. They cannot open a
 sandbox with no host folder.
 
-To open the host folder in VS Code and Cursor too:
+To open the host folder in all the editors:
 
 1. Go to **Settings** > **App**.
-2. Clear **Open VS Code and Cursor in the sandbox (SSH)**.
+2. Clear **Open the editor in the sandbox (SSH)**.
 3. Select **Save**.
 
 ### A sandbox
@@ -372,7 +398,9 @@ tabs:
   Select **Open** beside a port to open the port in your browser. The app
   counts the bytes of a connection when the connection ends. The charts
   start when the app starts, and have a gap for the time that the daemon
-  did not run.
+  did not run. The tab also shows the tokens, the estimated cost and the
+  budget of the sandbox. Select **All numbers** to open them on the
+  [Usage](#usage) screen.
 - **Display**: only for a sandbox with a display. The tab shows the
   screen of the sandbox, and sends your keyboard and mouse to it (see
   [The Display tab](#the-display-tab)).
@@ -381,13 +409,18 @@ tabs:
 - **Changes**: only for a sandbox in review mode. The tab shows the
   changes in the review copy of the workspace (see
   [The Changes tab](#the-changes-tab)).
+- **Checkpoints**: the saved states of the sandbox (see
+  [The Checkpoints tab](#the-checkpoints-tab)).
+- **Logs**: the output of the agent and the log of the helper of the sandbox
+  (see [The Logs tab](#the-logs-tab)).
 - **Settings**: the details of the sandbox, its published ports, its
   rules, its secrets and its MCP servers (see
   [MCP servers in a sandbox](#mcp-servers-in-a-sandbox)). For a sandbox
   with kits, the tab also shows the kits, the kit phase, the kept data of
   an earlier sandbox and the permissions of the kits (see [Kits](#kits)).
 
-When a sandbox does not work, the screen shows the reason above the tabs.
+When a sandbox does not work, the screen shows the reason above the tabs,
+with a link to its logs.
 
 ![The Overview tab of a sandbox](images/desktop/overview.png)
 
@@ -399,6 +432,11 @@ The tab has one terminal for the session of the agent. Select
 **New shell** to open a shell beside it. A sandbox can have 8 shells in the
 app. A shell keeps running when you open another screen. When you come
 back, the tab connects to the shell again.
+
+After the agent ends, **Connect again** starts it with a new conversation,
+and **Continue the last conversation** starts it with the last one. For a
+stopped sandbox, select **Start and continue the last conversation** (see
+[Continue the last conversation](agents.md#continue-the-last-conversation)).
 
 When a terminal loses its connection, the tab shows **(not connected)**. The
 shell can still run. Select **Connect again** to go back to the same shell.
@@ -486,13 +524,77 @@ before it applies such a file, unless you made it show all of the lines. The
 question names the files that you must look at, with the reason: for
 example, a file that programs on your computer can run.
 
+When a selected change is in conflict with the host, the question can merge
+the text files, or replace the changes on the host. The list does not have
+the Git data of the sandbox and the changes in ignored paths. A note tells how
+many there are. See [Review mode](workspaces.md#review-mode).
+
 The apply sends the digests of the files in the list, so it writes only the
 content that the app showed. When the sandbox changed a file after the
 list, the apply does not write the file. It also does not write a file that
 the sandbox added to a selected folder after the list. Select **Refresh** to
 load the list again.
 
+Sandpit saves your workspace before each apply. After the apply, select
+**Undo the apply** in the note to put the files of the workspace back. The
+changes then wait for a review again. When you closed the note, use the
+checkpoint with the reason **Before an apply** in the
+[Checkpoints tab](#the-checkpoints-tab): restore only the workspace. When
+Sandpit could not save the workspace, the note tells why, and there is no undo.
+
 ![The Changes tab of a sandbox in review mode](images/desktop/changes.png)
+
+#### The Checkpoints tab
+
+A [checkpoint](checkpoints.md) is a saved state of the sandbox: its disk and,
+in direct and review mode, the files of the workspace. The tab lists the
+checkpoints, the newest first. **Reason** tells who made a checkpoint:
+**Yours** is a checkpoint that you made. Sandpit made the other ones, for
+example before an apply or before a restore.
+
+To make a checkpoint:
+
+1. Select **New checkpoint**.
+2. Optional: type a name.
+3. Select what to save.
+4. Select **Create**. The sandbox can run on.
+
+To see what changed after a checkpoint, select **Compare**. The view has a
+list for the workspace, for the disk and, in review mode, for the changes that
+wait for a review. It shows the lines only for the workspace files. Press J for
+the next file and K for the previous file. In **Compare with**, select another
+checkpoint to compare the two.
+
+To go back to a checkpoint:
+
+1. Select **Restore**.
+2. Select what to put back. In review mode, the default is only the disk.
+3. Read what changes on your computer and in the sandbox.
+4. Select **Restore**.
+
+Sandpit saves the present state before the restore. Select **Undo the last
+restore** to go back to it. This button shows while the restore is the last
+entry of the list. Later, restore the checkpoint with the reason **Before a
+restore**.
+
+To make a second sandbox with the same disk, select **More** > **New sandbox
+from this checkpoint**, or **New sandbox from now** for the present state. For
+a sandbox in direct or review mode, select the workspace of the new sandbox:
+
+- **A new Git worktree** has its own folder and a new branch of your
+  repository.
+- **A new folder** has a copy of the files and no Git repository.
+- **The same folder** is the workspace of the first sandbox. In direct mode,
+  the two agents can overwrite the changes of each other.
+
+**More** > **Delete** removes a checkpoint. You cannot undo this.
+
+While Sandpit makes or restores a checkpoint, a line shows the progress, and
+**Cancel** stops the work. A restore that already changes the sandbox does not
+stop: it runs to its end. See
+[When something stops in the middle](checkpoints.md#when-something-stops-in-the-middle).
+
+![The Checkpoints tab of a sandbox](images/desktop/checkpoints.png)
 
 #### The Display tab
 
@@ -540,6 +642,172 @@ The tab shows a note when the display does not work, for example when the
 template has no VNC server. The note shows the error of the sandbox. The
 sandbox tries again to start the display, and the tab connects when the
 display is ready.
+
+#### The Logs tab
+
+The tab shows the last 1000 lines of `sandpit logs`. It also works after the
+sandbox stopped or failed.
+
+- Select **Agent** to see only the output of the agent. Select **Helper** to
+  see only the log of the program that runs the sandbox. When a sandbox does
+  not start, look at the lines of the helper.
+- Type a text in the search field to see only the lines with this text.
+- **Follow the new lines** reads the logs again each 2 seconds. Clear it to
+  read a part of the output.
+- **Copy** copies the lines that the tab shows. **Save** writes all lines to
+  a file.
+
+The output can have secrets, for example when a command prints a password.
+Read the lines before you share them.
+
+#### Pull requests
+
+**Pull request…** at the top of the screen opens a pull request with the work
+of the sandbox. It does the same as `sandpit pr`. The app must run on the
+computer that has the repository.
+
+1. Type the name of the new branch and of the base branch, or leave the
+   fields empty to use the defaults. Select **Show the changes**. Sandpit
+   makes the branch in your repository, and pushes nothing. It starts a
+   stopped sandbox when this is necessary.
+2. Read the commits, the files and the warnings. Correct the title and the
+   text.
+3. Select **Push and open…**. A native dialog shows the remote, the branch
+   and the commit. For a fork, it also shows the repository that gets the pull
+   request. Select **Push** to agree.
+
+The app pushes only the commit that it showed, and only to the remote that it
+showed. When the sandbox has other work now, or when a remote of the repository
+has another URL, it pushes nothing. Select **Back**, and look at the changes
+again.
+
+When you close the dialog, a push that started goes on. A message then shows
+its result.
+
+The app opens the pull request with [`gh`](https://cli.github.com), when `gh`
+is installed and has a login for the host. Else, it gives you the page for a
+new pull request. For the rules of the push, see
+[Open a pull request with the work of a sandbox](parallel-agents.md#open-a-pull-request-with-the-work-of-a-sandbox).
+
+### Tasks
+
+The **Tasks** screen gives one prompt to more than one sandbox at the same
+time, and compares the results. See
+[Parallel agents and pull requests](parallel-agents.md).
+
+To start a task:
+
+1. Select **New task**.
+2. Select a folder of a Git repository, and type the work for the agents.
+3. Select one or more agents, and type the number of attempts for each agent.
+   A task has at most 16 attempts.
+4. Optional: type a check command, for example `npm ci && npm test`, and
+   select the time limit. **More options** has the mode, the name, and the
+   CPUs and the memory of each sandbox.
+5. Select **Start**.
+
+The daemon runs the task, so you can close the window. The list shows the
+state of each task. Select a task to compare its attempts: the state, the
+result of the check, the time, the changes and the tokens. The tokens show
+only when Sandpit counted some for the sandbox (see [Usage](#usage)).
+
+![The comparison of the attempts of a task](images/desktop/task.png)
+
+- **Changes** opens the changes of an attempt. Select another attempt in the
+  list over the changes to see the difference between the two results.
+- **Output** shows the output of the agent, also while it works. The page
+  shows only the end of a long output. For all of it, use
+  `sandpit task logs`.
+- **Pick** takes the result of an attempt. **Make a branch…** makes a branch
+  in your repository, and shows the command that merges it. **Open a pull
+  request…** opens the dialog of [Pull requests](#pull-requests).
+- **Stop all** stops the attempts that did not end. To stop only one, open
+  **More** beside it.
+- **Run again…** opens a new task with the same folder, work, agents, check and
+  time limit. The CPUs, the memory and the option to keep the sandboxes running
+  have their default values again.
+- **Remove…** deletes the task, its results and its sandboxes. The branches
+  stay.
+
+A check that passes does not tell that the changes are correct: the agent can
+change the tests. Read the changes before you merge or push them.
+
+### History
+
+The **History** screen shows the conversations that Sandpit kept from your
+sandboxes, also after you removed the sandbox. See
+[Conversation history](history.md).
+
+To find a conversation, type a part of its title, its folder or its agent.
+You can also select an agent next to the search field.
+
+![The History screen](images/desktop/history.png)
+
+Select the title of a conversation to read it. The page shows your messages
+and the messages of the agent. The calls of the tools are closed. Select a
+call to see its input and its result. Select **Show more** to see all of a
+long text. The app can show the conversations of Claude Code and Codex. For
+the other agents, you can export the files.
+
+- **Copy** copies the conversation as Markdown.
+- **Export** writes the conversation to a file: as Markdown, or as a tar
+  archive with the original files of the agent.
+- **Delete** removes the conversation from the history. To remove more than
+  one, select the boxes in the list, and select **Delete** above the list.
+
+To continue a conversation:
+
+1. Select **Continue in a sandbox**, or **Continue** in the list.
+2. Select where the agent continues:
+
+   - **A new sandbox** makes a sandbox with the same agent in the same
+     folder. When you have a sandbox for this agent and this folder already,
+     give the new one a name.
+   - **A sandbox that exists** copies the conversation to a sandbox with
+     the same agent and with no kits. Sandpit starts the sandbox when it is
+     stopped. You can also select the sandbox that the conversation is from.
+     It still has the conversation, so Sandpit copies nothing.
+
+3. Select **Continue**. The terminal of the sandbox opens with the
+   conversation.
+
+In these cases, the terminal does not open with the conversation:
+
+- The sandbox runs already. The app does not stop its agent.
+- The conversation is from this sandbox, and it is not the last one there.
+
+The app then tells you how to open the conversation, for example with
+`/resume`.
+
+To set the limits of the history or to turn it off, go to **Settings** >
+**History**. See [Settings and limits](history.md#settings-and-limits).
+
+### Usage
+
+The **Usage** screen shows the tokens and the estimated cost of the agents.
+See [Tokens, cost and budgets](usage.md).
+
+- Select a period: today, the last 7 days, the last 30 days or all time.
+- The chart shows the tokens of each day. Point to a bar to see its number.
+- **Details** has one line for each sandbox, agent, model or day.
+- To see only one sandbox, select it at the top of the screen.
+
+![The Usage screen](images/desktop/usage.png)
+
+Sandpit has no built-in prices. When a model has no price, the screen tells
+you how to add it. See [Prices](usage.md#prices).
+
+**Budgets** shows the used part of the budget of each sandbox. To set a
+budget:
+
+1. Select **Set a budget** or **Change** beside the sandbox.
+2. Type the largest number of tokens, for example `20M`, or the largest
+   estimated cost.
+3. Select when the budget starts again, and what happens when it is used up.
+4. Select **Save**.
+
+**No budget** removes the limit of this sandbox. **Use the settings** uses
+the budget of `settings.yaml` again. See [Budgets](usage.md#budgets).
 
 ### Network policy
 
@@ -624,6 +892,16 @@ also reads the policy again when the daemon sends a change event.
   sinks (see [Event sinks](#event-sinks)), the driver plug-ins (see
   [Plug-ins](#plug-ins)), the daemon log and the results of
   `sandpit doctor`.
+  In **Defaults**, **Give the sandboxes a copy of my agent configuration**
+  changes the setting `agent_config` (see
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent)).
+  **History** has the limits of the [conversation history](history.md), and
+  **Notifications** has the events that show a notification (see
+  [Notifications](#notifications)). In **Daemon**, **Disk use** shows the
+  size of the templates, the sandboxes, the checkpoints, the package caches,
+  the volumes of kits and the history. Select **Clean up** beside the
+  [package caches](package-caches.md) to remove some of them. At first, the
+  caches that no sandbox has are selected.
 
 ![The Secrets screen](images/desktop/secrets.png)
 
@@ -632,8 +910,8 @@ also reads the policy again when the daemon sends a change event.
 ### Add a template
 
 The template of an agent is not in a registry. Sandpit builds it on your
-computer. The app does this before the first sandbox of the agent. To
-build the template before you need it:
+computer. It does this before the first sandbox of the agent. To build the
+template before you need it:
 
 1. On the **Templates** screen, select **Add a template**.
 2. In the row of the agent, select **Build**.
@@ -642,7 +920,9 @@ To download a template from a registry:
 
 1. On the **Templates** screen, select **Add a template**.
 2. Type the reference of the template, for example
-   `ghcr.io/itbm-labs/sandpit/base:1`.
+   `ghcr.io/itbm-labs/sandpit/base:1`. For a
+   [base template](templates.md#base-templates), you can type `slim`,
+   `docker` or `full`.
 3. Select **Pull**.
 
 ![The Add a template dialog](images/desktop/template-add.png)
@@ -909,7 +1189,8 @@ The **Settings** tab of a sandbox shows the MCP servers of the sandbox.
 The section shows the address of the gateway in the sandbox. For each
 server, it shows the scope, the transport, the state, the number of
 tools, the time of the last call and the last error. A stdio server
-also shows its helper sandbox.
+also shows its helper sandbox. A server that does not run shows its last
+result, for example "Last result: Ready, 4 tools, 5 min ago".
 
 - Select **Turn off** to turn off a server for this sandbox only. For a
   server of all sandboxes, the app adds a turned-off copy to the scope of
@@ -939,7 +1220,7 @@ These keys work in the main window. On macOS, press Cmd in place of Ctrl.
 | --- | --- |
 | Ctrl+K | Find a sandbox, a screen or an action. |
 | Ctrl+N | Make a new sandbox. |
-| Ctrl+1 to Ctrl+8 | Go to a screen of the bar on the left side. |
+| Ctrl+1 to Ctrl+9 | Go to a screen of the bar on the left side. |
 | Ctrl+, | Open the settings. |
 | / | Go to the filter of the **Sandboxes** screen. |
 | ? | Show the list of the shortcuts. |
@@ -962,8 +1243,8 @@ only when you changed nothing in it.
 
 The app shows an icon in the tray (the notification area) of your desktop.
 The icon shows the number of sandboxes that run, and a mark when an
-approval waits. The tooltip tells the same, for example "Sandpit: 2
-running, 1 approval waits".
+approval or an agent waits for you. The tooltip tells the same, for example
+"Sandpit: 2 running, 1 agent waits for you, 1 approval waits".
 
 The menu of the icon has these items:
 
@@ -972,7 +1253,9 @@ The menu of the icon has these items:
   request waits in the window. The number of approvals that wait is in
   brackets.
 - A submenu for each sandbox, with **Open terminal**, **Open folder**, and
-  **Stop** or **Start**.
+  **Stop** or **Start**. The agents that wait for you are first. The name
+  of the submenu tells what the agent does, for example
+  "claude-api (waits for permission)".
 - **Open Sandpit**: shows the main window.
 - **Settings**: shows the settings.
 - **Quit Sandpit**: stops the app. The daemon and the sandboxes keep
@@ -1116,9 +1399,17 @@ network request or an SSH signature has two actions:
 - **Deny** blocks this request.
 
 A notification of a web page or of a kit approval has only **Deny**. To
-allow a web page or kits, open the app. A click on the notification shows the approval window. When more
-than three approvals wait, the app shows one summary notification and no
-notification for each request.
+allow a web page or kits, open the app. A click on the notification shows
+the approval window. When more than three approvals wait, the app shows
+one summary notification and no notification for each request.
+
+The app also shows a notification when an agent waits for you, and when it
+finished or failed. A click on it shows the terminal of the sandbox. The
+notification of a wait goes away when the agent goes on. While the app
+runs, the daemon shows no notification itself. To select the events, go to
+**Settings** > **Notifications**. The choice also applies to the
+notifications of the daemon and of the terminals. See
+[Agent status and notifications](agent-status.md#notifications).
 
 The notification shows the text from the sandbox as plain text. When the
 approval window has just opened, the app refuses an allow from a
@@ -1127,8 +1418,11 @@ notification and shows the window.
 To turn the notifications off:
 
 1. Go to **Settings** > **App**.
-2. Clear **Show notifications for approvals and alerts**.
+2. Clear **Show notifications for approvals, alerts and agents**.
 3. Select **Save**.
+
+This also turns off the notifications about the agents. The daemon shows
+none in place of the app while the app runs.
 
 ## Updates
 
@@ -1216,8 +1510,20 @@ With no tray, the app works without the icon:
 - The page of the app cannot read the clipboard of your computer. **Paste**
   in the menu of a terminal shows the text in a native dialog first, and
   the page gets the text only when you confirm it. **Copy** writes only a
-  text that the page shows. A command in a terminal cannot read or write
-  the clipboard.
+  text that the page shows, or the conversation of the history that the page
+  shows. A command in a terminal cannot read or write the clipboard.
+- The app shows a conversation of the history and the logs of a sandbox only
+  as plain text, with no links and no pictures. It removes the control
+  characters. You select the file of an export in a native dialog, and only
+  your user can read the file.
+- The app shows the changes and the output of a task, and the commits and the
+  files of a pull request, only as plain text.
+- Before a push, the app asks you in a native dialog. The page cannot answer
+  it, and it cannot select the remote or the commit. `sandpit pr` does the
+  push, and stops when the commit or the URL of the remote is different now. See [Tasks and pull requests](security.md#tasks-and-pull-requests).
+- The page can change only the settings of the history and of the
+  notifications in `settings.yaml` by their keys. None of these keys names a
+  program, a file or a host.
 - **Open** beside a published port gives the app only the numbers of the
   port. The app makes the address from the list of the daemon.
 - The app keeps the last 10 folders of your new sandboxes in the file
@@ -1247,9 +1553,13 @@ The app shows "The daemon did not start".
     [troubleshooting.md](troubleshooting.md).
 
 A new sandbox stops at "Build the agent template".
-:   Read the last lines of the build output on the page of the work. A
-    common cause is a network connection that does not work.
-    Correct the problem, then select **Try again**.
+:   Read the error on the page of the work. A common cause is a network
+    connection that does not work. Correct the problem, then select
+    **Try again**.
+
+The message "the daemon is of an earlier version and cannot make the template of the agent" shows.
+:   The daemon that runs is older than the app. Restart the daemon in
+    **Settings** > **Daemon**.
 
 The message "This version of the daemon cannot stop a download" shows after a cancel.
 :   The daemon that runs is older than the app. The daemon continues the
@@ -1264,7 +1574,7 @@ The app stops with "the --host value is a remote daemon" or "SANDPIT_HOST is a r
     or with a `unix://` or `npipe://` host. Unset `SANDPIT_HOST`, or set it
     to a local host. Use the CLI for a remote daemon.
 
-VS Code or Cursor opens, but it cannot connect to the sandbox.
+The editor opens, but it cannot connect to the sandbox.
 :   Install the SSH extension of the editor (see
     [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)). Make sure
     that `~/.ssh/config` has the Include line of Sandpit: run
@@ -1279,7 +1589,7 @@ The **Network policy** screen shows "The organisation policy has expired" or "Th
 
 The **Display** tab shows "The display of the sandbox does not work".
 :   The template has no VNC X server, or the server stopped. Install
-    TigerVNC `Xvnc` in the template, or use the base template of Sandpit.
+    TigerVNC `Xvnc` in the template, or use the base template `full`.
     The sandbox tries again to start the display. See
     [display.md](display.md#correct-problems).
 

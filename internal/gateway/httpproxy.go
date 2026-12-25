@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/usage"
 )
 
 // maxHeaderBytes limits the request head from the guest: the request line
@@ -88,7 +89,8 @@ type reqInfo struct {
 	tls      bool
 	// bound tells that the gateway writes credentials into the requests to
 	// the host. It then asks for a body with no content coding, so that the
-	// scrub of the response sees plain bytes.
+	// scrub of the response sees plain bytes. It does the same when model
+	// is set, so that it can count the tokens.
 	bound  bool
 	method string
 	path   string
@@ -122,6 +124,9 @@ type reqInfo struct {
 	connected atomic.Bool
 	// oauth tells that the OAuth endpoints handled the request.
 	oauth atomic.Bool
+	// model is the model API of the request when the gateway counts its
+	// tokens, or nil.
+	model *usage.Endpoint
 	// note tells what a server or a credential helper did with a
 	// credential of the request, and why the request failed, for the record.
 	note string
@@ -310,7 +315,13 @@ func (p *httpProxy) proxy(req *http.Request) (*url.URL, error) {
 	if ri == nil || ri.tls || ri.h2c {
 		return nil, nil
 	}
-	proxy, err := p.f.g.plainProxy(req.Context(), p.f.sb, ri.u)
+	u := *ri.u
+	ri.mu.Lock()
+	if ri.pin != nil {
+		u.addrs, u.proxyCheck = ri.pin.addrs, ri.pin.proxyCheck
+	}
+	ri.mu.Unlock()
+	proxy, err := p.f.g.plainProxy(req.Context(), p.f.sb, &u)
 	if err != nil || proxy == nil {
 		return nil, err
 	}
@@ -352,7 +363,7 @@ func (p *httpProxy) dial(ctx context.Context, network, addr string) (net.Conn, e
 	if pin == nil {
 		return nil, errors.New("the request ended before the gateway connected")
 	}
-	u.addrs = pin.addrs
+	u.addrs, u.proxyCheck = pin.addrs, pin.proxyCheck
 	c, err := p.f.g.dialUpstream(ctx, p.f.sb, &u)
 	if err != nil {
 		p.pins.release(pin)
@@ -373,8 +384,12 @@ func (p *httpProxy) rewrite(pr *httputil.ProxyRequest) {
 			pr.Out.Header[k] = v
 		}
 	}
-	if ri.bound {
+	if ri.bound || ri.model != nil {
 		pr.Out.Header.Set("Accept-Encoding", "identity")
+	}
+	if ri.model != nil {
+		// With no compression, the gateway can read the messages.
+		pr.Out.Header.Del("Sec-Websocket-Extensions")
 	}
 	// A protocol upgrade turns the connection into a stream with no
 	// checks of each request. The gateway allows only WebSocket when HTTP
@@ -409,8 +424,8 @@ func upgradeHasToken(v, proto string) bool {
 // endpoints to Options.OAuth and scrubs responses. The order is: load the
 // values (with a refresh of an OAuth record that expires soon), the
 // credential check and injection, the OAuth endpoints, the upstream
-// request, the check for a refused credential (sendWithCreds), the scrub of
-// the response.
+// request, the check for a refused credential (sendWithCreds), the count of
+// the tokens (countUsage), the scrub of the response.
 type roundTripper struct{ p *httpProxy }
 
 func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -419,7 +434,7 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if ri == nil {
 		return nil, errors.New("gateway: request with no state")
 	}
-	inj, creds := p.f.g.opts.Injector, p.f.sb.Creds
+	inj, creds := p.f.g.opts.Injector, p.f.creds
 	// vals are the values that the request gets. The response is scrubbed
 	// of the same values, so that a store failure or a new value in
 	// between cannot let an injected value through.
@@ -491,6 +506,8 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
+	// Before the scrub, which can compress the body again.
+	p.countUsage(ri, req.Header, resp)
 	if vals != nil {
 		if err := vals.ScrubHost(resp, ri.bound); err != nil {
 			return nil, err
@@ -734,7 +751,7 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		if ri != nil {
 			ri.setMisuse(m)
 		}
-		writeBlocked(w, p.blockOf(ri, ruleCredentialMisuse, m.Error()), true)
+		writeBlocked(w, p.blockOf(ri, misuseRule(m), m.Error()), true)
 		return
 	}
 	var pe *credentials.PlaceError
@@ -884,8 +901,9 @@ func writeRateLimited(w http.ResponseWriter, host, reason string, retryAfter int
 	b.WriteString("Rule:   " + policy.RuleCredentialRateLimit + "\n")
 	b.WriteString("Reason: " + cleanText(reason, 1000) + "\n\n")
 	b.WriteString("The gateway did not send the request. Try again after the time in the\n" +
-		"Retry-After header. To change the limit, edit credentials.rate_limits in the\n" +
-		"settings file on the host. See the records in \"sandpit policy log\".\n")
+		"Retry-After header. See the records in \"sandpit policy log\".\n\n" +
+		"To change the limit, run on the host, with the name of the credential:\n\n" +
+		"  sandpit settings set credentials.rate_limits.NAME 60/m\n")
 	body := b.String()
 	h := w.Header()
 	h.Set("Content-Type", "text/plain; charset=utf-8")
@@ -920,15 +938,16 @@ type countWriter struct {
 	http.ResponseWriter
 	status int
 	n      atomic.Int64
-	// busy is the time (Unix nanoseconds) when the write or the flush that
-	// runs began, or 0.
-	busy atomic.Int64
+	// busy is the time when the write or the flush that runs began, or nil.
+	// It is no Unix time: the wall clock also goes on while the computer
+	// sleeps, and a sleep is not a guest that takes no data.
+	busy atomic.Pointer[time.Time]
 	// stalled tells that the watch ended the response.
 	stalled atomic.Bool
 }
 
-func (w *countWriter) begin() { w.busy.Store(time.Now().UnixNano()) }
-func (w *countWriter) end()   { w.busy.Store(0) }
+func (w *countWriter) begin() { now := time.Now(); w.busy.Store(&now) }
+func (w *countWriter) end()   { w.busy.Store(nil) }
 
 func (w *countWriter) WriteHeader(code int) {
 	if w.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
@@ -971,8 +990,8 @@ func (w *countWriter) watch(stall time.Duration, abort func()) (stop func()) {
 	stopped := false
 	check := func() {
 		next := stall
-		if b := w.busy.Load(); b != 0 {
-			waited := time.Since(time.Unix(0, b))
+		if b := w.busy.Load(); b != nil {
+			waited := time.Since(*b)
 			if waited >= stall {
 				w.stalled.Store(true)
 				abort()
@@ -1192,7 +1211,17 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.pt != nil {
 		u.dec = d
 	}
+	model := f.modelAPI(u, r, path)
+	if err := f.checkBudget(model); err != nil {
+		writeOverBudget(w, model.Format, err)
+		rec.Decision, rec.RuleID, rec.Reason = string(policy.Deny), policy.RuleUsageBudget, cleanText(err.Error(), 1000)
+		rec.Status = overBudgetStatus
+		rec.DurationMS = time.Since(start).Milliseconds()
+		f.audit(rec)
+		return
+	}
 	ri := &reqInfo{
+		model:   model,
 		u:       u,
 		scheme:  "http",
 		urlHost: u.hostPort(),
@@ -1210,7 +1239,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.ic != nil || u.tls {
 		ri.scheme, ri.tls = "https", true
 		inj := f.g.opts.Injector
-		ri.bound = inj != nil && f.sb.Creds != nil && inj.Bound(f.sb.Creds, ri.credHost)
+		ri.bound = inj != nil && f.creds != nil && inj.Bound(f.creds, ri.credHost)
 	}
 	cw := &countWriter{ResponseWriter: w}
 	var body *countBody
@@ -1418,7 +1447,7 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	p := newHTTPProxy(f, nil, u)
 	defer p.close()
 	if u.byName() {
-		p.pins.seed(u.hostPort(), u.addrs)
+		p.pins.seed(u)
 	}
 	var protos http.Protocols
 	protos.SetHTTP1(true)

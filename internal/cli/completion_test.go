@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -76,8 +77,16 @@ func TestCompletion(t *testing.T) {
 	if got, dir := h.complete("run", "claude", ""); len(got) != 0 || dir != ":16" {
 		t.Errorf("complete run claude = %q, %q", got, dir)
 	}
+	h.srv.Lock()
+	h.srv.Templates = []api.Template{{Id: "0fc1a1000000", Ref: "docker.io/library/alpine:3.22"}}
+	h.srv.Unlock()
 	if got, _ := h.complete("template", "rm", ""); len(got) == 0 {
 		t.Error("no completion of the templates")
+	}
+	writeSkill(t, filepath.Join(h.wd, "pdf"), "pdf", "x")
+	h.mustRun(0, "skill", "add", "./pdf")
+	if got, _ := h.complete("skill", "rm", ""); !slices.Equal(got, []string{"pdf"}) {
+		t.Errorf("complete skill rm = %q", got)
 	}
 }
 

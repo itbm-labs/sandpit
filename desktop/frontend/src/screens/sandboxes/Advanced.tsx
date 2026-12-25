@@ -5,13 +5,15 @@
 import { type ReactNode, useId } from "react";
 import { Field } from "../../components/Field.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
+import { cacheNames, isExclusive } from "../../lib/caches.ts";
 import { attempt, useCall } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
+import { FeatureAgentConfig, FeaturePackageCaches, useFeature } from "../../lib/features.ts";
 import { formatBytes } from "../../lib/format.ts";
 import { type api, AppService, NetworkService, SystemService, TemplateService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { presetLabel } from "../policy/model.ts";
-import { appliesTo, changedAdvanced, CreateLimits, type Form, type MountRow, type Problems } from "./create.ts";
+import { appliesTo, changedAdvanced, CreateLimits, type Form, hasConfig, type MountRow, type Problems } from "./create.ts";
 
 export interface AdvancedProps {
   form: Form;
@@ -51,6 +53,8 @@ export function Advanced({ form, onChange, problems, info, open, onToggle, onErr
   const { data: settings } = useCall(() => SystemService.DaemonSettings(), []);
   const { data: templates } = useCall(() => TemplateService.List(), []);
   const { data: policy } = useCall(() => NetworkService.Policy(), []);
+  const configs = useFeature(FeatureAgentConfig);
+  const caches = useFeature(FeaturePackageCaches);
   const applies = appliesTo(form.mode);
   const changed = changedAdvanced(form);
   const text = (key: "template" | "cpus" | "memory" | "disk" | "args" | "worktree" | "kits" | "env" | "shadows") => ({
@@ -113,6 +117,21 @@ export function Advanced({ form, onChange, problems, info, open, onToggle, onErr
           <Field id="ns-args" label="Agent arguments" problem={problems.args} help="The arguments for each start of the agent. Use quotes around an argument with a space.">
             {(control) => <input {...control} {...text("args")} className="input mono" placeholder={form.agent === "claude" ? "--continue" : ""} />}
           </Field>
+          {configs && hasConfig(form.agent) ? (
+            <Field
+              id="ns-agentConfig"
+              label="Your own configuration of the agent"
+              help="The sandbox can get a read-only copy of your own instructions, skills and commands for the agent. It never gets your logins, settings or hooks."
+            >
+              {(control) => (
+                <select {...control} className="input" value={form.agentConfig} onChange={(e) => onChange({ agentConfig: e.target.value as Form["agentConfig"] })}>
+                  <option value="">{settings?.agent_config === "share" ? "Default of the settings (share a copy)" : "Default of the settings (do not share)"}</option>
+                  <option value="share">Share a copy</option>
+                  <option value="off">Do not share</option>
+                </select>
+              )}
+            </Field>
+          ) : null}
         </Group>
         <Group title="Folders">
           <Mounts rows={form.mounts} onChange={(mounts) => onChange({ mounts })} problem={problems.mounts} writable={applies.writableMounts} onError={onError} />
@@ -137,6 +156,11 @@ export function Advanced({ form, onChange, problems, info, open, onToggle, onErr
             </Field>
           ) : null}
         </Group>
+        {caches ? (
+          <Group title="Package caches">
+            <Caches form={form} onChange={onChange} problem={problems.caches} />
+          </Group>
+        ) : null}
         <Group title="Access">
           <Field
             id="ns-network"
@@ -256,6 +280,60 @@ function Mounts({ rows, onChange, problem, writable, onError }: MountsProps) {
         {writable ? "The sandbox gets these folders of your computer too." : "The sandbox gets these folders of your computer too. In the mode Review, they are read-only."}
       </span>
     </div>
+  );
+}
+
+interface CachesProps {
+  form: Form;
+  onChange: (change: Partial<Form>) => void;
+  problem?: string;
+}
+
+function Caches({ form, onChange, problem }: CachesProps) {
+  const described = problem ? "ns-caches-problem ns-caches-help" : "ns-caches-help";
+  return (
+    <>
+      <div className="field" role="group" aria-label="Package managers" aria-describedby={described} data-field="ns-caches">
+        <div className="cache-names">
+          {cacheNames.map((name, i) => (
+            <label key={name} className="check">
+              <input
+                id={i === 0 ? "ns-caches" : undefined}
+                type="checkbox"
+                checked={form.caches.includes(name)}
+                // The names stay in the order of the list.
+                onChange={(e) => onChange({ caches: cacheNames.filter((n) => (n === name ? e.target.checked : form.caches.includes(n))) })}
+              />
+              <span className="mono">{name}</span>
+            </label>
+          ))}
+        </div>
+        {problem ? (
+          <p className="field-error" id="ns-caches-problem">
+            {problem}
+          </p>
+        ) : null}
+        <span className="help" id="ns-caches-help">
+          The sandbox keeps the downloads of these package managers in a folder on this computer, and shares it with other sandboxes. A sandbox can change the packages in a cache, so share a cache
+          only between sandboxes that you trust to the same degree. You cannot change the caches after you make the sandbox.
+          {form.caches.some(isExclusive) ? " Only one running sandbox at a time can use a Cargo, Maven or Gradle cache." : ""}
+        </span>
+      </div>
+      {form.caches.length > 0 ? (
+        <Field
+          id="ns-cacheScope"
+          label="Share the caches with"
+          warning={form.cacheScope === "all" ? "Code in a sandbox of one project can then change the packages of each other project." : undefined}
+        >
+          {(control) => (
+            <select {...control} className="input" value={form.cacheScope} onChange={(e) => onChange({ cacheScope: e.target.value as Form["cacheScope"] })}>
+              <option value="">The sandboxes of this project</option>
+              <option value="all">The sandboxes of all projects</option>
+            </select>
+          )}
+        </Field>
+      ) : null}
+    </>
   );
 }
 

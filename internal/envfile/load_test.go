@@ -123,11 +123,11 @@ func TestParseGood(t *testing.T) {
 	}
 	// The positions of the values, from 1.
 	for field, want := range map[string]Pos{
-		"version":                        {2, 10},
-		"sandboxes.web":                  {5, 5},
-		"sandboxes.web.ports[1]":         {19, 26},
-		"sandboxes.web.mounts[0].target": {13, 17},
-		"sandboxes.api.mode":             {44, 11},
+		"version":                        {Line: 2, Col: 10},
+		"sandboxes.web":                  {Line: 5, Col: 5},
+		"sandboxes.web.ports[1]":         {Line: 19, Col: 26},
+		"sandboxes.web.mounts[0].target": {Line: 13, Col: 17},
+		"sandboxes.api.mode":             {Line: 44, Col: 11},
 	} {
 		if got := f.Position(field); got != want {
 			t.Errorf("Position(%s) = %v, want %v", field, got, want)
@@ -238,11 +238,18 @@ func TestParseErrors(t *testing.T) {
 		{"mount target", entry("    mounts: [{source: ., target: data}]\n"), ":4:34: sandboxes.web.mounts[0].target: ", "absolute guest path"},
 		{"mount no source", entry("    mounts: [{target: /data}]\n"), "", "the mount has no source"},
 		{"mount twice", entry("    mounts: [{source: a, target: /d}, {source: b, target: /d/}]\n"), "", "another mount has the target"},
+		{"mount home twice", entry("    mounts: [{source: a, target: ~/d}, {source: b, target: ~/x/../d}]\n"), "", "another mount has the target"},
+		{"mount over the home", entry("    mounts: [{source: a, target: ~/../}]\n"), "", "cannot cover the home folder"},
 		{"read_only text", entry("    mounts: [{source: a, target: /d, read_only: yes}]\n"), "", "must be true or false"},
 		{"review mount", entry("    mode: review\n    mounts: [{source: a, target: /d}]\n"), ":5:14: sandboxes.web.mounts[0].read_only: ", "only read-only mounts"},
 		{"clone shadows", entry("    mode: clone\n    shadows: [node_modules]\n"), ":5:14: ", "shadows do not work in clone mode"},
+		{"mountless caches", entry("    mode: mountless\n    caches: [npm]\n"), ":5:13: ", "caches do not work in mountless mode"},
+		{"cache name", entry("    caches: [npm, yarn]\n"), ":4:19: ", "unknown cache"},
+		{"cache twice", entry("    caches: [npm, npm]\n"), "", "is there two times"},
 		{"shadow up", entry("    shadows: [../x]\n"), ":4:15: ", "must be a path in the workspace"},
 		{"shadow absolute", entry("    shadows: [/x]\n"), "", "must be a path in the workspace"},
+		{"shadow file up", entry("    shadows: [\"../x:file\"]\n"), ":4:15: ", "must be a path in the workspace"},
+		{"shadow file with no name", entry("    shadows: [\":file\"]\n"), ":4:15: ", "must be a path in the workspace"},
 		{"env name", entry("    env: {1A: x}\n"), "", "the variable name \"1A\" is not valid"},
 		{"env list", entry("    env: [A]\n"), ":4:10: ", "must be a mapping"},
 		{"env control", entry("    env: {A: \"x\\u001by\"}\n"), ":4:14: sandboxes.web.env.A: ", "control character"},
@@ -252,11 +259,18 @@ func TestParseErrors(t *testing.T) {
 		{"bad port", entry("    ports: [\"99999:80\"]\n"), ":4:13: sandboxes.web.ports[0]: ", "bad port"},
 		{"udp port", entry("    ports: [\"80:80/udp\"]\n"), "", "bad port"},
 		{"port overlap", entry("    ports: [\"8080:80\", \"8080:81\"]\n"), ":4:24: ", "overlaps"},
+		{"port overlap in a range", entry("    ports: [\"8080-8082:80-82\", \"8081:90\"]\n"), ":4:32: ", "overlaps"},
+		{"port ranges of two lengths", entry("    ports: [\"8080-8082:80-81\"]\n"), ":4:13: ", "bad port"},
+		{"a free host port for a published port", entry("    ports: [\"8080:3000\", \"3000\"]\n"), ":4:26: ", "the guest port 3000 two times"},
+		{"two free host ports for a guest port", entry("    ports: [3000, \"0:3000\"]\n"), ":4:19: ", "the guest port 3000 two times"},
+		{"too many ports", entry("    ports: [\"8000-8031\", \"9000\"]\n"), "", "the entry has 33 ports; the limit is 32"},
 		{"bad pattern", entry("    network: {allow: [\"http://x.example/\"]}\n"), "", "bad host pattern"},
 		{"localhost", entry("    network: {allow: [a.example, \"localhost:3000\"]}\n"), ":4:34: sandboxes.web.network.allow[1]: ", "allow host.sandpit.internal:3000"},
 		{"http localhost", entry("    network: {http: [{hosts: [localhost]}]}\n"), ":4:31: sandboxes.web.network.http[0].hosts[0]: ", "host.sandpit.internal:PORT"},
 		{"unknown group", entry("    network: {groups: [rust, playwrigth]}\n"), ":4:30: sandboxes.web.network.groups[1]: ", "no group \"playwrigth\""},
 		{"group control character", entry("    network: {groups: [\"a\\u0007\"]}\n"), ":4:24: sandboxes.web.network.groups[0]: ", "control character"},
+		{"github repository", entry("    network: {github_repos: [octo/app, \"octo/app:ro\", octo]}\n"), ":4:55: sandboxes.web.network.github_repos[2]: ", "OWNER/NAME"},
+		{"github origin", entry("    network: {github_repos: [origin]}\n"), ":4:30: sandboxes.web.network.github_repos[0]: ", "has no meaning in this file"},
 		{"allow and deny", entry("    network: {allow: [a.example], deny: [a.example]}\n"), "", "is in allow and in deny"},
 		{"allow and deny canonical", entry("    network: {allow: [a.example], deny: [A.Example.]}\n"), ":4:42: sandboxes.web.network.deny[0]: ", "is in allow and in deny"},
 		{"http allow and deny", entry("    network:\n      http:\n        - {hosts: [a.example, b.example], paths: [/a]}\n        - {decision: deny, hosts: [b.example, a.example], paths: [/b]}\n"),
@@ -306,6 +320,7 @@ func TestParseErrors(t *testing.T) {
 		{"mcp credential env", mcpServers("- {name: a, command: uvx, env: {API_TOKEN: x}}\n"), ":4:36: mcp.servers[0].env: ", "looks like a credential"},
 		{"mcp bad secret", mcpServers("- {name: a, command: uvx, secrets: {TOKEN: \"bad name\"}}\n"), "", "the secret name"},
 		{"mcp auth kind", mcpServers("- {name: a, url: \"https://a.example\", auth: {secret: k, kind: header}}\n"), "", "mcp.servers[0].auth.header: give the header name"},
+		{"mcp oauth with http", mcpServers("- {name: a, url: \"http://192.0.2.1/mcp\", auth: {oauth: true}}\n"), "", "an OAuth login needs an https URL"},
 		{"mcp oauth text", mcpServers("- {name: a, url: \"https://a.example\", auth: {oauth: yes}}\n"), "", "must be true or false"},
 		{"mcp network pattern", mcpServers("- {name: a, command: uvx, network: {allow: [\"http://x/\"]}}\n"), "", "mcp.servers[0].network.allow: host pattern 1 is not valid"},
 		{"mcp tools pattern", mcpServers("- {name: a, command: uvx, tools: {deny: [\"a b\"]}}\n"), "", "mcp.servers[0].tools.deny: pattern 1"},
@@ -442,7 +457,7 @@ func TestParseMCP(t *testing.T) {
 	if d := g.MCP.Servers[0].def(); d.Auth.Kind != mcpdef.AuthBearer {
 		t.Fatalf("auth %+v", d.Auth)
 	}
-	if got := f.Position("mcp.servers[2].args[1]"); got != (Pos{17, 32}) {
+	if got := f.Position("mcp.servers[2].args[1]"); got != (Pos{Line: 17, Col: 32}) {
 		t.Fatalf("position %v", got)
 	}
 }

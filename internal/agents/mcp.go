@@ -61,6 +61,11 @@ type MCPAdapter struct {
 	// MCPOwnedPrefix). Only a guest agent with
 	// guestproto.FeatureAgentFiles2 can write them.
 	Files func(url, token string) []GuestFile
+	// NeedsServers tells that the agent shows an error for a server with
+	// no tools, no prompts and no resources. The sandbox then gets the
+	// entry only when the gateway has a server for it. The other agents
+	// accept such a server, and then see a new server with no restart.
+	NeedsServers bool
 }
 
 // MCPFiles returns the agent files with the MCP gateway entry of the
@@ -155,8 +160,9 @@ var (
 		}}
 	}}
 	// geminiMCP: Gemini CLI reads ~/.gemini/settings.json, the key
-	// mcpServers, with httpUrl for a streamable HTTP server.
-	geminiMCP = &MCPAdapter{Files: mcpJSONFile(".gemini/settings.json", "mcpServers", func(u, t string) map[string]any {
+	// mcpServers, with httpUrl for a streamable HTTP server. It shows "MCP
+	// issues detected" for a gateway with no servers.
+	geminiMCP = &MCPAdapter{NeedsServers: true, Files: mcpJSONFile(".gemini/settings.json", "mcpServers", func(u, t string) map[string]any {
 		return map[string]any{"httpUrl": u, "headers": mcpAuthHeaders(t)}
 	})}
 	// copilotMCP: GitHub Copilot CLI reads ~/.copilot/mcp-config.json,
@@ -172,6 +178,50 @@ var (
 	// kiroMCP: Kiro CLI reads ~/.kiro/settings/mcp.json, the key
 	// mcpServers, with url for a remote server.
 	kiroMCP = &MCPAdapter{Files: mcpJSONFile(".kiro/settings/mcp.json", "mcpServers", func(u, t string) map[string]any {
+		return map[string]any{"url": u, "headers": mcpAuthHeaders(t)}
+	})}
+	// antigravityMCP: the Antigravity CLI reads
+	// ~/.gemini/config/mcp_config.json, the key mcpServers, with serverUrl
+	// for a remote server.
+	antigravityMCP = &MCPAdapter{Files: mcpJSONFile(".gemini/config/mcp_config.json", "mcpServers", func(u, t string) map[string]any {
+		return map[string]any{"serverUrl": u, "headers": mcpAuthHeaders(t)}
+	})}
+	// cursorMCP: Cursor CLI reads ~/.cursor/mcp.json, the key mcpServers,
+	// with url for a remote server.
+	cursorMCP = &MCPAdapter{Files: mcpJSONFile(".cursor/mcp.json", "mcpServers", func(u, t string) map[string]any {
+		return map[string]any{"url": u, "headers": mcpAuthHeaders(t)}
+	})}
+	// droidMCP: Droid reads ~/.factory/mcp.json, the key mcpServers, with
+	// "type": "http" for a streamable HTTP server.
+	droidMCP = &MCPAdapter{Files: mcpJSONFile(".factory/mcp.json", "mcpServers", func(u, t string) map[string]any {
+		return map[string]any{"type": "http", "url": u, "headers": mcpAuthHeaders(t), "disabled": false}
+	})}
+	// gooseMCP: Goose keeps its extensions in a YAML file, which the guest
+	// agent cannot change. It also reads the files that the variable
+	// GOOSE_ADDITIONAL_CONFIG_FILES names, so the entry has its own JSON
+	// file, and the goose script of the template sets the variable.
+	gooseMCP = &MCPAdapter{Files: mcpJSONFile(".config/goose/sandpit.json", "extensions", func(u, t string) map[string]any {
+		return map[string]any{
+			"enabled": true, "type": "streamable_http", "name": MCPEntryName,
+			"description": "The MCP servers of the Sandpit MCP gateway",
+			"uri":         u, "headers": mcpAuthHeaders(t), "timeout": 300,
+		}
+	})}
+	// grokMCP: Grok Build reads ~/.grok/config.toml, the tables
+	// [mcp_servers.<name>] with url and headers. As for codex, the guest
+	// agent keeps its tables in a block.
+	grokMCP = &MCPAdapter{Files: func(u, t string) []GuestFile {
+		return []GuestFile{{
+			Path:   ".grok/config.toml",
+			Merge:  map[string]json.RawMessage{MCPEntryName: rawJSON(map[string]any{"url": u, "headers": mcpAuthHeaders(t)})},
+			Mode:   0o600,
+			Format: "toml-table",
+			Under:  "mcp_servers",
+		}}
+	}}
+	// piMCP: Pi reads ~/.pi/agent/mcp.json, the key mcpServers, with url
+	// for a streamable HTTP server.
+	piMCP = &MCPAdapter{Files: mcpJSONFile(".pi/agent/mcp.json", "mcpServers", func(u, t string) map[string]any {
 		return map[string]any{"url": u, "headers": mcpAuthHeaders(t)}
 	})}
 )

@@ -2,12 +2,16 @@ package sandbox
 
 import (
 	"encoding/json"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
@@ -111,6 +115,8 @@ func TestDefaultName(t *testing.T) {
 		{"claude", "/home/me/My Project", "claude-my-project"},
 		{"claude", "/home/me/proj/", "claude-proj"},
 		{"shell", "", "shell-mountless"},
+		{"shell", "/src/app.worktrees/feat/y", "shell-feat-y"},
+		{"shell", "/src/app.worktrees/fix/y", "shell-fix-y"},
 		{"codex", "/", "codex"},
 		{"codex", "/home/me/日本", "codex"},
 		{"claude", "/home/me/" + strings.Repeat("x", 100), "claude-" + strings.Repeat("x", 51)},
@@ -197,16 +203,67 @@ func TestCheckGuestPath(t *testing.T) {
 	}
 }
 
+// absPath makes the slash path p a clean absolute path of this host:
+// C:\w for /w on Windows.
+func absPath(p string) string {
+	if goruntime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
+
 // validStateSandbox returns a sandbox that parseState accepts.
 func validStateSandbox() *Sandbox {
+	ws := absPath("/home/me/proj")
 	return &Sandbox{
-		ID: "0123456789ab", Name: "claude-proj", Agent: "claude", Workspace: "/home/me/proj",
+		ID: "0123456789ab", Name: "claude-proj", Agent: "claude", Workspace: ws,
 		Mode: ModeDirect, Backend: "gvisor", State: StateStopped,
 		Resources: backend.Resources{CPUs: 1, MemoryBytes: 1 << 30, DiskBytes: 1 << 30},
-		Mounts:    []backend.Mount{{Source: "/home/me/proj", Destination: "/home/me/proj"}},
-		Shadows:   []string{"/home/me/proj/node_modules"},
-		Workdir:   "/home/me/proj",
+		Mounts:    []backend.Mount{{Source: ws, Destination: guestPath(ws)}},
+		Shadows:   []string{guestPath(ws) + "/node_modules"},
+		Workdir:   guestPath(ws),
 		CreatedAt: time.Unix(1700000000, 0).UTC(),
+	}
+}
+
+// A sandbox of an earlier version has the command of the shell agent that gave
+// no argument to the shell.
+func TestParseStateOldShell(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		command []string
+		args    []string
+		want    []string
+		warn    bool
+	}{
+		{"no arguments", oldShellCommand, nil, agents.ShellCommand(), false},
+		{"arguments", oldShellCommand, []string{"-c", "echo private"}, agents.ShellCommand(), true},
+		{"no login shell", agents.BashCommand(), []string{"-c", "x"}, agents.ShellCommand(), false},
+		{"new", agents.ShellCommand(), []string{"-c", "x"}, agents.ShellCommand(), false},
+		{"own command", []string{"/bin/sh", "-c", "exec sh -l"}, []string{"x"}, []string{"/bin/sh", "-c", "exec sh -l"}, false},
+	} {
+		sb := validStateSandbox()
+		sb.AgentArgs = tt.args
+		data, err := encodeState(sb, agentState{Command: tt.command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The second read is after a save of the first one.
+		for range 2 {
+			got, ag, err := parseState(data, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(ag.Command, tt.want) || !slices.Equal(got.AgentArgs, tt.args) {
+				t.Errorf("%s: command %q, arguments %q", tt.name, ag.Command, got.AgentArgs)
+			}
+			if w := strings.Join(got.Warnings, "\n"); strings.Count(w, "The shell now gets the agent arguments") != map[bool]int{true: 1}[tt.warn] || strings.Contains(w, "private") {
+				t.Errorf("%s: warnings %q", tt.name, w)
+			}
+			if data, err = encodeState(got, ag); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

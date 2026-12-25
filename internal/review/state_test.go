@@ -2,7 +2,11 @@ package review
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -234,5 +238,81 @@ func TestStateJSON(t *testing.T) {
 	var nilState *State
 	if nilState.Clone() != nil {
 		t.Error("Clone of nil is not nil")
+	}
+}
+
+// TestUndo puts older host files back after an apply: the changes wait for
+// an apply again, with no conflict, and the next start keeps them.
+func TestUndo(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for p, s := range map[string]string{"sub/a": "old", "same": "x", "other": "changed by the user"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	digest := func(s string) string { sum := sha256.Sum256([]byte(s)); return "sha256:" + hex.EncodeToString(sum[:]) }
+	file := func(s string) Record { return Record{Type: guestproto.ReviewFile, Guest: digest(s), Host: digest(s)} }
+	st := &State{Applied: map[string]Record{
+		"sub":   {Type: guestproto.ReviewDirectory, Guest: "dir", Host: "dir"},
+		"sub/a": file("new"),
+		"new/b": file("b"),
+		"new":   {Type: guestproto.ReviewDirectory, Guest: "dir", Host: "dir"},
+		"same":  file("x"),
+		"other": file("applied"),
+	}}
+	st.Base = map[string]Base{"sub/a": {Type: TypeFile, Digest: digest("new")}, "new": {Type: TypeDir, Digest: "dir", Made: true}}
+	was := &State{Base: map[string]Base{"new/b": {Digest: DigestAbsent, After: 7}}}
+	got, n, err := st.Undo(t.Context(), root, []string{"sub/a", "new/b", "same"}, was)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Errorf("Undo changed %d records", n)
+	}
+	for p, want := range map[string]string{"sub": "dir", "sub/a": digest("old"), "new/b": DigestAbsent, "new": DigestAbsent, "same": digest("x"), "other": digest("applied")} {
+		r := got.Applied[p]
+		undone := p == "sub/a" || p == "new/b" || p == "new"
+		if r.Host != want || r.Undone != undone {
+			t.Errorf("%s: record %+v, want the host digest %s", p, r, want)
+		}
+	}
+	for _, it := range got.PruneList() {
+		if it.Path == "sub/a" || it.Path == "new/b" || it.Path == "new" {
+			t.Errorf("the next start removes %s", it.Path)
+		}
+	}
+	if st.Applied["sub/a"].Undone || st.Base["sub/a"].Digest != digest("new") {
+		t.Error("Undo changed its receiver")
+	}
+	// The base is the record of before the apply, or the host version now.
+	if b := got.Base["sub/a"]; b.Type != TypeFile || b.Digest != digest("old") || b.Size != 3 {
+		t.Errorf("the base of a changed file is %+v", b)
+	}
+	if b := got.Base["new"]; b.Type != "" || b.Digest != DigestAbsent || !b.Made {
+		t.Errorf("the base of a removed folder is %+v", b)
+	}
+	if b := got.Base["new/b"]; b != was.Base["new/b"] {
+		t.Errorf("the base with a record of the older state is %+v", b)
+	}
+	if e := (guestproto.ReviewEntry{Path: "sub/a", Type: guestproto.ReviewFile}); got.Applied["sub/a"].syncable(&e) || !got.Applied["same"].syncable(&e) {
+		t.Error("the host version of an undone change replaces the file of the sandbox, or no version does")
+	}
+	// The way back: the host has the applied version again.
+	if err := os.WriteFile(filepath.Join(dir, "sub/a"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if back, n, err := got.Undo(t.Context(), root, []string{"sub/a"}, nil); err != nil || n != 1 || back.Applied["sub/a"].Undone || back.Base["sub/a"].Digest != digest("new") {
+		t.Errorf("the way back gives %+v, %d, %v", back.Applied["sub/a"], n, err)
+	}
+	if got, n, err := (*State)(nil).Undo(t.Context(), root, []string{"a"}, nil); got != nil || n != 0 || err != nil {
+		t.Errorf("Undo of no state gives %v, %d, %v", got, n, err)
 	}
 }

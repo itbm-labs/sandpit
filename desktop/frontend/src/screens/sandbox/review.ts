@@ -286,7 +286,7 @@ export function expectFor(changes: readonly api.ReviewChange[], paths: readonly 
 }
 
 /** applyRequest returns the ReviewApply of some paths. */
-export function applyRequest(changes: readonly api.ReviewChange[], paths: readonly string[], opts: { discard?: boolean; overwrite?: boolean } = {}): api.ReviewApply {
+export function applyRequest(changes: readonly api.ReviewChange[], paths: readonly string[], opts: { discard?: boolean; overwrite?: boolean; merge?: boolean } = {}): api.ReviewApply {
   const req: api.ReviewApply = { paths: [...paths], expect: expectFor(changes, paths) };
   if (opts.discard) {
     req.discard = true;
@@ -294,7 +294,48 @@ export function applyRequest(changes: readonly api.ReviewChange[], paths: readon
   if (opts.overwrite) {
     req.overwrite = true;
   }
+  if (opts.merge) {
+    req.merge = true;
+  }
   return req;
+}
+
+/** maxHiddenPaths is the largest number of ignored paths in a note. */
+const maxHiddenPaths = 3;
+
+/**
+ * hiddenNotes returns the notes about the changes that are not in the list:
+ * the Git data of the sandbox, and the changes in paths that .gitignore
+ * ignores. The paths come from the guest, so the notes have cleaned text.
+ */
+export function hiddenNotes(diff: api.ReviewDiff | null | undefined): string[] {
+  const out: string[] = [];
+  const git = diff?.git;
+  if (git) {
+    const has: string[] = [];
+    if (git.commits > 0) {
+      has.push(`${git.commits_unknown ? "at least " : ""}${plural(git.commits, "commit", "commits")}`);
+    } else if (git.commits_unknown) {
+      has.push("new Git data");
+    }
+    if (git.stash) {
+      has.push("a Git stash");
+    }
+    if (has.length > 0) {
+      out.push(`The sandbox has ${has.join(" and ")} in its private .git folder. Sandpit never copies Git data to the host.`);
+    }
+  }
+  const ignored = diff?.ignored;
+  if (ignored && ignored.changes > 0) {
+    const all = ignored.paths ?? [];
+    const paths = all.slice(0, maxHiddenPaths).map((p) => cleanText(p.path, 80));
+    const more = all.length - paths.length + ignored.more_paths;
+    out.push(
+      `${plural(ignored.changes, "change", "changes")} in ignored paths (${paths.join(", ")}${more > 0 ? ` and ${more} more` : ""}) ` +
+        `${ignored.changes === 1 ? "is" : "are"} not in the list. To see them, run sandpit diff with --ignored in a terminal on the host.`,
+    );
+  }
+  return out;
 }
 
 /** removedOver returns the removed folder over a path, or "". The daemon discards a file in such a folder only with the folder. */
@@ -388,6 +429,7 @@ const noteLabels: Record<string, string> = {
   "setuid-dropped": "Set-ID bit dropped",
   "host-code": "Host code",
   large: "Large",
+  "host-edited": "Host edited it too",
 };
 
 const noteHelp: Record<string, string> = {
@@ -396,6 +438,7 @@ const noteHelp: Record<string, string> = {
   "setuid-dropped": "Sandpit does not copy the set-user-ID or the set-group-ID bit.",
   "host-code": "Programs on your computer can run this file, for example a build tool or an editor. Read it before you apply it.",
   large: "The file is too large to show.",
+  "host-edited": "The file on your computer changed while the sandbox ran, before the sandbox wrote it. That change can be missing in the file of the sandbox.",
 };
 
 /** kindOf returns the label, the letter and the style of a kind of change. An unknown kind shows cleaned. */
@@ -558,7 +601,7 @@ export function parsePatch(text: string, maxLines = PatchPage, lengths: Readonly
     const mode = /^(old|new|new file|deleted file) mode ([0-7]{3,6})$/.exec(line);
     if (mode) {
       f[mode[1] === "old" || mode[1] === "deleted file" ? "oldMode" : "newMode"] = mode[2];
-    } else if (line.startsWith("Binary files ")) {
+    } else if (line.startsWith("Binary files ") || line === "GIT binary patch") {
       f.binary = true;
     }
   }

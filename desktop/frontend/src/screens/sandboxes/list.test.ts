@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { JobItem } from "../../lib/jobs.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
-import { applyView, bulkTargets, columnsFor, countStates, defaultView, isFiltered, jobMatches, type ListView, nextSort, toggleRange } from "./list.ts";
+import { applyView, bulkTargets, columnsFor, countStates, defaultView, dropColumns, isFiltered, jobMatches, type ListView, maxDrop, nextSort, toggleRange } from "./list.ts";
 
 function row(name: string, over: Record<string, unknown> = {}, cpu?: number): SandboxRow {
   return {
@@ -39,8 +39,8 @@ describe("the view of the sandbox list", () => {
     expect(names({ state: "running" })).toEqual(["api", "web-9", "web-10"]);
     expect(names({ state: "stopped" })).toEqual(["blog"]);
     expect(names({ state: "error" })).toEqual(["docs"]);
-    expect(countStates(rows)).toEqual({ all: 5, running: 3, stopped: 1, error: 1 });
-    expect(countStates([row("x", { state: "removing" })])).toEqual({ all: 1, running: 0, stopped: 0, error: 0 });
+    expect(countStates(rows)).toEqual({ all: 5, waiting: 0, running: 3, stopped: 1, error: 1 });
+    expect(countStates([row("x", { state: "removing" })])).toEqual({ all: 1, waiting: 0, running: 0, stopped: 0, error: 0 });
   });
 
   it("sorts by a column, and rows with no value come last", () => {
@@ -52,6 +52,27 @@ describe("the view of the sandbox list", () => {
     expect(names({ sort: "agent", down: true })).toEqual(["api", "blog", "docs", "web-10", "web-9"]);
   });
 
+  it("sorts by state: the agents that wait for the user come first, the longest wait at the top", () => {
+    const agent = (state: string, since = "2026-12-25T10:00:00Z") => ({ agent_status: { state, since, guess: false, source: "hook" } });
+    const all = [
+      row("a-stopped", { state: "stopped", ...agent("waiting-input") }),
+      row("b-idle", agent("idle")),
+      row("c-input", agent("waiting-input")),
+      row("d-permission", agent("waiting-permission", "2026-12-25T10:05:00Z")),
+      row("e-works", agent("working")),
+      row("f-failed", agent("failed")),
+      row("g-error", { state: "error" }),
+      row("h-permission", agent("waiting-permission", "2026-12-25T09:00:00Z")),
+      row("i-no-agent"),
+    ];
+    const order = (v: Partial<ListView>) => applyView(all, { ...defaultView, ...v }).map((r) => r.sandbox.name[0]).join("");
+    expect(order({ sort: "state" })).toBe("hdcfgebia");
+    expect(order({ sort: "state", down: true })).toBe("aibegfcdh");
+    expect(order({ state: "waiting" })).toBe("cdh");
+    expect(order({ query: "waits for permission" })).toBe("dh");
+    expect(countStates(all).waiting).toBe(3);
+  });
+
   it("turns the order with a second click, and starts numbers from the largest", () => {
     expect(nextSort(defaultView, "name")).toEqual({ sort: "name", down: true });
     expect(nextSort(defaultView, "cpu")).toEqual({ sort: "cpu", down: true });
@@ -60,9 +81,17 @@ describe("the view of the sandbox list", () => {
 
   it("leaves out columns in a narrow window", () => {
     expect(columnsFor(Infinity)).toEqual(["name", "agent", "folder", "backend", "state", "cpu", "memory"]);
-    expect(columnsFor(800)).toEqual(["name", "agent", "folder", "state", "cpu", "memory"]);
+    expect(columnsFor(900)).toEqual(["name", "agent", "folder", "state", "cpu", "memory"]);
     expect(columnsFor(700)).toEqual(["name", "agent", "folder", "state"]);
     expect(columnsFor(540)).toEqual(["name", "agent", "state"]);
+  });
+
+  it("removes more columns when the rest is too wide", () => {
+    const all = columnsFor(Infinity);
+    expect(dropColumns(all, 0)).toEqual(all);
+    expect(dropColumns(all, 1)).toEqual(["name", "agent", "folder", "state", "cpu", "memory"]);
+    expect(dropColumns(all, 2)).toEqual(["name", "agent", "folder", "state"]);
+    expect(dropColumns(all, maxDrop)).toEqual(["name", "agent", "state"]);
   });
 
   it("knows if it can hide a sandbox", () => {

@@ -7,22 +7,33 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # The licence of Copilot CLI allows redistribution only with a copy of its
 # LICENSE.md. The image keeps the LICENSE.md files of the npm packages, and
 # the build stops if one is missing.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 # The npm version of Copilot CLI. Change it only when you upgrade Sandpit.
 ARG COPILOT_VERSION=1.0.117
+# The integrity values of the npm packages (the "dist.integrity" field of the
+# registry). Sandpit makes this template from the packages with no Docker,
+# and checks each download against these values (templates/layer.go). This
+# Dockerfile does not read them: npm checks its downloads against the
+# registry. After a change of the version, run "make agent-pins".
+ARG COPILOT_INTEGRITY=sha512-MinXoLfGW1fmLNGNWo6AgVxqmMT/FTGYrKnNBlhjOwGLh8fjYfcIGMevr5tRR35C/LQwl3BXC5uz9ib3PidAog==
+ARG COPILOT_INTEGRITY_AMD64=sha512-Q6BeoEK6HMqWjKgeA1npVrGT4CCZeECRR2e1ifbSXNu0lZK+V+vUeFYisx+hJjXzH2GtNr2dy9OsP8ktq9vBsA==
+ARG COPILOT_INTEGRITY_ARM64=sha512-LvIfnFTJFVcwN6jwxwWh7Z5rxwYBwfjamKe+q6/Ho8xQubgWLDDSXyzLWnN1n8nssUs1xfOmaTSnVZvrytsOsg==
+# The npm version of detect-libc, the one dependency of the package.
+ARG COPILOT_DETECT_LIBC=2.1.2
+ARG COPILOT_DETECT_LIBC_INTEGRITY=sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -47,6 +58,7 @@ RUN set -eux; \
 # trusts the working folder, so that the folder-trust prompt does not
 # appear. The auto-updater and the client telemetry are off.
 LABEL io.sandpit.agent.name="copilot" \
+      io.sandpit.agent.version="${COPILOT_VERSION}" \
       io.sandpit.agent.command='["copilot","--yolo","--no-auto-update","--disable-client-telemetry"]' \
       io.sandpit.agent.services='["github","copilot"]' \
       io.sandpit.agent.rules='["api.github.com:443","**.githubcopilot.com:443","copilot-proxy.githubusercontent.com:443"]' \

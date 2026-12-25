@@ -57,6 +57,30 @@ async def test_info_and_lists(async_fake: Fake) -> None:
         assert info.value.status == 404
 
 
+async def test_checkpoints_and_forks(async_fake: Fake) -> None:
+    async with connect(async_fake.host) as sp:
+        made = await sp.wait((await sp.create_checkpoint("sdk-codex", {"name": "good"})).id)
+        assert made.kind == "checkpoint.create"
+        assert made.checkpoint
+        cp = made.checkpoint
+        assert (await sp.get_checkpoint("sdk-codex", "latest")).id == cp.id
+        diff = await sp.diff_checkpoint("sdk-codex", "good")
+        assert (diff.from_, diff.to) == (cp.id, "current")
+        restored = await sp.wait((await sp.restore_checkpoint("sdk-codex", "good", {"parts": ["disk"]})).id)
+        assert restored.checkpoint
+        assert restored.checkpoint.reason == "restore"
+        assert [c.reason for c in await sp.list_checkpoints("sdk-codex")] == ["manual", "restore"]
+        fork = await sp.wait((await sp.fork_sandbox("sdk-codex", {"name": "sdk-fork", "checkpoint": "good"})).id)
+        assert fork.sandbox
+        assert fork.sandbox.forked_from
+        assert fork.sandbox.forked_from.checkpoint == cp.id
+        await sp.wait((await sp.remove_sandbox("sdk-fork", force=True)).id)
+        assert (await sp.remove_checkpoint("sdk-codex", "good")).id == cp.id
+        with pytest.raises(SandpitError) as info:
+            await sp.get_checkpoint("sdk-codex", "good")
+        assert is_not_found(info.value)
+
+
 async def test_create_and_wait(async_fake: Fake) -> None:
     async with connect(async_fake.host) as sp:
         op = await sp.create_sandbox({"agent": "shell", "mode": "mountless", "name": "sdk-async-1"})

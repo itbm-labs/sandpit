@@ -113,7 +113,7 @@ func guestSpeaks(conn net.Conn, br *bufio.Reader, wait time.Duration) bool {
 func (f *flow) dialSilent(conn net.Conn, br *bufio.Reader, name string, dst netip.Addr, port uint16, end time.Time) (early *earlyDial, first speaker, httpRules bool) {
 	req := policy.Request{Sandbox: f.sb.Name, Host: name, IP: dst, Port: port}
 	d := f.g.opts.Policy.Decide(f.ctx, req)
-	if d.Action != policy.Allow || f.needsIntercept(name, port, d) {
+	if d.Action != policy.Allow || f.needsIntercept(name, dst, port, d) {
 		return nil, noSpeaker, d.HTTPRules
 	}
 	u := &upstream{host: name, ip: dst, port: port, tls: true, dec: d}

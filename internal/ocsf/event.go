@@ -27,6 +27,7 @@ var eventTypes = []string{
 	events.TypeAlert,
 	events.TypeOperation,
 	events.TypePortState,
+	events.TypePortListen,
 	events.TypeSSHSignature,
 	events.TypeReview,
 	events.TypeOAuthBrowser,
@@ -39,6 +40,8 @@ var eventTypes = []string{
 	events.TypeOrgPolicy,
 	events.TypeDisplayConnected,
 	events.TypeDisplayDisconnected,
+	events.TypeAgentState,
+	events.TypeNotification,
 }
 
 // EventTypes returns the event types that FromEvent maps, in a fixed
@@ -141,8 +144,10 @@ var alertSeverity = map[string]int{
 	events.AlertOrgPolicy:        severityHigh,
 	events.AlertGitHookRestored:  severityMedium,
 	events.AlertGitConfig:        severityMedium,
+	events.AlertHostFile:         severityMedium,
 	events.AlertDiskLimit:        severityMedium,
 	events.AlertMemoryLimit:      severityMedium,
+	events.AlertHostDisk:         severityMedium,
 }
 
 // alertTitles are the finding titles of the alert kinds. Another kind
@@ -151,10 +156,13 @@ var alertTitles = map[string]string{
 	events.AlertCredentialMisuse: "Credential misuse",
 	events.AlertGitHookRestored:  "Git hook restored",
 	events.AlertGitConfig:        "Git configuration",
+	events.AlertHostFile:         "Workspace file that runs on the host",
 	events.AlertHardLink:         "Hard link in the workspace",
 	events.AlertNetworkFolder:    "Network folder",
 	events.AlertDiskLimit:        "Disk limit",
 	events.AlertDiskUsage:        "Disk use near the limit",
+	events.AlertHostDisk:         "Little disk space on the host",
+	events.AlertMemoryUsage:      "Memory use near the limit",
 	events.AlertMemoryLimit:      "Memory limit",
 	events.AlertOAuthNeedsLogin:  "OAuth login needed",
 	events.AlertOrgPolicy:        "Organisation policy",
@@ -163,6 +171,7 @@ var alertTitles = map[string]string{
 	events.AlertDriverPlugin:     "Driver plug-in failure",
 	events.AlertAuthBlocked:      "Authentication blocked",
 	events.AlertCredentialRate:   "Credential rate limit",
+	events.AlertUsageBudget:      "Usage budget",
 
 	events.AlertCredentialRejected: "Credential refused by a server",
 	events.AlertOwnCredential:      "Credential that is not from the gateway",

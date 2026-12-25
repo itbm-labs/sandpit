@@ -12,11 +12,11 @@ const baseBytes = 1_533_542_400;
 /** ticks is the number of progress events of a phase. */
 const ticks = 4;
 
-const buildSteps = [
-  "#5 [1/4] FROM ghcr.io/itbm-labs/sandpit/base:1",
-  "#6 [2/4] RUN curl -fsSL https://downloads.example/agent.tar.gz -o /tmp/agent.tar.gz",
-  "#7 [3/4] RUN tar -xzf /tmp/agent.tar.gz -C /opt/agent",
-  "#8 [4/4] COPY entrypoint.sh /usr/local/bin/",
+const buildTexts = [
+  "using the base image ghcr.io/itbm-labs/sandpit/base:1-docker (4f2a9c1e07b3)",
+  "downloading the files of the agent (62 MiB)",
+  "unpacking 1 layer",
+  "building the disk (6 layers, 1.6 GiB)",
 ];
 
 /** JobHost is the part of the mock that the jobs need. */
@@ -70,11 +70,10 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
       phase: (job.phases?.[0] ?? "create") as Job["phase"],
       done_bytes: 0,
       total_bytes: 0,
-      step: 0,
-      steps: 0,
       started: false,
       reused: false,
       cancelling: false,
+      continue: false,
       started_at: h.now(),
       ...job,
     };
@@ -101,25 +100,15 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
     const phases = [...(job.phases ?? [])];
     const phase = (n: number) => {
       job.phase = phases[n];
-      job.step = 0;
-      job.steps = 0;
       job.done_bytes = 0;
       job.total_bytes = 0;
       job.detail = "";
-      let lines: string[] = [];
-      if (job.phase === "build") {
-        const id = h.nextID("build");
-        lines = [];
-        h.state().builds.push({ info: { id, request: { context: "", dockerfile: "", tag: "", build_args: null, official: job.official ?? "" }, started_at: h.now(), done: false, exit_code: 0, cancelled: false }, lines });
-        job.build = id;
-      }
       send(job);
       const tick = (i: number) => {
         if (!running(job)) {
           return;
         }
         if (job.cancelling) {
-          stopBuild(job, "the build was cancelled");
           end(job, "cancelled");
           return;
         }
@@ -131,7 +120,6 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
         const fail = st.jobError;
         if (fail && i === ticks / 2 && (fail.phase === job.phase || n === phases.length - 1)) {
           st.jobError = null;
-          stopBuild(job, fail.message);
           end(job, "failed", { code: fail.code, message: fail.message, hint: fail.hint });
           return;
         }
@@ -149,11 +137,7 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
           job.done_bytes = Math.round((baseBytes * i) / ticks);
           job.detail = `downloading ${job.kind === "pull" ? job.template : baseImage}`;
         } else if (job.phase === "build") {
-          job.step = i;
-          job.steps = ticks;
-          job.detail = buildSteps[i - 1];
-          lines.push(buildSteps[i - 1]);
-          emit("sandpit:build", { id: job.build, lines: [buildSteps[i - 1]], first: lines.length - 1, done: false, exit_code: 0 });
+          job.detail = buildTexts[i - 1];
         } else {
           job.detail = i < ticks ? "preparing the file system" : "starting the sandbox";
         }
@@ -164,23 +148,11 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
     };
     phase(0);
   };
-  const stopBuild = (job: Job, error: string) => {
-    const b = h.state().builds.find((x) => x.info.id === job.build);
-    if (b && !b.info.done) {
-      Object.assign(b.info, { done: true, cancelled: job.cancelling, exit_code: 1, error });
-      emit("sandpit:build", { id: b.info.id, first: b.lines.length, done: true, exit_code: 1, error });
-    }
-  };
   const endPhase = (job: Job) => {
     if (job.phase === "download") {
       const ref = job.kind === "pull" ? (job.template ?? "") : baseImage;
       addTemplate(ref, ref === baseImage ? "shell" : undefined, baseBytes);
     } else if (job.phase === "build") {
-      const b = h.state().builds.find((x) => x.info.id === job.build);
-      if (b) {
-        b.info.done = true;
-        emit("sandpit:build", { id: b.info.id, first: b.lines.length, done: true, exit_code: 0 });
-      }
       addTemplate(job.template ?? "", job.agent, baseBytes + 210_000_000);
     }
   };
@@ -235,32 +207,15 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
     if (req.workspace && !st.recentFolders.includes(req.workspace)) {
       st.recentFolders.unshift(req.workspace);
     }
-    const begin = () => {
-      if (!old) {
-        h.state().sandboxes.push(sb);
-        h.setSandboxState(sb, "creating");
-      }
-      job.sandbox = sb.id;
-      job.name = sb.name;
-    };
-    if (phases.length === 1 || !official) {
-      // The daemon downloads a template that is not an official one in
-      // the create operation, so it has the sandbox from the start.
-      begin();
-      send(job);
+    // The daemon makes the template in the create operation, so it has the
+    // sandbox from the start.
+    if (!old) {
+      st.sandboxes.push(sb);
+      h.setSandboxState(sb, "creating");
     }
-    const watch = () => {
-      if (job.sandbox || !running(job)) {
-        return;
-      }
-      if (job.phase === "create") {
-        begin();
-        send(job);
-        return;
-      }
-      h.later(0, watch);
-    };
-    watch();
+    job.sandbox = sb.id;
+    job.name = sb.name;
+    send(job);
     const drop = () => {
       if (!running(job)) {
         if (job.state !== "succeeded" && job.sandbox && !old) {
@@ -274,9 +229,6 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
     };
     drop();
     run(job, () => {
-      if (!job.sandbox) {
-        begin();
-      }
       if (network && !old) {
         h.addNetworkRule(sb, network);
       }

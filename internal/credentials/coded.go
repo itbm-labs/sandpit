@@ -171,6 +171,7 @@ func (v *Values) ScrubHost(resp *http.Response, bound bool) error {
 		failResponse(resp)
 		return nil
 	}
+	v.sealResponse(resp)
 	m, repl := v.scrubPairs()
 	if m == nil {
 		return nil

@@ -50,6 +50,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"time"
@@ -245,6 +246,14 @@ const (
 	// does not have the credential of the gateway, while the setting
 	// credentials.only_injected is on.
 	RuleOnlyInjected = "builtin:only-injected"
+	// RuleCredentialHost denies a request that sends the placeholder of a
+	// credential to another host of its provider. The gateway makes this
+	// decision after the policy.
+	RuleCredentialHost = "builtin:credential-host"
+	// RuleUsageBudget denies a request to a model API of a sandbox that
+	// used its budget (usage.budget in the settings, or the budget of the
+	// sandbox).
+	RuleUsageBudget = "builtin:usage-budget"
 )
 
 // Rule is one policy rule.
@@ -436,6 +445,11 @@ func (e *Engine) Preset() Preset { return e.impl.preset() }
 // preset, or when p is wider than its maximum preset.
 func (e *Engine) SetPreset(p Preset) error { return e.impl.setPreset(p) }
 
+// PresetSaved tells if the policy file has a preset. With no preset in the
+// file, the engine uses balanced, and SetPreset(PresetBalanced) writes the
+// choice of the user.
+func (e *Engine) PresetSaved() bool { return e.impl.presetSaved() }
+
 // PresetVersion is the version of the balanced preset file.
 func (e *Engine) PresetVersion() string { return presetVersion() }
 
@@ -519,3 +533,8 @@ func NewExecHook(path string, timeout time.Duration) DecisionHook { return newEx
 // HookOutput as JSON from the response. A failure, a timeout or bad output
 // means abstain. The default timeout is 2 seconds.
 func NewHTTPHook(url string, timeout time.Duration) DecisionHook { return newHTTPHook(url, timeout) }
+
+// LogHook returns h with a warning in log when h fails, because a hook that
+// fails only abstains, and the user does not see why. It writes at most one
+// line in a minute. The line has no path and no query string of a request.
+func LogHook(h DecisionHook, log *slog.Logger) DecisionHook { return newLogHook(h, log) }

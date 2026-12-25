@@ -420,3 +420,57 @@
 .spark-tip.end {
   margin: 0 -8px 0 0;
 }
+
+/* The Logs tab. */
+
+.logs-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.logs-tab p {
+  margin: 0;
+}
+
+.logs-tab .grow {
+  flex: 1;
+}
+
+.logs-search {
+  flex: 0 1 240px;
+}
+
+.logs-box {
+  height: calc(100vh - 290px);
+  min-height: 200px;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.logs-line {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-height: 1.5em;
+}
+
+.logs-source {
+  flex: 0 0 48px;
+}
+
+.logs-time {
+  flex: none;
+  white-space: nowrap;
+}
+
+.logs-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

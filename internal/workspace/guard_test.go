@@ -192,6 +192,41 @@ func mode(t *testing.T, p string) os.FileMode {
 	return fi.Mode()
 }
 
+// TestGitGuardCheckNow checks that a check on request needs no timer: the user
+// can run Git on the host as soon as a session ended.
+func TestGitGuardCheckNow(t *testing.T) {
+	gd := fakeGitDir(t)
+	oldI, oldD := guardInterval, guardDebounce
+	guardInterval, guardDebounce = time.Hour, time.Hour
+	t.Cleanup(func() { guardInterval, guardDebounce = oldI, oldD })
+	log := &alertLog{}
+	g := NewGuard(GuardConfig{Dirs: []string{gd}, Alert: log.add})
+	hook := filepath.Join(gd, "hooks", "post-checkout")
+
+	// With no Run, there is nothing to wait for.
+	g.CheckNow(t.Context())
+	t.Run("running", func(t *testing.T) {
+		log.run(t, g)
+		for range 3 {
+			if err := os.WriteFile(hook, []byte("#!/bin/sh\nevil\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			g.CheckNow(t.Context())
+			if _, err := os.Lstat(hook); !os.IsNotExist(err) {
+				t.Fatalf("the new hook stays: %v", err)
+			}
+			if as := log.take(); len(as) != 1 || !hookAlert("post-checkout", "removed")(as[0]) {
+				t.Fatalf("alerts %+v", as)
+			}
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		g.CheckNow(ended)
+	})
+	// After the end of Run, it returns too.
+	g.CheckNow(t.Context())
+}
+
 func TestGitGuardHooks(t *testing.T) {
 	gd := fakeGitDir(t)
 	hooks := filepath.Join(gd, "hooks")

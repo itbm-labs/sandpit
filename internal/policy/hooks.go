@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/realpath"
@@ -25,6 +27,10 @@ const (
 	defaultHookTimeout = 2 * time.Second
 	maxHookOutput      = 64 << 10
 	maxHookReason      = 200
+	// hookLogEvery is the shortest time between two log lines about the
+	// failures of one hook. The guest starts the connections, so it must
+	// not be able to fill the log.
+	hookLogEvery = time.Minute
 )
 
 // PhaseDNS is a decision for a DNS query of the sandbox (see
@@ -142,6 +148,57 @@ func runHook(ctx context.Context, h DecisionHook, req Request) (a Action, reason
 	return a, safeText(reason, maxHookReason)
 }
 
+// logHook is a hook that writes its failures to the log of the daemon.
+type logHook struct {
+	DecisionHook
+	log *slog.Logger
+	now func() time.Time
+
+	mu     sync.Mutex
+	last   time.Time
+	failed int
+}
+
+func newLogHook(h DecisionHook, log *slog.Logger) *logHook {
+	return &logHook{DecisionHook: h, log: log, now: time.Now}
+}
+
+func (h *logHook) Decide(ctx context.Context, req Request) (Action, error) {
+	a, _, err := h.decideReason(ctx, req)
+	return a, err
+}
+
+func (h *logHook) decideReason(ctx context.Context, req Request) (a Action, reason string, err error) {
+	if rh, ok := h.DecisionHook.(reasonHook); ok {
+		a, reason, err = rh.decideReason(ctx, req)
+	} else {
+		a, err = h.DecisionHook.Decide(ctx, req)
+	}
+	// A connection that the guest closed is not a failure of the hook.
+	if err != nil && ctx.Err() == nil {
+		h.report(err)
+	}
+	return a, reason, err
+}
+
+// report writes one log line for the failures since the last line.
+func (h *logHook) report(err error) {
+	h.mu.Lock()
+	h.failed++
+	n, now := h.failed, h.now()
+	if !h.last.IsZero() && now.Sub(h.last) < hookLogEvery {
+		h.mu.Unlock()
+		return
+	}
+	h.last, h.failed = now, 0
+	h.mu.Unlock()
+	hint := "Run the program by hand with the JSON of a decision on its standard input, or examine the endpoint. A hook must answer in its timeout."
+	if errors.Is(err, errUnsafeHook) {
+		hint = HookFileHint
+	}
+	h.log.Warn("decision hook failed, so it did not decide", "hook", h.Name(), "error", safeText(err.Error(), 500), "failures", n, "hint", hint)
+}
+
 func hookInput(req Request) HookInput {
 	in := HookInput{
 		Sandbox: req.Sandbox,
@@ -216,6 +273,9 @@ func (h *execHook) decideReason(ctx context.Context, req Request) (Action, strin
 	cmd.Env = HookEnv("SANDPIT_HOOK=decision")
 	cmd.WaitDelay = 100 * time.Millisecond
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("no decision in %s", h.timeout)
+		}
 		return "", "", fmt.Errorf("decision hook %s: %w", h.name, err)
 	}
 	return parseHookOutput(out.Bytes())
@@ -385,6 +445,14 @@ func (h *httpHook) decideReason(ctx context.Context, req Request) (Action, strin
 	hr.Header.Set("User-Agent", "sandpit-decision-hook")
 	resp, err := h.client.Do(hr)
 	if err != nil {
+		// Only the cause: the URL can have credentials or a token.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("no decision in %s", h.timeout)
+		}
 		return "", "", fmt.Errorf("decision hook %s: %w", h.name, err)
 	}
 	defer resp.Body.Close()

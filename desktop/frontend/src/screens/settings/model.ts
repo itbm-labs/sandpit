@@ -90,6 +90,8 @@ export interface DefaultsForm {
   cpus: string;
   memory: string;
   disk: string;
+  /** agentConfig shares the configuration of the user for the agents. */
+  agentConfig: boolean;
 }
 
 /** defaultsForm makes the form from the settings of the daemon. */
@@ -99,6 +101,7 @@ export function defaultsForm(s: api.DaemonSettings): DefaultsForm {
     cpus: cpuText(s.resources?.cpus),
     memory: gibText(s.resources?.memory_bytes),
     disk: gibText(s.resources?.disk_bytes),
+    agentConfig: s.agent_config === "share",
   };
 }
 
@@ -120,6 +123,9 @@ export function defaultsUpdate(s: api.DaemonSettings, f: DefaultsForm): { update
   const u: api.DaemonSettingsUpdate = {};
   if (f.backend !== (s.backend || "auto")) {
     u.backend = f.backend;
+  }
+  if (f.agentConfig !== (s.agent_config === "share")) {
+    u.agent_config = (f.agentConfig ? "share" : "off") as api.DaemonSettingsUpdateAgentConfig;
   }
   const r: api.Resources = {};
   if (cpus.cpus !== (s.resources?.cpus ?? 0)) {
@@ -178,10 +184,22 @@ export function parseTimeout(text: string): { seconds: number; problem: string }
   return { seconds: Number(t), problem: "" };
 }
 
-/** editorBase returns the command name of an editor path, as the Go side does. */
+/**
+ * otherPrograms are the program files of editors whose name is different
+ * from the name of the editor, as in the table of the Go package editor.
+ */
+const otherPrograms = new Map([
+  ["code - insiders.exe", "code-insiders"],
+  ["vscodium.exe", "codium"],
+  ["devin.exe", "windsurf"],
+  ["devin-desktop", "windsurf"],
+]);
+
+/** editorBase returns the editor name of an editor path, as the Go side does. */
 export function editorBase(path: string): string {
   const base = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
-  return /\.exe$/i.test(base) ? base.slice(0, -4).toLowerCase() : base;
+  const exe = /\.exe$/i.test(base);
+  return otherPrograms.get(exe ? base.toLowerCase() : base) ?? (exe ? base.slice(0, -4).toLowerCase() : base);
 }
 
 /**

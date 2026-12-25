@@ -470,8 +470,8 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	}
 	// The driver sets the Docker flags of gVisor. The spec keeps its own.
 	if want := []string{"--iptables=false", "--ip6tables=false", "--mtu=1500"}; !slices.Equal(g.DockerArgs, want) ||
-		!g.DockerSNAT || !g.DockerLegacyIPTables {
-		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables)
+		!g.DockerSNAT || !g.DockerLegacyIPTables || !g.DockerAnnounce {
+		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v, announce %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables, g.DockerAnnounce)
 	}
 	if spec.Guest.DockerArgs != nil || spec.Guest.DockerSNAT {
 		t.Errorf("writeGuestFiles changed the spec: %+v", spec.Guest)
@@ -483,7 +483,7 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	}
 	raw, _ = os.ReadFile(filepath.Join(gf, vmmconf.GuestConfigFile))
 	g = guestproto.Config{}
-	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables {
+	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables || g.DockerAnnounce {
 		t.Errorf("guest config with no Docker = %+v (%v)", g, err)
 	}
 	if err := writeGuestFiles(gf, spec); err != nil {
@@ -581,6 +581,43 @@ func TestMakeShadowMountPoints(t *testing.T) {
 	spec.Shadows = []backend.Shadow{{GuestPath: "/work/file"}}
 	if err := makeShadowMountPoints(spec); err == nil {
 		t.Error("makeShadowMountPoints accepted a file")
+	}
+}
+
+// The mount point and the data of a shadow file are files. The data stays at
+// the next start.
+func TestShadowFileData(t *testing.T) {
+	ws, data := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, ".env"), []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := &backend.Spec{
+		Mounts: []backend.Mount{{Source: ws, Destination: "/work"}},
+		Shadows: []backend.Shadow{
+			{GuestPath: "/work/.env", HostDir: filepath.Join(data, "shadow/0"), File: true},
+			{GuestPath: "/work/config/new.env", HostDir: filepath.Join(data, "shadow/1"), File: true},
+		},
+	}
+	want := ""
+	for range 2 {
+		if err := prepareData(data, spec); err != nil {
+			t.Fatal(err)
+		}
+		if err := makeShadowMountPoints(spec); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(spec.Shadows[0].HostDir); err != nil || string(b) != want {
+			t.Errorf("the data = %q, %v; want %q", b, err, want)
+		}
+		want = "OWN"
+		if err := os.WriteFile(spec.Shadows[0].HostDir, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, want := range map[string]string{".env": "SECRET", "config/new.env": ""} {
+		if b, err := os.ReadFile(filepath.Join(ws, p)); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", p, b, err, want)
+		}
 	}
 }
 
@@ -735,7 +772,7 @@ func TestFindRunsc(t *testing.T) {
 		t.Fatalf("findRunsc with fallbacks = %q, %v", p, err)
 	}
 	runscFallbacks = []string{filepath.Join(dir, "none")}
-	if _, err := d.findRunsc(); err == nil || !strings.Contains(err.Error(), "gvisor.dev") {
+	if _, err := d.findRunsc(); !errors.Is(err, runscpath.ErrNotInstalled) || !strings.Contains(err.Error(), "sandpit doctor") {
 		t.Fatalf("findRunsc with no runsc: %v", err)
 	}
 	// A runsc in PATH with no sidecar folder, for example an older gVisor

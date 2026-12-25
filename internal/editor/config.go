@@ -41,6 +41,9 @@ type Files struct {
 	// KnownHosts is the known_hosts file with the host keys of the
 	// sandboxes.
 	KnownHosts string
+	// CLI is the absolute path of the sandpit program for RenderWildcards.
+	// Empty: the program of an entry.
+	CLI string
 	// GOOS is the operating system of the ssh program. It selects the form
 	// of the paths and of the ProxyCommand. Empty: runtime.GOOS.
 	GOOS string
@@ -331,6 +334,82 @@ func RenderBlocks(f Files, entries []Entry) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// wildcardUser is the SSH user of the blocks of RenderWildcards: the agent
+// user of the templates. The block of a sandbox has the user of the sandbox.
+const wildcardUser = "agent"
+
+// RenderWildcards returns the Host blocks for the sandboxes that have no
+// block of their own in entries: one block for each daemon of entries, and
+// one for the local daemon. So ssh connects to a new sandbox before the user
+// runs sandpit editor again. It returns nil on Windows, and when it knows no
+// path of the sandpit program. The block of the local daemon is:
+//
+//	Host *.sandpit "!*'*"
+//	  User agent
+//	  ProxyCommand "/usr/local/bin/sandpit" --host "local" editor proxy --alias -- '%h'
+//	  UserKnownHostsFile "/home/me/.config/sandpit/ssh/known_hosts"
+//	  ...
+//
+// The other options are those of RenderBlocks. ssh takes the first value of
+// each option, so these blocks must come after the blocks of the sandboxes.
+// "sandpit editor proxy" writes the host key of the sandbox before ssh reads
+// it.
+//
+// ssh gives the ProxyCommand to a shell, and puts the host name that it got
+// in the place of %h. A host name can come from other people, for example
+// from the URL of a Git submodule, and earlier versions of ssh take each
+// character in it. In single quotes, only a single quote has a meaning for a
+// shell, and the pattern !*'* excludes each name with one. The cmd.exe of
+// Windows knows no single quotes.
+func RenderWildcards(f Files, entries []Entry) ([]byte, error) {
+	goos := f.goos()
+	if goos == "windows" || len(entries) == 0 && f.CLI == "" {
+		return nil, nil
+	}
+	if err := checkFilePath(f.KnownHosts, goos); err != nil {
+		return nil, err
+	}
+	// The CLI of each daemon, and the daemons in the order of the blocks.
+	// The local daemon is the last one, because its pattern takes all the
+	// aliases.
+	cli := map[string]string{}
+	hosts := []string{}
+	for _, e := range entries {
+		if err := checkEntry(e, goos); err != nil {
+			return nil, err
+		}
+		if cli[e.Host] == "" && e.Host != "" {
+			hosts = append(hosts, e.Host)
+		}
+		cli[e.Host] = e.CLI
+	}
+	if f.CLI != "" {
+		cli[""] = f.CLI
+	} else if cli[""] == "" {
+		cli[""] = entries[0].CLI
+	}
+	if err := checkProgramPath(cli[""], goos); err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	for _, host := range append(hosts, "") {
+		pattern, name := "*"+Suffix, host
+		if host == "" {
+			name = LocalHost
+		} else {
+			pattern = "*." + hostLabel(host) + "-" + shortHash("host", host) + Suffix
+		}
+		fmt.Fprintf(&b, "\nHost %s \"!*'*\"\n", pattern)
+		fmt.Fprintf(&b, "  User %s\n", wildcardUser)
+		fmt.Fprintf(&b, "  ProxyCommand %s --host %s editor proxy --alias -- '%%h'\n", proxyQuote(cli[host]), proxyQuote(name))
+		fmt.Fprintf(&b, "  UserKnownHostsFile \"%s\"\n", f.KnownHosts)
+		for _, opt := range fixedOptions {
+			fmt.Fprintf(&b, "  %s\n", opt)
+		}
+	}
+	return b.Bytes(), nil
+}
+
 // fixedOptions are the options of each Host block after
 // UserKnownHostsFile. They make ssh check the pinned host key, offer no
 // key or password, and forward no agent and no X11 display.
@@ -384,7 +463,10 @@ func ParseConfig(data []byte) ([]Entry, error) {
 		switch strings.ToLower(key) {
 		case "host":
 			flush()
-			if blocks++; blocks > MaxEntries {
+			if !strings.HasPrefix(val, "*") {
+				blocks++ // not a block of RenderWildcards
+			}
+			if blocks > MaxEntries {
 				return nil, fmt.Errorf("the SSH configuration of sandpit editor has more than %d sandboxes", MaxEntries)
 			}
 			cur = &Entry{Alias: val}

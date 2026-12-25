@@ -47,6 +47,8 @@ func TestSSHEditor(t *testing.T) {
 		{"named code", both, "code", "code", "/fake/bin/code", true, false},
 		{"named cursor", onlyCursor, "cursor", "cursor", "/fake/bin/cursor", true, false},
 		{"named code is missing", onlyCursor, "code", "", "", false, true},
+		{"named windsurf with its new command", &Opener{LookPath: pathOf("devin-desktop"), Stat: statOf("/fake/bin/devin-desktop"), Getenv: noEnv, GOOS: "linux"}, "windsurf", "windsurf", "/fake/bin/devin-desktop", true, false},
+		{"absolute path of the new command", &Opener{LookPath: pathOf(), Stat: statOf("/opt/x/devin-desktop"), Getenv: noEnv, GOOS: "linux"}, "/opt/x/devin-desktop", "windsurf", "/opt/x/devin-desktop", true, false},
 		{"zed cannot use SSH", both, "zed", "", "", false, false},
 		{"absolute path of code", both, "/opt/x/code", "code", "/opt/x/code", true, false},
 		{"absolute path of zed", both, "/opt/x/zed", "", "", false, false},

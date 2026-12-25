@@ -1,0 +1,226 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/itbm-labs/sandpit/main/internal/envfile/sandpit.schema.json",
+  "title": "Sandpit environment file (sandpit.yaml)",
+  "description": "The sandboxes of a project. See docs/environment-files.md of Sandpit.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {"description": "The version of the format. It must be 1.", "const": 1},
+    "args": {
+      "description": "Arguments of the file. A value of the file uses one with ${args.NAME}. Give a value with --arg NAME=VALUE.",
+      "type": ["object", "null"],
+      "maxProperties": 32,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+      "additionalProperties": {
+        "oneOf": [
+          {"description": "The default value.", "type": ["string", "number", "boolean", "null"]},
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "default": {"description": "The value with no --arg. Without it, the user must give a value.", "type": ["string", "number", "boolean", "null"]},
+              "description": {"description": "What the argument is.", "type": "string"}
+            }
+          }
+        ]
+      }
+    },
+    "mcp": {
+      "description": "The MCP servers of the agents.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {"servers": {"type": ["array", "null"], "maxItems": 32, "items": {"$ref": "#/definitions/mcpServer"}}}
+    },
+    "sandboxes": {
+      "description": "The sandboxes, by a key that you select. Use the key with sandpit env up KEY.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 16,
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]{0,30}$"},
+      "additionalProperties": {"$ref": "#/definitions/sandbox"}
+    }
+  },
+  "definitions": {
+    "texts": {"type": ["array", "null"], "items": {"type": ["string", "number", "boolean"]}},
+    "textMap": {"type": ["object", "null"], "additionalProperties": {"type": ["string", "number", "boolean", "null"]}},
+    "resources": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "cpus": {"description": "The number of CPUs.", "type": ["integer", "string"], "minimum": 0, "maximum": 1024},
+        "memory": {"description": "The memory, for example 8GiB.", "type": "string"},
+        "disk": {"description": "The disk, for example 40GiB.", "type": "string"}
+      }
+    },
+    "sandbox": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "agent": {"description": "The agent, for example claude, codex or shell. The default is the key of the entry.", "type": "string"},
+        "name": {"description": "The sandbox name. The default is <agent>-<folder>.", "type": "string"},
+        "workspace": {"description": "The workspace folder. The default is the folder of the file.", "type": "string"},
+        "mode": {"description": "How the sandbox gets the workspace. The default is direct.", "enum": ["direct", "clone", "mountless", "review"]},
+        "template": {"description": "slim, docker, full or a template image.", "type": "string"},
+        "devcontainer": {"description": "Use the devcontainer.json file of the workspace (true), or the file at this path.", "type": ["boolean", "string", "null"]},
+        "backend": {"description": "auto, gvisor, libkrun, vz, microvm, openvmm or the name of a driver plug-in.", "type": "string"},
+        "resources": {"description": "The limits of the sandbox.", "$ref": "#/definitions/resources"},
+        "mounts": {
+          "description": "More host folders for the sandbox.",
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "target"],
+            "properties": {
+              "source": {"description": "The host path.", "type": "string"},
+              "target": {"description": "The absolute path in the sandbox.", "type": "string"},
+              "read_only": {"type": "boolean"}
+            }
+          }
+        },
+        "caches": {"description": "Package caches that the sandbox shares with the other sandboxes of the project. Read docs/package-caches.md first: a cache can bring a changed package from one sandbox to another.", "type": "array", "items": {"enum": ["npm", "pip", "uv", "go", "cargo", "maven", "gradle"]}},
+        "shadows": {"description": "Workspace paths that get a folder or a file on the disk of the sandbox, for example node_modules or .env:file, or a pattern such as .env*.", "$ref": "#/definitions/texts"},
+        "caches": {
+          "description": "Package caches that the sandbox shares with the other sandboxes of the project. Not in mountless mode.",
+          "type": ["array", "null"],
+          "items": {"enum": ["npm", "pip", "uv", "go", "cargo", "maven", "gradle"]}
+        },
+        "env": {"description": "Environment variables. Do not put a secret here: use secrets.", "$ref": "#/definitions/textMap"},
+        "agent_args": {"description": "Arguments of the agent.", "$ref": "#/definitions/texts"},
+        "ports": {"description": "Published ports, for example 8080:3000.", "$ref": "#/definitions/texts"},
+        "network": {
+          "description": "Network rules of the sandbox.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "allow": {"description": "Hosts that the sandbox can connect to, for example registry.npmjs.org.", "$ref": "#/definitions/texts"},
+            "groups": {"description": "Groups of hosts that the sandbox can connect to, for example playwright.", "$ref": "#/definitions/texts"},
+            "deny": {"description": "Hosts that the sandbox cannot connect to.", "$ref": "#/definitions/texts"},
+            "http": {
+              "description": "Rules for HTTP requests.",
+              "type": ["array", "null"],
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["hosts"],
+                "properties": {
+                  "decision": {"enum": ["allow", "deny"]},
+                  "hosts": {"$ref": "#/definitions/texts"},
+                  "methods": {"$ref": "#/definitions/texts"},
+                  "paths": {"$ref": "#/definitions/texts"}
+                }
+              }
+            }
+          }
+        },
+        "secrets": {
+          "description": "Secrets of the sandbox. The file never has a value.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "require": {"description": "Names of secrets that must exist.", "$ref": "#/definitions/texts"},
+            "custom": {
+              "description": "Custom secrets, by name. env up asks for the values.",
+              "type": ["object", "null"],
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "host": {"description": "The host that gets the value.", "type": "string"},
+                  "hosts": {"description": "The hosts that get the value, in place of host.", "$ref": "#/definitions/texts"},
+                  "in": {
+                    "description": "The places of a request where the value goes. The default is header.",
+                    "type": ["array", "null"],
+                    "items": {"enum": ["header", "query", "body"]}
+                  },
+                  "env": {"description": "The variables that get the placeholder.", "$ref": "#/definitions/texts"},
+                  "prefix": {"description": "The start of the placeholder.", "type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "ssh_agent": {
+          "description": "SSH agent forwarding.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "keys": {"description": "The keys: a SHA256 fingerprint, the path of a public key file or the comment of a key.", "$ref": "#/definitions/texts"},
+            "confirm": {"description": "Ask before each signature. The default is true.", "type": "boolean"}
+          }
+        },
+        "display": {"description": "A virtual screen: true, or a size such as 1920x1080.", "type": ["boolean", "string", "null"]},
+        "kits": {
+          "description": "The kits of the sandbox.",
+          "type": ["array", "null"],
+          "items": {
+            "type": ["object", "string"],
+            "additionalProperties": false,
+            "required": ["ref"],
+            "properties": {
+              "ref": {"description": "A registry reference, a kit folder or a Git URL.", "type": "string"},
+              "args": {"$ref": "#/definitions/textMap"}
+            }
+          }
+        },
+        "reject_capabilities": {"description": "Optional capability types of the kits to turn off.", "$ref": "#/definitions/texts"},
+        "model": {
+          "description": "The model server of the agent, for example Ollama on this computer.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["provider"],
+          "properties": {
+            "provider": {"enum": ["ollama", "lmstudio", "llamacpp", "vllm", "openai-compatible", "anthropic-compatible", "openrouter", "none"]},
+            "name": {"description": "The name of the model.", "type": "string"},
+            "base_url": {"description": "The URL of the server.", "type": "string"},
+            "context_window": {"description": "The context window of the model, in tokens.", "type": "integer"}
+          }
+        },
+        "ask": {"description": "Keep the permission prompts of the agent.", "type": ["boolean", "null"]},
+        "mcp": {"description": "Names of MCP servers of the file for this sandbox. The default is all of them.", "type": "array", "items": {"type": "string"}},
+        "setup": {"description": "Shell lines that run one time in the sandbox, after the create.", "$ref": "#/definitions/texts", "maxItems": 16}
+      }
+    },
+    "mcpServer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"},
+        "url": {"description": "The URL of a remote server.", "type": "string"},
+        "transport": {"enum": ["http", "sse", "stdio"]},
+        "headers": {"description": "Headers that are not secret.", "$ref": "#/definitions/textMap"},
+        "auth": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "secret": {"description": "The name of the secret with the value.", "type": "string"},
+            "kind": {"enum": ["bearer", "header", "basic-password"]},
+            "header": {"type": "string"},
+            "oauth": {"type": "boolean"},
+            "client_id": {"type": "string"},
+            "scopes": {"$ref": "#/definitions/texts"}
+          }
+        },
+        "command": {"description": "The program of a local server. It runs in a helper sandbox.", "type": "string"},
+        "args": {"$ref": "#/definitions/texts"},
+        "image": {"description": "The template of the helper sandbox.", "type": "string"},
+        "env": {"$ref": "#/definitions/textMap"},
+        "secrets": {"description": "Variables that get a secret: variable name to secret name.", "$ref": "#/definitions/textMap"},
+        "network": {"type": ["object", "null"], "additionalProperties": false, "properties": {"allow": {"$ref": "#/definitions/texts"}}},
+        "resources": {"$ref": "#/definitions/resources"},
+        "tools": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {"allow": {"$ref": "#/definitions/texts"}, "deny": {"$ref": "#/definitions/texts"}}
+        },
+        "tool_prefix": {"type": "string"},
+        "timeout": {"description": "For example 60s.", "type": "string"},
+        "agents": {"$ref": "#/definitions/texts"},
+        "forward": {"$ref": "#/definitions/texts"}
+      }
+    }
+  }
+}

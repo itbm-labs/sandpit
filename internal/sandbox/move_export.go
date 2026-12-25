@@ -128,6 +128,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			Mounts:    extraMounts(sb),
 			Shadows:   slices.Clone(sb.Shadows),
 			Workdir:   sb.Workdir,
+			StartDir:  sb.StartDir,
 			Template:  move.TemplateRef{Ref: sb.Template.Ref, Digest: sb.Template.Digest},
 			Resources: move.Resources{CPUs: sb.Resources.CPUs, MemoryBytes: sb.Resources.MemoryBytes, DiskBytes: sb.Resources.DiskBytes},
 			Labels:    maps0(sb.Labels),
@@ -136,7 +137,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			AgentArgs: slices.Clone(sb.AgentArgs),
 			CreatedAt: sb.CreatedAt,
 
-			ShadowDirs:         slices.Clone(sb.ShadowDirs),
+			ShadowDirs:         exportShadowDirs(sb),
 			RestartPolicy:      string(sb.RestartPolicy),
 			IdleTimeoutSeconds: int64(sb.IdleTimeout / time.Second),
 		},
@@ -152,6 +153,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 		TemplateBytes: tplBytes,
 		DockerData:    sb.Docker != nil && *sb.Docker,
 	}
+	man.Sandbox.ShadowFiles = sb.currentSettings().shadowFiles()
 	if hasWorkspace(sb.Mode) {
 		man.Sandbox.Workspace = sb.Workspace
 	}
@@ -165,6 +167,10 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 		man.Sandbox.Display = &move.Display{Width: sb.Display.Width, Height: sb.Display.Height}
 	}
 	for _, p := range sb.Ports {
+		if p.Auto {
+			// The target daemon applies its own ports.auto_publish.
+			continue
+		}
 		mp := move.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort), Protocol: p.Protocol}
 		if p.HostIP.IsValid() {
 			mp.HostIP = p.HostIP.String()
@@ -180,6 +186,18 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			return nil, xerr
 		}
 		man.Extensions = &move.Extensions{Kit: ext}
+	}
+	if sb.NoCredentials || sb.NoMCP {
+		if man.Extensions == nil {
+			man.Extensions = &move.Extensions{}
+		}
+		man.Extensions.Access = &move.AccessExtension{NoCredentials: sb.NoCredentials, NoMCP: sb.NoMCP}
+	}
+	if ext := agentExtension(sb); ext != nil {
+		if man.Extensions == nil {
+			man.Extensions = &move.Extensions{}
+		}
+		man.Extensions.Agent = ext
 	}
 	if err := man.Validate(); err != nil {
 		return nil, newError(CodeInternal, "", "cannot make the manifest of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
@@ -413,11 +431,13 @@ func (m *manager) reviewChanges(ctx context.Context, e *entry, locked bool) int 
 		return last
 	}
 	defer r.close()
-	d, xerr := r.compare(ctx, nil)
+	// The Git data and the ignored files of the sandbox move with its disk, so
+	// they do not count.
+	d, xerr := r.compare(ctx, compareOptions{})
 	if xerr != nil {
 		return last
 	}
-	m.observeReview(e, d, r.base)
+	r.observeDiff(ctx, d)
 	n := len(d.Changes)
 	if d.Truncated && n == 0 {
 		n = 1
@@ -481,6 +501,9 @@ func (m *manager) exportSandbox(ctx context.Context, key string, o ExportOptions
 	}
 	if m.saveRunning(ctx, e, sb) {
 		return newError(CodeConflict, "Stop it first: sandpit stop "+sb.Name, "sandbox %s is running", sb.Name)
+	}
+	if xerr := m.checkRestoring(sb); xerr != nil {
+		return xerr
 	}
 	man, xerr := m.buildManifest(ctx, e, sb, true)
 	if xerr != nil {
@@ -558,7 +581,7 @@ func (m *manager) exportError(ctx context.Context, name string, err error) error
 }
 
 // moveExcludes returns the guest paths that a move in layer mode leaves
-// out: the Sandpit guest files, the mounts and the shadow folders. The
+// out: the Sandpit guest files, the mounts and the shadow paths. The
 // workspace on the sandbox disk and the history stay in.
 func moveExcludes(sb *Sandbox) []string {
 	var out []string

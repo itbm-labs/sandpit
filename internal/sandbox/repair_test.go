@@ -19,7 +19,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/modelserver/modeltest"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
@@ -154,9 +156,75 @@ func TestCreateRepair(t *testing.T) {
 	}
 }
 
+// The create that completes a sandbox adds the ports and the network rules of
+// its request, and checks its model server.
+func TestCreateRepairRequestParts(t *testing.T) {
+	te := newTestEnv(t)
+	srv := modeltest.New([]string{"coder:30b"})
+	t.Cleanup(srv.Close)
+	req := CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "app")}
+	sb := te.halfCreate(req)
+	req.Start = true
+	req.Ports = []portfwd.Mapping{{GuestPort: 80}}
+	req.AllowNetwork = []string{"registry.example.com:443"}
+	req.Model = &ModelRequest{Provider: "ollama", BaseURL: srv.URL}
+	got := te.create(req)
+	if got.ID != sb.ID || got.State != StateRunning || got.Repair != "" {
+		t.Fatalf("sandbox %s %s %q, want %s running", got.ID, got.State, got.Repair, sb.ID)
+	}
+	if len(got.Ports) != 1 || got.Ports[0].GuestPort != 80 || got.Ports[0].HostPort == 0 {
+		t.Errorf("ports %+v", got.Ports)
+	}
+	if got.Model == nil || got.Model.Name != "coder:30b" {
+		t.Errorf("model %+v", got.Model)
+	}
+	if n := len(te.pol.Rules(got.Name, false)); n == 0 {
+		t.Error("the sandbox has no network rule")
+	}
+
+	// A request whose port is in use keeps the sandbox, with no new rule.
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	req = CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "two")}
+	sb = te.halfCreate(req)
+	before := len(te.pol.Rules(sb.Name, false))
+	req.Start, req.AllowNetwork = true, []string{"other.example.com:443"}
+	req.Ports = []portfwd.Mapping{{GuestPort: 80, HostPort: uint16(busy.Addr().(*net.TCPAddr).Port)}}
+	te.failOp(te.m.Create(bg, req))
+	if left := te.get(sb.ID); left.Repair != RepairCreate || left.State != StateError {
+		t.Errorf("sandbox %s %q after a busy port", left.State, left.Repair)
+	}
+	if n := len(te.pol.Rules(sb.Name, false)); n != before {
+		t.Errorf("%d rules after a busy port, want %d", n, before)
+	}
+}
+
 func (r CreateRequest) with(mode Mode, workspace string) CreateRequest {
 	r.Mode, r.Workspace = mode, workspace
 	return r
+}
+
+// The create that makes a sandbox complete uses the worktree of the first
+// create, and still knows that Sandpit made its branch and copied files into it.
+func TestCreateRepairWorktree(t *testing.T) {
+	te, gd := newGitEnv(t)
+	repo := gd.repo
+	put(t, repo, "u.txt", "untracked")
+	req := CreateRequest{Agent: "shell", Workspace: repo, Worktree: "feat/y", Include: []string{"u.txt"}}
+	sb := te.halfCreate(req)
+	got := te.create(req)
+	if got.ID != sb.ID || got.Repair != "" || got.Workspace != filepath.FromSlash(repo+".worktrees/feat/y") {
+		t.Fatalf("after the create: %s %q %s, want sandbox %s", got.ID, got.Repair, got.Workspace, sb.ID)
+	}
+	if got.Worktree == nil || !got.Worktree.NewBranch {
+		t.Errorf("worktree %+v", got.Worktree)
+	}
+	if c := got.CopiedFiles; c == nil || !slices.Equal(c.Names, []string{"u.txt"}) || sbWarns(got, "copied no files into it") {
+		t.Errorf("copied files %+v, warnings %q", c, got.Warnings)
+	}
 }
 
 // A create that completes a sandbox can use other kits, or none: the first
@@ -195,6 +263,36 @@ func TestCreateRepairKits(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(te.paths.SandboxDataDir(sb.ID), kitStateFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the old kit state stays: %v", err)
+	}
+}
+
+// A create that completes a sandbox can give another account. The readers of
+// the secret store then use the new one at once.
+func TestCreateRepairRegistry(t *testing.T) {
+	accounts := secrets.NewAccounts()
+	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.Accounts = accounts })
+	for _, account := range []string{"work", "home"} {
+		if err := te.sec.Set(secrets.AccountScope(account), "github", []byte("ghp_"+account)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sb := te.create(CreateRequest{Agent: "shell", Name: "box", Accounts: map[string]string{"github": "work"}})
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	te.editState(sb.ID, func(sb *Sandbox, ag *agentState) {
+		sb.State, sb.Repair, sb.Template.Digest, *ag = StateCreating, RepairCreate, "", agentState{}
+	})
+	o := te.options()
+	o.Accounts = accounts
+	te.open(o)
+	for _, want := range []string{"work", "home"} {
+		if got := accounts.Get("box", "github"); got != want {
+			t.Errorf("the registry has the account %q, want %q", got, want)
+		}
+		if got := te.create(CreateRequest{Agent: "shell", Name: "box", Accounts: map[string]string{"github": "home"}}); got.ID != sb.ID || got.Accounts["github"] != "home" {
+			t.Errorf("sandbox %s with the accounts %v", got.ID, got.Accounts)
+		}
 	}
 }
 

@@ -20,18 +20,21 @@ T = TypeVar("T", bound="SandboxPending")
 class SandboxPending:
     """Settings of an update that wait for the next start of the sandbox. A
     field that is not set does not change. `resources` has only the limits
-    that change. `mounts` and `shadows` have the full new lists.
+    that change. `mounts` and `shadows` have the full new lists, and
+    `shadow_files` has the items of the new `shadows` that are files.
 
         Attributes:
             resources (Resources | Unset):
             mounts (list[Mount] | Unset):
             shadows (list[str] | Unset):
+            shadow_files (list[str] | Unset):
             env (list[str] | Unset): The names of the environment variables that change. The values never show.
     """
 
     resources: Resources | Unset = UNSET
     mounts: list[Mount] | Unset = UNSET
     shadows: list[str] | Unset = UNSET
+    shadow_files: list[str] | Unset = UNSET
     env: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -51,6 +54,10 @@ class SandboxPending:
         if not isinstance(self.shadows, Unset):
             shadows = self.shadows
 
+        shadow_files: list[str] | Unset = UNSET
+        if not isinstance(self.shadow_files, Unset):
+            shadow_files = self.shadow_files
+
         env: list[str] | Unset = UNSET
         if not isinstance(self.env, Unset):
             env = self.env
@@ -64,6 +71,8 @@ class SandboxPending:
             field_dict["mounts"] = mounts
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
+        if shadow_files is not UNSET:
+            field_dict["shadow_files"] = shadow_files
         if env is not UNSET:
             field_dict["env"] = env
 
@@ -93,12 +102,15 @@ class SandboxPending:
 
         shadows = cast(list[str], d.pop("shadows", UNSET))
 
+        shadow_files = cast(list[str], d.pop("shadow_files", UNSET))
+
         env = cast(list[str], d.pop("env", UNSET))
 
         sandbox_pending = cls(
             resources=resources,
             mounts=mounts,
             shadows=shadows,
+            shadow_files=shadow_files,
             env=env,
         )
 

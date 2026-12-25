@@ -34,6 +34,11 @@ import (
 // guest agent refuses this. Thus the daemon sends such files in
 // Config.Files only to the guest agent of its own version, and in
 // Request.Files only to a guest agent with the feature.
+//
+// The field AgentFile.Rule needs a guest agent with FeatureAgentFiles3 (see
+// AgentFile.NeedsFiles3). Such a file can also have the path and the Under
+// of another file, for example the default values and the OAuth account of
+// ~/.claude.json.
 
 // Limits of the BrowserOpen and BrowserResult frames.
 const (
@@ -68,6 +73,14 @@ const (
 	// maxAgentFileTOMLKey is the longest merge key of a TOML file in
 	// bytes.
 	maxAgentFileTOMLKey = 128
+	// maxAgentFileTOMLText is the longest merge key of a TOML file with
+	// AgentFileRuleDefaults in bytes. Such a key can be a path.
+	maxAgentFileTOMLText = 4096
+	// maxAgentFileOwned is the longest AgentFile.Owned value in bytes.
+	maxAgentFileOwned = 512
+	// maxAgentFileDepth is the deepest nesting of the merge values of a
+	// file with AgentFileRuleDefaults.
+	maxAgentFileDepth = 16
 )
 
 // Errors of the BROWSER shim URL. They do not quote the URL.
@@ -244,9 +257,10 @@ func decodeObject(b []byte, v any) error {
 
 // ValidateAgentFiles checks the agent files of Config.Files or
 // Request.Files: at most MaxAgentFiles files, each valid (see
-// AgentFile.Validate), and no two files with the same path and the same
-// Under. Files with the same path must have the same format. The errors
-// give the index and the path, but never a value of AgentFile.Merge.
+// AgentFile.Validate), and no two files with the same path, the same Under
+// and the same Rule. Files with the same path must have the same format.
+// The errors give the index and the path, but never a value of
+// AgentFile.Merge.
 func ValidateAgentFiles(files []AgentFile) error {
 	if len(files) > MaxAgentFiles {
 		return fmt.Errorf("agent files: %d files; the limit is %d", len(files), MaxAgentFiles)
@@ -257,7 +271,7 @@ func ValidateAgentFiles(files []AgentFile) error {
 		if err := f.Validate(); err != nil {
 			return fmt.Errorf("agent files: file %d: %w", i, err)
 		}
-		key := f.Path + "\x00" + f.Under
+		key := f.Path + "\x00" + f.Under + "\x00" + f.Rule
 		if j, ok := seen[key]; ok {
 			return fmt.Errorf("agent files: file %d has the same path as file %d", i, j)
 		}
@@ -281,6 +295,12 @@ func ValidateAgentFiles(files []AgentFile) error {
 func (f AgentFile) NeedsFiles2() bool {
 	return f.Format != "" || f.Under != "" || f.OwnedPrefix != ""
 }
+
+// NeedsFiles3 tells if the guest agent needs FeatureAgentFiles3 to write
+// the file: the file sets Rule. A guest agent with no such feature ignores
+// the field and replaces the values of the user, so the daemon must not
+// send it such a file.
+func (f AgentFile) NeedsFiles3() bool { return f.Rule != "" }
 
 // UnderPath returns the names of AgentFile.Under: the keys of the nested
 // JSON objects, or the parts of the TOML table name. It returns nil when
@@ -313,6 +333,15 @@ func (f AgentFile) UnderPath() []string {
 //     Marker.
 //   - Each merge key of a TOML file is a name as in Under, with at most
 //     128 bytes. Each value of a TOML file is a JSON object or null.
+//   - Rule is empty, AgentFileRuleDefaults or AgentFileRuleCreate. A file
+//     with a Rule has no KeepIfSet, no Marker and no OwnedPrefix. A file
+//     with AgentFileRuleCreate also has no Under and is a JSON file.
+//   - With AgentFileRuleDefaults, a merge key of a TOML file can be any
+//     text with no control character, with at most 4096 bytes. No merge
+//     value is null. The values have at most 16 levels.
+//   - Owned has at most MaxAgentFileOwned values. Each has 1 to 512 bytes
+//     of valid UTF-8 with no control character. Only a JSON file with
+//     AgentFileRuleDefaults or with a Marker has Owned values.
 //
 // The error tells the path, but never a value of Merge.
 func (f AgentFile) Validate() error {
@@ -371,9 +400,14 @@ func (f AgentFile) Validate() error {
 	if (f.Format == AgentFileFormatTOMLTable || f.OwnedPrefix != "") && (f.KeepIfSet || f.Marker != "") {
 		return fmt.Errorf("%q: keep_if_set and marker do not go with a TOML file or an owned prefix", f.Path)
 	}
+	if err := f.validateRule(); err != nil {
+		return err
+	}
 	if f.Format == AgentFileFormatTOMLTable {
 		for k, v := range f.Merge {
-			if len(k) > maxAgentFileTOMLKey || !isAgentFileName(k) {
+			switch {
+			case f.Rule == AgentFileRuleDefaults && len(k) <= maxAgentFileTOMLText && !hasControl(k):
+			case len(k) > maxAgentFileTOMLKey || !isAgentFileName(k):
 				return fmt.Errorf("%q: a merge key of a TOML file is not a name", f.Path)
 			}
 			if !isJSONObjectOrNull(v) {
@@ -382,6 +416,71 @@ func (f AgentFile) Validate() error {
 		}
 	}
 	return nil
+}
+
+// validateRule checks the fields Rule and Owned of an agent file.
+func (f AgentFile) validateRule() error {
+	switch f.Rule {
+	case "":
+	case AgentFileRuleDefaults, AgentFileRuleCreate:
+		if f.KeepIfSet || f.Marker != "" || f.OwnedPrefix != "" {
+			return fmt.Errorf("%q: keep_if_set, marker and owned_prefix do not go with the rule %q", f.Path, f.Rule)
+		}
+	default:
+		return fmt.Errorf("%q: the rule is not %q or %q", f.Path, AgentFileRuleDefaults, AgentFileRuleCreate)
+	}
+	if f.Rule == AgentFileRuleCreate && (f.Under != "" || f.Format == AgentFileFormatTOMLTable) {
+		return fmt.Errorf("%q: a file with the rule %q has no merge location (under) and no TOML format", f.Path, f.Rule)
+	}
+	if f.Rule == AgentFileRuleDefaults {
+		for _, v := range f.Merge {
+			if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+				return fmt.Errorf("%q: a value of a file with the rule %q is null", f.Path, f.Rule)
+			}
+			if jsonDepth(v) > maxAgentFileDepth {
+				return fmt.Errorf("%q: a value of a file with the rule %q has more than %d levels", f.Path, f.Rule, maxAgentFileDepth)
+			}
+		}
+	}
+	if len(f.Owned) == 0 {
+		return nil
+	}
+	if f.Format == AgentFileFormatTOMLTable || (f.Rule != AgentFileRuleDefaults && f.Marker == "") {
+		return fmt.Errorf("%q: only a JSON file with a marker or with the rule %q has owned values", f.Path, AgentFileRuleDefaults)
+	}
+	if len(f.Owned) > MaxAgentFileOwned {
+		return fmt.Errorf("%q: %d owned values; the limit is %d", f.Path, len(f.Owned), MaxAgentFileOwned)
+	}
+	for _, s := range f.Owned {
+		if s == "" || len(s) > maxAgentFileOwned || !utf8.ValidString(s) || hasControl(s) {
+			return fmt.Errorf("%q: an owned value is not valid", f.Path)
+		}
+	}
+	return nil
+}
+
+// jsonDepth returns the number of open objects and arrays at the deepest
+// place of the valid JSON value v.
+func jsonDepth(v json.RawMessage) int {
+	depth, deepest, text := 0, 0, false
+	for i := 0; i < len(v); i++ {
+		switch c := v[i]; {
+		case text:
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				text = false
+			}
+		case c == '"':
+			text = true
+		case c == '{' || c == '[':
+			depth++
+			deepest = max(deepest, depth)
+		case c == '}' || c == ']':
+			depth--
+		}
+	}
+	return deepest
 }
 
 // isAgentFileName tells if s is a name of AgentFile.Under or a merge key

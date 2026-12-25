@@ -35,6 +35,14 @@
 // exist, and secrets.custom defines custom secrets of the sandbox. Apply
 // asks for their values with Prompter.Secret.
 //
+// # The local file
+//
+// A file sandpit.local.yaml in the folder of sandpit.yaml holds the values
+// of one person. Load merges it with the shared file before the decode, so
+// all checks, the plan and the digest are of the merged file. An error
+// names the file that has the bad value. See LocalFileName for the merge
+// rules, and LoadOptions for a load with no local file.
+//
 // # Plan and apply
 //
 // NewPlan compares the file with the daemon. It finds each sandbox by its
@@ -49,13 +57,13 @@
 //     and start the agent with no terminal attached. When a step before
 //     the setup fails, Apply removes the new sandbox again, so that the
 //     next Apply runs the setup. When a setup line fails, the sandbox
-//     stays and the setup does not run again.
+//     stays, and the next Apply continues with that line (setup.go).
 //   - A sandbox that exists: the create-time fields that differ from the
 //     file are drift (Item.Drift). Apply warns, or with
 //     ApplyOptions.Recreate removes the sandbox and makes it again. Apply
 //     reconciles the env rules, the published ports and the custom
-//     secrets, starts a stopped sandbox and starts the agent. The setup
-//     lines do not run again.
+//     secrets, starts a stopped sandbox and starts the agent. Setup
+//     lines that ran do not run again, except after Plan.RerunSetup.
 //
 // The env rules of a sandbox are the policy rules with the source env and
 // the sandbox scope. Apply removes the env rules that the file does not
@@ -67,7 +75,8 @@
 // can do: a workspace or a mount outside the folder of the file, network
 // rules, secrets, SSH agent forwarding, a published port on an address
 // that is not a loopback address, the gvisor backend and each MCP server.
-// The caller shows them before it asks the user.
+// Item.Settings lists the other parts. The caller shows all of them before it
+// asks the user (Item.Changes, Item.Details).
 //
 // Down stops the sandboxes of a file, or removes them with
 // DownOptions.Remove. A missing sandbox is not an error.
@@ -126,12 +135,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itbm-labs/sandpit/internal/devcontainer"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // FileName is the name of an environment file.
@@ -151,7 +164,8 @@ const (
 	// MaxSetupLine is the longest setup line, in bytes.
 	MaxSetupLine = 4 << 10
 	// MaxRules is the largest number of network rules of an entry: the
-	// allow, deny and http items together.
+	// allow, deny and http items together, with the rules of each
+	// repository of github_repos.
 	MaxRules = 256
 	// MaxEnv is the largest number of env variables of an entry.
 	MaxEnv = 64
@@ -170,6 +184,8 @@ const (
 	LabelFile = "io.sandpit.env.file"
 	// LabelKey holds the key of the entry in the file.
 	LabelKey = "io.sandpit.env.key"
+	// LabelVars holds the version of the env of the entry (varsLabel).
+	LabelVars = "io.sandpit.env.vars"
 )
 
 // File is a loaded environment file.
@@ -179,6 +195,9 @@ type File struct {
 	// Dir is the folder of the file. Relative paths in the file are
 	// relative to it.
 	Dir string `json:"-"`
+	// Local is the absolute path of the local file (LocalPath) that LoadWith
+	// merged. Empty means that there is none.
+	Local string `json:"-"`
 	// Version is the schema version. It must be 1.
 	Version int `json:"version"`
 	// Sandboxes are the entries, in the order of the file.
@@ -187,6 +206,8 @@ type File struct {
 	// the digest that it had before the key existed.
 	MCP MCP `json:"mcp,omitzero"`
 
+	// args are the arguments with their values (args.go).
+	args []Arg
 	// pos holds the position of each field in the file, by field path,
 	// for example "sandboxes.web.ports[0]".
 	pos map[string]Pos
@@ -214,9 +235,14 @@ type Spec struct {
 	Backend   string    `json:"backend,omitempty"`
 	Resources Resources `json:"resources,omitzero"`
 	Mounts    []Mount   `json:"mounts,omitempty"`
-	// Shadows are workspace paths that get a sandbox-local folder, for
-	// example node_modules.
+	// Shadows are workspace paths that get a sandbox-local folder or file,
+	// for example node_modules or .env. With the suffix ":file", the path is
+	// a file, also when the workspace does not have it.
 	Shadows []string `json:"shadows,omitempty"`
+	// Caches are the package caches that the sandbox shares with the
+	// other sandboxes of its project, for example npm. A file cannot ask
+	// for the caches that all projects share.
+	Caches []string `json:"caches,omitempty"`
 	// Env are the environment variables of the agent. A guest variable
 	// of a secret is not correct here.
 	Env map[string]string `json:"env,omitempty"`
@@ -238,6 +264,24 @@ type Spec struct {
 	// WIDTHxHEIGHT. Empty means no display. "display: true" in the file
 	// gives the default size.
 	Display string `json:"display,omitempty"`
+	// Kits are the kits of the sandbox. Mixin kits add to the agent. A
+	// workload kit comes first and replaces it.
+	Kits []Kit `json:"kits,omitempty"`
+	// Devcontainer uses the devcontainer.json file of the workspace: "."
+	// looks for the file, and all other values are its path.
+	Devcontainer string `json:"devcontainer,omitempty"`
+	// Dev is the content of that file. Its variables, ports, mounts and
+	// commands are in the entry too (devcontainer.go).
+	Dev *devcontainer.Config `json:"devcontainer_file,omitempty"`
+	// RejectCapabilities are the optional capability types of the kits to
+	// turn off.
+	RejectCapabilities []string `json:"reject_capabilities,omitempty"`
+	// Model is the model server of the agent. Nil means the setting
+	// agent_models of the user.
+	Model *ModelServer `json:"model,omitempty"`
+	// Ask keeps the permission prompts of the agent. Nil means the setting
+	// agent_ask of the user.
+	Ask *bool `json:"ask,omitempty"`
 }
 
 // Resources are the resource limits of an entry. Zero values mean the
@@ -254,7 +298,8 @@ type Mount struct {
 	// Source is the host path, relative to the folder of the file or
 	// absolute.
 	Source string `json:"source"`
-	// Target is the absolute guest path.
+	// Target is the absolute guest path, or a path that starts with "~/" for
+	// the home folder of the sandbox.
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
 }
@@ -270,6 +315,24 @@ type Network struct {
 	// Groups are the names of groups of hosts, for example "playwright".
 	// Each one becomes one group rule.
 	Groups []string `json:"groups,omitempty"`
+	// GitHubRepos are repositories on github.com, each as OWNER/NAME, or
+	// OWNER/NAME:ro when the sandbox must not push. The sandbox can use no
+	// other repository there. Each one becomes the rules of
+	// policy.GitHubRepo.
+	GitHubRepos []string `json:"github_repos,omitempty"`
+}
+
+// ParseGitHubRepo reads an item of Network.GitHubRepos.
+func ParseGitHubRepo(s string) (policy.GitHubRepo, error) {
+	name, readOnly := strings.CutSuffix(s, ":ro")
+	if name == "origin" {
+		// An agent can change the remote in the .git folder of the
+		// workspace, and the user approves only the text of the file.
+		return policy.GitHubRepo{}, errors.New("the word origin has no meaning in this file; give the repository as OWNER/NAME")
+	}
+	r, err := policy.ParseGitHubRepo(name)
+	r.ReadOnly = readOnly
+	return r, err
 }
 
 // HTTPRule is an HTTP rule of an entry.
@@ -415,6 +478,18 @@ type MCPTools struct {
 type Pos struct {
 	Line int
 	Col  int
+	// File is the path of the local file (File.Local) when the position is
+	// in that file. Empty means the environment file itself.
+	File string
+}
+
+// newError returns an Error of the environment file, or of the local file
+// when p is in that file.
+func newError(file string, p Pos, field, format string, args ...any) *Error {
+	if p.File != "" {
+		file, p.File = p.File, ""
+	}
+	return &Error{File: file, Pos: p, Field: field, Msg: fmt.Sprintf(format, args...)}
 }
 
 // Error is an error of a file, at a position.
@@ -433,7 +508,11 @@ type Error struct {
 // Error returns "file:line:col: field: message".
 func (e *Error) Error() string {
 	var b strings.Builder
-	b.WriteString(e.File)
+	if e.Pos.File != "" {
+		b.WriteString(e.Pos.File)
+	} else {
+		b.WriteString(e.File)
+	}
 	if e.Pos.Line > 0 {
 		fmt.Fprintf(&b, ":%d", e.Pos.Line)
 		if e.Pos.Col > 0 {

@@ -111,10 +111,10 @@ func TestRunIncompleteSandbox(t *testing.T) {
 
 	// With no agent, run cannot create it.
 	h.wd = ws
-	if code := h.run("run"); code != 1 || !strings.Contains(h.errs(), "sandpit run claude") || !strings.Contains(h.errs(), "not complete") {
+	if code := h.run("run"); code != 125 || !strings.Contains(h.errs(), "sandpit run claude") || !strings.Contains(h.errs(), "not complete") {
 		t.Fatalf("run with no agent: exit %d, %s", code, h.errs())
 	}
-	if code := h.run("run", "--name", "claude-app"); code != 1 || !strings.Contains(h.errs(), "not complete") {
+	if code := h.run("run", "--name", "claude-app"); code != 125 || !strings.Contains(h.errs(), "not complete") {
 		t.Fatalf("run with a name and no agent: exit %d, %s", code, h.errs())
 	}
 	creates := func() int { return len(h.srv.RequestsTo("POST", "/v1/sandboxes")) }

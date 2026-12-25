@@ -11,6 +11,11 @@
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make generate-proto check the driver plug-in protocol and generate its Go code
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
+#   make agent-pins  update the checksums of the agents after a change of a version (AGENTS)
+#   make base-digests print the digests of the published base templates, for BASE_DIGESTS
+#   make demo        record the demo of README.md into docs/images/demo (needs runsc or a microVM)
+#   make docs-site   build and check the documentation site in DOCS_SITE (needs Python 3.11)
+#   make docs-serve  build the site, and show it on DOCS_ADDR
 #   make lint        check gofmt, go vet and staticcheck
 #   make staticcheck run staticcheck for Linux, macOS and Windows
 #   make vulncheck   look for known vulnerabilities in the Go modules
@@ -56,9 +61,14 @@ VERSION := 0.1.0-dev
 endif
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
 
+# BASE_DIGESTS pins the base templates in the build (the output of make
+# base-digests). Without it, a build uses the images that the tags name.
+BASE_DIGESTS ?=
+
 LDFLAGS := -s -w \
 	-X $(MODULE)/internal/version.Version=$(VERSION) \
-	-X $(MODULE)/internal/version.Commit=$(COMMIT)
+	-X $(MODULE)/internal/version.Commit=$(COMMIT) \
+	-X $(MODULE)/templates.defaultBaseDigests=$(BASE_DIGESTS)
 GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 
 # sandpit, sandpitd, sandpit-init and the credential helpers are static:
@@ -180,7 +190,9 @@ GLIBC_CHECK_FILES ?= $(BIN_DIR)/$(VMM_BIN)
 
 # desktop_nfpm runs nfpm with packaging/desktop/nfpm.yaml for the packager
 # $(1) (deb or rpm). It writes the package to DESKTOP_DIST with the usual
-# file name of the packager. go run builds nfpm for this host.
+# file name of the packager, but with "-" for each "~" of a pre-release
+# version: GitHub changes a "~" in the name of a release file. go run builds
+# nfpm for this host.
 desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 		echo "error: the desktop packages are for Linux; GOOS is $(DESKTOP_GOOS)" >&2; exit 1; }; \
 	case '$(DESKTOP_ARCH)' in amd64|arm64) ;; *) \
@@ -193,7 +205,9 @@ desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 	DESKTOP_PKG_GLIBC='$(DESKTOP_GLIBC)' \
 	$(if $(SOURCE_DATE_EPOCH),SOURCE_DATE_EPOCH='$(SOURCE_DATE_EPOCH)') \
 	GOOS= GOARCH= CGO_ENABLED=0 $(NFPM) package --config packaging/desktop/nfpm.yaml \
-		--packager $(1) --target '$(DESKTOP_DIST)/'
+		--packager $(1) --target '$(DESKTOP_DIST)/' && \
+	(cd '$(DESKTOP_DIST)' && for f in *~*.$(1); do \
+		[ ! -f "$$f" ] || mv -f -- "$$f" "$$(printf '%s' "$$f" | tr '~' '-')" || exit 1; done)
 
 # install_file installs the file $(2) as $(3) with the mode $(1). It writes
 # a temporary file in the folder of $(3), then renames it to $(3). A
@@ -335,8 +349,16 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 # SDK test never reaches a real daemon by mistake.
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
-.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
-	generate generate-proto docs lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
+# The documentation site (website/README.md). The generator goes into the
+# virtual environment DOCS_VENV, with the versions and the hashes of
+# website/requirements.txt. pip takes only wheels, so it runs no code of a
+# package.
+DOCS_SITE ?= .cache/docs-site
+DOCS_VENV ?= .cache/docs-venv
+DOCS_ADDR ?= 127.0.0.1:8000
+
+.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench bench-check \
+	generate generate-proto docs demo docs-site docs-serve agent-pins base-digests lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -477,6 +499,10 @@ bench: build
 		echo "error: no benchmark gave a result; the output is in $(BENCH_OUT).part" >&2; exit 1; }
 	@mv -f '$(BENCH_OUT).part' '$(BENCH_OUT)'
 
+## bench-check: check the result file of make bench against the hard limits (test/benchlimits).
+bench-check:
+	$(GO) run ./test/benchlimits '$(BENCH_OUT)'
+
 ## generate: generate the Go server stubs and client from api/openapi.yaml.
 generate:
 	$(GO) generate ./api/...
@@ -489,6 +515,44 @@ generate-proto:
 docs:
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./api -run '^TestScopeDoc$$' -count=1
+
+## agent-pins: update the pinned checksums in templates/*/Dockerfile from the npm registry and the files of the vendors.
+# AGENTS selects the templates, for example AGENTS="codex kiro". With
+# AGENT_PINS_FLAGS=-check, no file changes, and a value that is not current
+# is an error.
+agent-pins:
+	$(GO) run ./internal/templates/agentpins $(AGENT_PINS_FLAGS) $(AGENTS)
+
+## base-digests: print the digests of the published base templates, for BASE_DIGESTS of a build.
+# The release workflow runs it. Use make -s, so that the output has only the
+# digests. With BASE_DIGESTS_FLAGS=-allow-missing, the output is empty when
+# the registry does not have the images.
+base-digests:
+	@$(GO) run ./internal/templates/basedigests $(BASE_DIGESTS_FLAGS)
+
+## demo: record the terminal session of README.md again, from test/demo/scenario.yaml.
+# The demo starts its own daemon with its own folders. It needs Linux, a
+# backend that works, and a connection to the internet.
+demo: build
+	$(GO) run ./test/demo -bin $(BIN_DIR)
+
+## docs-site: build the documentation site in DOCS_SITE, and check its links and anchors (needs Python 3.11).
+docs-site:
+	@stamp='$(DOCS_VENV)/.sandpit-installed'; \
+	if [ ! -f "$$stamp" ] || [ website/requirements.txt -nt "$$stamp" ]; then \
+		echo "$(PYTHON) -m venv $(DOCS_VENV) && pip install --require-hashes -r website/requirements.txt"; \
+		$(PYTHON) -m venv '$(DOCS_VENV)' && \
+		'$(DOCS_VENV)/bin/python' -m pip install --quiet --disable-pip-version-check \
+			--require-hashes --only-binary :all: -r website/requirements.txt && \
+		touch "$$stamp" || exit 1; \
+	fi
+	$(PYTHON) website/build.py '$(DOCS_SITE)'
+	'$(DOCS_VENV)/bin/zensical' build --clean --strict --config-file '$(DOCS_SITE)/mkdocs.yml'
+	$(PYTHON) website/check.py '$(DOCS_SITE)'
+
+## docs-serve: build the documentation site, and show it on DOCS_ADDR. After a change, run it again.
+docs-serve: docs-site
+	'$(DOCS_VENV)/bin/zensical' serve --dev-addr '$(DOCS_ADDR)' --config-file '$(DOCS_SITE)/mkdocs.yml'
 
 ## lint: check the format, run go vet and staticcheck.
 lint: fmt vet staticcheck
@@ -641,7 +705,7 @@ desktop-deb: desktop
 	@$(MAKE) --no-print-directory check-glibc GLIBC_CHECK_FILES=$(BIN_DIR)/$(DESKTOP_BIN) GLIBC_MAX=$(DESKTOP_GLIBC)
 	$(call desktop_nfpm,deb)
 	@if command -v dpkg-deb >/dev/null 2>&1; then \
-		deb='$(DESKTOP_DIST)/$(DESKTOP_BIN)_$(SANDPIT_DEB_VERSION)_$(DESKTOP_ARCH).deb'; \
+		deb='$(DESKTOP_DIST)/$(DESKTOP_BIN)_$(subst ~,-,$(SANDPIT_DEB_VERSION))_$(DESKTOP_ARCH).deb'; \
 		[ -f "$$deb" ] || { echo "error: nfpm did not write $$deb" >&2; exit 1; }; \
 		v="$$(dpkg-deb -f "$$deb" Version)"; \
 		[ "$$v" = '$(SANDPIT_DEB_VERSION)' ] || { \
@@ -791,7 +855,7 @@ endif
 	sed 's|/usr/bin/sandpitd|$(BINDIR)/sandpitd|' packaging/systemd/sandpitd.service \
 		> $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	chmod 0644 $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
-	@echo "Installed. Start the daemon with: systemctl --user daemon-reload && systemctl --user enable --now sandpitd"
+	@echo "Installed. Prepare this computer and start the daemon, as your own user, with: sandpit setup"
 
 ## uninstall: remove the installed files.
 uninstall:

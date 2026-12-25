@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 
+	"github.com/itbm-labs/sandpit/internal/scrub"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -45,15 +46,25 @@ func (s *server) ReloadDaemon(w http.ResponseWriter, r *http.Request, _ api.Relo
 			withHint("Send the signal SIGHUP to the daemon."))
 		return
 	}
-	rep := s.opts.Reload()
+	writeJSON(w, http.StatusOK, s.reload())
+}
+
+// reload makes the daemon read its files again. With no Options.Reload, the
+// result has only the settings: a change of the settings (config.Live)
+// reads them again itself.
+func (s *server) reload() api.ReloadResult {
+	rep := ReloadReport{Parts: []ReloadPart{{Name: ReloadSettings}}}
+	if s.opts.Reload != nil {
+		rep = s.opts.Reload()
+	}
 	out := api.ReloadResult{Ok: true, Parts: []api.ReloadPart{}, RestartKeys: nonNil(rep.RestartKeys), Warnings: nonNil(rep.Warnings)}
 	for _, p := range rep.Parts {
 		x := api.ReloadPart{Name: p.Name, Ok: p.Err == nil, Detail: ptrIf(p.Detail)}
 		if p.Err != nil {
 			out.Ok = false
-			x.Error = ptr(p.Err.Error())
+			x.Error = ptr(scrub.Secrets(p.Err.Error()))
 		}
 		out.Parts = append(out.Parts, x)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }

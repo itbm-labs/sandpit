@@ -22,7 +22,15 @@ $ sandpit doctor
 `sandpit inspect NAME` shows the ID, the state, the error, the warnings and
 the limited features of a sandbox.
 
-For more detail, start the daemon with debug logs:
+For more detail, change the level of the daemon log. The change needs no
+restart, and it stays until the daemon stops:
+
+```console
+$ sandpit daemon log-level debug
+$ sandpit daemon log-level info
+```
+
+To keep the level after a restart, start the daemon with `-log-level debug`:
 
 1. Add a drop-in file:
 
@@ -50,6 +58,77 @@ It has all that the agent shows, and what you type in the session.
 
 `sandpit logs NAME` also works after the sandbox stopped. See
 [Logs](concepts.md#logs).
+
+## The result of sandpit doctor
+
+The last line tells if this computer is ready, and what new sandboxes are:
+
+```text
+Ready: new sandboxes are microVMs (libkrun).
+```
+
+Each other line has a status:
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | The check passed. |
+| `info` | Nothing to do. For example, a part is missing, but only a backend that you do not use needs it. |
+| `warn` | Sandboxes work, but a feature is limited or not available. |
+| `fail` | Something that you use does not work. |
+
+You use the backend of new sandboxes, and the backend of each sandbox that
+you have. A computer with KVM and with no gVisor thus has no failure, unless
+one of your sandboxes uses gVisor.
+
+Doctor ends with exit code 1 when a check fails or when new sandboxes do not
+work, else with exit code 0.
+
+To test the isolation of the sandboxes, use `sandpit doctor --isolation`. See
+[Check the isolation yourself](security.md#check-the-isolation-yourself).
+
+### Use the result in a script
+
+`sandpit doctor --json` prints a list of checks. Each check has the fields
+`id`, `name`, `status` and `message`, and it can have the field `hint`. The
+IDs do not change in a later version. The names and the texts can change.
+
+An ID can be there more than once: for example, each backend has its own
+check of the resource limits. A check that does not apply is not in the list.
+
+| ID | Checks |
+| --- | --- |
+| `ready` | What new sandboxes are. This check is always the last one. |
+| `host` | The type of the host, when some checks do not apply. |
+| `runsc` | The gVisor program. |
+| `newuidmap`, `newgidmap` | The programs that write the ID maps for gVisor. |
+| `subuid`, `subgid` | The subordinate IDs of your user. |
+| `user-namespaces` | The kernel settings for user namespaces. |
+| `apparmor-userns` | The AppArmor restriction of user namespaces. |
+| `kvm` | Your access to `/dev/kvm`. |
+| `whp` | The Windows Hypervisor Platform. |
+| `git`, `git-helper` | Git, and `git-remote-sandpit` for clone mode. |
+| `disk-space` | The free disk space of the folders of the daemon. |
+| `settings` | The settings file, its unknown keys, the values that are out of their limits, and the settings that wait for a restart. |
+| `daemon` | The connection to the daemon. |
+| `daemon-user` | A daemon that runs as root. |
+| `pipe` | The named pipe of the daemon on Windows. |
+| `backend-gvisor`, `backend-libkrun`, `backend-vz`, `backend-openvmm` | The result of the check of each backend. A backend of a plug-in has the ID `backend-NAME`. |
+| `default-backend` | A backend of the settings that the daemon does not have. |
+| `libkrun` | The files of the libkrun backend. |
+| `openvmm`, `guest-kernel`, `jail` | The files and the jail of the openvmm backend. |
+| `resource-limits` | The CPU, memory and process limits of a backend. |
+| `organisation-policy` | The policy of your organisation. |
+| `network-log` | The records that the network log lost. |
+| `sandboxes` | Each sandbox that cannot start before a [repair](#a-sandbox-needs-a-repair). |
+| `secret-store` | Where the daemon keeps the secrets. |
+| `secrets` | Each secret that a server refused, or that the daemon cannot get. |
+| `mirror` | The registry mirror. |
+| `proxy` | The proxy that the daemon uses, a proxy that only your shell knows, or a proxy script of the operating system. |
+| `notifications` | The program that shows the [notifications](agent-status.md#notifications) of the agents. |
+| `ssh-agent` | The SSH agent of the host. |
+| `version` | A daemon with another version than the CLI. |
+| `transport`, `scope` | The connection to a remote daemon. |
+| `client-certificate`, `server-certificate` | The end dates of the certificates of a remote daemon. |
 
 ## The sandpit command is another program
 
@@ -106,11 +185,11 @@ cannot connect:
    $ sandpit daemon start
    ```
 
-2. With systemd, check that the unit is enabled and runs:
+2. With systemd or launchd, or on Windows, install the service of the
+   daemon and start it:
 
    ```console
-   $ systemctl --user enable --now sandpitd
-   $ systemctl --user status sandpitd
+   $ sandpit daemon install
    ```
 
 3. Check that `XDG_RUNTIME_DIR` is set in your shell:
@@ -229,7 +308,7 @@ systemd stops your user services when your last session ends. Enable
 lingering:
 
 ```console
-$ loginctl enable-linger "$(id -un)"
+$ sandpit daemon install --linger
 ```
 
 ## A sandbox keeps running after the daemon stops
@@ -246,12 +325,17 @@ template makes the base disk again.
 ## runsc is not found
 
 The daemon looks for `runsc` in `runsc.path` of `settings.yaml`. If that
-key is empty, it looks in its `PATH`, then in `/usr/lib/sandpit/runsc`,
-then in `/usr/local/bin/runsc`, and takes the first `runsc` with the
-`gvisor-bin` folder next to it. `sandpit doctor` shows the `runsc` that it
-finds, or each `runsc` that has no `gvisor-bin` folder.
+key is empty, it looks in its `PATH`, then in the folders of Sandpit, then
+in `/usr/local/bin`, and takes the first `runsc` with the `gvisor-bin`
+folder next to it. `sandpit doctor` shows the `runsc` that it finds, or each
+`runsc` that has no `gvisor-bin` folder.
 
-1. Install `runsc`. See [Install gVisor runsc](install.md#install-gvisor-runsc).
+The packages and the tarball have `runsc`. If you copied only the programs
+of the tarball to another folder, use the complete tarball. See
+[Install from the tarball](install.md#install-from-the-tarball).
+
+1. For a source install, install `runsc`. See
+   [Install gVisor runsc](install.md#install-gvisor-runsc).
 2. Make sure that the `gvisor-bin` folder is next to `runsc`.
 3. If `runsc` is in another place, set its path:
 
@@ -355,7 +439,34 @@ The error is often "operation not permitted" when the sandbox starts.
    [The libkrun backend does not work](#the-libkrun-backend-does-not-work).
 
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
-or a large first pull can need more time. Start the sandbox again.
+or a large first pull can need more time. Start the sandbox again. If the
+sandbox runs, but a command fails with "is not ready", see
+[The guest is not ready](#the-guest-is-not-ready).
+
+## The guest is not ready
+
+After the kernel of the sandbox runs, `sandpit-init` does the boot steps: for
+example, it adds the Sandpit CA and makes the agent user. `sandpit run`,
+`sandpit create` and `sandpit start` wait for the end of these steps. When the
+wait takes more than one second, a progress line tells which step runs:
+
+```text
+create: waiting for the guest: install the Sandpit CA
+```
+
+The error "sandbox NAME is not ready after 1m0s" tells that the steps took
+more than 60 seconds. The command did not run, and it does not run later.
+
+1. Examine the load of the host. On a host with a heavy load, wait, and run
+   the command again.
+2. If the sandbox does not get ready, read its log. The hint of the error
+   gives the path.
+3. Start the sandbox again:
+
+   ```console
+   $ sandpit stop NAME
+   $ sandpit start NAME
+   ```
 
 ## A sandbox needs a repair
 
@@ -434,7 +545,8 @@ does not work. `sandpit inspect NAME` shows the backend of a sandbox.
    ```
 
 The daemon keeps the result of the check of a backend for 15 seconds when
-the backend does not work, and for 10 minutes when it works.
+the backend does not work, and for 10 minutes when it works. `sandpit
+doctor` starts a new check, and the next create uses its result.
 
 A sandbox keeps the backend of its create. A sandbox that the daemon made
 on gVisor stays on gVisor. To use libkrun for the same workspace and agent,
@@ -598,7 +710,7 @@ needs:
 - The daemon as the systemd user service:
 
   ```console
-  $ systemctl --user enable --now sandpitd
+  $ sandpit daemon install
   ```
 
 - The D-Bus user bus, and the systemd user manager on it. On Debian and
@@ -635,66 +747,117 @@ log then has a warning, and `sandpit inspect` shows `resource-limits` in
 2. For a private registry, log in with your usual tool, for example
    `docker login registry.example.com`. The daemon uses the Docker
    credential helpers and `~/.docker/config.json` of the host.
-3. Behind a company proxy, set `HTTPS_PROXY` and `NO_PROXY` for the
-   daemon. See
-   [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment).
-   The sandbox traffic also uses this proxy, or the proxy in
-   `network.upstream_proxy` of `settings.yaml`.
+3. Behind a company proxy, make sure that the daemon knows the proxy. A
+   service of your user does not get `HTTPS_PROXY` of your shell. Run
+   `sandpit setup` in a shell that has this variable, or set the proxy
+   yourself:
+
+   ```console
+   $ sandpit settings set network.upstream_proxy http://proxy.example.com:3128
+   ```
+
+   The pulls and the traffic of the sandboxes then use this proxy. If the
+   proxy signs the TLS connections with its own CA, also set
+   `network.upstream_ca_file` and restart the daemon. For the hosts that need
+   no proxy, set `network.no_proxy`:
+
+   ```console
+   $ sandpit settings set network.no_proxy intranet.example.com 10.0.0.0/8
+   ```
+
+   `sandpit doctor` shows the proxy that the daemon uses. If your company has
+   its own registry for public images, see
+   [Pull through the registry of your company](templates.md#pull-through-the-registry-of-your-company).
 4. The host must resolve each name that a sandbox sends to the proxy.
    The daemon refuses a name that the host cannot resolve, because it must
    check the addresses of the name first. If only the proxy resolves
    external names in your network, see
    [Networks where only the proxy resolves names](network-policy.md#networks-where-only-the-proxy-resolves-names).
 
-## The first run of an agent builds its template
+## The first run of an agent takes some time
 
-The first `sandpit run AGENT` or `sandpit create AGENT` builds the official
-template of the agent on your computer. The command shows "Building the
-NAME template. This happens once for each Sandpit version and can take some
-minutes." This is correct. Sandpit does not publish the agent templates.
-See [Agent templates on first use](templates.md#agent-templates-on-first-use).
+The first `sandpit run AGENT` or `sandpit create AGENT` makes the official
+template of the agent on your computer. The command shows the downloads,
+for example "create: downloading @openai/codex 0.172.0-linux-x64: 47.5 MiB
+of 166.3 MiB (28%)". This is correct. Sandpit does not publish the agent
+templates. See
+[Agent templates on first use](templates.md#agent-templates-on-first-use).
 
-- The build takes some minutes. The first build also downloads the base
-  template `ghcr.io/itbm-labs/sandpit/base:1`: 1.47 GB for x86-64.
-- The builder sandbox needs about 9 GB of free disk until the build ends.
+- The first agent also downloads the base template: 256 MB for x86-64. The
+  next agents use the same files. With `--template full`, the download is
+  larger. With `--template slim`, it is smaller. See
+  [Base templates](templates.md#base-templates).
 - When a second command needs the same template, it waits for the first
-  build.
+  one, and shows the same progress.
+- To make the template before you need it, run for example
+  `sandpit template build --official claude-code`.
 
-If the build fails because the network policy does not allow a host, the
-error names the hosts, for example "the network policy does not allow
-registry.npmjs.org:443, which the build of the codex template needs". The
-CLI does not change the policy.
+## The daemon cannot make an agent template
 
-1. Allow the hosts that the error names, for example:
+The error starts with "cannot make the official template NAME". The daemon
+downloads the files on the host, not in the sandbox. Thus the network
+policy has no effect on these downloads.
 
-   ```console
-   $ sandpit policy allow network registry.npmjs.org:443
-   ```
+| Error | Solution |
+| --- | --- |
+| `cannot download PACKAGE from HOST` | Make sure that the host can connect to HOST on port 443. Behind a company proxy, set `HTTPS_PROXY` and `NO_PROXY` for the daemon, not only for the shell. See [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment). |
+| `x509: certificate signed by unknown authority` | A proxy or a firewall in your network makes its own certificates. Add its CA certificate to the trusted certificates of the host, and start the daemon again. |
+| `HOST sent the HTTP status 403` or `407` | A proxy or a firewall refuses the download. Allow [the hosts of the template](templates.md#hosts-of-the-agent-packages). |
+| `HOST sent the HTTP status 404` | The vendor removed this version. Upgrade Sandpit, or [select another version](templates.md#agent-versions). |
+| `the download of PACKAGE from HOST does not have the pinned checksum` | A proxy or a filter in the network changed the file. The daemon did not use it. Try again in another network. |
+| `not enough free disk space` | Free some disk space. `sandpit df` shows what Sandpit uses. |
+| `the registry does not have this image` for a base image | The registry removed the image that this Sandpit version pins, or a mirror does not have it. Upgrade Sandpit. Or get the newest image with the command in the hint, for example `sandpit template pull docker`, then try again. |
+| Another error about the base image | See [The template pull fails](#the-template-pull-fails). |
 
-2. Run the command again.
+After you fix the problem, run the command again. The daemon does not
+download the layers of the base template again that it has.
 
-The `kiro` template needs `prod.download.cli.kiro.dev:443`, which the
-`balanced` preset does not allow. See
-[Network hosts of the build](templates.md#network-hosts-of-the-build).
+`the official template NAME is not on this host` means that the name comes
+from another Sandpit version or another base template, for example in a
+script. Use the name of the agent and no `--template`, or select a base
+template with its name, for example `--template docker`.
 
-To build a template again, for example after an update of the base
-template:
+These errors are about [a version of an agent](templates.md#agent-versions)
+that is not the pinned version:
 
-1. Pull the new base template:
+| Error | Solution |
+| --- | --- |
+| `cannot get the newest version of AGENT` | Make sure that the host can connect to the host in the error on port 443. To use the version that the Sandpit project tested, run `sandpit agent update AGENT --version pinned`. |
+| `api.github.com sent the HTTP status 403` or `429` | GitHub limits the number of requests from one IP address. Try again in one hour. |
+| `the vendor has no version X of AGENT` | Check the version number. For the newest version, run `sandpit agent update AGENT`. |
+| `the vendor changed the files of AGENT X` | The vendor gives other checksums than before for this version. Do not use the version. Run `sandpit agent update AGENT --version pinned`. |
+| `this version of Sandpit cannot make a template with AGENT X` | This version of the agent has other packages. Upgrade Sandpit, or use the pinned version. |
+| `the metadata of AGENT X is not valid` | A proxy or a filter in the network can change the answer of the vendor. Try again later, or in another network. |
 
-   ```console
-   $ sandpit template pull ghcr.io/itbm-labs/sandpit/base:1
-   ```
+When a new version of an agent does not work in a sandbox, go back to the
+pinned version with `sandpit agent update AGENT --version pinned`. Then
+remove the sandbox and make it again.
 
-2. Build the agent template again:
+`the daemon has version X, which cannot make the official templates of this
+CLI` means that an old daemon still runs after an update of Sandpit. Start
+it again:
 
-   ```console
-   $ sandpit template build --official claude-code
-   ```
+```console
+$ sandpit daemon restart
+```
 
-A client of the API gets `not_found` for an official agent template that
-the host does not have. The hint tells you to build it once with the CLI.
-The daemon does not build templates.
+## A template build fails
+
+- **The build cannot get an image or a package.** Read the hint after the
+  build output. It names the hosts that the network policy blocked, and the
+  command that allows them. A host with `(rule ...)` has a rule that denies
+  it. To see the rule, run `sandpit policy ls`.
+- **A step uses old data.** Run the build again with `--no-cache`. For a new
+  `FROM` image, use `--pull`.
+- **The builder sandbox does not work any more.** Remove the build cache with
+  `sandpit template cache prune`, then build again.
+- **`the daemon ended the build, because the CLI did not renew its lease`.**
+  The CLI did not run for 60 seconds, for example after Ctrl-Z or when the
+  computer was asleep. Run the build again. The steps that worked are in the
+  build cache.
+- **`the image has the value of a build secret`.** A step wrote the value of
+  `--secret` to the image. See
+  [Give a secret to a build](templates.md#give-a-secret-to-a-build).
 
 ## A connection is blocked in the sandbox
 
@@ -734,6 +897,7 @@ Other reasons:
 | A UDP protocol does not work, and the rule ID is `builtin:udp-blocked` | The gateway blocks UDP other than DNS. The program gets "connection refused". QUIC clients use TCP. | Use a TCP protocol. |
 | `host.docker.internal` does not work | It is another name of `host.sandpit.internal`, and each port needs a rule. | Run `sandpit policy allow network host.docker.internal:PORT --sandbox NAME`. |
 | `localhost` of the host does not work | The sandbox has its own loopback interface. | Use `host.sandpit.internal:PORT` and a rule. See [Host services](network-policy.md#host-services). |
+| The agent cannot use Ollama or another model server of the host | The agent uses `localhost`, or the sandbox has no rule for the server. | Make the sandbox with `--provider` and `--model`. See [Local models](local-models.md). |
 | A private address does not work | The gateway blocks private ranges. A host name rule cannot open them. | Add an IP or CIDR rule. |
 | The rule ID is `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can open it, because there is no route between sandboxes. | In the sandbox that publishes the port, connect to the guest port on `127.0.0.1`. See [Published ports of other sandboxes](network-policy.md#published-ports-of-other-sandboxes). |
 
@@ -751,8 +915,10 @@ the CA to the system bundle, and sets `NODE_EXTRA_CA_CERTS`,
 
 Some programs use their own trust store or pin their certificates:
 
-- For Java, import `/.sandpit/ca.pem` into the trust store of the JVM in
-  the sandbox:
+- For the Java packages of Debian, Ubuntu and Alpine, `sandpit-init` adds
+  the CA to the Java key store. It does this in the background after the
+  first start, and it can take some seconds. For another JVM, import
+  `/.sandpit/ca.pem` into the key store in the sandbox:
 
   ```console
   $ sudo keytool -importcert -noprompt -cacerts -alias sandpit -file /.sandpit/ca.pem
@@ -762,10 +928,8 @@ Some programs use their own trust store or pin their certificates:
   host. A host with a credential binding is always intercepted.
 - A program that replaces `SSL_CERT_FILE` or the other variables does not
   see the Sandpit CA. Do not change these variables in your scripts.
-- Containers that the agent starts in the sandbox do not trust the Sandpit
-  CA. HTTPS from a container to an intercepted host fails. To use such a
-  host from a container, add the Sandpit CA (`/.sandpit/ca.pem` in the
-  sandbox) to the trust store of the container image.
+- For containers and image builds in the sandbox, see
+  [HTTPS fails in a container](#https-fails-in-a-container).
 
 If the upstream server uses a company CA, for example behind a TLS proxy,
 set `network.upstream_ca_file` with `sandpit settings set`. Then restart the
@@ -785,12 +949,20 @@ of this file.
    refused the value. Make a new key at the service, and set the secret
    again. To check a value, use `sandpit secret verify anthropic`. See
    [Check a secret](credentials.md#check-a-secret).
-3. Restart the sandbox. A sandbox gets the placeholder of a new service
-   only at start:
+3. Start the agent again. A running sandbox gets the placeholder of a new
+   service at once, but an agent reads its credential only at its start.
+   Exit the agent, then run:
+
+   ```console
+   $ sandpit attach NAME
+   ```
+
+   If `sandpit secret set` tells you that the sandbox gets the credential at
+   its next start, restart the sandbox:
 
    ```console
    $ sandpit stop NAME
-   $ sandpit run claude
+   $ sandpit start NAME
    ```
 
 4. Look for `credential-misuse` records in the policy log. The gateway
@@ -819,7 +991,7 @@ Sandpit writes.
   secret for the service has no effect. Make a custom secret for the host,
   for example with
   `sandpit secret set-custom my-openai --host api.openai.com`. Then start the
-  sandbox again.
+  agent again.
 - To let the sandboxes use other keys with one host, add the host to
   `credentials.own_key_hosts`:
 
@@ -828,6 +1000,46 @@ Sandpit writes.
   ```
 
 See [Keys that are not yours](network-policy.md#keys-that-are-not-yours).
+
+## The agent does not know my instructions or skills
+
+A sandbox does not see your home folder, so the agent does not find
+`~/.claude/CLAUDE.md` or your skills.
+
+1. Share them with a new sandbox:
+
+   ```console
+   $ sandpit run claude --name claude-skills --agent-config
+   ```
+
+2. Or share them with all sandboxes: set `agent_config: share` in
+   `settings.yaml`, then stop and start the sandbox.
+3. If an item is not there, read the warnings of the sandbox:
+
+   ```console
+   $ sandpit inspect claude-my-app
+   ```
+
+   A warning that starts with "Your configuration of the agent:" names the
+   items that Sandpit did not copy, and gives the reason.
+
+See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+## The agent forgot the conversation
+
+A new start of the agent makes a new conversation. The old one is still on
+the disk of the sandbox. To continue it:
+
+1. End the agent, if it runs.
+2. Run this command in the same folder:
+
+   ```console
+   $ sandpit run claude --continue
+   ```
+
+A sandbox that you removed has no conversations. See
+[Continue the last conversation](agents.md#continue-the-last-conversation).
 
 ## An OAuth login needs a new login
 
@@ -862,8 +1074,8 @@ Copy the URL into a browser on the same computer.
 
 For a URL from a sandbox, the daemon opens the browser. When it cannot,
 the browser shim writes "Sandpit could not open a browser on the host.
-Open this URL in a browser on the host." and the URL to stderr in the
-sandbox.
+Open the URL of the page in a browser on the host." and the URL to stderr
+in the sandbox.
 
 | Cause | What to do |
 | --- | --- |
@@ -876,6 +1088,23 @@ sandbox.
 In an SSH session, or on Linux with no `DISPLAY` and no `WAYLAND_DISPLAY`,
 `sandpit secret login` uses the manual or the device login by default. Then
 it opens no browser.
+
+### Sandpit refuses the login URL of an agent
+
+The terminal of the agent shows a message of Sandpit with the reason and a
+command for the host.
+
+1. Run the command on the host, for example:
+
+   ```console
+   $ sandpit secret login anthropic
+   ```
+
+2. Exit the agent.
+3. Start the agent again with `sandpit attach NAME`.
+
+When the reason is a network rule, `sandpit policy ls` shows the rules. A
+login on the host does not use the network rules of the sandbox.
 
 ### The port of the login is in use
 
@@ -925,12 +1154,13 @@ value.
    gateway does not change the URL path, the header names or a compressed
    body. See
    [Places of a custom secret](credentials.md#places-of-a-custom-secret).
-4. Restart the sandbox after a new custom secret, new variables or a new
-   prefix. A sandbox gets the variables and the placeholder at start:
+4. Start the program again after a new custom secret, new variables or a new
+   prefix. A running sandbox gets the variables and the placeholder at
+   once, but a program that runs keeps the variables of its start. For the
+   agent, exit it, then run:
 
    ```console
-   $ sandpit stop NAME
-   $ sandpit start NAME
+   $ sandpit attach NAME
    ```
 
 5. Make sure that the network policy allows the host.
@@ -943,10 +1173,19 @@ record never contains the value.
 ## Files in the workspace belong to another user
 
 On the gVisor backend, files that root makes in the sandbox belong to a
-subordinate ID of your user on the host.
+subordinate ID of your user on the host. When the sandbox stops, Sandpit makes
+you the owner of the files of root. Files of other users of the sandbox stay as
+they are.
 
-- In the sandbox, change the owner: `sudo chown -R agent: PATH`.
-- On the host, change the owner: `sudo chown -R "$(id -un):" PATH`.
+To take all files of a folder, run this command on the host. It also works when
+the sandbox is gone:
+
+```console
+$ sandpit fix-ownership PATH
+```
+
+While the sandbox runs, you can also change the owner in the sandbox:
+`sudo chown -R agent: PATH`.
 
 Use the `agent` user in the sandbox for work in the workspace. Use `sudo`
 only to install packages.
@@ -981,7 +1220,51 @@ Sandpit remove them with the correct IDs:
 If a folder stays, for example because the range of your subordinate IDs
 changed, remove it with `sudo rm -rf`.
 
+## A feature works only partly
+
+The first `sandpit run` or `sandpit create` on a computer can show this
+warning: "these features work only partly on the gvisor backend: docker,
+file-ownership". The names come from the backend and from your host. Your
+sandbox works. The warning tells you which function has a limit, so that you
+do not look for an error in your project.
+
+The CLI shows the warning one time, and again when the list changes. To see
+the list of a sandbox, run `sandpit inspect NAME` and look at `Limited`. To
+see the list of each backend, run `sandpit doctor`.
+
+| Feature | What it means | More information |
+| --- | --- | --- |
+| `docker` | Docker works in the sandbox, but some builds fail on gVisor. | [Docker in the sandbox fails](#docker-in-the-sandbox-fails) |
+| `docker-network` | Containers on a bridge network cannot connect out. | [Containers on a bridge network cannot connect out](#containers-on-a-bridge-network-cannot-connect-out) |
+| `file-events` | A file watcher in the sandbox can miss changes that you make on the host. | [A file watcher misses changes on the host](#a-file-watcher-misses-changes-on-the-host) |
+| `file-ownership` | The daemon runs as root, so files that root makes in the sandbox belong to root on the host. | [Files in the workspace belong to another user](#files-in-the-workspace-belong-to-another-user) |
+| `helper-jail` | The helper process of the sandbox has fewer restrictions on the host. | [The kernel has no Landlock](#the-kernel-has-no-landlock) |
+| `resource-limits` | The CPU and memory limits do not apply. | [A rootless sandbox has no resource limits](#a-rootless-sandbox-has-no-resource-limits) |
+
+A driver plug-in can add other names. The microVM backend has fewer limits.
+On Linux, it needs KVM. See
+[The libkrun backend does not work](#the-libkrun-backend-does-not-work).
+
 ## Docker in the sandbox fails
+
+### The sandbox has no Docker Engine
+
+The `docker` command says "this sandbox has no Docker Engine". The sandbox
+uses the base template `slim`, which does not have it. `slim` is not the
+default: `--template`, `settings.yaml` or a custom template selected it.
+
+- To add Docker Engine to this sandbox, run `sudo sandpit-add-docker` in the
+  sandbox. From the host, run
+  `sandpit exec -u root NAME -- sandpit-add-docker`. The network policy must
+  allow `download.docker.com:443` and `deb.debian.org:80`. The `balanced`
+  preset allows them.
+- To make a new sandbox with Docker Engine, use `--template docker`. To do
+  this for all new sandboxes, remove `slim` from `templates.base_image` and
+  `agents` in `settings.yaml`.
+
+See [Docker in a sandbox of the slim template](templates.md#docker-in-a-sandbox-of-the-slim-template).
+
+### Builds and container options fail
 
 Docker in a gVisor sandbox works with extra `runsc` settings, and some
 builds and container options fail. `sandpit inspect` shows `docker` in the
@@ -1001,43 +1284,116 @@ features, containers on a Docker bridge network cannot connect out of the
 sandbox, and Compose service names do not resolve. Containers with
 `--network=host` still work. On gVisor, `sandpit-init` needs the
 `iptables-legacy` programs of the template for the bridge networks. The
-base template has them.
+base templates `docker` and `full` have them.
 
-1. Install `iptables-legacy` in the sandbox. The package stays on the
-   sandbox disk. On Debian and Ubuntu, install the `iptables` package. Most
-   images have no package lists, so get them first:
+Install `iptables-legacy` in the sandbox. The package stays on the sandbox
+disk. On Debian and Ubuntu, install the `iptables` package. Most images have
+no package lists, so get them first:
 
-   ```console
-   $ sandpit exec -u root NAME -- apt-get update
-   $ sandpit exec -u root NAME -- apt-get install -y iptables
-   ```
+```console
+$ sandpit exec -u root NAME -- apt-get update
+$ sandpit exec -u root NAME -- apt-get install -y iptables
+```
 
-   On Alpine, install the `iptables-legacy` package:
+On Alpine, install the `iptables-legacy` package:
 
-   ```console
-   $ sandpit exec -u root NAME -- apk add iptables-legacy
-   ```
+```console
+$ sandpit exec -u root NAME -- apk add iptables-legacy
+```
 
-2. Restart the sandbox:
+Some seconds later, the containers can connect out. You do not have to
+restart the sandbox. `sandpit inspect` shows `docker-network` until the next
+start of the sandbox.
 
-   ```console
-   $ sandpit stop NAME
-   $ sandpit start NAME
-   ```
+If containers run during the installation, Compose service names still do not
+resolve. Restart `dockerd` for this. This stops the containers that run:
+
+```console
+$ sandpit exec -u root NAME -- pkill dockerd
+```
+
+`dockerd` starts again at the next Docker command.
 
 For new sandboxes, add the package to your template.
+
+### Install Docker in a sandbox
+
+When the template has no Docker Engine, install it in the sandbox:
+
+- On Alpine, install `docker` and `iptables-legacy`:
+
+  ```console
+  $ sandpit exec -u root NAME -- apk add docker iptables-legacy
+  ```
+
+- On Debian and Ubuntu, install `docker.io` and `iptables`:
+
+  ```console
+  $ sandpit exec -u root NAME -- apt-get update
+  $ sandpit exec -u root NAME -- apt-get install -y docker.io iptables
+  ```
+
+  On Debian 13 and later, also install `docker-cli` for the `docker`
+  command.
+
+Do not start `dockerd` yourself. Some seconds after the installation,
+`sandpit-init` makes `/var/run/docker.sock`, and `dockerd` starts at the
+first Docker command. The packages stay on the sandbox disk. For new
+sandboxes, add the packages to your template.
+
+A sandbox that you made with `docker: false` in `settings.yaml` does not
+start `dockerd`. Set `docker: true`, then make a new sandbox.
+
+### HTTPS fails in a container
+
+Each container, and each `RUN` step of an image build, gets the Sandpit CA
+and the same CA variables as the sandbox. See
+[Docker in the sandbox](concepts.md#docker-in-the-sandbox). A program in a
+container can still give a certificate error on an
+[intercepted host](#tls-errors-on-intercepted-hosts):
+
+- The program does not read the CA variables, or it has its own trust
+  store. For Java, import the certificate when the container starts:
+
+  ```console
+  $ keytool -importcert -noprompt -cacerts -alias sandpit -file /dev/.sandpit/sandpit-ca.crt
+  ```
+
+- The container or the image sets one of the CA variables to its own file.
+  Sandpit does not change this value. Remove the variable in the sandbox,
+  or add `/dev/.sandpit/sandpit-ca.crt` to your file when the container
+  starts.
+- The container started before the sandbox had this function. Stop and start
+  the sandbox, then start the container again.
+- The build runs in a BuildKit container, for example of
+  `docker buildx create`. That container has its own runtime, so its `RUN`
+  steps do not get the Sandpit CA. Use the default builder:
+  `docker buildx use default`.
+- The container uses another runtime than `runc`, or it has its own `/dev`
+  folder.
+- The setting `docker_container_ca` is `false`. Set it to `true` in
+  `settings.yaml`, then stop and start the sandbox.
+
+Look for the reason in `/var/log/sandpit-dockerd.log` in the sandbox.
+
+An image with no CA certificates gets the public CA certificates of the
+sandbox. Outside of the sandbox, HTTPS fails in a container of such an
+image. Install the CA certificates in your image, for example with the
+package `ca-certificates`.
 
 ### Other Docker problems
 
 - `ping` from a container does not work. The gateway blocks ICMP, and the
   source NAT rule of the guest changes only TCP and UDP.
-- HTTPS from a container to an intercepted host fails, because the
-  container does not trust the Sandpit CA. See
-  [TLS errors on intercepted hosts](#tls-errors-on-intercepted-hosts).
 - On gVisor, a container start can fail, rarely, with the error
   "bind-mount /proc/PID/ns/net -> /var/run/docker/netns/ID: no such file or
   directory". Start the container again. `docker compose up` starts only
   the services that do not run.
+- On gVisor, `docker build` can stay at "exporting layers" for some time.
+  gVisor does not have the file attributes that BuildKit needs for its fast
+  method. BuildKit then compares all the files of the image for each new
+  layer. Use a small base image and few `RUN` and `COPY` steps, or use a
+  microVM backend.
 
 ## A sandbox stops when I do not use it
 
@@ -1070,8 +1426,9 @@ the disk use and stops a sandbox above its limit. Sandpit tells you when the
 limits do not apply:
 
 - `sandpit doctor` shows `warn` for the `resource limits` check.
-- `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
-  shows `resource-limits` in the list of limited features.
+- `sandpit create` and `sandpit run` show a warning one time, and `sandpit
+  inspect` shows `resource-limits` in the list of limited features. See
+  [A feature works only partly](#a-feature-works-only-partly).
 
 The microVM backends apply the CPU and memory limits in the virtual
 machine, and need no cgroups.
@@ -1101,6 +1458,8 @@ sandboxes and templates. `sandpit doctor` shows the free space in the line
    - `sandpit template prune` removes the files that a pull left when it
      stopped. With `--all`, it also removes each template that no sandbox uses.
      The next sandbox that needs such a template pulls or builds it again.
+   - `sandpit template cache prune` removes the build cache. The next build
+     takes longer.
    - `sandpit template rm REF` removes one template that no sandbox uses.
 
    These commands remove data that you cannot get back:
@@ -1119,6 +1478,9 @@ sandboxes and templates. `sandpit doctor` shows the free space in the line
    ```console
    $ sandpit start NAME
    ```
+
+The daemon sends a `host-disk` alert when less than 10 GiB is free, before
+the disk is full. It sends the next alert only after the free space was good.
 
 While the disk is full, the daemon cannot write its state and its log. It
 writes the state again at the next change. When the first start of a new
@@ -1174,6 +1536,9 @@ see [The disk of a microVM is full](#the-disk-of-a-microvm-is-full).
 
 On the gVisor backend, the kernel of the host stops a process of the sandbox
 when the sandbox needs more memory than its limit.
+
+The daemon sends a `memory-usage` alert before this, when the sandbox uses 90
+percent of its limit. A fast increase can reach the limit before the alert.
 
 Most often, it stops one program, and the sandbox continues to run. The
 program ends with the exit code 137. `sandpit exec` then shows this message:
@@ -1324,6 +1689,8 @@ layer of the overlay, and the kernel does not move it to the upper layer.
   the new folder.
 - A tool that does not copy fails. Copy the folder yourself, then remove
   the old folder.
+- `git mv` of a folder is such a tool. Use `mv OLD NEW`, and then
+  `git add -A`. Git finds the rename from the content of the files.
 
 See [Limits of review mode](workspaces.md#limits-of-review-mode).
 
@@ -1379,6 +1746,21 @@ does not obey the setting does this.
 2. Or exclude the path with `--exclude PATH`.
 3. Save again.
 
+## A checkpoint or a restore stops
+
+| Message | What to do |
+| --- | --- |
+| "not enough free disk space to copy the disk of sandbox NAME" | A copy of the disk needs the size of the disk and 1 GiB. Remove checkpoints with `sandpit checkpoint rm`, or free disk space. On APFS, Btrfs and XFS, a checkpoint needs almost no space. |
+| "the guest agent of sandbox NAME cannot pause its disk while it runs" | The sandbox started before an update of Sandpit. Stop it, then make the checkpoint. |
+| "cannot pause the disk of a sandbox" | A program in the sandbox did not stop in time. Try again, or stop the sandbox first. |
+| "the workspace PATH is too large" | Add the large folders to `.gitignore`, or save only the disk with `--only disk`. |
+| "the copy of the workspace needs Git, and the daemon does not find it" | Install Git on the host. |
+| "checkpoint NAME has a disk of another template" | The sandbox got a new template after the checkpoint. Restore only the files with `--only workspace`. |
+| "The daemon stopped during the restore of the workspace." | The workspace can have files of two states. `sandpit inspect NAME` shows two commands: one completes the restore, and one goes back. |
+| "the restore of a checkpoint of sandbox NAME did not finish" | Start the sandbox. The start completes the restore of the disk. |
+
+See [Checkpoints and forks](checkpoints.md).
+
 ## The registry mirror is not available
 
 When the cache of the mirror does not open at the start of the daemon, the
@@ -1423,8 +1805,10 @@ a running sandbox does not have a new feature until it starts again.
 | "the guest agent of sandbox NAME cannot write agent files" | Stop the sandbox, and start it again. The next start writes the files. |
 | "the guest agent of the export VM cannot export layers; install sandpit-init of the same release as the daemon" | Install the `sandpit-init` of the same release as the daemon. A package or a tarball of one release has the correct file. |
 | A program in the sandbox cannot open a URL with the browser shim | Stop the sandbox, and start it again. Also check that `oauth.browser_shim` is `true`. |
+| After a new attach, the mouse, the paste or the screen of the agent does not work correctly, or the agent has fewer colours than on the host | Stop the sandbox, and start it again. A new guest agent sends the modes of the terminal at each attach, and gives `COLORTERM` to the agent. |
 | "the guest agent of sandbox NAME has no SSH server" | Stop the sandbox, and start it again. Then `ssh`, `sftp` and the editors can connect. |
 | "the guest agent of sandbox NAME does not support port forwarding" | Stop the sandbox, and start it again. |
+| "the guest agent of sandbox NAME cannot pause its disk while it runs" | Stop the sandbox, then make the checkpoint or the fork. |
 | "the guest agent of sandbox NAME cannot run the PHASE phase of its kits" | The guest agent is older than the daemon. Update Sandpit and its guest files, then make the sandbox again with `sandpit recreate NAME`. |
 | "the guest agent of sandbox NAME cannot confine the workload of its kits", or cannot start the Docker Engine, write the agent context or give host ports | The same as above: update Sandpit, then run `sandpit recreate NAME`. The error has the reason `kit_capability_unsupported`. |
 | "the guest agent of sandbox NAME cannot apply TYPE; update Sandpit, then start the sandbox again" | Update Sandpit, then run `sandpit recreate NAME`. |
@@ -1502,7 +1886,8 @@ to the local daemon of your user.
 | Error | What to do |
 | --- | --- |
 | `git: 'remote-sandpit' is not a git command` | Put `git-remote-sandpit` in the `PATH` of your shell. It is a link to `sandpit`. `sandpit doctor` checks it. See [Install](install.md). |
-| "sandbox NAME is not running" | Start the sandbox with `sandpit start NAME`, then fetch again. |
+| "sandbox NAME is not running, and its clone can have commits that are not on the host" | Sandpit could not get the commits when the sandbox stopped. `sandpit inspect NAME` shows why. Start the sandbox with `sandpit start NAME`, then fetch again. |
+| "this repository does not have its commit" | The sandbox is stopped, and you fetch into another repository than the one of the sandbox. Start the sandbox with `sandpit start NAME`, or fetch from the repository of the sandbox. |
 | "the clone of sandbox NAME is not ready" | The sandbox makes its clone at the first start. Wait for the start to end. If the clone failed, `sandpit inspect NAME` shows the error. |
 | "pushing to a sandbox is not supported" | This is correct. Fetch the commits of the agent with `git fetch sandpit-NAME`. |
 | The sandbox does not exist | Remove the old remote with `git remote remove sandpit-NAME`. |
@@ -1525,6 +1910,7 @@ A request on the remote socket or on the TLS listener needs a token. See
 | --- | --- |
 | HTTP 401 (`unauthenticated`) | Give a valid token. Save the host with `sandpit host add`, or set `SANDPIT_TOKEN`. A token that expired or that was revoked does not work: make a new token on the server with `sandpit token create`, and save the host again. |
 | HTTP 403 with the reason `insufficient_scope`, for example "this request needs the admin scope; the token has the run scope" | Use a token with the scope that the message names. |
+| HTTP 403 with the reason `sensitive_folder` | The workspace or a mount is your home folder, or has keys or logins. Use a project folder. See [Sensitive folders](workspaces.md#sensitive-folders). |
 | HTTP 403 with the reason `org_locked` | The organisation policy does not allow the change. Run `sandpit policy org show`, and ask your administrator. |
 | HTTP 403 with the reason `org_policy_invalid` | The organisation policy is not valid or expired. See [The organisation policy is not valid](#the-organisation-policy-is-not-valid). |
 | HTTP 403 with the reason `kit_approval_required` | See [A kit sandbox cannot be made](#a-kit-sandbox-cannot-be-made). |
@@ -1559,7 +1945,8 @@ service on the loopback address of the host. See
 
 ## An MCP server does not work
 
-Run `sandpit mcp status SANDBOX` to see the state of each server. See
+Run `sandpit mcp status SANDBOX --check` to connect to each server and to
+see its state and its error. See
 [Correct problems](mcp.md#correct-problems) in the page about MCP servers.
 
 | Problem | What to do |
@@ -1681,9 +2068,8 @@ An MCP server gets the error -32003 in place of HTTP 429. See
 See [Correct problems](editors.md#correct-problems) in the page about the
 editors.
 
-- `ssh` shows "Host key verification failed" after you made a new sandbox
-  with an old name. Run `sandpit editor open NAME` or
-  `sandpit editor setup` again. See
+- `ssh` shows "Host key verification failed". Run `sandpit editor setup`
+  again. An SSH entry of your own keeps the key of an old sandbox. See
   [A new sandbox with an old name](editors.md#a-new-sandbox-with-an-old-name).
 - The editor stops while it downloads its server. The network policy
   blocks the download hosts. See
@@ -1710,12 +2096,22 @@ this version. The CLI stops with exit code 125, and the API returns
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | The command failed on the host, for example a local file that is not valid, or you did not confirm a question. |
-| 125 | A Sandpit error: a wrong command line, an error from the daemon, no connection to the daemon, or a feature that this version does not have. |
+| 1 | The command ran, and its result is not good: you answered no to a question, a check of `sandpit doctor` failed, `sandpit apply` found changes that it does not write, the organisation policy is not valid, or a setup line of `sandpit env up` failed. |
+| 125 | An error of Sandpit itself: a wrong command line, a file or a folder on the host that does not exist, an error from the daemon, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox is not found. |
+| 130 | You pressed Ctrl-C. For another signal, the code is 128 plus the number of the signal, for example 143 for SIGTERM. |
 | 255 | `sandpit editor proxy` failed. `ssh` uses the same code for a connection error. |
 | Other | The exit code of the agent or the command (`sandpit run`, `sandpit attach` and `sandpit exec`). |
+
+With `sandpit run`, the code 125 tells you that the agent did not run, or
+that Sandpit lost its session. The code 1 comes from the agent, or from your
+answer no to a question of `sandpit run`. Each other code comes from the
+agent, or from a signal.
+
+With `--prompt`, Ctrl-C goes to the agent. Some agents then end with the code
+0. `sandpit run` returns 130 in this case, so that a script does not take the
+task as completed.
 
 The desktop app stops with exit code 2 when you give it a remote daemon.
 See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-daemon).
@@ -1724,22 +2120,95 @@ See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-
 
 - If the workspace is on a network or cloud-synced folder, move it to a
   local disk. `sandpit inspect` shows a `network-folder` warning.
+- For a Git repository, use `--mode clone`. The work tree is then on the disk
+  of the sandbox, so the agent, its builds and its tests do not work through
+  the shared host folder. See [Clone mode](workspaces.md#clone-mode).
 - Put large dependency and build folders in shadow folders, for example
   `--shadow node_modules`. See [Shadow folders](workspaces.md#shadow-folders).
 
 ## Information for a bug report
 
-Collect this information:
+Report a problem with the
+[bug report form](https://github.com/itbm-labs/sandpit/issues/new?template=bug_report.yml).
+
+1. Print the text for the form:
+
+   ```console
+   $ sandpit doctor --format markdown
+   ```
+
+   Each heading has the name of a field of the form. The text has the
+   versions, the result of doctor, the operating system and the last warnings
+   and errors of the daemon log.
+
+2. If a sandbox does not start, or if the text does not explain the problem,
+   make a diagnostics bundle too:
+
+   ```console
+   $ sandpit doctor --bundle sandpit.tar.gz
+   ```
+
+3. Look at the text and at the files of the bundle:
+
+   ```console
+   $ tar -xzf sandpit.tar.gz
+   $ less sandpit-diagnostics/logs/sandpitd.log
+   ```
+
+4. Copy the text into the form, and add the bundle to it.
+
+When the daemon is slow, uses much CPU time or memory, or does not answer
+some requests, also record a profile while that occurs:
 
 ```console
-$ sandpit version
-$ sandpit doctor
-$ sandpit inspect NAME
-$ sandpit daemon logs --tail 200
-$ journalctl --user -u sandpitd --since "1 hour ago"
+$ sandpit system profile
+$ sandpit system profile heap
+$ sandpit system profile goroutine
 ```
 
-Remove private data, such as host names, paths and the names of your SSH
-keys, before you share it. [Get help](../SUPPORT.md) tells where to send the
-report. Report security problems privately. See
+Each command writes a file in the current folder. The first command takes
+30 seconds. Attach the files to the report. They have names of functions of
+the daemon, and counts. They have no secrets, no names of sandboxes and no
+data of yours. See [`sandpit system profile`](cli.md#sandpit-system-profile).
+
+Sandpit sends nothing itself. Remove private data, such as host names, paths
+and the names of your SSH keys, from the texts before you share them.
+[Get help](../SUPPORT.md) tells where to send the report. Report security
+problems privately. See
 [SECURITY.md](../SECURITY.md).
+
+### The files of the bundle
+
+| File | Content |
+| --- | --- |
+| `README.txt` | The list of the files. |
+| `doctor.txt`, `doctor.json` | The versions and the result of `sandpit doctor`. |
+| `system.json` | The operating system, the daemon, its backends, and the names of the environment variables that change Sandpit. |
+| `settings.json` | The settings that are not the default. |
+| `sandboxes.json` | The state, the backend, the resources, the error and the warnings of each sandbox. |
+| `logs/sandpitd.log` | The last 2000 lines of the daemon log. |
+| `logs/journal.txt` | The last lines of the systemd service. |
+| `logs/sandbox-N.log` | The last 300 lines of the helper of a sandbox, for at most 20 sandboxes. |
+
+The bundle has no policy log, no secrets and no files of a workspace. On
+a remote host, make the bundle on the server: the bundle of your computer
+then has no logs.
+
+### What Sandpit replaces
+
+The text and the bundle do not have these values:
+
+| Value | Replaced with |
+| --- | --- |
+| Keys and tokens in a known form, private keys, and the values of fields such as `token` or `password` | `[hidden]` |
+| The values of the variables of your shell with a name such as `GH_TOKEN` | `[hidden]` |
+| The user, the path and the query of a URL | `[hidden]` |
+| Your user name and your full name, the name of the computer, and e-mail addresses | `[user]`, `[host]`, `[email]` |
+| The name of a sandbox | `sandbox-1` |
+| The workspaces and the mounts | `<workspace of sandbox-1>`, `<mount of sandbox-1>` |
+| Other paths in your home folder, in the home folders of other users, and on other disks | `~/[hidden]` |
+| The folders of Sandpit | `<config>`, `<data>`, `<state>`, `<runtime>` |
+
+Sandpit cannot know each private text. For example, the names of the hosts
+that a sandbox connected to stay, and so do the names of sandboxes that you
+removed. Thus always look at the result before you share it.

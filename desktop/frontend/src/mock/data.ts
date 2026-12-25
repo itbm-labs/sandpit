@@ -3,10 +3,16 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update, UsagePoint } from "../lib/services.ts";
+import type { AgentChoice, Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, TranscriptItem, update, UsagePoint } from "../lib/services.ts";
+import { demoCaches, demoCheckpoints } from "./checkpoints.ts";
+import { demoHistory, demoTranscript, xssHistory } from "./history.ts";
+import { demoLogs, xssLogs } from "./logs.ts";
 import { probes, probeText } from "./probes.ts";
 import { demoReview } from "./review.ts";
 import type { RFBInput } from "./rfb.ts";
+import { demoSettingKeys } from "./settingkeys.ts";
+import { demoTasks, type MockTasks, xssTasks } from "./tasks.ts";
+import { demoUsageRows, type UsageRow, xssUsageRows } from "./usage.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
 export type Scenario = "demo" | "xss" | "empty" | "down" | "org";
@@ -19,6 +25,8 @@ export interface MockState {
   daemonUp: boolean;
   socket: string;
   sandboxes: api.Sandbox[];
+  /** agents are the agents of the daemon (SandboxService.Agents). */
+  agents: AgentChoice[];
   /** cpu is the CPU use in percent of each running sandbox. */
   cpu: Record<string, number>;
   operations: api.Operation[];
@@ -55,6 +63,14 @@ export interface MockState {
   /** patches are the patches of each sandbox in review mode, by sandbox ID and then by path. */
   patches: Record<string, Record<string, string>>;
   ports: Record<string, api.Port[]>;
+  /** checkpoints are the checkpoints of each sandbox, by sandbox ID, the oldest first. */
+  checkpoints: Record<string, api.Checkpoint[]>;
+  /** beforeApply are the changes of a review before an apply, by the ID of the checkpoint of the apply. */
+  beforeApply: Record<string, api.ReviewDiff>;
+  /** caches are the package caches. */
+  caches: api.PackageCache[];
+  /** conversation tells that the agents have an earlier conversation (TerminalService.Continue). */
+  conversation: boolean;
   /** usage are the samples of SandboxService.Usage, by sandbox ID. */
   usage: Record<string, UsagePoint[]>;
   /** opened are the published ports that the user opened in the browser, as "ID host:port". */
@@ -69,6 +85,23 @@ export interface MockState {
    * sandbox ID. A sandbox with no entry has the state ready.
    */
   displayState: Record<string, { state: "starting" | "failed"; error?: string }>;
+  /** budgets are the budgets of the sandboxes themselves, by sandbox ID (UsageService.SetBudget). */
+  budgets: Record<string, api.Budget>;
+  /** usageRows are the counted requests (UsageService.Report). */
+  usageRows: UsageRow[];
+  /** history are the saved conversations (HistoryService.List), and transcripts their parts, by ID. */
+  history: api.HistoryEntry[];
+  transcripts: Record<string, TranscriptItem[]>;
+  /** historyOld makes the daemon an old one that keeps no history. */
+  historyOld: boolean;
+  /** tasks are the tasks (TaskService) and the previews of pull requests. */
+  tasks: MockTasks;
+  /** sandboxLogs are the lines of SandboxService.Logs, by sandbox ID. */
+  sandboxLogs: Record<string, api.SandboxLogEntry[]>;
+  /** settingKeys are the settings of SystemService.Settings. */
+  settingKeys: api.Setting[];
+  /** saveFolder is the folder that the user selects for a new file. "" is a cancel. */
+  saveFolder: string;
   /** displayInput are the key and pointer events that the mock VNC servers got. */
   displayInput: RFBInput;
   /**
@@ -245,6 +278,7 @@ function demoMcp(now: number): Pick<MockState, "mcpServers" | "mcpStatus" | "mcp
       "sb-7f3a9c": {
         github: { tools: 3, last_call_at: iso(now, 0.5) },
         sentry: { state: "failed", tools: 0, error: "the server answered with the status 502 Bad Gateway" },
+        files: { state: "stopped", last_result: { state: "ready", tools: 4, error: "", at: iso(now, 42) } },
       },
     },
     mcpTools: {
@@ -270,6 +304,12 @@ export interface BuildInfoLike {
 
 const GiB = 1024 * 1024 * 1024;
 const MiB = 1024 * 1024;
+
+// shared returns the disk space of a template that shares its base image
+// with the other templates.
+function shared(gib: number) {
+  return { disk_bytes: Math.round(gib * GiB), shared_bytes: 500 * MiB, shares: [{ id: "base", bytes: 500 * MiB }] };
+}
 
 function iso(now: number, minutesAgo: number): string {
   return new Date(now - minutesAgo * 60_000).toISOString();
@@ -388,6 +428,8 @@ export function demoState(now: number): MockState {
   const sandboxes: api.Sandbox[] = [
     sandbox(now, {
       id: "sb-7f3a9c",
+      checkpoints: 3,
+      caches: { names: ["go" as api.PackageCacheName], scope: "project" as api.PackageCacheScope, project: "/home/dev/src/sandpit" },
       name: "claude-sandpit",
       agent: "claude",
       workspace: "/home/dev/src/sandpit",
@@ -396,9 +438,17 @@ export function demoState(now: number): MockState {
       services: ["anthropic", "github"],
       kit: { refs: ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"], phase: "runtime" as api.KitPhase },
       display: { width: 1280, height: 800 },
+      agent_status: {
+        state: "waiting-permission" as api.AgentState,
+        source: "hook" as api.AgentStatusSource,
+        guess: false,
+        message: "Permission to use Bash",
+        since: iso(now, 3),
+      },
     }),
     sandbox(now, {
       id: "sb-2b81d0",
+      checkpoints: 2,
       name: "codex-webapp",
       agent: "codex",
       backend: "libkrun",
@@ -415,7 +465,19 @@ export function demoState(now: number): MockState {
       agent: "gemini",
       workspace: "/home/dev/src/docs",
       mode: "clone" as api.WorkspaceMode,
-      clone: { path: "/workspace", ready: true, remote: "sandpit-gemini-docs", source: "/home/dev/src/docs" },
+      clone: {
+        path: "/workspace",
+        ready: true,
+        remote: "sandpit-gemini-docs",
+        source: "/home/dev/src/docs",
+        origin: "https://github.com/acme/docs.git",
+        checked_at: iso(now, 12),
+        unchecked: false,
+        unfetched_commits: 0,
+        unmerged_commits: 2,
+        uncommitted_files: 1,
+        stashes: 0,
+      },
       state: "stopped" as api.SandboxState,
       started_at: null,
     }),
@@ -437,6 +499,10 @@ export function demoState(now: number): MockState {
     daemonUp: true,
     socket: "unix:///run/user/1000/sandpit/sandpitd.sock",
     sandboxes,
+    agents: [
+      { name: "claude", description: "Claude Code", own: false, changed: false, error: "" },
+      { name: "acme", description: "The agent of the Acme team", own: true, changed: false, error: "" },
+    ],
     cpu: { "sb-7f3a9c": 23.4, "sb-2b81d0": 61.0 },
     operations: [],
     policy: {
@@ -549,9 +615,9 @@ export function demoState(now: number): MockState {
       { name: "github", env: ["GH_TOKEN", "GITHUB_TOKEN"], hosts: ["api.github.com", "github.com"], available: true },
     ],
     templates: [
-      { id: "tpl-1", ref: agentRef("claude"), digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },
-      { id: "tpl-2", ref: agentRef("codex"), digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB) },
-      { id: "tpl-3", ref: baseImage, digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB },
+      { id: "tpl-1", ref: agentRef("claude"), digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB), ...shared(1.6) },
+      { id: "tpl-2", ref: agentRef("codex"), digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB), ...shared(1.5) },
+      { id: "tpl-3", ref: baseImage, digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB, ...shared(0.9) },
     ],
     info: {
       version: "0.3.0",
@@ -566,6 +632,7 @@ export function demoState(now: number): MockState {
         { name: "vz", kind: "microvm" as api.BackendInfoKind, available: false, reason: "vz runs only on macOS" },
       ],
       default_backend: "gvisor",
+      features: ["official-templates", "agent-versions", "base-templates", "agent-run", "sensitive-folders", "agent-config", "package-caches"],
       paths: { daemon_log: "/home/dev/.local/state/sandpit/sandpitd.log", config: "/home/dev/.config/sandpit" },
       preset: "balanced" as api.Preset,
       approvals: { enabled: true, timeout_seconds: 60 },
@@ -606,6 +673,9 @@ export function demoState(now: number): MockState {
     builds: [],
     diffs: { "sb-2b81d0": review.diff },
     patches: { "sb-2b81d0": review.patches },
+    checkpoints: demoCheckpoints(now),
+    beforeApply: {},
+    caches: demoCaches(now),
     ports: {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
@@ -613,8 +683,21 @@ export function demoState(now: number): MockState {
     opened: [],
     clipboard: "npm test",
     execs: {},
+    conversation: false,
     displays: {},
     displayState: {},
+    budgets: {
+      "sb-7f3a9c": { tokens: 40_000_000, period: "month" as api.BudgetPeriod, action: "alert" as api.BudgetAction },
+      "sb-2b81d0": { cost_usd: 5, period: "month" as api.BudgetPeriod, action: "block" as api.BudgetAction },
+    },
+    usageRows: demoUsageRows(now),
+    history: demoHistory(now),
+    transcripts: { "3f9a2c41d0be": demoTranscript(now) },
+    historyOld: false,
+    tasks: demoTasks(now),
+    sandboxLogs: demoLogs(now),
+    settingKeys: demoSettingKeys(),
+    saveFolder: "/home/dev/Documents",
     displayInput: { keys: [], clicks: [], cutText: 0 },
     update: {
       enabled: true,
@@ -920,6 +1003,7 @@ export function emptyState(now: number): MockState {
   s.sandboxes = [];
   s.templates = [];
   s.secrets = [];
+  s.agents = [];
   s.cpu = {};
   s.approvals = [];
   s.queue.items = [];
@@ -934,6 +1018,10 @@ export function emptyState(now: number): MockState {
   s.mcpServers = [];
   s.mcpStatus = {};
   s.mcpTools = {};
+  s.usageRows = [];
+  s.history = [];
+  s.tasks.list = [];
+  s.sandboxLogs = {};
   if (s.info.mcp) {
     s.info.mcp.servers = 0;
   }
@@ -963,6 +1051,10 @@ export function downState(now: number): MockState {
 export function xssState(now: number): MockState {
   const s = demoState(now);
   s.scenario = "xss";
+  s.agents = [
+    { name: "acme", description: probeText, own: true, changed: false, error: "" },
+    { name: "broken", description: "", own: true, changed: false, error: probeText },
+  ];
   const [a, b, c, d] = s.sandboxes;
   Object.assign(a, { name: probes.img, agent: probes.iframe, workspace: "/home/dev/" + probes.bidi, backend: probes.script });
   Object.assign(b, { name: probes.bidi, agent: probes.svg, workspace: "/home/dev/" + probes.iframe, warnings: [probes.script] });
@@ -972,6 +1064,17 @@ export function xssState(now: number): MockState {
   Object.assign(c, { name: probes.isolate, workspace: probes.control, state: probes.img });
   Object.assign(d, { name: probes.control + " " + probes.zeroWidth, error: probeText, agent: probes.link });
   s.cpu = { [a.id]: 12.5, [b.id]: 3 };
+  for (const cp of Object.values(s.checkpoints).flat()) {
+    Object.assign(cp, { name: probes.img, reason: probes.bidi, warnings: [probeText] });
+  }
+  for (const pc of s.caches) {
+    Object.assign(pc, { name: probes.script, project: probes.bidi, sandboxes: [probes.img] });
+  }
+  s.usageRows = xssUsageRows(now);
+  s.history = xssHistory(now);
+  s.tasks = xssTasks(now);
+  s.transcripts = { [s.history[0].id]: Object.values(probes).flatMap((text) => ["user", "agent", "tool", "result", "note"].map((kind) => ({ kind, text, tool: text }))) };
+  s.sandboxLogs = xssLogs(now);
   for (const r of s.records) {
     r.host = probes.iframe;
     r.reason = probes.img;

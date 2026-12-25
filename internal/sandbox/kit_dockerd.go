@@ -68,13 +68,13 @@ type dockerdKit struct{}
 func (dockerdKit) Types() []string { return []string{spec.CapabilityDockerd} }
 
 func (dockerdKit) Prepare(ctx context.Context, kc *kitCreate) error {
-	return setKitDocker(ctx, kc, kc.tr.Dockerd != nil)
+	return setKitDocker(ctx, kc, kc.tr.Dockerd != nil || kc.baseDocker)
 }
 
 // Recreate turns the Docker support on or off for the new composition.
 // The Docker storage stays in both cases.
 func (dockerdKit) Recreate(ctx context.Context, kc *kitCreate, _ *kits.KitState) error {
-	return setKitDocker(ctx, kc, kc.tr.Dockerd != nil)
+	return setKitDocker(ctx, kc, kc.tr.Dockerd != nil || kc.baseDocker)
 }
 
 // Phase puts the engine setting in the guest config. The first policy

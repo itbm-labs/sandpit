@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
@@ -151,6 +153,31 @@ func (e *engine) setPreset(p Preset) error {
 	})
 }
 
+// presetSaved tells if the policy file has a preset. A file that it cannot
+// read counts as saved: a change of the preset then gives the error.
+func (e *engine) presetSaved() bool {
+	if e.opts.Path == "" {
+		return true
+	}
+	data, err := readPolicyFile(e.opts.Path)
+	if err != nil {
+		return true
+	}
+	root, err := decodeOneDocument(data)
+	if err != nil {
+		return true
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return root != nil
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "default" && !isNull(resolve(root.Content[i+1])) {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *engine) reload() error {
 	return e.change(true, func(*state) (bool, error) { return false, nil })
 }
@@ -191,8 +218,9 @@ func (e *engine) rules(sandbox string, includePreset bool) []Rule {
 		for _, r := range k.active().rules {
 			out = append(out, cloneRule(r.Rule))
 		}
-		// The preset does not apply to a sandbox with kit rules.
-		includePreset = false
+		// The default deny of the kits replaces the preset, unless the
+		// kit rules only add to it.
+		includePreset = includePreset && k.added
 	}
 	if includePreset {
 		switch st.effectivePreset() {
@@ -264,8 +292,7 @@ func (e *engine) addRule(r Rule) (_ Rule, existed bool, _ error) {
 				return false, fmt.Errorf("%w: a rule with ID %q already exists", ErrConflict, c.ID)
 			}
 			if x.Kind == c.Kind && x.Sandbox == c.Sandbox && x.hostsKey == c.hostsKey && x.Action != c.Action {
-				return false, fmt.Errorf("%w: rule %s already %s %s access to the same hosts in the same scope; remove that rule first",
-					ErrConflict, x.ID, verb(x.Action), x.Kind)
+				return false, &ConflictError{ID: x.ID, action: x.Action, kind: x.Kind}
 			}
 		}
 		st.file = append(st.file, c)

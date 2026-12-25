@@ -67,6 +67,7 @@ var eventTypes = []string{
 	events.TypeAlert,
 	events.TypeOperation,
 	events.TypePortState,
+	events.TypePortListen,
 	events.TypeSSHSignature,
 	events.TypeReview,
 	events.TypeOAuthBrowser,
@@ -79,6 +80,8 @@ var eventTypes = []string{
 	events.TypeOrgPolicy,
 	events.TypeDisplayConnected,
 	events.TypeDisplayDisconnected,
+	events.TypeAgentState,
+	events.TypeNotification,
 }
 
 // EventTypes returns the event types that a sink can get, in a fixed
@@ -169,6 +172,7 @@ var shapes = map[string]shape{
 		with("sandbox", field{kind: object, shape: fields("id", "name", "agent", "mode", "backend", "state", "error")}).
 		with("template", field{kind: object, shape: fields("id", "ref", "digest")}),
 	events.TypePortState:           fields("sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"),
+	events.TypePortListen:          fields("sandbox", "guest_port", "state", "process", "agent"),
 	events.TypeSSHSignature:        fields("sandbox", "fingerprint", "comment", "purpose", "decision", "scope"),
 	events.TypeReview:              fields("sandbox", "action", "applied", "discarded", "refused", "conflicts"),
 	events.TypeOAuthBrowser:        fields("sandbox", "decision", "reason", "host", "path", "login", "redirect_port"),
@@ -181,6 +185,10 @@ var shapes = map[string]shape{
 	events.TypeOrgPolicy:           fields("state", "name", "serial", "error"),
 	events.TypeDisplayConnected:    displayShape,
 	events.TypeDisplayDisconnected: displayShape,
+	// The message of both types is a text of the agent, for example the
+	// first line of its answer. It never goes to a sink.
+	events.TypeAgentState:   fields("sandbox", "agent", "state", "previous", "since", "source", "guess"),
+	events.TypeNotification: fields("sandbox", "agent", "event", "title", "shown_by"),
 }
 
 // displayShape is the shape of the display events.

@@ -4,12 +4,12 @@
 // The store lists the jobs at the start, takes each "sandpit:job" event,
 // and keeps the newer state of a job by its number "rev".
 //
-// The texts of a job come from the daemon, a registry and a builder
-// sandbox: treat them as untrusted, and show them only through cleanText or
-// <Untrusted>.
+// The texts of a job come from the daemon and a registry: treat them as
+// untrusted, and show them only through cleanText or <Untrusted>.
 
 import { Events } from "@wailsio/runtime";
 import { useSyncExternalStore } from "react";
+import { continueNext } from "./continue.ts";
 import { type AppError, Codes, logFailure } from "./errors.ts";
 import { EventNames } from "./events.ts";
 import { formatBytes, formatPercent } from "./format.ts";
@@ -43,9 +43,6 @@ export interface JobItem {
   doneBytes: number;
   /** totalBytes is 0 when the size is not known. */
   totalBytes: number;
-  /** step and steps are the step of the build, or 0. */
-  step: number;
-  steps: number;
   agent: string;
   folder: string;
   mode: string;
@@ -53,13 +50,13 @@ export interface JobItem {
   template: string;
   /** official is the name of the official agent template, or "". */
   official: string;
-  /** build is the ID of the build for TemplateService.BuildLog, or "". */
-  build: string;
   /** sandbox is the ID of the sandbox when the daemon has it, or "". */
   sandbox: string;
   started: boolean;
   reused: boolean;
   cancelling: boolean;
+  /** goOn tells that the agent of the new sandbox goes on with a saved conversation. */
+  goOn: boolean;
   note: string;
   error: AppError | null;
   startedAt: string;
@@ -108,19 +105,17 @@ export function parseJob(v: unknown): JobItem | null {
     detail: str(v.detail, Limits.message),
     doneBytes: count(v.done_bytes),
     totalBytes: count(v.total_bytes),
-    step: count(v.step),
-    steps: count(v.steps),
     agent: str(v.agent, Limits.short),
     folder: str(v.folder, 4096),
     mode: str(v.mode, Limits.short),
     name: str(v.name, Limits.short),
     template: str(v.template, Limits.path),
     official: str(v.official, Limits.short),
-    build: str(v.build, Limits.short),
     sandbox: str(v.sandbox, Limits.short),
     started: v.started === true,
     reused: v.reused === true,
     cancelling: v.cancelling === true,
+    goOn: v.continue === true,
     note: str(v.note, Limits.message),
     error,
     startedAt: str(v.started_at, 64),
@@ -161,6 +156,10 @@ export function putJob(v: unknown): JobItem | null {
     return old;
   }
   jobs.set(job.id, job);
+  if (job.goOn && job.state === "succeeded" && job.sandbox && !(old && isDone(old))) {
+    // Before the screens know the end of the job and open the terminal.
+    continueNext(job.sandbox);
+  }
   while (jobs.size > MaxJobs) {
     const first = [...jobs.values()].find((j) => isDone(j)) ?? list[0];
     if (!first || !jobs.delete(first.id)) {
@@ -294,15 +293,12 @@ export function jobPercent(job: JobItem): number | null {
   if (job.phase === "download" && job.totalBytes > 0) {
     return Math.min(100, (job.doneBytes / job.totalBytes) * 100);
   }
-  if (job.phase === "build" && job.steps > 0 && job.step > 0) {
-    return Math.min(100, ((job.step - 1) / job.steps) * 100);
-  }
   return null;
 }
 
 /**
  * progressText tells how far the phase of a job is, for example "734 MiB of
- * 1.43 GiB (50 %)" or "Step 3 of 7". It is "" when it is not known.
+ * 1.43 GiB (50 %)". It is "" when it is not known.
  */
 export function progressText(job: JobItem): string {
   if (job.phase === "download" && job.totalBytes > 0) {
@@ -311,9 +307,6 @@ export function progressText(job: JobItem): string {
   }
   if (job.phase === "download" && job.doneBytes > 0) {
     return formatBytes(job.doneBytes);
-  }
-  if (job.phase === "build" && job.steps > 0 && job.step > 0) {
-    return `Step ${Math.min(job.step, job.steps)} of ${job.steps}`;
   }
   return "";
 }

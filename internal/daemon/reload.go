@@ -11,6 +11,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sinks"
 )
 
+// restartHint tells how to restart the daemon, for a log message.
+const restartHint = "sandpit daemon restart"
+
 // reload reads the settings, the policy file, the organisation policy and
 // the MCP server definitions again, and applies the event sinks. SIGHUP and
 // POST /v1/system/reload call it; cause names one of them for the log. A
@@ -39,7 +42,7 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		rep.RestartKeys = changedRestartKeys(d.started, s)
 		if keys := rep.RestartKeys; len(keys) > 0 {
 			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
-				" apply only after a restart of the daemon (sandpit daemon restart); until then the old values stay in use",
+				" apply only after a restart of the daemon ("+restartHint+"); until then the old values stay in use",
 				"restart_keys", keys)
 		} else {
 			d.log.Info("settings reloaded")
@@ -63,7 +66,7 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 	} else {
 		preset := string(d.policy.Preset())
 		d.log.Info("policy reloaded", "preset", preset)
-		part(server.ReloadPolicy, nil, fmt.Sprintf("preset %s, %d rules", preset, len(d.policy.Rules("", false))))
+		part(server.ReloadPolicy, nil, fmt.Sprintf("preset %s, %s", preset, countOf(len(d.policy.Rules("", false)), "rule")))
 	}
 
 	if d.org != nil {
@@ -81,7 +84,7 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		d.sinks.apply()
 		list := d.sinks.SinkStatus()
 		d.log.Info("event sinks reloaded", "sinks", len(list))
-		part(server.ReloadSinks, disabledSinks(list), fmt.Sprintf("%d sinks", len(list)))
+		part(server.ReloadSinks, disabledSinks(list), countOf(len(list), "sink"))
 	}
 
 	if d.mcp != nil {
@@ -90,7 +93,7 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 			part(server.ReloadMCP, err, "")
 		} else {
 			d.log.Info("MCP server definitions reloaded", "servers", d.mcp.Count())
-			part(server.ReloadMCP, nil, fmt.Sprintf("%d servers", d.mcp.Count()))
+			part(server.ReloadMCP, nil, countOf(d.mcp.Count(), "server"))
 		}
 	}
 	return rep
@@ -143,4 +146,13 @@ func disabledSinks(list []sinks.Status) error {
 		return nil
 	}
 	return fmt.Errorf("%s", strings.Join(out, " "))
+}
+
+// countOf returns n with a noun in the singular or the plural, for example
+// "1 rule" or "2 rules".
+func countOf(n int, one string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %ss", n, one)
 }
