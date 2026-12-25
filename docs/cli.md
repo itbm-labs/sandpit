@@ -3090,6 +3090,8 @@ Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
+  - c: attach too, but an agent that does not run goes on with its last
+    conversation, as sandpit run --continue does.
   - t: open a shell in the selected sandbox.
   - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
     open does.
@@ -3099,8 +3101,9 @@ Keys in the Sandboxes tab:
 
 The details of a sandbox have three parts: Info, Network and Ports. Left
 and Right, or h and l, go to the previous or the next part. In the Info
-part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
-shows the network log of the sandbox, and has the keys of the Network tab.
+part, the keys a, c, t, s and S work as in the Sandboxes tab. The Network
+part shows the network log of the sandbox, and has the keys of the Network
+tab.
 Esc closes the details. With --sandbox, the dashboard shows the details of
 that sandbox first.
 

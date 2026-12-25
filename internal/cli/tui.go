@@ -48,6 +48,8 @@ Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
+  - c: attach too, but an agent that does not run goes on with its last
+    conversation, as sandpit run --continue does.
   - t: open a shell in the selected sandbox.
   - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
     open does.
@@ -57,8 +59,9 @@ Keys in the Sandboxes tab:
 
 The details of a sandbox have three parts: Info, Network and Ports. Left
 and Right, or h and l, go to the previous or the next part. In the Info
-part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
-shows the network log of the sandbox, and has the keys of the Network tab.
+part, the keys a, c, t, s and S work as in the Sandboxes tab. The Network
+part shows the network log of the sandbox, and has the keys of the Network
+tab.
 Esc closes the details. With --sandbox, the dashboard shows the details of
 that sandbox first.
 
@@ -170,8 +173,8 @@ dashboard with no colours.`,
 				Getenv:  a.d.Getenv,
 				Sandbox: sandbox,
 				Refresh: refresh,
-				Attach: func(ctx context.Context, name string, shell bool) error {
-					return a.tuiAttach(ctx, c, name, shell, ended)
+				Attach: func(ctx context.Context, name string, s tui.Session) error {
+					return a.tuiAttach(ctx, c, name, s, ended)
 				},
 				OpenEditor: func(ctx context.Context, name string) error {
 					return a.tuiHandover(ctx, ended, func(ctx context.Context) error {
@@ -210,17 +213,16 @@ var tuiShell = []string{"/bin/sh", "-c", "if command -v bash >/dev/null 2>&1; th
 const tuiInputWait = time.Second
 
 // tuiAttach attaches the terminal to the agent session of a sandbox, or to
-// a new login shell when shell is true. The dashboard stops its input and
-// its screen before it calls tuiAttach, and takes them back after. It
-// starts a stopped sandbox first. A detach (Ctrl-P Ctrl-Q) and the end of
-// the session return nil.
+// a new login shell. The dashboard stops its input and its screen before it
+// calls tuiAttach, and takes them back after. It starts a stopped sandbox
+// first. A detach (Ctrl-P Ctrl-Q) and the end of the session return nil.
 //
 // An end signal (endSignals) stops the attach and then the dashboard: SIGINT
 // returns tui.ErrInterrupted, and another end signal returns tui.ErrQuit.
 // ended then receives the signal, for the exit code of the CLI.
-func (a *app) tuiAttach(ctx context.Context, c *client.Client, name string, shell bool, ended chan<- os.Signal) error {
+func (a *app) tuiAttach(ctx context.Context, c *client.Client, name string, s tui.Session, ended chan<- os.Signal) error {
 	return a.tuiHandover(ctx, ended, func(ctx context.Context) error {
-		return a.tuiSession(ctx, c, name, shell)
+		return a.tuiSession(ctx, c, name, s)
 	})
 }
 
@@ -272,27 +274,45 @@ func (a *app) tuiHandover(ctx context.Context, ended chan<- os.Signal, fn func(c
 
 // tuiSession starts the sandbox when it is stopped, makes the session and
 // attaches the terminal to it.
-func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, shell bool) error {
+func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, s tui.Session) error {
+	shell, r := s == tui.SessionShell, agentRun{resume: s == tui.SessionContinue}
 	sb, err := c.GetSandbox(ctx, name)
 	if err != nil {
 		return err
 	}
-	if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
+	start := c.StartSandbox
+	if !shell {
+		// As for sandpit run, the exec call below starts the agent.
+		ok, err := a.hasFeature(ctx, c, api.FeatureAgentRun)
+		switch {
+		case err != nil:
+			return err
+		case ok:
+			start = c.StartSandboxNoAgent
+		case r.resume:
+			return a.oldDaemon("continue a conversation of the agent")
+		}
+	}
+	if sb, err = a.ensureRunningWith(ctx, c, sb, start); err != nil {
 		return err
 	}
-	req := api.ExecCreate{Tty: ptr(true), Stdin: ptr(true)}
+	req := a.sessionRequest(r)
 	if shell {
 		cmd := append([]string(nil), tuiShell...)
-		req.Cmd = &cmd
-	} else {
-		req.Agent = ptr(true)
-	}
-	if cols, rows, err := a.term.Size(); err == nil {
-		req.Cols, req.Rows = &cols, &rows
+		req.Agent, req.Cmd = nil, &cmd
 	}
 	x, err := c.CreateExec(ctx, sb.Name, req)
+	var ae *client.Error
+	if r.resume && errors.As(err, &ae) && ae.Reason == client.ReasonAgentRunning {
+		a.infof("The agent of sandbox %s runs already, so it goes on with its current conversation.", clean(sb.Name))
+		r = agentRun{}
+		x, err = c.CreateExec(ctx, sb.Name, a.sessionRequest(r))
+	}
 	if err != nil {
 		return err
+	}
+	if !shell {
+		a.tellRun(sb, x, r, "press c")
 	}
 	in, err := newAttachInput(a.stdin)
 	if err != nil {

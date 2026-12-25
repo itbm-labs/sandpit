@@ -188,7 +188,7 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if sb, err = a.ensureRunningWith(ctx, c, sb, start); err != nil {
 		return err
 	}
-	again := "sandpit run " + clean(sb.Agent)
+	again := "run: sandpit run " + clean(sb.Agent)
 	if len(paths) > 0 || f.name != "" || f.mode != "" || f.worktree != "" || req.Kits != nil {
 		again += " --name " + clean(sb.Name)
 	}
@@ -268,7 +268,7 @@ func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox,
 // attachAgent attaches to the agent session of a running sandbox, and starts
 // the agent when it does not run.
 func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
-	return a.runSession(ctx, c, sb, agentRun{}, "sandpit run "+clean(sb.Agent)+" --name "+clean(sb.Name)+" --continue")
+	return a.runSession(ctx, c, sb, agentRun{}, "run: sandpit run "+clean(sb.Agent)+" --name "+clean(sb.Name)+" --continue")
 }
 
 // runSession attaches the terminal to the agent session. When the session
@@ -281,7 +281,7 @@ func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox,
 		if r.args == nil {
 			// The agent can have a new conversation, for example after
 			// sandpit start.
-			a.infof("The agent of sandbox %s runs already, so --continue has no effect. To continue an earlier conversation, end the agent and run: %s", clean(sb.Name), again)
+			a.infof("The agent of sandbox %s runs already, so --continue has no effect. To continue an earlier conversation, end the agent and %s", clean(sb.Name), again)
 		} else if err := a.offerAttach(sb, err); err != nil {
 			return err
 		}
@@ -363,8 +363,9 @@ func (a *app) reviewAfter(ctx context.Context, c *client.Client, sb *api.Sandbox
 
 // tellRun tells how the agent started, when that is not what the user can
 // expect: with the arguments that the sandbox keeps, or with a new
-// conversation. again is the command that continues the last conversation, or
-// "" for no hint. A daemon of an earlier version tells nothing.
+// conversation. again tells how to continue the last conversation, for
+// example "run: sandpit run claude --continue", or is "" for no hint. A daemon
+// of an earlier version tells nothing.
 func (a *app) tellRun(sb *api.Sandbox, x *api.Exec, r agentRun, again string) {
 	if x.Started == nil || !*x.Started {
 		return
@@ -378,7 +379,7 @@ func (a *app) tellRun(sb *api.Sandbox, x *api.Exec, r agentRun, again string) {
 	case r.resume && !resumed:
 		a.infof("The agent %s has no earlier conversation in sandbox %s, so it starts a new one.", clean(sb.Agent), name)
 	case !r.own() && r.prompt == nil && old && again != "":
-		a.infof("The agent starts a new conversation. To continue the last one, end the agent and run: %s", again)
+		a.infof("The agent starts a new conversation. To continue the last one, end the agent and %s", again)
 	}
 	if kept := strs(sb.AgentArgs); len(kept) > 0 && r.args == nil && r.prompt == nil {
 		a.infof("The agent gets the arguments that sandbox %s keeps: %s. To leave them out for one run, add -- at the end of the command.", name, shownArgs(kept))
