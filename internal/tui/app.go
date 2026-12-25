@@ -415,9 +415,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case errorMsg:
 		m.e.setError(msg.what, msg.err)
 		return m, nil
-	case askMsg:
-		m.e.prompt = msg.p
-		return m, nil
 	case openViewMsg:
 		m.views = append(m.views, msg.v)
 		return m, msg.v.init()

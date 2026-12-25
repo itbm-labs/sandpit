@@ -1370,9 +1370,7 @@ func (s *Server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		if _, ok := s.eventSubs[notify]; ok {
-			delete(s.eventSubs, notify)
-		}
+		delete(s.eventSubs, notify)
 		s.mu.Unlock()
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")

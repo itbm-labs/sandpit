@@ -13,6 +13,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+//lint:file-ignore SA1019 The gateway passes the roots and the sampling of MCP on while the go-sdk has them.
+
 // Requests from a server to the guest.
 //
 // In a guest session (see session.go), a server can send requests to the
@@ -592,9 +594,13 @@ func (gs *guestSession) elicitationComplete(ctx, uctx context.Context, def mcpde
 // (forwardError).
 func sendToGuest[R any](gs *guestSession, ctx, uctx context.Context, server string, timeout time.Duration, send func(context.Context) (R, error)) (R, error) {
 	base := gs.callContext(server)
-	res, err := sendOn(base, ctx, uctx, timeout, send)
+	first := base
+	if first == nil {
+		first = context.Background()
+	}
+	res, err := sendOn(first, ctx, uctx, timeout, send)
 	if errors.Is(err, errRejected) && base != nil && gs.callContext(server) != base {
-		res, err = sendOn(nil, ctx, uctx, timeout, send)
+		res, err = sendOn(context.Background(), ctx, uctx, timeout, send)
 	}
 	if err != nil {
 		if errors.Is(err, errRejected) {
@@ -606,15 +612,12 @@ func sendToGuest[R any](gs *guestSession, ctx, uctx context.Context, server stri
 	return res, nil
 }
 
-// sendOn runs send with a context that has the values of base, or no
-// values when base is nil. The context ends with base, with ctx (the
-// request of the server), with uctx (the upstream) and after timeout. An
-// error is the error for the server, but an error of the go-sdk that
-// refused the message stays as it is, so that sendToGuest can see it.
+// sendOn runs send with a context that has the values of base. The
+// context ends with base, with ctx (the request of the server), with uctx
+// (the upstream) and after timeout. An error is the error for the server,
+// but an error of the go-sdk that refused the message stays as it is, so
+// that sendToGuest can see it.
 func sendOn[R any](base, ctx, uctx context.Context, timeout time.Duration, send func(context.Context) (R, error)) (R, error) {
-	if base == nil {
-		base = context.Background()
-	}
 	fctx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
 	stop1 := context.AfterFunc(ctx, cancel)
