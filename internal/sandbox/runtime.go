@@ -3,11 +3,9 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"net"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -241,7 +239,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 
 	rt.goRun(rt.helperLoop)
 	if watchDisk {
-		rt.goRun(func() { rt.diskLoop(sb.Resources.DiskBytes) })
+		rt.goRun(func() { rt.diskLoop(sb.Resources.DiskBytes, sb.DiskStop) })
 	}
 	if guard != nil {
 		rt.goRun(func() {
@@ -709,58 +707,10 @@ func (rt *runtime) processLookup(ctx context.Context, port uint16) *approvals.Pr
 	}
 }
 
-// diskLoop checks the disk usage of a running sandbox. It checks every
-// diskInterval, and more often when the disk nears its limit
-// (nextDiskCheck). When the disk uses more than its limit, it sends a
-// disk-limit alert and stops the sandbox, so that the guest cannot fill
-// the host file system. A start above the limit fails (checkDisk). A
-// sandbox of a DeviceDiskLimit driver has no diskLoop (deviceDiskLimit).
-func (rt *runtime) diskLoop(limit int64) {
-	m := rt.m
-	floor := min(m.diskInterval, diskMinInterval)
-	m.mu.Lock()
-	prev, prevAt := rt.e.usage, rt.e.usageAt
-	m.mu.Unlock()
-	wait := m.diskInterval
-	for {
-		select {
-		case <-rt.ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		n := m.measure(rt.ctx, rt.e, rt.drv, rt.id)
-		if rt.ctx.Err() != nil {
-			return
-		}
-		now := time.Now()
-		if limit <= 0 {
-			wait = m.diskInterval
-			continue
-		}
-		if n > limit {
-			use := fmt.Sprintf("uses %d bytes, more than its limit of %d bytes", n, limit)
-			m.log.Warn("sandbox disk limit: stopping the sandbox", "sandbox", rt.name, "bytes", n, "limit", limit)
-			m.alert(rt.name, events.AlertDiskLimit, "The disk of sandbox "+rt.name+" "+use+". The daemon stops the sandbox.", map[string]string{
-				"sandbox": rt.name, "bytes": strconv.FormatInt(n, 10), "limit": strconv.FormatInt(limit, 10),
-			})
-			msg := "the daemon stopped the sandbox because its disk " + use + "; remove it with sandpit rm " + rt.name + " and make a new one with a larger --disk"
-			m.goBackground(func() { m.stopForDisk(rt.e, rt, msg) })
-			return
-		}
-		var rate float64
-		if !prevAt.IsZero() && now.After(prevAt) && n > prev {
-			rate = float64(n-prev) / now.Sub(prevAt).Seconds()
-		}
-		prev, prevAt = n, now
-		wait = nextDiskCheck(m.diskInterval, floor, limit, n, rate)
-	}
-}
-
 // deviceDiskLimit tells if drv applies the disk limit itself
 // (backend.DeviceDiskLimit): the read-write disk of the sandbox is a
 // device of the size of the limit, and the guest gets ENOSPC when it is
-// full. The manager then does not stop the sandbox at the limit, and does
-// not refuse its start: DiskUsage counts the blocks of the disk file on
+// full. The manager then does not stop the sandbox at the limit: DiskUsage counts the blocks of the disk file on
 // the host, and the metadata of the file system can make the count a
 // little larger than the limit.
 func deviceDiskLimit(drv backend.Driver) bool {
@@ -803,15 +753,9 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 		// An operation stopped or removed the sandbox first.
 		return
 	}
-	if err := m.doStop(m.ctx, e, diskStopTimeout); err != nil {
+	if err := m.doStopFor(m.ctx, e, diskStopTimeout, StopReasonDiskLimit, msg); err != nil {
 		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
-		return
 	}
-	m.update(e, func(s *Sandbox) {
-		if s.State == StateStopped {
-			s.Error = msg
-		}
-	})
 }
 
 // guestRuntime returns the runtime of a running sandbox.

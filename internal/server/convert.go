@@ -43,6 +43,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Services:  slicePtr(sb.Services),
 	}
 	out.StopReason = ptrIf(sb.StopReason)
+	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
+		out.DiskStopBytes = &n
+	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
 	if sb.CPUUsage > 0 {

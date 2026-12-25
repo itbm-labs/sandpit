@@ -372,10 +372,7 @@ func (m *manager) saveLayer(ctx context.Context, e *entry, exp backend.ChangeExp
 	}
 	exclude := m.saveExcludes(sb, base, req, extra)
 	scanner := m.saveScanner(sb)
-	maxBytes := savelayer.DefaultMaxBytes
-	if d := sb.Resources.DiskBytes; d > 0 && d < maxBytes {
-		maxBytes = d
-	}
+	maxBytes := m.saveMaxBytes(ctx, e, sb, savelayer.DefaultMaxBytes)
 	fo := savelayer.Options{
 		Exclude:    exclude,
 		Scrubbers:  m.saveScrubbers(ctx, sb),

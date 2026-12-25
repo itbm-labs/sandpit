@@ -19,6 +19,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -748,6 +749,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 			return nil, err
 		}
 		a.warnFailedPorts(sb)
+		a.warnDiskStop(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
 		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
@@ -759,6 +761,20 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 	return sb, nil
 }
 
+// warnDiskStop warns about a sandbox that started above its disk limit: it
+// can write only a little more. sb can be nil.
+func (a *app) warnDiskStop(sb *api.Sandbox) {
+	if sb == nil || sb.DiskStopBytes == nil {
+		return
+	}
+	limit := "its limit"
+	if n := sb.Resources.DiskBytes; n != nil {
+		limit += " of " + termtext.Size(*n)
+	}
+	a.warnf("the disk of sandbox %s uses more than %s. The daemon stops the sandbox when the disk uses more than %s. Delete files in the sandbox, or copy your work out with: sandpit cp %s:PATH .",
+		clean(sb.Name), limit, termtext.Size(*sb.DiskStopBytes), clean(sb.Name))
+}
+
 // stoppedBecause tells why a sandbox stopped with no request of a user, or
 // "". A user who starts the sandbox again must know it: the same can occur
 // again.
@@ -767,7 +783,7 @@ func stoppedBecause(sb *api.Sandbox) string {
 		if n == nil || *n <= 0 {
 			return ""
 		}
-		return " of " + humanSize(*n)
+		return " of " + termtext.Size(*n)
 	}
 	switch str(sb.StopReason) {
 	case "memory-limit":
@@ -1187,7 +1203,11 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	}
 	t.row("Resources:", strings.Join(res, ", "))
 	if sb.DiskUsageBytes != nil {
-		t.row("Disk usage:", humanSize(*sb.DiskUsageBytes))
+		usage := humanSize(*sb.DiskUsageBytes)
+		if n := sb.DiskStopBytes; n != nil {
+			usage += " (above the limit; the daemon stops the sandbox above " + termtext.Size(*n) + ")"
+		}
+		t.row("Disk usage:", usage)
 	}
 	if sb.MemoryUsageBytes != nil {
 		t.row("Memory:", humanSize(*sb.MemoryUsageBytes)+" in use")
@@ -1287,6 +1307,7 @@ sandpit attach NAME to connect to it.`,
 					fmt.Fprintln(a.out, clean(name))
 				}
 				a.warnFailedPorts(op.Sandbox)
+				a.warnDiskStop(op.Sandbox)
 				return nil
 			})
 			if a.jsonOut() {

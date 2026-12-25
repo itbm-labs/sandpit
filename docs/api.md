@@ -1511,7 +1511,8 @@ These are the alert kinds:
 | `git-config` | The Git guard found a dangerous Git setting, or it cannot watch a Git folder. |
 | `hard-link` | A file in the workspace has more than one hard link. |
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
-| `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. |
+| `disk-usage` | The disk of a sandbox uses 80 or 90 percent of its limit, or a sandbox above its limit starts. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
+| `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. `details` has the same fields as for `disk-usage`. |
 | `memory-limit` | The kernel of the host stopped a sandbox because of the memory. The `reason` in `details` is `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). |
 | `oauth-needs-login` | The tokens of an OAuth login do not work any more. Sign in again. |
 | `org-policy` | The organisation policy is not valid or has expired, or it expires in less than 7 days. |

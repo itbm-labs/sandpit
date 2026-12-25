@@ -67,9 +67,9 @@ class Sandbox:
         created_at (datetime.datetime):
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
-        stop_reason (str | Unset): Why a stopped sandbox stopped, when no user stopped it. `error`
-            has the text for the user. A later version can have more
-            reasons.
+        stop_reason (str | Unset): Why the sandbox stopped, when no user stopped it. It is also
+            there while the daemon stops the sandbox. `error` has the text
+            for the user. A later version can have more reasons.
 
             - `disk-limit`: the disk used more than its limit, and the
               daemon stopped the sandbox.
@@ -91,6 +91,10 @@ class Sandbox:
               the guest.
         warnings (list[str] | Unset):
         disk_usage_bytes (int | Unset):
+        disk_stop_bytes (int | Unset): Set only for a running sandbox that started above its disk limit.
+            The daemon stops the sandbox when the disk uses more than this
+            number of bytes. Delete files in the sandbox, or copy your work
+            out of it.
         memory_usage_bytes (int | Unset): The memory that the sandbox uses on the host while it runs. Not set when the
             daemon cannot measure it.
         agent_session (AgentSession | Unset):
@@ -132,6 +136,7 @@ class Sandbox:
     limited: list[str] | Unset = UNSET
     warnings: list[str] | Unset = UNSET
     disk_usage_bytes: int | Unset = UNSET
+    disk_stop_bytes: int | Unset = UNSET
     memory_usage_bytes: int | Unset = UNSET
     agent_session: AgentSession | Unset = UNSET
     services: list[str] | Unset = UNSET
@@ -199,6 +204,8 @@ class Sandbox:
             warnings = self.warnings
 
         disk_usage_bytes = self.disk_usage_bytes
+
+        disk_stop_bytes = self.disk_stop_bytes
 
         memory_usage_bytes = self.memory_usage_bytes
 
@@ -281,6 +288,8 @@ class Sandbox:
             field_dict["warnings"] = warnings
         if disk_usage_bytes is not UNSET:
             field_dict["disk_usage_bytes"] = disk_usage_bytes
+        if disk_stop_bytes is not UNSET:
+            field_dict["disk_stop_bytes"] = disk_stop_bytes
         if memory_usage_bytes is not UNSET:
             field_dict["memory_usage_bytes"] = memory_usage_bytes
         if agent_session is not UNSET:
@@ -382,6 +391,8 @@ class Sandbox:
 
         disk_usage_bytes = d.pop("disk_usage_bytes", UNSET)
 
+        disk_stop_bytes = d.pop("disk_stop_bytes", UNSET)
+
         memory_usage_bytes = d.pop("memory_usage_bytes", UNSET)
 
         _agent_session = d.pop("agent_session", UNSET)
@@ -473,6 +484,7 @@ class Sandbox:
             limited=limited,
             warnings=warnings,
             disk_usage_bytes=disk_usage_bytes,
+            disk_stop_bytes=disk_stop_bytes,
             memory_usage_bytes=memory_usage_bytes,
             agent_session=agent_session,
             services=services,

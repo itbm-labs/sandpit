@@ -29,6 +29,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -1177,10 +1178,10 @@ func resolveResources(r backend.Resources, s config.Settings) (backend.Resources
 		return r, errInvalid(fmt.Sprintf("Use at most %d CPUs.", n), "the sandbox cannot have %d CPUs; the host has %d", r.CPUs, n)
 	}
 	if r.MemoryBytes != 0 && r.MemoryBytes < minMemory {
-		return r, errInvalid("Give at least 64 MiB.", "the memory limit %d bytes is too small", r.MemoryBytes)
+		return r, errInvalid("Give at least 64 MiB.", "the memory limit %s is too small", termtext.Size(r.MemoryBytes))
 	}
 	if r.DiskBytes != 0 && r.DiskBytes < minDisk {
-		return r, errInvalid("Give at least 64 MiB.", "the disk limit %d bytes is too small", r.DiskBytes)
+		return r, errInvalid("Give at least 64 MiB.", "the disk limit %s is too small", termtext.Size(r.DiskBytes))
 	}
 	def := config.Defaults().Resources
 	if r.CPUs == 0 {

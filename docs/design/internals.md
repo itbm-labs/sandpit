@@ -508,10 +508,20 @@ the runsc state in the same way.
   the manager (`diskLoop`) every 30 seconds, and more often near the limit:
   at most half the time that the disk needs to reach the limit at its last
   growth rate, at most 7.5 seconds in the last tenth of the limit, and at
-  least 2 seconds. Above the limit it sends a `disk-limit` alert and stops
-  the sandbox with a stop timeout of 1 second, and a start above the limit
-  fails (`checkDisk`). The overlay upper folder has no size of its own, so
-  the guest can go above the limit by what it writes before the stop.
+  least 2 seconds. At 80 and 90 percent it sends a `disk-usage` alert. The
+  same level sends no second alert before the disk use went 5 percent below
+  it. Above the limit it sends a `disk-limit` alert and stops the sandbox
+  with a stop timeout of 1 second. The overlay upper folder has no size of
+  its own, so the guest can go above the limit by what it writes before the
+  stop.
+- Start above the disk limit: the start works, so that the user can rescue
+  the data (`admitDisk`). The run stops when the disk uses more than the
+  use at the start plus a margin: 5 percent of the limit, at least 64 MiB
+  and at most 1 GiB. `Sandbox.DiskStop` (`disk_stop_bytes` in the API) has
+  that value, so a daemon that adopts the sandbox keeps it. It becomes 0
+  when the disk use is not above the limit any more. The margin is safe,
+  because only a start by the user gives it: the guest cannot start its own
+  sandbox.
 - CPU: `OpStats` of the gVisor helper also reports `CPUNanos` with the
   source `cgroup` (`usage_usec` of `cpu.stat`, or `cpuacct.usage` on
   cgroup v1, of the same cgroup as the memory), else `proc` (the user and
@@ -1609,8 +1619,10 @@ the `Check` differ.
   `Image.BaseDisk`.
 - A `backend.DeviceDiskLimit` driver gets no `diskLoop` and no disk check
   at start. The guest gets `ENOSPC` at the limit, and the manager sends no
-  `disk-limit` alert. The manager measures the disk use on demand and
-  keeps it for up to 60 seconds (`usageTTL`).
+  `disk-limit` or `disk-usage` alert: the disk file does not get smaller
+  when the guest removes files, so its size does not show how full the disk
+  is. The manager measures the disk use on demand and keeps it for up to 60
+  seconds (`usageTTL`).
 - With Docker on, a create of a new microVM sandbox refuses a mount or a
   shadow folder at or over `/var/lib/docker` (`invalid_argument`),
   because stage 0 binds the Docker folder of the read-write disk there.

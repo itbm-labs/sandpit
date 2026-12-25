@@ -53,7 +53,7 @@ The table shows the controls of the current release.
 | A URL from the sandbox in the host browser | The browser shim sends each URL to the daemon. The daemon opens only HTTPS URLs that the policy allows. It asks you about each URL that is not a login URL of a service of the sandbox, unless you allowed the host for the sandbox before. See [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim). | A page that you approve opens with the cookies and the logins of your host browser. |
 | A changed environment file | `sandpit env up` shows a plan and asks for trust when the file or its real paths change. See [Environment files](#environment-files). | A user can trust a file without a check. `--yes` trusts the file with no question. |
 | Attack on the desktop app | No network port, a strict Content-Security-Policy, plain text for all data from a sandbox, and a native question before a link opens. See [Desktop app](#desktop-app). | Other processes of your user can call some D-Bus interfaces of the app on Linux. |
-| Abuse of resources | A CPU, memory and disk limit for each sandbox. A microVM has the CPUs and the memory of the limits, and a disk of the size of the disk limit. On gVisor, a process limit also applies, and with no root a systemd user scope applies the CPU, memory and process limits. On gVisor, the daemon checks the disk use and stops a sandbox above its disk limit. On Windows, a job object limits the helper and `openvmm.exe` to two processes and to the guest memory plus 1 GiB. | On gVisor with no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. On Windows, the memory limit counts committed memory, and guest memory that `openvmm.exe` maps can count in a different way. |
+| Abuse of resources | A CPU, memory and disk limit for each sandbox. A microVM has the CPUs and the memory of the limits, and a disk of the size of the disk limit. On gVisor, a process limit also applies, and with no root a systemd user scope applies the CPU, memory and process limits. On gVisor, the daemon checks the disk use and stops a sandbox above its disk limit. When the user starts such a sandbox again, it can write a margin of at most 1 GiB. The sandbox cannot start itself. On Windows, a job object limits the helper and `openvmm.exe` to two processes and to the guest memory plus 1 GiB. | On gVisor with no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. On Windows, the memory limit counts committed memory, and guest memory that `openvmm.exe` maps can count in a different way. |
 | Manipulation of the user | Approval prompts show the exact scope, default to "once" and warn about wildcards. The daemon limits the number of prompts. The desktop app turns on the buttons of an approval only after a short delay, and Escape denies. | A user can approve a broad rule. |
 
 ## Rules for the code
@@ -468,7 +468,9 @@ Risks that stay:
 - On a microVM backend, the export VM has no network card and no shared
   folders.
 - A layer has at most 2,000,000 entries. Its size is at most the disk limit
-  of the sandbox, or 64 GiB when that is smaller.
+  of the sandbox, or 64 GiB when that is smaller. For a gVisor sandbox
+  above its disk limit, it is at most the disk use plus the margin of a
+  start.
 
 The scan finds only the values that Sandpit knows. It does not find a
 token that you or the agent typed into the sandbox, an SSH key that you

@@ -2102,9 +2102,9 @@ export interface components {
             state: components["schemas"]["SandboxState"];
             error?: string;
             /**
-             * @description Why a stopped sandbox stopped, when no user stopped it. `error`
-             *     has the text for the user. A later version can have more
-             *     reasons.
+             * @description Why the sandbox stopped, when no user stopped it. It is also
+             *     there while the daemon stops the sandbox. `error` has the text
+             *     for the user. A later version can have more reasons.
              *
              *     - `disk-limit`: the disk used more than its limit, and the
              *       daemon stopped the sandbox.
@@ -2139,6 +2139,14 @@ export interface components {
             warnings?: string[];
             /** Format: int64 */
             disk_usage_bytes?: number;
+            /**
+             * Format: int64
+             * @description Set only for a running sandbox that started above its disk limit.
+             *     The daemon stops the sandbox when the disk uses more than this
+             *     number of bytes. Delete files in the sandbox, or copy your work
+             *     out of it.
+             */
+            disk_stop_bytes?: number;
             /**
              * Format: int64
              * @description The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.

@@ -73,12 +73,17 @@ The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 
 On the gVisor backend, the daemon checks the disk use of each running
 sandbox every 30 seconds, and more often when the disk grows near its
-limit. When the disk uses more than its limit, the daemon sends a
-`disk-limit` alert and stops the sandbox. A sandbox above its disk limit
-cannot start: remove it with `sandpit rm` and make a new one with a larger
-`--disk`. A sandbox can go above its limit by what it writes between two
-checks, before the daemon stops it. The workspace is a host folder, so its
-files do not count.
+limit. It sends a `disk-usage` alert when the disk uses 80 percent and 90
+percent of the limit. When the disk uses more than its limit, the daemon
+sends a `disk-limit` alert and stops the sandbox. A sandbox can go above
+its limit by what it writes between two checks, before the daemon stops
+it. The workspace is a host folder, so its files do not count.
+
+You can start a sandbox above its disk limit again, to delete files or to
+copy your work out. It can then write a small margin: 5 percent of the
+limit, at least 64 MiB and at most 1 GiB. When the disk use is not above
+the limit any more, the limit applies again. See
+[A sandbox stops at its disk limit](troubleshooting.md#a-sandbox-stops-at-its-disk-limit).
 
 On the microVM backends, the disk of the sandbox has the size of the disk
 limit. When the disk is full, programs in the sandbox get the error "No

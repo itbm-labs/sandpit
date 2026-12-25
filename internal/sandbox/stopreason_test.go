@@ -101,14 +101,3 @@ func TestUnknownStop(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
-
-func TestFormatLimit(t *testing.T) {
-	for n, want := range map[int64]string{
-		256 << 20: "256 MiB", 64 << 30: "64 GiB", 2 << 40: "2 TiB", 1536 << 20: "1536 MiB",
-		1000: "1000 B", 100<<20 + 1: "100.0 MiB", 0: "0 B",
-	} {
-		if got := formatLimit(n); got != want {
-			t.Errorf("formatLimit(%d) = %q, want %q", n, got, want)
-		}
-	}
-}

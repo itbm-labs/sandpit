@@ -95,6 +95,8 @@ type entry struct {
 	// usageDone is not nil while a disk usage measurement runs. It closes
 	// when the measurement ends.
 	usageDone chan struct{}
+	// diskLevel is the last alert level of the disk use (diskLevel).
+	diskLevel int
 
 	// cancelPull stops the template pull of the running operation, or is
 	// nil. removeWanted is true while a forced remove waits for the
@@ -718,7 +720,7 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	}
 	oldState, oldErr := e.sb.State, e.sb.Error
 	f(e.sb)
-	if e.sb.State != StateStopped {
+	if e.sb.State != StateStopped && e.sb.State != StateStopping {
 		e.sb.StopReason = ""
 	}
 	changed := e.sb.State != oldState || e.sb.Error != oldErr

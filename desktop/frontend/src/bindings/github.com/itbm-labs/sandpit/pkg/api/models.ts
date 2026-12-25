@@ -2172,6 +2172,14 @@ export interface Sandbox {
      */
     "cpu_usage_ns"?: number | null;
     "created_at": string;
+
+    /**
+     * DiskStopBytes Set only for a running sandbox that started above its disk limit.
+     * The daemon stops the sandbox when the disk uses more than this
+     * number of bytes. Delete files in the sandbox, or copy your work
+     * out of it.
+     */
+    "disk_stop_bytes"?: number | null;
     "disk_usage_bytes"?: number | null;
 
     /**
@@ -2277,9 +2285,9 @@ export interface Sandbox {
     "state": SandboxState;
 
     /**
-     * StopReason Why a stopped sandbox stopped, when no user stopped it. `error`
-     * has the text for the user. A later version can have more
-     * reasons.
+     * StopReason Why the sandbox stopped, when no user stopped it. It is also
+     * there while the daemon stops the sandbox. `error` has the text
+     * for the user. A later version can have more reasons.
      * 
      * - `disk-limit`: the disk used more than its limit, and the
      *   daemon stopped the sandbox.

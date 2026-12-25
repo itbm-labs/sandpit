@@ -1,11 +1,11 @@
 package sandbox
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // Reasons why a sandbox stopped with no request of a user
@@ -31,7 +31,7 @@ func endedBy(sb *Sandbox, st backend.Status) (reason, msg string) {
 	case backend.StopReasonMemoryLimit:
 		limit := "its memory limit"
 		if n := sb.Resources.MemoryBytes; n > 0 {
-			limit += " of " + formatLimit(n)
+			limit += " of " + termtext.Size(n)
 		}
 		return StopReasonMemoryLimit, "the sandbox needed more than " + limit + ", so the kernel of the host stopped it; start it again with sandpit start " +
 			sb.Name + ", or make a new one with a larger --memory"
@@ -57,18 +57,4 @@ func (m *manager) alertEnded(sb *Sandbox, reason, msg string) {
 	m.alert(sb.Name, events.AlertMemoryLimit, "Sandbox "+sb.Name+" stopped: "+msg+".", map[string]string{
 		"sandbox": sb.Name, "reason": reason, "limit": strconv.FormatInt(sb.Resources.MemoryBytes, 10),
 	})
-}
-
-// formatLimit formats a limit, which is often a full number of a unit: "256
-// MiB" and not "256.0 MiB".
-func formatLimit(n int64) string {
-	for _, u := range []struct {
-		size int64
-		name string
-	}{{1 << 40, "TiB"}, {1 << 30, "GiB"}, {1 << 20, "MiB"}, {1 << 10, "KiB"}} {
-		if n >= u.size && n%u.size == 0 {
-			return fmt.Sprintf("%d %s", n/u.size, u.name)
-		}
-	}
-	return formatSize(n)
 }

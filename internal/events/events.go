@@ -86,6 +86,9 @@ const (
 	AlertHardLink         = "hard-link"
 	AlertNetworkFolder    = "network-folder"
 	AlertDiskLimit        = "disk-limit"
+	// AlertDiskUsage tells that the disk of a sandbox nears its limit, or
+	// that a sandbox starts above its limit.
+	AlertDiskUsage = "disk-usage"
 	// AlertMemoryLimit tells that the kernel of the host stopped a sandbox
 	// because of the memory: the sandbox needed more than its limit, or
 	// the host had no free memory.

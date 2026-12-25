@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -130,12 +131,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if xerr := m.checkOrgKitStart(e, sb); xerr != nil {
 		return xerr
 	}
-	if xerr := m.checkDisk(ctx, e, drv, sb); xerr != nil {
-		return xerr
-	}
 	if xerr := m.checkSources(sb); xerr != nil {
 		return xerr
 	}
+	m.admitDisk(ctx, e, drv, sb)
 	m.setState(e, StateStarting, "")
 	fail := func(err error) error {
 		xerr := asError(err, CodeInternal)
@@ -358,22 +357,6 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
 	}
 	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
-}
-
-// checkDisk refuses a start when the disk of the sandbox uses more than its
-// limit. A driver that applies the limit itself (deviceDiskLimit) has no
-// check.
-func (m *manager) checkDisk(ctx context.Context, e *entry, drv backend.Driver, sb *Sandbox) *Error {
-	limit := sb.Resources.DiskBytes
-	if limit <= 0 || deviceDiskLimit(drv) {
-		return nil
-	}
-	n := m.measure(ctx, e, drv, sb.ID)
-	if n > limit {
-		return newError(CodeConflict, "Remove the sandbox with: sandpit rm "+sb.Name,
-			"the disk of sandbox %s uses %d bytes, more than its limit of %d bytes", sb.Name, n, limit)
-	}
-	return nil
 }
 
 // templateForStart finds the template of a sandbox by its digest. When the
@@ -635,6 +618,13 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 
 // doStop stops a sandbox. The caller holds the operation lock.
 func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) error {
+	return m.doStopFor(ctx, e, timeout, "", "")
+}
+
+// doStopFor is doStop for a stop that no user asked for. The sandbox gets
+// the reason and msg at the start of the stop, because a client asks for
+// them when its session ends, and that is before the end of the stop.
+func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration, reason, msg string) error {
 	sb, _ := m.snapshot(e)
 	// The processes of a helper sandbox end because the host stops them,
 	// and the helpers of a sandbox stop with it (mcphelper.go).
@@ -661,7 +651,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	if drv == nil {
 		return newError(CodeUnavailable, "", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
 	}
-	m.setState(e, StateStopping, "")
+	m.update(e, func(s *Sandbox) { s.State, s.Error, s.StopReason = StateStopping, msg, reason })
 	if rt != nil {
 		// Before the guest shutdown: the guest can close the SSH
 		// connections before the sessions stop.
@@ -698,7 +688,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	m.update(e, func(s *Sandbox) {
 		// A Git directory that the guard could not verify stays in the
 		// error of the stopped sandbox.
-		s.State, s.Error, s.StartedAt = StateStopped, guardFailure(s), time.Time{}
+		s.State, s.Error, s.StartedAt = StateStopped, cmp.Or(msg, guardFailure(s)), time.Time{}
 	})
 	m.consumeBaseline(sb.ID, rt)
 	m.kitStopped(e)

@@ -585,7 +585,8 @@ again.
 - A save has a time limit of 3 hours, with the stop and the start of the
   sandbox. On a microVM backend, the export VM has a limit of 2 hours.
 - The new layer can have at most 2,000,000 entries. Its size can be at most
-  the disk limit of the sandbox, or 64 GiB when that is smaller.
+  the disk limit of the sandbox, or 64 GiB when that is smaller. On the
+  gVisor backend, you can also save a sandbox above its disk limit.
 - The templates folder must have free disk space for the disk use of the
   sandbox, plus 1 GiB.
 - The save stops when the upper layer has an overlay redirect or metacopy

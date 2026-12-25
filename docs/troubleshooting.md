@@ -214,13 +214,7 @@ The error is often "operation not permitted" when the sandbox starts.
 
 2. Read the helper log in `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log`.
 3. Read the daemon log.
-4. On the gVisor backend, if the disk of the sandbox is above its limit,
-   the sandbox cannot start. `sandpit inspect` shows the error, and the
-   daemon also stops a running sandbox when its disk goes above the limit.
-   Remove the sandbox with `sandpit rm`, and make a new sandbox with a
-   larger `--disk`. To keep a sandbox below its limit, remove files in it
-   while it runs. `sandpit df` shows the disk use.
-5. On the microVM backends, the first start of a template can build its
+4. On the microVM backends, the first start of a template can build its
    base disk. The progress shows "building the base disk". See
    [The libkrun backend does not work](#the-libkrun-backend-does-not-work).
 
@@ -797,6 +791,49 @@ limits do not apply:
 
 The microVM backends apply the CPU and memory limits in the virtual
 machine, and need no cgroups.
+
+## A sandbox stops at its disk limit
+
+On the gVisor backend, the daemon stops a sandbox whose disk uses more than
+its limit. `sandpit ls --all` then shows the state `stopped (disk limit)`.
+The daemon sends a `disk-usage` alert at 80 and 90 percent of the limit, and
+a `disk-limit` alert when it stops the sandbox. The sandbox keeps its disk.
+
+1. Start the sandbox again:
+
+   ```console
+   $ sandpit start NAME
+   ```
+
+   The sandbox can now write a small margin: 5 percent of the limit, at
+   least 64 MiB and at most 1 GiB. The daemon stops the sandbox again when
+   it writes more. `sandpit inspect NAME` shows the disk use and that value.
+
+2. Delete files in the sandbox, for example Docker images:
+
+   ```console
+   $ sandpit exec NAME -- docker system prune
+   ```
+
+   When the disk use is not above the limit any more, the limit applies
+   again. The daemon can need 30 seconds to see it.
+
+3. If you need the files, copy them to the host:
+
+   ```console
+   $ sandpit cp NAME:/home/agent/results .
+   ```
+
+4. If the work needs a larger disk, save the sandbox as a template, and
+   make a new sandbox from it:
+
+   ```console
+   $ sandpit template save --stop NAME my-template:1
+   $ sandpit run --template my-template:1 --disk 128GiB claude
+   ```
+
+`sandpit df` shows the disk use of all sandboxes. On the microVM backends,
+see [The disk of a microVM is full](#the-disk-of-a-microvm-is-full).
 
 ## A sandbox stops at its memory limit
 

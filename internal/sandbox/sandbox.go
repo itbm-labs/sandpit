@@ -421,10 +421,14 @@ type Sandbox struct {
 	Env       map[string]string    `json:"env,omitempty"`
 	AgentArgs []string             `json:"agent_args,omitempty"`
 	Creds     *credentials.Sandbox `json:"creds,omitempty"`
-	// StopReason tells why a stopped sandbox stopped when no user stopped
+	// StopReason tells why a sandbox stopped or stops when no user stopped
 	// it, for example StopReasonMemoryLimit. It is empty when the manager
 	// does not know. Error has the text for the user.
 	StopReason string `json:"stop_reason,omitempty"`
+	// DiskStop is the disk use, in bytes, above which the manager stops
+	// a sandbox that started above its disk limit (disklimit.go). Zero
+	// means the disk limit itself.
+	DiskStop int64 `json:"disk_stop,omitempty"`
 	// GitDirs are the Git directories that the GitGuard watches.
 	GitDirs []string `json:"git_dirs,omitempty"`
 	// Docker tells if the sandbox has the Docker Engine. The docker

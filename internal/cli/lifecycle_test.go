@@ -416,12 +416,34 @@ func TestStopReason(t *testing.T) {
 		t.Errorf("inspect:\n%s", h.out())
 	}
 	h.mustRun(0, "exec", "box", "--", "echo", "a")
-	if !strings.Contains(h.errs(), "Sandbox box stopped before, because it needed more than its memory limit of 256.0 MiB.") || h.out() != "a\n" {
+	if !strings.Contains(h.errs(), "Sandbox box stopped before, because it needed more than its memory limit of 256 MiB.") || h.out() != "a\n" {
 		t.Errorf("exec: stdout %q, stderr %q", h.out(), h.errs())
 	}
 	h.mustRun(0, "exec", "plain", "--", "echo", "a")
 	if strings.Contains(h.errs(), "stopped before") {
 		t.Errorf("exec in a sandbox that a user stopped: stderr %q", h.errs())
+	}
+}
+
+// The CLI warns about a sandbox that started above its disk limit.
+func TestStartAboveDiskLimit(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped,
+		StopReason: ptr("disk-limit"), Resources: api.Resources{DiskBytes: ptr(int64(1 << 30))},
+		DiskUsageBytes: ptr(int64(2 << 30)), DiskStopBytes: ptr(int64(2<<30 + 64<<20))})
+	want := "the disk of sandbox box uses more than its limit of 1 GiB. The daemon stops the sandbox when the disk uses more than 2112 MiB."
+	h.mustRun(0, "start", "box")
+	if !strings.Contains(h.errs(), want) || !strings.Contains(h.errs(), "sandpit cp box:PATH") {
+		t.Errorf("start: stderr %q", h.errs())
+	}
+	h.mustRun(0, "stop", "box")
+	h.mustRun(0, "exec", "box", "--", "echo", "a")
+	if !strings.Contains(h.errs(), want) || h.out() != "a\n" {
+		t.Errorf("exec: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "inspect", "box")
+	if !strings.Contains(h.out(), "2.0 GiB (above the limit; the daemon stops the sandbox above 2112 MiB)") {
+		t.Errorf("inspect:\n%s", h.out())
 	}
 }
 

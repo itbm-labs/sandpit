@@ -154,6 +154,7 @@ var alertTitles = map[string]string{
 	events.AlertHardLink:         "Hard link in the workspace",
 	events.AlertNetworkFolder:    "Network folder",
 	events.AlertDiskLimit:        "Disk limit",
+	events.AlertDiskUsage:        "Disk use near the limit",
 	events.AlertMemoryLimit:      "Memory limit",
 	events.AlertOAuthNeedsLogin:  "OAuth login needed",
 	events.AlertOrgPolicy:        "Organisation policy",

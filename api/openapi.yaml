@@ -2568,9 +2568,9 @@ components:
         stop_reason:
           type: string
           description: |
-            Why a stopped sandbox stopped, when no user stopped it. `error`
-            has the text for the user. A later version can have more
-            reasons.
+            Why the sandbox stopped, when no user stopped it. It is also
+            there while the daemon stops the sandbox. `error` has the text
+            for the user. A later version can have more reasons.
 
             - `disk-limit`: the disk used more than its limit, and the
               daemon stopped the sandbox.
@@ -2606,6 +2606,14 @@ components:
           type: array
           items: {type: string}
         disk_usage_bytes: {type: integer, format: int64}
+        disk_stop_bytes:
+          type: integer
+          format: int64
+          description: |
+            Set only for a running sandbox that started above its disk limit.
+            The daemon stops the sandbox when the disk uses more than this
+            number of bytes. Delete files in the sandbox, or copy your work
+            out of it.
         memory_usage_bytes:
           type: integer
           format: int64
