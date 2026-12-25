@@ -1,0 +1,30 @@
+ [1 Sandboxes]  2 Approvals   3 Network   4 Secrets   5 Templates   6 System  > claude-app     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   Info   Network  [Ports]  Changes   MCP 
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Publish a port of claude-app                                             │            
+            │                                                                          │            
+            │ The host port listens on 127.0.0.1, so only programs on the computer of  │            
+            │ the daemon can connect.                                                  │            
+            │                                                                          │            
+            │ > Port:    _                                                             │            
+            │            HOST_PORT:GUEST_PORT, for example 8080:3000. With only the    │            
+            │            port of the sandbox, the daemon selects a free host port. For │            
+            │            another host address, put it first, for example               │            
+            │            192.168.1.5:8080:3000.                                        │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 0 published ports.
+ enter publish • ctrl+u clear the field • esc cancel • ctrl+c quit

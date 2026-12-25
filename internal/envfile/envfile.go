@@ -134,12 +134,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // FileName is the name of an environment file.
@@ -159,7 +162,8 @@ const (
 	// MaxSetupLine is the longest setup line, in bytes.
 	MaxSetupLine = 4 << 10
 	// MaxRules is the largest number of network rules of an entry: the
-	// allow, deny and http items together.
+	// allow, deny and http items together, with the rules of each
+	// repository of github_repos.
 	MaxRules = 256
 	// MaxEnv is the largest number of env variables of an entry.
 	MaxEnv = 64
@@ -289,6 +293,24 @@ type Network struct {
 	// Groups are the names of groups of hosts, for example "playwright".
 	// Each one becomes one group rule.
 	Groups []string `json:"groups,omitempty"`
+	// GitHubRepos are repositories on github.com, each as OWNER/NAME, or
+	// OWNER/NAME:ro when the sandbox must not push. The sandbox can use no
+	// other repository there. Each one becomes the rules of
+	// policy.GitHubRepo.
+	GitHubRepos []string `json:"github_repos,omitempty"`
+}
+
+// ParseGitHubRepo reads an item of Network.GitHubRepos.
+func ParseGitHubRepo(s string) (policy.GitHubRepo, error) {
+	name, readOnly := strings.CutSuffix(s, ":ro")
+	if name == "origin" {
+		// An agent can change the remote in the .git folder of the
+		// workspace, and the user approves only the text of the file.
+		return policy.GitHubRepo{}, errors.New("the word origin has no meaning in this file; give the repository as OWNER/NAME")
+	}
+	r, err := policy.ParseGitHubRepo(name)
+	r.ReadOnly = readOnly
+	return r, err
 }
 
 // HTTPRule is an HTTP rule of an entry.

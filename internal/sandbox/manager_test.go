@@ -496,7 +496,8 @@ func TestGuestConfig(t *testing.T) {
 		Agent:     "claude",
 		Workspace: ws,
 		Start:     true,
-		Env:       map[string]string{"USER_VAR": "u", "FROM_LABEL": "user wins", "SANDPIT": "0", "SANDPIT_SANDBOX": "x"},
+		Env: map[string]string{"USER_VAR": "u", "FROM_LABEL": "user wins", "SANDPIT": "0", "SANDPIT_SANDBOX": "x",
+			"IS_SANDBOX": "", "SANDBOX_NAME": "x", "SANDBOX_ID": "x", "WORKSPACE_DIR": "/x"},
 		AgentArgs: []string{"--model", "opus"},
 	})
 	spec := te.drv.spec(sb.ID)
@@ -519,9 +520,16 @@ func TestGuestConfig(t *testing.T) {
 		"TZ":                  "Asia/Tokyo",
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
-		// The built-in claude adapter sets this one.
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		// The built-in claude adapter sets these.
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":             "1",
+		"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+		"CLAUDE_CODE_PLUGIN_PREFER_HTTPS":                      "1",
+		"ENABLE_CLAUDEAI_MCP_SERVERS":                          "false",
+		// The variables that name the sandbox win over the user.
 		"IS_SANDBOX":      "1",
+		"SANDBOX_NAME":    sb.Name,
+		"SANDBOX_ID":      sb.ID,
+		"WORKSPACE_DIR":   ws,
 		"FROM_LABEL":      "user wins",
 		"USER_VAR":        "u",
 		"SANDPIT":         "1",

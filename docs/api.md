@@ -238,6 +238,7 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_capability_unsupported` | A kit needs a capability type that this daemon does not support. The message names the type. |
 | `kit_approval_required` | The kits ask for more than their grant, and the daemon cannot ask for an approval. The hint gives the kits to approve. |
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
+| `port_closed` | No server listens on the port of the sandbox. The code is `conflict`. |
 | `display_off` | The sandbox has no display. The code is `conflict`. |
 | `host_only` | Only a client on the computer of the daemon can change the setting. The code is `forbidden`. |
 | `sensitive_folder` | The workspace or a mount is the home folder of the user, holds it, or has keys or logins. The code is `forbidden`. The message names what an agent can read there. Ask the user, then send the request again with `allow_sensitive_folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
@@ -1094,6 +1095,35 @@ a client reaches it only through the API. See
   old guest agent, stop and start the sandbox.
 - The event stream gets an `ssh.session` event when a connection opens and
   when it closes.
+
+## Connections to a port of a sandbox
+
+A client can connect to a TCP port of a running sandbox with no
+[published port](#published-ports). `sandpit port forward` uses this
+request. See
+[Forward a port to your computer](ports.md#forward-a-port-to-your-computer).
+
+| Task | Request |
+| --- | --- |
+| Open a connection to a port | `GET /v1/sandboxes/{id}/guest-ports/{port}/connect` (a WebSocket) |
+
+- The request needs the `run` scope. It upgrades the connection to a
+  WebSocket. Each WebSocket is one TCP connection.
+- The guest agent connects to the port on `127.0.0.1`, then on `[::1]`.
+- Each binary message carries bytes of the connection, in each direction.
+  A message has at most 1 MiB. A text message closes the WebSocket with the
+  status 1003.
+- An empty binary message tells that the sender sends no more data. The
+  other direction stays open.
+- The status 1000 after the end of both directions tells that all data
+  arrived. Any other end is a reset of the connection.
+- A port with no server gives `409 conflict` with the reason
+  `port_closed`. A sandbox that does not run gives `409 conflict`. A
+  sandbox with 128 open connections gives `429 too_many_requests`. An old
+  guest agent gives `503 unavailable`: stop and start the sandbox.
+- A request with no WebSocket upgrade does not connect. It checks the
+  sandbox, and gives `400 invalid_argument` when a connection is possible.
+- The daemon does not keep or log the data.
 
 ## Display
 
@@ -2205,6 +2235,8 @@ These are the alert kinds:
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
 | `disk-usage` | The disk of a sandbox uses 80 or 90 percent of its limit, or a sandbox above its limit starts. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
 | `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. `details` has the same fields as for `disk-usage`. |
+| `host-disk` | The disk of the host with the data folder has less than 10 GiB free. The daemon sends the alert one time, and again only after the free space was good. `sandbox` is empty. `details` has `free` and `limit` in bytes, and `sandboxes`: the names of the largest sandboxes, at most 3, with a comma between them. |
+| `memory-usage` | A sandbox on gVisor uses 90 percent of its memory limit. The file cache that the kernel can free does not count. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
 | `memory-limit` | The kernel of the host stopped a sandbox, or processes in it, because of the memory. `details` has `sandbox`, `limit` and `reason`: `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). With `processes` in `details`, the kernel stopped this number of processes since the start of the sandbox, and the sandbox continues to run. |
 | `oauth-needs-login` | The tokens of an OAuth login do not work any more. Sign in again. |
 | `org-policy` | The organisation policy is not valid or has expired, or it expires in less than 7 days. |
@@ -2388,6 +2420,7 @@ endpoints:
 | Start or remove the OAuth login of an MCP server | `StartMCPLogin(ctx, scope, name, api.McpLoginRequest{...})`, `DeleteMCPLogin(ctx, scope, name)` |
 | Get the MCP state of a sandbox | `SandboxMCP(ctx, id, tools)` |
 | Get the SSH state of a sandbox, or open an SSH connection | `SandboxSSH(ctx, id)`, `DialSSH(ctx, id)` |
+| Open a connection to a TCP port of a sandbox | `DialPort(ctx, id, port)`, `CheckPortConnect(ctx, id)` |
 | Get the display state of a sandbox, or open a VNC viewer connection | `SandboxDisplay(ctx, id)`, `DialDisplay(ctx, id)` |
 | Manage API tokens | `ListTokens(ctx)`, `CreateToken(ctx, api.TokenCreate{...})`, `DeleteToken(ctx, id)` |
 | Get the remote access state, or make a TLS client bundle | `RemoteAccess(ctx)`, `CreateTLSClient(ctx, api.TLSClientCreate{...})` |
@@ -2410,6 +2443,12 @@ an SSH client, for example `golang.org/x/crypto/ssh.NewClientConn`. The
 context limits only the dial. When `DialSSH` has returned, the end of the
 context does not close the connection. Close the connection at the end.
 
+`DialPort` returns a `client.PortConn`, a `net.Conn` with `CloseWrite`, in
+the same way. It needs no published port. `CheckPortConnect` tells if the
+daemon and the sandbox can do it, before the first connection. With an
+`ssh://` host, each open connection uses one `ssh` process, and a client runs
+at most 4 of them. Set another limit with `client.WithSSHConnections(n)`.
+
 `DialDisplay` returns a `net.Conn` that carries one RFB connection, in the
 same way. The VNC server of the sandbox asks for no password. A program
 that gives the connection to a VNC viewer must keep its viewer port
@@ -2421,6 +2460,9 @@ gives an error that matches `client.ErrSameDaemon`. A problem of the
 import check gives a `*client.MoveCheckError`. A sandbox with secrets in
 its own scope gives an error that matches `client.ErrSecretsStay`, unless
 `MoveOptions` keeps the source or forces the move.
+`MoveResult.WarningDetails` gives each warning a kind, for example
+`client.MoveWarningSourceStopped`, so that your program can show the next
+step. `MoveResult.Warnings` has the same texts.
 
 See the package documentation for all helpers:
 

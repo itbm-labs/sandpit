@@ -49,8 +49,10 @@ type runtime struct {
 	e    *entry
 	id   string
 	name string
-	drv  backend.Driver
-	gsb  *gateway.Sandbox
+	// portConns counts the open connections of DialPort.
+	portConns atomic.Int32
+	drv       backend.Driver
+	gsb       *gateway.Sandbox
 
 	// ctx ends when the sessions stop.
 	ctx    context.Context

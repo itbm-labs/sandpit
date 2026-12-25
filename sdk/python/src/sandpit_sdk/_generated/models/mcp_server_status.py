@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -10,6 +10,10 @@ from attrs import field as _attrs_field
 from ..models.mcp_server_status_state import McpServerStatusState
 from ..models.mcp_transport import McpTransport
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.mcp_server_result import McpServerResult
+
 
 T = TypeVar("T", bound="McpServerStatus")
 
@@ -27,6 +31,10 @@ class McpServerStatus:
         error (str | Unset):
         helper (str | Unset): The name of the helper sandbox of a `stdio` server.
         last_call_at (datetime.datetime | Unset):
+        last_result (McpServerResult | Unset): The last known result of an MCP server in a sandbox. The error can
+            come from the server, so it is untrusted. The daemon forgets the
+            result when the sandbox stops, when the definition changes and when
+            the daemon stops.
     """
 
     name: str
@@ -37,6 +45,7 @@ class McpServerStatus:
     error: str | Unset = UNSET
     helper: str | Unset = UNSET
     last_call_at: datetime.datetime | Unset = UNSET
+    last_result: McpServerResult | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +67,10 @@ class McpServerStatus:
         if not isinstance(self.last_call_at, Unset):
             last_call_at = self.last_call_at.isoformat()
 
+        last_result: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.last_result, Unset):
+            last_result = self.last_result.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -75,11 +88,15 @@ class McpServerStatus:
             field_dict["helper"] = helper
         if last_call_at is not UNSET:
             field_dict["last_call_at"] = last_call_at
+        if last_result is not UNSET:
+            field_dict["last_result"] = last_result
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.mcp_server_result import McpServerResult  # noqa: PLC0415
+
         d = dict(src_dict)
         name = d.pop("name")
 
@@ -102,6 +119,13 @@ class McpServerStatus:
         else:
             last_call_at = datetime.datetime.fromisoformat(_last_call_at)
 
+        _last_result = d.pop("last_result", UNSET)
+        last_result: McpServerResult | Unset
+        if isinstance(_last_result, Unset):
+            last_result = UNSET
+        else:
+            last_result = McpServerResult.from_dict(_last_result)
+
         mcp_server_status = cls(
             name=name,
             scope=scope,
@@ -111,6 +135,7 @@ class McpServerStatus:
             error=error,
             helper=helper,
             last_call_at=last_call_at,
+            last_result=last_result,
         )
 
         mcp_server_status.additional_properties = d

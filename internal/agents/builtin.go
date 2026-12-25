@@ -100,14 +100,25 @@ var builtins = []Agent{
 		// console.anthropic.com is the token host of earlier versions of
 		// Claude Code.
 		Rules: []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
-		// The template turns off the auto-updater and the telemetry, so
-		// that the agent needs only its API host. IS_SANDBOX tells Claude
-		// Code that it runs in a sandbox, so that it accepts
-		// --dangerously-skip-permissions when the agent is root (a root
-		// daemon with a workspace that root owns). The aws service is for
-		// Amazon Bedrock: the user sets CLAUDE_CODE_USE_BEDROCK=1 and
+		// The variables turn off the auto-updater, the telemetry and the
+		// automatic download of the official plugin marketplace, so that
+		// the agent needs only its API host. A user who adds a marketplace
+		// gets it with HTTPS, because no rule allows SSH to github.com. The
+		// connectors of a claude.ai account act outside the sandbox (mail,
+		// files), so the user turns them on with --env. An existing
+		// template also gets the variables that its label does not have.
+		// IS_SANDBOX tells Claude Code that it runs in a sandbox, so that
+		// it accepts --dangerously-skip-permissions when the agent is root
+		// (a root daemon with a workspace that root owns). The aws service
+		// is for Amazon Bedrock: the user sets CLAUDE_CODE_USE_BEDROCK=1 and
 		// AWS_REGION with --env.
-		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
+		Env: map[string]string{
+			// The template also has these two in its label.
+			"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+			"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1", "CLAUDE_CODE_PLUGIN_PREFER_HTTPS": "1",
+			"ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+			"IS_SANDBOX":                  "1",
+		},
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:         claudeMCP,
 		Model:       claudeModel,

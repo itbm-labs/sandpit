@@ -714,6 +714,8 @@ template has another one.
 A pull that stops, for example because you press Ctrl+C, keeps the layers that
 it has. A new pull of the same template goes on from there. The daemon removes
 these files after one hour. `sandpit template prune` removes them at once.
+With a daemon that cannot cancel a pull, the download goes on, and the CLI
+tells you.
 
 `sandpit template prune --all` keeps the templates of the build cache, because
 the builder sandboxes use them. To remove these templates too, run
@@ -1267,6 +1269,7 @@ Set these keys in `settings.yaml` (see
 | `mirror.enabled` | `true` | At the next start of a sandbox. A running sandbox keeps the value of its start. |
 | `mirror.max_size` | `20GiB` | At once for new downloads. `0` turns the cache off. The mirror then gets each pull from the registry, and removes the cache at its next hourly check. |
 | `mirror.host_credentials` | `true` | At once. |
+| `mirror.upstreams` | empty | At once. |
 
 When the cache is full, the mirror removes the blobs that it used least
 recently, until the cache is at 90% of `mirror.max_size`. It does this
@@ -1288,6 +1291,39 @@ The policy log shows these requests with the path type `mirror`. See
 - When the policy refuses a host, the mirror answers 403 `DENIED`, and the
   pull fails. The deny record in the policy log names the refused host.
   Add a rule for that host, then pull again.
+
+### Pull through the registry of your company
+
+Some companies have their own registry that keeps copies of public images,
+and block the public registries. With `mirror.upstreams`, the daemon pulls
+from this registry in place of the public one:
+
+```console
+$ sandpit settings set mirror.upstreams.docker.io https://mirror.example.com/hub
+$ sandpit settings set mirror.upstreams.ghcr.io https://mirror.example.com/ghcr
+$ sandpit policy allow network mirror.example.com
+```
+
+- The setting applies to the templates, to the kits, and to the pulls of
+  Docker Engine through the mirror.
+- The path of the URL comes before the name of the repository. With the
+  first command, `docker.io/library/alpine` comes from
+  `mirror.example.com/hub/library/alpine`.
+- The name of the image does not change. `sandpit template ls` and Docker
+  Engine show the public name.
+- A pull with a digest checks the digest, also when the image comes from your
+  registry.
+- For a tag, your registry decides which image the tag means.
+- The daemon uses only your registry login for `mirror.example.com`. It does
+  not send your login for the public registry to `mirror.example.com`. To log
+  in, run `docker login mirror.example.com` on the host.
+- For the pulls in a sandbox, the policy of the sandbox must allow your
+  registry. The third command adds the rule for all sandboxes, also for the
+  builder sandbox. A rule for the public registry is then not necessary.
+- When your registry does not have an image, the error names your registry.
+  Docker Engine then tries the public registry itself, when the policy of the
+  sandbox allows it.
+- A sandbox with the mirror off does not use the setting for Docker Engine.
 
 ### Manage the cache
 
@@ -1393,7 +1429,7 @@ The `env` labels of the agent templates:
 
 | Template | Variables |
 | --- | --- |
-| `claude-code` | `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` |
+| `claude-code` | `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The adapter adds more variables, also for a template that you made before. See [Claude Code with a Claude account](credentials.md#claude-code-with-a-claude-account). |
 | `copilot` | `COPILOT_ALLOW_ALL=true`, `COPILOT_AUTO_UPDATE=false`, `COPILOT_TELEMETRY_DISABLED=true` |
 | `opencode` | `OPENCODE_DISABLE_AUTOUPDATE=1` |
 | `kiro` | `KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json` |

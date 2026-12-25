@@ -196,6 +196,13 @@ sends a `disk-limit` alert and stops the sandbox. A sandbox can go above
 its limit by what it writes between two checks, before the daemon stops
 it. The workspace is a host folder, so its files do not count.
 
+The disk limits together can be larger than the free space of the host. While
+a sandbox runs, the daemon checks the free space each minute. It also checks
+before a create and a start. When less than 10 GiB is free, it sends one
+`host-disk` alert. The alert names the largest sandboxes and the commands
+that free space. See
+[The disk of the host is full](troubleshooting.md#the-disk-of-the-host-is-full).
+
 You can start a sandbox above its disk limit again, to delete files or to
 copy your work out. It can then write a small margin: 5 percent of the
 limit, at least 64 MiB and at most 1 GiB. When the disk use is not above
@@ -208,7 +215,9 @@ space left on device", and the sandbox continues to run. Remove files in
 the sandbox to make space. The virtual machine applies the CPU and memory
 limits.
 
-On the gVisor backend, the memory limit applies to the whole sandbox. When
+On the gVisor backend, the memory limit applies to the whole sandbox. The
+daemon sends a `memory-usage` alert when the sandbox uses 90 percent of the
+limit. The file cache that the kernel can free does not count. When
 the sandbox needs more memory than its limit, the kernel of the host stops a
 process of the sandbox:
 
@@ -448,7 +457,8 @@ in the workspace folder.
   on your terminal, for example the alternate screen, the mouse and a hidden
   cursor.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
-  detach, press Ctrl-P, then Ctrl-Q.
+  detach, press Ctrl-P, then Ctrl-Q. To use other keys, change the setting
+  `detach_keys` or use `--detach-keys`.
 - `sandpit run AGENT` also starts the agent again when it has ended. The
   arguments after `--` belong to that run only. With `--continue`, the agent
   goes on with its last conversation. See
@@ -737,6 +747,9 @@ The guest gets these environment variables:
 | `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal` |
 | `SANDPIT` | `1` |
 | `SANDPIT_SANDBOX` | The sandbox name. |
+| `IS_SANDBOX` | `1` |
+| `SANDBOX_NAME`, `SANDBOX_ID` | The name and the ID of the sandbox. |
+| `WORKSPACE_DIR` | The folder in which the agent starts: the workspace, or the working folder of the template for a sandbox with no workspace. |
 | `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |
 | `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` | The system CA bundle, with the Sandpit CA added. |
 | Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |

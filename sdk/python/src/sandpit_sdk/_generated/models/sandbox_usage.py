@@ -36,6 +36,11 @@ class SandboxUsage:
     limit_bytes: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def bytes(self) -> int:
+        """The JSON name of the field bytes_ (read-only)."""
+        return self.bytes_
+
     def to_dict(self) -> dict[str, Any]:
         id = self.id
 

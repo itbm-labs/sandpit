@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"net"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +49,8 @@ type winProxy struct {
 	// local tells that the bypass list has "<local>": a host name with no
 	// dot gets no proxy.
 	local bool
+	// nets are blocks of addresses that get no proxy. Only macOS has them.
+	nets []netip.Prefix
 	// noLoopback tells that the bypass list has "<-loopback>": loopback
 	// hosts then go through the proxy too.
 	noLoopback bool
@@ -206,6 +210,9 @@ func (w winProxy) bypassed(scheme string, u *url.URL) bool {
 	if w.local && ip == nil && !strings.Contains(host, ".") {
 		return true
 	}
+	if a, err := netip.ParseAddr(host); err == nil && slices.ContainsFunc(w.nets, func(p netip.Prefix) bool { return p.Contains(a.Unmap()) }) {
+		return true
+	}
 	port := u.Port()
 	if port == "" {
 		port = "80"
@@ -234,36 +241,66 @@ func (w winProxy) bypassed(scheme string, u *url.URL) bool {
 // that it read. After it, the next connection reads them again.
 const sysProxyTTL = 30 * time.Second
 
+// sysProxy are the proxy settings of the system.
+type sysProxy struct {
+	// proxy has the proxies and the hosts with no proxy.
+	proxy winProxy
+	// script tells that the settings have a proxy script (PAC), or that the
+	// system searches for one. The gateway does not run it.
+	script bool
+}
+
 // sysProxyCache keeps the parsed proxy settings of the system for
 // sysProxyTTL.
 type sysProxyCache struct {
 	// read reads and parses the settings.
-	read func() winProxy
+	read func() sysProxy
 	// now is time.Now, or the clock of a test.
 	now func() time.Time
 
 	mu     sync.Mutex
 	at     time.Time
 	loaded bool
-	p      winProxy
+	p      sysProxy
 }
 
 // proxyFor returns the proxy for u from the settings, or nil. It never
 // returns an error: settings that cannot be read give no proxy.
 func (c *sysProxyCache) proxyFor(u *url.URL) (*url.URL, error) {
+	return c.get().proxy.proxyFor(u), nil
+}
+
+// get returns the settings of the last sysProxyTTL. A nil c has none.
+func (c *sysProxyCache) get() sysProxy {
+	if c == nil {
+		return sysProxy{}
+	}
 	now := time.Now
 	if c.now != nil {
 		now = c.now
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if t := now(); !c.loaded || t.Sub(c.at) > sysProxyTTL || t.Before(c.at) {
 		c.p = c.read()
 		c.at = t
 		c.loaded = true
 	}
-	p := c.p
-	c.mu.Unlock()
-	return p.proxyFor(u), nil
+	return c.p
+}
+
+// describe returns the proxy for an HTTPS connection, with no password, or
+// "", and tells if the system has a proxy script.
+func (c *sysProxyCache) describe() (string, bool) {
+	s := c.get()
+	p := s.proxy.https
+	if p == nil {
+		p = s.proxy.all
+	}
+	if p == nil {
+		return "", s.script
+	}
+	return p.Redacted(), s.script
 }
 
 // globMatch tells if name matches pattern, in which "*" matches any text,

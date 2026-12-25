@@ -1,7 +1,7 @@
 // The Sandboxes screen: the list of the sandboxes with their agent,
 // workspace, backend, state, CPU and memory, and the actions: open a
 // terminal, start or stop, remove, open the folder and open in an editor.
-// With the preference "Open VS Code and Cursor in the sandbox", the Go side
+// With the preference "Open the editor in the sandbox", the Go side
 // opens the editor over SSH and returns notes, which show in a note above
 // the table.
 // The bar over the table filters the list and works on the selected
@@ -124,7 +124,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
     }
   }, [daemon.connected]);
 
-  // The preference "Open VS Code and Cursor in the sandbox" lets a sandbox
+  // The preference "Open the editor in the sandbox" lets a sandbox
   // with no host folder open in an editor. The Go side decides again.
   useEffect(() => {
     void attempt(PrefsService.Get()).then((r) => {

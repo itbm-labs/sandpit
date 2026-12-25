@@ -129,6 +129,9 @@ describe("editor", () => {
   it("finds the command name of a path", () => {
     expect(editorBase("/usr/local/bin/code")).toBe("code");
     expect(editorBase("C:\\Tools\\Cursor.EXE")).toBe("cursor");
+    expect(editorBase("C:\\Tools\\Code - Insiders.exe")).toBe("code-insiders");
+    expect(editorBase("C:\\Tools\\VSCodium.exe")).toBe("codium");
+    expect(editorBase("/usr/bin/devin-desktop")).toBe("windsurf");
   });
   it("checks a program file", () => {
     expect(editorProblem("/usr/local/bin/zed", names)).toBe("");

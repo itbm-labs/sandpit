@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/itbm-labs/sandpit/internal/registrymap"
 )
 
 // localImage is a LocalImages with one image.
@@ -78,6 +80,15 @@ func TestBuilderHandler(t *testing.T) {
 		if r.Kind != KindPing && (!r.Local || r.Cached || r.Error != "") {
 			t.Errorf("record %+v", r)
 		}
+	}
+	// mirror.upstreams changes only the requests to a registry.
+	f.m.opts.Upstreams = func() registrymap.Map {
+		return registrymap.Map{testHost: {Registry: "other.example.com", Path: "hub"}}
+	}
+	pull(t, denied, "test/base:1")
+	f.m.opts.Upstreams = nil
+	if recs := f.records(); len(recs) < 3 || recs[len(recs)-1].Registry != testHost {
+		t.Errorf("records with mirror.upstreams: %+v", recs)
 	}
 	d, blobs := imageDigests(t, local.img)
 	resp, b := mustDo(t, denied, http.MethodHead, "/v2/test/base/manifests/1?ns="+testHost, nil)

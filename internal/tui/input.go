@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -36,7 +37,28 @@ type textField struct {
 	// The reason must be clean, and it must not contain the text of a
 	// masked field.
 	check func(text []byte) string
-	buf   []byte
+	// choices are values that the keys Left and Right select. The user can
+	// also type a value.
+	choices []string
+	buf     []byte
+}
+
+// choose selects the next (by 1) or the previous (by -1) choice.
+func (f *textField) choose(by int) {
+	if len(f.choices) == 0 {
+		return
+	}
+	i := slices.Index(f.choices, string(f.text()))
+	switch {
+	case i < 0 && by < 0:
+		i = len(f.choices) - 1
+	case i < 0:
+		i = 0
+	default:
+		i = (i + by + len(f.choices)) % len(f.choices)
+	}
+	f.clear()
+	f.insert(f.choices[i])
 }
 
 // insert adds text at the end of the field. A field that is not masked
@@ -142,6 +164,8 @@ var (
 	formEnter  = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "next"))
 	formCancel = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel"))
 	formClear  = key.NewBinding(key.WithKeys("ctrl+u"), key.WithHelp("ctrl+u", "clear the field"))
+	formLeft   = key.NewBinding(key.WithKeys("left"), key.WithHelp("←", "previous value"))
+	formRight  = key.NewBinding(key.WithKeys("right"), key.WithHelp("→", "next value"))
 	formErase  = key.NewBinding(key.WithKeys("backspace"), key.WithHelp("backspace", "erase"))
 )
 
@@ -168,6 +192,12 @@ func (f *form) key(k tea.KeyPressMsg) (closed bool, cmd tea.Cmd) {
 		return false, nil
 	case key.Matches(k, formClear):
 		field.clear()
+		return false, nil
+	case key.Matches(k, formLeft):
+		field.choose(-1)
+		return false, nil
+	case key.Matches(k, formRight):
+		field.choose(1)
 		return false, nil
 	case key.Matches(k, formErase):
 		field.backspace()
@@ -245,7 +275,7 @@ func (f *form) keys() []key.Binding {
 	return append(out, formClear, formCancel)
 }
 
-// formLabelWidth is the width of the labels of the fields.
+// formLabelWidth is the smallest width of the labels of the fields.
 const formLabelWidth = 7
 
 // view renders the form in a box in the centre of w × h cells.
@@ -264,13 +294,17 @@ func (f *form) view(st *styles, w, h int) string {
 	if st.ascii {
 		mask = "*"
 	}
+	labelW := formLabelWidth
+	for _, field := range f.fields {
+		labelW = max(labelW, width(field.label))
+	}
 	for i, field := range f.fields {
 		marker := "  "
 		cursor := ""
 		if i == f.cur {
 			marker, cursor = "> ", "_"
 		}
-		head := marker + pad(field.label+":", formLabelWidth+1) + " "
+		head := marker + pad(field.label+":", labelW+1) + " "
 		text := field.display(max(inner-width(head)-1, 1), mask) + cursor
 		lines = append(lines, truncate(head+text, inner))
 		if field.hint != "" && i == f.cur {

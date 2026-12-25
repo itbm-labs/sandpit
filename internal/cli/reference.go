@@ -56,7 +56,8 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 
 ## Keys in an attached terminal
 
-To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
+To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q. The
+setting ` + "`detach_keys`" + ` and the flag ` + "`--detach-keys`" + ` change these keys.
 `
 
 // WriteReference writes the Markdown CLI reference (docs/cli.md) for the

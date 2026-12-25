@@ -119,6 +119,9 @@ type useSample struct {
 	// kill has the processes that the kernel killed because of the memory.
 	// It does not count as work.
 	kill *MemoryKill
+	// mem is the memory that the kernel cannot free (hostUse.work). It
+	// does not count as work.
+	mem int64
 }
 
 // worked tells if the work between a and b counts as use. It is false when
@@ -145,7 +148,7 @@ func worked(a, b useSample) bool {
 func (rt *runtime) sampleUse() useSample {
 	u := rt.m.helperUsage(rt.ctx, rt.e)
 	t := rt.gsb.Traffic
-	s := useSample{at: time.Now(), cpu: u.cpu, net: t.Received() + t.Sent(), kill: u.kill}
+	s := useSample{at: time.Now(), cpu: u.cpu, net: t.Received() + t.Sent(), kill: u.kill, mem: u.work}
 	if u.cpu == 0 {
 		s.cpu, s.guestCPU = rt.guestCPU(), true
 	}
@@ -177,8 +180,9 @@ func (rt *runtime) portsInUse() bool {
 }
 
 // useLoop measures the use of a running sandbox. It starts the idle stop and
-// the automatic removal, and it tells the user about killed processes. A helper sandbox has no useLoop: mcphelper.go stops
-// it when nobody needs its server.
+// the automatic removal, and it tells the user about killed processes and
+// about a memory use near the limit. A helper sandbox has no useLoop:
+// mcphelper.go stops it when nobody needs its server.
 func (rt *runtime) useLoop() {
 	m, e := rt.m, rt.e
 	// The first tick takes the first sample.
@@ -187,6 +191,7 @@ func (rt *runtime) useLoop() {
 	var saw time.Time
 	ended := false
 	var kills killAlerts
+	var memory memoryAlerts
 	tick := time.NewTicker(m.useInterval)
 	defer tick.Stop()
 	for {
@@ -202,6 +207,12 @@ func (rt *runtime) useLoop() {
 		if kills.due(now.kill, rt.started, now.at) {
 			sb, _ := m.snapshot(e)
 			m.alertKilled(sb, now.kill)
+		}
+		if now.mem > 0 {
+			sb, _ := m.snapshot(e)
+			if limit := sb.Resources.MemoryBytes; memory.due(now.mem, limit) {
+				m.alertMemory(sb.Name, now.mem, limit)
+			}
 		}
 		busy := rt.portsInUse() || worked(prev, now)
 		prev = now

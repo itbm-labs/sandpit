@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 from collections.abc import Mapping
 from typing import Any, TypeVar
 
@@ -29,7 +30,8 @@ class Setting:
         source (SettingSource): Where the value comes from. `organisation`: the organisation
             policy does not permit the value of the file or the default.
             `environment`: a variable of the daemon, for example
-            `HTTPS_PROXY`.
+            `HTTPS_PROXY`. `system`: the settings of the operating system,
+            for the proxy.
         applies (str): When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after
             a restart of the daemon`.
         description (str):
@@ -52,6 +54,11 @@ class Setting:
     parent: str | Unset = UNSET
     note: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    @property
+    def type(self) -> str:
+        """The JSON name of the field type_ (read-only)."""
+        return self.type_
 
     def to_dict(self) -> dict[str, Any]:
         key = self.key
@@ -105,7 +112,7 @@ class Setting:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls: builtins.type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         key = d.pop("key")
 

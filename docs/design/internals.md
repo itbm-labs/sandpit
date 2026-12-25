@@ -683,6 +683,11 @@ from the network after the daemon starts. The rules are:
   when the disk use is not above the limit any more. The margin is safe,
   because only a start by the user gives it: the guest cannot start its own
   sandbox.
+- Free space of the host: `hostDiskLoop` of the manager reads the free space
+  of the data folder each minute while a sandbox runs, and a create and a
+  start read it first (`checkHostDisk`). Below `diskspace.LowBytes` (10 GiB)
+  the manager sends one `host-disk` alert. It is ready again at 11 GiB. The
+  alert never stops an operation.
 - CPU: `OpStats` of the gVisor helper also reports `CPUNanos` with the
   source `cgroup` (`usage_usec` of `cpu.stat`, or `cpuacct.usage` on
   cgroup v1, of the same cgroup as the memory), else `proc` (the user and
@@ -715,6 +720,14 @@ from the network after the daemon starts. The rules are:
   sends a `memory-limit` alert from its use loop, at most one in 10 minutes
   for each run. The CLI shows a warning when a command ends with the exit
   code 137 and the last kill is not older than the command.
+- Memory near the limit: `OpStats` of the gVisor helper reports
+  `MemoryWorkingSet`: the memory counter of the cgroup less the inactive file
+  cache, which the kernel frees before it kills a process. The cache is
+  `inactive_file` of `memory.stat`, or `total_inactive_file` on cgroup v1. The
+  helper opens the file before its jail. The use loop of the manager sends a
+  `memory-usage` alert at 90 percent of the limit. The next one needs a use
+  below 80 percent first. There is no value with the PSS source, on the
+  microVM backends and from an older helper, so there is no alert then.
 - Memory: `OpStats` of the gVisor helper reports `MemoryBytes`. Before its
   jail, the helper opens the memory counter of the cgroup of the sandbox:
   `memory.current` on cgroup v2, `memory.usage_in_bytes` on cgroup v1. It
@@ -763,6 +776,10 @@ The manager builds `guestproto.Config.Env`:
   file (`checkCopiedEnv`): only a value that the user types can replace a
   placeholder.
 - `SANDPIT=1`, `SANDPIT_SANDBOX=<name>`.
+- `IS_SANDBOX=1`, `SANDBOX_NAME=<name>`, `SANDBOX_ID=<id>` and
+  `WORKSPACE_DIR=<workdir>` (`markerEnv`). Other sandbox products have the
+  same names. The user environment cannot change them. A kit with `sbx@1`
+  sets them again in the guest.
 - `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`, only when the sandbox
   forwards the SSH agent. The user environment cannot change it.
 
@@ -1283,6 +1300,17 @@ transient mappings in addition to its 32 mappings. A transient mapping
 never joins another mapping, and it does not show in the published ports.
 `Registry.Lookup` finds it, so the gateway refuses a guest connection to
 it.
+
+A client can also connect to a guest port with no mapping (`GET
+/v1/sandboxes/{id}/guest-ports/{port}/connect`, a WebSocket, scope `run`).
+`Manager.DialPort` opens one `port.forward` stream for each connection, at
+most `MaxPortConns` (128) for each running sandbox. Package `wsstream`
+carries the bytes on both sides. An empty binary message is the half-close,
+because a WebSocket has none. Only a normal closure after the end of both
+directions is a full end. Each other end gives an error to the reader, so a
+cut transfer never looks complete. `sandpit port forward` runs a
+`portfwd.Forwarder` in the CLI, with `client.DialPort` as its `Dialer`. The
+daemon does not know the local port of the client.
 
 ## Credential services
 
@@ -2777,6 +2805,11 @@ is [Templates](../templates.md).
   unless the configuration file of `dockerd` sets them. With no mirror, it
   removes a file with the marker. `NO_PROXY` in the guest has
   `registry.sandpit.internal`.
+- Package `registrymap` has the targets of `mirror.upstreams`. The mirror
+  replaces the registry and the repository right after it reads the request,
+  so the policy, the login, the cache and the records use the target. The
+  pulls of templates and kits replace only the place of the pull, and keep
+  the name of the image (`templates.Store.SetUpstreams`).
 - The mirror serves only `GET` and `HEAD` of manifests and blobs, from
   HTTPS registries only. It answers 404 for other paths and for a
   registry on a local or private address, so that Docker Engine pulls from
@@ -3485,7 +3518,8 @@ OpenVMM on the Windows Hypervisor Platform (WHP). The user guide is
 - System proxy: when `network.upstream_proxy` and the proxy variables are
   empty, the gateway uses the proxy settings of the user
   (`WinHttpGetIEProxyConfigForCurrentUser`). It does not run a proxy
-  script (PAC).
+  script (PAC). On macOS, the daemon reads the output of `scutil --proxy`
+  (`internal/daemon/macproxy.go`).
 - Secrets: Credential Manager keeps the secrets. A value of more than
   1,800 bytes goes in more items, and the main item holds a header with
   the SHA-256 of the value. When Credential Manager does not work, for
@@ -4051,6 +4085,13 @@ secret values to the daemon (package `credhelper`):
   variables that `credential_helpers.pass_env` names, and
   `SANDPIT_CREDENTIAL_HELPER=1`.
 
+The helper `exec` (`credhelper.ExecName`) is a part of the daemon. Its keys
+name the commands of `credential_helpers.commands`. The daemon runs a command
+with the environment, the time limit, the output limit and the process group
+of a helper. The output with no line end is the value. The key is in
+`hostOnlyKeys` of `internal/config/keys.go`, so a remote client cannot change
+a command.
+
 `secrets.HelperStore` wraps the secret store. The reference file
 `secret-helpers.json` (mode 0600) names the helper and the key of each
 helper secret, with no value. Thus each reader of the store (the
@@ -4179,8 +4220,8 @@ listens on no socket in the guest or on the host:
 - Each connection gives an `ssh.session` event when it opens and when it
   closes, with the byte counts and no content.
 
-`sandpit editor` (package `editor`) opens a sandbox in VS Code or Cursor
-over this endpoint:
+`sandpit editor` (package `editor`) opens a sandbox in an editor of the
+table `editor.Editors`, for example VS Code or Cursor, over this endpoint:
 
 - Each sandbox gets the host alias `<name>.sandpit` in the SSH
   configuration of Sandpit (`<config>/ssh/config`, mode 0600). The

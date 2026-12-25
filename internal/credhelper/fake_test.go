@@ -24,6 +24,9 @@ func TestMain(m *testing.M) {
 		// writes a warning to the standard error output of the helper.
 		syscall.Exit(fakeMain())
 	}
+	if os.Getenv(EnvMarker) == "1" && len(os.Args) == 3 && os.Args[1] == "command" {
+		os.Exit(commandMain(os.Args[2]))
+	}
 	code := m.Run()
 	if fakeRoot != "" {
 		os.RemoveAll(fakeRoot)

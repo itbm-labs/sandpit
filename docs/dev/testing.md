@@ -509,7 +509,7 @@ code.
 | `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzOpenSession`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareGuest`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzScrubHost`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
 | `internal/credhelper` | `FuzzHelperOutput`, `FuzzParseGetOutput`, `FuzzParseListOutput`, `FuzzParseVersionOutput` |
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
-| `internal/daemon` | `FuzzParseWinProxy` |
+| `internal/daemon` | `FuzzParseMacProxy`, `FuzzParseWinProxy` |
 | `internal/daemonlog` | `FuzzFormatter` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
@@ -527,7 +527,7 @@ code.
 | `internal/kits` | `FuzzCommentDescriptor`, `FuzzGrantStore`, `FuzzKitDescriptor`, `FuzzKitPlan`, `FuzzKitState`, `FuzzParseRef` |
 | `internal/mcpdef` | `FuzzParseMCPFile` |
 | `internal/mcpgw` | `FuzzOAuthAnswer`, `FuzzOAuthChallenge`, `FuzzOAuthMetadata`, `FuzzOAuthRecord`, `FuzzRedactResult`, `FuzzRoutePath`, `FuzzSanitizeTools`, `FuzzSessionID`, `FuzzStdioFrames` |
-| `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
+| `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzMessageLines`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
 | `internal/mirror` | `FuzzManifestCheck`, `FuzzParseRequest` |
 | `internal/modelserver` | `FuzzParse`, `FuzzParseModels` |
 | `internal/move` | `FuzzDiskExtent`, `FuzzManifest`, `FuzzReadBundle` |
@@ -538,6 +538,7 @@ code.
 | `internal/policy` | `FuzzDecide`, `FuzzDecideOrg`, `FuzzDestMatcher`, `FuzzParseFile`, `FuzzParsePattern`, `FuzzPathPattern` |
 | `internal/portfwd` | `FuzzMappingJSON`, `FuzzParseHostIP`, `FuzzParseSpec`, `FuzzReverseFrame` |
 | `internal/recordrule` | `FuzzRule` |
+| `internal/registrymap` | `FuzzParse` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
 | `internal/review` | `FuzzApplyRequest`, `FuzzBinaryPatch`, `FuzzCommitParents`, `FuzzCompare`, `FuzzIgnore`, `FuzzIndexPaths`, `FuzzMergeText`, `FuzzParseGitDiff`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzRecord`, `FuzzUnified` |
 | `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseCloneRange`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzProbeParser`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzReadScriptOutput`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzTagsParser`, `FuzzValidateName`, `FuzzVolumeName` |
@@ -559,9 +560,10 @@ code.
 | `internal/termmode` | `FuzzTracker` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |
+| `internal/tui` | `FuzzReadPatch` |
 | `internal/update` | `FuzzParseChecksums`, `FuzzParseVersion`, `FuzzUnpack`, `FuzzVerifySignature` |
 | `internal/userns` | `FuzzFreeRange`, `FuzzParseSubIDs` |
-| `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |
+| `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseMemoryStat`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |
 | `internal/vmm/openvmm` | `FuzzParseHybridOK` |
 | `internal/vmm/vmmconf` | `FuzzParseStopInfo` |
 | `internal/vmm/vmspec` | `FuzzParse` |

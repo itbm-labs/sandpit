@@ -17,8 +17,8 @@ the remote computer.
 
 The streams of the API have their own objects: events and ocsf_events
 (EventStream), attach (AttachSession), dial_ssh (SSHConnection),
-dial_display (DisplayConnection), and copy_from, copy_to and stat for
-files. Write a tar stream from a sandbox
+dial_display (DisplayConnection), dial_port (PortConnection), and
+copy_from, copy_to and stat for files. Write a tar stream from a sandbox
 to the host only with extract_tar.
 """
 
@@ -96,6 +96,7 @@ from .paths import (
     windows_runtime_dir,
 )
 from .peercred import PeerCred, check_daemon_peer, peer_credentials
+from .port import MAX_PORT_MESSAGE, AsyncPortConnection, PortConnection
 from .ssh import MAX_SSH_MESSAGE, AsyncSSHConnection, SSHConnection
 from .text import clean_lines, clean_text, go_quote, trim_space
 from .tls import (
@@ -143,6 +144,7 @@ __all__ = [
     "MAX_FRAME",
     "MAX_LOG_LINE",
     "MAX_OCSF_RECORD",
+    "MAX_PORT_MESSAGE",
     "MAX_RESPONSE_BYTES_EXTENSION",
     "MAX_SSE_DATA",
     "MAX_SSE_LINE",
@@ -162,6 +164,7 @@ __all__ = [
     "AsyncEventStream",
     "AsyncLogStream",
     "AsyncOCSFEventStream",
+    "AsyncPortConnection",
     "AsyncSSHConnection",
     "AttachSession",
     "ByteStream",
@@ -180,6 +183,7 @@ __all__ = [
     "OCSFEventStream",
     "PathEnv",
     "PeerCred",
+    "PortConnection",
     "RawClient",
     "Reason",
     "RequestError",

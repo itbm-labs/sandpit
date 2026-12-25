@@ -27,8 +27,8 @@ type EditorInfo struct {
 	Name string `json:"name"`
 	// Available tells that the command is in PATH.
 	Available bool `json:"available"`
-	// SSH tells that the editor can open a sandbox over SSH: VS Code
-	// (code) and Cursor (cursor). See prefs.Prefs.EditorRemote.
+	// SSH tells that the editor can open a sandbox over SSH, for example
+	// VS Code (code). See prefs.Prefs.EditorRemote.
 	SSH bool `json:"ssh"`
 }
 

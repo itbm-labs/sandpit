@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -70,7 +71,7 @@ func TestBuiltin(t *testing.T) {
 		Prompt:          []string{"claude", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
 		Services:        []string{"anthropic", "aws", "github"},
 		Rules:           []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
-		Env:             map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
+		Env:             claudeEnv(nil),
 		OAuth:           &OAuth{Service: "anthropic", Files: claudeFiles},
 		PermissionFlags: []string{"--dangerously-skip-permissions"},
 		MCP:             claudeMCP,
@@ -416,7 +417,7 @@ func TestWithLabels(t *testing.T) {
 			if !reflect.DeepEqual(a.Rules, []string{"example.com:443", "*.example.org"}) {
 				t.Errorf("rules = %q", a.Rules)
 			}
-			if !reflect.DeepEqual(a.Env, map[string]string{"FOO": "bar", "DISABLE_AUTOUPDATER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"}) {
+			if !reflect.DeepEqual(a.Env, claudeEnv(map[string]string{"FOO": "bar", "DISABLE_AUTOUPDATER": "0"})) {
 				t.Errorf("env = %v", a.Env)
 			}
 		}},
@@ -682,6 +683,22 @@ func TestDockerAgentFile(t *testing.T) {
 	if strings.Contains(df, "MCP_SENTINEL_TOKEN_NAME=") || strings.Contains(df, "ENV MCP_") {
 		t.Error("the Dockerfile sets an MCP variable")
 	}
+}
+
+// claudeEnv returns the variables of the claude adapter with those of more.
+// A template of an older version has only the first two in its label, so the
+// other ones must come from the adapter.
+func claudeEnv(more map[string]string) map[string]string {
+	env := map[string]string{
+		"DISABLE_AUTOUPDATER":                                  "1",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":             "1",
+		"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+		"CLAUDE_CODE_PLUGIN_PREFER_HTTPS":                      "1",
+		"ENABLE_CLAUDEAI_MCP_SERVERS":                          "false",
+		"IS_SANDBOX":                                           "1",
+	}
+	maps.Copy(env, more)
+	return env
 }
 
 // The arguments of a run of the shell agent go to the shell:

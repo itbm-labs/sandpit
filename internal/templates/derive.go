@@ -255,11 +255,18 @@ func (s *store) deriveBase(ctx context.Context, src source, refresh bool, emit f
 	// The requests for the layers use the context of the image. A read that
 	// waits for the registry ends only with that context.
 	ctx, stop := context.WithCancel(ctx)
+	place := ""
 	fail := func(err error) (*deriveBase, error) {
 		stop()
-		return nil, fmt.Errorf("the base image %s: %w", src.norm, err)
+		return nil, fmt.Errorf("the base image %s%s: %w", src.norm, place, err)
 	}
-	img, err := src.image(s.remoteOptions(ctx)...)
+	to, opts, err := s.place(ctx, src.ref)
+	if err != nil {
+		return fail(err)
+	}
+	place = placeText(src.ref, to)
+	src.ref = to
+	img, err := src.image(opts...)
 	if err != nil {
 		return fail(err)
 	}

@@ -46,7 +46,7 @@ export interface SandboxTableProps {
   onSelect: (id: string, on: boolean, range: boolean) => void;
   onSelectAll: (on: boolean) => void;
   /**
-   * ssh tells that the preference "Open VS Code and Cursor in the sandbox"
+   * ssh tells that the preference "Open the editor in the sandbox"
    * is on: then a sandbox with no host folder can open in an editor.
    */
   ssh?: boolean;

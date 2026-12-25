@@ -155,10 +155,16 @@ func (s *store) run(ctx context.Context, key string, c *call, fn func(ctx contex
 }
 
 func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit func(string)) (*Template, error) {
-	emit("pulling " + src.norm)
-	img, err := src.image(s.remoteOptions(ctx)...)
+	to, ropts, err := s.place(ctx, src.ref)
 	if err != nil {
 		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
+	}
+	place := placeText(src.ref, to)
+	src.ref = to
+	emit("pulling " + src.norm + place)
+	img, err := src.image(ropts...)
+	if err != nil {
+		return nil, fmt.Errorf("pull %s%s: %w", src.norm, place, err)
 	}
 	h, err := img.Digest()
 	if err != nil {

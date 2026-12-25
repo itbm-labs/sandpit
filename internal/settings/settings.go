@@ -95,6 +95,32 @@ var hideValue = map[string]func(any) any{
 	"event_sinks":            hideField("endpoint", hideURL),
 	"decision_hooks":         hideField("url", hideURL),
 	"drivers.plugins":        hideField("args", hideAll),
+	helperCommands:           hideCommands,
+}
+
+// helperCommands is the map of the commands of the credential helper exec.
+const helperCommands = "credential_helpers.commands"
+
+// hideCommands hides the arguments of each command of a map.
+func hideCommands(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return scrub.Value(v)
+	}
+	out := make(map[string]any, len(m))
+	for k, argv := range m {
+		out[k] = hideArguments(argv)
+	}
+	return out
+}
+
+// hideArguments hides the items of a command after the program.
+func hideArguments(v any) any {
+	list, _ := v.([]any)
+	if len(list) < 2 {
+		return v
+	}
+	return append([]any{list[0]}, hideAll(list[1:]).([]any)...)
 }
 
 // hideURL keeps only the scheme and the host of a URL.
@@ -151,6 +177,9 @@ func Hide(x *api.Setting) error {
 		return err
 	}
 	hide := hideValue[x.Key]
+	if strings.HasPrefix(x.Key, helperCommands+".") {
+		hide = hideArguments
+	}
 	if hide == nil {
 		hide = scrub.Value
 	}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 from collections.abc import Mapping
 from typing import Any, TypeVar
 
@@ -32,6 +33,11 @@ class ReviewSide:
     sha256: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def type(self) -> ReviewSideType:
+        """The JSON name of the field type_ (read-only)."""
+        return self.type_
+
     def to_dict(self) -> dict[str, Any]:
         type_ = self.type_.value
 
@@ -62,7 +68,7 @@ class ReviewSide:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls: builtins.type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         type_ = ReviewSideType(d.pop("type"))
 

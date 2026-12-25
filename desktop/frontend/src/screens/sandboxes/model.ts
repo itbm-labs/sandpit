@@ -147,8 +147,8 @@ export function isRunning(sb: api.Sandbox): boolean {
 const sshStates = new Set(["running", "stopped", "error"]);
 
 /**
- * canOpenOverSSH tells if VS Code or Cursor can open the sandbox over SSH.
- * A helper sandbox of the daemon cannot open in an editor.
+ * canOpenOverSSH tells if an editor, for example VS Code, can open the sandbox
+ * over SSH. A helper sandbox of the daemon cannot open in an editor.
  */
 export function canOpenOverSSH(sb: api.Sandbox): boolean {
   return !sb.helper && sshStates.has(String(sb.state));
@@ -156,15 +156,15 @@ export function canOpenOverSSH(sb: api.Sandbox): boolean {
 
 /**
  * editorTitle returns the reason why "Open in an editor" is not possible,
- * or undefined when it is possible. ssh tells that the preference "Open VS
- * Code and Cursor in the sandbox" is on.
+ * or undefined when it is possible. ssh tells that the preference "Open the
+ * editor in the sandbox" is on.
  */
 export function editorTitle(sb: api.Sandbox, ssh: boolean): string | undefined {
   if (hostFolder(sb) !== "" || (ssh && canOpenOverSSH(sb))) {
     return undefined;
   }
   if (!ssh) {
-    return "The sandbox has no folder on the host. To open it over SSH in VS Code or Cursor, turn on “Open VS Code and Cursor in the sandbox” in Settings > App.";
+    return "The sandbox has no folder on the host. To open it over SSH in VS Code, Cursor or a similar editor, turn on “Open the editor in the sandbox” in Settings > App.";
   }
   if (sb.helper) {
     return "A helper sandbox of the daemon cannot open in an editor";
@@ -175,7 +175,7 @@ export function editorTitle(sb: api.Sandbox, ssh: boolean): string | undefined {
 /**
  * canDo tells if an action is possible for a sandbox. busy tells that an
  * action of the app for this sandbox has not ended. ssh tells that the
- * preference "Open VS Code and Cursor in the sandbox" is on: then a sandbox
+ * preference "Open the editor in the sandbox" is on: then a sandbox
  * with no host folder can also open in an editor.
  */
 export function canDo(action: Action, sb: api.Sandbox, busy: boolean, ssh = false): boolean {

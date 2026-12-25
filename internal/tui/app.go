@@ -85,6 +85,11 @@ type Options struct {
 	// stops the dashboard, as for Attach. Nil turns off the key that opens
 	// an editor.
 	OpenEditor func(ctx context.Context, sandbox string) error
+	// Create turns on the key that creates a sandbox. Nil turns it off.
+	Create *CreateOptions
+	// DetachKeys names the keys that end an attach, for example "Ctrl-P
+	// Ctrl-Q". Empty means that no keys do.
+	DetachKeys string
 	// Sandbox, when it is not empty, is the sandbox that the dashboard
 	// shows first.
 	Sandbox string
@@ -304,6 +309,9 @@ func newModel(ctx context.Context, o Options) *model {
 	m := &model{e: e, keys: newGlobalKeys(), help: help.New(), filters: map[tab]string{}}
 	m.help.Styles = e.st.help
 	e.bodyHeight = m.bodyHeight()
+	e.idle = func(t tab) bool {
+		return m.top() == t && !capturing(t) && !m.filtering && !m.showHelp && e.prompt == nil
+	}
 	for _, s := range specs {
 		m.tabs = append(m.tabs, s.make(e))
 	}
@@ -391,6 +399,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			relist = relist || msg.state.up && !wasUp
 		}
 		if len(msg.events) > 0 {
+			m.e.noteAlerts(msg.events)
 			if m.e.applyEvents(msg.events) {
 				relist = true
 			}

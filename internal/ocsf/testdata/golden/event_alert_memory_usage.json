@@ -1,0 +1,68 @@
+{
+  "class_uid": 2004,
+  "class_name": "Detection Finding",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "activity_id": 1,
+  "activity_name": "Create",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create",
+  "time": 1772359200123,
+  "severity_id": 2,
+  "severity": "Low",
+  "message": "Sandbox claude-app uses 3.7 GiB of memory, 92 percent of its limit of 4 GiB.",
+  "status_id": 1,
+  "status": "New",
+  "is_alert": true,
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Sandpit",
+      "vendor_name": "Sandpit",
+      "version": "1.4.0"
+    },
+    "log_name": "events",
+    "event_code": "alert",
+    "uid": "1772359200123457",
+    "sequence": 1772359200123457,
+    "original_time": "2026-03-01T10:00:00.123456789Z",
+    "profiles": [
+      "host"
+    ]
+  },
+  "device": {
+    "hostname": "devbox",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "finding_info": {
+    "uid": "1772359200123457",
+    "title": "Memory use near the limit",
+    "desc": "Sandbox claude-app uses 3.7 GiB of memory, 92 percent of its limit of 4 GiB.",
+    "types": [
+      "memory-usage"
+    ],
+    "created_time": 1772359200123
+  },
+  "evidences": [
+    {
+      "src_endpoint": {
+        "name": "claude-app",
+        "type_id": 6,
+        "type": "Virtual"
+      }
+    }
+  ],
+  "unmapped": {
+    "sandpit": {
+      "kind": "memory-usage",
+      "sandbox": "claude-app",
+      "details": {
+        "bytes": "3972844748",
+        "limit": "4294967296",
+        "percent": "92",
+        "sandbox": "claude-app"
+      }
+    }
+  }
+}

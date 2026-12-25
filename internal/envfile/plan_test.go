@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -675,6 +676,21 @@ sandboxes:
 	it = e.plan(t, f).Item("web")
 	if len(it.AddRules) != 1 || strs(it.AddRules[0].Groups)[0] != "playwright" || len(it.RemoveRules) != 1 || it.RemoveRules[0].Id != "r-go" {
 		t.Errorf("add %+v remove %+v", it.AddRules, it.RemoveRules)
+	}
+}
+
+func TestPlanGitHubRepos(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    network:\n      github_repos: [\"octo/app:ro\", octo/lib]\n")
+	it := e.plan(t, f).Item("web")
+	// The rule for the hosts is the same for the two repositories, and it
+	// comes after the HTTP rules of the first one.
+	want := len(policy.GitHubRepo{Owner: "octo", Name: "app", ReadOnly: true}.Rules()) + len(policy.GitHubRepo{Owner: "octo", Name: "lib"}.Rules()) - 1
+	if len(it.AddRules) != want || it.AddRules[0].Kind != api.Http || !slices.Contains(strs(it.AddRules[0].Paths), "/octo/app.git/**") || str(it.AddRules[0].Sandbox) != "web-dev" {
+		t.Errorf("%d rules, want %d: %+v", len(it.AddRules), want, it.AddRules)
+	}
+	if !hasText(it.Sensitive, "network rules: read the repository octo/app on GitHub") || !hasText(it.Sensitive, "network rules: read and change the repository octo/lib on GitHub") {
+		t.Errorf("Sensitive %q", it.Sensitive)
 	}
 }
 

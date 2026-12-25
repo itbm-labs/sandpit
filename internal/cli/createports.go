@@ -43,7 +43,7 @@ func createPorts(specs []string) (*[]api.Port, error) {
 // showPublished tells the host address of each published port of a sandbox
 // after run or create with --publish, and warns about an address that other
 // computers can connect to.
-func (a *app) showPublished(c *client.Client, ports []api.Port) {
+func (a *app) showPublished(c *client.Client, name string, ports []api.Port) {
 	ports = append([]api.Port(nil), ports...)
 	sortPorts(ports)
 	for _, p := range ports {
@@ -55,12 +55,16 @@ func (a *app) showPublished(c *client.Client, ports []api.Port) {
 		a.warnExposed(p)
 	}
 	if len(ports) > 0 && c.Remote() {
-		a.infof("%s", remotePortNote)
+		a.remotePortNote(name, ports[0].GuestPort)
 	}
 }
 
-// remotePortNote tells where a published port of a remote host opens.
-const remotePortNote = "The daemon is on a remote host, so the port opens on the server, not on this computer. To reach a loopback port from here, forward it, for example with ssh -L."
+// remotePortNote tells where a published port of a remote host opens, and how
+// to open the guest port of the sandbox name on this computer.
+func (a *app) remotePortNote(name string, guestPort int) {
+	a.infof("The daemon is on a remote host, so the port opens on the server, not on this computer. To open a port on this computer, run: %s",
+		a.sandpitCmd(fmt.Sprintf("port forward %s %d", clean(name), guestPort)))
+}
 
 // publishMissing publishes the ports of --publish of a sandbox that exists.
 // The daemon gives the same port again for a port that the sandbox has. sb
@@ -75,7 +79,7 @@ func (a *app) publishMissing(ctx context.Context, c *client.Client, sb *api.Sand
 		}
 		out = append(out, *got)
 	}
-	a.showPublished(c, out)
+	a.showPublished(c, sb.Name, out)
 	return nil
 }
 

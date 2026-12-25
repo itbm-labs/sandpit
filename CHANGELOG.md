@@ -55,6 +55,14 @@ Sandboxes and workspaces:
 - Published ports, a virtual screen and the replay of host file events.
   `run` and `create` publish ports with `-p`, and Sandpit shows the ports
   that a program in the sandbox opens.
+- `sandpit port forward`, which opens a port of a sandbox on your computer
+  while the command runs, also when the daemon is on a server.
+- The setting `detach_keys` and the option `--detach-keys`, which change the
+  keys that detach from an agent.
+- The environment variables `IS_SANDBOX`, `SANDBOX_NAME`, `SANDBOX_ID` and
+  `WORKSPACE_DIR` in each sandbox.
+- An alert when the disk of the host has little free space, and when a gVisor
+  sandbox nears its memory limit.
 - The options `--env-file`, `--workdir`, `--pull`, `--allow-network` and
   `--deny-network` of `run` and `create`.
 - Environment files (`sandpit.yaml`), with the values of one person in
@@ -75,17 +83,29 @@ Network and credentials:
   the host.
 - SSH agent forwarding with an approval for each signature.
 - Credential helpers for 1Password, HashiCorp Vault, AWS, Google Cloud and
-  Azure.
+  Azure. The helper `exec` gets a secret from a command of your settings.
+- `sandpit policy allow github-repo`, which limits a sandbox to one repository
+  on GitHub, and `network.github_repos` in `sandpit.yaml`.
+- For company networks: SOCKS5 proxies, the proxy settings of macOS, hosts
+  with no proxy (`network.no_proxy`) and company registries in the place of
+  public ones (`mirror.upstreams`).
 - The MCP gateway, which keeps the credentials of MCP servers on the host.
+  `sandpit mcp status` shows the last result of each server.
 
 Clients and administration:
 
-- The CLI, the terminal dashboard (`sandpit tui`) and `sandpit mcp serve`.
+- The CLI, with shell completion of the commands, the options and the names
+  that the daemon knows, and `sandpit mcp serve`.
+- The terminal dashboard (`sandpit tui`), which also creates sandboxes, shows
+  and applies the changes of review mode, publishes ports and shows the MCP
+  servers.
 - `sandpit system profile`, which records a profile of the daemon for a bug
   report.
 - The REST API, with an OpenAPI file and SDKs for Go, TypeScript and
-  Python. The import name of the Python SDK is `sandpit_sdk`.
-- VS Code and Cursor in a sandbox over SSH.
+  Python. The import name of the Python SDK is `sandpit_sdk`. The SDKs can
+  connect to a port of a sandbox that is not published.
+- VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf in a sandbox over
+  SSH.
 - Remote daemons over SSH and TLS, with API tokens that have a scope.
 - A signed organisation policy, event sinks, hooks and driver plug-ins.
 
@@ -103,7 +123,9 @@ In the code, but not in the release files yet:
 
 ### Known limits
 
-- No macOS or Windows packages, and no apt or dnf repository. See
+- The releases have no files for macOS and Windows yet. The release workflow
+  can make an apt repository, a dnf repository and an AUR package, but they
+  are off until the project has the keys for them. See
   [Install Sandpit](docs/install.md).
 - The npm and PyPI packages of the SDKs are not published. See
   [Install the SDKs](docs/sdks.md#install-the-sdks).

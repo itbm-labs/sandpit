@@ -743,6 +743,15 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 	for _, name := range s.Network.Groups {
 		out = append(out, "network rule: allow group "+groupText(name))
 	}
+	for _, name := range s.Network.GitHubRepos {
+		if r, err := ParseGitHubRepo(name); err == nil {
+			can := "read and change"
+			if r.ReadOnly {
+				can = "read"
+			}
+			out = append(out, fmt.Sprintf("network rules: %s the repository %s on GitHub", can, r))
+		}
+	}
 	for _, h := range s.Network.Deny {
 		out = append(out, "network rule: deny "+quote(h, 256))
 	}
@@ -1151,7 +1160,8 @@ func sizeText(n int64) string {
 
 // desiredRules returns the env rules of an entry for the sandbox name:
 // one network rule for each allow and deny host, one group rule for each
-// group, and one HTTP rule for each http item.
+// group, the rules of each GitHub repository, and one HTTP rule for each http
+// item.
 func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 	src := api.PolicyRuleCreateSourceEnv
 	rule := func(decision api.RuleDecision, kind api.RuleKind, hosts, methods, paths []string) api.PolicyRuleCreate {
@@ -1186,6 +1196,15 @@ func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 		r := rule(api.RuleDecisionAllow, api.Group, []string{}, nil, nil)
 		r.Groups = &[]string{name}
 		add(r)
+	}
+	for _, name := range s.Network.GitHubRepos {
+		repo, err := ParseGitHubRepo(name)
+		if err != nil {
+			continue // The check of the file refuses it.
+		}
+		for _, r := range repo.Rules() {
+			add(rule(api.RuleDecisionAllow, api.RuleKind(r.Kind), r.Hosts, r.Methods, r.Paths))
+		}
 	}
 	for _, h := range s.Network.Deny {
 		add(rule(api.RuleDecisionDeny, api.Network, []string{h}, nil, nil))

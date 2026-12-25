@@ -3,6 +3,7 @@ package settings
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -254,6 +255,53 @@ func TestEffectiveEnv(t *testing.T) {
 	e.Apply(all)
 	if x := find(t, all, "network.upstream_proxy"); x.Source != api.SettingSourceDefault || x.Note != nil {
 		t.Errorf("%+v", x)
+	}
+}
+
+func TestEffectiveSystemProxy(t *testing.T) {
+	env := map[string]string{}
+	proxy, script := "http://system.example.com:3128", false
+	e := Effective{Getenv: func(k string) string { return env[k] }, SystemProxy: func() (string, bool) { return proxy, script }}
+	get := func(text string) *api.Setting {
+		all := list(t, text)
+		e.Apply(all)
+		return find(t, all, "network.upstream_proxy")
+	}
+	if x := get(""); x.Text != proxy || x.Source != api.SettingSourceSystem || !strings.Contains(noteOf(x), "operating system") {
+		t.Errorf("%+v, note %s", x, noteOf(x))
+	}
+	if x := get("network: {upstream_proxy: \"http://mine.example.com\"}\n"); x.Source != api.SettingSourceFile || x.Note != nil {
+		t.Errorf("%+v, note %s", x, noteOf(x))
+	}
+	proxy, script = "", true
+	if x := get(""); x.Text != "" || x.Source != api.SettingSourceDefault || !strings.Contains(noteOf(x), "proxy script") {
+		t.Errorf("%+v, note %s", x, noteOf(x))
+	}
+	env["HTTPS_PROXY"] = "http://env.example.com"
+	if x := get(""); x.Source != api.SettingSourceEnvironment || strings.Contains(noteOf(x), "script") {
+		t.Errorf("%+v, note %s", x, noteOf(x))
+	}
+}
+
+// The arguments of a command of the helper exec can be private.
+func TestHideCommands(t *testing.T) {
+	all := list(t, "credential_helpers:\n  commands:\n    gh: [/usr/bin/gh, auth, my-private-word]\n    one: [/usr/bin/one]\n")
+	n := 0
+	for i := range all {
+		x := &all[i]
+		if !strings.HasPrefix(x.Key, "credential_helpers.commands") {
+			continue
+		}
+		n++
+		if err := Hide(x); err != nil {
+			t.Fatal(err)
+		}
+		if s := fmt.Sprintf("%v %s %s", x.Value, x.Text, x.Summary); strings.Contains(s, "private-word") || strings.Contains(s, "auth") {
+			t.Errorf("%s: %s", x.Key, s)
+		}
+	}
+	if x := find(t, all, "credential_helpers.commands"); n < 1 || !strings.Contains(x.Text, "/usr/bin/gh") {
+		t.Errorf("%d keys, %q", n, x.Text)
 	}
 }
 

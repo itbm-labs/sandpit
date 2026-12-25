@@ -14,8 +14,8 @@ are in `%LOCALAPPDATA%\sandpit\config\settings.yaml`.
 - A key that the file does not set keeps its default value.
 - If the file has an error, the daemon keeps the old settings.
   `sandpit daemon reload` and the daemon log show the error. A
-  `network.upstream_proxy` that is not an `http://` or `https://` URL is an
-  error.
+  `network.upstream_proxy` that is not an `http://`, `https://`, `socks5://`
+  or `socks5h://` URL is an error.
 
 ### Change a setting
 
@@ -66,9 +66,10 @@ The source of a value is one of these:
 | `file` | The settings file sets the key. |
 | `default` | No place sets the key. |
 | `environment` | A variable of the daemon gives the value: `HTTPS_PROXY` or `HTTP_PROXY`, when `network.upstream_proxy` is empty. |
+| `system` | The operating system gives the value: the proxy settings of macOS or Windows, when `network.upstream_proxy` and the proxy variables are empty. |
 | `organisation` | The [organisation policy](org-policy.md) does not permit the value of the file or the default. The daemon then uses the value in the list. You can change the file, but the change has no effect until the organisation policy permits it. |
 
-The commands need the daemon for the last two sources. When the daemon does
+The commands need the daemon for the last three sources. When the daemon does
 not run, they show and change only the file.
 
 To turn approvals on or off, you can also use
@@ -85,15 +86,15 @@ $ sandpit --host build settings set approvals.timeout 2m
 
 - The output does not have the passwords and the tokens of the file. It
   shows `[hidden]` in their place, and in place of each argument of a
-  driver plug-in.
+  driver plug-in or of a command in `credential_helpers.commands`.
 - `settings edit` does not work.
 - Some keys change only on the host itself. These keys name a program or a
   file of the host, or open the host to other computers:
   `runsc.path`, `runsc.extra_flags`, the `hooks` keys, `decision_hooks`,
   `network.upstream_ca_file`, the `microvm` keys, `ssh_agent.socket`,
   `oauth.open_command`, the `remote` keys, `event_sinks`,
-  `credential_helpers.dirs`, `credential_helpers.pass_env` and
-  `drivers.plugins`.
+  `credential_helpers.dirs`, `credential_helpers.pass_env`,
+  `credential_helpers.commands` and `drivers.plugins`.
 
 ### Edit the file
 
@@ -189,6 +190,7 @@ network:
   upstream_ca_file: /etc/ssl/corp-ca.pem
   upstream_proxy: http://proxy.example.com:3128
   upstream_proxy_resolves: false
+  no_proxy: [intranet.example.com, 10.0.0.0/8]
 agents:
   claude: registry.example.com/team/claude-code:1
   codex:
@@ -222,6 +224,8 @@ mirror:
   enabled: true
   max_size: 20GiB
   host_credentials: true
+  upstreams:
+    docker.io: https://mirror.example.com/hub
 remote:
   ssh: true
   tls:
@@ -248,6 +252,7 @@ drivers:
   plugins: []
 updates:
   check: false
+detach_keys: ctrl-p,ctrl-q
 ```
 
 ### Keys
@@ -278,7 +283,8 @@ updates:
 | `hooks.stop` | empty | Programs that run when a sandbox stops. Give absolute paths. |
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway, the pulls of templates and kits, and the downloads of the agents trust these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. The trust of a guest changes at the next start of its sandbox after that: it then trusts each new certificate, and no longer trusts a certificate that you removed from the file. |
-| `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. The pulls of templates and kits and the downloads of the agents also use this proxy, but not for the hosts in `NO_PROXY` of the daemon. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
+| `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128` or `socks5h://proxy.example.com:1080`. The URL starts with `http://`, `https://`, `socks5://` or `socks5h://`. The last two mean the same: the proxy gets the name of the host. The pulls of templates and kits and the downloads of the agents also use this proxy, but not for the hosts in `NO_PROXY` of the daemon. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon, then the [proxy of the operating system](#the-proxy-of-the-operating-system). |
+| `network.no_proxy` | empty | The hosts that the daemon connects to with no proxy, at most 256. Each entry is a host name (also for its subdomains), `.example.com` (only the subdomains), an IP address, a CIDR block or `*`. A host can have a port. The key applies to the proxy of each source. A change has an effect at once. |
 | `network.upstream_proxy_resolves` | `false` | For a network where only the upstream proxy resolves external names. With `true`, the gateway sends a name that the host cannot resolve to the proxy, if an allow rule names the host. The gateway cannot check the addresses of such a name. The daemon reads the value for each new connection. See [Networks where only the proxy resolves names](network-policy.md#networks-where-only-the-proxy-resolves-names). |
 | `agents` | empty | A map from an agent name to the template and the version of the agent. The two rows below are its keys. To change more than the template and the version, use an agent file. See [Change a built-in agent](agents.md#change-a-built-in-agent). |
 | `agents.<name>.template` | empty | A template reference, or the name of a [base template](templates.md#base-templates): `slim`, `docker` or `full`. A reference changes the default template of the agent. A name selects the base template of the official template of the agent. The short form `<name>: <template>` is the same. A change has an effect at once for new sandboxes. See [Use a custom template as the default of an agent](templates.md#use-a-custom-template-as-the-default-of-an-agent). |
@@ -304,6 +310,7 @@ updates:
 | `mirror.enabled` | `true` | Turn on the pull-through registry mirror for Docker Engine in each sandbox. The mirror keeps the image layers in a cache on the host, so the next pull of the same image is fast. A change applies at the next start of a sandbox. See [The registry mirror](#the-registry-mirror). |
 | `mirror.max_size` | `20GiB` | The maximum size of the cache of the registry mirror: `0`, or at least `1GiB`. `0` turns the cache off. The mirror then gets each pull from the registry and keeps nothing. A change has an effect at once for new downloads. See [The registry mirror](#the-registry-mirror). |
 | `mirror.host_credentials` | `true` | Let the registry mirror use your registry credentials on the host. Then a sandbox can pull the private images that you can pull on the host, with no registry secret in the sandbox. A change has an effect at once. See [The registry mirror](#the-registry-mirror). |
+| `mirror.upstreams` | empty | A map from a registry to the `https` URL of the registry to pull from in its place, for example `docker.io: https://mirror.example.com/hub`, at most 64. It applies to the pulls of templates and kits and to the registry mirror. A change has an effect at once. See [Pull through the registry of your company](templates.md#pull-through-the-registry-of-your-company). |
 | `remote.ssh` | `true` | Make the remote socket, `<runtime>/sandpitd-remote.sock` (on Windows, a named pipe). A client on another host connects to it over SSH. Each request on the remote socket needs a token. A change applies at the next start of the daemon. See [Remote access](#remote-access). |
 | `remote.tls.listen` | empty | The address of the TLS listener of the daemon, for example `0.0.0.0:7443`. The host part is empty (all addresses), an IP address or a DNS name. The port is from 1 to 65535. Empty means no TLS listener. The listener uses TLS 1.3, and each request needs a client certificate and a token. A change applies at the next start of the daemon. |
 | `remote.tls.names` | empty | The DNS names and IP addresses of the server certificate that the daemon makes, at most 32. Empty means the host name. A change applies at the next start of the daemon. |
@@ -333,12 +340,14 @@ updates:
 | `credential_helpers.timeout` | `10s` | The longest time of one call to a credential helper, from 1 second to 2 minutes. A change has an effect at once. |
 | `credential_helpers.cache_ttl` | `5m` | The time for which the daemon keeps a value from a credential helper in memory: `0`, or from 10 seconds to 24 hours. `0` means no cache. A change has an effect at once. |
 | `credential_helpers.pass_env` | empty | The names of more variables of the daemon environment that a credential helper gets, for example `VAULT_ADDR`, at most 64. A change has an effect at once. |
+| `credential_helpers.commands` | empty | A map from a key to a command, for example `gh: [/usr/bin/gh, auth, token]`, at most 64. The credential helper `exec` runs the command, and its output is the value of the secret. A command starts with the absolute path of a program and has at most 64 items. A change has an effect at once. See [A secret from a command](credentials.md#a-secret-from-a-command). |
 | `drivers.plugins` | empty | The backend drivers in separate programs, at most 16. Each entry has the keys `drivers.plugins[].*` below. The daemon starts only the plug-ins of this list. It never starts a program only because the program is in a folder. A change applies at the next start of the daemon. See [Driver plug-ins](plugins.md). |
 | `drivers.plugins[].name` | none | The backend name of the plug-in: 1 to 32 lower case letters, digits and `-`, and the first character is a letter. It must not be the name of a built-in backend. Each plug-in has a different name. |
 | `drivers.plugins[].path` | none | The absolute path of the program. |
 | `drivers.plugins[].sha256` | none | The SHA-256 digest of the program, as 64 hex digits. The daemon does not start a program with another digest. |
 | `drivers.plugins[].args` | empty | The arguments of the program, at most 64. Errors do not show the arguments. |
 | `updates.check` | `false` | Look for a new version of Sandpit. With `true`, the CLI asks GitHub for the latest release at most one time each day, and tells you in the terminal when there is one. It sends no data about you or your computer. Only the CLI on the computer of the file reads this key. The desktop app has its own key `update_channel`. A change has an effect at once. See [Look for a new version each day](install.md#look-for-a-new-version-each-day). |
+| `detach_keys` | `ctrl-p,ctrl-q` | The keys that detach your terminal from a session, for `run`, `attach`, `exec -t` and the terminal dashboard. The syntax is that of Docker: keys with a comma between them. A key is one character, or `ctrl-` with a letter or one of `@`, `[`, `\`, `]`, `^`, `_`, for example `ctrl-a,d`. An empty value (`""`) turns the keys off. Only the CLI reads this key, from the file of its own computer, also with `--host`. The flag `--detach-keys` changes the keys for one command. A change has an effect at the next command. |
 
 ### Sizes and durations
 
@@ -616,6 +625,9 @@ secret, for example from a password manager. See
   more names with `credential_helpers.pass_env`, for example `VAULT_ADDR`.
 - The daemon keeps a value in memory for `credential_helpers.cache_ttl`.
   It never writes a value from a helper to a file.
+- The helper `exec` is a part of the daemon. It runs only the commands of
+  `credential_helpers.commands`. See
+  [A secret from a command](credentials.md#a-secret-from-a-command).
 - A change of a `credential_helpers` key applies at once.
 
 ### Driver plug-ins
@@ -806,10 +818,27 @@ $ launchctl setenv HTTPS_PROXY http://proxy.example.com:3128
 $ launchctl setenv NO_PROXY localhost,127.0.0.1
 ```
 
-The proxy in `HTTPS_PROXY` and `HTTP_PROXY` must be an `http://` or
-`https://` proxy, as for `network.upstream_proxy`. When the settings have no
-`network.upstream_proxy`, the daemon does not start with a SOCKS proxy in
-these variables.
+The proxy in `HTTPS_PROXY` and `HTTP_PROXY` can have the same schemes as
+`network.upstream_proxy`. When the settings have no `network.upstream_proxy`,
+the daemon does not start with another scheme in these variables.
+
+### The proxy of the operating system
+
+On macOS and Windows, the daemon reads the proxy settings of the operating
+system when `network.upstream_proxy` and the proxy variables are empty. It
+reads them again each 30 seconds.
+
+- On macOS, the daemon uses the proxies for HTTPS, HTTP and SOCKS, and the
+  list of the hosts with no proxy. macOS keeps the password of a proxy in the
+  keychain, and the daemon does not read it. For a proxy with a password, set
+  `network.upstream_proxy`.
+- On Windows, the daemon uses the manual proxy, and not a SOCKS proxy.
+- The daemon does not run a proxy script (PAC), and it does not search for a
+  proxy (WPAD). `sandpit doctor` tells when the operating system has only a
+  proxy script. Then find the address of the proxy in the script, and set
+  `network.upstream_proxy`.
+
+`sandpit doctor` shows the proxy that the daemon uses, with no password.
 
 ## Files and folders
 
@@ -996,8 +1025,8 @@ theme: system
 | Key | Default | Description |
 | --- | --- | --- |
 | `update_channel` | `stable` | The releases that the app looks for: `stable`, `beta` or `off`. See [Updates](desktop.md#updates). |
-| `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in an editor”**. |
-| `editor_remote` | `true` | Open a sandbox in VS Code (`code`) and Cursor (`cursor`) over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open VS Code and Cursor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
+| `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in an editor”**. |
+| `editor_remote` | `true` | Open a sandbox in `code`, `cursor`, `code-insiders`, `codium` and `windsurf` over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open the editor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
 | `notifications` | `true` | Show native notifications for approvals and alerts. In the app, this is **Show notifications for approvals and alerts**. |
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
 | `start_daemon` | `true` | Start the daemon when the app starts and the daemon does not run. In the app, this is **Start the daemon when the app starts**. See [Start the app for the first time](desktop.md#start-the-app-for-the-first-time). |

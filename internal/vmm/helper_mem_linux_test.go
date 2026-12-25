@@ -189,6 +189,52 @@ func TestOpenMemStatCgroupV2(t *testing.T) {
 	}
 }
 
+// TestMemStatWorkingSet checks the memory without the inactive file cache:
+// each cgroup version has its own name for it.
+func TestMemStatWorkingSet(t *testing.T) {
+	const id = "0123456789ab"
+	const stat = "anon 100\ninactive_file 3000\nactive_file 7\ntotal_inactive_file 5000\n"
+	for _, tc := range []struct {
+		kind, dir, current string
+		want               int64
+	}{
+		{"v2", "sandpit/" + id + "/", "memory.current", 7000},
+		{"v1", "memory/sandpit/" + id + "/", "memory.usage_in_bytes", 5000},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			f := newFakeMem(t, tc.kind)
+			f.proc(10, "cgroup", "4:memory:/sandpit/"+id+"\n0::/sandpit/"+id+"\n")
+			f.write(f.paths.cgroup, tc.dir+tc.current, "10000\n")
+			f.write(f.paths.cgroup, tc.dir+"memory.stat", stat)
+			m := openMemStat(f.paths, id, 10, 11)
+			defer m.close()
+			if got := m.workingSet(10000); got != tc.want {
+				t.Errorf("workingSet = %d, want %d", got, tc.want)
+			}
+			// More cache than memory: the values are of two times.
+			if got := m.workingSet(10); got != 0 {
+				t.Errorf("workingSet with a small counter = %d", got)
+			}
+			f.write(f.paths.cgroup, tc.dir+"memory.stat", "anon 100\n")
+			if got := m.workingSet(10000); got != 0 {
+				t.Errorf("workingSet with no cache value = %d", got)
+			}
+		})
+	}
+	// A kernel with no memory.stat still gives the memory.
+	f := newFakeMem(t, "v2")
+	f.proc(10, "cgroup", "0::/sandpit/"+id+"\n")
+	f.write(f.paths.cgroup, "sandpit/"+id+"/memory.current", "10000\n")
+	m := openMemStat(f.paths, id, 10, 11)
+	defer m.close()
+	if n, ok := m.read(); !ok || n != 10000 || m.workingSet(n) != 0 {
+		t.Errorf("read = %d, %v; workingSet = %d", n, ok, m.workingSet(n))
+	}
+	if (*memStat)(nil).workingSet(5) != 0 {
+		t.Error("a nil memStat measured")
+	}
+}
+
 func TestOpenMemStatCgroupV1(t *testing.T) {
 	const id = "0123456789ab"
 	f := newFakeMem(t, "v1")
@@ -370,6 +416,17 @@ func FuzzParseCgroupBytes(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if v, ok := parseCgroupBytes(data); v < 0 || !ok && v != 0 {
 			t.Fatalf("parseCgroupBytes(%q) = %d, %v", data, v, ok)
+		}
+	})
+}
+
+func FuzzParseMemoryStat(f *testing.F) {
+	f.Add([]byte("anon 1\ninactive_file 4096\n"))
+	f.Add([]byte("inactive_file \ninactive_file 5\n"))
+	f.Add([]byte("total_inactive_file 7\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if v, ok := parseMemoryStat(data, "inactive_file"); v < 0 || !ok && v != 0 {
+			t.Fatalf("parseMemoryStat(%q) = %d, %v", data, v, ok)
 		}
 	})
 }

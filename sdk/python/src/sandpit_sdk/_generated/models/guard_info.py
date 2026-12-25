@@ -26,6 +26,11 @@ class GuardInfo:
     alerts: list[GuardAlert]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def open(self) -> int:
+        """The JSON name of the field open_ (read-only)."""
+        return self.open_
+
     def to_dict(self) -> dict[str, Any]:
         open_ = self.open_
 

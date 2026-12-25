@@ -87,6 +87,7 @@ port on a loopback address only.
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
 | `checkSandboxGuards` | POST | `/v1/sandboxes/{id}/guard/check` | `run` |
+| `connectSandboxPort` | GET | `/v1/sandboxes/{id}/guest-ports/{port}/connect` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
 | `renewLease` | POST | `/v1/sandboxes/{id}/lease` | `run` |
 | `getSandboxLogs` | GET | `/v1/sandboxes/{id}/logs` | `run` |

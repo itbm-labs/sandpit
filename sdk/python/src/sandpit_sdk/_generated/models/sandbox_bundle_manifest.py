@@ -54,6 +54,11 @@ class SandboxBundleManifest:
     extensions: BundleExtensions | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def format(self) -> SandboxBundleManifestFormat:
+        """The JSON name of the field format_ (read-only)."""
+        return self.format_
+
     def to_dict(self) -> dict[str, Any]:
         format_ = self.format_.value
 

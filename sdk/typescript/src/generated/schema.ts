@@ -1716,8 +1716,9 @@ export interface paths {
         /**
          * Get the MCP gateway state of a sandbox.
          * @description Returns the MCP servers that the sandbox can use, with their state.
-         *     With `tools`, the daemon also lists the tools of each server that
-         *     is ready. The list of tools can take up to 30 seconds. Tool names
+         *     With `tools`, the daemon also connects to each server and lists its
+         *     tools. The list of tools can take up to 30 seconds. A server that
+         *     does not answer in this time has the state `failed`. Tool names
          *     and descriptions come from the MCP servers, so they are untrusted.
          *     Show them only as escaped text.
          */
@@ -1778,6 +1779,48 @@ export interface paths {
          *     an old guest agent, stop and start the sandbox to update it.
          */
         get: operations["connectSandboxSSH"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/guest-ports/{port}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The TCP port in the sandbox. The port needs no published port. */
+                port: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Open a connection to a TCP port of a sandbox with a WebSocket.
+         * @description Upgrades the connection to a WebSocket and connects to the port on
+         *     the loopback address of the sandbox. The daemon opens no port on its
+         *     host. Each binary message carries bytes of one TCP connection, in
+         *     each direction. An empty binary message tells that the sender sends
+         *     no more bytes (a half close). When both sides sent it, the WebSocket
+         *     closes with the status 1000. Another end is an abort of the
+         *     connection. A text message closes the WebSocket with the status 1003.
+         *     A message is at most 1 MiB.
+         *
+         *     A port with no server gives `conflict` with the reason
+         *     `port_closed`. A sandbox that does not run gives `conflict`. A
+         *     sandbox with 128 open connections of this operation gives
+         *     `too_many_requests`. An old guest agent gives `unavailable`: stop and
+         *     start the sandbox to update it.
+         *
+         *     A request with no WebSocket upgrade gives `invalid_argument` when the
+         *     sandbox runs and can forward ports. So a client can find a problem of
+         *     the sandbox before the first connection.
+         */
+        get: operations["connectSandboxPort"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2776,6 +2819,7 @@ export interface components {
              *       the operation needs.
              *     - `display_off`: the sandbox has no display. The display is
              *       fixed at create.
+             *     - `port_closed`: no server listens on the port in the sandbox.
              *     - `builder_lost`: the builder sandbox with the build cache did
              *       not start, and the daemon removed it. Try again one time.
              *     - `host_only`: only a client on the computer of the daemon can
@@ -5089,10 +5133,11 @@ export interface components {
              * @description Where the value comes from. `organisation`: the organisation
              *     policy does not permit the value of the file or the default.
              *     `environment`: a variable of the daemon, for example
-             *     `HTTPS_PROXY`.
+             *     `HTTPS_PROXY`. `system`: the settings of the operating system,
+             *     for the proxy.
              * @enum {string}
              */
-            source: "default" | "file" | "environment" | "organisation";
+            source: "default" | "file" | "environment" | "organisation" | "system";
             /** @description When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after a restart of the daemon`. */
             applies: string;
             description: string;
@@ -6032,6 +6077,29 @@ export interface components {
             helper?: string;
             /** Format: date-time */
             last_call_at?: string;
+            /**
+             * @description The last known result of a server with the state `stopped`, from
+             *     an earlier request with `tools`. Not set when there is none.
+             */
+            last_result?: components["schemas"]["McpServerResult"];
+        };
+        /**
+         * @description The last known result of an MCP server in a sandbox. The error can
+         *     come from the server, so it is untrusted. The daemon forgets the
+         *     result when the sandbox stops, when the definition changes and when
+         *     the daemon stops.
+         */
+        McpServerResult: {
+            /** @enum {string} */
+            state: "ready" | "starting" | "stopped" | "failed" | "needs_login" | "denied";
+            error?: string;
+            /** @description The number of tools that agents can use. */
+            tools: number;
+            /**
+             * Format: date-time
+             * @description The time of the result.
+             */
+            at: string;
         };
         /** @description A tool of an MCP server. The name and the description come from the server, so they are untrusted. */
         McpTool: {
@@ -8507,6 +8575,30 @@ export interface operations {
             path: {
                 /** @description Sandbox ID or name. */
                 id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection is now a WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    connectSandboxPort: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The TCP port in the sandbox. The port needs no published port. */
+                port: number;
             };
             cookie?: never;
         };

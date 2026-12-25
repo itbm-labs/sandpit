@@ -164,7 +164,9 @@ answer that is not JSON lines, for example from an older daemon, gives a
 `attach` connects to a command session of `createExec`:
 
 ```ts
-const exec = await sandpit.createExec(id, { cmd: ["sh"], tty: true, stdin: true });
+import { DEFAULT_DETACH_KEYS } from "sandpit-sdk";
+
+const exec = await sandpit.createExec("my-box", { cmd: ["sh"], tty: true, stdin: true });
 const session = await sandpit.attach(exec.id, {
   stdin: process.stdin,
   stdout: process.stdout,
@@ -218,6 +220,14 @@ characters from them. Do not trust the text.
 `Duplex` stream. Give it to an SSH client library, and check the host key
 of the server against the key of `sandboxSSH`. The sandbox must run. Each
 WebSocket message of the stream is at most 1 MiB.
+
+## Connections to a port
+
+`dialPort` connects to a TCP port on the loopback address of a running
+sandbox. The port needs no published port. It returns a Node.js `Duplex`
+stream. `end` tells the server that no more data comes, and the stream
+still gives the answer. After the `end` event of the stream, call `end`
+too. A port with no server gives the reason `port_closed`.
 
 ## Files
 

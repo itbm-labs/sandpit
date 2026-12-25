@@ -1,0 +1,24 @@
+ [1 Sandboxes]  2 Approvals   3 Network   4 Secrets   5 Templates   6 System 
+────────────────────────────────────────────────────────────────────────────────
+                                                                                
+                                                                                
+                                                                                
+  ╭──────────────────────────────────────────────────────────────────────────╮  
+  │ Create a sandbox                                                         │  
+  │                                                                          │  
+  │ Left and Right select a value of Agent and Mode.                         │  
+  │                                                                          │  
+  │   Agent:    claude                                                       │  
+  │   Folder:   /home/me/src/new                                             │  
+  │ > Mode:     direct_                                                      │  
+  │             direct: the agent writes to the folder. clone: it works in a │  
+  │             Git clone. review: you apply its changes. mountless: no      │  
+  │             folder.                                                      │  
+  │   Name:                                                                  │  
+  │   Template:                                                              │  
+  ╰──────────────────────────────────────────────────────────────────────────╯  
+                                                                                
+                                                                                
+                                                                                
+ 0 sandboxes, 0 running
+ enter next • tab next field • ctrl+u clear the field • esc cancel • ctrl+c quit

@@ -354,7 +354,8 @@ func (g *gw) plainProxy(ctx context.Context, sb *Sandbox, u *upstream) (*url.URL
 		return nil, nil
 	}
 	proxy, err := g.proxyFor(net.JoinHostPort(host, strconv.Itoa(int(u.port))), u)
-	if err != nil || proxy == nil {
+	if err != nil || proxy == nil || isSOCKS(proxy) {
+		// A SOCKS proxy knows no requests: dialUpstream opens a tunnel.
 		return nil, err
 	}
 	if err := g.checkNameForProxy(ctx, sb, u, host); err != nil {
@@ -481,8 +482,11 @@ func proxyAddr(proxy *url.URL) string {
 		return proxy.Host
 	}
 	port := "80"
-	if proxy.Scheme == "https" {
+	switch {
+	case proxy.Scheme == "https":
 		port = "443"
+	case isSOCKS(proxy):
+		port = "1080"
 	}
 	return net.JoinHostPort(proxy.Hostname(), port)
 }
@@ -620,10 +624,10 @@ func (g *gw) proxyFor(hostPort string, u *upstream) (*url.URL, error) {
 		return nil, nil
 	}
 	switch p.Scheme {
-	case "http", "https":
+	case "http", "https", "socks5", "socks5h":
 		return p, nil
 	default:
-		return nil, fmt.Errorf("upstream proxy: the scheme %q is not supported; use http or https", p.Scheme)
+		return nil, fmt.Errorf("upstream proxy: the scheme %q is not supported; use http, https or socks5h", p.Scheme)
 	}
 }
 
@@ -675,10 +679,13 @@ func remoteIP(c net.Conn) (netip.Addr, bool) {
 }
 
 // dialProxy opens a tunnel to t ("host:port") through an HTTP CONNECT
-// proxy. target is the address when t is an address, else it is not valid.
+// proxy or a SOCKS proxy (dialSOCKS). target is the address when t is an address, else it is not valid.
 // The proxy URL can have a user name and a password for
 // Proxy-Authorization.
 func (g *gw) dialProxy(ctx context.Context, proxy *url.URL, t string, target netip.AddrPort) (net.Conn, error) {
+	if isSOCKS(proxy) {
+		return g.dialSOCKS(ctx, proxy, t, target)
+	}
 	c, err := g.dialFn(ctx, "tcp", proxyAddr(proxy))
 	if err != nil {
 		return nil, fmt.Errorf("dial the upstream proxy: %w", err)

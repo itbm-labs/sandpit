@@ -34,6 +34,9 @@ type Config struct {
 	// PassEnv are the names of more variables of the daemon environment
 	// that a helper gets.
 	PassEnv []string
+	// Commands are the commands of the helper ExecName by key
+	// (credential_helpers.commands): a program and its arguments.
+	Commands map[string][]string
 }
 
 // VersionTimeout is the longest time of a version call.
@@ -61,6 +64,8 @@ func FromSettings(p paths.Paths, s config.Settings) Config {
 		ExeDir:  exeDir(),
 		Timeout: s.CredentialHelperTimeout(),
 		PassEnv: slices.Clone(s.CredentialHelpers.PassEnv),
+		// The settings of a daemon do not change after the load.
+		Commands: s.CredentialHelpers.Commands,
 	}
 }
 
@@ -150,6 +155,9 @@ func (r *Runner) find(c Config, name string) (string, error) {
 	if !ValidName(name) {
 		return "", &Error{Helper: cleanText(name, MaxNameLen), Code: -1, Err: ErrInvalid,
 			Reason: fmt.Sprintf("a helper name has 1 to %d lower case letters, digits and '-'", MaxNameLen)}
+	}
+	if name == ExecName {
+		return "", &Error{Helper: name, Code: -1, Err: ErrInvalid, Reason: "the helper " + ExecName + " is a part of the daemon and has no program"}
 	}
 	dirs := c.searchDirs()
 	for _, d := range dirs {
@@ -255,7 +263,7 @@ func helperFiles(c Config) []Helper {
 		}
 		for _, e := range ents {
 			n, ok := nameOfProgram(e.Name())
-			if !ok || seen[n] || e.IsDir() {
+			if !ok || n == ExecName || seen[n] || e.IsDir() {
 				continue
 			}
 			seen[n] = true

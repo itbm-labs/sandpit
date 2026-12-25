@@ -82,6 +82,7 @@ type sandboxesTab struct {
 	offset int
 	filter string
 	keyMap sandboxKeys
+	create *creator
 }
 
 func newSandboxesTab(e *env) tab {
@@ -108,23 +109,30 @@ func newSandboxesTab(e *env) tab {
 	t.keyMap.resume.SetEnabled(attach)
 	t.keyMap.shell.SetEnabled(attach)
 	t.keyMap.editor.SetEnabled(e.o.OpenEditor != nil)
+	t.create = newCreator(e, t)
 	return t
 }
+
+// capturing tells that the create form reads text.
+func (t *sandboxesTab) capturing() bool { return t.create.form != nil }
 
 func (t *sandboxesTab) title() string { return "Sandboxes" }
 
 func (t *sandboxesTab) init() tea.Cmd { return nil }
 
 func (t *sandboxesTab) keys() []key.Binding {
+	if t.create.form != nil {
+		return t.create.form.keys()
+	}
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, t.create.add, t.create.cancel, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 // fullKeys returns all keys of the tab for the full help, also the
 // movement keys that the short help leaves out.
 func (t *sandboxesTab) fullKeys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, t.create.add, t.create.cancel, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 func (t *sandboxesTab) setFilter(text string) {
@@ -196,8 +204,8 @@ func (t *sandboxesTab) fix() {
 }
 
 // listHeight is the number of rows on the screen: the body less the
-// header of the table.
-func (t *sandboxesTab) listHeight() int { return max(t.e.bodyHeight-1, 1) }
+// header of the table and the create that runs.
+func (t *sandboxesTab) listHeight() int { return max(t.e.bodyHeight-1-t.create.lines(), 1) }
 
 // move moves the cursor by n rows.
 func (t *sandboxesTab) move(n int) {
@@ -222,10 +230,13 @@ func (t *sandboxesTab) update(msg tea.Msg) tea.Cmd {
 	case tea.KeyPressMsg:
 		return t.key(msg)
 	}
-	return nil
+	return t.create.update(msg)
 }
 
 func (t *sandboxesTab) key(k tea.KeyPressMsg) tea.Cmd {
+	if used, cmd := t.create.key(k); used {
+		return cmd
+	}
 	km := t.keyMap
 	switch {
 	case key.Matches(k, km.up):
@@ -476,20 +487,31 @@ func (c columns) line(marker, name, agent, state, backend, cpu, memory, workspac
 
 func (t *sandboxesTab) view(w, h int) string {
 	st := t.e.st
+	if t.create.form != nil {
+		return t.create.form.view(st, w, h)
+	}
 	rows := t.visible()
 	c := t.columns(rows, w-1)
 	head := strings.Join(c.line("", "NAME", "AGENT", "STATE", "BACKEND", "CPU", "MEMORY", "WORKSPACE"), " ")
-	lines := []string{st.header.Render(truncate(head, w))}
+	var lines []string
+	if t.create.job != nil {
+		lines = append(lines, t.create.view(w))
+	}
+	lines = append(lines, st.header.Render(truncate(head, w)))
 	switch {
 	case !t.e.loaded:
 		lines = append(lines, "  Loading the sandboxes…")
 	case len(t.e.rows) == 0:
-		lines = append(lines, "  No sandboxes. Start one with: sandpit run AGENT")
+		if t.create.add.Enabled() {
+			lines = append(lines, "  No sandboxes. Press n to create one, or run: sandpit run AGENT")
+		} else {
+			lines = append(lines, "  No sandboxes. Start one with: sandpit run AGENT")
+		}
 	case len(rows) == 0:
 		lines = append(lines, "  No sandbox matches the filter.")
 	}
 	sel := t.index(rows)
-	end := min(t.offset+max(h-1, 0), len(rows))
+	end := min(t.offset+max(h-1-t.create.lines(), 0), len(rows))
 	for i := t.offset; i < end; i++ {
 		lines = append(lines, t.rowLine(rows[i], c, i == sel, w))
 	}
@@ -575,4 +597,7 @@ func count(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-var _ filterer = (*sandboxesTab)(nil)
+var (
+	_ filterer = (*sandboxesTab)(nil)
+	_ inputter = (*sandboxesTab)(nil)
+)

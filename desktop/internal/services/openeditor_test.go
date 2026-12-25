@@ -303,12 +303,12 @@ func TestOpenEditorHostFolder(t *testing.T) {
 	// A sandbox with no host folder: the hint names the way to SSH.
 	e.srv.AddSandbox(api.Sandbox{Id: "ml1", Name: "mountless", Agent: "claude-code", Mode: api.Mountless, Workdir: ptr("/w")})
 	_, err = e.set.Sandbox.OpenEditor(ctx, "ml1")
-	if errCode(err) != CodeInvalid || !strings.Contains(AsError(err).Hint, "Open VS Code and Cursor in the sandbox") {
+	if errCode(err) != CodeInvalid || !strings.Contains(AsError(err).Hint, "Open the editor in the sandbox") {
 		t.Fatalf("OpenEditor(mountless) = %#v", err)
 	}
 	e.writePrefs(t, "editor: zed\n")
 	_, err = e.set.Sandbox.OpenEditor(ctx, "ml1")
-	if errCode(err) != CodeInvalid || !strings.Contains(AsError(err).Hint, "Only VS Code and Cursor") {
+	if errCode(err) != CodeInvalid || !strings.Contains(AsError(err).Hint, "Only VS Code, Cursor") {
 		t.Fatalf("OpenEditor(mountless, zed) = %#v", err)
 	}
 	if n := len(e.runner.all()); n != 2 {

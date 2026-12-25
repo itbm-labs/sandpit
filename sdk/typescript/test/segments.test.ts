@@ -75,6 +75,7 @@ describe("path segments with the fake daemon", () => {
       await expect(sp.copyFrom(id, "/x")).rejects.toThrow(TypeError);
       await expect(sp.attach(id)).rejects.toThrow(TypeError);
       await expect(sp.dialSSH(id)).rejects.toThrow(TypeError);
+      await expect(sp.dialPort(id, 80)).rejects.toThrow(TypeError);
     }
     await expect(sp.fetch("/v1/sandboxes/../system/info")).rejects.toThrow(TypeError);
     await expect(sp.fetch("/v1/sandboxes/%2e%2e/system/info")).rejects.toThrow(TypeError);

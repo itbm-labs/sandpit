@@ -529,6 +529,36 @@ func (e McpServerAuthState) Valid() bool {
 	}
 }
 
+// Defines values for McpServerResultState.
+const (
+	McpServerResultStateDenied     McpServerResultState = "denied"
+	McpServerResultStateFailed     McpServerResultState = "failed"
+	McpServerResultStateNeedsLogin McpServerResultState = "needs_login"
+	McpServerResultStateReady      McpServerResultState = "ready"
+	McpServerResultStateStarting   McpServerResultState = "starting"
+	McpServerResultStateStopped    McpServerResultState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the McpServerResultState enum.
+func (e McpServerResultState) Valid() bool {
+	switch e {
+	case McpServerResultStateDenied:
+		return true
+	case McpServerResultStateFailed:
+		return true
+	case McpServerResultStateNeedsLogin:
+		return true
+	case McpServerResultStateReady:
+		return true
+	case McpServerResultStateStarting:
+		return true
+	case McpServerResultStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpServerSource.
 const (
 	McpServerSourceEnv  McpServerSource = "env"
@@ -1399,6 +1429,7 @@ const (
 	SettingSourceEnvironment  SettingSource = "environment"
 	SettingSourceFile         SettingSource = "file"
 	SettingSourceOrganisation SettingSource = "organisation"
+	SettingSourceSystem       SettingSource = "system"
 )
 
 // Valid indicates whether the value is a known member of the SettingSource enum.
@@ -1411,6 +1442,8 @@ func (e SettingSource) Valid() bool {
 	case SettingSourceFile:
 		return true
 	case SettingSourceOrganisation:
+		return true
+	case SettingSourceSystem:
 		return true
 	default:
 		return false
@@ -2445,6 +2478,7 @@ type Error struct {
 	//   the operation needs.
 	// - `display_off`: the sandbox has no display. The display is
 	//   fixed at create.
+	// - `port_closed`: no server listens on the port in the sandbox.
 	// - `builder_lost`: the builder sandbox with the build cache did
 	//   not start, and the daemon removed it. Try again one time.
 	// - `host_only`: only a client on the computer of the daemon can
@@ -3103,6 +3137,23 @@ type McpServerList struct {
 	Items []McpServer `json:"items"`
 }
 
+// McpServerResult The last known result of an MCP server in a sandbox. The error can
+// come from the server, so it is untrusted. The daemon forgets the
+// result when the sandbox stops, when the definition changes and when
+// the daemon stops.
+type McpServerResult struct {
+	// At The time of the result.
+	At    time.Time            `json:"at"`
+	Error *string              `json:"error,omitempty"`
+	State McpServerResultState `json:"state"`
+
+	// Tools The number of tools that agents can use.
+	Tools int `json:"tools"`
+}
+
+// McpServerResultState defines model for McpServerResult.State.
+type McpServerResultState string
+
 // McpServerSource Where an MCP server definition comes from. `user`: from the CLI, the
 // API or the desktop app. `env`: from an environment file (`sandpit
 // env up`). A put with no source gives the source `user`. A
@@ -3176,8 +3227,12 @@ type McpServerStatus struct {
 	Error *string `json:"error,omitempty"`
 
 	// Helper The name of the helper sandbox of a `stdio` server.
-	Helper     *string              `json:"helper,omitempty"`
-	LastCallAt *time.Time           `json:"last_call_at,omitempty"`
+	Helper     *string    `json:"helper,omitempty"`
+	LastCallAt *time.Time `json:"last_call_at,omitempty"`
+
+	// LastResult The last known result of a server with the state `stopped`, from
+	// an earlier request with `tools`. Not set when there is none.
+	LastResult *McpServerResult     `json:"last_result,omitempty"`
 	Name       string               `json:"name"`
 	Scope      string               `json:"scope"`
 	State      McpServerStatusState `json:"state"`
@@ -5381,7 +5436,8 @@ type Setting struct {
 	// Source Where the value comes from. `organisation`: the organisation
 	// policy does not permit the value of the file or the default.
 	// `environment`: a variable of the daemon, for example
-	// `HTTPS_PROXY`.
+	// `HTTPS_PROXY`. `system`: the settings of the operating system,
+	// for the proxy.
 	Source SettingSource `json:"source"`
 
 	// Summary The value on one line. For a list of entries, only the names.
@@ -5401,7 +5457,8 @@ type Setting struct {
 // SettingSource Where the value comes from. `organisation`: the organisation
 // policy does not permit the value of the file or the default.
 // `environment`: a variable of the daemon, for example
-// `HTTPS_PROXY`.
+// `HTTPS_PROXY`. `system`: the settings of the operating system,
+// for the proxy.
 type SettingSource string
 
 // SettingValue defines model for SettingValue.
@@ -7830,6 +7887,30 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/guard/check (the `CheckSandboxGuards` operationId).
 	CheckSandboxGuards(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ConnectSandboxPort Open a connection to a TCP port of a sandbox with a WebSocket.
+	//
+	// Upgrades the connection to a WebSocket and connects to the port on
+	// the loopback address of the sandbox. The daemon opens no port on its
+	// host. Each binary message carries bytes of one TCP connection, in
+	// each direction. An empty binary message tells that the sender sends
+	// no more bytes (a half close). When both sides sent it, the WebSocket
+	// closes with the status 1000. Another end is an abort of the
+	// connection. A text message closes the WebSocket with the status 1003.
+	// A message is at most 1 MiB.
+	//
+	// A port with no server gives `conflict` with the reason
+	// `port_closed`. A sandbox that does not run gives `conflict`. A
+	// sandbox with 128 open connections of this operation gives
+	// `too_many_requests`. An old guest agent gives `unavailable`: stop and
+	// start the sandbox to update it.
+	//
+	// A request with no WebSocket upgrade gives `invalid_argument` when the
+	// sandbox runs and can forward ports. So a client can find a problem of
+	// the sandbox before the first connection.
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/guest-ports/{port}/connect (the `ConnectSandboxPort` operationId).
+	ConnectSandboxPort(ctx context.Context, id SandboxID, port int, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSandboxKit Get the kits of a sandbox.
 	//
 	// Returns the kit references of the sandbox, the lock, the selection
@@ -7886,8 +7967,9 @@ type ClientInterface interface {
 	// GetSandboxMcp Get the MCP gateway state of a sandbox.
 	//
 	// Returns the MCP servers that the sandbox can use, with their state.
-	// With `tools`, the daemon also lists the tools of each server that
-	// is ready. The list of tools can take up to 30 seconds. Tool names
+	// With `tools`, the daemon also connects to each server and lists its
+	// tools. The list of tools can take up to 30 seconds. A server that
+	// does not answer in this time has the state `failed`. Tool names
 	// and descriptions come from the MCP servers, so they are untrusted.
 	// Show them only as escaped text.
 	//
@@ -10746,6 +10828,40 @@ func (c *Client) CheckSandboxGuards(ctx context.Context, id SandboxID, reqEditor
 	return c.Client.Do(req)
 }
 
+// ConnectSandboxPort Open a connection to a TCP port of a sandbox with a WebSocket.
+//
+// Upgrades the connection to a WebSocket and connects to the port on
+// the loopback address of the sandbox. The daemon opens no port on its
+// host. Each binary message carries bytes of one TCP connection, in
+// each direction. An empty binary message tells that the sender sends
+// no more bytes (a half close). When both sides sent it, the WebSocket
+// closes with the status 1000. Another end is an abort of the
+// connection. A text message closes the WebSocket with the status 1003.
+// A message is at most 1 MiB.
+//
+// A port with no server gives `conflict` with the reason
+// `port_closed`. A sandbox that does not run gives `conflict`. A
+// sandbox with 128 open connections of this operation gives
+// `too_many_requests`. An old guest agent gives `unavailable`: stop and
+// start the sandbox to update it.
+//
+// A request with no WebSocket upgrade gives `invalid_argument` when the
+// sandbox runs and can forward ports. So a client can find a problem of
+// the sandbox before the first connection.
+//
+// Corresponds with GET /v1/sandboxes/{id}/guest-ports/{port}/connect (the `ConnectSandboxPort` operationId).
+func (c *Client) ConnectSandboxPort(ctx context.Context, id SandboxID, port int, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConnectSandboxPortRequest(c.Server, id, port)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSandboxKit Get the kits of a sandbox.
 //
 // Returns the kit references of the sandbox, the lock, the selection
@@ -10842,8 +10958,9 @@ func (c *Client) GetSandboxLogs(ctx context.Context, id SandboxID, params *GetSa
 // GetSandboxMcp Get the MCP gateway state of a sandbox.
 //
 // Returns the MCP servers that the sandbox can use, with their state.
-// With `tools`, the daemon also lists the tools of each server that
-// is ready. The list of tools can take up to 30 seconds. Tool names
+// With `tools`, the daemon also connects to each server and lists its
+// tools. The list of tools can take up to 30 seconds. A server that
+// does not answer in this time has the state `failed`. Tool names
 // and descriptions come from the MCP servers, so they are untrusted.
 // Show them only as escaped text.
 //
@@ -15960,6 +16077,47 @@ func NewCheckSandboxGuardsRequest(server string, id SandboxID) (*http.Request, e
 	return req, nil
 }
 
+// NewConnectSandboxPortRequest constructs an http.Request for the ConnectSandboxPort method
+func NewConnectSandboxPortRequest(server string, id SandboxID, port int) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "port", port, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/guest-ports/" + pathParam1 + "/connect"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetSandboxKitRequest constructs an http.Request for the GetSandboxKit method
 func NewGetSandboxKitRequest(server string, id SandboxID) (*http.Request, error) {
 	var err error
@@ -19740,6 +19898,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/guard/check (the `CheckSandboxGuards` operationId).
 	CheckSandboxGuardsWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*CheckSandboxGuardsResponse, error)
 
+	// ConnectSandboxPortWithResponse Open a connection to a TCP port of a sandbox with a WebSocket.
+	//
+	// Upgrades the connection to a WebSocket and connects to the port on
+	// the loopback address of the sandbox. The daemon opens no port on its
+	// host. Each binary message carries bytes of one TCP connection, in
+	// each direction. An empty binary message tells that the sender sends
+	// no more bytes (a half close). When both sides sent it, the WebSocket
+	// closes with the status 1000. Another end is an abort of the
+	// connection. A text message closes the WebSocket with the status 1003.
+	// A message is at most 1 MiB.
+	//
+	// A port with no server gives `conflict` with the reason
+	// `port_closed`. A sandbox that does not run gives `conflict`. A
+	// sandbox with 128 open connections of this operation gives
+	// `too_many_requests`. An old guest agent gives `unavailable`: stop and
+	// start the sandbox to update it.
+	//
+	// A request with no WebSocket upgrade gives `invalid_argument` when the
+	// sandbox runs and can forward ports. So a client can find a problem of
+	// the sandbox before the first connection.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/guest-ports/{port}/connect (the `ConnectSandboxPort` operationId).
+	ConnectSandboxPortWithResponse(ctx context.Context, id SandboxID, port int, reqEditors ...RequestEditorFn) (*ConnectSandboxPortResponse, error)
+
 	// GetSandboxKitWithResponse Get the kits of a sandbox.
 	//
 	// Returns the kit references of the sandbox, the lock, the selection
@@ -19800,8 +19984,9 @@ type ClientWithResponsesInterface interface {
 	// GetSandboxMcpWithResponse Get the MCP gateway state of a sandbox.
 	//
 	// Returns the MCP servers that the sandbox can use, with their state.
-	// With `tools`, the daemon also lists the tools of each server that
-	// is ready. The list of tools can take up to 30 seconds. Tool names
+	// With `tools`, the daemon also connects to each server and lists its
+	// tools. The list of tools can take up to 30 seconds. A server that
+	// does not answer in this time has the state `failed`. Tool names
 	// and descriptions come from the MCP servers, so they are untrusted.
 	// Show them only as escaped text.
 	//
@@ -23814,6 +23999,47 @@ func (r CheckSandboxGuardsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CheckSandboxGuardsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ConnectSandboxPortResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ConnectSandboxPortResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ConnectSandboxPortResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ConnectSandboxPortResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ConnectSandboxPortResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ConnectSandboxPortResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -28130,6 +28356,38 @@ func (c *ClientWithResponses) CheckSandboxGuardsWithResponse(ctx context.Context
 	return ParseCheckSandboxGuardsResponse(rsp)
 }
 
+// ConnectSandboxPortWithResponse Open a connection to a TCP port of a sandbox with a WebSocket.
+//
+// Upgrades the connection to a WebSocket and connects to the port on
+// the loopback address of the sandbox. The daemon opens no port on its
+// host. Each binary message carries bytes of one TCP connection, in
+// each direction. An empty binary message tells that the sender sends
+// no more bytes (a half close). When both sides sent it, the WebSocket
+// closes with the status 1000. Another end is an abort of the
+// connection. A text message closes the WebSocket with the status 1003.
+// A message is at most 1 MiB.
+//
+// A port with no server gives `conflict` with the reason
+// `port_closed`. A sandbox that does not run gives `conflict`. A
+// sandbox with 128 open connections of this operation gives
+// `too_many_requests`. An old guest agent gives `unavailable`: stop and
+// start the sandbox to update it.
+//
+// A request with no WebSocket upgrade gives `invalid_argument` when the
+// sandbox runs and can forward ports. So a client can find a problem of
+// the sandbox before the first connection.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/sandboxes/{id}/guest-ports/{port}/connect (the `ConnectSandboxPort` operationId).
+func (c *ClientWithResponses) ConnectSandboxPortWithResponse(ctx context.Context, id SandboxID, port int, reqEditors ...RequestEditorFn) (*ConnectSandboxPortResponse, error) {
+	rsp, err := c.ConnectSandboxPort(ctx, id, port, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConnectSandboxPortResponse(rsp)
+}
+
 // GetSandboxKitWithResponse Get the kits of a sandbox.
 //
 // Returns the kit references of the sandbox, the lock, the selection
@@ -28214,8 +28472,9 @@ func (c *ClientWithResponses) GetSandboxLogsWithResponse(ctx context.Context, id
 // GetSandboxMcpWithResponse Get the MCP gateway state of a sandbox.
 //
 // Returns the MCP servers that the sandbox can use, with their state.
-// With `tools`, the daemon also lists the tools of each server that
-// is ready. The list of tools can take up to 30 seconds. Tool names
+// With `tools`, the daemon also connects to each server and lists its
+// tools. The list of tools can take up to 30 seconds. A server that
+// does not answer in this time has the state `failed`. Tool names
 // and descriptions come from the MCP servers, so they are untrusted.
 // Show them only as escaped text.
 //
@@ -31663,6 +31922,35 @@ func ParseCheckSandboxGuardsResponse(rsp *http.Response) (*CheckSandboxGuardsRes
 	return response, nil
 }
 
+// ParseConnectSandboxPortResponse parses an HTTP response from a ConnectSandboxPortWithResponse call
+func ParseConnectSandboxPortResponse(rsp *http.Response) (*ConnectSandboxPortResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ConnectSandboxPortResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 101:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSandboxKitResponse parses an HTTP response from a GetSandboxKitWithResponse call
 func ParseGetSandboxKitResponse(rsp *http.Response) (*GetSandboxKitResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -33637,6 +33925,9 @@ type ServerInterface interface {
 	// CheckSandboxGuards Compare the files that run on the host, and give the new alerts of a sandbox.
 	// (POST /v1/sandboxes/{id}/guard/check)
 	CheckSandboxGuards(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// ConnectSandboxPort Open a connection to a TCP port of a sandbox with a WebSocket.
+	// (GET /v1/sandboxes/{id}/guest-ports/{port}/connect)
+	ConnectSandboxPort(w http.ResponseWriter, r *http.Request, id SandboxID, port int)
 	// GetSandboxKit Get the kits of a sandbox.
 	// (GET /v1/sandboxes/{id}/kit)
 	GetSandboxKit(w http.ResponseWriter, r *http.Request, id SandboxID)
@@ -36543,6 +36834,41 @@ func (siw *ServerInterfaceWrapper) CheckSandboxGuards(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ConnectSandboxPort operation middleware
+func (siw *ServerInterfaceWrapper) ConnectSandboxPort(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "port" -------------
+	var port int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "port", r.PathValue("port"), &port, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "port", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConnectSandboxPort(w, r, id, port)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSandboxKit operation middleware
 func (siw *ServerInterfaceWrapper) GetSandboxKit(w http.ResponseWriter, r *http.Request) {
 
@@ -38510,6 +38836,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/mcp", wrapper.GetSandboxMcp)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/ssh", wrapper.GetSandboxSSH)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/ssh/connect", wrapper.ConnectSandboxSSH)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/guest-ports/{port}/connect", wrapper.ConnectSandboxPort)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/display", wrapper.GetSandboxDisplay)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/display/connect", wrapper.ConnectSandboxDisplay)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/export/manifest", wrapper.GetSandboxExportManifest)

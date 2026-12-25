@@ -126,6 +126,9 @@ type Server struct {
 	// NoCreateCancel makes the fake an older daemon, which cannot cancel a
 	// create.
 	NoCreateCancel bool
+	// NoPullCancel makes the fake an older daemon, which cannot cancel a
+	// template pull.
+	NoPullCancel bool
 	// NoUpdate makes the fake an older daemon, which has no call to change
 	// the settings of a sandbox, none to restart it and none for its logs.
 	// It refuses a create with one of these settings (lifecycle.go).
@@ -165,6 +168,14 @@ type Server struct {
 	// NoGroups makes the fake a daemon that has no groups of hosts (see
 	// policygroups.go).
 	NoGroups bool
+	// RefuseRuleKind is a kind of a rule that the fake refuses, as a daemon
+	// with a rule of the other decision for the same hosts does.
+	RefuseRuleKind api.RuleKind
+	// PortDial connects to a port of a sandbox for GET
+	// /v1/sandboxes/{id}/guest-ports/{port}/connect (see portconnect.go).
+	PortDial func(sandbox string, port int) (PortStream, error)
+	// NoPortConnect makes the fake a daemon that does not know this call.
+	NoPortConnect bool
 	// ReloadResult, if set, is the answer of POST /v1/system/reload.
 	ReloadResult *api.ReloadResult
 	// CheckResult, if set, is the answer of POST /v1/policy/check.

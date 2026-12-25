@@ -1072,6 +1072,7 @@ the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. When the daemon restarts, run connects to the agent again.
+To detach with other keys, use --detach-keys or the setting detach_keys.
 Run returns the exit code of the agent.
 
 Press Ctrl-C during the create to cancel it. The daemon then removes the new
@@ -1101,6 +1102,7 @@ sandbox.`,
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
 	cmd.Flags().StringVar(&f.prompt, "prompt", "", "give the agent this one task, with no terminal, and end; - reads the task from the input")
 	cmd.Flags().BoolVar(&f.resume, "continue", false, "go on with the last conversation of the agent in the sandbox")
+	a.addDetachKeys(cmd)
 	return cmd
 }
 
@@ -1199,7 +1201,7 @@ A sandbox that existed before stays.`,
 			}
 			if req.Ports != nil {
 				a.warnFailedPorts(sb)
-				a.showPublished(c, sandboxPorts(sb))
+				a.showPublished(c, sb.Name, sandboxPorts(sb))
 			}
 			return a.printSandbox(sb, "is ready")
 		},
@@ -1211,12 +1213,13 @@ A sandbox that existed before stays.`,
 }
 
 func (a *app) attachCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "attach NAME",
 		Short: "Attach to the agent session of a sandbox",
 		Long: `Attach connects the terminal to the agent session of a sandbox. It starts
 the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps
-running, also when the terminal closes.
+running, also when the terminal closes. To detach with other keys, use
+--detach-keys or the setting detach_keys.
 
 When the daemon restarts, attach connects again for up to 30 seconds.`,
 		Args:              exactArgs(1, "one sandbox NAME"),
@@ -1238,6 +1241,8 @@ When the daemon restarts, attach connects again for up to 30 seconds.`,
 			return a.attachAgent(ctx, c, sb)
 		},
 	}
+	a.addDetachKeys(cmd)
+	return cmd
 }
 
 func (a *app) lsCmd() *cobra.Command {

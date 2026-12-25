@@ -83,6 +83,10 @@ type Options struct {
 	// /v1/system/reload calls it. With nil, the endpoint answers 503
 	// unavailable.
 	Reload func() ReloadReport
+	// SystemProxy returns the proxy of the settings of the operating system
+	// that the daemon uses when nothing else gives one, or "", and tells if
+	// these settings have a proxy script. It can be nil.
+	SystemProxy func() (proxy string, script bool)
 	// RestartKeys returns the settings with a new value that applies only
 	// after a restart of the daemon. Nil means none.
 	RestartKeys func() []string

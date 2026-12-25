@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"crypto/x509"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -135,7 +136,7 @@ func (s *setupRun) proxy(ctx context.Context) error {
 	}
 	if g.url != "" {
 		if _, err := config.ParseUpstreamProxy(g.url); err != nil {
-			s.say(stepTodo, stepProxy, "the daemon cannot use the proxy of your shell ("+g.name+"): it supports only http:// and https:// proxies",
+			s.say(stepTodo, stepProxy, "the daemon cannot use the proxy of your shell ("+g.name+"): it supports only http://, https:// and socks5h:// proxies",
 				"Set such a proxy: sandpit settings set "+proxyKey+" http://HOST:PORT")
 			return nil
 		}
@@ -189,14 +190,59 @@ func (s *setupRun) proxyHint(ctx context.Context, msg string) string {
 	return "The daemon does not know " + g.what() + " of your shell. Run: " + g.byHand() + ". Then run: sandpit setup"
 }
 
-// checkProxy tells when the shell has a proxy and the daemon has none. The
-// message does not name the proxy, because it can go into a bug report.
+// checkProxy names the proxy that the daemon uses, and tells when the shell
+// has a proxy and the daemon has none, or when the system has only a proxy
+// script. A report of doctor hides the host of the proxy (scrubber).
 func (a *app) checkProxy(ctx context.Context, cl *client.Client) []check {
-	g, ok := a.proxyGap(ctx, cl)
-	if !ok || g.url == "" {
+	if g, ok := a.proxyGap(ctx, cl); ok && g.url != "" {
+		return []check{{Name: "proxy", Status: checkWarn,
+			Message: "your shell uses a proxy (" + g.name + "), and the daemon does not know it",
+			Hint:    "Run sandpit setup, or give the daemon the proxy: sandpit settings set " + proxyKey + " URL"}}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	list, err := cl.Settings(ctx)
+	if err != nil {
+		return nil // An older daemon.
+	}
+	x, err := settings.Find(list.Settings, proxyKey)
+	if err != nil {
 		return nil
 	}
-	return []check{{Name: "proxy", Status: checkWarn,
-		Message: "your shell uses a proxy (" + g.name + "), and the daemon does not know it",
-		Hint:    "Run sandpit setup, or give the daemon the proxy: sandpit settings set " + proxyKey + " URL"}}
+	if x.Text == "" {
+		if x.Note == nil {
+			return nil
+		}
+		// Only a proxy script gives an empty value a note.
+		return []check{{Name: "proxy", Status: checkWarn, Message: "the daemon uses no proxy, but the operating system has a proxy script (PAC), which the daemon does not run",
+			Hint: "When your network needs a proxy, give the daemon its address: sandpit settings set " + proxyKey + " http://HOST:PORT"}}
+	}
+	proxy := scrub.Endpoint(x.Text)
+	a.proxyHost = endpointHost(proxy)
+	c := check{Name: "proxy", Status: checkOK, Message: "the daemon uses " + proxy}
+	switch x.Source {
+	case api.SettingSourceEnvironment:
+		c.Message += " from its environment"
+	case api.SettingSourceSystem:
+		c.Message += " from the settings of the operating system"
+	default:
+		c.Message += " from " + proxyKey
+	}
+	if no, err := settings.Find(list.Settings, "network.no_proxy"); err == nil && no.Text != "" {
+		c.Message += ", and no proxy for the hosts of network.no_proxy"
+	}
+	return []check{c}
+}
+
+// endpointHost returns the host of a proxy with a scheme or with none, or
+// "".
+func endpointHost(s string) string {
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }

@@ -40,7 +40,6 @@ read [CONTRIBUTING.md](CONTRIBUTING.md), and write in the issue first.
 - **More kit capabilities:** `usb-device@1` and `kvm@1`.
 - **Driver plug-ins** for other microVM monitors.
 - **A move of kit volumes and MCP definitions** with `sandpit move`.
-- **Upstream proxies with SOCKS**, for company networks.
 - **An external security audit** before version 1.0.
 
 ## What stays the same

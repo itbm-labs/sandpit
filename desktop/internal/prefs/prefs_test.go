@@ -71,7 +71,7 @@ func TestLoadPartialFile(t *testing.T) {
 	}
 }
 
-// The SSH preference of VS Code and Cursor is on by default. A file
+// The SSH preference of the editors is on by default. A file
 // without the key keeps it on, and a file can turn it off.
 func TestEditorRemote(t *testing.T) {
 	if !Default().EditorRemote {
@@ -171,7 +171,7 @@ func TestEditorRefused(t *testing.T) {
 	if p.Editor != "" {
 		t.Fatalf("Load gave editor %q", p.Editor)
 	}
-	for _, e := range []string{"", "code", "cursor", "zed", "subl", "idea", "goland"} {
+	for _, e := range []string{"", "code", "cursor", "code-insiders", "codium", "windsurf", "zed", "subl", "idea", "goland"} {
 		p := Default()
 		p.Editor = e
 		if err := s.Save(p); err != nil {

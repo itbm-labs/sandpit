@@ -14,14 +14,14 @@ import (
 )
 
 func TestValidateUpstreamProxy(t *testing.T) {
-	for _, ok := range []string{"", "http://proxy.corp:3128", "https://proxy.corp", "HTTP://user:pw@proxy.corp:8080"} {
+	for _, ok := range []string{"", "http://proxy.corp:3128", "https://proxy.corp", "HTTP://user:pw@proxy.corp:8080", "socks5://proxy.corp:1080", "socks5h://user:pw@proxy.corp:1080"} {
 		s := Defaults()
 		s.Network.UpstreamProxy = ok
 		if err := s.Validate(); err != nil {
 			t.Errorf("%q: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks5://proxy.corp:1080", "socks5h://proxy.corp:1080", "http://", "://x", "http://user:secret@:3128"} {
+	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks4://proxy.corp:1080", "socks5h://user@proxy.corp:1080", "socks5h://:secret@proxy.corp:1080", "http://", "://x", "http://user:secret@:3128"} {
 		s := Defaults()
 		s.Network.UpstreamProxy = bad
 		err := s.Validate()
@@ -70,7 +70,7 @@ func TestReloadKeepsOldSettingsForBadProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks5://proxy.corp:1080"} {
+	for _, bad := range []string{"proxy.corp:3128", "ftp://nope", "socks4://proxy.corp:1080"} {
 		if err := os.WriteFile(p, []byte("network:\n  upstream_proxy: "+bad+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}

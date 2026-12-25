@@ -90,6 +90,12 @@ var goldenEvents = map[string]events.Event{
 		Details: map[string]string{"sandbox": "claude-app", "host": "attacker.example", "service": "anthropic"}}},
 	"event_alert_disk_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
 		Kind: events.AlertDiskLimit, Message: "Sandbox claude-app reached its disk limit of 20 GiB, so Sandpit stopped it."}},
+	"event_alert_host_disk": {Type: events.TypeAlert, Data: events.Alert{
+		Kind: events.AlertHostDisk, Message: "The disk of the host has only 6 GiB free. The largest sandbox is claude-app (12 GiB).",
+		Details: map[string]string{"free": "6442450944", "limit": "10737418240", "sandboxes": "claude-app"}}},
+	"event_alert_memory_usage": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
+		Kind: events.AlertMemoryUsage, Message: "Sandbox claude-app uses 3.7 GiB of memory, 92 percent of its limit of 4 GiB.",
+		Details: map[string]string{"sandbox": "claude-app", "bytes": "3972844748", "limit": "4294967296", "percent": "92"}}},
 	"event_alert_memory_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
 		Kind: events.AlertMemoryLimit, Message: "Sandbox claude-app stopped: the sandbox needed more than its memory limit of 4 GiB, so the kernel of the host stopped it.",
 		Details: map[string]string{"sandbox": "claude-app", "reason": "memory-limit", "limit": "4294967296"}}},

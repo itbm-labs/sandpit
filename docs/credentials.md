@@ -556,7 +556,8 @@ for a service counts:
 - The token of `github` gives the agents all rights that the token has on
   GitHub. Thus the default answer for `github` is no, and `sandpit setup
   --yes` does not import it. `--all` imports it. A fine-grained token with
-  access to one repository is safer.
+  access to one repository is safer. To limit the sandbox too, see
+  [One repository on GitHub](network-policy.md#one-repository-on-github).
 - The command does not copy an account login of an agent, for example a
   Claude, ChatGPT or Google account. The refresh token of such a login can
   change at each use. With a copy, the agent on your computer or the
@@ -959,6 +960,53 @@ It removes the tokens also when the revoke fails. For `anthropic` and
 `google`, the daemon sends no revoke request. To end a Google login, remove
 the access of Gemini CLI in your Google account. `sandpit rm NAME` removes
 the logins in the scope of the sandbox.
+
+### Claude Code with a Claude account
+
+Sandpit starts Claude Code with these variables. They keep the agent to its
+API host, `api.anthropic.com`:
+
+| Variable | What it does |
+| --- | --- |
+| `DISABLE_AUTOUPDATER=1` | Claude Code does not update itself. A new version comes with the template. |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | Turns off the telemetry, the error reports, the `/feedback` command and the feature flags. |
+| `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` | Claude Code does not download the official plugin marketplace at its first start. |
+| `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` | Claude Code gets the plugins that you add with HTTPS, not with SSH. |
+| `ENABLE_CLAUDEAI_MCP_SERVERS=false` | Claude Code does not use the connectors of your Claude account. |
+
+`--env` changes a variable for one sandbox. A sandbox that exists keeps its
+variables until you make it again.
+
+What works:
+
+- The login, all models of your account, and the web fetch tool for the
+  hosts that a rule allows.
+- Plugins. Add the official marketplace in the sandbox:
+  `claude plugin marketplace add anthropics/claude-plugins-official`. The
+  `balanced` preset allows `github.com`.
+
+What does not work, or needs a variable:
+
+- **Connectors** of your Claude account, for example for mail and files.
+  They are off, because they act outside the sandbox: an agent with a
+  hostile instruction can then read your mail. To use them in one sandbox,
+  start it with `--env ENABLE_CLAUDEAI_MCP_SERVERS=true`.
+- **Features that need the feature flags**, for example `/restart`, channels
+  and the sync of your skills. To turn the flags on, start the sandbox with
+  the empty value `--env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=`. Claude
+  Code reads `0` and `false` as on. The telemetry is then on too, and Claude
+  Code also asks for `downloads.claude.ai`. It works when you deny that
+  host.
+- **Remote Control.** Sandpit does not support it. It needs the feature
+  flags or `DISABLE_TELEMETRY=1` in place of
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. But the gateway writes the
+  access token of your login into each request to the API, also into a
+  request that has another token from the provider. Remote Control can fail
+  because of this.
+
+These statements come from the documentation of Claude Code and from a start
+of the version in the template with a made-up key. The connectors and Remote
+Control are not tested with a real account.
 
 ### Limits of OAuth logins
 
@@ -1952,6 +2000,55 @@ $ sandpit secret set openai --helper 1password --key op://Work/OpenAI/credential
   `gcloud` on Windows), the helper refuses a key with one of the
   characters `"&|<>^%!()`. The exit code is `4`. The keys of the `azure`
   and `gcp` helpers cannot have these characters.
+
+### A secret from a command
+
+Many tools print a token. The helper `exec` runs such a tool, and the output
+of the tool is the value of the secret. You do not write a helper program.
+
+1. Add the command to the settings on the host of the daemon. Give the
+   absolute path of the program, then its arguments:
+
+   ```console
+   $ sandpit settings set credential_helpers.commands.ci-token -- /usr/local/bin/get-token --scope read
+   ```
+
+2. Link a secret to the command. The key is the name that you gave the
+   command:
+
+   ```console
+   $ sandpit secret set github --helper exec --key ci-token
+   ```
+
+- The daemon runs the command with no shell. So `~`, `$NAME`, pipes and
+  quotes have no effect. For more than one step, write a script, and give the
+  script as the command.
+- The command gets the variables of a helper, and no stdin. When the tool
+  needs more variables, add them to `credential_helpers.pass_env`.
+- The value is the output with no line end. An empty output, an output of
+  more than 64 KiB and an exit code other than 0 are errors.
+- The [cache](#the-cache), the time limit and the
+  [error rules](#when-a-helper-fails) of the helpers apply.
+- The program must belong to the user of the daemon or to root, and other
+  users must not be able to write to it.
+- Do not put a secret into the arguments. The process list of the host shows
+  them.
+- A client on another host can link a secret to a command, but it cannot add
+  or change a command.
+
+For example, `gh auth token` prints the token of the GitHub CLI:
+
+```console
+$ sandpit settings set credential_helpers.commands.gh /usr/bin/gh auth token
+$ sandpit secret set github --helper exec --key gh
+```
+
+> **Warning:** This token has wide rights. It can usually read and write each
+> repository that you can, also private repositories and the repositories of
+> your organisations. The agent does not see the token, but the gateway sends
+> it with the requests of the agent. Use a
+> [fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+> for only the repositories of the task when you can.
 
 ### The organisation policy
 

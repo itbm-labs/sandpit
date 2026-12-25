@@ -117,10 +117,15 @@ type app struct {
 	probes *probes
 	// hosts is the store of the saved remote hosts (hostStore).
 	hosts *hostcreds.Store
+	// sshConns, when it is not 0, is the largest number of ssh processes of c.
+	// A command sets it before the first call of client.
+	sshConns int
 	// tgt is the daemon of c.
 	tgt target
 	// sysInfo is the answer of the daemon to the checks of doctor, or nil.
 	sysInfo *api.SystemInfo
+	// proxyHost is the host of the proxy that doctor names, or empty.
+	proxyHost string
 	// started is the time at which this command made or started the sandbox,
 	// on the clock of the daemon. It is zero when the sandbox ran before
 	// (see blockWatch).
@@ -131,6 +136,9 @@ type app struct {
 	// ctx is the context of a command that uses the daemon (needsDaemon),
 	// else nil. With it, client prepares the local daemon (readyLocal).
 	ctx context.Context
+	// detachSeq are the keys that end an attach, or nil before the first
+	// use (see detachKeys).
+	detachSeq *[]byte
 	// info is the answer of the daemon to daemonInfo, or nil before the
 	// first call.
 	info *api.SystemInfo
@@ -301,7 +309,9 @@ the credentials on the host.`,
 	add("tpl", a.agentCmd(), a.templateCmd(), a.kitCmd())
 	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
 	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.upgradeCmd(), a.systemCmd(), a.hostCmd())
+	a.addOtherNames(root)
 	a.completeFlags(root)
+	a.completeArgs(root)
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
 	return root
@@ -340,6 +350,9 @@ func (a *app) client() (*client.Client, error) {
 	t, err := a.target()
 	if err != nil {
 		return nil, err
+	}
+	if a.sshConns > 0 && strings.HasPrefix(t.host, "ssh://") {
+		t.opts = append(t.opts, client.WithSSHConnections(a.sshConns))
 	}
 	var c *client.Client
 	if len(t.opts) == 0 {

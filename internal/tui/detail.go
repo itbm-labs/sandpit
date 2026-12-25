@@ -25,10 +25,12 @@ const (
 	partInfo = iota
 	partNetwork
 	partPorts
+	partChanges
+	partMCP
 )
 
 // partNames are the names of the parts, in the order of the sub-tab line.
-var partNames = []string{"Info", "Network", "Ports"}
+var partNames = []string{"Info", "Network", "Ports", "Changes", "MCP"}
 
 // portsMsg is the result of a list of the published ports of a sandbox.
 type portsMsg struct {
@@ -53,20 +55,26 @@ type detailKeys struct {
 	parts key.Binding
 }
 
-// detailView shows one sandbox in three parts: Info (the fields of the
-// sandbox), Network (the network log of the sandbox) and Ports (the
-// published ports).
+// detailView shows one sandbox in parts: Info (the fields of the sandbox),
+// Network (the network log of the sandbox), Ports (the published ports),
+// Changes (the changes that wait in review mode) and MCP (the MCP servers).
 type detailView struct {
-	e    *env
-	name string
-	part int
-	log  *logView
+	e       *env
+	name    string
+	part    int
+	log     *logView
+	changes *changesPart
+	mcp     *mcpPart
 
 	ports        []api.Port
 	portsLoaded  bool
 	portsLoading bool
 	portsAgain   bool
 	portsErr     error
+	portsNav     listNav
+	portKeys     portKeys
+	// portForm asks for a port to publish, or is nil.
+	portForm *form
 	// stream is the state of the event stream at the last list of the
 	// ports.
 	stream *streamState
@@ -78,7 +86,8 @@ type detailView struct {
 }
 
 func newDetailView(e *env, name string) *detailView {
-	v := &detailView{e: e, name: name, log: newLogView(e, name, 1)}
+	v := &detailView{e: e, name: name, log: newLogView(e, name, 1),
+		changes: newChangesPart(e, name), mcp: newMCPPart(e, name), portKeys: newPortKeys()}
 	attach := attachSandbox != nil && e.o.Attach != nil
 	v.keyMap = detailKeys{
 		next:   key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "next part")),
@@ -100,11 +109,17 @@ func newDetailView(e *env, name string) *detailView {
 func (v *detailView) title() string { return v.name }
 
 func (v *detailView) init() tea.Cmd {
-	return tea.Batch(v.log.init(), v.loadPorts(), v.loadDisplay())
+	return tea.Batch(v.log.init(), v.loadPorts(), v.loadDisplay(), v.mcp.load())
 }
+
+// capturing tells that the form of a port reads text.
+func (v *detailView) capturing() bool { return v.portForm != nil }
 
 // keys returns the keys for the short help.
 func (v *detailView) keys() []key.Binding {
+	if v.portForm != nil {
+		return v.portForm.keys()
+	}
 	k := v.keyMap
 	out := []key.Binding{k.parts}
 	switch v.part {
@@ -112,6 +127,12 @@ func (v *detailView) keys() []key.Binding {
 		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.keys()...)
+	case partPorts:
+		out = append(out, v.portKeys.publish, v.portKeys.rm)
+	case partChanges:
+		out = append(out, v.changes.keys()...)
+	case partMCP:
+		out = append(out, v.mcp.keys()...)
 	}
 	return out
 }
@@ -124,12 +145,21 @@ func (v *detailView) fullKeys() []key.Binding {
 		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.fullKeys()...)
+	case partPorts:
+		out = append(out, append(v.portKeys.nav.all(), v.portKeys.publish, v.portKeys.rm)...)
+	case partChanges:
+		out = append(out, v.changes.fullKeys()...)
+	case partMCP:
+		out = append(out, v.mcp.fullKeys()...)
 	}
 	return out
 }
 
-// setFilter filters the network log of the sandbox.
-func (v *detailView) setFilter(text string) { v.log.setFilter(text) }
+// setFilter filters the network log and the changes of the sandbox.
+func (v *detailView) setFilter(text string) {
+	v.log.setFilter(text)
+	v.changes.setFilter(text)
+}
 
 // loadPorts returns the command that lists the published ports. When a
 // list runs, the view lists again at its end.
@@ -172,9 +202,17 @@ func (v *detailView) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		return v.key(msg)
+	case tea.PasteMsg:
+		if v.portForm != nil {
+			v.portForm.paste(msg.Content)
+		}
 	case portsMsg:
 		if msg.v == v {
 			cmds = append(cmds, v.setPorts(msg))
+		}
+	case portsChangedMsg:
+		if msg.v == v {
+			cmds = append(cmds, v.loadPorts())
 		}
 	case displayMsg:
 		if msg.v == v {
@@ -202,8 +240,8 @@ func (v *detailView) update(msg tea.Msg) tea.Cmd {
 			cmds = append(cmds, v.loadDisplay())
 		}
 	}
-	// The network log gets each message that is not a key.
-	cmds = append(cmds, v.log.update(msg))
+	// The parts get each message that is not a key.
+	cmds = append(cmds, v.log.update(msg), v.changes.update(msg, v.part == partChanges), v.mcp.update(msg))
 	return tea.Batch(cmds...)
 }
 
@@ -253,6 +291,7 @@ func (v *detailView) setPorts(msg portsMsg) tea.Cmd {
 		list = list[:maxRows]
 	}
 	v.ports, v.portsLoaded = list, true
+	v.portsNav.fix(v.portKeysOf(), v.portsHeight())
 	return next
 }
 
@@ -266,20 +305,40 @@ func (v *detailView) row() *row {
 }
 
 func (v *detailView) key(k tea.KeyPressMsg) tea.Cmd {
+	if v.portForm != nil {
+		closed, cmd := v.portForm.key(k)
+		if closed {
+			v.portForm = nil
+		}
+		return cmd
+	}
 	km := v.keyMap
 	switch {
 	case key.Matches(k, km.next):
-		v.part = (v.part + 1) % len(partNames)
-		return nil
+		return v.show((v.part + 1) % len(partNames))
 	case key.Matches(k, km.prev):
-		v.part = (v.part + len(partNames) - 1) % len(partNames)
-		return nil
+		return v.show((v.part + len(partNames) - 1) % len(partNames))
 	}
 	switch v.part {
 	case partNetwork:
 		return v.log.update(k)
+	case partPorts:
+		return v.portsKey(k)
+	case partChanges:
+		return v.changes.key(k)
+	case partMCP:
+		return v.mcp.key(k)
 	case partInfo:
 		return v.infoKey(k)
+	}
+	return nil
+}
+
+// show shows a part.
+func (v *detailView) show(part int) tea.Cmd {
+	v.part = part
+	if part == partChanges {
+		return v.changes.open()
 	}
 	return nil
 }
@@ -334,6 +393,10 @@ func (v *detailView) view(w, h int) string {
 		body = v.log.view(w, h-1)
 	case partPorts:
 		body = v.portsView(w, h-1)
+	case partChanges:
+		body = v.changes.view(w, h-1)
+	case partMCP:
+		body = v.mcp.view(w, h-1)
 	}
 	return bar + "\n" + body
 }
@@ -400,6 +463,7 @@ func (v *detailView) infoView(w, h int) string {
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		add("Review", count(sb.Review.Pending, "change waits", "changes wait"))
 	}
+	add("MCP", v.mcp.summary())
 	if cl := sb.Clone; cl != nil {
 		if s := cloneinfo.Short(derefInt(cl.UnfetchedCommits)+derefInt(cl.UnmergedCommits), derefInt(cl.UncommittedFiles), derefInt(cl.Stashes)); s != "" {
 			add("Clone", s+" to take")
@@ -509,29 +573,24 @@ func memoryText(sb api.Sandbox) string {
 // portsView renders the published ports of the sandbox.
 func (v *detailView) portsView(w, h int) string {
 	st := v.e.st
-	cells := func(host, guest, proto, state, conns, msg string) string {
-		return "  " + pad(host, 22) + " " + pad(guest, 6) + " " + pad(proto, 5) + " " + pad(state, 10) + " " + padLeft(conns, 5) + " " + msg
+	if v.portForm != nil {
+		return v.portForm.view(st, w, h)
 	}
-	lines := []string{st.header.Render(truncate(strings.TrimRight(cells("HOST", "GUEST", "PROTO", "STATE", "CONNS", "ERROR"), " "), w))}
+	cells := func(marker, host, guest, proto, state, conns, msg string) string {
+		return marker + pad(host, 22) + " " + pad(guest, 6) + " " + pad(proto, 5) + " " + pad(state, 10) + " " + padLeft(conns, 5) + " " + msg
+	}
+	lines := []string{st.header.Render(truncate(strings.TrimRight(cells(portMarker(false), "HOST", "GUEST", "PROTO", "STATE", "CONNS", "ERROR"), " "), w))}
 	switch {
 	case !v.portsLoaded && v.portsErr != nil:
 		return strings.Join(append(lines, "  Cannot list the ports: "+termtext.OneLine(v.portsErr.Error(), maxErrorText)), "\n")
 	case !v.portsLoaded:
 		return strings.Join(append(lines, "  Loading the ports…"), "\n")
 	case len(v.ports) == 0:
-		return strings.Join(append(lines, "  No published ports. To publish a port, run: sandpit port publish "+
-			termtext.OneLine(v.name, maxText)+" HOST_PORT:GUEST_PORT"), "\n")
+		return strings.Join(append(lines, "  No published ports. Press p to publish one."), "\n")
 	}
-	for i, p := range v.ports {
-		if len(lines) >= h-1 && i < len(v.ports)-1 {
-			lines = append(lines, fmt.Sprintf("  … %d more", len(v.ports)-i))
-			break
-		}
-		host := termtext.OneLine(orEmpty(p.HostIp), maxText)
-		if strings.Contains(host, ":") {
-			host = "[" + host + "]"
-		}
-		host += ":" + strconv.Itoa(p.HostPort)
+	sel := v.portsNav.index(v.portKeysOf())
+	for i := v.portsNav.offset; i < len(v.ports) && len(lines) < h; i++ {
+		p := v.ports[i]
 		proto := "tcp"
 		if p.Protocol != nil {
 			proto = termtext.OneLine(string(*p.Protocol), maxText)
@@ -544,7 +603,11 @@ func (v *detailView) portsView(w, h int) string {
 		if p.Connections != nil {
 			conns = strconv.Itoa(*p.Connections)
 		}
-		line := strings.TrimRight(cells(host, strconv.Itoa(p.GuestPort), proto, state, conns, termtext.OneLine(orEmpty(p.Error), maxErrorText)), " ")
+		line := strings.TrimRight(cells(portMarker(i == sel), portHost(p), strconv.Itoa(p.GuestPort), proto, state, conns, termtext.OneLine(orEmpty(p.Error), maxErrorText)), " ")
+		if i == sel {
+			lines = append(lines, st.selected.Render(pad(line, w)))
+			continue
+		}
 		lines = append(lines, truncate(line, w))
 	}
 	return strings.Join(lines, "\n")
@@ -552,6 +615,10 @@ func (v *detailView) portsView(w, h int) string {
 
 func (v *detailView) info() string {
 	switch v.part {
+	case partChanges:
+		return v.changes.info()
+	case partMCP:
+		return v.mcp.info()
 	case partNetwork:
 		return v.log.info()
 	case partPorts:
@@ -574,4 +641,5 @@ func (v *detailView) info() string {
 var (
 	_ filterer  = (*detailView)(nil)
 	_ fullKeyer = (*detailView)(nil)
+	_ inputter  = (*detailView)(nil)
 )

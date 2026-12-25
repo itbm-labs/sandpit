@@ -117,6 +117,9 @@ func (a *app) scrubber(r *report) *scrub.Scrubber {
 	if short, _, ok := strings.Cut(id.host, "."); ok {
 		o.Names[short] = "[host]"
 	}
+	if a.proxyHost != "" {
+		o.Names[a.proxyHost] = "[proxy]"
+	}
 	for _, kv := range id.environ {
 		k, v, ok := strings.Cut(kv, "=")
 		switch {

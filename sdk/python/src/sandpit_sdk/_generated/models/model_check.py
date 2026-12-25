@@ -32,6 +32,11 @@ class ModelCheck:
     list_: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def list(self) -> bool | Unset:
+        """The JSON name of the field list_ (read-only)."""
+        return self.list_
+
     def to_dict(self) -> dict[str, Any]:
         agent = self.agent
 

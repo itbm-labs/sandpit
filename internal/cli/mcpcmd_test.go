@@ -666,6 +666,25 @@ func TestMCPStatus(t *testing.T) {
 		t.Errorf("status of other:\n%s", h.out())
 	}
 
+	// A stopped server shows its last known result.
+	h.srv.SetMCPStatus("box", api.McpServerStatus{Name: "github", State: api.McpServerStatusStateStopped,
+		LastResult: &api.McpServerResult{State: api.McpServerResultStateFailed, Error: ptr("exit code 3\x1b[2J"), Tools: 0, At: time.Now().Add(-3 * time.Minute)}})
+	h.mustRun(0, "mcp", "status", "box")
+	for _, want := range []string{"LAST RESULT", "stopped", "failed 3 minutes ago", `exit code 3\x1b[2J`} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("status has no %q:\n%s", want, h.out())
+		}
+	}
+	h.mustRun(0, "--format", "json", "mcp", "status", "box", "--check")
+	m = api.SandboxMcp{}
+	if err := json.Unmarshal([]byte(h.out()), &m); err != nil || m.Tools != nil || len(m.Servers) != 4 {
+		t.Errorf("json of --check = %q (%v)", h.out(), err)
+	}
+	h.srv.AddSandbox(api.Sandbox{Name: "off", Agent: "claude", State: api.SandboxStateStopped})
+	if code := h.run("mcp", "status", "off", "--check"); code != exitSandpit || !strings.Contains(h.errs(), "sandpit start off") {
+		t.Errorf("exit %d, stderr %q", code, h.errs())
+	}
+
 	h3 := newHarness(t)
 	h3.srv.AddSandbox(api.Sandbox{Name: "empty", Agent: "claude"})
 	h3.mustRun(0, "mcp", "status", "empty")
@@ -709,6 +728,15 @@ func TestMCPTools(t *testing.T) {
 	if !strings.Contains(h.errs(), "The list has no tools of the server linear (state needs_login)") {
 		t.Errorf("stderr %q", h.errs())
 	}
+	if !strings.Contains(h.errs(), "sandpit mcp login linear") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.srv.SetMCPStatus("box", api.McpServerStatus{Name: "github", State: api.McpServerStatusStateFailed, Error: ptr("no route\x1b[2J to host")})
+	h.mustRun(0, "--format", "json", "mcp", "tools", "box")
+	if !strings.Contains(h.errs(), `Warning: The list has no tools of the server github (state failed): no route\x1b[2J to host`) {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.srv.SetMCPStatus("box", api.McpServerStatus{Name: "github", State: api.McpServerStatusStateReady})
 	h.mustRun(0, "mcp", "tools", "box", "--server", "github")
 	if strings.Contains(h.out(), "fetch") || strings.Count(h.out(), "gh_") != 2 {
 		t.Errorf("--server github:\n%s", h.out())

@@ -136,6 +136,9 @@ type env struct {
 	bodyHeight int
 	// prompt is a question that waits for an answer, or nil.
 	prompt *prompt
+	// idle tells if a tab is on the screen and the user types nothing, so
+	// that a question of the tab does not take the keys of another input.
+	idle func(tab) bool
 }
 
 func newEnv(ctx context.Context, o Options) *env {

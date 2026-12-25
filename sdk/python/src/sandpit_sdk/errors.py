@@ -92,6 +92,8 @@ class Reason:
     """A kit needs a credential that has no secret."""
     DISPLAY_OFF: Final = "display_off"
     """With the code conflict: the sandbox has no display. The display is fixed at create."""
+    PORT_CLOSED: Final = "port_closed"
+    """With the code conflict: no server listens on the port of the sandbox."""
     SENSITIVE_FOLDER: Final = "sensitive_folder"
     """With the code forbidden: the workspace or a mount is the home folder of
     the user, holds it, or has keys or logins. The create needs

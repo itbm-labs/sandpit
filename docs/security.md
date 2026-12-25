@@ -360,6 +360,15 @@ data to a server in the sandbox. See [Security of published ports](ports.md#secu
   gateway refuses a connection from a sandbox to the host address of a
   published port, so no sandbox can reach another sandbox.
 - The daemon does not read or keep the data of a connection.
+- An API client with the scope `run` can connect to each TCP port on the
+  loopback address of the guest, with no published port. Such a client can
+  also run commands in the sandbox. The daemon opens no port for it.
+- `sandpit port forward` listens on a loopback address of the computer of the
+  client. The gateway does not know this port, because the daemon does not
+  open it. On the computer of the daemon, an allow rule for
+  `host.sandpit.internal` with that port thus opens the forwarded port to a
+  sandbox. No default rule permits it. See
+  [Security of published ports](ports.md#security).
 
 ## File events
 
@@ -562,6 +571,9 @@ The real OAuth tokens stay on the host. See
   [Blocked OAuth endpoints](credentials.md#blocked-oauth-endpoints).
 - A login in a sandbox goes to the scope of that sandbox, never to the
   global scope.
+- The connectors of a Claude account (mail, files and others) act outside
+  the sandbox. They are off in each sandbox with Claude Code. See
+  [Claude Code with a Claude account](credentials.md#claude-code-with-a-claude-account).
 - Sandpit uses the public client IDs of the agents. The client secret of
   Gemini CLI is the public secret of an installed application. It does not
   protect the login.
@@ -698,6 +710,9 @@ daemon. See [Registry mirror](templates.md#registry-mirror).
   private link of the sandbox to the gateway.
 - With `mirror.host_credentials: false`, the mirror sends no
   `Authorization` header to a registry.
+- With `mirror.upstreams`, the policy, the login and the checks apply to the
+  registry of the setting, and not to the registry that the sandbox names.
+  This registry gets only its own login.
 - A sandbox that started with the mirror off cannot reach the mirror
   (`builtin:gateway`).
 
@@ -709,6 +724,8 @@ Risks that stay:
   `mirror.host_credentials: false` when a sandbox must not get your private
   images.
 - The misuse blocks do not check the repository and tag names of a pull.
+- A registry of `mirror.upstreams` decides which image a tag means. Only a
+  pull with a digest finds a changed image.
 
 ## Environment files
 
@@ -1115,8 +1132,14 @@ a secret manager on the host. See
   It never writes a value to a file. The sandbox gets only the
   placeholder.
 - The key and the value never go into a log, an event or an error.
+- The helper `exec` runs a command of `credential_helpers.commands`, with no
+  shell. A client of the API can only select a command by its key. Only a
+  person or a program with access to the host can add or change a command: a
+  remote client gets an error for this key. The settings of the API show the
+  program of a command, and `[hidden]` in place of each argument.
 - The organisation policy can limit the helpers. When the policy is not
-  valid, the daemon runs no helper.
+  valid, the daemon runs no helper. The name `exec` in the list of the policy
+  permits each command of the settings file.
 
 Risks that stay:
 
@@ -1125,6 +1148,9 @@ Risks that stay:
 - The built-in helpers give the key to the tool of the password manager
   as arguments. So the process list of the host shows the key while the
   tool runs. It never shows the value.
+- The process list of the host also shows the arguments of a command of the
+  helper `exec`. The daemon checks the program of the command, but not its
+  folder.
 - When the 7 seconds of a key list end, a child of the tool can continue
   to run, for example the Python process of `az` or `gcloud`.
 - While a helper fails, the gateway answers 502 for the requests to the
@@ -1429,8 +1455,8 @@ limits:
 - **Data that leaves through an allowed host.** For example, the agent can
   use the `github` secret. It can then push to each repository that your
   token can write to. Use a fine-grained token with access to one
-  repository, and HTTP rules. See
-  [HTTP method and path rules](network-policy.md#http-method-and-path-rules).
+  repository, and the rules for
+  [one repository on GitHub](network-policy.md#one-repository-on-github).
 - **Uploads with the key of an attacker.** The `balanced` preset allows many
   model APIs, code hosts and registries. A hostile instruction can give the
   agent a key for one of them, and the agent can upload your files to the

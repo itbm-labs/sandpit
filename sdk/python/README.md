@@ -157,10 +157,15 @@ answer has a limit of 64 MiB (see `max_response_bytes`).
 models. `ocsf_events` returns the same events as OCSF records (dicts).
 
 ```python
-with sp.events(types=["sandbox.state"], sandbox="my-box") as stream:
+with sp.events(types=["network.decision"], sandbox="my-box") as stream:
     for event in stream:
         print(event.type, stream.last_event_id)
 ```
+
+Some JSON names are also names of Python, for example `type` and `format`.
+The field of the model then ends with `_`, for example `type_`. To read the
+value, you can use both names. To make a model or to change the value, use
+the name with `_`.
 
 When the connection breaks, the stream connects again after a short wait
 (200 ms, doubled up to 5 s). It sends the ID of the last event, so the
@@ -210,6 +215,21 @@ with sp.attach(ex.id, cols=80, rows=24) as session:
     code = session.run(stdin=sys.stdin.buffer, stdout=sys.stdout.buffer, detach_keys=sandpit_sdk.DEFAULT_DETACH_KEYS)
 ```
 
+The async client runs a command and reads its output like this:
+
+```python
+import io
+
+ex = await sp.create_exec("my-box", {"cmd": ["npm", "test"]})
+async with sp.attach(ex.id) as session:
+    output = io.BytesIO()
+    code = await session.run(stdout=output)
+```
+
+You can also await the call: `session = await sp.attach(ex.id)`. Then close
+the session with `aclose`. The other calls that open a stream or a session
+work in the same way, for example `events` and `copy_from`.
+
 `run` copies stdin and the output until the command exits, and returns
 the exit code. The detach keys (Ctrl-P Ctrl-Q) end the attach and leave
 the command running: `run` then raises a `DetachedError`. You can also
@@ -226,6 +246,15 @@ an SSH client needs (`recv`, `send`, `sendall`, `settimeout`, `close`),
 for example for `paramiko.Transport(conn)`. The async form is an AnyIO
 byte stream. A message of the stream can have at most 1 MiB.
 
+## Connect to a port of a sandbox
+
+`dial_port` opens a byte stream to a TCP port on the loopback address of a
+running sandbox. The port needs no published port. The sync form has the
+methods `recv`, `send`, `sendall`, `settimeout` and `close`, and the async
+form is an AnyIO byte stream. `send_eof` tells the server that no more data
+comes, and the stream still gives the answer. A port with no server gives
+the reason `port_closed`.
+
 ## Files
 
 `copy_from` returns a tar stream of a path in a sandbox. `copy_to` sends
@@ -234,7 +263,8 @@ tar header of a path, with no file data.
 
 The stream of `copy_from` comes from the guest, so do not trust it. Write
 it to the host only with `extract_tar` (`extract_tar_async` for the async
-client), and set `rename` to the expected top name:
+client), and set `rename` to the expected top name. The target folder must
+exist:
 
 ```python
 import sandpit_sdk

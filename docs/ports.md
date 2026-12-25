@@ -4,7 +4,9 @@ This page explains how to make a TCP server in a sandbox available on the
 host: how to publish, list and remove ports, the free host ports, the ports
 that programs listen on, the host addresses, what occurs when the sandbox
 stops and starts, the limits, the security rules and how to correct
-problems.
+problems. It also explains how to
+[forward a port to your computer](#forward-a-port-to-your-computer), for
+example when the daemon is on a server.
 
 ## How a published port works
 
@@ -280,7 +282,62 @@ So the spec of the publish also removes the port:
 $ sandpit port rm claude-my-app 8080:3000
 ```
 
-If the sandbox has no such port, the command fails with exit code 125.
+If the sandbox has no such port, the command fails with exit code 125. The
+Tab key completes the published ports of the sandbox.
+
+## Forward a port to your computer
+
+`sandpit port forward` opens a port on the computer where you run the
+command. It forwards each connection to a port of the sandbox, until you
+stop the command. Use it for these tasks:
+
+- Open a port of a sandbox when the daemon is on
+  [a remote host](remote.md). A published port opens on the server, but a
+  forwarded port opens on your computer.
+- Look at a server in a sandbox for a short time, with no published port.
+
+| | `port publish` | `port forward` |
+| --- | --- | --- |
+| Where the port opens | On the host of the daemon | On the computer of the command |
+| How long | Until you remove it | Until the command ends |
+| Addresses | Each address of the host | Loopback addresses only |
+
+To forward a port:
+
+1. Start the server in the sandbox.
+2. Forward the port. With only one number, the port is the same on both
+   sides:
+
+   ```console
+   $ sandpit --host build port forward claude-my-app 3000
+   127.0.0.1:3000 -> 3000/tcp
+   Forwarding to sandbox claude-my-app. Press Ctrl-C to stop.
+   ```
+
+3. On your computer, open `http://127.0.0.1:3000`.
+4. Press Ctrl-C to stop. The command closes the port and its connections.
+
+A spec has the form `[[LOCAL_IP:]LOCAL_PORT:]PORT`. `LOCAL_PORT` and `PORT`
+can be ranges with the same number of ports. You can give more than one
+spec:
+
+```console
+$ sandpit port forward claude-my-app 8080:3000 5432
+```
+
+- `LOCAL_IP` must be a loopback address, for example `127.0.0.1` or
+  `[::1]`. The default is `127.0.0.1`.
+- You can start the command before the server. Until the server listens,
+  the command closes each connection and tells you why.
+- The connections use the connection to the daemon: the local socket, SSH
+  or TLS. No other port opens on the server.
+- With an `ssh://` host, each open connection is one `ssh` process. The
+  login must not ask for a password.
+- A token needs the scope `run`.
+- When the sandbox stops, its connections end. The command continues, and
+  the port works again after the next start.
+- `--format json` writes one line with the list of the ports when they are
+  open.
 
 ## Ports, stop, start and restart
 
@@ -350,7 +407,9 @@ one host address cannot forward to two guest ports.
 | Limit | Value |
 | --- | --- |
 | Published ports in each sandbox | 32 |
-| Open connections in each sandbox, for all its ports | 256 |
+| Open connections in each sandbox, for all its published ports | 256 |
+| Open connections in each sandbox, for all `port forward` commands and SDK clients | 128 |
+| Open connections of one `port forward` command with an `ssh://` host | 32 |
 | Time to open the stream to the guest agent | 30 seconds |
 | Time for the guest agent to connect to the guest port | 5 seconds |
 | Idle time of a connection | No limit |
@@ -391,6 +450,13 @@ remove them when you do not need them.
   `host.sandpit.internal`, to IP and CIDR rules, to host names that
   resolve to the address, and to the upstream proxy. No allow rule can
   open it. See [the published-port rule](network-policy.md#published-ports-of-other-sandboxes).
+- **Forwarded ports.** `port forward` listens only on a loopback address of
+  your computer. The other users of your computer can connect while the
+  command runs, and the rule for browsers above applies too. The gateway
+  does not know a forwarded port. If you forward a port on the computer of
+  the daemon, a sandbox with an allow rule for that port of
+  `host.sandpit.internal` can connect to it. With no such rule, no sandbox
+  can connect.
 - **The guest selects nothing on the host.** Only the API and the CLI
   publish ports, unless you set `ports.auto_publish` to `on`. See
   [Publish the ports automatically](#publish-the-ports-automatically). The
@@ -429,6 +495,11 @@ has it. `POST /v1/sandboxes` also has the field `ports`, with the same
 objects.
 
 See [Local API](api.md) for the socket and the error format.
+
+A program can also connect to a port of a sandbox with no published port:
+`DialPort` in the Go SDK, `dialPort` in TypeScript and `dial_port` in
+Python. See
+[Connections to a port of a sandbox](api.md#connections-to-a-port-of-a-sandbox).
 
 At the debug log level (`sandpitd -log-level debug`), the daemon writes one
 `port connection` line for each connection. The line has the host address,
@@ -482,6 +553,12 @@ guest port.
 3. If the server listens on another address, change its settings. Many
    development servers have a `--host` option.
 4. Make sure that the sandbox has fewer than 256 open connections.
+
+### No server listens on port N in sandbox NAME
+
+`port forward` shows this text when the guest agent cannot connect to the
+port. Do the steps of
+[The connection is reset at once](#the-connection-is-reset-at-once).
 
 ### The port has the state failed
 

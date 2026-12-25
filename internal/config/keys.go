@@ -102,7 +102,8 @@ var keyInfo = map[string]struct {
 	"hooks.stop":                      {AppliesNow, "Programs that run when a sandbox stops."},
 	"decision_hooks":                  {AppliesRestart, "Programs or URLs that decide about connections that no rule matches."},
 	"network.upstream_ca_file":        {AppliesRestart, "A PEM file with more trusted CA certificates for upstream TLS."},
-	"network.upstream_proxy":          {AppliesNow, "The HTTP or HTTPS proxy for outbound connections. Empty means the proxy variables of the daemon."},
+	"network.upstream_proxy":          {AppliesNow, "The HTTP, HTTPS or SOCKS5 proxy for outbound connections. Empty means the proxy variables of the daemon, then the system proxy on macOS and Windows."},
+	"network.no_proxy":                {AppliesNow, "The hosts that the daemon connects to with no proxy, for example intranet.example.com and 10.0.0.0/8."},
 	"network.upstream_proxy_resolves": {AppliesNow, "Let the upstream proxy resolve the names that the host cannot resolve."},
 	"agents":                          {AppliesNew, "The template or the version of each agent. The text of an entry is the template."},
 	"agent_models":                    {AppliesNew, "The model server of each agent, in place of its model service."},
@@ -126,6 +127,7 @@ var keyInfo = map[string]struct {
 	"mirror.enabled":                  {AppliesStart, "Turn on the registry mirror for Docker Engine in the sandbox."},
 	"mirror.max_size":                 {AppliesNow, "The maximum size of the cache of the registry mirror. 0 turns the cache off."},
 	"mirror.host_credentials":         {AppliesNow, "Let the registry mirror use your registry credentials on the host."},
+	"mirror.upstreams":                {AppliesNow, "The registries to pull from in place of others, for example docker.io: https://mirror.example.com/hub."},
 	"remote.ssh":                      {AppliesRestart, "Make the remote socket for clients over SSH."},
 	"remote.tls.listen":               {AppliesRestart, "The address of the TLS listener. Empty means no listener."},
 	"remote.tls.names":                {AppliesRestart, "The names of the server certificate that the daemon makes."},
@@ -147,8 +149,10 @@ var keyInfo = map[string]struct {
 	"credential_helpers.timeout":      {AppliesNow, "The longest time of one call to a credential helper."},
 	"credential_helpers.cache_ttl":    {AppliesNow, "The time to keep a value from a credential helper in memory. 0 means no cache."},
 	"credential_helpers.pass_env":     {AppliesNow, "The variables of the daemon that a credential helper gets."},
+	"credential_helpers.commands":     {AppliesNow, "The commands of the credential helper exec: a key, then a program with its arguments."},
 	"drivers.plugins":                 {AppliesRestart, "The backend drivers in separate programs."},
 	"updates.check":                   {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
+	"detach_keys":                     {AppliesNow, "The keys that detach a terminal, for example ctrl-a,d. Empty turns them off."},
 }
 
 // hostOnlyKeys are the keys, or the groups of keys, with Key.HostOnly. The
@@ -159,7 +163,7 @@ var keyInfo = map[string]struct {
 var hostOnlyKeys = []string{
 	"runsc.path", "runsc.extra_flags", "guard.host_files", "hooks", "decision_hooks", "network.upstream_ca_file", "microvm",
 	"ssh_agent.socket", "oauth.open_command", "remote", "event_sinks", "credential_helpers.dirs",
-	"credential_helpers.pass_env", "drivers.plugins",
+	"credential_helpers.pass_env", "credential_helpers.commands", "drivers.plugins",
 }
 
 func hostOnly(name string) bool {

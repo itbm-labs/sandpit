@@ -150,8 +150,13 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Kind, a.Registry, a.Repo, a.Ref = req.Kind, req.Registry, req.Repo, req.Ref
+	// The images of the host have the names that the user gave.
 	if req.Kind != KindPing && h.serveLocal(w, r, req, a) {
 		return
+	}
+	if req.Kind != KindPing && h.m.opts.Upstreams != nil {
+		req.Registry, req.Repo, _ = h.m.opts.Upstreams().Place(req.Registry, req.Repo)
+		a.Registry, a.Repo = req.Registry, req.Repo
 	}
 	switch req.Kind {
 	case KindPing:

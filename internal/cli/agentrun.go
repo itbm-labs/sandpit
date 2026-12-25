@@ -223,7 +223,7 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 			return err
 		}
 	default:
-		a.showPublished(c, sandboxPorts(sb))
+		a.showPublished(c, sb.Name, sandboxPorts(sb))
 	}
 	command := "sandpit run " + clean(sb.Agent)
 	if len(paths) > 0 || f.name != "" || f.mode != "" || f.worktree != "" || req.Kits != nil {
@@ -342,7 +342,7 @@ func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox,
 	last := a.tellRun(sb, x, r, again)
 	isTerm := a.term.StdinIsTerminal()
 	if isTerm {
-		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
+		a.infof("Attached to %s.%s", clean(sb.Name), a.detachHint("to detach"))
 	}
 	release := func() {}
 	if a.canAsk() {

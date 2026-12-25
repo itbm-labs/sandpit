@@ -704,12 +704,16 @@ func (s *store) fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored,
 	if err != nil {
 		return nil, &kits.Error{Reason: kits.ReasonInvalid, Message: fmt.Sprintf("the kit reference %q is not valid", r.Raw)}
 	}
+	nref, opts, err := s.place(ctx, nref)
+	if err != nil {
+		return nil, err
+	}
 	// A HEAD gives the size first, so that a large manifest is refused
 	// before it is read. Some registries do not answer HEAD.
-	if hd, err := remote.Head(nref, s.remoteOptions(ctx)...); err == nil && hd.Size > kits.MaxManifestBytes {
+	if hd, err := remote.Head(nref, opts...); err == nil && hd.Size > kits.MaxManifestBytes {
 		return nil, &kits.Error{Reason: kits.ReasonTooLarge, Message: fmt.Sprintf("the manifest is %d bytes; the limit is %d", hd.Size, kits.MaxManifestBytes)}
 	}
-	desc, err := remote.Get(nref, s.remoteOptions(ctx)...)
+	desc, err := remote.Get(nref, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -719,7 +723,7 @@ func (s *store) fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored,
 	repo := nref.Context()
 	st := &kits.Stored{Digest: digest.Digest(desc.Digest.String()), Image: r.Image}
 	st.Blob = func(ctx context.Context, d digest.Digest) (io.ReadCloser, error) {
-		l, err := remote.Layer(repo.Digest(d.String()), s.remoteOptions(ctx)...)
+		l, err := remote.Layer(repo.Digest(d.String()), append(slices.Clone(opts), remote.WithContext(ctx))...)
 		if err != nil {
 			return nil, err
 		}
@@ -740,7 +744,7 @@ func (s *store) fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored,
 		if child.Size < 0 || child.Size > kits.MaxManifestBytes {
 			return nil, &kits.Error{Reason: kits.ReasonTooLarge, Message: fmt.Sprintf("the manifest is %d bytes; the limit is %d", child.Size, kits.MaxManifestBytes)}
 		}
-		cdesc, err := remote.Get(repo.Digest(child.Digest.String()), s.remoteOptions(ctx)...)
+		cdesc, err := remote.Get(repo.Digest(child.Digest.String()), opts...)
 		if err != nil {
 			return nil, err
 		}

@@ -1,4 +1,5 @@
-// Package editor opens a sandbox in VS Code or Cursor over SSH. The CLI
+// Package editor opens a sandbox in VS Code, Cursor or another editor of
+// Editors over SSH. The CLI
 // (sandpit editor), the terminal dashboard and the desktop app use it.
 //
 // The editor runs the ssh program of the host, and ssh reads an entry of
@@ -41,12 +42,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
 // Editor is an editor that can open a folder in a sandbox over SSH.
 type Editor struct {
-	// Name is the name of the editor for --editor: code or cursor.
+	// Name is the name of the editor for --editor, for example code.
 	Name string
 	// Title is the name of the editor for people, for example VS Code.
 	Title string
@@ -54,7 +56,7 @@ type Editor struct {
 	// PATH.
 	Command string
 	// RemoteExtension is the ID of the extension that opens a folder over
-	// SSH.
+	// SSH. It is empty for an editor that has this feature built in.
 	RemoteExtension string
 	// OtherExtensions are the IDs of other extensions that also open a
 	// folder over SSH.
@@ -69,10 +71,20 @@ type Editor struct {
 
 	// windowsExe is the file name of the program of the editor on Windows.
 	windowsExe string
+	// former is the name of an earlier version of the program, or nil.
+	former *program
 	// appPaths are the usual paths of the program of the editor for each
 	// OS, when it is not in PATH. $HOME, %LOCALAPPDATA% and %ProgramFiles%
 	// are the values of these variables.
 	appPaths map[string][]string
+}
+
+// program is a command-line program of an editor.
+type program struct {
+	// command is the name in PATH.
+	command string
+	// windowsExe is the file name of the program on Windows.
+	windowsExe string
 }
 
 // Editors are the editors that the package can open, in the order of the
@@ -115,6 +127,77 @@ var Editors = []Editor{
 			"windows": {`%LOCALAPPDATA%\Programs\cursor\Cursor.exe`},
 		},
 	},
+	{
+		Name:                 "code-insiders",
+		Title:                "VS Code Insiders",
+		Command:              "code-insiders",
+		RemoteExtension:      "ms-vscode-remote.remote-ssh",
+		ServerHosts:          []string{"update.code.visualstudio.com", "vscode.download.prss.microsoft.com"},
+		LocalDownloadSetting: "remote.SSH.localServerDownload",
+		windowsExe:           "Code - Insiders.exe",
+		appPaths: map[string][]string{
+			"darwin": {
+				"/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code",
+				"$HOME/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code",
+			},
+			"linux": {"/usr/share/code-insiders/bin/code-insiders", "/snap/bin/code-insiders", "/usr/bin/code-insiders"},
+			"windows": {
+				`%LOCALAPPDATA%\Programs\Microsoft VS Code Insiders\Code - Insiders.exe`,
+				`%ProgramFiles%\Microsoft VS Code Insiders\Code - Insiders.exe`,
+			},
+		},
+	},
+	{
+		// The Remote - SSH extension of Microsoft works only in the
+		// editors of Microsoft. Open Remote - SSH downloads the server
+		// from the releases of VSCodium on GitHub.
+		Name:            "codium",
+		Title:           "VSCodium",
+		Command:         "codium",
+		RemoteExtension: "jeanp413.open-remote-ssh",
+		ServerHosts:     []string{"github.com", "release-assets.githubusercontent.com"},
+		windowsExe:      "VSCodium.exe",
+		appPaths: map[string][]string{
+			"darwin": {
+				"/Applications/VSCodium.app/Contents/Resources/app/bin/codium",
+				"$HOME/Applications/VSCodium.app/Contents/Resources/app/bin/codium",
+			},
+			"linux": {"/usr/share/codium/bin/codium", "/snap/bin/codium", "/usr/bin/codium"},
+			"windows": {
+				`%LOCALAPPDATA%\Programs\VSCodium\VSCodium.exe`,
+				`%ProgramFiles%\VSCodium\VSCodium.exe`,
+			},
+		},
+	},
+	{
+		// Windsurf has the name Devin Desktop now. Its SSH support is
+		// built in, and other SSH extensions do not work in it.
+		Name:        "windsurf",
+		Title:       "Windsurf (Devin Desktop)",
+		Command:     "devin-desktop",
+		ServerHosts: []string{"windsurf-stable.codeiumdata.com"},
+		windowsExe:  "Devin.exe",
+		former:      &program{command: "windsurf", windowsExe: "Windsurf.exe"},
+		appPaths: map[string][]string{
+			"darwin": {
+				"$HOME/.codeium/windsurf/bin/devin-desktop",
+				"/Applications/Devin.app/Contents/Resources/app/bin/devin-desktop",
+				"$HOME/Applications/Devin.app/Contents/Resources/app/bin/devin-desktop",
+				"/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf",
+				"$HOME/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf",
+			},
+			"linux": {
+				"$HOME/.codeium/windsurf/bin/devin-desktop",
+				"/usr/bin/devin-desktop",
+				"/usr/share/windsurf/bin/windsurf",
+				"/usr/bin/windsurf",
+			},
+			"windows": {
+				`%LOCALAPPDATA%\Programs\Devin\Devin.exe`,
+				`%LOCALAPPDATA%\Programs\Windsurf\Windsurf.exe`,
+			},
+		},
+	},
 }
 
 // Names returns the names of Editors.
@@ -124,6 +207,50 @@ func Names() []string {
 		n[i] = e.Name
 	}
 	return n
+}
+
+// Commands returns the names of the command-line program of the editor, the
+// present name first.
+func (e Editor) Commands() []string {
+	if e.former == nil {
+		return []string{e.Command}
+	}
+	return []string{e.Command, e.former.command}
+}
+
+// ByProgram returns the editor with a program file, from Editors. file is
+// the name of the file with no folder, for example codium, or on Windows
+// "Code - Insiders.exe".
+func ByProgram(file string) (Editor, bool) {
+	exe := func(pr program) bool { return strings.EqualFold(file, pr.windowsExe) }
+	for _, e := range Editors {
+		if slices.Contains(e.Commands(), file) || exe(program{windowsExe: e.windowsExe}) || e.former != nil && exe(*e.former) {
+			return e, true
+		}
+	}
+	return Editor{}, false
+}
+
+// NameList returns the names of Editors as text: "code, cursor or codium".
+func NameList() string { return orList(Names()) }
+
+// TitleList returns the titles of Editors as text: "VS Code, Cursor or
+// VSCodium".
+func TitleList() string {
+	t := make([]string, len(Editors))
+	for i, e := range Editors {
+		t[i] = e.Title
+	}
+	return orList(t)
+}
+
+// orList joins words with commas and a last "or".
+func orList(words []string) string {
+	last := len(words) - 1
+	if last < 1 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:last], ", ") + " or " + words[last]
 }
 
 // Lookup returns the editor with the name, from Editors.
@@ -137,7 +264,7 @@ func Lookup(name string) (Editor, bool) {
 }
 
 // ErrNoEditor tells that no editor of Editors is on this computer.
-var ErrNoEditor = errors.New("cannot find VS Code (code) or Cursor (cursor) on this computer")
+var ErrNoEditor = errors.New("cannot find " + TitleList() + " on this computer")
 
 // Finder finds the program of an editor. The zero value looks on this
 // computer.
@@ -176,7 +303,7 @@ func (f Finder) Find(name string) (Editor, string, error) {
 	}
 	e, ok := Lookup(name)
 	if !ok {
-		return Editor{}, "", fmt.Errorf("unknown editor %q: use %s", name, strings.Join(Names(), " or "))
+		return Editor{}, "", fmt.Errorf("unknown editor %q: use %s", name, NameList())
 	}
 	p, ok := f.program(e)
 	if !ok {
@@ -216,18 +343,12 @@ func (f Finder) stat(name string) (fs.FileInfo, error) {
 // program returns the program of the editor e.
 func (f Finder) program(e Editor) (string, bool) {
 	goos := f.goos()
-	if p, err := f.lookPath(e.Command); err == nil && p != "" {
-		if goos != "windows" {
-			if f.runnable(p, goos) {
-				return p, true
-			}
-		} else if !isBatch(p) {
-			if f.runnable(p, goos) {
-				return p, true
-			}
-		} else if exe := winJoin(winDir(winDir(p)), e.windowsExe); f.runnable(exe, goos) {
-			// bin\code.cmd is in the install folder, next to Code.exe.
-			return exe, true
+	if p, ok := f.inPath(program{command: e.Command, windowsExe: e.windowsExe}, goos); ok {
+		return p, true
+	}
+	if e.former != nil {
+		if p, ok := f.inPath(*e.former, goos); ok {
+			return p, true
 		}
 	}
 	for _, p := range e.appPaths[goos] {
@@ -237,6 +358,19 @@ func (f Finder) program(e Editor) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// inPath returns the program pr from PATH.
+func (f Finder) inPath(pr program, goos string) (string, bool) {
+	p, err := f.lookPath(pr.command)
+	if err != nil || p == "" {
+		return "", false
+	}
+	if goos == "windows" && isBatch(p) {
+		// bin\code.cmd is in the install folder, next to Code.exe.
+		p = winJoin(winDir(winDir(p)), pr.windowsExe)
+	}
+	return p, f.runnable(p, goos)
 }
 
 // expand replaces the variables at the start of a usual path. It returns

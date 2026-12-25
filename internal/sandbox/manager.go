@@ -337,6 +337,11 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// hostDiskEvery is the time between two checks of the free space of
+	// the host, and hostDiskLow tells that the user knows that it is low
+	// (hostdisk.go). mu guards hostDiskLow.
+	hostDiskEvery time.Duration
+	hostDiskLow   bool
 	// layers makes the layers of the official agent templates
 	// (official.go).
 	layers layerMaker
@@ -403,6 +408,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		userHome:       os.UserHomeDir,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskspace.Free,
+		hostDiskEvery:  defaultHostDiskInterval,
 		layers:         agentlayer.New(opts.Transport),
 		helperLocks:    map[string]*keyLock{},
 		helperJobs:     map[string]bool{},
@@ -488,6 +494,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	// The helper sandboxes follow their sandboxes (mcphelper.go).
 	m.goBackground(m.helperLoop)
+	m.goBackground(m.hostDiskLoop)
 	// The limit of the build cache can be smaller than at the last run.
 	m.goBackground(m.trimBuildCache)
 	m.goBackground(m.guardPruneLoop)
@@ -1309,6 +1316,9 @@ type hostUse struct {
 	// mem is the memory in bytes and cpu the CPU time in nanoseconds. A
 	// value is 0 when the helper cannot tell.
 	mem, cpu int64
+	// work is the part of mem that the kernel of the host cannot free, or 0
+	// when the helper cannot tell (memoryalert.go).
+	work int64
 	// kill is nil when the kernel killed no process, or when the helper
 	// cannot tell.
 	kill *MemoryKill
@@ -1347,6 +1357,7 @@ func (m *manager) helperUsage(ctx context.Context, e *entry) (u hostUse) {
 			u.cpu = resp.CPUNanos
 		}
 	}
+	u.work = workingSet(resp)
 	u.kill = memoryKill(resp, time.Now())
 	return u
 }

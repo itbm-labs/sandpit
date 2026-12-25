@@ -705,13 +705,15 @@ func (d *decoder) network(n *yaml.Node, field string, nw *Network) error {
 	if isNull(n) {
 		return nil
 	}
-	return d.mapping(n, field, []string{"allow", "groups", "deny", "http"}, func(key string, v *yaml.Node, sub string) error {
+	return d.mapping(n, field, []string{"allow", "groups", "github_repos", "deny", "http"}, func(key string, v *yaml.Node, sub string) error {
 		var err error
 		switch key {
 		case "allow":
 			nw.Allow, err = d.list(v, sub)
 		case "groups":
 			nw.Groups, err = d.list(v, sub)
+		case "github_repos":
+			nw.GitHubRepos, err = d.list(v, sub)
 		case "deny":
 			nw.Deny, err = d.list(v, sub)
 		case "http":

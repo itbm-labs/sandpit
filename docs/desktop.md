@@ -341,10 +341,10 @@ dialog tells you what the agent can read, and asks. If you select
 
 **Open in an editor** in the **More** menu opens a sandbox in your editor.
 
-VS Code and Cursor open the sandbox over SSH. The editor then runs its
-server and its extensions in the sandbox, and it shows the files in the
-sandbox. This also works for a sandbox with no folder on the host. The app
-does the same steps as
+VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf open the sandbox
+over SSH. The editor then runs its server and its extensions in the
+sandbox, and it shows the files in the sandbox. This also works for a
+sandbox with no folder on the host. The app does the same steps as
 [`sandpit editor open`](cli.md#sandpit-editor-open):
 
 1. It writes the SSH host entry and the host key of the sandbox to the SSH
@@ -362,19 +362,19 @@ the network policy of the sandbox does not allow the hosts from which the
 editor downloads its server. Allow the hosts in the **Network** tab of the
 sandbox, or run the command in the note.
 
-The editor needs its SSH extension: Remote - SSH
-(`ms-vscode-remote.remote-ssh`) for VS Code, or Remote SSH
-(`anysphere.remote-ssh`) for Cursor. The app does not check the
+The editor needs its SSH extension, for example Remote - SSH
+(`ms-vscode-remote.remote-ssh`) for VS Code. See the table in
+[Before you start](editors.md#before-you-start). The app does not check the
 extension. `sandpit editor open NAME` shows a warning when the extension
 is missing.
 
 The other editors open the host folder of the sandbox. They cannot open a
 sandbox with no host folder.
 
-To open the host folder in VS Code and Cursor too:
+To open the host folder in all the editors:
 
 1. Go to **Settings** > **App**.
-2. Clear **Open VS Code and Cursor in the sandbox (SSH)**.
+2. Clear **Open the editor in the sandbox (SSH)**.
 3. Select **Save**.
 
 ### A sandbox
@@ -1301,7 +1301,7 @@ The app stops with "the --host value is a remote daemon" or "SANDPIT_HOST is a r
     or with a `unix://` or `npipe://` host. Unset `SANDPIT_HOST`, or set it
     to a local host. Use the CLI for a remote daemon.
 
-VS Code or Cursor opens, but it cannot connect to the sandbox.
+The editor opens, but it cannot connect to the sandbox.
 :   Install the SSH extension of the editor (see
     [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)). Make sure
     that `~/.ssh/config` has the Include line of Sandpit: run

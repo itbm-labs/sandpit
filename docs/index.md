@@ -58,9 +58,11 @@ Work with sandboxes:
   and Git protection.
 - [Environment files](environment-files.md): the sandboxes of a project in
   `sandpit.yaml`.
-- [Published ports](ports.md): use a server in a sandbox from the host.
+- [Published ports](ports.md): use a server in a sandbox from the host, or
+  from your computer.
 - [Display](display.md): give a sandbox a virtual screen.
-- [Editors](editors.md): open a sandbox in VS Code or Cursor.
+- [Editors](editors.md): open a sandbox in VS Code, Cursor or a similar
+  editor.
 - [Terminal dashboard](tui.md): use `sandpit tui`.
 - [Desktop app](desktop.md): install and use the app.
 

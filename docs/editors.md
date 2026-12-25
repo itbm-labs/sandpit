@@ -1,13 +1,13 @@
 # Open sandboxes in VS Code and Cursor
 
-This page explains how to open a sandbox in VS Code or Cursor over SSH. It
-also covers `ssh` and `sftp`, the SSH files of Sandpit, the limits, the
-security rules and how to correct problems.
+This page explains how to open a sandbox in VS Code, Cursor or a similar
+editor over SSH. It also covers `ssh` and `sftp`, the SSH files of Sandpit,
+the limits, the security rules and how to correct problems.
 
 ## How the connection works
 
-VS Code and Cursor have an extension that opens a folder over SSH. With it,
-the editor runs its server and its extensions in the sandbox, not on this
+VS Code, Cursor and similar editors can open a folder over SSH. Then the
+editor runs its server and its extensions in the sandbox, not on this
 computer. The editor shows the files of the sandbox. So it also works for a
 sandbox with no folder on the host.
 
@@ -31,12 +31,25 @@ key and no password. Your access to the daemon API is the authentication.
 
 You need these items on this computer:
 
-- VS Code with the extension Remote - SSH (`ms-vscode-remote.remote-ssh`),
-  or Cursor with the extension Remote SSH (`anysphere.remote-ssh`).
-- The command-line program of the editor: `code` for VS Code, or `cursor`
-  for Cursor. Sandpit looks in `PATH` first, then in the usual install
-  folders.
+- One of the editors in this table, with its SSH extension.
+- The command-line program of the editor. Sandpit looks in `PATH` first,
+  then in the usual install folders.
 - The OpenSSH client program `ssh`.
+
+| Editor | `--editor` | Program | SSH extension |
+| --- | --- | --- | --- |
+| VS Code | `code` | `code` | Remote - SSH (`ms-vscode-remote.remote-ssh`) |
+| Cursor | `cursor` | `cursor` | Remote SSH (`anysphere.remote-ssh`) |
+| VS Code Insiders | `code-insiders` | `code-insiders` | Remote - SSH (`ms-vscode-remote.remote-ssh`) |
+| VSCodium | `codium` | `codium` | Open Remote - SSH (`jeanp413.open-remote-ssh`) |
+| Windsurf (Devin Desktop) | `windsurf` | `devin-desktop` or `windsurf` | None. The SSH support is built in. |
+
+The Remote - SSH extension of Microsoft does not work in VSCodium. Do not
+install a different SSH extension in Windsurf, because it conflicts with
+the built-in support.
+
+VS Code Insiders, VSCodium and Windsurf are not tested with a real editor.
+Their entries follow the documentation of each editor.
 
 The server of the editor needs a Linux template with glibc, for example a
 template that is based on Debian or Ubuntu. The templates of Sandpit are
@@ -75,8 +88,8 @@ These options change what `open` does:
 
 | Option | What it does |
 | --- | --- |
-| `--editor code` or `--editor cursor` | Opens the sandbox in this editor. With no `--editor`, Sandpit uses VS Code if it is on this computer, else Cursor. |
-| `--path FOLDER` | Opens another folder of the sandbox, for example `--path /home/agent/workspace/docs`. |
+| `--editor NAME` | Opens the sandbox in this editor, for example `--editor cursor`. With no `--editor`, Sandpit uses the first editor of the table in [Before you start](#before-you-start) that is on this computer. |
+| `--path FOLDER` | Opens another folder of the sandbox, for example `--path /home/agent/workspace/docs`. The folder must exist in the sandbox. |
 | `--yes` | Adds the Include line with no question. |
 
 With `--no-input`, or with no terminal, `open` does not ask. It stops and
@@ -223,8 +236,12 @@ these hosts, on port 443:
 | --- | --- |
 | VS Code | `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com` |
 | Cursor | `downloads.cursor.com`, `cursor.blob.core.windows.net` |
+| VS Code Insiders | `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com` |
+| VSCodium | `github.com`, `release-assets.githubusercontent.com` |
+| Windsurf (Devin Desktop) | `windsurf-stable.codeiumdata.com` |
 
-The `balanced` preset of the network policy does not allow these hosts.
+The `balanced` preset of the network policy allows only the hosts of
+VSCodium.
 `sandpit editor open` checks the policy of the sandbox. If the policy
 blocks a host, or asks first, `open` shows a warning with the commands
 that allow the hosts.
@@ -436,8 +453,8 @@ See [security.md](security.md) for the security model of Sandpit.
 These parts are not tested:
 
 - On Windows, the SSH configuration of the user is
-  `%USERPROFILE%\.ssh\config`. Sandpit runs `Code.exe` or `Cursor.exe`,
-  never a batch file. It cannot check the SSH extension there.
+  `%USERPROFILE%\.ssh\config`. Sandpit runs the `.exe` file of the editor,
+  for example `Code.exe`, never a batch file. It cannot check the SSH extension there.
 - On Windows, the editor uses the OpenSSH client of Windows.
 - On macOS, Sandpit also looks for the editors in `/Applications` and
   `~/Applications`.
@@ -472,12 +489,20 @@ The network policy of the sandbox blocks the download hosts. Allow the
 hosts, or let VS Code download the server on this computer. See
 [The server download](#the-server-download).
 
-### Sandpit cannot find VS Code or Cursor
+### Sandpit cannot find the editor
 
-The message is `cannot find VS Code (code) or Cursor (cursor) on this
-computer`. Put the command-line program of the editor in `PATH`. In VS
-Code on macOS, run the command **Shell Command: Install 'code' command in
-PATH**.
+The message starts with `cannot find` and ends with `on this computer`.
+Put the command-line program of the editor in `PATH`. In VS Code on macOS,
+run the command **Shell Command: Install 'code' command in PATH**.
+
+### Sandpit shows "the folder ... does not exist in sandbox"
+
+`--path` names a folder that is not in the sandbox. Give the absolute path
+of a folder in the sandbox, or make the folder first:
+
+```console
+$ sandpit exec claude-my-app -- mkdir -p /home/agent/workspace/docs
+```
 
 ### Sandpit shows a warning about the extension
 

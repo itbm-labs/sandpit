@@ -24,6 +24,7 @@ import httpx2
 
 from . import _ops, _ws
 from ._generated.api.execs import attach_exec as _attach_exec
+from ._generated.api.ports import connect_sandbox_port as _connect_port
 from ._generated.api.sandboxes import connect_sandbox_display as _connect_display
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
@@ -107,6 +108,7 @@ from ._generated.models import (
     Volume,
 )
 from ._generated.types import Unset
+from ._opening import opening
 from ._ops import Call
 from ._version import __version__
 from .attach import MAX_FRAME, AsyncAttachSession, AttachSession
@@ -117,6 +119,7 @@ from .files import first_header, first_header_async, get_files_request, put_file
 from .host import DaemonHost, format_host
 from .logs import AsyncLogStream, LogStream
 from .paths import PathEnv
+from .port import MAX_PORT_MESSAGE, AsyncPortConnection, PortConnection
 from .ssh import MAX_SSH_MESSAGE, AsyncSSHConnection, SSHConnection
 from .text import trim_space
 from .tls import TLSOptions, check_token, read_tls_bundle, ssl_context
@@ -323,6 +326,12 @@ def _check_segments(url: str) -> None:
                 'a part of the request path is empty, "." or "..": '
                 "an ID or a name in the path must not have one of these values"
             )
+
+
+def _port(port: int) -> int:
+    if not 1 <= port <= 65535:
+        raise ValueError(f"the port must be from 1 to 65535, not {port}")
+    return port
 
 
 # The time that one request of wait waits for a change of the operation, in
@@ -1083,6 +1092,20 @@ class Client(_Common):
         key, headers = _ws.handshake()
         req = self._build(self._http, {**_connect_display._get_kwargs(sandbox), "headers": headers}, None)
         return DisplayConnection(_ws.connect(self._transport, req, key, MAX_DISPLAY_MESSAGE, self.host))
+
+    def dial_port(self, sandbox: str, port: int) -> PortConnection:
+        """Connect to a TCP port on the loopback address of a running sandbox.
+
+        The port needs no published port. A port with no server gives a
+        SandpitError with the code conflict and the reason port_closed. A
+        sandbox that is not running gives the code conflict. A sandbox with
+        128 open connections gives the code too_many_requests. An old guest
+        agent gives the code unavailable: stop and start the sandbox. Close
+        the connection at the end.
+        """
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_port._get_kwargs(sandbox, _port(port)), "headers": headers}, None)
+        return PortConnection(_ws.connect(self._transport, req, key, MAX_PORT_MESSAGE, self.host))
 
     def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> ByteStream:
         """Return a tar stream of path in a sandbox. The top entry has the base name of path.
@@ -1933,6 +1956,7 @@ class AsyncClient(_Common):
         """Change the settings of a sandbox, and return the sandbox. See Client.update_sandbox."""
         return await self._execute(_ops.update_sandbox(id, req))
 
+    @opening
     async def sandbox_logs(
         self, id: str, *, source: str | None = None, tail: int | None = None, follow: bool = False
     ) -> AsyncLogStream:
@@ -1984,6 +2008,7 @@ class AsyncClient(_Common):
         """Get the manifest of the move bundle of a stopped sandbox."""
         return await self._execute(_ops.export_manifest(id))
 
+    @opening
     async def export_sandbox(
         self, id: str, *, template: bool | None = None, disk: str | None = None
     ) -> AsyncByteStream:
@@ -2029,6 +2054,7 @@ class AsyncClient(_Common):
 
     # Streams: the events of the daemon, attach, SSH, the display and files.
 
+    @opening
     async def events(
         self,
         *,
@@ -2049,6 +2075,7 @@ class AsyncClient(_Common):
         await stream._connect()
         return stream
 
+    @opening
     async def ocsf_events(
         self,
         *,
@@ -2069,6 +2096,7 @@ class AsyncClient(_Common):
         await stream._connect()
         return stream
 
+    @opening
     async def attach(self, exec_id: str, *, cols: int | None = None, rows: int | None = None) -> AsyncAttachSession:
         """Attach to a command session, and return an AsyncAttachSession. See Client.attach."""
         key, headers = _ws.handshake()
@@ -2083,12 +2111,14 @@ class AsyncClient(_Common):
                 raise
         return session
 
+    @opening
     async def dial_ssh(self, sandbox: str) -> AsyncSSHConnection:
         """Open a byte stream to the SSH server of a running sandbox. See Client.dial_ssh."""
         key, headers = _ws.handshake()
         req = self._build(self._http, {**_connect_ssh._get_kwargs(sandbox), "headers": headers}, None)
         return AsyncSSHConnection(await _ws.connect_async(self._transport, req, key, MAX_SSH_MESSAGE, self.host))
 
+    @opening
     async def dial_display(self, sandbox: str) -> AsyncDisplayConnection:
         """Open a VNC viewer connection to the display of a sandbox. See Client.dial_display."""
         key, headers = _ws.handshake()
@@ -2097,6 +2127,14 @@ class AsyncClient(_Common):
             await _ws.connect_async(self._transport, req, key, MAX_DISPLAY_MESSAGE, self.host)
         )
 
+    @opening
+    async def dial_port(self, sandbox: str, port: int) -> AsyncPortConnection:
+        """Connect to a TCP port on the loopback address of a running sandbox. See Client.dial_port."""
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_port._get_kwargs(sandbox, _port(port)), "headers": headers}, None)
+        return AsyncPortConnection(await _ws.connect_async(self._transport, req, key, MAX_PORT_MESSAGE, self.host))
+
+    @opening
     async def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> AsyncByteStream:
         """Return a tar stream of path in a sandbox. See Client.copy_from.
 
@@ -2149,6 +2187,7 @@ class AsyncClient(_Common):
         """List the changes of a sandbox in review or clone mode."""
         return await self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
+    @opening
     async def sandbox_patch(
         self,
         sandbox: str,
@@ -2279,6 +2318,7 @@ class AsyncClient(_Common):
         """List the open connections, oldest first. See Client.policy_connections."""
         return await self._execute(_ops.policy_connections(sandbox))
 
+    @opening
     async def policy_log_ocsf(
         self,
         *,

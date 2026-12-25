@@ -156,6 +156,6 @@ func (a *app) askPublish(ctx context.Context, c *client.Client, name string, por
 		}
 		out = append(out, *got)
 	}
-	a.showPublished(c, out)
+	a.showPublished(c, name, out)
 	return true
 }

@@ -158,6 +158,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if xerr := m.checkSources(sb); xerr != nil {
 		return xerr
 	}
+	m.checkHostDisk()
 	m.admitDisk(ctx, e, drv, sb)
 	m.setState(e, StateStarting, "")
 	m.mu.Lock()
@@ -630,8 +631,9 @@ func (m *manager) zoneFor(tpl *templates.Template) string {
 // services, then of the custom secrets), BROWSER, the adapter environment,
 // the user environment, the secret variables of a helper sandbox
 // (helperSecretEnv), the variables of the MCP gateway (mcp, see
-// manager.mcpGuestEnv), then SANDPIT and SANDPIT_SANDBOX. A later value
-// wins, so the user environment cannot change the MCP variables. BROWSER is
+// manager.mcpGuestEnv), then SANDPIT, SANDPIT_SANDBOX and the four variables
+// of markerEnv. A later value wins, so the user environment cannot change
+// the MCP variables and the variables that name the sandbox. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
 // docker, NO_PROXY is netconf.NoProxyDocker. With SSH agent forwarding,
@@ -669,11 +671,25 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	maps.Copy(env, mcp)
 	env["SANDPIT"] = "1"
 	env["SANDPIT_SANDBOX"] = sb.Name
+	maps.Copy(env, markerEnv(sb))
 	if sshForwarding(sb) {
 		env["SSH_AUTH_SOCK"] = guestproto.SSHAgentSocket
 	}
 	if !sb.Display.IsZero() {
 		env["DISPLAY"] = guestproto.DisplayName
+	}
+	return env
+}
+
+// markerEnv returns the variables that tell a program that it runs in a
+// sandbox, and in which one. Other sandbox products set the same names, and
+// sbx@1 gives them to a kit, so a script needs no code for one product. A
+// kit with sbx@1 sets its own values after them (see
+// guestproto.KitConfig.RuntimeEnv).
+func markerEnv(sb *Sandbox) map[string]string {
+	env := map[string]string{"IS_SANDBOX": "1", "SANDBOX_NAME": sb.Name, "SANDBOX_ID": sb.ID}
+	if sb.Workdir != "" {
+		env["WORKSPACE_DIR"] = sb.Workdir
 	}
 	return env
 }

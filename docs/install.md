@@ -552,8 +552,7 @@ the probe.
 
 - The daemon uses the manual proxy of the Windows proxy settings of your
   user when `network.upstream_proxy` and the proxy variables are not set.
-  It reads these settings again each 30 seconds. It ignores a setup script
-  (PAC), the automatic detection of a proxy (WPAD) and SOCKS proxies.
+  See [The proxy of the operating system](configuration.md#the-proxy-of-the-operating-system).
 - The workspace has some limits on Windows. See
   [Workspaces on Windows](workspaces.md#workspaces-on-windows).
 - By default, SSH agent forwarding uses the pipe of the OpenSSH agent of
@@ -664,8 +663,10 @@ The package installs these files:
 | `/usr/share/doc/sandpit/` | This documentation and the licence. |
 
 The package also installs shell completion for Bash, Zsh and fish, and the man
-pages. There is one page for each command, for example `man sandpit-run`, and
-the page `man sandpitd` for the daemon.
+pages. The Tab key completes the commands, the flags and the names that the
+daemon knows, for example sandboxes, secrets, tokens, MCP servers and policy
+rules. There is one man page for each command, for example `man sandpit-run`,
+and the page `man sandpitd` for the daemon.
 
 The `.deb` package needs `libc6` 2.34 or later and `libgcc-s1`. The `.rpm`
 package needs `glibc` 2.34 or later and `libgcc`. libkrun needs

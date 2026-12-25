@@ -62,8 +62,9 @@ def sync_detailed(
     """Get the MCP gateway state of a sandbox.
 
      Returns the MCP servers that the sandbox can use, with their state.
-    With `tools`, the daemon also lists the tools of each server that
-    is ready. The list of tools can take up to 30 seconds. Tool names
+    With `tools`, the daemon also connects to each server and lists its
+    tools. The list of tools can take up to 30 seconds. A server that
+    does not answer in this time has the state `failed`. Tool names
     and descriptions come from the MCP servers, so they are untrusted.
     Show them only as escaped text.
 
@@ -100,8 +101,9 @@ def sync(
     """Get the MCP gateway state of a sandbox.
 
      Returns the MCP servers that the sandbox can use, with their state.
-    With `tools`, the daemon also lists the tools of each server that
-    is ready. The list of tools can take up to 30 seconds. Tool names
+    With `tools`, the daemon also connects to each server and lists its
+    tools. The list of tools can take up to 30 seconds. A server that
+    does not answer in this time has the state `failed`. Tool names
     and descriptions come from the MCP servers, so they are untrusted.
     Show them only as escaped text.
 
@@ -133,8 +135,9 @@ async def asyncio_detailed(
     """Get the MCP gateway state of a sandbox.
 
      Returns the MCP servers that the sandbox can use, with their state.
-    With `tools`, the daemon also lists the tools of each server that
-    is ready. The list of tools can take up to 30 seconds. Tool names
+    With `tools`, the daemon also connects to each server and lists its
+    tools. The list of tools can take up to 30 seconds. A server that
+    does not answer in this time has the state `failed`. Tool names
     and descriptions come from the MCP servers, so they are untrusted.
     Show them only as escaped text.
 
@@ -169,8 +172,9 @@ async def asyncio(
     """Get the MCP gateway state of a sandbox.
 
      Returns the MCP servers that the sandbox can use, with their state.
-    With `tools`, the daemon also lists the tools of each server that
-    is ready. The list of tools can take up to 30 seconds. Tool names
+    With `tools`, the daemon also connects to each server and lists its
+    tools. The list of tools can take up to 30 seconds. A server that
+    does not answer in this time has the state `failed`. Tool names
     and descriptions come from the MCP servers, so they are untrusted.
     Show them only as escaped text.
 

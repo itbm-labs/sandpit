@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -70,7 +71,7 @@ func TestSetupProxy(t *testing.T) {
 		s.mustRun(0, "setup", "--skip", skip)
 		s.has("todo  proxy: your shell uses the proxy http://proxy.corp:3128 (http_proxy) and the certificates in ",
 			"proxy: Run: sandpit settings set network.upstream_proxy http://proxy.corp:3128 && sandpit settings set network.upstream_ca_file '"+certs+"' && sandpit daemon restart")
-		if n := s.network(); n != (config.Network{}) {
+		if n := s.network(); !reflect.DeepEqual(n, config.Network{}) {
 			t.Errorf("settings: %+v", n)
 		}
 	})
@@ -85,8 +86,8 @@ func TestSetupProxy(t *testing.T) {
 			t.Errorf("settings: %+v", n)
 		}
 	})
-	t.Run("a SOCKS proxy", func(t *testing.T) {
-		s := proxyHost(t, map[string]string{"HTTPS_PROXY": "socks5://jo:pa55word@proxy.corp:1080"})
+	t.Run("a proxy that the daemon cannot use", func(t *testing.T) {
+		s := proxyHost(t, map[string]string{"HTTPS_PROXY": "socks4://jo:pa55word@proxy.corp:1080"})
 		s.mustRun(0, "setup", "--yes", "--skip", skip)
 		s.has("todo  proxy: the daemon cannot use the proxy of your shell (HTTPS_PROXY)", "proxy: Set such a proxy: sandpit settings set network.upstream_proxy http://HOST:PORT")
 		s.hasNot("pa55word")
@@ -171,7 +172,13 @@ func TestDoctorProxy(t *testing.T) {
 	}
 	h.writeSettingsFile("network:\n  upstream_proxy: http://proxy.corp:3128\n")
 	h.run("doctor")
-	if strings.Contains(h.out(), "your shell uses a proxy") {
+	if strings.Contains(h.out(), "your shell uses a proxy") || !strings.Contains(h.out(), "the daemon uses http://proxy.corp:3128 from network.upstream_proxy") {
 		t.Errorf("doctor: %s", h.out())
+	}
+	// A bug report does not have the host of the proxy.
+	h.writeSettingsFile("network:\n  upstream_proxy: socks5h://jo:pa55word@proxy.corp:1080\n  no_proxy: [intranet.corp]\n")
+	h.run("doctor", "--format", "markdown")
+	if out := h.out() + h.errs(); strings.Contains(out, "corp") || strings.Contains(out, "pa55") || !strings.Contains(out, "no proxy for the hosts of network.no_proxy") {
+		t.Errorf("doctor --format markdown: %s", out)
 	}
 }

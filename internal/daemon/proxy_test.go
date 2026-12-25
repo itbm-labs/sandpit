@@ -27,38 +27,39 @@ func setProxyEnv(t *testing.T, https, http string) {
 	}
 }
 
-// The gateway connects only through HTTP and HTTPS proxies. A SOCKS proxy
-// of the settings is refused at start, as the settings file refuses it.
-func TestUpstreamProxySOCKSRefused(t *testing.T) {
+// The gateway connects through HTTP, HTTPS and SOCKS5 proxies. Another
+// scheme of the settings is refused at start, as the settings file refuses
+// it.
+func TestUpstreamProxySchemes(t *testing.T) {
 	setProxyEnv(t, "", "")
-	for _, p := range []string{"socks5://proxy.corp:1080", "socks5h://proxy.corp:1080", "ftp://x"} {
+	for _, p := range []string{"socks4://proxy.corp:1080", "socks5h://user@proxy.corp:1080", "ftp://x"} {
 		if _, err := parseProxyURL(p); err == nil {
 			t.Errorf("parseProxyURL(%q): no error", p)
 		}
 		if _, err := upstreamProxy(func() config.Settings {
 			return config.Settings{Network: config.Network{UpstreamProxy: p}}
-		}); err == nil {
+		}, nil); err == nil {
 			t.Errorf("upstreamProxy(%q): no error", p)
 		}
 	}
-	for _, p := range []string{"http://proxy.corp:3128", "https://proxy.corp:3129"} {
+	for _, p := range []string{"http://proxy.corp:3128", "https://proxy.corp:3129", "socks5://proxy.corp:1080", "socks5h://user:pw@proxy.corp:1080"} {
 		if _, err := parseProxyURL(p); err != nil {
 			t.Errorf("parseProxyURL(%q): %v", p, err)
 		}
 	}
 }
 
-// A SOCKS proxy in the environment of the daemon is refused at start when
-// the settings have no proxy. The error does not show the password.
+// A proxy in the environment of the daemon with a scheme that the gateway
+// does not support is refused at start when the settings have no proxy. The error does not show the password.
 func TestUpstreamProxyEnvironment(t *testing.T) {
 	none := func() config.Settings { return config.Settings{} }
 	for _, tc := range []struct{ https, http string }{
-		{"socks5://user:hunter2@proxy.corp:1080", ""},
-		{"", "socks5h://user:hunter2@proxy.corp:1080"},
+		{"socks4://user:hunter2@proxy.corp:1080", ""},
+		{"", "socks4a://user:hunter2@proxy.corp:1080"},
 		{"ftp://user:hunter2@proxy.corp", ""},
 	} {
 		setProxyEnv(t, tc.https, tc.http)
-		_, err := upstreamProxy(none)
+		_, err := upstreamProxy(none, nil)
 		if err == nil {
 			t.Errorf("%+v: no error", tc)
 			continue
@@ -69,7 +70,7 @@ func TestUpstreamProxyEnvironment(t *testing.T) {
 	}
 	// A good proxy, no proxy, and a proxy that the settings replace.
 	setProxyEnv(t, "http://env-proxy:8080", "proxy.corp:3128")
-	fn, err := upstreamProxy(none)
+	fn, err := upstreamProxy(none, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,18 +79,18 @@ func TestUpstreamProxyEnvironment(t *testing.T) {
 		t.Errorf("env proxy %v, %v", got, err)
 	}
 	setProxyEnv(t, "", "")
-	if _, err := upstreamProxy(none); err != nil {
+	if _, err := upstreamProxy(none, nil); err != nil {
 		t.Errorf("no proxy: %v", err)
 	}
-	setProxyEnv(t, "socks5://proxy.corp:1080", "")
+	setProxyEnv(t, "socks4://proxy.corp:1080", "")
 	if _, err := upstreamProxy(func() config.Settings {
 		return config.Settings{Network: config.Network{UpstreamProxy: "http://corp:3128"}}
-	}); err != nil {
-		t.Errorf("settings proxy with a SOCKS environment: %v", err)
+	}, nil); err != nil {
+		t.Errorf("settings proxy with a bad environment: %v", err)
 	}
 }
 
-// A daemon with a SOCKS proxy in settings.yaml does not start.
+// A daemon with a SOCKS4 proxy in settings.yaml does not start.
 func TestBadProxySettingsStopStart(t *testing.T) {
 	useFileSecrets(t)
 	setProxyEnv(t, "", "")
@@ -97,7 +98,7 @@ func TestBadProxySettingsStopStart(t *testing.T) {
 	if err := p.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.SettingsFile(), []byte("network:\n  upstream_proxy: socks5://proxy.corp:1080\n"), 0o600); err != nil {
+	if err := os.WriteFile(p.SettingsFile(), []byte("network:\n  upstream_proxy: socks4://proxy.corp:1080\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := Run(context.Background(), Options{Paths: p})
@@ -113,7 +114,7 @@ func TestRegistryTransport(t *testing.T) {
 	t.Setenv("NO_PROXY", "registry.corp")
 	var s config.Settings
 	settings := func() config.Settings { return s }
-	proxy, err := upstreamProxy(settings)
+	proxy, err := upstreamProxy(settings, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +145,7 @@ func TestRegistryTransport(t *testing.T) {
 	// A change of the settings applies to the next request.
 	s.Network.UpstreamProxy = "http://user:pw@proxy.corp:3128"
 	check("http://user:pw@proxy.corp:3128", "https://index.docker.io/v2/", "http://registry.example.com/v2/")
+	s.Network.NoProxy = []string{"registry.example.com"}
+	check("", "http://registry.example.com/v2/")
 	check("", "http://localhost:5000/v2/", "http://127.0.0.1:5000/v2/", "https://registry.corp/v2/")
 }

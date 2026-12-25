@@ -82,7 +82,8 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
   signature,
 - direct-mount, mountless, clone and review workspaces, and the replay of
   host file events in direct mode,
-- published ports,
+- published ports, and `sandpit port forward`, which opens a port of a
+  sandbox on your computer, also when the daemon is on a server,
 - the [agents](docs/agents.md) Claude Code, Codex, Gemini CLI, Antigravity
   CLI, Copilot CLI, Cursor CLI, Grok Build, OpenCode, Pi, Goose, Factory
   Droid, Kiro CLI and Docker Agent, and a plain shell,
@@ -104,8 +105,10 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
   the tools of Sandpit to an MCP client on the host,
 - remote daemons over SSH or mutual TLS, API tokens with scopes, and
   `sandpit move`, which moves a sandbox to another daemon,
-- the terminal dashboard (`sandpit tui`),
-- VS Code and Cursor in a sandbox over SSH (`sandpit editor open`),
+- the terminal dashboard (`sandpit tui`), which also creates sandboxes, shows
+  and applies their changes, and publishes their ports,
+- VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf in a sandbox over
+  SSH (`sandpit editor open`),
 - the organisation policy: a signed policy that an administrator puts on
   each computer,
 - event sinks (a file, syslog, OpenTelemetry logs and HTTP), and the OCSF
@@ -277,7 +280,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Local models](docs/local-models.md) | Use an agent with a model on your computer: Ollama, LM Studio, llama.cpp, vLLM, each other compatible server, and OpenRouter. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
-| [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |
+| [Editors](docs/editors.md) | Open a sandbox in VS Code, Cursor or a similar editor over SSH. |
 | [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, the registry mirror, approvals and the policy log. |
 | [Credentials](docs/credentials.md) | Built-in services, OAuth logins, custom secrets, placeholders, the secret store and SSH agent forwarding. |
 | [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, review mode, mounts, Git protection, worktrees and file watchers. |

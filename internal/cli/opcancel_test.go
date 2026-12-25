@@ -119,6 +119,16 @@ func TestTemplatePullCancel(t *testing.T) {
 	}
 }
 
+// An older daemon cannot cancel a pull: the CLI tells that it goes on.
+func TestTemplatePullCancelOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	h.srv.NoPullCancel = true
+	if code, _ := h.interrupt(api.OperationKindTemplatePull, "template", "pull", "registry.example.com/team/codex:1"); code != exitSandpit {
+		t.Errorf("exit %d, want %d", code, exitSandpit)
+	}
+	hasTexts(t, "stderr", h.errs(), "Error: cannot cancel the template pull: ", "The daemon continues to get the template.")
+}
+
 // The warnings of an operation go to the user.
 func TestPullWarnings(t *testing.T) {
 	h := newHarness(t)

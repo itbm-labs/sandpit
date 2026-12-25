@@ -236,6 +236,9 @@ export type McpServer = components["schemas"]["McpServer"];
 /** The schema McpServerList of the API. */
 export type McpServerList = components["schemas"]["McpServerList"];
 
+/** The schema McpServerResult of the API. */
+export type McpServerResult = components["schemas"]["McpServerResult"];
+
 /** The schema McpServerSource of the API. */
 export type McpServerSource = components["schemas"]["McpServerSource"];
 

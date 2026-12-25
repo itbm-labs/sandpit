@@ -3,9 +3,11 @@ package services
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/desktop/internal/opener"
 	"github.com/itbm-labs/sandpit/desktop/internal/prefs"
 )
 
@@ -210,14 +212,14 @@ func TestPrefsEditors(t *testing.T) {
 	e := newEnv(t)
 	got := e.set.Prefs.Editors(context.Background())
 	want := map[string]bool{"code": true, "zed": true}
-	if len(got) != 6 {
+	if len(got) != len(opener.Editors) {
 		t.Fatalf("Editors = %+v", got)
 	}
 	for _, ed := range got {
 		if ed.Available != want[ed.Name] {
 			t.Errorf("%s: available = %v", ed.Name, ed.Available)
 		}
-		if ssh := ed.Name == "code" || ed.Name == "cursor"; ed.SSH != ssh {
+		if ssh := !slices.Contains([]string{"zed", "subl", "idea", "goland"}, ed.Name); ed.SSH != ssh {
 			t.Errorf("%s: ssh = %v, want %v", ed.Name, ed.SSH, ssh)
 		}
 	}

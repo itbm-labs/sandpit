@@ -52,6 +52,8 @@ export const Reason = {
   KitCredentialMissing: "kit_credential_missing",
   /** With the code conflict: the sandbox has no display. The display is fixed at create. */
   DisplayOff: "display_off",
+  /** With the code conflict: no server listens on the port of the sandbox. */
+  PortClosed: "port_closed",
   /**
    * With the code forbidden: the workspace or a mount is the home folder of
    * the user, holds it, or has keys or logins. The create needs
