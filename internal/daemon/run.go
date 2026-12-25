@@ -425,7 +425,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The mirror reads mirror.max_size and mirror.host_credentials each
 	// time it uses them. It uses the Docker configuration and the
 	// credential helpers of the host user, as the template pulls do.
-	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
+	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, tmpl, log.With("part", "mirror"))
 
 	// One injector for the gateway and the MCP gateway, so that both
 	// see the same credential bindings and placeholders. They also share
@@ -781,14 +781,15 @@ func openMCP(p paths.Paths, opts mcpgw.ServiceOptions, log *slog.Logger) *mcpgw.
 // mirror, and Docker Engine in the sandboxes pulls from the registries
 // itself, through the policy. The mirror uses the registry credentials of
 // the host only when the settings and the organisation policy (org) let
-// it.
-func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, log *slog.Logger) *mirror.Mirror {
+// it. A builder sandbox gets the images of local first.
+func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, local mirror.LocalImages, log *slog.Logger) *mirror.Mirror {
 	m, err := mirror.Open(mirror.Options{
 		Dir:      p.MirrorDir(),
 		MaxBytes: func() int64 { return settings().MirrorMaxBytes() },
 		HostCredentials: func() bool {
 			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
 		},
+		Local:  local,
 		Logger: log,
 	})
 	if err != nil {

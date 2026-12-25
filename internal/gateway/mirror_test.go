@@ -394,6 +394,47 @@ func TestMirrorPull(t *testing.T) {
 	}
 }
 
+// localManifest is a mirror.LocalImages with the manifest of a fake
+// registry.
+type localManifest struct{ reg *fakeRegistry }
+
+func (l localManifest) LocalManifest(registry, repo, ref string) (string, string, []byte, bool) {
+	ok := registry == "registry.example" && repo == "test/app" && ref == "v1"
+	return l.reg.manifestDigest, "application/vnd.oci.image.manifest.v1+json", l.reg.manifest, ok
+}
+
+func (localManifest) LocalBlob(string, string, string) (io.ReadSeekCloser, int64, bool) {
+	return nil, 0, false
+}
+
+// Only a sandbox with LocalImages gets an image of the host, and the audit
+// record says where it came from.
+func TestMirrorLocalImages(t *testing.T) {
+	reg := newFakeRegistry()
+	m, err := mirror.Open(mirror.Options{Dir: t.TempDir(), Keychain: authn.NewMultiKeychain(), Local: localManifest{reg}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	for _, local := range []bool{true, false} {
+		h := mirrorHarness(t, mirrorPolicy, m, reg, func(h *harness, _ *Options) { h.sb.LocalImages = local })
+		reg.mu.Lock()
+		reg.hits = nil
+		reg.mu.Unlock()
+		resp, body := get(t, h.client(false), http.MethodGet, manifestURL("registry.example"), nil, nil)
+		if resp.StatusCode != http.StatusOK || body != string(reg.manifest) {
+			t.Fatalf("local %v: manifest %d %q", local, resp.StatusCode, body)
+		}
+		r := h.waitMirrorRecords("/v2/test/app/manifests/v1", 1)[0]
+		reg.mu.Lock()
+		hits := len(reg.hits)
+		reg.mu.Unlock()
+		if local != (hits == 0) || local != strings.Contains(r.Reason, "from the template store of the host") {
+			t.Errorf("local %v: %d upstream requests, reason %q", local, hits, r.Reason)
+		}
+	}
+}
+
 // A deny-all sandbox gets 403 DENIED from the mirror, also for a blob that
 // another sandbox put in the cache, and the registry gets no request.
 func TestMirrorDenyAll(t *testing.T) {
