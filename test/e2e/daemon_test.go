@@ -20,6 +20,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -98,7 +99,7 @@ func WithoutTemplate() DaemonOption {
 // end of the test, the cleanup removes all sandboxes (sandpit rm -f),
 // stops the daemon and checks that no runsc or sandpit-vmm process of the
 // daemon is left. When the test failed, the cleanup writes the daemon log
-// to the test log.
+// to the test log, and the logs to the folder of SANDPIT_E2E_LOGS.
 func NewDaemon(t testing.TB, opts ...DaemonOption) *Daemon {
 	t.Helper()
 	requireSuite(t)
@@ -107,10 +108,13 @@ func NewDaemon(t testing.TB, opts ...DaemonOption) *Daemon {
 		t.Fatalf("make a daemon: %v", err)
 	}
 	t.Cleanup(func() {
+		// The removal of the sandboxes removes the logs of their helpers.
+		d.keepLogs(t)
 		err := d.shutdown()
 		if err != nil {
 			t.Errorf("stop daemon %s: %v", d.Name, err)
 		}
+		d.keepLogs(t)
 		if t.Failed() {
 			t.Logf("log of daemon %s (%s):\n%s", d.Name, d.LogPath, d.logTail(0))
 		}
@@ -167,8 +171,12 @@ func newDaemon(name string, opts ...DaemonOption) (*Daemon, error) {
 	if err := d.writeSettings(d.settings); err != nil {
 		return nil, err
 	}
-	if err := prepareSecretStore(d.Paths.SecretsFile()); err != nil {
-		return nil, err
+	// The secrets of the daemon, and the credentials that the CLI keeps for
+	// remote hosts.
+	for _, f := range []string{d.Paths.SecretsFile(), hostcreds.SecretsFile(d.Paths)} {
+		if err := prepareSecretStore(f); err != nil {
+			return nil, err
+		}
 	}
 	return d, nil
 }

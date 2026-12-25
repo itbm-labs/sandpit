@@ -226,7 +226,7 @@ func TestLabelsSDK(t *testing.T) {
 	}
 	ctx := context.Background()
 	web := map[string]string{"io.sandpit.env.file": "/srv/app/sandpit.yaml", "io.sandpit.env.key": "web"}
-	for i, c := range []*client.Client{serveUnix(t, e.harness), fc} {
+	for i, c := range []*client.Client{serveLocal(t, e.harness), fc} {
 		start := false
 		name := "web"
 		op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Name: &name, Start: &start, Labels: &web})

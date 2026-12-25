@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -100,7 +101,7 @@ func TestLookupHostRetry(t *testing.T) {
 
 // The second try sends a new query, also with the resolver of Go, which
 // joins lookups of the same name that run at the same time. The DNS server
-// of the test loses the first query.
+// of the test loses each query that comes before the second try.
 func TestLookupHostNetResolver(t *testing.T) {
 	old := lookupRetry
 	lookupRetry = 200 * time.Millisecond
@@ -111,15 +112,15 @@ func TestLookupHostNetResolver(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pc.Close()
+	var tries atomic.Int32
 	go func() {
 		buf := make([]byte, 1500)
-		for lost := false; ; {
+		for {
 			n, from, err := pc.ReadFrom(buf)
 			if err != nil {
 				return
 			}
-			if !lost {
-				lost = true
+			if tries.Load() < 2 {
 				continue
 			}
 			var req, resp dns.Msg
@@ -136,9 +137,13 @@ func TestLookupHostNetResolver(t *testing.T) {
 			}
 		}
 	}()
-	g := &gw{res: &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	res := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "udp", pc.LocalAddr().String())
+	}}
+	g := &gw{res: &lookupFunc{f: func(ctx context.Context, call int) ([]netip.Addr, error) {
+		tries.Store(int32(call))
+		return res.LookupNetIP(ctx, "ip4", "example.com.")
 	}}}
 	start := time.Now()
 	addrs, err := g.lookupHost(t.Context(), "ip4", "example.com.")

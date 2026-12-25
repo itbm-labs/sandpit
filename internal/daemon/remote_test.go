@@ -313,8 +313,8 @@ func TestTLSListenerLimit(t *testing.T) {
 			c.Close()
 		}
 	})
-	// The server accepts the held connections in the background.
-	time.Sleep(200 * time.Millisecond)
+	// The server accepts the connections in their order, so the held ones
+	// have their places before this request.
 	if err := get(1500 * time.Millisecond); err == nil {
 		t.Fatalf("a request got an answer with %d open connections", maxTLSConns)
 	}

@@ -740,7 +740,7 @@ func TestMCPSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for i, c := range []*client.Client{serveUnix(t, h), fc} {
+	for i, c := range []*client.Client{serveLocal(t, h), fc} {
 		spec := api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mcp.example.com/mcp"),
 			Auth: &api.McpAuth{Secret: ptr("gh-token")}, Forward: &[]api.McpForward{api.McpForwardSampling}}
 		got, err := c.PutMCPServer(ctx, "global", "github", spec)

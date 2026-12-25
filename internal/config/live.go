@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 )
 
 // Live holds the current settings and reloads them from the file.
@@ -282,78 +281,17 @@ func ReplaceFile(path string, old, data []byte) error {
 
 // replaceFile is ReplaceFile for a caller with the lock of the file.
 func replaceFile(path string, old, data []byte) error {
-	path, err := linkTarget(path)
-	if err != nil {
-		return err
-	}
-	// The mode of the temporary file is 0600: the file can hold the
-	// password of a proxy.
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name()) // After the rename, it is not there.
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	cur, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if !bytes.Equal(cur, old) {
-		return ErrFileChanged
-	}
-	return os.Rename(f.Name(), path)
-}
-
-// maxLinks is the largest number of links that linkTarget follows.
-const maxLinks = 40
-
-// linkTarget returns the path of the file that a write to path changes: the
-// target of a symbolic link, or path itself.
-func linkTarget(path string) (string, error) {
-	for range maxLinks {
-		p, err := realpath.Eval(path)
-		if err == nil {
-			return p, nil
+	// The mode is 0600: the file can hold the password of a proxy.
+	return atomicfile.WriteIf(path, data, 0o600, func(target string) error {
+		cur, err := os.ReadFile(target)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", err
+		if !bytes.Equal(cur, old) {
+			return ErrFileChanged
 		}
-		fi, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return path, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if !realpath.MayLink(fi.Mode()) {
-			continue // Another program made the file in this moment.
-		}
-		target, err := os.Readlink(path)
-		if err != nil {
-			return "", err
-		}
-		if !filepath.IsAbs(target) {
-			dir, err := realpath.Eval(filepath.Dir(path))
-			if err != nil {
-				return "", err
-			}
-			target = filepath.Join(dir, target)
-		}
-		if _, err := os.Stat(filepath.Dir(target)); err != nil {
-			return "", fmt.Errorf("%s is a link to %s, and the folder of that file does not exist; make the folder, or remove the link", path, target)
-		}
-		path = target
-	}
-	return "", fmt.Errorf("%s has too many links", path)
+		return nil
+	})
 }
 
 // editSettings returns data, the content of the settings file at path,

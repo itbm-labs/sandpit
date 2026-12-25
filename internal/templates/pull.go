@@ -152,9 +152,6 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 	if !validHash(h) {
 		return nil, fmt.Errorf("pull %s: invalid manifest digest %q", src.norm, h.String())
 	}
-	if src.digest != "" && src.digest != h.String() {
-		return nil, fmt.Errorf("pull %s: the manifest has digest %s", src.norm, h)
-	}
 	emit("resolved " + src.norm + " to " + h.String())
 	if src.kind == kindArchive {
 		src.tags = archiveTags(src.path)
@@ -393,11 +390,18 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
+	seen := map[v1.Hash]bool{}
 	for i, l := range layers {
 		p, err := s.blobPath(l.Digest)
 		if err != nil {
 			return err
 		}
+		// An image can have the same layer more than one time, for example an
+		// empty layer.
+		if seen[l.Digest] {
+			continue
+		}
+		seen[l.Digest] = true
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() == l.Size {
 			continue
 		}
@@ -496,7 +500,11 @@ func (s *store) writeBlob(ctx context.Context, h v1.Hash, size int64, open func(
 		return err
 	}
 	if err := os.Rename(tmp, p); err != nil {
-		return err
+		// On Windows, the rename fails while another writer of the same blob
+		// does its rename. The file of that writer has the same digest.
+		if fi, serr := os.Stat(p); serr != nil || !fi.Mode().IsRegular() || fi.Size() != n {
+			return err
+		}
 	}
 	syncDir(dir)
 	return nil

@@ -4,7 +4,8 @@
 // On Linux and macOS, the socket is sandpitd.sock in the runtime folder:
 // $SANDPIT_RUNTIME_DIR, else $XDG_RUNTIME_DIR/sandpit, else
 // /run/user/<uid>/sandpit when /run/user/<uid> is a folder of the user,
-// else $TMPDIR/sandpit-<uid> (/tmp/sandpit-<uid> with no TMPDIR).
+// else ~/.sandpit/run on macOS (if the socket paths are not too long), else
+// $TMPDIR/sandpit-<uid> (/tmp/sandpit-<uid> with no TMPDIR).
 //
 // On Windows, the socket is the named pipe of pipeName for the user and
 // the runtime folder: $SANDPIT_RUNTIME_DIR, else %LOCALAPPDATA%\sandpit\run
@@ -91,6 +92,22 @@ export function windowsRuntimeDir(local: string): string {
   return `${base}\\sp`;
 }
 
+// The largest length of a Unix socket path on macOS.
+const maxMacSocketPath = 103;
+
+/**
+ * macRuntimeDir returns the default runtime folder on macOS for the home
+ * folder home: home/.sandpit/run. It returns "" when home is empty, or when
+ * the sockets of a sandbox in the folder would be too long.
+ */
+export function macRuntimeDir(home: string): string {
+  if (home === "") {
+    return "";
+  }
+  const dir = posix.join(home, ".sandpit", "run");
+  return Buffer.byteLength(dir) + sandboxSocketRoom <= maxMacSocketPath ? dir : "";
+}
+
 /**
  * runtimeDir returns the runtime folder of the local daemon. It does not
  * check the folder: see checkRuntimeDir.
@@ -119,6 +136,12 @@ export function runtimeDir(o: PathEnv = {}): string {
   const login = loginRuntimeDir(uid);
   if (login !== "") {
     return posix.join(login, "sandpit");
+  }
+  if (platform === "darwin") {
+    const mac = macRuntimeDir(env.HOME ?? "");
+    if (mac !== "") {
+      return mac;
+    }
   }
   return posix.join(env.TMPDIR || "/tmp", `sandpit-${uid}`);
 }

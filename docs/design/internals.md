@@ -53,7 +53,6 @@ missing for a technical reason, so read this list before you add one:
   in the disk of the VM. The error tells the user to start the sandbox.
 - **The copy of Git commits out of a review sandbox.** Apply never writes
   `.git`. Use clone mode for commits.
-- **The CPU use and the memory use** on the vz and openvmm backends.
 - **A Task Scheduler start-up task on Windows.** The service of the daemon
   on Windows is a value in the Run key of the user.
 - **The released GTK 3 (WebKit2GTK 4.1) build** of the desktop app.
@@ -81,7 +80,7 @@ self-hosted runner or a person on a real host tests these parts:
 | Part | Test |
 | --- | --- |
 | The libkrun backend, which needs `/dev/kvm` | The `kvm-smoke` job of `guest.yml` boots the guest kernel with a test init. It also runs `TestKVMReviewOverlay` and `TestKVMExportVM`. The `e2e-libkrun` job of `ci.yml` runs the whole end-to-end suite. |
-| The vz backend | The `macos` job of `ci.yml` builds it, signs and probes the helper, and runs the unit tests of the macOS code. The GitHub macOS runners have no nested virtualisation, so only `e2e-vz.yml` on a self-hosted Mac boots a vz VM. |
+| The vz backend | The `macos` job of `ci.yml` builds it, signs and probes the helper, and runs the unit tests of the macOS code. `e2e-vz.yml` boots vz VMs on the Intel macOS runners of GitHub. The Apple silicon runners have no nested virtualisation, so Apple silicon needs a self-hosted Mac. |
 | The openvmm backend, which needs the Windows Hypervisor Platform | The `windows` job of `ci.yml` runs the unit tests of the Windows code on GitHub runners, which have no WHP. `e2e-openvmm.yml` boots the backend on a self-hosted runner. |
 | Kits, MCP helpers and the move of a disk image on a microVM backend | The end-to-end jobs above run `TestKit*`, `TestMove*` and `TestMCPGatewayStdio`. The `kit-tck-microvm` job of `kits.yml` runs the kit conformance suite on a self-hosted KVM runner. |
 | The Windows parts: the remote named pipe, the owner checks of the organisation folder with access lists, the plug-in transport over TCP, and the named pipe transports of the SDKs | The `windows` job of `ci.yml`. |
@@ -152,6 +151,8 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
 <data>/daemon-id        ID of the daemon; it stays after a restart
+<data>/layout.json      layout version of the data folder, and the version of the
+                        last daemon that used it
 <data>/volumes/  <data>/host-mounts/
                         kit volumes and host-mount folders; they stay when the sandbox goes
 <data>/plugins/         sockets of the driver plug-ins, <name>.log and <name>.log.1
@@ -167,6 +168,7 @@ their job object, and Windows ends the job when the daemon ends.
                         upper and work folders of the review overlay (gVisor)
   docker/               /var/lib/docker of the guest (Docker on)
   shadow/<n>/           shadow folders
+  helper.lock           lock and process ID of the running helper (not on Windows)
   guest-files/          config.json, ca.pem, resolv.conf, hosts and
                         review-prune.json (driver writes)
 <state>/sandboxes/<id>/
@@ -222,12 +224,16 @@ One daemon owns these folders. At start, `daemon.acquireInstance` takes a
 `flock` on `<runtime>/sandpitd.pid` (it opens the path again when a stopping
 daemon removed the file between the open and the lock) and on
 `sandpitd.lock` in the config, data and state folders. A runtime folder of
-another `XDG_RUNTIME_DIR` does not hide a second daemon: the lock of the data
-folder stops it. `paths.CheckRuntimeDir` refuses a runtime folder that is a
-symbolic link, belongs to another user or that others can write to; the
-daemon (`Ensure`) and the SDK (for the local daemon) call it. The SDK also
-reads `SO_PEERCRED` of the socket and refuses a server of another user
-(root passes).
+another `XDG_RUNTIME_DIR` does not hide a second daemon: the lock of the
+data folder stops it. The start and the stop of the daemon in the CLI
+(`app.startDaemon` and `app.stopDaemon`) read the lock file of the data
+folder to find such a daemon (`internal/cli/daemon_other.go`). A stop ends it
+only when its runtime folder was the default of an earlier version
+(`paths.Paths.Earlier`). `paths.CheckRuntimeDir` refuses a runtime
+folder that is a symbolic link, belongs to another user or that others can
+write to; the daemon (`Ensure`) and the SDK (for the local daemon) call it.
+The SDK also reads `SO_PEERCRED` of the socket and refuses a server of
+another user (root passes).
 
 Each command of the CLI that needs the local daemon starts it when no
 process listens on the socket (`app.readyLocal`). `app.startDaemon` holds
@@ -272,6 +278,32 @@ daemon makes `vmm.log` again with `O_EXCL` at each start. It opens
 `helper.pid`, `guest.pid` and `vmm.log` with `O_NOFOLLOW|O_NONBLOCK`, and
 reads only a regular file (package `backend/helperproc`). The helper reads
 the runsc state in the same way.
+
+One helper owns the disk of a sandbox. At start, the helper takes a `flock`
+on `helper.lock` in the data folder and writes its process ID to it
+(`vmmconf.LockData`); a second helper waits for 3 seconds, and then it
+stops. When a helper ends by itself, it clears the process ID first and then
+removes `helper.pid`. On a file system with no `flock`, the helper logs a
+warning and runs with the process ID only. Before a start or a removal, the
+driver waits until no process has the lock (`vmmconf.WaitUnlocked`). When
+the lock stays, the error `vmmconf.LockedError` names the process.
+
+The driver finds the running helper with `helperproc.Search`. It reads
+`helper.pid`, `helper.lock` and the PID files in the runtime folders of
+earlier versions (`paths.Paths.Earlier`), and compares each process ID with
+the command line of the process. There are two special cases:
+
+- The helper has another runtime folder than the daemon, because
+  `XDG_RUNTIME_DIR` changed or because an update changed the default
+  folder. The driver reads the folder from the command line of the helper
+  and uses the sockets there. The sandbox keeps running. The driver does not
+  use a folder that another user can change.
+- The runtime files are gone, for example because the system cleaned
+  `/tmp`. The driver sets `Status.Unreachable`. The sockets are gone too, so
+  no new daemon can connect to that helper. The manager stops it, and the
+  next start works (`stopUnreachable`). At the start of the daemon, this
+  occurs in the background (`recoverUnreachable`): the API does not wait for
+  it.
 
 ## Names and scopes
 
@@ -365,12 +397,159 @@ the runsc state in the same way.
         runsc processes through pidfds that it opened before the jail.
       - `sandpit-vmm` is a cgo build, so the jail uses libpsx to apply the
         changes on all threads. Landlock thus also allows to read the
-        folder `/proc/<pid>/task`: libpsx lists the threads there.
+        folder `/proc/<pid>/task`: libpsx lists the threads there. The
+        helper holds that folder open until the jail is complete. Else the
+        kernel can drop it from its cache, and the Landlock rule does not
+        hold for the new inode of the folder.
    5. Exits when runsc exits, and removes the runsc state.
 6. After the start, the manager opens the sessions with the helper and the
    guest (see "Sessions with the helper and the guest"). Then it opens the
    published ports, the SSH agent loop and the file event loop of the
    sandbox, when they apply.
+
+## Crash recovery
+
+The daemon can stop at each point of an operation: a crash, `kill -9`, or a
+loss of power. The state file of a sandbox (`sandbox.json`) must always tell
+the next daemon what to do. The rules are:
+
+- Each sandbox is in the list. No operation leaves a folder that the user
+  cannot see.
+- A sandbox that is not complete does not start.
+- A retry of the command that stopped works.
+- An operation leaves no data after its retry, or after a remove.
+
+The state file goes to the disk with `internal/atomicfile`: a new file, an
+fsync, a rename, and an fsync of the folder. So a crash leaves the old state
+or the new state, never a part.
+
+### The repair marker
+
+`Sandbox.Repair` tells what a sandbox needs before it can start
+(`internal/sandbox/repair.go`). An operation writes the marker before its
+first step that it cannot take back, and removes it at its end. A stop
+between these points leaves the marker. When the manager loads a sandbox
+with a marker, it gives the sandbox the state `error`.
+
+The operation fails when it cannot write the state file with no marker, for
+example because the disk is full (`dropMarker`). The next daemon trusts the
+file, and it would remove a complete import. So an import never reports
+success before the file is right, and a move keeps the source sandbox.
+
+| Marker | Written by | The way out |
+| --- | --- | --- |
+| `create` | A create, with the first state file. | The next create with the same key, or with the same name, makes the sandbox complete (`runRepair`). It removes the parts of the root disk and the kit data of the first create, and keeps the ID and the name. |
+| `recreate` | A recreate, before the reset of the root disk. | Another recreate. When the marker cannot go to the disk, the recreate stops, and the root disk does not change. |
+| `remove` | A remove, before it removes the policy rules; and an import, with the first state file. | Another remove. The manager removes an import that did not end by itself, because its bundle is gone. |
+| `state-file` | Never on the disk: the manager cannot read the state file. | `sandpit rm -f ID`. |
+
+`checkRepair` refuses a start, a save, an export and a create of a sandbox
+with a marker. When the manager finds a sandbox in the state `creating` with
+a template digest, only the last step of the create is open. The manager
+then ends the create itself, in the background.
+
+`Sandbox.StartAgain` marks a sandbox that a save (`--stop`) or a recreate
+stopped. The next daemon starts it again, one time. When the sandbox runs
+already, the next daemon removes the mark. When the helper runs with no
+runtime files, the next daemon stops the helper first (`recoverUnreachable`).
+
+### The load of the sandboxes
+
+The API of the daemon answers after the manager loaded each sandbox. So the
+load must not wait for a guest, a pull or a stop: one guest that hangs would
+stop each command of the user. The manager opens the sessions of a running
+sandbox with no wait (`openRuntime`). Then it waits for the guests and the
+published ports of all sandboxes together, for at most 1 second
+(`loadWait`). The end of a create, the end of a start (`resumeStart`) and
+the end of a stop (`resumeStop`) run in the background, under the operation
+lock of the sandbox.
+
+A sandbox with the state `stopping` whose helper still runs does not go back
+to `running`: its guest can have the shutdown request already. The manager
+finishes the stop.
+
+### Faults in the daemon
+
+A panic in an operation does not end the daemon, because the daemon carries
+the network of all sandboxes. `callOp` writes the stack to the daemon log and
+fails the operation. When the operation left its sandbox between two states,
+the sandbox gets the state `error`, with a repair marker when it needs one.
+An operation gives its operation lock free with a `defer`, so the next
+operation works. When the panic left a lock of the manager held, the daemon
+cannot go on. Then the panic ends the daemon, and the next daemon recovers
+the sandboxes.
+
+### State files that cannot be read
+
+The manager lists a sandbox whose state file it cannot read
+(`internal/sandbox/unreadable.go`). It never writes that file, because a
+newer version or a person can still read it. It keeps the templates while it
+does not know which template such a sandbox uses. It reads the name also
+from a file that is damaged or cut (`readLoose`), because the policy rules
+and the secrets have that name. When it finds no name, a forced remove gives
+a warning with the names that have rules or secrets, but no sandbox. A folder
+with no state file whose helper runs is in the list too. A folder with no
+state file and no helper is left over, and the manager removes it.
+
+### Left-over files
+
+At its start, the daemon removes the files that a killed daemon left and that
+belong to no sandbox (`internal/daemon/leftovers.go`): the test folders of
+the backend checks, and the temporary files of atomic writes in the config,
+data, state and template folders. A file goes only when it is older than 10
+minutes, because the CLI writes files in the same folders. The template
+store, the registry mirror and the imports remove the temporary files of
+their downloads.
+
+### The data folder of a newer version
+
+A user can install an earlier version of Sandpit again. The daemon must then
+not damage the data of the newer version.
+
+- Each state file has a version. A daemon does not start with a store (for
+  example the secrets, the tokens or the template index) that has a newer
+  version. It lists a sandbox with a newer state file, and does not change
+  the file.
+- `<data>/layout.json` has the version of the layout of the whole folder
+  (`dataLayout` in `internal/daemon/datalayout.go`). A daemon does not start
+  when the layout is newer than the layout that it knows. The error names
+  the version of the last daemon that used the folder. Increase
+  `dataLayout` only when a change would make an earlier daemon damage the
+  folder.
+
+The lock files of the folders (`sandpitd.lock`) use `flock`, so the kernel
+frees the locks when the daemon ends, also after `kill -9`. A lock file that
+stays is no error, and nobody must remove it.
+
+### The crash tests
+
+`internal/sandbox/crash_test.go` checks the rules at each point of a create,
+a start, a stop, a recreate, a remove, a save with `--stop` and an import. A
+recorder copies the folders of the daemon after each write of a state file
+(`manager.stateWrite`), after each change of a secret, before and after each
+driver call, and in the kit phases. Each copy is what a kill of the daemon at
+that point leaves. The test opens a new manager on each copy, checks the
+rules, and gives the command again. It does the same for each point of the
+recovery. For a create, an import and a recreate, it also lets the last write
+of the state file fail. When you add a step to an operation, these tests check it with no
+change. When you add an operation that changes a sandbox, add a `crashTest`
+for it.
+
+### The clock of the host
+
+The clock of the host can jump: the computer sleeps, or it gets the time
+from the network after the daemon starts. The rules are:
+
+- A time limit, a rate limit and the age of an operation use the monotonic
+  clock of Go. Do not call `UTC()` before such a comparison: it removes the
+  monotonic reading.
+- The end of an OAuth token, of a certificate and of an organisation policy
+  uses the clock of the host, because another computer gives the time.
+- A clock before `clockFloor` (`internal/ca`) is wrong for sure. The daemon
+  then does not replace a CA certificate that is not valid yet, and it makes
+  a new certificate that is valid also after the clock is right.
+- The CA certificate cache makes a new leaf certificate when the clock went
+  back to a time before the start of the old one.
 
 ## OCI spec
 
@@ -662,7 +841,8 @@ guest agent answers "unknown operation".
 The hello and health answers also have the CPU time of the guest since its
 boot (`cpu_nanos`, from `/proc/stat`). The daemon uses it for the idle
 timeout and the automatic removal when the helper cannot measure the CPU
-time on the host (the vz and openvmm backends).
+time on the host (the vz and openvmm backends), and the `stats` call of the
+guest does not tell it.
 
 The daemon uses an optional call only when hello lists its feature. It
 also treats "unknown operation" as an old guest. For an old guest, the hint
@@ -747,6 +927,15 @@ still work.
 The source NAT makes the traffic of the containers leave the guest with the
 guest address. The gateway, the policy and the policy log treat it as
 traffic of the sandbox. The rules are only in the guest kernel.
+
+## Guest clock
+
+The clock of a microVM stops while the host sleeps. A guest agent with the
+feature `clock` takes the call `clock.set` with the time of the host. The
+manager sends it after the guest connects, once each minute, and in 5 seconds
+after a jump of the host clock (`internal/sandbox/clock.go`). The guest agent
+sets its clock only when the difference is more than one second. On gVisor
+the guest uses the clock of the host, so its agent does not have the feature.
 
 ## Published ports
 
@@ -1415,7 +1604,8 @@ its root file system. The user guide is
 
 - A running sandbox gives a conflict. With `--stop`, the manager stops the
   sandbox first, and starts it again after the save. A failed restart is a
-  warning; the new template stays.
+  warning; the new template stays. When the daemon stops during the save,
+  the next daemon starts the sandbox again (see "Crash recovery").
 - The driver writes the layer (`backend.ChangeExporter`). The gVisor
   driver reads the upper layer of the root overlay on the host
   (`overlay.WriteLayer`): as root in the daemon process with the
@@ -1560,13 +1750,16 @@ is [Templates](../templates.md).
   `cpu_usage_ns`. The source (`CPUSource`) is `cgroup` (`usage_usec` of
   `cpu.stat`, or `cpuacct.usage` of cgroup v1), `proc` (the sandbox
   processes in `/proc`) or `rusage` (the libkrun helper, which runs the
-  virtual CPUs). The vz and openvmm helpers report no CPU time.
+  virtual CPUs). The vz and openvmm helpers report no
+  CPU time and no memory, and the manager asks the guest agent.
 - Package `service` installs and controls the daemon as a service of the
   user: the systemd user unit `sandpitd.service` on Linux, the launchd
   agent `io.github.itbm-labs.sandpit.sandpitd` on macOS, and the value
   `Sandpit Daemon` in the Run key of the user (HKCU) on Windows. The unit
   has `KillMode=process`, and the agent has `AbandonProcessGroup`, so a
-  stop of the service never stops the sandboxes. The kinds `startup`
+  stop of the service never stops the sandboxes. On a Mac where the user
+  has no graphical session, for example over SSH, the agent gets the
+  session type `Background` and the launchd domain `user/<uid>`. The kinds `startup`
   (Windows) and `process` (no service manager) cannot stop the daemon, so
   their stop uses the shutdown call. Package `service` never installs the
   service for root.
@@ -1760,7 +1953,9 @@ folders. Stage 0:
    disk on the Docker folder, mounts the shares in path-depth order
    (`/run/sandbox/source`, then the workspace), and binds the shadow folders
    of the read-write disk. A mount point in a share must not be a link or
-   be under one.
+   be under one. A share with `agent_owner` (vz) gets the mount options
+   `uid` and `gid` of the agent user (see
+   [The vz helper](#the-vz-helper-and-its-seatbelt-profile)).
 6. Copies the boot files into a read-only tmpfs on `/.sandpit`.
 7. Configures `eth0` as `192.168.127.2/30` through rtnetlink, and listens on
    vsock port 1024. With OpenVMM, the network goes over vsock:
@@ -1804,14 +1999,15 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
 
 - `Options.LibDir` is the folder of the files of the release. The daemon
   gives the folder of `sandpitd`, `lib/sandpit` in it or `../lib/sandpit`:
-  the first one that has `libkrun.so.1` (Linux) or `Image` (macOS).
-  Without one, the driver uses `/usr/lib/sandpit`. On Windows, the folder
-  is `..\lib`, `lib` or the folder of `sandpitd.exe` (see
-  [Windows](#windows)).
+  the first one that has `libkrun.so.1` (Linux), or on macOS the kernel:
+  `Image` on Apple silicon or `bzImage` on an Intel Mac. Without one, the
+  driver uses `/usr/lib/sandpit`. On Windows, the folder is `..\lib`,
+  `lib` or the folder of `sandpitd.exe` (see [Windows](#windows)).
 - On Linux, it finds libkrun at `microvm.libkrun_path`, else
   `LibDir/libkrun.so.1`, and the guest kernel at `microvm.kernel_path`,
   else `LibDir/libkrunfw.so.5`. On macOS, the guest kernel is
-  `microvm.kernel_path`, else `LibDir/Image`. `mke2fs` is
+  `microvm.kernel_path`, else `LibDir/Image` on Apple silicon or
+  `LibDir/bzImage` on an Intel Mac. `mke2fs` is
   `LibDir/guest/<arch>/mke2fs`. It finds `sandpit-vmm` and `sandpit-init`
   next to the daemon, then in `PATH`, then in `LibDir`. On Windows, the
   guest kernel is `microvm.kernel_path`, else
@@ -1840,9 +2036,9 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
 - `Check` on Linux reports the kernel, KVM, the binaries, the libraries,
   the probe (`sandpit-vmm probe --krun`) and the Landlock ABI. Its limited
   features are `file-ownership` and `helper-jail`.
-- `Check` on macOS checks Apple silicon and macOS 13 or later, the
-  binaries, that `sandpit-init` and `mke2fs` are Linux arm64 programs, and
-  that the kernel is an uncompressed arm64 `Image`. Then it runs
+- `Check` on macOS checks macOS 13 or later, the binaries, that
+  `sandpit-init` and `mke2fs` are Linux programs for the architecture of
+  the Mac, and the format of the kernel (`Image` or `bzImage`). Then it runs
   `sandpit-vmm vz --probe --dir <dir> --kernel <file>`. The probe checks
   the entitlement, validates a test VM and applies the Seatbelt profile to
   itself. Each problem of the reason tells the user what to do.
@@ -1865,8 +2061,11 @@ An ad hoc signature works.
 - The VM gets the disks, the boot share and the shares (virtio-fs), a
   file-handle network card on a `SOCK_DGRAM` socket pair for the
   user-space network stack (`netstack.LinkDgram`), the `hvc0` console,
-  vsock, entropy and a memory balloon. The guest kernel is the arm64
-  `Image`, and the helper copies `sandpit-init` into the boot share.
+  vsock, entropy and a memory balloon. The guest kernel is `Image` on
+  Apple silicon and `bzImage` on Intel, and the helper copies
+  `sandpit-init` into the boot share. The disks use the cache mode
+  `Cached`: with the automatic mode, a guest on Apple silicon can get a
+  damaged file system.
 - The helper listens on the agent socket itself, and sends each
   connection to the vsock port of the guest agent.
 - After the VM starts, the helper applies a Seatbelt profile
@@ -1876,12 +2075,22 @@ An ad hoc signature works.
   of the folders of the sandbox. Only then does it serve the daemon, the
   agent socket and the network stack. Before the profile, the helper has
   the network of the user, because macOS has no network namespaces.
+- The virtio-fs server of Virtualization.framework reports the calling user
+  as the owner of each file: root sees files of root, and the agent sees
+  files of the agent. The kernel keeps the first answer, so the owner of a
+  file was a matter of chance. The kernel patch
+  `packaging/guest/patches/0001-virtiofs-add-uid-and-gid-mount-options.patch`
+  adds the mount options `uid` and `gid`, and stage 0 gives them the IDs of
+  the agent user. With an `sbx@1` kit, stage 0 gives them the IDs of the
+  image user, which it finds in `/etc/passwd` of the new root. With an older
+  kernel, stage 0 mounts the share with no options.
 - The process of Virtualization.framework serves the virtio-fs shares.
   macOS can ask for permission (TCC) for a workspace in Documents,
   Desktop, Downloads or iCloud Drive.
-- `OpStats` reports no memory: the memory of the guest is in the process
-  of Virtualization.framework. `OpShutdown` and `SIGTERM` stop the VM from
-  the host.
+- `OpStats` reports no memory and no CPU time: the guest is in the process
+  of Virtualization.framework. The manager then asks the guest agent
+  (`guestproto.OpStats`, `internal/sandbox/guest_stats.go`). `OpShutdown`
+  and `SIGTERM` stop the VM from the host.
 - `helperproc` finds a helper with `kern.procargs2` (`IsHelper`), and
   dials its socket with a check of `LOCAL_PEERCRED`
   (`DialUnixNoFollow`). `peercred` uses `LOCAL_PEERCRED` and
@@ -1892,8 +2101,8 @@ An ad hoc signature works.
 The binding to Virtualization.framework has the build constraint
 `darwin && cgo`. The rest of the helper is portable Unix code, so its
 tests run on Linux with a fake VMM. `sandpit-init` and the guest agent
-build only for Linux (`GOOS=linux GOARCH=arm64` for macOS), so that
-`GOOS=darwin go vet ./...` passes.
+build only for Linux (`GOOS=linux` with the architecture of the Mac), so
+that `GOOS=darwin go vet ./...` passes.
 
 ### Guest artefacts
 
@@ -1919,13 +2128,15 @@ guest kernel in the libkrun helper with a test init
 `/usr/lib/sandpit`, with the GPL source archive of
 `packaging/guest/build-source.sh`.
 
-The macOS layout puts `sandpit`, `sandpitd`, `sandpit-vmm`, `sandpit-init`
-and `git-remote-sandpit` in one folder, the kernel in `lib/sandpit/Image`
-and `mke2fs` in `lib/sandpit/guest/arm64/mke2fs`. The `darwin` job of
-`release.yml` makes this tarball, but it is off (repository variable
-`SANDPIT_RELEASE_DARWIN`) until `e2e-vz.yml` passes. The job builds
-`sandpitd` and `sandpit-vmm` with cgo, so the release has the FSEvents
-source. `NOTICE` lists Code-Hex/vz and Code-Hex/go-infinity-channel (both
+The macOS layout puts `sandpit`, `sandpitd`, `sandpit-vmm`,
+`sandpit-init`, the credential helpers and `git-remote-sandpit` in one
+folder, the kernel in `lib/sandpit` (`Image` on Apple silicon, `bzImage` on
+Intel) and `mke2fs` in `lib/sandpit/guest/<arch>/mke2fs`.
+`packaging/macos/build-tarball.sh` makes this layout and the tarball.
+`e2e-vz.yml` tests the same files. The `darwin` job of `release.yml` is off
+(repository variable `SANDPIT_RELEASE_DARWIN`) until `e2e-vz.yml` passes.
+The script builds `sandpitd` and `sandpit-vmm` with cgo, so the release has
+the FSEvents source. `NOTICE` lists Code-Hex/vz and Code-Hex/go-infinity-channel (both
 MIT), which the darwin build of `sandpit-vmm` links.
 
 `packaging/windows/build-openvmm.ps1` builds `openvmm.exe` from the pinned
@@ -2137,6 +2348,13 @@ runtime phase and step 4. A recreate sets the phase back, so the install
 runs again. Each step sends a `kit.phase` event when it starts and when it
 ends. A step that fails stops the sandbox, which gets the error state. The
 hooks of a kit always run in the guest, never on the host.
+
+The sandbox has the state `starting` until step 4 ends. A stop or a forced
+remove ends the context of the steps (`bootContext`). A daemon that stops
+during the steps leaves the sandbox running in the state `starting`, and
+the next daemon goes on (`resumeStart`). It calls the steps again: the
+guest agent keeps the results of `kit.install` and `kit.start` for one
+boot, and a second call waits for the first one.
 
 The policy engine applies only the kit rules of the current phase
 (`Engine.SetKitRules` and `SetKitPhase`, see `internal/policy/kit.go`).
@@ -2955,7 +3173,9 @@ the same rule:
 - The tests of `internal/vmm/vz` use a fake VMM, so they also run on
   Linux. The `macos` job runs them on macOS, with the Seatbelt profile in
   a child process. `e2e-vz.yml` runs the end-to-end tests with
-  `SANDPIT_E2E_BACKEND=vz` on a self-hosted Mac.
+  `SANDPIT_E2E_BACKEND=vz` in small groups on Intel macOS runners, or on a
+  self-hosted Mac (see
+  [The end-to-end tests on a Mac](../dev/testing.md#the-end-to-end-tests-on-a-mac)).
 - `TestKVMReviewOverlay` and `TestKVMExportVM` (package
   `backend/microvm`) boot libkrun VMs for the review overlay and the
   export VM. They run only with `SANDPIT_TEST_KVM_SMOKE=1` and the real

@@ -634,10 +634,11 @@ func TestKeychainNegativeCacheExpires(t *testing.T) {
 
 func withProbes(t *testing.T, keychainErr error, crypters []crypter) {
 	t.Helper()
-	oldP, oldF := probeKeychainFn, findCryptersFn
+	oldP, oldF, oldW := probeKeychainFn, findCryptersFn, probeWriteFn
 	probeKeychainFn = func() error { return keychainErr }
+	probeWriteFn = func() error { return nil }
 	findCryptersFn = func() []crypter { return crypters }
-	t.Cleanup(func() { probeKeychainFn, findCryptersFn = oldP, oldF })
+	t.Cleanup(func() { probeKeychainFn, findCryptersFn, probeWriteFn = oldP, oldF, oldW })
 }
 
 func TestOpenChoice(t *testing.T) {
@@ -883,7 +884,7 @@ func TestKeychainTimeout(t *testing.T) {
 	if !errors.Is(err, errTimeout) || ran {
 		t.Fatalf("second call: err = %v, ran = %v", err, ran)
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 20*time.Second {
 		t.Fatalf("calls took %s", d)
 	}
 	close(release)

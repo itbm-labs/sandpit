@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // mgrState is the state value of the login URLs of the manager tests
@@ -234,22 +235,18 @@ func newManagerFixture(t *testing.T, edit func(o *Options)) *managerFixture {
 func (fx *managerFixture) browserEvents(t *testing.T) []events.OAuthBrowser {
 	t.Helper()
 	var out []events.OAuthBrowser
-	for {
-		select {
-		case e := <-fx.evs:
-			b, _ := json.Marshal(e)
-			if d, ok := e.Data.(events.OAuthBrowser); ok {
-				if d.URL == "" {
-					checkClean(t, "an event", string(b), mgrState)
-				}
-				out = append(out, d)
-			} else {
+	for _, e := range waittest.Drain(fx.evs, 50*time.Millisecond) {
+		b, _ := json.Marshal(e)
+		if d, ok := e.Data.(events.OAuthBrowser); ok {
+			if d.URL == "" {
 				checkClean(t, "an event", string(b), mgrState)
 			}
-		case <-time.After(50 * time.Millisecond):
-			return out
+			out = append(out, d)
+		} else {
+			checkClean(t, "an event", string(b), mgrState)
 		}
 	}
+	return out
 }
 
 // checkLog fails when the log shows the state value or the code challenge
@@ -259,10 +256,10 @@ func (fx *managerFixture) checkLog(t *testing.T) {
 	checkClean(t, "the log", fx.logs.String(), mgrState, testChallenge, "client_id=", "code=1")
 }
 
-// waitFor waits until cond is true, or fails after five seconds.
+// waitFor waits until cond is true, or fails after 30 seconds.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)

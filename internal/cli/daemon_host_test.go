@@ -47,5 +47,5 @@ func TestDaemonStartStopOtherHost(t *testing.T) {
 		return "", nil
 	}
 	h.probes = host.probes(t)
-	h.mustRun(0, "--host", "unix://"+h.paths.Socket(), "daemon", "stop")
+	h.mustRun(0, "--host", socketHost(h.paths.Socket()), "daemon", "stop")
 }

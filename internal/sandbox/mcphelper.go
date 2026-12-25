@@ -723,18 +723,18 @@ func (m *manager) ensureHelper(ctx context.Context, parentKey string, srv mcpdef
 		if xerr := m.checkGone(pe); xerr != nil {
 			return "", xerr
 		}
-		if cur.State != StateRunning {
-			return "", newError(CodeConflict, "Start the sandbox first: sandpit start "+cur.Name,
-				"sandbox %s does not run, so its MCP server %s cannot start", cur.Name, srv.Name)
+		if xerr := m.checkHelperParent(pe, cur, srv.Name); xerr != nil {
+			return "", xerr
 		}
 		he := m.findHelper(parent.ID, srv.Name)
 		if he == nil {
 			return m.createHelper(ctx, cur, plan)
 		}
 		hsb, _ := m.snapshot(he)
-		if !sameHelper(hsb.Helper, plan.info) || hsb.State == StateRemoving {
-			// The definition changed: the helper goes, and a new helper
-			// comes in the next pass.
+		if !sameHelper(hsb.Helper, plan.info) || hsb.State == StateRemoving || hsb.State == StateError && hsb.Repair != "" {
+			// The definition changed, or the helper cannot start before a
+			// repair (repair.go): the helper goes, and a new helper comes
+			// in the next pass.
 			if err := m.removeHelper(ctx, hsb); err != nil {
 				return "", err
 			}
@@ -743,6 +743,24 @@ func (m *manager) ensureHelper(ctx context.Context, parentKey string, srv mcpdef
 		return m.startHelper(ctx, he, hsb, plan.timeout)
 	}
 	return "", newError(CodeConflict, "Try again.", "the helper sandbox of the MCP server %s for sandbox %s changed during the request", srv.Name, parent.Name)
+}
+
+// checkHelperParent refuses to start the MCP server server for the sandbox
+// sb of e when no process of its guest can use it. A hook of a kit can use
+// it, before the sandbox has the state running (guestServes).
+func (m *manager) checkHelperParent(e *entry, sb *Sandbox, server string) *Error {
+	if sb.State == StateRunning {
+		return nil
+	}
+	if _, xerr := m.guestRuntime(e); xerr == nil {
+		return nil
+	}
+	if sb.State == StateStarting {
+		return newError(CodeConflict, "Wait for the start of the sandbox, then try again.",
+			"sandbox %s does not run yet, so its MCP server %s cannot start", sb.Name, server)
+	}
+	return newError(CodeConflict, "Start the sandbox first: sandpit start "+sb.Name,
+		"sandbox %s does not run, so its MCP server %s cannot start", sb.Name, server)
 }
 
 // sameHelper tells if a helper is the helper of a plan.
@@ -808,7 +826,7 @@ func (m *manager) startHelper(ctx context.Context, e *entry, sb *Sandbox, timeou
 
 // removeHelper removes a helper with force and waits for the remove.
 func (m *manager) removeHelper(ctx context.Context, sb *Sandbox) error {
-	m.log.Info("removing an MCP helper sandbox for a changed definition", "sandbox", sb.Name)
+	m.log.Info("removing an MCP helper sandbox to make it again", "sandbox", sb.Name)
 	op, err := m.remove(ctx, sb.ID, true)
 	if err != nil {
 		if xerr := asError(err, CodeInternal); xerr.Code == CodeNotFound {

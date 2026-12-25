@@ -462,7 +462,7 @@ func TestSetKeyAtTheSameTime(t *testing.T) {
 	if len(s.Agents) != n*rounds {
 		t.Errorf("the file has %d of %d changes", len(s.Agents), n*rounds)
 	}
-	if l, _ := filepath.Glob(p + ".*"); len(l) != 0 {
+	if l, _ := filepath.Glob(filepath.Join(filepath.Dir(p), ".*.tmp-*")); len(l) != 0 {
 		t.Errorf("temporary files stay: %v", l)
 	}
 }

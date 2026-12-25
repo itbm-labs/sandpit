@@ -104,6 +104,7 @@ from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
 from .mount import Mount
 from .network_connection import NetworkConnection
+from .network_log_info import NetworkLogInfo
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
 from .operation import Operation
@@ -178,6 +179,7 @@ from .sandbox_log_source import SandboxLogSource
 from .sandbox_mcp import SandboxMcp
 from .sandbox_pending import SandboxPending
 from .sandbox_recreate import SandboxRecreate
+from .sandbox_repair import SandboxRepair
 from .sandbox_state import SandboxState
 from .sandbox_update import SandboxUpdate
 from .sandbox_update_env import SandboxUpdateEnv
@@ -344,6 +346,7 @@ __all__ = (
     "MirrorInfo",
     "Mount",
     "NetworkConnection",
+    "NetworkLogInfo",
     "NetworkRecord",
     "NetworkRecordDecision",
     "Operation",
@@ -418,6 +421,7 @@ __all__ = (
     "SandboxMcp",
     "SandboxPending",
     "SandboxRecreate",
+    "SandboxRepair",
     "SandboxState",
     "SandboxUpdate",
     "SandboxUpdateEnv",

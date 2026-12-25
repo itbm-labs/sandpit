@@ -9,7 +9,8 @@ agents can use this API to control sandboxes.
 
 - On Linux and macOS, the API is HTTP with JSON over a Unix socket. The
   default socket is `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`, for example
-  `/run/user/1000/sandpit/sandpitd.sock`.
+  `/run/user/1000/sandpit/sandpitd.sock`. On macOS, it is
+  `~/.sandpit/run/sandpitd.sock`.
 - The socket has mode 0600. The daemon also checks the peer credentials of
   each connection. It accepts only processes of the same user, and root.
 - The Go SDK and the CLI check the peer credentials of the socket too. They
@@ -178,6 +179,12 @@ Set a variable for the socket:
 
 ```console
 $ SOCK="$XDG_RUNTIME_DIR/sandpit/sandpitd.sock"
+```
+
+On macOS, use this command:
+
+```console
+$ SOCK="$HOME/.sandpit/run/sandpitd.sock"
 ```
 
 Check that the daemon works:
@@ -499,6 +506,8 @@ A sandbox object has these fields, and others:
 | Field | Value |
 | --- | --- |
 | `state` | `creating`, `stopped`, `starting`, `running`, `stopping`, `removing` or `error`. |
+| `error` | In the state `error`, the cause. |
+| `repair` | In the state `error`, what the sandbox needs before it can start: `create`, `recreate`, `remove` or `state-file`. See below. With no `repair`, a start tries again. |
 | `backend` | The backend of the sandbox, for example `libkrun` or `gvisor`. It does not change after the create. |
 | `limited` | The features that work only partly: for example `docker`, `docker-network`, `file-events`, `resource-limits`, `helper-jail` and `file-ownership`. |
 | `ports` | The [published ports](#published-ports), with their live state. The field is not there when the sandbox has no published ports. |
@@ -514,17 +523,36 @@ A sandbox object has these fields, and others:
 | `restart_policy`, `idle_timeout_seconds`, `auto_remove` | See [Restart policy](concepts.md#restart-policy), [Idle timeout](concepts.md#idle-timeout) and [Automatic removal](concepts.md#automatic-removal). |
 | `last_used_at` | The last use of the sandbox. The daemon measures it about each 30 seconds. |
 | `network_received_bytes`, `network_sent_bytes` | The network data of the sandbox since the daemon connected to this run. |
-| `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
+| `memory_usage_bytes` | The memory that a running sandbox uses, in bytes. On vz and openvmm, the guest reports it. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `memory_kill` | Only on gVisor, for a running sandbox: the processes that the kernel of the host stopped because of the memory, since the sandbox started. `count` is their number, `at` is the time of the last one, and `reason` is `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). The sandbox continues to run. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when there is no such process. |
-| `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
+| `cpu_usage_ns` | The CPU time that a running sandbox used since its start, in nanoseconds. On vz and openvmm, the guest reports it. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
+
+A sandbox with `repair` is not complete, because an operation on it did not
+end. A request that starts, saves or exports it gives `409 conflict`, with
+a hint. The values of `repair` are:
+
+- `create`: the create did not end. Send the create request again. The
+  sandbox keeps its ID and its name, and gets the settings of the new
+  request.
+- `recreate`: the recreate of a sandbox with kits did not end. Send the
+  recreate request again.
+- `remove`: the remove did not end. Remove the sandbox again.
+- `state-file`: the daemon cannot read the state file of the sandbox. Only
+  a remove with `force=true` is possible. The name is the ID when the file
+  gives no name.
+
+A newer daemon can have more values. Show the text of `error` for a value
+that you do not know.
 
 The helper of the sandbox measures `memory_usage_bytes` and
 `cpu_usage_ns`. On libkrun, the memory is the resident memory (RSS) of the
 helper process, which holds the memory of the guest. The CPU time is the
-CPU time of the helper process. The vz and openvmm backends give no
-values. On vz, the guest runs in a process of Virtualization.framework. On
+CPU time of the helper process. On vz and openvmm, the helper cannot
+measure the guest, so the values come from the guest agent: the memory that
+programs in the sandbox use, with no page cache, and the time that its CPUs
+did work. The microVM can use more memory on the host than this value. On
 gVisor, the helper uses one of these sources for the memory:
 
 - The memory counter of the cgroup of the sandbox, when the sandbox has its
@@ -534,10 +562,10 @@ gVisor, the helper uses one of these sources for the memory:
   and gofer processes. This value is lower: it does not count the kernel
   memory of the sandbox, or the page cache of the host for its files.
 
-The value includes the page cache of the guest. On gVisor, the CPU time
-comes from the cgroup of the sandbox, or else from the runsc processes.
-The daemon waits at most 2 seconds for the helper. When the helper does
-not answer in time, the fields are not there.
+On libkrun and gVisor, the memory includes the page cache of the guest. On
+gVisor, the CPU time comes from the cgroup of the sandbox, or else from the
+runsc processes. The daemon waits at most 2 seconds for the helper. When the
+helper does not answer in time, the fields are not there.
 
 ## Review mode
 
@@ -1708,7 +1736,9 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
-the approval: `network`, `ssh-sign`, `browser` or `kit`.
+the approval: `network`, `ssh-sign`, `browser` or `kit`. The
+`approval.requested` event of an approval always comes before its
+`approval.resolved` event.
 
 These are the alert kinds:
 

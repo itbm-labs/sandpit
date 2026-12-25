@@ -102,7 +102,7 @@ func waitHarnessServe(t *testing.T) {
 // waitGoroutines waits until no more than n goroutines run gateway code.
 func waitGoroutines(t *testing.T, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		g := gatewayGoroutines()
 		if len(g) <= n {

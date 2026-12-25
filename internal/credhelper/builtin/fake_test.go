@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -29,18 +32,24 @@ const fakeExitUnexpected = 99
 func TestMain(m *testing.M) {
 	base := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 	if os.Getenv(envFakeScenario) != "" && isFakeTool(base) {
-		os.Exit(fakeTool(base))
+		// syscall.Exit, because os.Exit of a test program with coverage
+		// writes a warning to the standard error output of the tool.
+		syscall.Exit(fakeTool(base))
 	}
 	if strings.HasPrefix(base, programPrefix) {
 		for _, h := range All() {
 			if h.Program() == base {
-				os.Exit(Main(h))
+				syscall.Exit(Main(h))
 			}
 		}
 		fmt.Fprintln(os.Stderr, "no such built-in helper:", base)
-		os.Exit(fakeExitUnexpected)
+		syscall.Exit(fakeExitUnexpected)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if copyDir != "" {
+		_ = os.RemoveAll(copyDir)
+	}
+	os.Exit(code)
 }
 
 // isFakeTool tells if name is the name of the tool of a helper.
@@ -134,8 +143,8 @@ type fake struct {
 	log      string
 }
 
-// newFake returns a folder with the fake tools of all helpers, as
-// symbolic links to the test binary, and a scenario with calls. A
+// newFake returns a folder with the fake tools of all helpers, as links to
+// the test binary (see linkProgram), and a scenario with calls. A
 // StdoutFile or StderrFile of a call is a path in testdata.
 func newFake(t *testing.T, calls ...fakeCall) *fake {
 	t.Helper()
@@ -145,8 +154,8 @@ func newFake(t *testing.T, calls ...fakeCall) *fake {
 	}
 	f := &fake{dir: t.TempDir(), home: t.TempDir()}
 	for _, h := range All() {
-		if err := os.Symlink(exe, filepath.Join(f.dir, h.Tool)); err != nil {
-			t.Skipf("cannot make a symbolic link: %v", err)
+		if err := linkProgram(exe, filepath.Join(f.dir, h.Tool)); err != nil {
+			t.Skipf("cannot make a link: %v", err)
 		}
 	}
 	tmp := t.TempDir()
@@ -165,6 +174,42 @@ func newFake(t *testing.T, calls ...fakeCall) *fake {
 	}
 	return f
 }
+
+// linkProgram makes the link p to the test program exe. On Windows, p gets the
+// suffix .exe. Only some users can make a symbolic link there, and Windows
+// does not remove a hard link to a program that runs. So it is a hard link to
+// a copy of the test program.
+func linkProgram(exe, p string) error {
+	if runtime.GOOS != "windows" {
+		return os.Symlink(exe, p)
+	}
+	c, err := programCopy()
+	if err != nil {
+		return err
+	}
+	return os.Link(c, p+".exe")
+}
+
+// copyDir is the folder with the copy of the test program, or empty.
+// TestMain removes it.
+var copyDir string
+
+// programCopy returns a copy of the test program. All tests use the same copy.
+var programCopy = sync.OnceValues(func() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		return "", err
+	}
+	if copyDir, err = os.MkdirTemp("", "sandpit-fake-tool-"); err != nil {
+		return "", err
+	}
+	p := filepath.Join(copyDir, "tool.exe")
+	return p, os.WriteFile(p, data, 0o700)
+})
 
 // testdataPath returns the absolute path of the file name in testdata, or
 // "" for "".

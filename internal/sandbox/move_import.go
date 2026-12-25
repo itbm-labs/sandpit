@@ -1231,10 +1231,18 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	// The import holds the operation lock of e now. Up to runCreate, a
 	// failure removes the sandbox here.
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			unlockEntry(e)
+		}
+	}
+	defer unlock()
 	var made []string
 	fail := func(err error) (*Sandbox, *templates.Template, error) {
 		m.rollback(e, mv.plan.drv, err)
-		unlockEntry(e)
+		unlock()
 		m.removeImported(made)
 		return nil, nil, err
 	}
@@ -1292,6 +1300,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	// runCreate releases the operation lock, and removes the sandbox when
 	// it fails.
+	locked = false
 	sb, _, err := m.runCreate(ctx, e, mv.plan, opID)
 	release()
 	if err != nil && sb == nil {
@@ -1581,7 +1590,13 @@ func copySparse(src, dst string) (err error) {
 // sandbox sb made (movedTemplate). doRemove runs it after the entry is
 // gone. A template that another sandbox uses stays.
 func (m *manager) removeMovedTemplate(sb *Sandbox) {
-	if m.tpl == nil || sb.Template.Digest == "" {
+	if m.tpl == nil {
+		return
+	}
+	if sb.Template.Digest == "" {
+		// A stop of the daemon during the import left a sandbox that does
+		// not know its template.
+		m.removeLostMoves()
 		return
 	}
 	t, err := m.tpl.Get(sb.Template.Digest)
@@ -1595,6 +1610,65 @@ func (m *manager) removeMovedTemplate(sb *Sandbox) {
 	default:
 		m.log.Warn("cannot remove the template of a moved sandbox", "sandbox", sb.Name, "template", t.ID, "err", cleanText(err.Error(), maxErrText))
 	}
+}
+
+// removeLostMoves removes the templates of moved sandboxes that are gone: a
+// stop of the daemon during an import or a remove leaves them. A template
+// that another sandbox uses stays.
+func (m *manager) removeLostMoves() {
+	if m.tpl == nil {
+		return
+	}
+	for _, t := range m.tpl.List() {
+		id := movedTemplateID(t)
+		if id == "" {
+			continue
+		}
+		m.mu.Lock()
+		used := false
+		for have := range m.byID {
+			used = used || strings.HasPrefix(have, id)
+		}
+		m.mu.Unlock()
+		if used {
+			continue
+		}
+		switch err := m.tpl.Remove(t.Digest, m.digestInUse); {
+		case err == nil:
+			m.log.Info("removed the template of a moved sandbox that is gone", "template", t.ID)
+		case errors.Is(err, templates.ErrNotFound), errors.Is(err, templates.ErrInUse):
+		default:
+			m.log.Warn("cannot remove the template of a moved sandbox that is gone", "template", t.ID, "err", cleanText(err.Error(), maxErrText))
+		}
+	}
+}
+
+// movedTemplateID returns the first 8 digits of the ID of the sandbox
+// whose import made the template t, or "" when no import made it
+// (movedTemplate).
+func movedTemplateID(t *templates.Template) string {
+	id := t.Config.Labels[LabelMovedSandbox]
+	if len(t.Refs) > 0 || t.Ref != "" {
+		ref := t.Ref
+		if len(t.Refs) > 0 {
+			ref = t.Refs[0]
+		}
+		_, id, _ = strings.Cut(strings.TrimPrefix(ref, "docker.io/"), ":")
+	}
+	if len(id) < 8 {
+		return ""
+	}
+	id = id[:8]
+	// movedTemplate checks each reference. It compares the label with the
+	// full ID.
+	full := id
+	if l := t.Config.Labels[LabelMovedSandbox]; strings.HasPrefix(l, id) {
+		full = l
+	}
+	if !movedTemplate(t, full) {
+		return ""
+	}
+	return id
 }
 
 // firstErrWriter keeps the first write error of w. It also counts the

@@ -260,6 +260,23 @@ func TestHelperRefusals(t *testing.T) {
 	_, err = te.m.EnsureHelper(context.Background(), parent.Name, image)
 	wantCode(t, err, CodeInvalid)
 
+	// A parent whose guest does not run yet.
+	te.drv.mu.Lock()
+	te.drv.startDelay = 200 * time.Millisecond
+	te.drv.mu.Unlock()
+	late := te.create(CreateRequest{Agent: "claude", Name: "late", Workspace: workspaceDir(t, "late")})
+	op, err := te.m.Start(context.Background(), late.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the start", func() bool { return te.get(late.ID).State == StateStarting })
+	_, err = te.m.EnsureHelper(context.Background(), late.Name, stdioServer("fs"))
+	wantCode(t, err, CodeConflict)
+	if xerr := asError(err, CodeInternal); !strings.Contains(xerr.Hint, "Wait for the start") {
+		t.Errorf("the hint for a sandbox that starts: %q", xerr.Hint)
+	}
+	te.mustOp(op, nil)
+
 	// StartHelperProcess runs only in a helper.
 	_, err = te.m.StartHelperProcess(context.Background(), parent.Name, []string{"true"}, nil)
 	wantCode(t, err, CodeInvalid)

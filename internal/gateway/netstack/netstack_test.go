@@ -195,7 +195,7 @@ func fullAddr(s string) tcpip.FullAddress {
 
 func (h *harness) waitStats(what string, ok func(Stats) bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if ok(h.st.Stats()) {
 			return

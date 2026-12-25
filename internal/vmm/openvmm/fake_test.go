@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -27,7 +28,9 @@ import (
 // environment.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && (os.Args[1] == "--single-process" || os.Args[1] == "--version") {
-		os.Exit(fakeOpenVMM(os.Args[1:]))
+		// syscall.Exit, because os.Exit of a test program with coverage
+		// writes a warning to the standard error output of openvmm.exe.
+		syscall.Exit(fakeOpenVMM(os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }

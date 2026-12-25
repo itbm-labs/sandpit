@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -37,16 +39,30 @@ const (
 	maxShort  = 128
 )
 
-type log struct {
-	path string
-	max  int64
-	bus  *events.Bus
+// warnEvery is the shortest time between two warnings that records are
+// lost. A disk that is almost full can take one record and refuse the next.
+const warnEvery = time.Minute
 
-	mu     sync.Mutex
-	f      *os.File
-	w      *bufio.Writer
-	size   int64
+type log struct {
+	path   string
+	max    int64
+	bus    *events.Bus
+	logger *slog.Logger
+
+	mu   sync.Mutex
+	f    *os.File
+	w    *bufio.Writer
+	size int64
+	// cut tells that the file does not end with a newline: a write stopped
+	// in the middle of a line. The next record starts a new line.
+	cut    bool
 	closed bool
+	status Status
+	// warned is the time of the warning about the lost records. Zero means
+	// that there is none, or that the daemon log tells that the writes
+	// work again. lost counts the records since that warning.
+	warned time.Time
+	lost   int64
 
 	// pending holds the Limiters that count records for a summary.
 	pendingMu sync.Mutex
@@ -57,7 +73,10 @@ func open(opts Options) (*Log, error) {
 	if opts.Path == "" {
 		return nil, errors.New("audit: no log path")
 	}
-	l := &log{path: opts.Path, max: opts.MaxBytes, bus: opts.Bus}
+	l := &log{path: opts.Path, max: opts.MaxBytes, bus: opts.Bus, logger: opts.Logger}
+	if l.logger == nil {
+		l.logger = slog.New(slog.DiscardHandler)
+	}
 	if l.max <= 0 {
 		l.max = defaultMaxBytes
 	}
@@ -73,7 +92,7 @@ func open(opts Options) (*Log, error) {
 // openFile opens the current file for append. The caller holds l.mu, or
 // no other goroutine has l yet.
 func (l *log) openFile() error {
-	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(l.path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -88,6 +107,16 @@ func (l *log) openFile() error {
 		return err
 	}
 	l.f, l.w, l.size = f, bufio.NewWriterSize(f, 8<<10), fi.Size()
+	// The daemon or the computer can stop in the middle of a write, and a
+	// full disk takes only a part of a line. The next record must not
+	// continue that line, because Query skips a damaged line. A read error
+	// counts as a cut line: an empty line does no harm.
+	l.cut = false
+	if l.size > 0 {
+		var last [1]byte
+		_, err := f.ReadAt(last[:], l.size-1)
+		l.cut = err != nil || last[0] != '\n'
+	}
 	return nil
 }
 
@@ -104,7 +133,9 @@ func (l *log) write(r Record) {
 	if err == nil {
 		line = append(line, '\n')
 		l.mu.Lock()
-		l.append(line)
+		if !l.closed {
+			l.count(l.append(line))
+		}
 		l.mu.Unlock()
 	}
 	if l.bus != nil {
@@ -112,15 +143,35 @@ func (l *log) write(r Record) {
 	}
 }
 
-// append writes one line. The caller holds l.mu. An error closes the file,
-// and the next record opens it again.
-func (l *log) append(line []byte) {
-	if l.closed {
+// count keeps the status of the log after the write of one record, and
+// tells about lost records in the daemon log. The caller holds l.mu.
+func (l *log) count(err error) {
+	now := time.Now()
+	if err == nil {
+		l.status.Failing = false
+		if !l.warned.IsZero() && now.Sub(l.warned) >= warnEvery {
+			l.logger.Warn("audit: the network log works again, and it does not have the lost records", "path", l.path, "lost", l.lost)
+			l.warned, l.lost = time.Time{}, 0
+		}
 		return
 	}
+	l.status.Failing = true
+	l.status.Lost++
+	l.status.LastLost = now.UTC()
+	l.status.Error = err.Error()
+	l.lost++
+	if l.warned.IsZero() {
+		l.logger.Error("audit: cannot write the network log, so records are lost", "path", l.path, "err", err)
+		l.warned = now
+	}
+}
+
+// append writes one line. The caller holds l.mu. An error closes the file,
+// and the next record opens it again.
+func (l *log) append(line []byte) error {
 	if l.f == nil {
 		if err := l.openFile(); err != nil {
-			return
+			return err
 		}
 	}
 	if l.size > 0 && l.size+int64(len(line)) > l.max {
@@ -130,24 +181,35 @@ func (l *log) append(line []byte) {
 			// record: write to the current file, and rotate at a later
 			// record. The file does not grow over two times the limit.
 			l.drop()
-			if err := l.openFile(); err != nil {
-				return
+			if oerr := l.openFile(); oerr != nil {
+				return oerr
 			}
 			if l.size+int64(len(line)) > 2*l.max {
 				l.drop()
-				return
+				return fmt.Errorf("the log is full, and it cannot rotate: %w", err)
 			}
 		}
 	}
+	if l.cut {
+		line = append([]byte{'\n'}, line...)
+	}
 	if _, err := l.w.Write(line); err != nil {
 		l.drop()
-		return
+		return err
 	}
 	if err := l.w.Flush(); err != nil {
 		l.drop()
-		return
+		return err
 	}
+	l.cut = false
 	l.size += int64(len(line))
+	return nil
+}
+
+func (l *log) getStatus() Status {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.status
 }
 
 // rotate renames the current file to Path + ".1" and opens a new file.

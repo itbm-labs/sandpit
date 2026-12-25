@@ -35,8 +35,9 @@ func TestGitHooksOfGuestRoot(t *testing.T) {
 	// The files of guest root belong to the host user from the start, and
 	// a chown to a root ID fails (see "File ownership" in
 	// docs/workspaces.md). The sandbox shows the same owner as for the
-	// workspace. So the user can always read the new folder.
-	userOwns := Backend() == backendLibkrun && !IsRoot()
+	// workspace. So the user can always read the new folder. The same is
+	// true on the vz backend: the guest kernel accepts and ignores the chown.
+	userOwns := (Backend() == backendLibkrun || Backend() == backendVZ) && !IsRoot()
 	chown := "chown -R root:root h"
 	if userOwns {
 		chown = `test "$(stat -c %u h)" = "$(stat -c %u .)"`

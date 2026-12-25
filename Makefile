@@ -203,6 +203,13 @@ desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 install_file = install -m $(1) $(2) $(dir $(3)).$(notdir $(3)).new && mv -f $(dir $(3)).$(notdir $(3)).new $(3)
 
 FUZZTIME ?= 10s
+
+# GO_TEST runs the tests of make test and make e2e. The CI gives it the
+# runner of test/testrun, which lists the failed tests at the end of the log:
+#   make e2e GO_TEST='go run ./test/testrun run --'
+# TEST_FLAGS and E2E_FLAGS are flags of go test.
+GO_TEST ?= $(GO) test
+TEST_FLAGS ?=
 E2E_FLAGS ?= -v -count=1 -timeout 30m
 
 # The desktop app is the nested Go module in desktop/. It uses Wails v3 and
@@ -426,7 +433,7 @@ guest-tree:
 # The race detector needs cgo.
 test: export CGO_ENABLED := 1
 test:
-	$(GO) test -race ./...
+	$(GO_TEST) -race $(TEST_FLAGS) ./...
 
 ## test-short: run the unit tests in short mode (no network).
 test-short:
@@ -438,7 +445,7 @@ fuzz:
 
 ## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see docs/dev/testing.md.
 e2e: build
-	$(GO) test -tags e2e $(E2E_FLAGS) ./test/e2e/...
+	$(GO_TEST) -tags e2e $(E2E_FLAGS) ./test/e2e/...
 
 ## kit-tck: run the runtime suite of the Kit Specification (KIT_TCK_VERSION) against Sandpit. It needs runsc and the network.
 kit-tck: build

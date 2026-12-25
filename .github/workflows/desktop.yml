@@ -17,10 +17,12 @@
 #                     an install of the .deb, and the end-to-end tests of
 #                     the app under Xvfb against a rootless gVisor daemon
 #                     (make desktop-e2e).
-#   desktop-macos     the app on macOS: the unit tests, a release build, and
-#                     Sandpit.app and the disk image of
-#                     packaging/macos/make-dmg.sh with an ad hoc signature
-#                     and no guest files.
+#   desktop-macos     the app on macOS, on Apple silicon and on Intel: the
+#                     unit tests, a release build, the macOS tarball of
+#                     packaging/macos/build-tarball.sh, and Sandpit.app and
+#                     the disk image of packaging/macos/make-dmg.sh. The
+#                     signatures are ad hoc, and the guest files are
+#                     placeholders. The release files come from release.yml.
 #   desktop-windows   the app on Windows: the unit tests, a release build,
 #                     an MSI of packaging/windows/sandpit.wxs with
 #                     placeholder files for openvmm.exe and the guest
@@ -315,16 +317,28 @@ jobs:
           xvfb-run -a dbus-run-session -- make desktop-e2e
 
   desktop-macos:
-    name: Desktop app on macOS
-    # macos-15 is an Apple-silicon (arm64) runner.
-    runs-on: macos-15
+    name: Desktop app on macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            kernel: Image
+          - arch: amd64
+            runner: macos-15-intel
+            kernel: bzImage
     env:
+      ARCH: ${{ matrix.arch }}
+      KERNEL: ${{ matrix.kernel }}
       # The tests make Unix sockets in temporary folders. A socket path has
       # at most 104 bytes on macOS, and the default TMPDIR of macOS is long.
       TMPDIR: /tmp
-      # The oldest macOS for the cgo programs: LSMinimumSystemVersion of
-      # packaging/macos/Info.plist.
+      # The oldest macOS for the desktop app: LSMinimumSystemVersion of
+      # packaging/macos/Info.plist. build-tarball.sh sets it for the other
+      # programs.
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -351,33 +365,51 @@ jobs:
           make desktop-frontend
           make desktop desktop-check-release
 
-      - name: Build the CLI, the daemon and the helper
+      # The guest kernel and mke2fs are placeholder files: the job does not
+      # start a sandbox. The scripts check the programs, the list of the
+      # files and the signatures.
+      - name: Make the macOS tarball
         run: |
           set -euo pipefail
-          bin="$RUNNER_TEMP/desktop-bin"
-          mkdir -p "$bin"
-          CGO_ENABLED=0 go build -trimpath -o "$bin/" ./cmd/sandpit
-          CGO_ENABLED=1 go build -trimpath -o "$bin/" ./cmd/sandpitd ./cmd/sandpit-vmm
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$bin/" ./cmd/sandpit-init
-          install -m 0755 bin/sandpit-desktop "$bin/sandpit-desktop"
-          echo "DESKTOP_BIN=$bin" >> "$GITHUB_ENV"
+          version="$(bin/sandpit-desktop --version | sed 's/^sandpit-desktop //')"
+          guest="$RUNNER_TEMP/guest"
+          mkdir -p "$guest"
+          echo "placeholder of the desktop CI" > "$guest/$KERNEL"
+          printf '\177ELF' > "$guest/mke2fs"
+          sh packaging/macos/build-tarball.sh folder -v "$version" -c "$(git rev-parse HEAD)" -g "$guest" "$RUNNER_TEMP/darwin"
+          folder="$RUNNER_TEMP/darwin/sandpit_${version}_darwin_$ARCH"
+          sh packaging/macos/build-tarball.sh sign "$folder"
+          sh packaging/macos/build-tarball.sh pack "$folder"
+          tar -tzf "$folder.tar.gz"
+          "$folder/sandpitd" --version
+          "$folder/sandpit-credential-vault" version
+          {
+            echo "DESKTOP_VERSION=$version"
+            echo "DESKTOP_GUEST=$guest"
+            echo "DARWIN_OUT=$folder"
+          } >> "$GITHUB_ENV"
 
-      # With no guest files, the vz backend of this app does not work. The
-      # job checks the layout and the signatures of the bundle.
+      # The app holds the programs of the tarball. The job checks the layout
+      # and the signatures of the bundle.
       - name: Make Sandpit.app and the disk image
         run: |
           set -euo pipefail
-          version="$("$DESKTOP_BIN/sandpit-desktop" --version | sed 's/^sandpit-desktop //')"
+          bin="$RUNNER_TEMP/desktop-bin"
           out="$RUNNER_TEMP/desktop-out"
-          sh packaging/macos/make-dmg.sh app -v "$version" -b "$DESKTOP_BIN" "$out"
-          sh packaging/macos/make-dmg.sh dmg -v "$version" "$out"
+          cp -R "$DARWIN_OUT" "$bin"
+          install -m 0755 bin/sandpit-desktop "$bin/sandpit-desktop"
+          sh packaging/macos/make-dmg.sh app -v "$DESKTOP_VERSION" -b "$bin" -g "$DESKTOP_GUEST" -a "$ARCH" "$out"
+          sh packaging/macos/make-dmg.sh dmg -v "$DESKTOP_VERSION" -a "$ARCH" "$out"
           app="$out/Sandpit.app"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.github.itbm-labs.sandpit.desktop ]
           [ "$(readlink "$app/Contents/lib")" = Resources/lib ]
-          test -f "$app/Contents/Resources/lib/sandpit/sandpit-init"
+          [ "$(readlink "$app/Contents/MacOS/git-remote-sandpit")" = sandpit ]
+          test -x "$app/Contents/MacOS/sandpit-credential-vault"
+          test -x "$app/Contents/lib/sandpit/sandpit-init"
+          test -f "$app/Contents/lib/sandpit/$KERNEL"
+          test -x "$app/Contents/lib/sandpit/guest/$ARCH/mke2fs"
           test -f "$app/Contents/Resources/Sandpit.icns"
           codesign --verify --deep --strict --verbose=2 "$app"
-          echo "DESKTOP_VERSION=$version" >> "$GITHUB_ENV"
           echo "DESKTOP_OUT=$out" >> "$GITHUB_ENV"
 
       # The manifest tool refuses an update archive with more than
@@ -391,10 +423,10 @@ jobs:
           CGO_ENABLED=0 go -C desktop build -trimpath -o "$tool" ./cmd/sandpit-update-manifest
           SANDPIT_UPDATE_KEY="$("$openssl3" genpkey -algorithm ed25519)"
           export SANDPIT_UPDATE_KEY
-          zip="$DESKTOP_OUT/Sandpit_${DESKTOP_VERSION}_darwin_arm64.app.zip"
+          zip="$DESKTOP_OUT/Sandpit_${DESKTOP_VERSION}_darwin_$ARCH.app.zip"
           "$tool" write --version "$DESKTOP_VERSION" --channel beta \
             --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$DESKTOP_VERSION/" \
-            --output "$RUNNER_TEMP/beta.json" "darwin/arm64=$zip"
+            --output "$RUNNER_TEMP/beta.json" "darwin/$ARCH=$zip"
           "$tool" verify --public-key "$("$tool" public-key)" --files "$DESKTOP_OUT" "$RUNNER_TEMP/beta.json"
 
   desktop-windows:
@@ -455,7 +487,7 @@ jobs:
           $licenses = Join-Path $stage 'licenses'
           New-Item -ItemType Directory -Force -Path $bin, $guestDir, $licenses | Out-Null
           $ldflags = "-s -w -X github.com/itbm-labs/sandpit/internal/version.Version=$env:CI_VERSION"
-          go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+          go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm './cmd/sandpit-credential-...'
           go -C desktop build -trimpath -tags production -ldflags "$ldflags -H windowsgui" -o (Join-Path $bin 'sandpit-desktop.exe') .
           Copy-Item -LiteralPath (Join-Path $bin 'sandpit.exe') -Destination (Join-Path $bin 'git-remote-sandpit.exe')
           $env:GOOS = 'linux'
@@ -514,6 +546,9 @@ jobs:
 
           $installed = Join-Path ${env:ProgramFiles} 'Sandpit\bin\sandpit-desktop.exe'
           if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) { throw "$installed does not exist" }
+          $missing = Get-ChildItem -LiteralPath (Join-Path $env:STAGE 'bin') -File |
+            Where-Object { -not (Test-Path -LiteralPath (Join-Path ${env:ProgramFiles} "Sandpit\bin\$($_.Name)") -PathType Leaf) }
+          if ($missing) { throw "the installer does not have $($missing.Name -join ', ')" }
           $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Sandpit.lnk'
           if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "$shortcut does not exist" }
           $out = Join-Path $env:RUNNER_TEMP 'version.txt'

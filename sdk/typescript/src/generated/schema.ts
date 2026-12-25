@@ -2239,8 +2239,33 @@ export interface components {
              */
             reason?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description A sandbox stays `starting` until the lifecycle commands of its kits
+         *     and the clone of its workspace end. In the state `error`, `error` of
+         *     the sandbox says why, and `repair` says what the sandbox needs. A
+         *     start of a sandbox in this state with no `repair` tries again.
+         * @enum {string}
+         */
         SandboxState: "creating" | "stopped" | "starting" | "running" | "stopping" | "removing" | "error";
+        /**
+         * @description What a sandbox needs before it can start again. A sandbox gets it
+         *     when an operation on it fails half way, or when the daemon or the
+         *     host stops during the operation.
+         *
+         *     - `create`: the sandbox is not complete. Create it again with the
+         *       same name, agent and workspace: the daemon then completes the
+         *       sandbox and keeps its ID. Or remove it.
+         *     - `recreate`: the disk of the sandbox is not complete. Recreate the
+         *       sandbox, or remove it.
+         *     - `remove`: a part of the data of the sandbox is gone. Remove the
+         *       sandbox.
+         *     - `state-file`: the daemon cannot read the state file of the
+         *       sandbox, and `error` says why. The other fields of the sandbox can
+         *       be empty. Correct the file and restart the daemon, or remove the
+         *       sandbox with `force`.
+         * @enum {string}
+         */
+        SandboxRepair: "create" | "recreate" | "remove" | "state-file";
         /**
          * @description `direct`, `mountless`, `clone` and `review` are available.
          *
@@ -2486,6 +2511,7 @@ export interface components {
             template: components["schemas"]["TemplateRef"];
             state: components["schemas"]["SandboxState"];
             error?: string;
+            repair?: components["schemas"]["SandboxRepair"];
             /**
              * @description Why the sandbox stopped, when no user stopped it. It is also
              *     there while the daemon stops the sandbox. `error` has the text
@@ -2536,7 +2562,11 @@ export interface components {
             disk_stop_bytes?: number;
             /**
              * Format: int64
-             * @description The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
+             * @description The memory that the sandbox uses while it runs, in bytes. On
+             *     gVisor and libkrun, this is the memory on the host. On vz and
+             *     openvmm, the guest reports the memory that its programs use, and
+             *     the microVM can use more memory on the host. Not set when the
+             *     daemon cannot measure it.
              */
             memory_usage_bytes?: number;
             memory_kill?: components["schemas"]["MemoryKill"];
@@ -2568,8 +2598,9 @@ export interface components {
             };
             /**
              * Format: int64
-             * @description The CPU time that the sandbox used on the host since it started,
-             *     in nanoseconds. Not set when the daemon cannot measure it.
+             * @description The CPU time that the sandbox used since it started, in
+             *     nanoseconds. On vz and openvmm, the guest reports the time that
+             *     its CPUs did work. Not set when the daemon cannot measure it.
              */
             readonly cpu_usage_ns?: number;
             review?: components["schemas"]["ReviewInfo"];
@@ -3253,6 +3284,7 @@ export interface components {
             sandboxes_running: number;
             ssh_agent?: components["schemas"]["SSHAgentInfo"];
             mirror?: components["schemas"]["MirrorInfo"];
+            network_log?: components["schemas"]["NetworkLogInfo"];
             /** @description The security identifier (SID) of the daemon user. Set only on Windows, where `uid` is not set. */
             user_sid?: string;
             /** @description The address of the API: `unix:///path/to/sandpitd.sock`, or `npipe:////./pipe/NAME` on Windows. */
@@ -3275,6 +3307,23 @@ export interface components {
             settings_error?: string;
             /** @description The settings with a new value that applies only after a restart of the daemon. */
             settings_restart_keys?: string[];
+        };
+        /** @description The state of the network log. Its file is `paths.audit_log`. */
+        NetworkLogInfo: {
+            /**
+             * Format: int64
+             * @description The number of records that the daemon could not write to the file since it started.
+             */
+            lost: number;
+            /** @description True when the daemon could not write the last record. */
+            failing: boolean;
+            /** @description The last write error. Not set when no record is lost. */
+            error?: string;
+            /**
+             * Format: date-time
+             * @description The time of the last lost record.
+             */
+            last_lost_at?: string;
         };
         /** @description A public key in the SSH agent of the host. No field holds private data. */
         SSHKey: {

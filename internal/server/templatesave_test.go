@@ -220,7 +220,7 @@ func TestSaveTemplateSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for i, c := range []*client.Client{serveUnix(t, h), fc} {
+	for i, c := range []*client.Client{serveLocal(t, h), fc} {
 		op, err := c.SaveTemplate(ctx, api.TemplateSave{Sandbox: "box", Ref: "my-template:1", Stop: ptr(true),
 			Exclude: &[]string{"~/.cache"}})
 		if err != nil {

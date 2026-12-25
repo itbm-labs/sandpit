@@ -147,6 +147,10 @@ func run(ctx context.Context, opts Options) (err error) {
 			log.Info("sandpitd stopped")
 		}
 	}()
+	if err := checkDataLayout(p, log); err != nil {
+		return err
+	}
+	removeLeftovers(p, time.Now(), log)
 
 	d, err := assemble(ctx, p, log)
 	if err != nil {
@@ -314,7 +318,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("start the event sinks: %w", err)
 	}
-	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
+	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("open the audit log: %w", err)
 	}

@@ -60,6 +60,22 @@ func waitGuest(t testing.TB, d *Daemon, name, script, want string) {
 	t.Logf("the guest saw the host change after %v", time.Since(start).Round(time.Millisecond))
 }
 
+// wantHostWrite checks that script prints want in the sandbox name after a
+// host program wrote to a file, with no change of a name. The guest must
+// see the new data at once with gVisor and libkrun. The file server of
+// macOS lets the guest keep the size of a file for a short time, so a read
+// can give the new data with the old size. docs/workspaces.md tells it.
+func wantHostWrite(t testing.TB, d *Daemon, name, script, want string) {
+	t.Helper()
+	if Backend() == backendVZ {
+		waitGuest(t, d, name, script, want)
+		return
+	}
+	if out := d.Sh(t, name, script); out != want {
+		t.Errorf("%s after a host change: %q, want %q", script, out, want)
+	}
+}
+
 func TestWorkspaceDirect(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
@@ -80,11 +96,9 @@ func TestWorkspaceDirect(t *testing.T) {
 			t.Errorf("%s belongs to %d:%d on the host, want %d:%d", p, uid, gid, suite.uid, suite.gid)
 		}
 	}
-	// A host change shows at once in the guest.
+	// A host change shows in the guest.
 	writeFile(t, filepath.Join(ws, "from-host", "h.txt"), "changed\n")
-	if out := d.Sh(t, sb.Name, "cat "+ws+"/from-host/h.txt"); out != "changed\n" {
-		t.Errorf("guest read %q after a host change", out)
-	}
+	wantHostWrite(t, d, sb.Name, "cat "+ws+"/from-host/h.txt", "changed\n")
 	if err := os.Rename(filepath.Join(ws, "from-host", "h.txt"), filepath.Join(ws, "from-host", "moved.txt")); err != nil {
 		t.Fatal(err)
 	}

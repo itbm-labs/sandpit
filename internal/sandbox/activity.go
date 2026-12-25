@@ -103,7 +103,8 @@ func (c *useConn) Close() error {
 type useSample struct {
 	at time.Time
 	// cpu is the CPU time in nanoseconds. Zero means that nobody can tell.
-	// With guestCPU, it is the value of the guest and not of the helper.
+	// With guestCPU, it is the value of a health answer of the guest and
+	// not of helperUsage.
 	cpu      int64
 	guestCPU bool
 	// net is the number of bytes of the network connections.

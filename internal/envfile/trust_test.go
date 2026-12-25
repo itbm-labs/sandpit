@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 func testDigest(n int) string { return fmt.Sprintf("sha256:%064x", n) }
@@ -186,12 +188,13 @@ func TestTrustStorePrune(t *testing.T) {
 	ts.now = func() time.Time { now = now.Add(time.Minute); return now }
 	full := &trustFile{Version: trustVersion, Files: map[string]trustRecord{}}
 	for i := range MaxTrusted {
-		full.Files[fmt.Sprintf("/p/%d/%s", i, FileName)] = trustRecord{SHA256: testDigest(i), TrustedAt: base.Add(-time.Duration(MaxTrusted-i) * time.Minute)}
+		full.Files[hosttest.Path(fmt.Sprintf("/p/%d/%s", i, FileName))] = trustRecord{SHA256: testDigest(i), TrustedAt: base.Add(-time.Duration(MaxTrusted-i) * time.Minute)}
 	}
 	if err := ts.write(full); err != nil {
 		t.Fatal(err)
 	}
-	if err := ts.Trust("/new/"+FileName, testDigest(9)); err != nil {
+	added := hosttest.Path("/new/" + FileName)
+	if err := ts.Trust(added, testDigest(9)); err != nil {
 		t.Fatal(err)
 	}
 	tf, err := ts.read()
@@ -201,10 +204,10 @@ func TestTrustStorePrune(t *testing.T) {
 	if len(tf.Files) != MaxTrusted {
 		t.Fatalf("%d entries, want %d", len(tf.Files), MaxTrusted)
 	}
-	if _, ok := tf.Files["/p/0/"+FileName]; ok {
+	if _, ok := tf.Files[hosttest.Path("/p/0/"+FileName)]; ok {
 		t.Fatal("the oldest entry stays")
 	}
-	if _, ok := tf.Files["/new/"+FileName]; !ok {
+	if _, ok := tf.Files[added]; !ok {
 		t.Fatal("the new entry is missing")
 	}
 }

@@ -36,6 +36,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeDriver is an in-memory backend.Driver. Start serves a fake helper
@@ -63,6 +64,12 @@ type fakeDriver struct {
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
 	// running.
 	stopErrs int
+	// removeErr is the error of Remove, when it is not nil.
+	removeErr error
+	// stopBlock makes Stop wait until it is closed.
+	stopBlock chan struct{}
+	// stopDelay makes Stop slow.
+	stopDelay time.Duration
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
@@ -73,10 +80,14 @@ type fakeDriver struct {
 	// control answers the control requests of the fake helper, as
 	// serveControl does. Nil answers each request with OK.
 	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
+	// newGuest, when it is not nil, makes the guest of each new sandbox.
+	newGuest func(id string) *fakeGuest
 }
 
 type fakeBox struct {
 	running   bool
+	lost      bool // the runtime files are gone
+	ending    bool // the next Status finds no files, and the one after it no process
 	startedAt time.Time
 	guest     *fakeGuest
 	sessions  []*helperproto.Session
@@ -108,7 +119,12 @@ func (d *fakeDriver) Check(context.Context) backend.Check {
 func (d *fakeDriver) box(id string) *fakeBox {
 	b := d.boxes[id]
 	if b == nil {
-		b = &fakeBox{guest: newFakeGuest()}
+		b = &fakeBox{}
+		if d.newGuest != nil {
+			b.guest = d.newGuest(id)
+		} else {
+			b.guest = newFakeGuest()
+		}
 		d.boxes[id] = b
 	}
 	return b
@@ -162,6 +178,13 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 }
 
 func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) error {
+	d.mu.Lock()
+	block, delay := d.stopBlock, d.stopDelay
+	d.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	time.Sleep(delay)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.stops = append(d.stops, id)
@@ -232,6 +255,9 @@ func (d *fakeDriver) Remove(_ context.Context, id string) error {
 	if b := d.boxes[id]; b != nil && b.running {
 		return errors.New("still runs")
 	}
+	if d.removeErr != nil {
+		return d.removeErr
+	}
 	d.removes = append(d.removes, id)
 	delete(d.boxes, id)
 	return nil
@@ -244,7 +270,11 @@ func (d *fakeDriver) Status(_ context.Context, id string) (backend.Status, error
 	if b == nil || !b.running {
 		return backend.Status{State: backend.StateStopped, StopReason: d.stopReason}, nil
 	}
-	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt}, nil
+	st := backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt, Unreachable: b.lost || b.ending}
+	if b.ending {
+		b.running = false
+	}
+	return st, nil
 }
 
 func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) {
@@ -252,7 +282,7 @@ func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	b := d.boxes[id]
-	if b == nil || !b.running {
+	if b == nil || !b.running || b.lost {
 		return nil, backend.ErrNotRunning
 	}
 	c1, c2 := net.Pipe()
@@ -316,7 +346,7 @@ func (d *fakeDriver) DialGuest(_ context.Context, id string) (net.Conn, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	b := d.boxes[id]
-	if b == nil || !b.running {
+	if b == nil || !b.running || b.lost {
 		return nil, backend.ErrNotRunning
 	}
 	c1, c2 := net.Pipe()
@@ -379,11 +409,12 @@ func (d *fakeDriver) setUsage(id string, n int64) {
 
 // fakeGuest is a fake sandpit-init.
 type fakeGuest struct {
-	mu        sync.Mutex
-	execs     map[string]*guestproto.Request
-	exited    map[string]int
-	reqs      []guestproto.Request
-	put       []string
+	mu     sync.Mutex
+	execs  map[string]*guestproto.Request
+	exited map[string]int
+	reqs   []guestproto.Request
+	put    []string
+	// shutdowns counts the shutdown requests since the last start.
 	shutdowns int
 	// cpu is the CPUNanos of the hello and health answers.
 	cpu atomic.Int64
@@ -393,6 +424,10 @@ type fakeGuest struct {
 	// OpPortForward call needs guestproto.FeaturePortForward, as in an old
 	// guest agent.
 	features []string
+	// clockFail is the error of the clock calls (clock_test.go).
+	clockFail string
+	// stats is the answer of the statistics calls (guest_stats_test.go).
+	stats guestproto.Stats
 	// forward, when it is not nil, serves the forward stream of an
 	// OpPortForward call. Nil echoes the data (echoForward).
 	forward func(port uint16, fc *guestproto.ForwardConn)
@@ -529,6 +564,7 @@ func (g *fakeGuest) reset() {
 	defer g.mu.Unlock()
 	g.execs = map[string]*guestproto.Request{}
 	g.exited = map[string]int{}
+	g.shutdowns = 0
 }
 
 func (g *fakeGuest) ops(op string) []guestproto.Request {
@@ -559,6 +595,23 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		features := slices.Clone(g.features)
 		g.mu.Unlock()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features, CPUNanos: g.cpu.Load()})
+	case guestproto.OpStats:
+		g.mu.Lock()
+		stats := g.stats
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Stats: &stats})
+	case guestproto.OpClock:
+		g.mu.Lock()
+		supported, failText := slices.Contains(g.features, guestproto.FeatureClock), g.clockFail
+		g.mu.Unlock()
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+		case failText != "":
+			fail("%s", failText)
+		default:
+			_ = guestproto.WriteJSON(st, ok)
+		}
 	case guestproto.OpPortForward:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeaturePortForward)
@@ -792,6 +845,9 @@ type testEnv struct {
 	// rr, when it is not nil, is the driver of the manager in place of
 	// drv: drv with backend.ReviewReader (withReviewReader).
 	rr *reviewDriver
+	// stateWrite, when it is not nil, is manager.stateWrite of the managers
+	// that open makes.
+	stateWrite func(file string, data []byte) error
 
 	// useInterval, when it is not 0, is the useInterval of the manager.
 	useInterval time.Duration
@@ -944,6 +1000,9 @@ func (te *testEnv) open(o Options) {
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
+		if te.stateWrite != nil {
+			mi.stateWrite = te.stateWrite
+		}
 		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
 	})
 	if err != nil {
@@ -1032,14 +1091,38 @@ func (te *testEnv) get(key string) *Sandbox {
 // eventually waits until f is true.
 func eventually(t *testing.T, what string, f func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if f() {
-			return
+	waittest.Until(t, what, f)
+}
+
+// callTimes records the time of each call of a guest operation.
+type callTimes struct {
+	mu    sync.Mutex
+	times []time.Time
+}
+
+func (c *callTimes) add() {
+	c.mu.Lock()
+	c.times = append(c.times, time.Now())
+	c.mu.Unlock()
+}
+
+func (c *callTimes) all() []time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.times)
+}
+
+// checkBackoff waits for 4 calls, and checks that the time between two of
+// them doubles at least, from first.
+func (c *callTimes) checkBackoff(t *testing.T, first time.Duration) {
+	t.Helper()
+	eventually(t, "4 calls", func() bool { return len(c.all()) >= 4 })
+	times := c.all()
+	for i, want := 1, first; i < 4; i, want = i+1, 2*want {
+		if d := times[i].Sub(times[i-1]); d < want {
+			t.Errorf("call %d came %v after the last one, want %v or more", i+1, d, want)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("timeout: %s", what)
 }
 
 // wantCode checks that err is an *Error with code.

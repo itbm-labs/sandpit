@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,8 +218,22 @@ func TestBuilderImportCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newApp(h.deps())
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The wait ends when the client polls the operation of the import.
+	go func() {
+		for ctx.Err() == nil {
+			h.srv.Lock()
+			polls := slices.ContainsFunc(h.srv.Requests, func(r clienttest.Request) bool {
+				return r.Method == "GET" && strings.HasPrefix(r.Path, "/v1/operations/")
+			})
+			h.srv.Unlock()
+			if polls {
+				cancel()
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
 	archive := tarOf(t, ent{name: "manifest.json", body: `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`})
 	_, err = a.importStream(ctx, c, bytes.NewReader(archive), client.ImportTemplateOptions{Format: api.ImportTemplateParamsFormatDockerArchive})
 	if err == nil || ctx.Err() == nil {

@@ -3,6 +3,7 @@
 On Linux and macOS, the socket is sandpitd.sock in the runtime folder:
 $SANDPIT_RUNTIME_DIR, else $XDG_RUNTIME_DIR/sandpit, else
 /run/user/<uid>/sandpit when /run/user/<uid> is a folder of the user, else
+~/.sandpit/run on macOS (if the socket paths are not too long), else
 $TMPDIR/sandpit-<uid> (/tmp/sandpit-<uid> with no TMPDIR).
 
 On Windows, the socket is the named pipe of pipe_name for the user and the
@@ -29,6 +30,7 @@ __all__ = [
     "current_user_sid",
     "default_socket",
     "go_to_lower",
+    "mac_runtime_dir",
     "pipe_name",
     "runtime_dir",
     "windows_clean",
@@ -125,6 +127,24 @@ def windows_runtime_dir(local: str) -> str:
     return base + "\\sp"
 
 
+# The largest length of a Unix socket path on macOS.
+_MAX_MAC_SOCKET_PATH = 103
+
+
+def mac_runtime_dir(home: str) -> str:
+    """Return the default runtime folder on macOS for the home folder home.
+
+    The folder is home/.sandpit/run. The function returns "" when home is
+    empty, or when the sockets of a sandbox in the folder would be too long.
+    """
+    if not home:
+        return ""
+    d = posixpath.join(home, ".sandpit", "run")
+    if len(d.encode("utf-8", "surrogateescape")) + _SANDBOX_SOCKET_ROOM > _MAX_MAC_SOCKET_PATH:
+        return ""
+    return d
+
+
 def runtime_dir(o: PathEnv | None = None) -> str:
     """Return the runtime folder of the local daemon.
 
@@ -149,6 +169,10 @@ def runtime_dir(o: PathEnv | None = None) -> str:
     login = _login_runtime_dir(uid)
     if login:
         return posixpath.join(login, "sandpit")
+    if o._platform() == "darwin":
+        mac = mac_runtime_dir(env.get("HOME", ""))
+        if mac:
+            return mac
     return posixpath.join(env.get("TMPDIR", "") or "/tmp", f"sandpit-{uid}")
 
 

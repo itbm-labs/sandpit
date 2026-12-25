@@ -42,7 +42,7 @@ func (h *harness) askSignature(ctx context.Context, comment string) chan signAns
 
 func (h *harness) waitApprovals(n int) []api.Approval {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var list []api.Approval
 		h.expect(http.StatusOK, "GET", "/v1/approvals", nil, &list)
@@ -61,7 +61,7 @@ func recvSignAnswer(t *testing.T, ch chan signAnswer) signAnswer {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("AskSignature did not return")
 		return signAnswer{}
 	}

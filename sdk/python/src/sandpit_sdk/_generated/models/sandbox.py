@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.restart_policy import RestartPolicy
+from ..models.sandbox_repair import SandboxRepair
 from ..models.sandbox_state import SandboxState
 from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
@@ -64,13 +65,31 @@ class Sandbox:
             does not fail.
         backend (str):
         template (TemplateRef):
-        state (SandboxState):
+        state (SandboxState): A sandbox stays `starting` until the lifecycle commands of its kits
+            and the clone of its workspace end. In the state `error`, `error` of
+            the sandbox says why, and `repair` says what the sandbox needs. A
+            start of a sandbox in this state with no `repair` tries again.
         resources (Resources):
         mounts (list[Mount]): The host folders in the sandbox. Each source is a real path, with no symbolic links. When
             the sandbox has a workspace, the first mount is the workspace.
         created_at (datetime.datetime):
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
+        repair (SandboxRepair | Unset): What a sandbox needs before it can start again. A sandbox gets it
+            when an operation on it fails half way, or when the daemon or the
+            host stops during the operation.
+
+            - `create`: the sandbox is not complete. Create it again with the
+              same name, agent and workspace: the daemon then completes the
+              sandbox and keeps its ID. Or remove it.
+            - `recreate`: the disk of the sandbox is not complete. Recreate the
+              sandbox, or remove it.
+            - `remove`: a part of the data of the sandbox is gone. Remove the
+              sandbox.
+            - `state-file`: the daemon cannot read the state file of the
+              sandbox, and `error` says why. The other fields of the sandbox can
+              be empty. Correct the file and restart the daemon, or remove the
+              sandbox with `force`.
         stop_reason (str | Unset): Why the sandbox stopped, when no user stopped it. It is also
             there while the daemon stops the sandbox. `error` has the text
             for the user. A later version can have more reasons.
@@ -101,7 +120,10 @@ class Sandbox:
             The daemon stops the sandbox when the disk uses more than this
             number of bytes. Delete files in the sandbox, or copy your work
             out of it.
-        memory_usage_bytes (int | Unset): The memory that the sandbox uses on the host while it runs. Not set when the
+        memory_usage_bytes (int | Unset): The memory that the sandbox uses while it runs, in bytes. On
+            gVisor and libkrun, this is the memory on the host. On vz and
+            openvmm, the guest reports the memory that its programs use, and
+            the microVM can use more memory on the host. Not set when the
             daemon cannot measure it.
         memory_kill (MemoryKill | Unset): The processes in a running sandbox that the kernel of the host
             stopped because of the memory, since the sandbox started. The sandbox
@@ -123,8 +145,9 @@ class Sandbox:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
             and ends with a letter or a digit. A value has at most 512 bytes
             of printable text.
-        cpu_usage_ns (int | Unset): The CPU time that the sandbox used on the host since it started,
-            in nanoseconds. Not set when the daemon cannot measure it.
+        cpu_usage_ns (int | Unset): The CPU time that the sandbox used since it started, in
+            nanoseconds. On vz and openvmm, the guest reports the time that
+            its CPUs did work. Not set when the daemon cannot measure it.
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
@@ -159,6 +182,7 @@ class Sandbox:
     created_at: datetime.datetime
     workspace: str | Unset = UNSET
     error: str | Unset = UNSET
+    repair: SandboxRepair | Unset = UNSET
     stop_reason: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
@@ -217,6 +241,10 @@ class Sandbox:
         workspace = self.workspace
 
         error = self.error
+
+        repair: str | Unset = UNSET
+        if not isinstance(self.repair, Unset):
+            repair = self.repair.value
 
         stop_reason = self.stop_reason
 
@@ -341,6 +369,8 @@ class Sandbox:
             field_dict["workspace"] = workspace
         if error is not UNSET:
             field_dict["error"] = error
+        if repair is not UNSET:
+            field_dict["repair"] = repair
         if stop_reason is not UNSET:
             field_dict["stop_reason"] = stop_reason
         if shadows is not UNSET:
@@ -449,6 +479,13 @@ class Sandbox:
         workspace = d.pop("workspace", UNSET)
 
         error = d.pop("error", UNSET)
+
+        _repair = d.pop("repair", UNSET)
+        repair: SandboxRepair | Unset
+        if isinstance(_repair, Unset):
+            repair = UNSET
+        else:
+            repair = SandboxRepair(_repair)
 
         stop_reason = d.pop("stop_reason", UNSET)
 
@@ -608,6 +645,7 @@ class Sandbox:
             created_at=created_at,
             workspace=workspace,
             error=error,
+            repair=repair,
             stop_reason=stop_reason,
             shadows=shadows,
             workdir=workdir,

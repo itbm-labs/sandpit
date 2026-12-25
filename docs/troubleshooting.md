@@ -118,6 +118,8 @@ check of the resource limits. A check that does not apply is not in the list.
 | `openvmm`, `guest-kernel`, `jail` | The files and the jail of the openvmm backend. |
 | `resource-limits` | The CPU, memory and process limits of a backend. |
 | `organisation-policy` | The policy of your organisation. |
+| `network-log` | The records that the network log lost. |
+| `sandboxes` | Each sandbox that cannot start before a [repair](#a-sandbox-needs-a-repair). |
 | `secret-store` | Where the daemon keeps the secrets. |
 | `secrets` | Each secret that a server refused, or that the daemon cannot get. |
 | `mirror` | The registry mirror. |
@@ -197,7 +199,8 @@ cannot connect:
    Some SSH and `su` sessions do not set it. The CLI and the daemon must use
    the same runtime folder. With no `XDG_RUNTIME_DIR`, Sandpit uses
    `/run/user/<uid>/sandpit` if that folder is yours, else
-   `/tmp/sandpit-<uid>`. Set it for your shell:
+   `/tmp/sandpit-<uid>`. (On macOS, Sandpit uses `~/.sandpit/run`, and you do
+   not have to set the variable.) Set it for your shell:
 
    ```console
    $ export XDG_RUNTIME_DIR=/run/user/$(id -u)
@@ -205,6 +208,9 @@ cannot connect:
 
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
+5. If you updated Sandpit, restart the daemon with `sandpit daemon restart`.
+   The daemon of an earlier version can have another runtime folder. See
+   [Update Sandpit](install.md#update-sandpit).
 
 If the CLI says that the path of the runtime folder is too long, the sockets
 in it would have a longer path than the system allows. Set
@@ -241,11 +247,25 @@ that only you can write to.
 If the daemon log says that another daemon owns the socket, stop the other
 daemon first. Run only one daemon for each user.
 
-If the daemon log says that another sandpitd uses the data (or config, or
-state) folder with a socket, a daemon of your user runs with another runtime
-folder, for example the systemd service of another session. Use that daemon:
-set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as the error says.
-Or stop it first. Two daemons on the same sandboxes would damage them.
+If `sandpit daemon start` or the daemon log says that another sandpitd uses
+the data (or config, or state) folder, a daemon of your user runs with
+another runtime folder, for example the systemd service of another session.
+Use that daemon: set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as
+the error says. Or stop it first with the command that
+`sandpit daemon start` shows. Two daemons on the same sandboxes would damage
+them.
+
+## The daemon refuses the data folder of a newer version
+
+The daemon stops at its start with the message "a newer version of Sandpit
+used the data folder". This occurs after you install an earlier version of
+Sandpit. The earlier version cannot read the folder, and it does not change
+it. Do one of these steps:
+
+- Install the version in the message, or a later version.
+- Give the earlier version its own folders. Set `XDG_DATA_HOME`,
+  `XDG_CONFIG_HOME` and `XDG_STATE_HOME` for the daemon and for the CLI. The
+  sandboxes of the newer version stay in the old folder.
 
 ## The daemon is older than the CLI
 
@@ -419,6 +439,54 @@ The error is often "operation not permitted" when the sandbox starts.
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
 or a large first pull can need more time. Start the sandbox again.
 
+## A sandbox needs a repair
+
+The daemon or the computer can stop in the middle of an operation, or an
+operation can fail half way. When the sandbox is then not complete, it gets
+the state `error`, and a start gives an error with a hint. `sandpit doctor`
+names each such sandbox. `sandpit inspect NAME` shows the line `Repair`.
+
+| Message | What to do |
+| --- | --- |
+| `the daemon stopped before the create finished` | Run the same `sandpit run`, `sandpit create` or `sandpit env up` command again. The sandbox keeps its name and its ID. Or remove it with `sandpit rm NAME`. |
+| `the daemon stopped before the recreate finished` | Run `sandpit recreate NAME`. |
+| `the daemon stopped before the remove finished`, or a remove failed | Correct the cause in the message, if there is one. Then run `sandpit rm -f NAME`. |
+| `the daemon cannot read the state file of the sandbox` | See the next section. |
+
+After a stop in the middle of `sandpit template save --stop` or
+`sandpit recreate`, the daemon starts the sandbox again at its next start,
+because the sandbox ran before.
+
+### The state file cannot be read
+
+The daemon keeps the state of a sandbox in the file
+`~/.local/share/sandpit/sandboxes/ID/sandbox.json`. When the daemon cannot
+read the file, `sandpit ls` shows the sandbox in the state `error`, with
+its ID when the name is not known. The daemon does not change the file. If
+the sandbox runs, it keeps running with no network.
+
+- When the message says that a newer version of Sandpit wrote the file,
+  install that version again.
+- When a disk error damaged the file, restore it from a backup, and restart
+  the daemon.
+- Else, remove the sandbox. This stops the sandbox, and removes its disk,
+  its policy rules and its secrets:
+
+  ```console
+  $ sandpit rm -f ID
+  ```
+
+When the file has no name that the daemon can read, the remove keeps the
+rules and the secrets of that name. A warning then lists the names that have
+rules or secrets, but no sandbox. A new sandbox with such a name gets them.
+To remove them, run:
+
+```console
+$ sandpit policy rm --sandbox NAME
+$ sandpit secret ls
+$ sandpit secret rm SECRET --sandbox NAME
+```
+
 ## The libkrun backend does not work
 
 With the backend `auto`, the daemon uses gVisor when the libkrun backend
@@ -473,6 +541,34 @@ disk limit.
    $ sandpit update NAME --disk 128GiB
    $ sandpit restart NAME
    ```
+
+## macOS does not let Sandpit read a folder
+
+macOS protects the folders Documents, Desktop, Downloads, iCloud Drive and
+the external disks. The first time that a sandbox uses such a folder, macOS
+asks you for permission. When you refuse, or when nobody can see the
+question, the start of the sandbox stops with "macOS does not let Sandpit
+read".
+
+macOS gives the permission to the app that starts the daemon. The name in the
+list depends on how the daemon starts:
+
+| How the daemon starts | Name in the list |
+| --- | --- |
+| `sandpit daemon start` in a terminal | The terminal app, for example Terminal or iTerm, or the editor with the terminal |
+| [At login](desktop.md#start-the-daemon-at-login), as a launchd agent | `sandpitd` |
+| From the desktop app | Sandpit |
+
+To give the permission:
+
+1. Open **System Settings > Privacy & Security > Files and Folders**.
+2. Find the name of the table in the list, and turn on the folder.
+3. If the name is not in the list, open **Full Disk Access** and add the app,
+   or add `sandpitd`.
+4. Restart the daemon with `sandpit daemon restart`.
+
+You can also move the project to a folder that macOS does not protect, for
+example `~/Projects`.
 
 ## The openvmm backend does not work on Windows
 

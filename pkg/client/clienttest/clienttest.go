@@ -678,7 +678,11 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	} else if req.Workspace != nil {
 		name = req.Agent + "-" + filepath.Base(*req.Workspace)
 	}
-	if old := s.find(name); old != nil && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
+	old := s.find(name)
+	// As in the daemon, a create makes a sandbox complete whose create did
+	// not end. The sandbox keeps its ID.
+	incomplete := old != nil && old.Repair != nil && *old.Repair == api.SandboxRepairCreate
+	if old != nil && !incomplete && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
 		// As in the daemon, a create uses a sandbox that exists.
 		writeJSON(w, http.StatusAccepted, s.newOp(api.OperationKindSandboxCreate, old.Id, func(op *api.Operation) {
 			if req.Start == nil || *req.Start {
@@ -751,6 +755,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if e := s.createDisplayOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)
 		return
+	}
+	if incomplete {
+		sb.Id = old.Id
 	}
 	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start

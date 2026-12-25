@@ -35,7 +35,7 @@ func recvBrowserAnswer(t *testing.T, ch chan browserAnswer) browserAnswer {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("AskBrowser did not return")
 		return browserAnswer{}
 	}

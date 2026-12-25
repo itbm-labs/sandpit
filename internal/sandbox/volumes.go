@@ -21,6 +21,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // Kit volumes (volume@1).
@@ -539,14 +540,22 @@ func (m *manager) freshTmpfs(ctx context.Context, id string, r kits.VolumeReques
 	return dir, nil
 }
 
-// dropTmpfs deletes the tmpfs volumes of the sandbox id.
+// dropTmpfs deletes the tmpfs volumes of the sandbox id, also those of a
+// daemon of an earlier version with another runtime folder.
 func (m *manager) dropTmpfs(ctx context.Context, id string) {
-	root := m.tmpfsRoot(id)
-	if _, err := os.Lstat(root); err != nil {
-		return
+	roots := []string{m.tmpfsRoot(id)}
+	for _, d := range m.paths.Earlier {
+		if paths.CheckRuntimeDir(d) == nil {
+			roots = append(roots, filepath.Join(d, kitTmpfsDir, id))
+		}
 	}
-	if err := m.removeStorageTree(ctx, root); err != nil {
-		m.log.Warn("cannot delete the tmpfs volumes of a sandbox", "id", id, "err", cleanText(err.Error(), maxErrText))
+	for _, root := range roots {
+		if _, err := os.Lstat(root); err != nil {
+			continue
+		}
+		if err := m.removeStorageTree(ctx, root); err != nil {
+			m.log.Warn("cannot delete the tmpfs volumes of a sandbox", "id", id, "err", cleanText(err.Error(), maxErrText))
+		}
 	}
 }
 

@@ -234,7 +234,7 @@ updates:
 | --- | --- | --- |
 | `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a driver plug-in of `drivers.plugins`. `auto` never selects a driver plug-in. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `openvmm`, then `gvisor`. When no backend works, `auto` selects `gvisor` when the daemon has it, else the first backend of the daemon. The error of the create then tells why that backend does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `sandpit doctor` starts a new check. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS, `openvmm` on Windows. On Linux, `vz` and `openvmm` give an error. On macOS, `gvisor`, `libkrun` and `openvmm` give an error. On Windows, `gvisor`, `libkrun` and `vz` give an error. The releases have no macOS or Windows files yet (see [macOS](install.md#macos) and [Windows](install.md#windows)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
-| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. Sandpit reads the memory of the host only on Linux. On macOS and Windows, the default is 4 GiB. Give `0` (the default), or at least `256MiB`. |
+| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB. On macOS, a quarter, but at least 4 GiB | The memory limit of a new sandbox. On macOS, a sandbox keeps the memory that it used until it stops. On Windows, Sandpit does not read the memory of the host, and the default is 4 GiB. Give `0` (the default), or at least `256MiB`. |
 | `resources.disk` | `64GiB` | The disk limit of a new sandbox: `0` (the default), or at least `1GiB`. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. See [A sandbox stops at its disk limit](troubleshooting.md#a-sandbox-stops-at-its-disk-limit). On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature, from 1 second to 24 hours. With no answer, the decision is deny. |
@@ -244,7 +244,7 @@ updates:
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
 | `microvm.libkrun_path` | empty | The libkrun library, for development builds only. Empty means `libkrun.so.1` of the Sandpit release. See [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend) for the folders that the daemon examines. Give an absolute path. A change applies at the next start of a sandbox. |
-| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, an uncompressed kernel `Image` on macOS, or on Windows an uncompressed kernel (`vmlinux` on x64, `Image` on Arm64). Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
+| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, the uncompressed kernel `Image` on a Mac with Apple silicon, `bzImage` on an Intel Mac, or on Windows an uncompressed kernel (`vmlinux` on x64, `Image` on Arm64). Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
 | `microvm.openvmm_path` | empty | The `openvmm.exe` program of the OpenVMM backend on Windows. Empty means the `openvmm.exe` of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
 | `microvm.windows_appcontainer` | `false` | Run the processes of the OpenVMM backend in an AppContainer, in addition to the restricted token and the job object. This key applies only on Windows. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
 | `hooks.create` | empty | Programs that run when a sandbox is made. Give absolute paths. See [Lifecycle hooks](#lifecycle-hooks). |
@@ -530,6 +530,9 @@ The desktop app changes the default backend and the default resources in
 
 - The daemon writes the change to `settings.yaml`, and keeps the comments
   and the other keys of the file.
+- The file can be a symbolic link, for example to a folder with your
+  dotfiles. The daemon keeps the link and changes the target. The same is
+  true for `policy.yaml`, `mcp.yaml` and `hosts.yaml`.
 - The change applies at once to the sandboxes that you make after it. No
   reload is necessary.
 - A resource value of `0` removes its key from the file, so the default of
@@ -670,9 +673,14 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `layout.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `setup/` |
-| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
+| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `~/.sandpit/run` on macOS, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
+
+macOS removes old files from the temporary folder. For this reason, the
+runtime folder is in your home folder on macOS. The path of a Unix socket
+has a limit of 103 bytes there. If the path of your home folder has more
+than 49 bytes, Sandpit uses `$TMPDIR/sandpit-<uid>`.
 
 The daemon makes the folders with mode 0700. It does not start if the
 runtime folder is a symbolic link, belongs to another user, or other users

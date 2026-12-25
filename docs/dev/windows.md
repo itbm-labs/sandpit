@@ -32,8 +32,9 @@ Go can check and build them.
 ## Run the unit tests on Windows
 
 The unit tests of the Windows code run only on Windows. The `windows` job
-of `ci.yml` runs them on x64 and Arm64 (see [The jobs](ci.md#the-jobs)). On a
-Windows computer, run the commands of that job. Set
+of `ci.yml` runs all unit tests on x64 and Arm64 (see
+[Unit tests on Windows and macOS](testing.md#unit-tests-on-windows-and-macos)).
+On a Windows computer, run the commands of that job. Set
 `SANDPIT_TEST_KEYCHAIN=1` to run `TestRealKeychain` and
 `TestRealKeychainChunks` against the real Credential Manager.
 

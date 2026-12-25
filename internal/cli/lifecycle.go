@@ -543,8 +543,30 @@ func splitDash(cmd *cobra.Command, args []string) (pre, post []string) {
 	return args, nil
 }
 
+// incomplete tells if the create of a sandbox did not end, for example
+// because the daemon stopped. A create with the same name, or with the same
+// workspace, agent and mode, makes the sandbox complete.
+func incomplete(sb *api.Sandbox) bool {
+	return sb.Repair != nil && *sb.Repair == api.SandboxRepairCreate
+}
+
+// runIncomplete is the result of findSandbox for a sandbox that is not
+// complete. With an agent, it is as if no sandbox exists: run then creates
+// it, and the daemon makes this sandbox complete. With no agent, run cannot
+// create a sandbox.
+func runIncomplete(sb *api.Sandbox, agent string) error {
+	if agent != "" {
+		return nil
+	}
+	return &cmdError{
+		msg:  fmt.Sprintf("sandbox %s is not complete, because its create did not end", clean(sb.Name)),
+		hint: fmt.Sprintf("Run the command that made it again, with the agent, for example: sandpit run %s", clean(sb.Agent)),
+	}
+}
+
 // findSandbox finds the sandbox that run uses: the sandbox with --name, or
-// the sandbox for the workspace and the agent.
+// the sandbox for the workspace and the agent. It returns no sandbox for one
+// that is not complete (see runIncomplete).
 func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	if req.Name != nil {
 		sb, err := c.GetSandbox(ctx, *req.Name)
@@ -559,6 +581,9 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			// repository, and a sandbox in clone mode cannot.
 			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists in the mode %s, not %s", sb.Name, clean(string(sb.Mode)), *req.Mode),
 				hint: "Use another --name. The mode is fixed when the sandbox is made."}
+		}
+		if err == nil && incomplete(sb) {
+			return nil, runIncomplete(sb, req.Agent)
 		}
 		if err == nil && req.Kits != nil {
 			switch {
@@ -584,6 +609,7 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 		return nil, err
 	}
 	var found []api.Sandbox
+	var broken *api.Sandbox
 	for _, sb := range list {
 		if req.Agent != "" && sb.Agent != req.Agent {
 			continue
@@ -591,7 +617,7 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 		if req.Mode != nil && sb.Mode != *req.Mode {
 			continue
 		}
-		if req.Kits != nil && !sameKits(&sb, *req.Kits) {
+		if req.Kits != nil && !incomplete(&sb) && !sameKits(&sb, *req.Kits) {
 			// The daemon finds a sandbox with the same kits and
 			// arguments itself.
 			continue
@@ -607,10 +633,17 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			// check.
 			continue
 		}
+		if incomplete(&sb) {
+			broken = &sb
+			continue
+		}
 		found = append(found, sb)
 	}
 	switch len(found) {
 	case 0:
+		if broken != nil {
+			return nil, runIncomplete(broken, req.Agent)
+		}
 		return nil, nil
 	case 1:
 		return &found[0], nil
@@ -1268,6 +1301,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t.row("State:", stateText(sb))
 	if e := str(sb.Error); e != "" {
 		t.row("Error:", oneLine(e))
+	}
+	if sb.Repair != nil {
+		t.row("Repair:", repairHint(sb))
 	}
 	t.row("Mode:", string(sb.Mode))
 	t.row("Workspace:", str(sb.Workspace))

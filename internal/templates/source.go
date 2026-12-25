@@ -172,7 +172,18 @@ func (src source) image(opts ...remote.Option) (v1.Image, error) {
 		}
 		return img, nil
 	default:
-		return remote.Image(src.ref, append(opts, remote.WithPlatform(platform()))...)
+		desc, err := remote.Get(src.ref, append(opts, remote.WithPlatform(platform()))...)
+		if err != nil {
+			return nil, err
+		}
+		// The digest of a reference names an image, or an index with an
+		// image for each platform, as "docker pull" shows it. The index
+		// names each image by its digest, so the check of the index is
+		// also a check of the image.
+		if src.digest != "" && src.digest != desc.Digest.String() {
+			return nil, fmt.Errorf("the manifest has digest %s", desc.Digest)
+		}
+		return desc.Image()
 	}
 }
 

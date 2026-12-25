@@ -65,6 +65,13 @@ A sandbox is an isolated Linux environment for one agent and one workspace.
 The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 `stopping`, `removing` and `error`.
 
+In the state `error`, `sandpit inspect` shows the cause. Most errors need no
+repair: the next `sandpit start` tries again. An operation that stopped half
+way, for example because the computer lost its power, can leave a sandbox
+that is not complete. Sandpit does not start such a sandbox. It tells you
+how to repair it. See
+[A sandbox needs a repair](troubleshooting.md#a-sandbox-needs-a-repair).
+
 `sandpit stop NAME` ends the programs in the sandbox, and then the sandbox:
 
 1. Each program gets `SIGTERM`. A program with a terminal also gets
@@ -175,7 +182,7 @@ In clone mode, the commits that you did not fetch are lost with the disk.
 | Limit | Default |
 | --- | --- |
 | CPUs | Half of the host CPUs, at least 1. |
-| Memory | Half of the host memory, at least 512 MiB and at most 32 GiB. |
+| Memory | Half of the host memory, at least 512 MiB and at most 32 GiB. On macOS, a quarter of it, but at least 4 GiB. |
 | Disk | 64 GiB. |
 
 On the gVisor backend, the daemon checks the disk use of each running
@@ -276,7 +283,7 @@ The backend gives the isolation boundary.
 | --- | --- | --- |
 | gVisor (`gvisor`) | Linux with or without KVM | In the Linux packages. |
 | MicroVM with libkrun (`libkrun`) | Linux with KVM | In the Linux packages. |
-| MicroVM with Virtualization.framework (`vz`) | macOS 13 or later on Apple silicon | Not yet. See [macOS](install.md#macos). |
+| MicroVM with Virtualization.framework (`vz`) | macOS 13 or later on an Intel Mac, or on Apple silicon as a preview | Not yet. See [macOS](install.md#macos). |
 | MicroVM with OpenVMM (`openvmm`) | Windows 10 version 2004 or later, or Windows 11, with the Windows Hypervisor Platform | Not yet. See [Windows](install.md#windows). |
 
 A microVM is a small virtual machine with its own Linux kernel. The guest

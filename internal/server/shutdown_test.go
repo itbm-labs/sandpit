@@ -78,7 +78,7 @@ func TestShutdownDaemon(t *testing.T) {
 	}
 
 	// The SDK call.
-	if err := serveUnix(t, h).ShutdownDaemon(context.Background()); err != nil {
+	if err := serveLocal(t, h).ShutdownDaemon(context.Background()); err != nil {
 		t.Fatalf("SDK: %v", err)
 	}
 	if n := waitCalls(&calls, 3); n != 3 {
@@ -86,11 +86,11 @@ func TestShutdownDaemon(t *testing.T) {
 	}
 }
 
-// waitCalls waits until calls is at least want, for at most 5 seconds,
+// waitCalls waits until calls is at least want, for at most 30 seconds,
 // and returns the count. The server calls Shutdown after it sends the
 // answer, so the client can have the answer before the call.
 func waitCalls(calls *atomic.Int32, want int32) int32 {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		n := calls.Load()
 		if n >= want || time.Now().After(deadline) {

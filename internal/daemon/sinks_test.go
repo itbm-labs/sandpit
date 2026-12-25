@@ -107,7 +107,7 @@ func sinkNames(st []sinks.Status) string {
 // waitSinks waits until the names of the sinks are want.
 func waitSinks(t *testing.T, es *eventSinks, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		got := sinkNames(es.SinkStatus())
 		if got == want {

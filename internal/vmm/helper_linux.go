@@ -51,6 +51,8 @@ type helper struct {
 	cfg *vmmconf.Config
 	log *slog.Logger
 	out *cappedLog
+	// lock is the lock of the data folder.
+	lock *vmmconf.DataLock
 
 	startedAt time.Time
 
@@ -122,13 +124,29 @@ func runGVisor(args []string) int {
 		return 1
 	}
 	log = log.With("sandbox", cfg.SandboxID)
-	h := &helper{cfg: cfg, log: log, out: out, runscDone: make(chan struct{}), runscFD: -1, sandboxFD: -1, goferFD: -1}
+	// The lock stays until the process ends. With no lock, there is no
+	// cleanup: the files in the runtime folder are of the other helper.
+	lock, err := vmmconf.LockData(cfg.DataDir)
+	if err != nil {
+		log.Error("cannot start the helper", "err", err)
+		return 1
+	}
+	defer lock.Close()
+	warnNoLock(log, lock)
+	h := &helper{cfg: cfg, log: log, out: out, lock: lock, runscDone: make(chan struct{}), runscFD: -1, sandboxFD: -1, goferFD: -1}
 	if err := h.run(); err != nil {
 		log.Error("helper stopped with an error", "err", err)
 		return 1
 	}
 	log.Info("helper stopped")
 	return 0
+}
+
+// warnNoLock logs that the file system of the data folder has no locks.
+func warnNoLock(log *slog.Logger, lock *vmmconf.DataLock) {
+	if lock.Unsupported != nil {
+		log.Warn("the file system of the data folder has no file locks; nothing keeps a second helper from the disk of this sandbox", "err", lock.Unsupported)
+	}
 }
 
 func (h *helper) run() error {
@@ -139,6 +157,9 @@ func (h *helper) run() error {
 		return fmt.Errorf("write helper.pid: %w", err)
 	}
 	defer func() {
+		// First the lock: without helper.pid, the driver reads the PID
+		// from it, and this process still needs time to end.
+		h.lock.Clear()
 		for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile} {
 			_ = os.Remove(c.Path(f))
 		}

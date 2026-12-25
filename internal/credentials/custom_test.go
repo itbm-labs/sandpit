@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
@@ -280,16 +281,8 @@ func TestCustomStore(t *testing.T) {
 	put(Custom{Scope: "my-sandbox", Name: "db", Hosts: []string{"192.0.2.1:5432"}, Env: []string{"DB_PASS"}})
 	put(Custom{Scope: "other", Name: "x", Hosts: []string{"x.example.com"}})
 
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("file mode %v, want 0600", fi.Mode().Perm())
-	}
-	if di, _ := os.Stat(filepath.Dir(path)); di.Mode().Perm() != 0o700 {
-		t.Errorf("folder mode %v, want 0700", di.Mode().Perm())
-	}
+	hosttest.CheckMode(t, path, 0o600)
+	hosttest.CheckMode(t, filepath.Dir(path), 0o700)
 	ents, _ := os.ReadDir(filepath.Dir(path))
 	if len(ents) != 1 {
 		t.Errorf("the folder has %d files, want only the file: a temporary file stays", len(ents))
@@ -459,9 +452,7 @@ func TestCustomStoreDamagedFile(t *testing.T) {
 	if list := s.List(); len(list) != 1 || list[0].Name != "ok" || list[0].Prefix != "p-" {
 		t.Errorf("List = %+v", list)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
-	}
+	hosttest.CheckMode(t, p, 0o600)
 
 	// A folder, and a file that is too large.
 	if _, err := OpenCustomStore(dir); err == nil {

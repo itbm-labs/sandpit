@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -234,6 +233,9 @@ func (a *app) startDaemon(ctx context.Context, c *client.Client, wait time.Durat
 			return nil
 		}
 	}
+	if d := a.findOtherDaemon(p); d != nil {
+		return d.startError(p)
+	}
 	say := func(format string, args ...any) {
 		if !auto {
 			a.infof(format, args...)
@@ -363,13 +365,22 @@ func (a *app) stopDaemon(ctx context.Context, c *client.Client) error {
 // stopDaemonOf is stopDaemon. Without viaService, it does not use the service
 // manager, whose daemon can be another one than the daemon of c.
 func (a *app) stopDaemonOf(ctx context.Context, c *client.Client, viaService bool) error {
+	p, err := a.d.Paths()
+	if err != nil {
+		return err
+	}
 	state, _ := probeDaemon(ctx, c, answerWait)
 	// The process of the daemon that answers now. After a stop over the
 	// API, stop waits until this process ends, so that a new daemon can
 	// start at once.
-	apiPID := a.daemonPID()
+	apiPID := a.readPID(p)
 	if apiPID == 0 && state == daemonRuns {
 		apiPID = apiDaemonPID(ctx, c)
+	}
+	other := a.findOtherDaemon(p)
+	if apiPID == 0 && other != nil && other.earlier {
+		// launchd can run the daemon of the version before an update.
+		apiPID = other.pid
 	}
 	triedAPI := false
 	if m, st, ok := a.daemonService(ctx, c); ok && viaService && st.Installed && st.Running {
@@ -397,65 +408,26 @@ func (a *app) stopDaemonOf(ctx context.Context, c *client.Client, viaService boo
 			return nil
 		}
 	}
-	p, err := a.d.Paths()
+	stopped, err := a.endPIDFile(ctx, p, state == daemonHangs)
 	if err != nil {
 		return err
 	}
-	b, err := a.probes.readFile(p.PIDFile())
-	if errors.Is(err, os.ErrNotExist) {
-		a.infof("The daemon does not run.")
+	if !stopped && other != nil && other.earlier {
+		a.infof("Stopping the sandpitd of an earlier version (PID %d), with the runtime folder %s...", other.pid, clean(other.run))
+		if err := a.stopOther(ctx, other); err != nil {
+			return err
+		}
+		stopped = true
+	}
+	if stopped {
+		a.infof("The daemon is stopped.")
 		return nil
 	}
-	if err != nil {
-		return &sandpitError{msg: err.Error()}
+	a.infof("The daemon does not run.")
+	if other != nil {
+		a.warnf("another sandpitd (PID %d) uses the data folder %s, with the runtime folder %s. To stop it: %s",
+			other.pid, p.DataDir, clean(other.run), other.stopCommand())
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return &sandpitError{msg: fmt.Sprintf("bad PID file %s", p.PIDFile())}
-	}
-	if !processAlive(pid) {
-		a.infof("The daemon does not run.")
-		return nil
-	}
-	// A PID file can be old, and the PID can now be another process. Send
-	// the signal only to a process that is sandpitd. On Windows, terminate
-	// checks the program itself, with the handle that ends the process,
-	// because Windows soon gives the ID of an ended process to a new
-	// process.
-	if runtime.GOOS != "windows" {
-		comm, ok := a.processName(pid)
-		if !ok {
-			return &sandpitError{msg: fmt.Sprintf("cannot see if process %d of the PID file is sandpitd", pid), hint: fmt.Sprintf("Stop the daemon by hand: kill %d", pid)}
-		}
-		if !strings.HasPrefix(comm, "sandpitd") {
-			return &sandpitError{msg: fmt.Sprintf("process %d of the PID file is not sandpitd", pid), hint: "Remove the old PID file " + p.PIDFile()}
-		}
-	}
-	if err := terminate(pid); err != nil {
-		return &sandpitError{msg: fmt.Sprintf("stop process %d: %v", pid, err)}
-	}
-	grace := 15 * time.Second
-	if state == daemonHangs {
-		grace = hungStopWait
-	}
-	ended := waitExited(ctx, pid, grace)
-	if !ended && state == daemonHangs && ctx.Err() == nil {
-		// A daemon that hangs does not act on SIGTERM. It keeps its state
-		// in files that it replaces as a whole, and the sandboxes do not
-		// need it, so SIGKILL is safe.
-		a.infof("The daemon (PID %d) does not answer and does not stop. Ending it with SIGKILL...", pid)
-		if err := kill(pid); err != nil {
-			return &sandpitError{msg: fmt.Sprintf("stop process %d: %v", pid, err)}
-		}
-		ended = waitExited(ctx, pid, 5*time.Second)
-	}
-	if !ended {
-		return &sandpitError{
-			msg:  fmt.Sprintf("the daemon (PID %d) did not stop within %s", pid, grace),
-			hint: fmt.Sprintf("Wait and try again, or end it with: kill -9 %d. The sandboxes keep running.", pid),
-		}
-	}
-	a.infof("The daemon is stopped.")
 	return nil
 }
 
