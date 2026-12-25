@@ -53,8 +53,7 @@ missing for a technical reason, so read this list before you add one:
   in the disk of the VM. The error tells the user to start the sandbox.
 - **The copy of Git commits out of a review sandbox.** Apply never writes
   `.git`. Use clone mode for commits.
-- **The CPU use** on the vz and openvmm backends, and the memory use on
-  the vz backend.
+- **The CPU use and the memory use** on the vz and openvmm backends.
 - **A Task Scheduler start-up task on Windows.** The service of the daemon
   on Windows is a value in the Run key of the user.
 - **The released GTK 3 (WebKit2GTK 4.1) build** of the desktop app.

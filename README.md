@@ -166,20 +166,25 @@ from source:
 
 3. Install the `uidmap` package and gVisor `runsc`. See
    [Install gVisor runsc](docs/install.md#install-gvisor-runsc).
-4. Start the daemon:
+4. On Ubuntu 23.10 and later, install the AppArmor profile, and change its
+   path of `sandpitd` to `/usr/local/bin/sandpitd`. Without the profile,
+   Ubuntu does not let the daemon start a sandbox. See
+   [AppArmor on Ubuntu](docs/install.md#apparmor-on-ubuntu).
+5. Start the daemon:
 
    ```console
    $ systemctl --user daemon-reload
    $ systemctl --user enable --now sandpitd
    ```
 
-5. Check the host:
+6. Check the host. `sandpit doctor` gives a hint for each problem, for
+   example when your user has no subordinate IDs:
 
    ```console
    $ sandpit doctor
    ```
 
-6. Optional: build the desktop app. It needs Node.js and npm, and the
+7. Optional: build the desktop app. It needs Node.js and npm, and the
    development files of GTK 4 and WebKitGTK 6.0. The app is
    `bin/sandpit-desktop`:
 

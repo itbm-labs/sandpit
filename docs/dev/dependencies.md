@@ -55,11 +55,14 @@ of this list: Go, GNU make, Git and a C compiler.
   `packaging/windows/build-openvmm.ps1`: PowerShell 7.2 or later, rustup,
   and the Visual Studio C++ build tools with the Windows SDK. See
   [Develop for Windows](windows.md).
-- `make generate-proto`, `make staticcheck`, `make vulncheck`,
-  `make actionlint`, `make kit-tck` and `make kit-tck-validate` need no
-  other tool. They build buf, staticcheck, govulncheck, actionlint and
-  kit-tck at a pinned version with the go command. The first run needs
-  network access.
+- `make generate-proto`, `make staticcheck`, `make actionlint`,
+  `make kit-tck` and `make kit-tck-validate` need no other tool. They build
+  buf, staticcheck, actionlint and kit-tck at a pinned version with the go
+  command. The first run needs network access.
+- `make vulncheck` builds govulncheck in the same way. Each run needs
+  network access for the vulnerability database. The target also checks the
+  desktop module, so it needs the development packages of the desktop app
+  and `pkg-config`.
 
 ## Add or change a dependency
 
@@ -111,4 +114,6 @@ base image, add an entry for the folder. `TestDependabotFolders` in
 
 Before you send a change of a dependency, run `make vulncheck`. It tells
 you when the code can call a function with a known vulnerability. CI runs
-it for each change of the code and each week.
+it for each change of the code and each week. Without the development
+packages of the desktop app, the target checks the root module, and then it
+fails in `desktop/`.
