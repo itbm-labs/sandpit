@@ -869,6 +869,9 @@ The command checks these items:
   daemon uses,
 - `git` and the Git remote helper `git-remote-sandpit`, for clone mode.
   A missing item gives a warning, not a failure,
+- the free disk space for the data folder. Below 10 GiB it gives a
+  warning, and a full disk is a failure. See
+  [The disk of the host is full](troubleshooting.md#the-disk-of-the-host-is-full),
 - the daemon, its backends and their resource limits,
 - the secret store (the keychain, or the file fallback),
 - the SSH agent of the host: the socket that the daemon forwards to

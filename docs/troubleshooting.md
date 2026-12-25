@@ -792,6 +792,51 @@ limits do not apply:
 The microVM backends apply the CPU and memory limits in the virtual
 machine, and need no cgroups.
 
+## The disk of the host is full
+
+The templates, the disks of the sandboxes and the cache of the registry
+mirror are in the data folder of Sandpit. When its disk has no free space, a
+sandbox cannot start, and a command that writes a file shows this error:
+
+```text
+Error: sandbox NAME did not start: the disk of the host is full: ...
+```
+
+The daemon also starts and works with a full disk, so that you can remove
+sandboxes and templates. `sandpit doctor` shows the free space in the line
+`disk space`: `warn` below 10 GiB, and `fail` when the disk is full.
+
+1. See what Sandpit uses:
+
+   ```console
+   $ sandpit df
+   ```
+
+2. Free some space. These commands remove data that you cannot get back:
+
+   - `sandpit rm NAME` removes a sandbox with its disk.
+   - `sandpit prune` removes all stopped sandboxes with their disks. It
+     shows their names and asks first.
+   - `sandpit template rm REF` removes a template that no sandbox uses.
+
+   You can also delete files in a sandbox that runs, or free space outside
+   Sandpit.
+
+3. Start the sandbox again:
+
+   ```console
+   $ sandpit start NAME
+   ```
+
+While the disk is full, the daemon cannot write its state and its log. It
+writes the state again at the next change. When the first start of a new
+install finds a full disk, the daemon stops: free some space, then run
+`sandpit daemon start` again.
+
+The disk limit of a sandbox does not look at the free space of the host. If
+the disk of the host is small, set a smaller `resources.disk` in
+[settings.yaml](configuration.md).
+
 ## A sandbox stops at its disk limit
 
 On the gVisor backend, the daemon stops a sandbox whose disk uses more than

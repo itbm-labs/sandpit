@@ -23,7 +23,9 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -67,6 +69,9 @@ type probes struct {
 	// sameContent tells if two files have the same bytes. When it is nil,
 	// doctor uses sameFileContent.
 	sameContent func(a, b string) (bool, error)
+	// diskFree returns the free disk space of the file system of a folder.
+	// When it is nil, doctor does not check the disk space.
+	diskFree func(dir string) (int64, error)
 }
 
 func defaultProbes() *probes {
@@ -102,6 +107,7 @@ func defaultProbes() *probes {
 		goos:         runtime.GOOS,
 		whp:          checkHypervisor,
 		sameContent:  sameFileContent,
+		diskFree:     diskspace.Free,
 	}
 }
 
@@ -130,10 +136,10 @@ func (a *app) doctorCmd() *cobra.Command {
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
-Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store, the registry mirror and
-the SSH agent of the host. Each check shows ok, warn, fail or info, and a
-hint. Doctor returns exit code 1 when a check fails.
+Git and the Git remote helper git-remote-sandpit, the free disk space, the
+daemon, the backends, the resource limits, the secret store, the registry
+mirror and the SSH agent of the host. Each check shows ok, warn, fail or
+info, and a hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -163,6 +169,10 @@ Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
+
+The "disk space" line shows the free space of the disk with the data
+folder: the templates and the disks of the sandboxes. Below 10 GiB it is a
+warning. When the disk is full, it is a failure: a sandbox cannot start.
 
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
@@ -233,6 +243,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, check{Name: "host", Status: checkInfo,
 			Message: "Windows: the daemon has only the openvmm backend. The line \"backend openvmm\" tells if it works."})
 		out = append(out, a.checkWHP(), a.checkGit(), a.checkGitHelper())
+		out = append(out, a.checkDiskSpace()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	if p.goos == "darwin" {
@@ -243,6 +254,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, check{Name: "host", Status: checkInfo,
 			Message: "macOS: the daemon has only the vz backend. The line \"backend vz\" tells if it works."})
 		out = append(out, a.checkGit(), a.checkGitHelper())
+		out = append(out, a.checkDiskSpace()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	root := p.uid() == 0
@@ -259,8 +271,65 @@ func (a *app) runChecks(ctx context.Context) []check {
 	}
 	out = append(out, a.checkKVM())
 	out = append(out, a.checkGit(), a.checkGitHelper())
+	out = append(out, a.checkDiskSpace()...)
 	out = append(out, a.checkDaemon(ctx)...)
 	return out
+}
+
+// checkDiskSpace checks the free disk space of the folders of the daemon.
+// The data folder always has a line. The other folders have a line only
+// when their disk is full.
+func (a *app) checkDiskSpace() []check {
+	if a.probes.diskFree == nil {
+		return nil
+	}
+	p, err := a.d.Paths()
+	if err != nil {
+		// The daemon check gives this error.
+		return nil
+	}
+	c := check{Name: "disk space"}
+	free, err := a.freeSpace(p.DataDir)
+	if err != nil {
+		c.Status, c.Message = checkInfo, "the free space for "+p.DataDir+" is not known: "+err.Error()
+		return []check{c}
+	}
+	c.Message = fmt.Sprintf("%s free for the data folder %s", termtext.Size(free), p.DataDir)
+	switch {
+	case free < diskspace.FullBytes:
+		c.Status, c.Message = checkFail, diskspace.Message+": "+c.Message
+		c.Hint = diskspace.Hint
+	case free < diskspace.LowBytes:
+		c.Status = checkWarn
+		c.Hint = "The templates and the disks of the sandboxes can need more. Free some disk space. To see what Sandpit uses, run: sandpit df"
+	default:
+		c.Status = checkOK
+	}
+	out := []check{c}
+	if c.Status == checkFail {
+		return out
+	}
+	for _, dir := range []string{p.ConfigDir, p.StateDir, p.RuntimeDir} {
+		if free, err := a.freeSpace(dir); err == nil && free < diskspace.SmallFullBytes {
+			out = append(out, check{Name: c.Name, Status: checkFail,
+				Message: fmt.Sprintf("%s: %s free for the folder %s", diskspace.Message, termtext.Size(free), dir),
+				Hint:    "Free some disk space in the file system of this folder, then restart the daemon."})
+		}
+	}
+	return out
+}
+
+// freeSpace returns the free disk space for dir. A folder that does not
+// exist yet gets the disk of its first parent folder that exists.
+func (a *app) freeSpace(dir string) (int64, error) {
+	for {
+		n, err := a.probes.diskFree(dir)
+		up := filepath.Dir(dir)
+		if err == nil || !errors.Is(err, fs.ErrNotExist) || up == dir {
+			return n, err
+		}
+		dir = up
+	}
 }
 
 func (a *app) checkRunsc() check {

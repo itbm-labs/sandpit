@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -214,6 +215,63 @@ func TestDoctor(t *testing.T) {
 	h.mustRun(0, "doctor")
 	if !strings.Contains(h.out(), "warn  daemon") || !strings.Contains(h.out(), "Hint: Start the daemon with: sandpit daemon start") || strings.Contains(h.out(), "apparmor") {
 		t.Errorf("no daemon:\n%s", h.out())
+	}
+}
+
+func TestDoctorDiskSpace(t *testing.T) {
+	const gib = 1 << 30
+	for _, tc := range []struct {
+		name string
+		goos string
+		// free has the free space of the folders; the others have 1 TiB.
+		free      map[string]int64
+		code      int
+		want, not []string
+	}{
+		{name: "enough", want: []string{"ok    disk space", "1 TiB free for the data folder"}},
+		{name: "macOS", goos: "darwin", want: []string{"ok    disk space"}},
+		{name: "Windows", goos: "windows", want: []string{"ok    disk space"}},
+		{name: "low", free: map[string]int64{"data": 10*gib - 1}, want: []string{"warn  disk space", "10.0 GiB free", "sandpit df"}},
+		{name: "full", free: map[string]int64{"data": 0, "state": 0}, code: 1,
+			want: []string{"fail  disk space", "the disk of the host is full: 0 B free for the data folder", "sandpit rm NAME"},
+			not:  []string{"for the folder"}},
+		{name: "full state folder", free: map[string]int64{"state": 4096}, code: 1,
+			want: []string{"ok    disk space", "fail  disk space", "the disk of the host is full: 4 KiB free for the folder"}},
+		{name: "a small runtime folder", free: map[string]int64{"run": 8 << 20}, want: []string{"ok    disk space"}, not: []string{"for the folder"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.probes = newFakeHost(t).probes(t)
+			if tc.goos != "" {
+				h.probes.goos = tc.goos
+			}
+			h.probes.diskFree = func(dir string) (int64, error) {
+				// The folders do not exist yet in a new install.
+				if dir == h.paths.DataDir && tc.free == nil {
+					return 0, &fs.PathError{Op: "statfs", Path: dir, Err: syscall.ENOENT}
+				}
+				if n, ok := tc.free[filepath.Base(dir)]; ok {
+					return n, nil
+				}
+				return 1 << 40, nil
+			}
+			if tc.goos == "" {
+				h.mustRun(tc.code, "doctor")
+			} else {
+				// The fake host is a Linux host, so other checks can fail.
+				h.run("doctor")
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(h.out(), w) {
+					t.Errorf("doctor output has no %q:\n%s", w, h.out())
+				}
+			}
+			for _, w := range tc.not {
+				if strings.Contains(h.out(), w) {
+					t.Errorf("doctor output has %q:\n%s", w, h.out())
+				}
+			}
+		})
 	}
 }
 
@@ -666,6 +724,27 @@ func TestDaemonStartBinaryThatExits(t *testing.T) {
 	fi, err := os.Stat(log)
 	if err != nil || fi.Mode().Perm() != 0o600 || readFile(t, log) != "boom\n" {
 		t.Errorf("log %s: %v %v", log, fi, err)
+	}
+
+	// The error line of the new process is in the message. The text before
+	// the start, and the JSON lines, are not.
+	script := "#!/bin/sh\necho '{\"msg\":\"sandpitd: json\"}' >&2\necho 'sandpitd: read the settings: bad size' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "sandpitd"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code = h.run("daemon", "start", "--timeout", "10s")
+	if code != 125 || !strings.Contains(h.errs(), "sandpitd stopped at start: read the settings: bad size\n") {
+		t.Errorf("a start with a reason: exit %d, stderr %q", code, h.errs())
+	}
+	// With a full disk, the log has no new line.
+	if err := os.WriteFile(filepath.Join(bin, "sandpitd"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p.diskFree = func(string) (int64, error) { return 0, nil }
+	code = h.run("daemon", "start", "--timeout", "10s")
+	if code != 125 || !strings.Contains(h.errs(), "sandpitd stopped at start: exit status 1: the disk of the host is full\n") ||
+		!strings.Contains(h.errs(), "Free some disk space in the file system of "+h.paths.StateDir) || strings.Contains(h.errs(), "bad size") {
+		t.Errorf("a start with a full disk: exit %d, stderr %q", code, h.errs())
 	}
 
 	// No sandpitd anywhere.
