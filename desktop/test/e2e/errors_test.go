@@ -16,7 +16,7 @@ import (
 const createErrorJS = `await waitFor(() => { const b = byText("button", "New sandbox"); return b && !b.disabled; }, 15000, "the New sandbox button");
 click(byText("button", "New sandbox"));
 const dialog = await waitFor(() => $('[data-testid="new-sandbox"]'), 5000, "the dialog");
-setValue($("#ns-agent"), "shell");
+click(await waitFor(() => $('[data-testid="new-sandbox"] [data-testid="agent-shell"] input'), 5000, "the agent shell"));
 setValue($("#ns-workspace"), cfg.workspace);
 await sleep(100);
 click(byText("button", "Create", dialog));

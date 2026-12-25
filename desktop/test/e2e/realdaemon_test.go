@@ -404,7 +404,7 @@ func TestDesktopRealDaemon(t *testing.T) {
 await waitFor(() => { const b = byText("button", "New sandbox"); return b && !b.disabled; }, 15000, "the New sandbox button");
 click(byText("button", "New sandbox"));
 await waitFor(() => $('[data-testid="new-sandbox"]'), 5000, "the dialog");
-setValue($("#ns-agent"), "shell");
+click(await waitFor(() => $('[data-testid="new-sandbox"] [data-testid="agent-shell"] input'), 5000, "the agent shell"));
 await sleep(100);
 setValue($("#ns-mode"), "review");
 setValue($("#ns-workspace"), cfg.workspace);
@@ -423,12 +423,13 @@ return true;`, 3*time.Minute)
 		t.Errorf("the sandbox has the mode %s, want review", sb.Mode)
 	}
 
-	// 2. Open the terminal and run commands. The second command looks up
-	// a host that no rule allows, then asks the proxy for a page of that
-	// host. The daemon denies the lookup and the connection. The third
-	// command writes a file in the review copy of the workspace.
-	a.Go(t, "/sandboxes/"+sb.Id+"/terminal", "screen-sandbox")
-	a.Eval(t, "main", `await waitFor(() => norm($('[data-testid="screen-sandbox"]').textContent).includes("Connected"), 30000, "the terminal connects"); return true;`)
+	// 2. The app opens the terminal of the new sandbox by itself. Run
+	// commands there. The second command looks up a host that no rule
+	// allows, then asks the proxy for a page of that host. The daemon
+	// denies the lookup and the connection. The third command writes a
+	// file in the review copy of the workspace.
+	a.EvalWait(t, "main", `await waitFor(() => location.hash === "#/sandboxes/`+sb.Id+`/terminal", 30000, "the app opens the terminal of the new sandbox");
+await waitFor(() => norm(($('[data-testid="screen-sandbox"]') || {}).textContent).includes("Connected"), 30000, "the terminal connects"); return true;`, 90*time.Second)
 	typeTerminal(t, a, "echo desktop-e2e-$((6*7))\n")
 	waitTerminal(t, a, "desktop-e2e-42")
 	typeTerminal(t, a, "nslookup example.com; wget -q -T 10 -O /dev/null http://example.com/; echo lookup-done\n")

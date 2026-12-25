@@ -9,6 +9,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // demo fills the fake daemon with demo data and sends demo events.
@@ -23,6 +24,16 @@ func newDemo(fake *clienttest.Server, now time.Time) *demo {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// agentTemplate returns the reference of an official agent template of this
+// version, so that the app shows the agent as ready.
+func agentTemplate(name string) string {
+	ref, err := officialtemplates.RefFor(name, officialtemplates.DefaultBaseImage())
+	if err != nil {
+		panic(err)
+	}
+	return ref
+}
 
 // The IDs of the demo sandboxes.
 // The screen size of the display of the demo sandbox claude-my-app.
@@ -67,7 +78,7 @@ func (d *demo) load() {
 		Resources:        api.Resources{Cpus: ptr(4), MemoryBytes: ptr(8 * gib), DiskBytes: ptr(20 * gib)},
 		MemoryUsageBytes: ptr(int64(1536) << 20),
 		Services:         &[]string{"anthropic", "github"},
-		Template:         api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1"},
+		Template:         api.TemplateRef{Ref: agentTemplate("claude-code")},
 		Ports: &[]api.Port{{
 			GuestPort: 3000, HostPort: 3000, HostIp: ptr("127.0.0.1"),
 			Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateListening), Sandbox: ptr("claude-my-app"),
@@ -82,13 +93,13 @@ func (d *demo) load() {
 		Resources:        api.Resources{Cpus: ptr(2), MemoryBytes: ptr(4 * gib)},
 		MemoryUsageBytes: ptr(int64(812) << 20),
 		Services:         &[]string{"openai"},
-		Template:         api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/codex:1"},
+		Template:         api.TemplateRef{Ref: agentTemplate("codex")},
 	})
 	d.fake.AddSandbox(api.Sandbox{
 		Id: idGemini, Name: "gemini-docs", Agent: "gemini", Backend: "gvisor",
 		State: api.SandboxStateStopped, Mode: api.Clone, CreatedAt: d.now.Add(-72 * time.Hour),
 		Workspace: ptr("/home/demo/src/docs"),
-		Template:  api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/gemini:1"},
+		Template:  api.TemplateRef{Ref: agentTemplate("gemini")},
 	})
 	d.fake.AddSandbox(api.Sandbox{
 		Id: idShell, Name: "shell-scratch", Agent: "shell", Backend: "gvisor",
@@ -107,9 +118,9 @@ func (d *demo) load() {
 	d.fake.CPUUsage[idClaude] = int64(95 * time.Second)
 	d.fake.CPUUsage[idCodex] = int64(12 * time.Second)
 	d.fake.Templates = []api.Template{
-		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: d.now.Add(-48 * time.Hour), InUse: true},
-		{Id: "sha256-c0de20", Ref: "ghcr.io/itbm-labs/sandpit/codex:1", Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: d.now.Add(-30 * time.Hour), InUse: true},
-		{Id: "sha256-6e1111", Ref: "ghcr.io/itbm-labs/sandpit/gemini:1", Digest: "sha256:6e11110000000000000000000000000000000000000000000000000000000003", Agent: ptr("gemini"), SizeBytes: 901 << 20, PulledAt: d.now.Add(-80 * time.Hour), InUse: true},
+		{Id: "sha256-c1a0de", Ref: agentTemplate("claude-code"), Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: d.now.Add(-48 * time.Hour), InUse: true},
+		{Id: "sha256-c0de20", Ref: agentTemplate("codex"), Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: d.now.Add(-30 * time.Hour), InUse: true},
+		{Id: "sha256-6e1111", Ref: agentTemplate("gemini"), Digest: "sha256:6e11110000000000000000000000000000000000000000000000000000000003", Agent: ptr("gemini"), SizeBytes: 901 << 20, PulledAt: d.now.Add(-80 * time.Hour), InUse: true},
 		{Id: "sha256-ba5e00", Ref: "ghcr.io/itbm-labs/sandpit/base:1", Digest: "sha256:ba5e000000000000000000000000000000000000000000000000000000000004", SizeBytes: 402 << 20, PulledAt: d.now.Add(-80 * time.Hour), InUse: true},
 	}
 	d.fake.Rules = []api.PolicyRule{

@@ -60,6 +60,12 @@ await waitFor(() => norm(($('[data-testid="patch"]') || {}).textContent).include
 		{route: "/policy", screen: "screen-policy", ready: `$$('[data-testid="global-rule"]').length >= 2`, shot: "policy"},
 		{route: "/secrets", screen: "screen-secrets", ready: `$$("tbody tr").length >= 2`, shot: "secrets"},
 		{route: "/templates", screen: "screen-templates", ready: `$$("tbody tr").length >= 4`, shot: "templates"},
+		{
+			route: "/templates", screen: "screen-templates", ready: `$$("tbody tr").length >= 4`,
+			do: `click(byText("button", "Add a template"));
+await waitFor(() => $$('[data-testid="official-list"] li').length >= 7, 15000, "the agent templates");`,
+			shot: "template-add",
+		},
 		// No screenshot: the screen shows the socket path and the service
 		// manager of the test computer.
 		{route: "/settings/daemon", screen: "screen-settings", ready: `$("form, dl, table")`},
@@ -80,7 +86,7 @@ return true;`, s.ready, ready, s.do))
 			// Close a dialog, so that the next screen starts clean.
 			a.Eval(t, "main", `const d = $("dialog[open], [role=dialog]");
 if (d) {
-  const cancel = byText("button", "Cancel", d);
+  const cancel = byText("button", "Cancel", d) || byText("button", "Close", d);
   if (cancel) click(cancel);
   else d.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 }
