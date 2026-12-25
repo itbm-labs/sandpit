@@ -170,7 +170,7 @@ func (e env) discover(ctx context.Context, configured string) (Socket, error) {
 	}
 	de := &DiscoverError{}
 	for _, c := range e.candidates() {
-		s := Socket{Path: c.Path, Source: c.Source}
+		s := Socket(c)
 		if err := e.try(ctx, &s); err != nil {
 			de.Tried = append(de.Tried, Attempt{s, err})
 			continue

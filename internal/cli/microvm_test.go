@@ -63,8 +63,8 @@ func TestDoctorLibkrun(t *testing.T) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
 		}
 	}
-	if strings.Contains(h.out(), "phase 2") {
-		t.Errorf("doctor output names phase 2:\n%s", h.out())
+	if strings.Contains(strings.ToLower(h.out()), "phase") {
+		t.Errorf("the doctor output names a phase:\n%s", h.out())
 	}
 
 	// The default backend fails.

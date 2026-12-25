@@ -9,7 +9,7 @@ import (
 )
 
 // defaultLink is the link that LinkAuto selects. On Linux it is the
-// fdbased link, as in phase 1.
+// fdbased link.
 const defaultLink = LinkFDBased
 
 // fdLinkSupported tells if newFDLink works on this system.

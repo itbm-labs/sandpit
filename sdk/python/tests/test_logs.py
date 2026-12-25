@@ -13,9 +13,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import Answer, Fake, Raw, Recorded, TestServer
-from sandpit import MAX_LOG_LINE, AsyncClient, Client, LogStream, RequestError, SandpitError
-from sandpit.logs import decode_log_entry
-from sandpit.models import SandboxLogEntry
+from sandpit_sdk import MAX_LOG_LINE, AsyncClient, Client, LogStream, RequestError, SandpitError
+from sandpit_sdk.logs import decode_log_entry
+from sandpit_sdk.models import SandboxLogEntry
 
 pytestmark = pytest.mark.anyio
 

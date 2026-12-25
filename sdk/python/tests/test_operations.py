@@ -21,8 +21,8 @@ from urllib.parse import parse_qsl
 import pytest
 
 from conftest import Answer, Fake, Recorded, TestServer, json_answer
-from sandpit import Client, RequestError, SandpitError, __version__
-from sandpit._generated import api
+from sandpit_sdk import Client, RequestError, SandpitError, __version__
+from sandpit_sdk._generated import api
 
 # The stream operations with their own tests: events (test_events.py),
 # attach (test_attach.py), SSH (test_ssh.py), the display (test_display.py)
@@ -524,7 +524,7 @@ def test_idempotency_key_of_the_caller(sp: Client, server: TestServer) -> None:
 
 
 def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:
-    from sandpit.models import SandboxCreate
+    from sandpit_sdk.models import SandboxCreate
 
     sp.status.value = 202  # type: ignore[attr-defined]
     before = len(server.requests)

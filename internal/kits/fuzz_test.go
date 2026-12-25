@@ -46,6 +46,8 @@ func FuzzParseRef(f *testing.F) {
 		"oci-layout:/var/kits/agent:1.0",
 		"oci-layout:/var/kits/agent",
 		"oci-layout:/a:b/.",
+		"oci-layout:/0/0/. /",
+		"oci-layout:/a /:v1",
 		"oci-layout:relative",
 		"/home/user/kit",
 		"./kit",

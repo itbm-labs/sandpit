@@ -1,0 +1,23 @@
+name: Question
+description: Ask for help with Sandpit.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Look in the [documentation](https://github.com/itbm-labs/sandpit/blob/main/docs/index.md) and in [Troubleshooting](https://github.com/itbm-labs/sandpit/blob/main/docs/troubleshooting.md) first.
+
+        Do not put secrets, API keys or tokens in this form. For a security vulnerability, do not use this form. See [SECURITY.md](https://github.com/itbm-labs/sandpit/blob/main/SECURITY.md).
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to know?
+      description: Tell us what you want to do, and what you tried.
+    validations:
+      required: true
+  - type: textarea
+    id: host
+    attributes:
+      label: Output of "sandpit version" and "sandpit doctor"
+      description: Give it when the question is about your installation. Remove private data first, for example the names of your SSH keys.
+      render: text

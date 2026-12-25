@@ -3,7 +3,7 @@
 Make a client with Client (or AsyncClient for asyncio and trio), or with
 Client.from_env for the host in SANDPIT_HOST::
 
-    from sandpit import Client
+    from sandpit_sdk import Client
 
     with Client.from_env() as c:
         op = c.create_sandbox({"agent": "claude", "workspace": "/home/me/project"})

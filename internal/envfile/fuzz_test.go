@@ -43,8 +43,8 @@ func FuzzLoad(f *testing.F) {
 		if err := file.Validate(); err != nil {
 			t.Fatalf("Validate of an accepted file: %v", err)
 		}
-		if file.Digest() != file.Digest() {
-			t.Fatal("the digest is not stable")
+		if a, b := file.Digest(), file.Digest(); a != b {
+			t.Fatalf("the digest is not stable: %s, then %s", a, b)
 		}
 		if len(file.Sandboxes) == 0 || len(file.Sandboxes) > MaxSandboxes {
 			t.Fatalf("%d sandboxes", len(file.Sandboxes))

@@ -78,7 +78,12 @@ const sandboxSocketRoom = "\\sb\\".length + 12 + 1 + 24;
  * local\sandpit\run would be too long.
  */
 export function windowsRuntimeDir(local: string): string {
-  const base = local.replace(/[\\/]+$/, "");
+  // A regular expression would be slow for a text with many separators.
+  let end = local.length;
+  while (end > 0 && (local[end - 1] === "\\" || local[end - 1] === "/")) {
+    end--;
+  }
+  const base = local.slice(0, end);
   const run = `${base}\\sandpit\\run`;
   if (Buffer.byteLength(run) + sandboxSocketRoom <= maxWindowsSocketPath) {
     return run;

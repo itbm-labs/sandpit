@@ -296,7 +296,7 @@ func TestUnavailableAgent(t *testing.T) {
 	// makes is not available.
 	lookupBuiltinAgent = func(name string) (agents.Agent, bool) {
 		if name == "future" {
-			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}, Phase: 9}, true
+			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}}, true
 		}
 		return agents.Lookup(name)
 	}
@@ -329,9 +329,10 @@ func TestUnavailableAgent(t *testing.T) {
 	}
 }
 
-// TestPhaseTwoAgents checks that a sandbox can use the agents of phase 2,
-// with the services, rules and environment of their adapters.
-func TestPhaseTwoAgents(t *testing.T) {
+// TestAdapterAgents checks that a sandbox can use the agents copilot,
+// opencode and kiro, with the services, rules and environment of their
+// adapters.
+func TestAdapterAgents(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
 	for _, name := range []string{"copilot", "opencode", "kiro"} {

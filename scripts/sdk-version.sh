@@ -25,7 +25,8 @@
 #   sdk/typescript/package-lock.json  the "version" of the package (if the file exists)
 #   sdk/typescript/src/version.ts     export const VERSION = "...";
 #   sdk/python/pyproject.toml         version = "..." in [project] (if it is there)
-#   sdk/python/src/sandpit/_version.py __version__ = "..."
+#   sdk/python/src/sandpit_sdk/_version.py
+#                                     __version__ = "..."
 # The script writes version.ts and _version.py completely. In the other
 # files, it changes only the version. package.json and package-lock.json
 # must have the format of npm (two spaces of indentation).
@@ -180,7 +181,7 @@ write_versions() {
 	if [ -f "$py_dir/pyproject.toml" ]; then
 		found=1
 		replace_file "$py_dir/pyproject.toml" "$awk_pyproject" "$py_version"
-		write_text "$py_dir/src/sandpit/_version.py" "$(py_version_text "$py_version")"
+		write_text "$py_dir/src/sandpit_sdk/_version.py" "$(py_version_text "$py_version")"
 		echo "sdk/python: version $py_version"
 	fi
 	if [ -z "$found" ]; then
@@ -224,9 +225,9 @@ check_versions() {
 		if [ -n "$got" ]; then
 			check_value "$f" "$got" "$py_version"
 		fi
-		f="$py_dir/src/sandpit/_version.py"
+		f="$py_dir/src/sandpit_sdk/_version.py"
 		if [ ! -f "$f" ] || [ "$(cat "$f")" != "$(py_version_text "$py_version")" ]; then
-			echo "sdk-version.sh: sdk/python/src/sandpit/_version.py does not exist or does not have the version \"$py_version\"" >&2
+			echo "sdk-version.sh: sdk/python/src/sandpit_sdk/_version.py does not exist or does not have the version \"$py_version\"" >&2
 			failed=1
 		fi
 	fi

@@ -70,7 +70,7 @@ var readOnlyBodies = []string{"checkPolicy", "inspectKit"}
 // method.
 func scopedOps(t *testing.T) []scopedOp {
 	t.Helper()
-	doc, err := api.GetSwagger()
+	doc, err := api.GetSpec()
 	if err != nil {
 		t.Fatal(err)
 	}

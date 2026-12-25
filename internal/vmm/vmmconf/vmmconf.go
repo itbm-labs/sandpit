@@ -165,7 +165,7 @@ type Config struct {
 	// MTU is the MTU of the guest link. 0 means netconf.MTU.
 	MTU int `json:"mtu,omitempty"`
 	// Kind is the kind of helper: KindGVisor, KindLibkrun, KindVZ or
-	// KindOpenVMM. Empty means KindGVisor, so that a vmm.json of phase 1
+	// KindOpenVMM. Empty means KindGVisor, so that an old vmm.json
 	// stays valid.
 	Kind string `json:"kind,omitempty"`
 	// VM is the microVM of a KindLibkrun, KindVZ or KindOpenVMM helper. A

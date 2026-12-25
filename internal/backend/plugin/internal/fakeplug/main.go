@@ -242,7 +242,7 @@ func (f *fake) dataDir(id string) string {
 
 func (f *fake) text(s string) string {
 	if f.o.dirtyText {
-		return s + " \x1b[31mred\x1b[0m\nline‮"
+		return s + " \x1b[31mred\x1b[0m\nline\u202e"
 	}
 	return s
 }

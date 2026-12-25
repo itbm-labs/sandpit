@@ -560,6 +560,7 @@ func FuzzKnownHosts(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, name string) {
 		kh := ParseKnownHosts(data)
 		got := kh.Trusts(name, host.Marshal())
+		//lint:ignore SA6005 EqualFold also accepts letters that ToLower does not map to one letter, for example "ſ" and "S".
 		if got != kh.Trusts(strings.ToUpper(name), host.Marshal()) && strings.ToLower(strings.ToUpper(name)) == strings.ToLower(name) {
 			t.Fatal("Trusts depends on the case of the name")
 		}

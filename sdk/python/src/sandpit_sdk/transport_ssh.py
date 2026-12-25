@@ -7,7 +7,7 @@ over the stdin and the stdout of ssh, as the Go SDK does.
 
 The SDK runs ssh with an argument list and never with a shell. The
 arguments are ``-o BatchMode=yes [-p PORT] -- [user@]host sandpit system
-dial-stdio [--socket PATH]`` (see sandpit.host.dial_stdio_args). The host
+dial-stdio [--socket PATH]`` (see sandpit_sdk.host.dial_stdio_args). The host
 parser refuses a user or a host that starts with "-", so no part of the
 host can be an option of ssh.
 """

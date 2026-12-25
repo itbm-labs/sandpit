@@ -12,7 +12,7 @@ import httpx2
 import pytest
 
 from conftest import Fake, start_fake
-from sandpit import (
+from sandpit_sdk import (
     Client,
     Code,
     HostError,
@@ -23,8 +23,8 @@ from sandpit import (
     is_known,
     is_not_found,
 )
-from sandpit._generated.api.sandboxes import get_sandbox
-from sandpit.models import Operation, Sandbox
+from sandpit_sdk._generated.api.sandboxes import get_sandbox
+from sandpit_sdk.models import Operation, Sandbox
 
 
 @pytest.fixture(scope="module")
@@ -318,7 +318,7 @@ def test_from_env() -> None:
 
 
 def test_unreachable_socket(tmp_path: Path) -> None:
-    from sandpit import UnreachableError
+    from sandpit_sdk import UnreachableError
 
     sock = tmp_path / "none.sock"
     with Client(f"unix://{sock}") as c, pytest.raises(UnreachableError) as info:

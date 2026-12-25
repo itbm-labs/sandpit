@@ -16,6 +16,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+//lint:file-ignore SA1019 The tests cover the roots and the sampling of MCP while the go-sdk has them.
+
 // validSessionID tells if s is a session ID of the broker.
 func validSessionID(s string) bool {
 	_, ok := parseSessionID(s)
