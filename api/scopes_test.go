@@ -53,6 +53,7 @@ var wantScopes = map[string][]string{
 		"getSandboxExportManifest", "exportSandbox", "checkSandboxImport", "importSandbox",
 		"putMcpServer", "deleteMcpServer", "approveMcpServer", "startMcpLogin", "deleteMcpLogin",
 		"reloadOrgPolicy", "putEventSinkCredential", "putSecretHelper", "listSecretHelperKeys",
+		"addAgent", "removeAgent",
 	},
 }
 
@@ -167,12 +168,12 @@ func TestEmbeddedScopes(t *testing.T) {
 }
 
 // TestScopesOfChanges checks some rules that the scope table must keep:
-// each change of the policy, the secrets, the tokens or the daemon
-// settings needs admin, and a read operation never changes state.
+// each change of the policy, the secrets, the tokens, the agents or the
+// daemon settings needs admin, and a read operation never changes state.
 func TestScopesOfChanges(t *testing.T) {
 	for _, op := range scopedOps(t) {
 		change := op.method != "GET" && op.method != "HEAD" && !slices.Contains(readOnlyBodies, op.id)
-		for _, prefix := range []string{"/v1/policy", "/v1/secrets", "/v1/tokens", "/v1/system/settings", "/v1/system/shutdown", "/v1/system/remote", "/v1/mcp"} {
+		for _, prefix := range []string{"/v1/policy", "/v1/secrets", "/v1/tokens", "/v1/system/settings", "/v1/system/shutdown", "/v1/system/remote", "/v1/mcp", "/v1/agents"} {
 			if change && strings.HasPrefix(op.path, prefix) && op.scope != "admin" {
 				t.Errorf("%s (%s %s) changes state under %s, so it needs admin, not %s", op.id, op.method, op.path, prefix, op.scope)
 			}
