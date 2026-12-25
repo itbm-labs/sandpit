@@ -86,6 +86,11 @@ func (a *app) settingsFile(cmd *cobra.Command) (*settingsFile, error) {
 		}
 		return &settingsFile{path: st.File, c: c, running: true, api: true}, nil
 	}
+	return a.localSettings(ctx, c)
+}
+
+// localSettings finds the settings file of the local daemon.
+func (a *app) localSettings(ctx context.Context, c *client.Client) (*settingsFile, error) {
 	p, err := a.d.Paths()
 	if err != nil {
 		return nil, err
@@ -459,12 +464,7 @@ func (a *app) changeSettings(cmd *cobra.Command, ch api.SettingsChange) error {
 	if err != nil {
 		return err
 	}
-	var res *settingsChange
-	if f.api {
-		res, err = a.changeAPI(cmd.Context(), f, ch)
-	} else {
-		res, err = a.changeFile(cmd.Context(), f, ch)
-	}
+	res, err := a.writeSettings(cmd.Context(), f, ch)
 	if err != nil {
 		return err
 	}
@@ -515,6 +515,15 @@ func settingText(x api.Setting) string {
 		v += " (environment of the daemon)"
 	}
 	return v
+}
+
+// writeSettings changes the settings in the file, or through the API when
+// this computer does not have the file.
+func (a *app) writeSettings(ctx context.Context, f *settingsFile, ch api.SettingsChange) (*settingsChange, error) {
+	if f.api {
+		return a.changeAPI(ctx, f, ch)
+	}
+	return a.changeFile(ctx, f, ch)
 }
 
 // changeAPI changes the settings of a daemon through the API.

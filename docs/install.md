@@ -710,6 +710,7 @@ it again at any time.
 | --- | --- |
 | `host` | Looks for problems that stop the sandboxes: [`runsc`](#install-gvisor-runsc), `newuidmap` and `newgidmap`, the [subordinate IDs](#add-subordinate-ids), [AppArmor](#apparmor-on-ubuntu) and [`/dev/kvm`](#prepare-the-host-for-the-libkrun-backend). On macOS, it checks the version of macOS and the entitlement of `sandpit-vmm`. For each problem, it shows the command that corrects it, and offers to run it. |
 | `service` | Installs the daemon as a [service of your user](#start-the-daemon), starts it, and checks that it can run a sandbox. |
+| `proxy` | When your shell uses a [proxy](#a-company-proxy), offers to write it to the settings of the daemon. |
 | `linger` | On a Linux server, offers to keep the daemon and the sandboxes after you log out. |
 | `preset` | Asks which hosts the sandboxes can open. See [Presets](network-policy.md#presets). |
 | `credentials` | Finds the API keys of this computer, and offers to import each one. It shows the names of the keys, never their values. See [Import the keys of this computer](credentials.md#import-the-keys-of-this-computer). |
@@ -723,6 +724,8 @@ it again at any time.
 - To stop, press Ctrl-C. The finished steps stay. To go on, run
   `sandpit setup` again.
 - To skip steps, use `--skip`, for example `--skip completion,test`.
+- Setup stops first when `settings.yaml` has an error, because the daemon
+  does not start with it. Correct the file with `sandpit settings edit`.
 - Each result is one line that starts with `ok`, `skip`, `todo` or `fail`.
   `todo` is a step that waits for you. The end of setup shows what to do for
   it.
@@ -781,6 +784,22 @@ commands.
 | 130 | You pressed Ctrl-C. |
 
 The next sections tell you how to do each step yourself.
+
+### A company proxy
+
+The daemon runs as a service, and a service does not get the variables of
+your shell. So setup looks for the proxy in `HTTPS_PROXY` and `HTTP_PROXY`,
+and for the certificates of the proxy in `SSL_CERT_FILE`. When the daemon
+does not know them, setup offers to write them to the settings
+[`network.upstream_proxy` and `network.upstream_ca_file`](configuration.md#keys).
+
+- With `--yes`, setup writes them and does not ask. With `--no-input`, it
+  shows the command only.
+- The settings have no list of hosts that need no proxy. For such a list,
+  give the daemon the variables themselves. See
+  [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment).
+- `sandpit doctor` also shows a warning when your shell uses a proxy that
+  the daemon does not know.
 
 ## Install gVisor runsc
 

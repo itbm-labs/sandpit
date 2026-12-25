@@ -39,6 +39,17 @@ func (e Effective) Apply(list []api.Setting) {
 // which the gateway reads them for an HTTPS connection.
 var proxyVars = []string{"https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"}
 
+// EnvProxy returns the variable of the environment with the proxy for an
+// HTTPS connection, and its value, or empty texts when there is none.
+func EnvProxy(getenv func(string) string) (name, value string) {
+	for _, n := range proxyVars {
+		if v := getenv(n); v != "" {
+			return n, v
+		}
+	}
+	return "", ""
+}
+
 // applyEnv gives network.upstream_proxy the proxy of the environment. The
 // gateway uses it when the settings have no proxy.
 func (e Effective) applyEnv(at map[string]*api.Setting) {
@@ -46,13 +57,7 @@ func (e Effective) applyEnv(at map[string]*api.Setting) {
 	if x == nil || e.Getenv == nil {
 		return
 	}
-	var name, value string
-	for _, n := range proxyVars {
-		if value = e.Getenv(n); value != "" {
-			name = n
-			break
-		}
-	}
+	name, value := EnvProxy(e.Getenv)
 	if name == "" {
 		return
 	}

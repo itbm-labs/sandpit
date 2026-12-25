@@ -41,6 +41,7 @@ const (
 const (
 	stepHost        = "host"
 	stepService     = "service"
+	stepProxy       = "proxy"
 	stepLinger      = "linger"
 	stepPreset      = "preset"
 	stepCredentials = "credentials"
@@ -51,10 +52,14 @@ const (
 	stepTest        = "test"
 )
 
-var setupSteps = []string{stepHost, stepService, stepLinger, stepPreset, stepCredentials, stepAgent, stepTemplate, stepCompletion, stepUpdates, stepTest}
+var setupSteps = []string{stepHost, stepService, stepProxy, stepLinger, stepPreset, stepCredentials, stepAgent, stepTemplate, stepCompletion, stepUpdates, stepTest}
 
-// stepSandboxes is the name of the result of the check of the backends.
-const stepSandboxes = "sandboxes"
+// The names of results that are no steps of --skip: the check of the
+// settings file, and the check of the backends.
+const (
+	stepSettings  = "settings"
+	stepSandboxes = "sandboxes"
+)
 
 // noAgent is the value of --agent and the answer for no agent.
 const noAgent = "none"
@@ -141,6 +146,8 @@ func (a *app) setupCmd() *cobra.Command {
   - host: look for problems that stop the sandboxes. Show the command that
     corrects each problem, and offer to run it.
   - service: install the daemon as a service of your user, and start it.
+  - proxy: when your shell uses a proxy, give it to the daemon. A service
+    does not get the variables of your shell.
   - linger: on a Linux server, keep the sandboxes after you log out.
   - preset: select the network access of the sandboxes.
   - credentials: find your API keys, and offer to import each one.
@@ -270,8 +277,10 @@ func (s *setupRun) run(ctx context.Context) error {
 		name string
 		run  func(context.Context) error
 	}{
+		{stepSettings, s.settingsOK},
 		{stepHost, s.host},
 		{stepService, s.service},
+		{stepProxy, s.proxy},
 		{stepSandboxes, s.sandboxes},
 		{stepLinger, s.lingering},
 		{stepPreset, s.preset},

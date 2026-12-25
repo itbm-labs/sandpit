@@ -26,6 +26,18 @@ import (
 
 // ---- The host and the daemon ----
 
+// settingsOK ends setup when the settings file has an error. A daemon that
+// runs keeps its old settings, so each other step would look good, but the
+// daemon does not start again.
+func (s *setupRun) settingsOK(context.Context) error {
+	for _, c := range s.a.checkSettings() {
+		if c.Status == checkFail {
+			return &setupEnd{&cmdError{msg: c.Message, hint: c.Hint + " Then run: sandpit setup"}}
+		}
+	}
+	return nil
+}
+
 // host shows the problems of this computer, and corrects them.
 func (s *setupRun) host(ctx context.Context) error { return s.correctAll(ctx, nil) }
 
@@ -501,6 +513,9 @@ func (s *setupRun) test(ctx context.Context) error {
 			return ctx.Err()
 		}
 		_, msg, hint := classify(err)
+		if h := s.proxyHint(ctx, msg); h != "" {
+			hint = h
+		}
 		if hint == "" {
 			hint = "Look at the log of the daemon: sandpit daemon logs --tail 20"
 		}

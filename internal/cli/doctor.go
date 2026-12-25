@@ -1038,6 +1038,7 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}
 	out = append(out, a.checkDaemonSettings(cl, info)...)
+	out = append(out, a.checkProxy(ctx, cl)...)
 	out = append(out, checkOrgPolicy(info)...)
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
