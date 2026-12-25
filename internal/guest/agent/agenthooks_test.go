@@ -42,6 +42,9 @@ func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 func TestWriteAgentHooks(t *testing.T) {
 	a, spec := hookGuest(t, "claude", "codex", "gemini", "copilot", "opencode", "kiro-cli", "docker-agent")
 	a.writeAgentHooks(spec)
+	if got := envValue(spec.env, "OPENCODE_TUI_CONFIG"); got != openCodeConfigPath {
+		t.Errorf("OPENCODE_TUI_CONFIG is %q", got)
+	}
 	n := 0
 	for _, h := range hookAgents() {
 		for _, f := range h.files {
@@ -88,12 +91,6 @@ func TestWriteAgentHooks(t *testing.T) {
 			if !filepath.IsAbs(f.path) {
 				p = a.sys.path("/home/agent/" + f.path)
 			}
-			if filepath.Base(p) == "opencode.json" {
-				if got := readTestFile(t, p); strings.Contains(got, "sandpit") {
-					t.Errorf("opencode.json: %s", got)
-				}
-				continue
-			}
 			if _, err := os.Lstat(p); !os.IsNotExist(err) {
 				t.Errorf("%s is still there: %v", f.path, err)
 			}
@@ -112,22 +109,34 @@ func TestWriteAgentHooksOnlyForPrograms(t *testing.T) {
 			t.Errorf("%s exists: %v", p, err)
 		}
 	}
+	if got := envValue(spec.env, "OPENCODE_TUI_CONFIG"); got != "" {
+		t.Errorf("OPENCODE_TUI_CONFIG is %q with no OpenCode", got)
+	}
+	// The variable of the user stays.
+	a, spec = hookGuest(t, "opencode")
+	spec.env = append(spec.env, "OPENCODE_TUI_CONFIG=/mine.json")
+	a.writeAgentHooks(spec)
+	if got := envValue(spec.env, "OPENCODE_TUI_CONFIG"); got != "/mine.json" {
+		t.Errorf("OPENCODE_TUI_CONFIG of the user is now %q", got)
+	}
 	// With the setting off, a sandbox with no hook file gets no folder.
-	b, spec := hookGuest(t, "claude")
+	b, spec := hookGuest(t, "claude", "opencode")
 	b.cfg.AgentHooks = false
 	b.writeAgentHooks(spec)
 	if _, err := os.Lstat(b.sys.path("/etc/claude-code")); !os.IsNotExist(err) {
 		t.Error("the folder of the hooks exists")
 	}
+	if got := envValue(spec.env, "OPENCODE_TUI_CONFIG"); got != "" {
+		t.Errorf("OPENCODE_TUI_CONFIG is %q with the hooks off", got)
+	}
 }
 
 // The hooks and the settings of the image stay.
 func TestMergeHookFiles(t *testing.T) {
-	a, spec := hookGuest(t, "codex", "gemini", "opencode")
+	a, spec := hookGuest(t, "codex", "gemini")
 	codex := `{"description":"mine","hooks":{"Stop":[{"hooks":[{"type":"command","command":"my-notify"}]}],"PreToolUse":[{"matcher":"Bash","hooks":[]}]}}`
 	gemini := `{"security":{"auth":{"selectedType":"x"}},"hooks":{"enabled":true,"disabled":["a"],"AfterAgent":[{"hooks":[{"type":"command","command":"mine"}]}]}}`
-	opencode := `{"plugin":["my-plugin",["other",{"a":1}]],"model":"x/y"}`
-	files := map[string]string{"/etc/codex/hooks.json": codex, "/etc/gemini-cli/settings.json": gemini, "/etc/opencode/opencode.json": opencode}
+	files := map[string]string{"/etc/codex/hooks.json": codex, "/etc/gemini-cli/settings.json": gemini}
 	for p, v := range files {
 		writeTestFile(t, a.sys.path(p), v, 0o600)
 	}
@@ -135,7 +144,6 @@ func TestMergeHookFiles(t *testing.T) {
 	for p, want := range map[string][]string{
 		"/etc/codex/hooks.json":         {`"description": "mine"`, "my-notify", `"PreToolUse"`, "hook Stop"},
 		"/etc/gemini-cli/settings.json": {"selectedType", `"enabled": true`, `"mine"`, "hook AfterAgent"},
-		"/etc/opencode/opencode.json":   {"my-plugin", "other", "x/y", openCodePluginPath},
 	} {
 		got := readTestFile(t, a.sys.path(p))
 		if !json.Valid([]byte(got)) {

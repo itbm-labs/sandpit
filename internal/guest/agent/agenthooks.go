@@ -32,15 +32,15 @@ import (
 //   - Codex: /etc/codex/hooks.json.
 //   - Gemini CLI: "hooks" in /etc/gemini-cli/settings.json.
 //   - GitHub Copilot CLI: a file in /etc/github-copilot/policy.d.
-//   - OpenCode: a plug-in, and its path in "plugin" of
-//     /etc/opencode/opencode.json.
+//   - OpenCode: a plug-in of its terminal interface, and a configuration
+//     with its path. The variable OPENCODE_TUI_CONFIG of the session names
+//     the configuration, except when the user has this variable.
 //   - Kiro: a file in ~/.kiro/hooks.
 //   - Docker Agent: a file in ~/.config/cagent/hooks.d.
 //
 // A file of Sandpit is written again when its content is not the content
 // of this version. In a file that the image can have too, Sandpit changes
-// only its own entries: an entry with the path of the command or of the
-// plug-in. A file that Sandpit cannot read as JSON stays as it is. When
+// only its own entries: an entry with the path of the command. A file that Sandpit cannot read as JSON stays as it is. When
 // Config.AgentHooks is off, the entries and the files go away.
 //
 // An image can go to a place with no Sandpit, for example with "sandpit
@@ -54,10 +54,12 @@ const hookFileName = "sandpit-agent-state"
 //go:embed opencode-plugin.js
 var openCodePlugin []byte
 
-// openCodePluginPath is the guest path of the plug-in. It is not in
-// guestproto.AgentStateDir: OpenCode reads its configuration also when the
-// image runs with no Sandpit.
-const openCodePluginPath = "/etc/opencode/" + hookFileName + ".js"
+// openCodePluginPath and openCodeConfigPath are the guest paths of the
+// plug-in and of the configuration with its path.
+const (
+	openCodePluginPath = "/etc/opencode/" + hookFileName + ".js"
+	openCodeConfigPath = "/etc/opencode/" + hookFileName + ".json"
+)
 
 // maxHookFile is the largest file that Sandpit changes.
 const maxHookFile = 1 << 20
@@ -68,6 +70,9 @@ type hookAgent struct {
 	programs []string
 	// files are the files of the hooks.
 	files []hookFile
+	// envName and envValue are a variable for the agent session, so that
+	// the program finds the files. A variable of the user stays.
+	envName, envValue string
 }
 
 // hookFile is one file with hooks.
@@ -186,17 +191,25 @@ func hookAgents() []hookAgent {
 	}
 
 	return []hookAgent{
-		{[]string{"claude"}, []hookFile{{path: "/etc/claude-code/managed-settings.d/" + hookFileName + ".json", data: hookJSON(jsonObject{"hooks": claude})}}},
-		{[]string{"codex"}, []hookFile{{path: "/etc/codex/hooks.json", merge: mergeHookFile(codex)}}},
-		{[]string{"gemini"}, []hookFile{{path: "/etc/gemini-cli/settings.json", merge: mergeHookFile(gemini)}}},
-		{[]string{"copilot"}, []hookFile{{path: "/etc/github-copilot/policy.d/" + hookFileName + ".json", data: hookJSON(jsonObject{"version": 1, "hooks": copilot})}}},
-		{[]string{"opencode"}, []hookFile{
-			{path: openCodePluginPath, data: openCodePlugin},
-			{path: "/etc/opencode/opencode.json", merge: mergeOpenCodeFile},
+		{programs: []string{"claude"}, files: []hookFile{
+			{path: "/etc/claude-code/managed-settings.d/" + hookFileName + ".json", data: hookJSON(jsonObject{"hooks": claude})},
 		}},
-		{[]string{"kiro-cli", "kiro"}, []hookFile{{path: ".kiro/hooks/" + hookFileName + ".json", data: hookJSON(jsonObject{"version": "v1", "hooks": kiro})}}},
+		{programs: []string{"codex"}, files: []hookFile{{path: "/etc/codex/hooks.json", merge: mergeHookFile(codex)}}},
+		{programs: []string{"gemini"}, files: []hookFile{{path: "/etc/gemini-cli/settings.json", merge: mergeHookFile(gemini)}}},
+		{programs: []string{"copilot"}, files: []hookFile{
+			{path: "/etc/github-copilot/policy.d/" + hookFileName + ".json", data: hookJSON(jsonObject{"version": 1, "hooks": copilot})},
+		}},
+		{programs: []string{"opencode"}, files: []hookFile{
+			{path: openCodePluginPath, data: openCodePlugin},
+			{path: openCodeConfigPath, data: hookJSON(jsonObject{"$schema": "https://opencode.ai/tui.json", "plugin": []string{openCodePluginPath}})},
+		}, envName: "OPENCODE_TUI_CONFIG", envValue: openCodeConfigPath},
+		{programs: []string{"kiro-cli", "kiro"}, files: []hookFile{
+			{path: ".kiro/hooks/" + hookFileName + ".json", data: hookJSON(jsonObject{"version": "v1", "hooks": kiro})},
+		}},
 		// JSON is also YAML.
-		{[]string{"docker-agent", "cagent"}, []hookFile{{path: ".config/cagent/hooks.d/50-" + hookFileName + ".yaml", data: hookJSON(dockerAgent)}}},
+		{programs: []string{"docker-agent", "cagent"}, files: []hookFile{
+			{path: ".config/cagent/hooks.d/50-" + hookFileName + ".yaml", data: hookJSON(dockerAgent)},
+		}},
 	}
 }
 
@@ -213,7 +226,7 @@ func hookJSON(v any) []byte {
 }
 
 // writeAgentHooks writes or removes the hook files for a run of the agent
-// session. An error goes to the log: the agent starts also with no hooks.
+// session, and adds the variables of the hooks to its environment. An error goes to the log: the agent starts also with no hooks.
 func (a *agent) writeAgentHooks(spec *execSpec) {
 	defer recoverLog(a.log, "write the hooks of the agent")
 	on := a.cfg.AgentHooks
@@ -229,6 +242,7 @@ func (a *agent) writeAgentHooks(spec *execSpec) {
 		if on && !found {
 			continue
 		}
+		written := on
 		for _, f := range h.files {
 			changed, err := a.writeHookFile(f, on)
 			switch {
@@ -240,8 +254,12 @@ func (a *agent) writeAgentHooks(spec *execSpec) {
 				a.log.printf("removed the hooks of %s from %s", h.programs[0], f.path)
 			}
 			if err != nil {
+				written = false
 				break // the next file can need this one
 			}
+		}
+		if written && h.envName != "" && envValue(spec.env, h.envName) == "" {
+			spec.env = append(spec.env, h.envName+"="+h.envValue)
 		}
 	}
 }
@@ -392,28 +410,6 @@ func mergeHookFile(hooks jsonObject) func([]byte, bool) ([]byte, error) {
 			return compactJSONObject(events)
 		})
 	}
-}
-
-// mergeOpenCodeFile adds the path of the plug-in to the configuration of
-// OpenCode, or removes it.
-func mergeOpenCodeFile(old []byte, on bool) ([]byte, error) {
-	var mine []any
-	if on {
-		mine = []any{openCodePluginPath}
-		if len(bytes.TrimSpace(old)) == 0 {
-			old = []byte(`{"$schema":"https://opencode.ai/config.json"}`)
-		}
-	}
-	return editJSONKey(old, "plugin", func(v json.RawMessage) (json.RawMessage, error) {
-		if v == nil {
-			v = json.RawMessage("[]")
-		}
-		out, err := editJSONList(v, openCodePluginPath, mine)
-		if err != nil {
-			return nil, errors.New("the value of plugin is not a list")
-		}
-		return out, nil
-	})
 }
 
 // editJSONKey changes the value of one key of a JSON object. The other
