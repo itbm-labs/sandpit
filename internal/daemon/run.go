@@ -270,6 +270,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	}
 	settings := d.live.Get()
 	d.started = settings
+	d.warnUnknownKeys()
 
 	d.store, err = openSecrets(secrets.Options{FilePath: p.SecretsFile(), IndexPath: p.SecretsIndexFile()})
 	if err != nil {
@@ -1181,6 +1182,28 @@ func changedRestartKeys(a, b config.Settings) []string {
 	return out
 }
 
+// warnUnknownKeys logs the keys of settings.yaml that have no effect.
+func (d *daemon) warnUnknownKeys() {
+	file := d.paths.SettingsFile()
+	keys, err := config.UnknownKeys(file)
+	if err != nil {
+		// Load read the file a moment before: a user changes it now, and
+		// the next reload checks it.
+		return
+	}
+	for i, k := range keys {
+		if i == maxUnknownKeys {
+			d.log.Warn(fmt.Sprintf("settings.yaml has %d more unknown keys", len(keys)-i), "file", file)
+			return
+		}
+		d.log.Warn("settings.yaml: "+k.String(), "file", file)
+	}
+}
+
+// maxUnknownKeys is the largest number of unknown settings keys that the
+// daemon logs one by one.
+const maxUnknownKeys = 20
+
 // reload reads the settings, the policy file, the organisation policy and
 // the MCP server definitions again. A change of a restart key does not
 // apply until the daemon starts again; the log says so at the error level.
@@ -1189,6 +1212,7 @@ func (d *daemon) reload() {
 	if err := d.live.Reload(); err != nil {
 		d.log.Error("reload the settings: the old settings stay", "error", err)
 	} else {
+		d.warnUnknownKeys()
 		s := d.live.Get()
 		if keys := changedRestartKeys(d.started, s); len(keys) > 0 {
 			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+

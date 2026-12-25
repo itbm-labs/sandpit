@@ -39,6 +39,11 @@ See
 [Troubleshooting](troubleshooting.md#a-sandbox-uses-more-cpu-or-memory-than-its-limits).
 The approval settings have an effect at once.
 
+A key that Sandpit does not know, for example a key with a typing error, has
+no effect. The daemon log shows a warning with the line number and the name
+of the nearest key, at the start and at a reload. `sandpit doctor` shows the
+same warning.
+
 A reload also reads `policy.yaml`, the organisation policy, the event
 sinks and `mcp.yaml` again.
 

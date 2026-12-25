@@ -122,6 +122,23 @@ folder, for example the systemd service of another session. Use that daemon:
 set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as the error says.
 Or stop it first. Two daemons on the same sandboxes would damage them.
 
+## A setting has no effect
+
+1. Look for a key that Sandpit does not know:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+   A `settings` line shows the line number of the key and the name of the
+   nearest key. The daemon log shows the same warning.
+
+2. Tell the daemon to read the file again. See
+   [The settings file](configuration.md#the-settings-file).
+3. Read when a change of the key applies. Some keys apply only to new
+   sandboxes, or at the next start of a sandbox or of the daemon. See
+   [Keys](configuration.md#keys).
+
 ## The sandboxes stop when I log out
 
 systemd stops your user services when your last session ends. Enable

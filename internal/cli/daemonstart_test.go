@@ -526,3 +526,39 @@ func TestDaemonLogsRotatedAndText(t *testing.T) {
 		t.Errorf("logs -f: exit %d", code)
 	}
 }
+
+// TestDoctorSettings checks the settings lines of doctor.
+func TestDoctorSettings(t *testing.T) {
+	h := newHarness(t)
+	h.probes = newFakeHost(t).probes(t)
+	h.mustRun(0, "doctor")
+	if strings.Contains(h.out(), "settings ") {
+		t.Errorf("doctor has a settings line with no file:\n%s", h.out())
+	}
+	file := h.paths.SettingsFile()
+	if err := os.MkdirAll(h.paths.ConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		text string
+		code int
+		want []string
+	}{
+		{"backend: auto\n", 0, []string{"ok    settings "}},
+		{"resources:\n  memroy: 8GiB\n  x: 1\n", 0, []string{
+			"warn  settings ", file + `: line 2 has the unknown key "resources.memroy", which has no effect. Did you mean "resources.memory"?`,
+			`line 3 has the unknown key "resources.x"`, "Hint: Correct the key, or remove it.",
+		}},
+		{"backend: krun\n", 1, []string{"fail  settings ", "the settings file has an error", "a new daemon does not start"}},
+	} {
+		if err := os.WriteFile(file, []byte(tc.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.mustRun(tc.code, "doctor")
+		for _, w := range tc.want {
+			if !strings.Contains(h.out(), w) {
+				t.Errorf("doctor with %q has no %q:\n%s", tc.text, w, h.out())
+			}
+		}
+	}
+}

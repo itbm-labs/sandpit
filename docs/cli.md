@@ -3456,6 +3456,9 @@ The "disk space" line shows the free space of the disk with the data
 folder: the templates and the disks of the sandboxes. Below 10 GiB it is a
 warning. When the disk is full, it is a failure: a sandbox cannot start.
 
+The "settings" lines show an error in settings.yaml, and each key in it
+that Sandpit does not know, with its line number. Such a key has no effect.
+
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not

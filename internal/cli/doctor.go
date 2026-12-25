@@ -174,6 +174,9 @@ The "disk space" line shows the free space of the disk with the data
 folder: the templates and the disks of the sandboxes. Below 10 GiB it is a
 warning. When the disk is full, it is a failure: a sandbox cannot start.
 
+The "settings" lines show an error in settings.yaml, and each key in it
+that Sandpit does not know, with its line number. Such a key has no effect.
+
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not
@@ -244,6 +247,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 			Message: "Windows: the daemon has only the openvmm backend. The line \"backend openvmm\" tells if it works."})
 		out = append(out, a.checkWHP(), a.checkGit(), a.checkGitHelper())
 		out = append(out, a.checkDiskSpace()...)
+		out = append(out, a.checkSettings()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	if p.goos == "darwin" {
@@ -255,6 +259,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 			Message: "macOS: the daemon has only the vz backend. The line \"backend vz\" tells if it works."})
 		out = append(out, a.checkGit(), a.checkGitHelper())
 		out = append(out, a.checkDiskSpace()...)
+		out = append(out, a.checkSettings()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	root := p.uid() == 0
@@ -272,9 +277,54 @@ func (a *app) runChecks(ctx context.Context) []check {
 	out = append(out, a.checkKVM())
 	out = append(out, a.checkGit(), a.checkGitHelper())
 	out = append(out, a.checkDiskSpace()...)
+	out = append(out, a.checkSettings()...)
 	out = append(out, a.checkDaemon(ctx)...)
 	return out
 }
+
+// checkSettings checks settings.yaml: an error in the file, and keys that
+// have no effect. With no file, it has no line.
+func (a *app) checkSettings() []check {
+	p, err := a.d.Paths()
+	if err != nil {
+		// The daemon check gives this error.
+		return nil
+	}
+	file := p.SettingsFile()
+	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	c := check{Name: "settings"}
+	if _, err := config.Load(file); err != nil {
+		c.Status, c.Message = checkFail, "the settings file has an error: "+err.Error()
+		c.Hint = "Correct the file. A daemon that runs keeps the old settings, and a new daemon does not start."
+		return []check{c}
+	}
+	keys, err := config.UnknownKeys(file)
+	if err != nil {
+		c.Status, c.Message = checkInfo, err.Error()
+		return []check{c}
+	}
+	var out []check
+	for i, k := range keys {
+		c.Status, c.Message = checkWarn, file+": "+k.String()
+		c.Hint = "Correct the key, or remove it. See the list of the keys in docs/configuration.md."
+		if i == maxSettingsLines {
+			c.Message, c.Hint = fmt.Sprintf("%s has %d more unknown keys", file, len(keys)-i), ""
+			return append(out, c)
+		}
+		out = append(out, c)
+	}
+	if out == nil {
+		c.Status, c.Message = checkOK, file
+		out = append(out, c)
+	}
+	return out
+}
+
+// maxSettingsLines is the largest number of unknown settings keys that
+// doctor shows one by one.
+const maxSettingsLines = 10
 
 // checkDiskSpace checks the free disk space of the folders of the daemon.
 // The data folder always has a line. The other folders have a line only
