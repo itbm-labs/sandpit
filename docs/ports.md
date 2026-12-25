@@ -345,6 +345,11 @@ $ curl --unix-socket "$SOCK" -X DELETE \
 
 See [Local API](api.md) for the socket and the error format.
 
+A program can also connect to a port of a sandbox with no published port:
+`DialPort` in the Go SDK, `dialPort` in TypeScript and `dial_port` in
+Python. See
+[Connections to a port of a sandbox](api.md#connections-to-a-port-of-a-sandbox).
+
 At the debug log level (`sandpitd -log-level debug`), the daemon writes one
 `port connection` line for each connection. The line has the host address,
 the guest port, the number of bytes in each direction, the duration and

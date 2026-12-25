@@ -26,11 +26,12 @@ from sandpit_sdk import Client, RequestError, SandpitError, __version__
 from sandpit_sdk._generated import api
 
 # The stream operations with their own tests: events (test_events.py),
-# attach (test_attach.py), SSH (test_ssh.py), the display (test_display.py)
-# and the logs (test_logs.py).
+# attach (test_attach.py), SSH (test_ssh.py), the display (test_display.py),
+# the ports (test_port.py) and the logs (test_logs.py).
 STREAM_OPERATIONS = {
     "attach_exec",
     "connect_sandbox_display",
+    "connect_sandbox_port",
     "connect_sandbox_ssh",
     "get_events",
     "get_sandbox_logs",

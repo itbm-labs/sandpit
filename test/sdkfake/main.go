@@ -2,7 +2,8 @@
 // TypeScript and Python SDKs in sdk/typescript and sdk/python. It serves
 // the daemon API with the fake daemon of package clienttest and fixed test
 // data (see fixtures.go). It runs no sandbox: a command session runs
-// clienttest.DefaultExec. make sdk-fake builds it as bin/sandpit-sdk-fake.
+// clienttest.DefaultExec. Port 7 of each running sandbox has an echo server
+// (see ports.go). make sdk-fake builds it as bin/sandpit-sdk-fake.
 //
 // Usage:
 //
@@ -234,6 +235,7 @@ type daemon struct {
 	bundle    string
 	host      string
 	front     *tlsFront
+	echo      io.Closer
 	// n counts the test events.
 	n int
 }
@@ -264,6 +266,9 @@ func start(o options, stderr io.Writer) (_ *daemon, err error) {
 	}
 	d.host = d.fake.Host()
 	loadFixtures(d.fake)
+	if d.echo, err = startEcho(d.fake); err != nil {
+		return nil, fmt.Errorf("start the echo server: %w", err)
+	}
 	d.fake.Lock()
 	d.fake.OpPolls = max(o.opPolls, 1)
 	d.fake.DropEventsAfter = o.dropEvents
@@ -314,6 +319,9 @@ func (d *daemon) lines() []string {
 func (d *daemon) close() {
 	if d.front != nil {
 		d.front.close()
+	}
+	if d.echo != nil {
+		_ = d.echo.Close()
 	}
 	if d.fake != nil {
 		d.fake.Close()

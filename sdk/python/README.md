@@ -244,6 +244,15 @@ an SSH client needs (`recv`, `send`, `sendall`, `settimeout`, `close`),
 for example for `paramiko.Transport(conn)`. The async form is an AnyIO
 byte stream. A message of the stream can have at most 1 MiB.
 
+## Connect to a port of a sandbox
+
+`dial_port` opens a byte stream to a TCP port on the loopback address of a
+running sandbox. The port needs no published port. The sync form has the
+methods `recv`, `send`, `sendall`, `settimeout` and `close`, and the async
+form is an AnyIO byte stream. `send_eof` tells the server that no more data
+comes, and the stream still gives the answer. A port with no server gives
+the reason `port_closed`.
+
 ## Files
 
 `copy_from` returns a tar stream of a path in a sandbox. `copy_to` sends

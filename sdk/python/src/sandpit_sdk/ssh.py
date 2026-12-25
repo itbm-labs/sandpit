@@ -49,7 +49,7 @@ class SSHConnection:
     """
 
     # The text of the error of a send after close, and the name of the
-    # reader thread. DisplayConnection changes them.
+    # reader thread. DisplayConnection and PortConnection change them.
     _closed_text: ClassVar[str] = _CLOSED_TEXT
     _thread_name: ClassVar[str] = "sandpit-ssh-read"
 
@@ -63,16 +63,23 @@ class SSHConnection:
         self._lock = threading.Lock()
         threading.Thread(target=self._read, name=self._thread_name, daemon=True).start()
 
+    def _next(self) -> bytes | SDKError | None:
+        # Return the next bytes, an error, or None at the end of the stream.
+        # An empty message is not the end of the stream.
+        try:
+            while (item := self._ws.recv()) == b"":
+                pass
+        except SDKError as err:
+            return err
+        return item
+
+    def _finish(self) -> None:
+        # The reader thread calls it after the end of the stream.
+        pass
+
     def _read(self) -> None:
-        item: bytes | SDKError | None
         while True:
-            try:
-                item = self._ws.recv()
-            except SDKError as err:
-                item = err
-            if item == b"":
-                # An empty message is not the end of the stream.
-                continue
+            item = self._next()
             while True:
                 try:
                     self._queue.put(item, timeout=0.5)
@@ -81,6 +88,7 @@ class SSHConnection:
                     if self._ws.closed:
                         return
             if not isinstance(item, bytes):
+                self._finish()
                 return
 
     def __enter__(self) -> Self:

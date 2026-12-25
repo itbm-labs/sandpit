@@ -16,12 +16,13 @@ interface Case {
   body?: unknown;
 }
 
-// The stream operations: events, attach, SSH, display, files and logs. The
+// The stream operations: events, attach, SSH, display, ports, files and logs. The
 // cases below leave them out. The stream tests (streams.test.ts, logs.test.ts
 // and others) test them.
 const streamOperations: OperationId[] = [
   "attachExec",
   "connectSandboxDisplay",
+  "connectSandboxPort",
   "connectSandboxSSH",
   "getEvents",
   "getFiles",

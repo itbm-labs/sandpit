@@ -113,6 +113,7 @@ import { goQuote, trimSpace } from "./text.js";
 import { checkTLSOptions, checkToken, readTLSBundle, tlsOptionsFromBundle, type TLSOptions } from "./tls.js";
 import { baseURL, createDispatcher, resolveHost, withoutBrowserHeaders } from "./transport.js";
 import { DisplayStream, MAX_DISPLAY_MESSAGE } from "./display.js";
+import { MAX_PORT_MESSAGE, PortStream } from "./port.js";
 import { MAX_SSH_MESSAGE, SSHStream } from "./ssh.js";
 import { VERSION } from "./version.js";
 import { WebSocketConnection, dialWebSocket } from "./websocket.js";
@@ -1843,6 +1844,30 @@ export class Sandpit {
       o.signal,
     );
     return new DisplayStream(ws);
+  }
+
+  /**
+   * dialPort connects to a TCP port on the loopback address of a running
+   * sandbox. The port needs no published port. It returns a Duplex stream
+   * with a half close (see PortStream).
+   *
+   * A port with no server gives a SandpitError with the code conflict and
+   * the reason port_closed. A sandbox that does not run gives the code
+   * conflict. A sandbox with 128 open connections gives the code
+   * too_many_requests. An old guest agent gives the code unavailable: stop
+   * and start the sandbox. The signal limits only the dial. Destroy or end
+   * the stream when you are done.
+   */
+  async dialPort(sandbox: string, port: number, o: CallOptions = {}): Promise<Duplex> {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new RangeError(`the port must be from 1 to 65535, not ${port}`);
+    }
+    const ws = await this.#webSocket(
+      `/v1/sandboxes/${encodeURIComponent(sandbox)}/guest-ports/${port}/connect`,
+      MAX_PORT_MESSAGE,
+      o.signal,
+    );
+    return new PortStream(ws);
   }
 
   /**

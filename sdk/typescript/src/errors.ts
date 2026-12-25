@@ -52,6 +52,8 @@ export const Reason = {
   KitCredentialMissing: "kit_credential_missing",
   /** With the code conflict: the sandbox has no display. The display is fixed at create. */
   DisplayOff: "display_off",
+  /** With the code conflict: no server listens on the port of the sandbox. */
+  PortClosed: "port_closed",
 } as const;
 
 // maxMessage limits the message and the hint of an API error.

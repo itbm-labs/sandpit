@@ -24,6 +24,7 @@ import httpx2
 
 from . import _ops, _ws
 from ._generated.api.execs import attach_exec as _attach_exec
+from ._generated.api.ports import connect_sandbox_port as _connect_port
 from ._generated.api.sandboxes import connect_sandbox_display as _connect_display
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
@@ -111,6 +112,7 @@ from .files import first_header, first_header_async, get_files_request, put_file
 from .host import DaemonHost, format_host
 from .logs import AsyncLogStream, LogStream
 from .paths import PathEnv
+from .port import MAX_PORT_MESSAGE, AsyncPortConnection, PortConnection
 from .ssh import MAX_SSH_MESSAGE, AsyncSSHConnection, SSHConnection
 from .text import trim_space
 from .tls import TLSOptions, check_token, read_tls_bundle, ssl_context
@@ -317,6 +319,12 @@ def _check_segments(url: str) -> None:
                 'a part of the request path is empty, "." or "..": '
                 "an ID or a name in the path must not have one of these values"
             )
+
+
+def _port(port: int) -> int:
+    if not 1 <= port <= 65535:
+        raise ValueError(f"the port must be from 1 to 65535, not {port}")
+    return port
 
 
 def _stream_timeout(t: httpx2.Timeout) -> httpx2.Timeout:
@@ -977,6 +985,20 @@ class Client(_Common):
         key, headers = _ws.handshake()
         req = self._build(self._http, {**_connect_display._get_kwargs(sandbox), "headers": headers}, None)
         return DisplayConnection(_ws.connect(self._transport, req, key, MAX_DISPLAY_MESSAGE, self.host))
+
+    def dial_port(self, sandbox: str, port: int) -> PortConnection:
+        """Connect to a TCP port on the loopback address of a running sandbox.
+
+        The port needs no published port. A port with no server gives a
+        SandpitError with the code conflict and the reason port_closed. A
+        sandbox that is not running gives the code conflict. A sandbox with
+        128 open connections gives the code too_many_requests. An old guest
+        agent gives the code unavailable: stop and start the sandbox. Close
+        the connection at the end.
+        """
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_port._get_kwargs(sandbox, _port(port)), "headers": headers}, None)
+        return PortConnection(_ws.connect(self._transport, req, key, MAX_PORT_MESSAGE, self.host))
 
     def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> ByteStream:
         """Return a tar stream of path in a sandbox. The top entry has the base name of path.
@@ -1845,6 +1867,13 @@ class AsyncClient(_Common):
         return AsyncDisplayConnection(
             await _ws.connect_async(self._transport, req, key, MAX_DISPLAY_MESSAGE, self.host)
         )
+
+    @opening
+    async def dial_port(self, sandbox: str, port: int) -> AsyncPortConnection:
+        """Connect to a TCP port on the loopback address of a running sandbox. See Client.dial_port."""
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_port._get_kwargs(sandbox, _port(port)), "headers": headers}, None)
+        return AsyncPortConnection(await _ws.connect_async(self._transport, req, key, MAX_PORT_MESSAGE, self.host))
 
     @opening
     async def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> AsyncByteStream:

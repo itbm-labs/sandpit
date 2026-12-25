@@ -17,32 +17,44 @@ const maxSend = 64 * 1024;
 
 /**
  * ByteStream is a Duplex stream that carries the bytes of one connection
- * over a WebSocket, in binary messages. SSHStream and DisplayStream use
- * it. A text message of the daemon closes the stream with a RequestError.
+ * over a WebSocket, in binary messages. SSHStream, DisplayStream and
+ * PortStream use it. A text message of the daemon closes the stream with a RequestError.
  * When the daemon closes the WebSocket with the code 1000, the stream
  * ends; another code gives a WebSocketCloseError.
  *
  * A WebSocket cannot close one direction only: end closes the WebSocket.
  * The stream then drops the bytes that come after its close frame, and it
- * ends when the daemon answers the close.
+ * ends when the daemon answers the close. Only a PortStream has a half
+ * close.
  */
 export class ByteStream extends Duplex {
   readonly #ws: WebSocketConnection;
   readonly #name: string;
+  // With #halfClose, an empty binary message is the end of the data of its
+  // sender. #peerEnded tells that the daemon sent it.
+  readonly #halfClose: boolean;
+  #peerEnded = false;
   #resume: (() => void) | undefined;
 
-  /** The constructor starts to read the WebSocket. name is the name of the stream in the errors. */
-  constructor(ws: WebSocketConnection, name: string) {
-    super({ allowHalfOpen: false });
+  /**
+   * The constructor starts to read the WebSocket. name is the name of the
+   * stream in the errors. With halfClose, each direction ends on its own.
+   */
+  constructor(ws: WebSocketConnection, name: string, halfClose = false) {
+    super({ allowHalfOpen: halfClose });
     this.#ws = ws;
     this.#name = name;
+    this.#halfClose = halfClose;
     ws.start({
       onMessage: (type, data) => this.#onMessage(type, data),
       onEnd: (err) => {
-        if (err === undefined) {
-          this.push(null);
-        } else {
+        if (err !== undefined) {
           this.destroy(err);
+        } else if (!this.#halfClose) {
+          this.push(null);
+        } else if (!this.#peerEnded || !this.writableEnded) {
+          // With no end of the data, the data is not complete.
+          this.destroy(new RequestError(`the ${this.#name} connection was reset`));
         }
       },
     });
@@ -62,6 +74,13 @@ export class ByteStream extends Duplex {
   }
 
   override _final(cb: (err?: Error | null) => void): void {
+    if (this.#halfClose) {
+      this.#ws.send("binary", Buffer.alloc(0)).then(
+        () => cb(),
+        (err: unknown) => cb(err instanceof Error ? err : new Error(String(err))),
+      );
+      return;
+    }
     void this.#ws.close(CloseCode.Normal);
     cb();
   }
@@ -90,7 +109,12 @@ export class ByteStream extends Duplex {
       this.destroy(new RequestError(`the daemon sent a text message on the ${this.#name} stream`));
       return;
     }
-    if (this.destroyed) {
+    if (this.destroyed || this.#peerEnded) {
+      return;
+    }
+    if (this.#halfClose && data.length === 0) {
+      this.#peerEnded = true;
+      this.push(null);
       return;
     }
     if (!this.push(data)) {

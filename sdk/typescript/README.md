@@ -221,6 +221,14 @@ characters from them. Do not trust the text.
 of the server against the key of `sandboxSSH`. The sandbox must run. Each
 WebSocket message of the stream is at most 1 MiB.
 
+## Connections to a port
+
+`dialPort` connects to a TCP port on the loopback address of a running
+sandbox. The port needs no published port. It returns a Node.js `Duplex`
+stream. `end` tells the server that no more data comes, and the stream
+still gives the answer. After the `end` event of the stream, call `end`
+too. A port with no server gives the reason `port_closed`.
+
 ## Files
 
 `copyFrom` returns a tar stream of a path in a sandbox. `copyTo` sends a
