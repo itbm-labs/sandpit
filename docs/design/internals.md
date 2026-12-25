@@ -760,7 +760,8 @@ The netstack of gVisor has no full netfilter. Thus the gVisor driver sets
 the Docker flags, and `sandpit-init` sets none of its own. The guest config
 of a Docker sandbox has:
 
-- `docker_args`: `--iptables=false`, `--ip6tables=false` and `--mtu=1500`;
+- `docker_args`: `--iptables=false`, `--ip6tables=false` and `--mtu=1500`
+  (the guest link has a larger MTU);
 - `docker_snat`: true;
 - `docker_legacy_iptables`: true;
 - `docker_announce`: true.
@@ -1848,6 +1849,22 @@ a loss cheap:
   the same host.
 
 `TestTCPBusyGuest` simulates a guest that reads its frames too slowly.
+
+The MTU of the guest link depends on the backend:
+
+| Backend | MTU | Reason |
+| --- | --- | --- |
+| gVisor | 65520 (`netconf.TAPMTU`) | The TAP device joins only the guest and the helper. A TAP device takes at most 65521. |
+| libkrun | 1500 (`netconf.MTU`) | The network card has no `VIRTIO_NET_F_MTU` and no mergeable receive buffers. The Linux driver then has receive buffers for 1500 bytes, and drops a larger frame. |
+| vz | 1500 | Not tested with more. Virtualization.framework can give a card up to 65535. |
+| OpenVMM | 1500 | A frame on the vsock link has at most `guestproto.MaxNetFrame` bytes. |
+
+A path MTU to the internet does not matter: the helper ends each connection
+of the guest, and the gateway makes a new one. A Docker network in the guest
+keeps an MTU of 1500 on all backends. A container tells the size of its
+segments when it connects, so it gets no larger packet. The helper sends DNS
+answers over UDP without the "don't fragment" flag, so the guest can split a
+large answer for a container.
 
 ### Stage 0 in the guest
 

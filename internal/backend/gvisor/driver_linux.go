@@ -230,8 +230,10 @@ func prepareData(data string, spec *backend.Spec) error {
 // dockerArgs returns the dockerd arguments of this backend. The netstack of
 // gVisor has no full netfilter, so dockerd must not change the iptables
 // rules. The guest agent adds one source NAT rule for the Docker networks
-// instead (Config.DockerSNAT). The MTU of the Docker networks is the MTU of
-// the guest link.
+// instead (Config.DockerSNAT). The Docker networks keep an MTU of 1500, as
+// on any other host: programs in containers know it, and user networks have
+// it in any case. The guest link has a larger MTU (netconf.TAPMTU), so it
+// takes each packet of a container.
 func dockerArgs() []string {
 	return []string{"--iptables=false", "--ip6tables=false", "--mtu=" + strconv.Itoa(netconf.MTU)}
 }
@@ -484,6 +486,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		LowerDir:   filepath.Clean(spec.Image.RootfsDir),
 		InitPath:   initPath,
 		Runsc:      vmmconf.Runsc{Path: runsc, Platform: platform(settings), ExtraFlags: settings.Runsc.ExtraFlags},
+		MTU:        netconf.TAPMTU,
 		Plan:       plan,
 		Mounts:     mounts,
 		Review:     review,

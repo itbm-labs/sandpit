@@ -562,6 +562,12 @@ func (s *stack) handleUDP(r *udp.ForwarderRequest) bool {
 		s.udpDropped.Add(1)
 		return true
 	}
+	// A Docker network in the guest can have a smaller MTU than the guest
+	// link. Without the "don't fragment" flag, the guest splits a large
+	// answer for a container. With it, the guest drops the answer.
+	if e := ep.SetSockOptInt(tcpip.MTUDiscoverOption, int(tcpip.PMTUDiscoveryDont)); e != nil {
+		s.log.Warn("cannot turn off path MTU discovery for DNS answers", "err", e)
+	}
 	conn := gonet.NewUDPConn(&wq, ep)
 	go func() {
 		defer s.leave()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,25 @@ func TestDocker(t *testing.T) {
 		d.waitRecord(t, sb.Name, recordMatch{Host: "example.com", Decision: "allow", RuleID: rule.Id, PathType: "transparent", Path: path})
 	}
 	bridgeGet("/from-a-container")
+	// The Docker networks have an MTU of 1500, also when the guest link has a
+	// larger one: a container gets data that does not fit in one packet.
+	const bigFile = 4 << 20
+	f.Handle("example.org", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, bigFile))
+	}))
+	d.addRule(t, "allow", "network", "example.org", "--sandbox", sb.Name)
+	if out := d.Sh(t, sb.Name, "docker run --rm "+dockerImage+" wget -q -T 60 -O - http://example.org/big | wc -c"); strings.TrimSpace(out) != strconv.Itoa(bigFile) {
+		t.Errorf("a bridge container got %s bytes, want %d", strings.TrimSpace(out), bigFile)
+	}
+	if gvisor {
+		if out := d.Sh(t, sb.Name, "ip link show eth0"); !strings.Contains(out, "mtu 65520") {
+			t.Errorf("want an MTU of 65520 on eth0:\n%s", out)
+		}
+		mtu := d.Sh(t, sb.Name, `docker network inspect -f '{{index .Options "com.docker.network.driver.mtu"}}' bridge`)
+		if strings.TrimSpace(mtu) != "1500" {
+			t.Errorf("the MTU of the Docker bridge is %q, want 1500", strings.TrimSpace(mtu))
+		}
+	}
 	// No rule allows example.net: its name does not resolve.
 	if r := d.Exec(t, sb.Name, "docker", "run", "--rm", dockerImage, "wget", "-q", "-T", "10", "-O", "-", "http://example.net/denied"); r.Code == 0 {
 		t.Errorf("a bridge container reached example.net with no rule: %s", r)
