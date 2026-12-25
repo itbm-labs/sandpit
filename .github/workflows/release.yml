@@ -1075,7 +1075,9 @@ jobs:
         with:
           distribution: goreleaser
           version: v2.20.3
-          args: release --clean --release-notes=bin/release-notes.md
+          # The order of the programs in the archives is the order in which the
+          # builds end. With one task at a time, it is always the same.
+          args: release --clean --parallelism=1 --release-notes=bin/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # The attest job and the homebrew job read the names and the digests of

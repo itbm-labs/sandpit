@@ -49,8 +49,9 @@ sum_of() {
 	awk -v f="$2" '$2 == f || $2 == "*" f { print $1; exit }' "$1"
 }
 
-# content writes the names, the modes and the SHA-256 of the files in the
-# archive $1 to the file $2.
+# content writes the names, the modes, the times and the SHA-256 of the files in
+# the archive $1 to the file $2. A folder has no time in the list: a folder that
+# is not in the archive gets the time of the extraction.
 content() {
 	rm -rf "$work/x"
 	mkdir "$work/x"
@@ -63,7 +64,8 @@ content() {
 	*) bsdtar -xf "$1" -C "$work/x" ;;
 	esac
 	(cd "$work/x" && find . -type f -exec sha256sum {} + | sort -k2 &&
-		find . -exec stat -c 'mode %A %Y  %n' {} + | sort -k4) >"$2"
+		find . -type d -exec stat -c 'mode %A  %n' {} + | sort -k3 &&
+		find . ! -type d -exec stat -c 'mode %A %Y  %n' {} + | sort -k4) >"$2"
 	chmod -R u+w "$work/x"
 }
 
@@ -87,7 +89,11 @@ while read -r sum name; do
 		if [ -f "$published/$name" ] && [ -f "$built/$name" ] && command -v bsdtar >/dev/null 2>&1; then
 			content "$published/$name" "$work/a"
 			content "$built/$name" "$work/b"
-			diff "$work/a" "$work/b" | sed -n 's/^[<>] .* \{1,2\}\.\//             /p' | sort -u
+			if cmp -s "$work/a" "$work/b"; then
+				echo "             the files in it are the same, but their order or the data of the archive differs"
+			else
+				diff "$work/a" "$work/b" | sed -n 's/^[<>] .* \{1,2\}\.\//             /p' | sort -u
+			fi
 		fi
 		;;
 	*.json)

@@ -78,6 +78,13 @@ func TestDryRunIsLikeTheRelease(t *testing.T) {
 			t.Errorf("%s and %s must both run %s", releaseFile, dryFile, text)
 		}
 	}
+	// With more than one task at a time, the order of the programs in the
+	// archives is not always the same.
+	const oneTask = "release --clean --parallelism=1"
+	if !strings.Contains(read(t, releaseFile), "args: "+oneTask+" ") ||
+		!strings.Contains(read(t, "scripts/release-dry-run.sh"), "set -- "+oneTask+"\n") {
+		t.Errorf("%s and scripts/release-dry-run.sh must both start GoReleaser with %q", releaseFile, oneTask)
+	}
 	// The dry run must never publish.
 	text := read(t, dryFile)
 	for _, bad := range []string{"secrets.", ": write", "GITHUB_TOKEN", "goreleaser release"} {

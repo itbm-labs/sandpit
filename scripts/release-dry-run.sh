@@ -131,7 +131,8 @@ build() {
 	want=$(sed -n '/goreleaser-action@/,/args:/s/^ *version: \(v[0-9.]*\)$/\1/p' "$workflow")
 	[ -n "$want" ] || die "$workflow names no version of GoReleaser"
 	skip=publish,sign
-	set -- release --clean
+	# release.yml says why there is one task at a time.
+	set -- release --clean --parallelism=1
 	if [ -n "$release" ]; then
 		version=$(git describe --tags --exact-match --match 'v*' 2>/dev/null) ||
 			die "HEAD has no version tag. Run: git checkout vX.Y.Z"

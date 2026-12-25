@@ -210,7 +210,9 @@ The builds are reproducible: the same commit gives the same files.
 `sandpit-vmm` is a cgo build, so its result also depends on the versions of
 the C compiler and of glibc. The release uses the Ubuntu 22.04 container that
 `release.yml` names. `release-dry-run.yml` builds each file two times on two
-computers, and compares them.
+computers, and compares them. GoReleaser does one task at a time
+(`--parallelism=1`), because the order in which the builds end is the order of
+the programs in the archives.
 
 To check a published release, build it again and compare the files. You need
 Linux with Docker or Podman, Go, `syft` at the version of `release.yml`,
