@@ -142,6 +142,7 @@ func TestAgentStateFlood(t *testing.T) {
 	sub := te.bus.SubscribeBuffered(events.Filter{Types: []string{events.TypeAgentState}}, 2000)
 	defer sub.Close()
 	_, frames := startStateBox(te, "app", guestproto.FeatureAgentState)
+	start := time.Now()
 	for i := range 900 {
 		s := "working"
 		if i%2 == 0 {
@@ -149,7 +150,6 @@ func TestAgentStateFlood(t *testing.T) {
 		}
 		frames <- jsonFrame(`{"state":"` + s + `","source":"hook","age_ms":0,"seq":` + itoa(i+1) + `}`)
 	}
-	start := time.Now()
 	time.Sleep(500 * time.Millisecond)
 	if n, most := len(sub.C), int(time.Since(start)/agentStatePause)+2; n > most {
 		t.Errorf("%d events, want at most %d", n, most)
