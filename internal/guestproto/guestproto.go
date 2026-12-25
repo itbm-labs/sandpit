@@ -59,6 +59,8 @@
 //     bytes of one SSH connection, with the guest agent as the SSH server
 //     (see ssh.go). Request.SSH holds a private key: it never goes in a
 //     log.
+//   - OpAgentConversation: the guest answers with one Response frame with
+//     Response.Found (see conversation.go).
 //   - OpDisplayStatus: the guest answers with one Response frame with
 //     Response.Display (see display.go).
 //   - OpDisplayConnect: after an OK Response frame, the stream carries the
@@ -67,8 +69,8 @@
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
 // OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus,
+// OpDisplayConnect and OpAgentConversation are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -78,11 +80,18 @@
 // and health answers also list the features that work only in part in
 // Response.Limited, for example LimitedDockerNetwork.
 //
+// The guest agent answers hello, health and shutdown at once. Each other
+// request waits until the boot steps end. When its stream closes in that
+// time, the guest agent drops the request: the client has gone, and its
+// command must not run later. The daemon closes the stream of a call that
+// it does not wait for any more.
+//
 // A frame is a 4-byte big-endian length and the payload. Request and
 // Response are JSON. All data from the guest is untrusted.
 package guestproto
 
 import (
+	"context"
 	"io"
 	"net"
 	"time"
@@ -109,6 +118,10 @@ const CACertPath = GuestDir + "/ca.pem"
 
 // AgentExecID is the ID of the agent session.
 const AgentExecID = "agent"
+
+// ErrAgentRunning is the error text of an OpExecStart with Request.New for
+// an agent session that runs.
+const ErrAgentRunning = "the agent session is already running"
 
 // Operations.
 const (
@@ -276,6 +289,9 @@ type Config struct {
 	// Files are the agent files that the guest agent writes before the
 	// agent starts. They have at most MaxAgentFiles items.
 	Files []AgentFile `json:"files,omitempty"`
+	// AgentConfig is the configuration of the user for the agent (see
+	// agentconfig.go). Nil means that the guest agent changes nothing.
+	AgentConfig *AgentConfig `json:"agent_config,omitempty"`
 	// RegistryMirror is the URL of the registry mirror of the gateway, for
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.
@@ -286,6 +302,10 @@ type Config struct {
 	// Display turns on the virtual display of the sandbox (see
 	// display.go). Nil means no display.
 	Display *DisplayConfig `json:"display,omitempty"`
+	// Terminal are the variables of the terminal of the client that starts
+	// the sandbox, for example COLORTERM (package termenv). The agent
+	// session gets them when the Terminal of its request is nil. Env wins.
+	Terminal map[string]string `json:"terminal,omitempty"`
 }
 
 // Request is the first frame of a stream.
@@ -311,6 +331,17 @@ type Request struct {
 	// for a TTY session and for the agent session. An older guest agent
 	// ignores it, and drops a client that is too slow.
 	Foreground bool `json:"foreground,omitempty"`
+	// Terminal are the variables of the terminal of the client (package
+	// termenv), for a session with TTY. Config.Env and Env win. An empty
+	// map that is not nil tells that the terminal has no variables.
+	Terminal map[string]string `json:"terminal,omitzero"`
+	// New asks for a new agent session: the guest refuses the start with
+	// ErrAgentRunning when the session runs. Without it, the answer is the
+	// session that runs. An older guest agent ignores the field.
+	New bool `json:"new,omitempty"`
+	// Unset are the names of the variables that an OpAgentEnv request
+	// removes. Env has the variables that it sets.
+	Unset []string `json:"unset,omitempty"`
 
 	// File fields.
 	Path        string `json:"path,omitempty"`
@@ -348,6 +379,10 @@ type Request struct {
 	// OpLayerExport request leaves out of the layer.
 	Exclude []string `json:"exclude,omitempty"`
 
+	// Find are the files of an OpAgentConversation request (see
+	// conversation.go).
+	Find []ConversationFind `json:"find,omitempty"`
+
 	// Reverse is the protocol and the guest port of an OpPortReverse
 	// request.
 	Reverse *PortReverse `json:"reverse,omitempty"`
@@ -378,11 +413,21 @@ type Response struct {
 	// boot. Zero means that the guest does not know it. An older guest
 	// agent does not send it. The value is untrusted.
 	CPUNanos int64 `json:"cpu_nanos,omitempty"`
+	// Boot is the boot step that runs now, for example "install the
+	// Sandpit CA". It is empty when the boot steps ended, and an older
+	// guest agent never sends it. The text is untrusted.
+	Boot string `json:"boot,omitempty"`
 
 	// Exec status.
 	Running  bool `json:"running,omitempty"`
 	ExitCode *int `json:"exit_code,omitempty"`
 	PID      int  `json:"pid,omitempty"`
+
+	// Changed tells that an OpAgentEnv request changed a variable.
+	Changed bool `json:"changed,omitempty"`
+
+	// Found tells that an OpAgentConversation request found a conversation.
+	Found bool `json:"found,omitempty"`
 
 	// Process lookup.
 	Command string `json:"command,omitempty"`
@@ -590,12 +635,30 @@ func NewClient(conn net.Conn) (*Client, Response, error) { return newClient(conn
 
 // Call sends a request on a new stream and reads the response. For calls
 // that carry more data, use Stream.
-func (c *Client) Call(req Request) (Response, error) { return c.impl.call(req) }
+func (c *Client) Call(req Request) (Response, error) {
+	return c.impl.call(context.Background(), req)
+}
+
+// CallContext is Call with a context. When ctx ends before the response, it
+// closes the stream and returns the error of ctx. The guest agent drops a
+// request that waits for the boot steps when its stream closes, so that a
+// command of a client that has gone does not run later.
+func (c *Client) CallContext(ctx context.Context, req Request) (Response, error) {
+	return c.impl.call(ctx, req)
+}
 
 // Stream sends a request on a new stream, reads the response and returns the
 // open stream for more data. The caller closes it. If the response has
 // OK false, Stream closes the stream and returns an error.
-func (c *Client) Stream(req Request) (net.Conn, Response, error) { return c.impl.stream(req) }
+func (c *Client) Stream(req Request) (net.Conn, Response, error) {
+	return c.impl.stream(context.Background(), req)
+}
+
+// StreamContext is Stream with a context, as CallContext. The end of ctx
+// after the return does not change the stream.
+func (c *Client) StreamContext(ctx context.Context, req Request) (net.Conn, Response, error) {
+	return c.impl.stream(ctx, req)
+}
 
 // Close closes the session.
 func (c *Client) Close() error { return c.impl.close() }

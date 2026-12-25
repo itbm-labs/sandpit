@@ -470,7 +470,7 @@ func TestOrg(t *testing.T) {
 	}
 	// keygen does not write over a key.
 	r = d.Run(t, "policy", "org", "keygen", "--public-key", pub, "--secret-key", sec, "--password-file", pwFile)
-	wantCode(t, "keygen over a key", r, 1, "does not write over a file")
+	wantCode(t, "keygen over a key", r, 125, "does not write over a file")
 	if now, err := os.ReadFile(sec); err != nil || string(now) != string(secData) {
 		t.Errorf("keygen changed the secret key file (%v)", err)
 	}

@@ -512,6 +512,9 @@ The manager builds `guestproto.Config.Env`:
 - `NO_PROXY`, `no_proxy`: `netconf.NoProxy`. It has the loopback names and
   `registry.sandpit.internal`, so that Docker Engine reaches the registry
   mirror directly.
+- `TZ`: the name of the time zone of the host (`internal/hosttz`), when the
+  setting `host_time_zone` is on and the template has no `TZ`. The manager
+  reads it at each start. The user environment can change it.
 - `BROWSER=/run/sandpit-browser/sandpit-browser`, only when the setting
   `oauth.browser_shim` is on. It comes before the adapter and the user
   environment, so the user environment can change it.
@@ -523,10 +526,56 @@ The manager builds `guestproto.Config.Env`:
 - `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`, only when the sandbox
   forwards the SSH agent. The user environment cannot change it.
 
+The variables of the terminal (`internal/termenv`: `COLORTERM`,
+`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`) are not in `Config.Env`:
+
+- The client sends them in the `Sandpit-Terminal` header, not in the body.
+  The daemon refuses a body with an unknown field, but it ignores an unknown
+  header. So a new client works with an old daemon.
+- The daemon puts them in `Request.Terminal` of a TTY session. For the agent,
+  which starts at boot before a client attaches, it also puts them in
+  `Config.Terminal`. The manager keeps the terminal of the last client in
+  memory for this. A client whose terminal has no variables sends `none`,
+  and this removes the values of an earlier client.
+- `buildEnv` in the guest agent puts them above the image environment and
+  below `Config.Env` and `Request.Env`, so a value of the user wins. An old
+  guest agent ignores the fields.
+
 `sandpit-init` adds `NODE_EXTRA_CA_CERTS=/.sandpit/ca.pem`, and sets
 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`
 to the system bundle after it adds the Sandpit CA to that bundle. It does not
 replace a value that the Config already has.
+
+`sandpit-init` adds the CA to the trust store itself (`ca.go`). It does not
+run the tools of the distribution before the guest is ready, because
+`update-ca-certificates` starts hundreds of processes and can take minutes
+on a busy host. The boot step writes these files:
+
+- The local CA of the distribution:
+  `/usr/local/share/ca-certificates/sandpit.crt` (Debian, Ubuntu, Alpine),
+  or `sandpit.pem` in the anchor folder of `update-ca-trust` (Fedora, Arch
+  Linux). A later run of the tool thus keeps the CA.
+- Each CA bundle that exists. With no bundle, it makes
+  `/etc/ssl/certs/ca-certificates.crt` with only the CA.
+- `/etc/ssl/certs/sandpit.pem`, and the link `<subject hash>.<n>` to it for
+  each CA that has no link yet. OpenSSL finds a CA in a folder (`CApath`)
+  by this link. `subjectHash` (`cahash.go`) computes the hash as
+  `openssl x509 -subject_hash` does.
+
+A background job (`trustJob`) starts after the guest is ready. It does only
+the work that needs a program of the template, for example the key store of
+Java:
+
+- Debian, Ubuntu and Alpine: the job runs the hooks in
+  `/etc/ca-certificates/update.d`, with the CA as the input. It does not run
+  `update-ca-certificates`, so nothing else writes `ca-certificates.crt`.
+- Fedora and Arch Linux: the job runs `update-ca-trust extract`. After the
+  tool ends, the job makes sure that the CA is still in the bundles.
+
+The job writes `/var/lib/sandpit/ca-hooks` at its end, and the next start
+does not run it again for the same CA and the same programs. A program that
+fails runs again at the next start. The install hooks of the kits wait for
+the job, because the hooks and `apt-get` use the lock of `dpkg`.
 
 ## Sessions with the helper and the guest
 
@@ -569,6 +618,18 @@ replace a value that the Config already has.
   reconnect after a daemon restart), the manager reads the limited features
   of the guest with a health call. A start waits up to 2 s for the answer.
   Each answer replaces the guest features of the last one.
+- At the same time, the manager sends one `exec.status` call. The guest
+  agent, also an older one, answers it only after its boot steps, so the
+  answer tells that the guest is ready (`runtime.ready`).
+- A start, a create and a recreate end when the guest is ready. They wait
+  after they release the operation lock, so a stop does not wait for a guest
+  that hangs. After 1 s, the progress text of the operation gives the boot
+  step from the health answer, for example "waiting for the guest: install
+  the Sandpit CA". After the start limit (60 s), the operation ends with no
+  error, because the sandbox runs.
+- An exec, an attach, a copy and an SSH connection wait for the same moment,
+  for at most the start limit. The daemon sends no command to a guest that
+  is not ready, so a client that goes away leaves no command behind.
 
 ## The guest agent
 
@@ -582,15 +643,21 @@ replace a value that the Config already has.
    features.
 4. Listen on `/run/sandpit/agent.sock` (gVisor) or on vsock port 1024
    (microVM).
-5. Run the boot steps: the Sandpit CA, the agent user, the working folder,
-   the Git identity, the SSH agent socket, the BROWSER shim and the agent
-   files (for example the OAuth credential file of the agent). An error in
-   a step goes to the log, and the other steps still run.
+5. Run the boot steps: the Sandpit CA (see
+   [Guest environment](#guest-environment)), the agent user, the working
+   folder, the Git identity, the SSH agent socket, the BROWSER shim and the
+   agent files (for example the OAuth credential file of the agent). An
+   error in a step goes to the log, and the other steps still run.
 6. Start the agent session when `AgentAutostart` is set.
 
-The agent answers `hello`, `health` and `shutdown` at once. Other calls
-wait until the boot steps end, for at most 5 minutes. The daemon sends
-`exec.start` for the exec ID `agent` before it attaches to it.
+The agent answers `hello`, `health` and `shutdown` at once. While a boot step
+runs, `Response.Boot` of a hello or health answer has its name. Other calls
+wait until the boot steps end, for at most 5 minutes. In this time, the agent
+reads the stream of each call that waits. When the daemon closes the stream,
+or when the connection ends, the agent drops the call, so that the command of
+a client that has gone does not run later. The daemon closes the stream of a
+call when the client goes away or the time limit of the call passes. The
+daemon sends `exec.start` for the exec ID `agent` before it attaches to it.
 
 ### Protocol
 
@@ -604,7 +671,8 @@ SSH agent forwarding and the file event replay add four optional calls:
 | `fs.events` | `fs-events` | A stream of batches of host file events for the replay. |
 | `disk.build` | `disk-build` | Only a builder VM: the layers of a new base disk. |
 
-Review mode, OAuth logins and template save add five more optional calls:
+Review mode, OAuth logins, credentials, the agent and template save add
+seven more optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
@@ -612,6 +680,8 @@ Review mode, OAuth logins and template save add five more optional calls:
 | `review.get` | `review` | A tar stream of the named entries of the upper layer. |
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
+| `agent.env` | `agent-env` | Changes the credential variables of a running sandbox for the sessions that start later. |
+| `agent.conversation` | `agent-conversation-1` | Tells if the agent has an earlier conversation: the daemon gives forms of file names and texts, and the answer is only yes or no. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
 
 Kits, the SSH endpoint and the display add six more optional calls:
@@ -628,7 +698,8 @@ Kits, the SSH endpoint and the display add six more optional calls:
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
 `kit-git-identity`, `kit-ssh-agent`, `kit-open-url`, `kit-docker-auth`,
-`kit-clipboard`, `kit-context`, `kit-sessions` and `agent-files-2`. The
+`kit-clipboard`, `kit-context`, `kit-sessions`, `agent-files-2`,
+`agent-files-3` and `agent-config-1`. The
 daemon checks the feature before it uses the field (see [Kits](#kits)).
 
 The hello and health answers list the features in `features`, and the
@@ -818,7 +889,9 @@ version.
 `Values.prepare` changes a request in this order:
 
 1. `findMisuse`: a placeholder or real value to a host outside its binding
-   blocks the request.
+   blocks the request. A placeholder of a built-in service for another host
+   of the same provider sets `Misuse.SameProvider`. The gateway then writes
+   a usual deny record (`builtin:credential-host`) and no alert.
 2. `selectOwner`: one owner when two built-in services bind the host.
 3. Header and query injection of the owners.
 4. The replacement of custom secret placeholders.
@@ -855,7 +928,8 @@ A custom secret is a value of the user for one host. Its definition
 `custom-secrets.json` with no value. The value stays in the secret store.
 One `CustomStore` serves the gateway, the sandbox manager and the API, so
 that a change has an effect at once. `EnsureCustom` gives a sandbox a
-binding for each custom secret at create and at start.
+binding for each custom secret at create, at start and after a change of a
+custom secret.
 
 For a TLS request to the host, the proxy replaces the placeholder in the
 header values (also in decoded Basic credentials), in the query and in the
@@ -1107,6 +1181,93 @@ Sandpit does not set `protocol.sandpit.allow`. Git then allows the
 `sandpit::` transport only for commands that the user runs, so a
 `.gitmodules` URL cannot use it. The Git guard reports `remote.<name>.vcs`
 as a dangerous config key, because it selects a remote helper.
+
+## Agent files
+
+The daemon gives the guest agent files for the home folder of the agent
+user (`guestproto.AgentFile`): in `Config.Files` at each start, and with
+`agent.files` while the sandbox runs. The guest agent merges each file, so
+that the values of the user stay. Package `agents` makes the files, and
+`startFiles` puts them together:
+
+1. The files of an OAuth login (`agents.OAuth`). An object value has the
+   marker `sandpit_placeholders`. A value with no marker belongs to the
+   user, and then the file stays.
+2. The MCP gateway entry (`agents.MCPAdapter`), or a file that removes it.
+3. The answers to the first questions of the agent (`agents.Setup`), when
+   the setting `agent_setup` is on for the agent.
+
+The fields of a file tell how the guest agent merges it:
+
+- `rule: defaults` writes only the values that the file does not have. It
+  merges the objects of a JSON file at each depth, adds missing items to an
+  array, and adds missing tables to a TOML file. An item stays out of an array
+  when another array of the same object has it: Claude Code keeps the
+  approved and the rejected API keys in two such arrays.
+- `rule: create` writes the file only when it does not exist. The guest agent
+  does not read the old file, so the file can be YAML.
+- `owned` holds text values that Sandpit wrote before, for example the
+  placeholder of the API key. The guest agent replaces such a value.
+
+An older guest agent ignores `rule`, so a driver plug-in gets these files
+only after the guest agent reports `agent-files-3`. A file of the user can
+have at most 4 MiB, because Claude Code keeps its own data in
+`~/.claude.json`.
+
+The versions of the agents that Sandpit tests are in the comments of
+`internal/agents/setup.go`. A new version of an agent can have a new
+question. Then the user sees this question and answers it.
+
+## Configuration of the user for the agent
+
+With the setting `agent_config`, or with `agent_config` of a create, a
+sandbox gets the user's own instructions, skills and commands for its agent:
+
+1. `agents.UserConfig` is the fixed list of these files for each agent. The
+   table in [Agents](../agents.md#the-files-that-a-sandbox-gets) has the same
+   files.
+2. At each start, package `agentconfig` copies the files of the list from
+   the home folder of the user of the daemon to the folder `agent-config` of
+   the sandbox. It reads the files through `os.Root`, with limits, and it
+   gives a note for each item that stays out.
+3. The guest sees the folder read-only at `/run/sandpit-config`
+   (`guestproto.AgentConfigDir`).
+4. The guest agent applies `Config.AgentConfig` before the agent starts. It
+   puts the instructions between two marker lines in the instruction file of
+   the agent, and makes a link for each skill and each file. It does not
+   touch an item that the sandbox has already, or a file in the workspace or
+   in a mount.
+
+The guest agent gets the list of the folders also with the setting off, so
+that it removes the section and the links of an earlier start. A template
+save leaves them out. An error never stops the start: the sandbox gets a
+warning that starts with "Your configuration of the agent:". The CLI shows
+each of these warnings one time.
+
+## New credentials in running sandboxes
+
+A process gets its variables at its start, and an agent reads its credential
+files at its start. So a new value of a secret needs nothing in the guest,
+but a new secret does. After each change of a secret, the API server calls
+`Manager.PushCredential`. The manager finds the running sandboxes that use
+the secret, and does these steps for each of them:
+
+1. It makes a binding for a new custom secret (`EnsureCustom`), and gives the
+   bindings to the gateway (`gateway.Sandbox.SetCreds`). A connection that is
+   open keeps its bindings until it ends.
+2. It sends the credential variables with `agent.env`. The guest agent
+   changes the environment of the sessions that start later. The variables of
+   the user (`--env`) win, as at a start. When the store or a helper gives an
+   error, the daemon does not take a variable away.
+3. It sends the credential files of the agent with `agent.files`, when the
+   secret belongs to the login adapter of the agent.
+
+The result for each sandbox tells what the user must do: `none`, `agent` (the
+agent session runs since before the change) or `sandbox` (an older guest
+agent with no `agent-env`, or a sandbox that did not answer). A secret `PUT`
+waits at most 10 seconds for the sandboxes. The work then goes on in the
+background for at most 2 minutes. The files and the variables hold only
+placeholders, as at a start.
 
 ## Official agent templates
 
@@ -1534,6 +1695,17 @@ has the details.
   approvals. A URL that needs an approval opens only when the user allows
   it. An allow with the scope `sandbox` allows later URLs to the same host
   until the sandbox stops.
+- `Provider.MatchAuthorize` accepts a scope that the provider table does
+  not list, and the manager logs it. `Provider.GuestScopes` has the scopes
+  that only a login in the sandbox asks for.
+  `scripts/oauth-drift.sh` finds a new scope in the package of an agent.
+- For a login page that does not open, the message to the guest ends with
+  the command `sandpit secret login`. The shim writes the message to
+  stderr. When stderr of the shim is not a terminal, the guest agent also
+  writes a notice to the terminal of the program (`notice.go`). On the main
+  screen, the notice goes below the cursor. On the alternate screen, it
+  covers the first lines for 30 seconds, and then the program draws its
+  screen again.
 - Package `hostopen` opens the canonical URL. It tries the command of
   `oauth.open_command`, then the `BROWSER` variable of the daemon, then the
   program of the system (`xdg-open`, `/usr/bin/open` or `rundll32`). It
@@ -2950,6 +3122,40 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
 - The agent session is a TTY session in the agent workdir, as the agent user.
   It keeps running when no client is attached. Output goes to a 256 KiB ring
   buffer, and a new attach gets the buffer first.
+- A program sets the modes of its terminal one time, for example the
+  alternate screen, the mouse and the keyboard protocol. The package
+  `termmode` follows these modes in the output:
+  - In the guest agent, a `termmode.Tracker` reads the output that leaves
+    the ring buffer. A new attach to a TTY session first gets the control
+    sequences that set the same modes, and then the buffer. When output left
+    the buffer and the client has the terminal size of the last client, the
+    guest agent makes the terminal one line smaller for 100 ms. The program
+    then draws its screen again.
+  - In the CLI, a tracker reads the output that goes to the terminal of the
+    user. At the end of an attach (a detach, a signal, a lost connection or
+    the exit of the program), the CLI undoes only the modes that are on. It
+    drops the output that comes after that. It writes nothing after SIGHUP,
+    because the terminal is gone.
+- A program can also change the form of the keys (the kitty keyboard
+  protocol and `modifyOtherKeys`). The Go client finds the detach keys in
+  each form (`pkg/client/detach.go`). It sends the start of a possible key
+  after 25 ms, so that the Escape key does not wait for the next key. The
+  TypeScript and Python SDKs find only the bytes of the detach keys.
+- The start of a sandbox starts the agent session with the arguments that
+  the sandbox keeps (`agent_args` of the create). `sandpit run` starts a
+  stopped sandbox with `start_agent=false`, and then starts the agent session
+  with the arguments of the run. So the daemon keeps no argument of a run,
+  and the program gets the terminal size of the user from its first moment.
+- `resume` of an exec adds the arguments of the resume adapter
+  (`agents.Resume`). First, the daemon asks the guest agent for the files of
+  a conversation (`Resume.Files`), because some agents stop with an error
+  when they have none (`agent.conversation`). With no conversation, the
+  agent starts a new one. Then the daemon asks a second time for a
+  conversation that only a `prompt` can continue, so that the client can say
+  so (`prompt_conversation`).
+- A headless run (`prompt` or `headless`) is a normal exec with no TTY,
+  beside the agent session. The command of a `prompt` comes from
+  `agents.Agent.Prompt`, which `agent_run` of the MCP server uses too.
 - An exec with `detach: false` starts at its first attach.
 - The attach bridge of the daemon writes to the WebSocket with no time
   limit: a slow client slows the guest stream down (flow control). The

@@ -230,6 +230,17 @@ export type ListMCPServersParams = Query<"listMcpServers">;
 /** The parameters of listAgents. */
 export type ListAgentsParams = Query<"listAgents">;
 
+/** The options of startSandbox. */
+export interface StartSandboxOptions extends IdempotentCallOptions {
+  /**
+   * False starts the sandbox with no agent session. createExec with agent then
+   * starts the agent, for example with resume or agent_args. The default is
+   * true. A daemon with no agent-run in the features of systemInfo starts the
+   * agent too.
+   */
+  startAgent?: boolean;
+}
+
 /** The options of stopSandbox. */
 export interface StopSandboxOptions extends IdempotentCallOptions {
   /** The number of seconds before the daemon kills the guest. The default comes from the daemon. */
@@ -350,6 +361,11 @@ export interface ImportSandboxOptions extends CallOptions {
   backend?: string;
   /** Leave out the extra mounts of the sandbox. */
   dropMounts?: boolean;
+  /**
+   * Accept a workspace or a mount that is the home folder of the user, that
+   * holds it, or that has keys or logins.
+   */
+  allowSensitiveFolders?: boolean;
   /** Start the sandbox after the import. */
   start?: boolean;
 }
@@ -680,12 +696,12 @@ export class Sandpit {
   }
 
   /** startSandbox starts the operation that starts a stopped sandbox. */
-  async startSandbox(id: string, o: IdempotentCallOptions = {}): Promise<Operation> {
+  async startSandbox(id: string, o: StartSandboxOptions = {}): Promise<Operation> {
     return this.#retry(o, (key) =>
       this.#json(
         202,
         this.api.POST("/v1/sandboxes/{id}/start", {
-          params: { path: { id }, header: { "Idempotency-Key": key } },
+          params: { path: { id }, header: { "Idempotency-Key": key }, query: { start_agent: o.startAgent } },
           signal: o.signal,
         }),
       ),
@@ -873,6 +889,9 @@ export class Sandpit {
     if (o.dropMounts) {
       q.set("drop_mounts", "true");
     }
+    if (o.allowSensitiveFolders) {
+      q.set("allow_sensitive_folders", "true");
+    }
     if (o.start) {
       q.set("start", "true");
     }
@@ -900,7 +919,11 @@ export class Sandpit {
     );
   }
 
-  /** createExec makes a command session in a sandbox. */
+  /**
+   * createExec makes a command session in a sandbox. With agent, it gives the
+   * agent session and starts the agent when it does not run: resume continues
+   * the last conversation, and prompt runs one task with no terminal.
+   */
   async createExec(sandbox: string, req: ExecCreate, o: IdempotentCallOptions = {}): Promise<Exec> {
     return this.#retry(o, (key) =>
       this.#json(

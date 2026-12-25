@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   Code,
   HostError,
+  Reason,
   RequestError,
   Sandpit,
   SandpitError,
@@ -193,6 +194,19 @@ describe("client on a Unix socket", () => {
     expect(ex.id).toBeTruthy();
     const got = await sp.getExec(ex.id);
     expect(got.id).toBe(ex.id);
+  });
+
+  it("runs an agent with a conversation or a prompt", async () => {
+    expect((await sp.systemInfo()).features).toContain("agent-run");
+    await sp.wait((await sp.startSandbox("sdk-codex", { startAgent: false })).id);
+    const session = await sp.createExec("sdk-codex", { agent: true, resume: true, tty: true });
+    expect(session.started).toBe(true);
+    const err = await sp.createExec("sdk-codex", { agent: true, agent_args: ["--model", "x"] }).catch((e: unknown) => e);
+    expect((err as SandpitError).reason).toBe(Reason.AgentRunning);
+    const task = await sp.createExec("sdk-codex", { agent: true, prompt: "fix the failing test" });
+    expect(task.id).not.toBe(session.id);
+    expect(task.tty).toBe(false);
+    await sp.wait((await sp.stopSandbox("sdk-codex", { timeout: 5 })).id);
   });
 
   it("reads the templates, the rules, the log and the secrets", async () => {

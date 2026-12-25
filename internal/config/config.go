@@ -11,6 +11,11 @@
 //	  enabled: false
 //	  timeout: 30s
 //	docker: true
+//	host_time_zone: true     # TZ in the sandboxes
+//	agent_setup:             # answer the first questions of an agent
+//	  "*": true
+//	  codex: false
+//	agent_config: off        # share | off: your skills and instructions
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -101,7 +106,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
+)
+
+// The values of Settings.AgentConfig.
+const (
+	AgentConfigShare = "share"
+	AgentConfigOff   = "off"
 )
 
 // Settings are the daemon settings.
@@ -120,6 +132,10 @@ type Settings struct {
 	// Docker turns on the Docker Engine in the guest. On the gVisor backend
 	// this mode is limited.
 	Docker *bool `yaml:"docker,omitempty" json:"docker,omitempty"`
+	// HostTimeZone gives the name of the time zone of the host to each
+	// sandbox that starts, as TZ. Nil means on. Use HostTimeZoneEnabled to
+	// read it.
+	HostTimeZone *bool `yaml:"host_time_zone,omitempty" json:"host_time_zone,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
@@ -133,6 +149,17 @@ type Settings struct {
 	// Agents has the settings of the agents, with the agent name as the
 	// key: another template, or another version of the agent.
 	Agents map[string]Agent `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AgentSetup tells for each agent if Sandpit answers the questions of
+	// its first start, for example the trust in the workspace folder
+	// (agents.Setup). The key is an agent name, or "*" for each other
+	// agent. An agent with no value gets the answers. Use
+	// AgentSetupEnabled to read it.
+	AgentSetup map[string]bool `yaml:"agent_setup,omitempty" json:"agent_setup,omitempty"`
+	// AgentConfig tells if the sandboxes that start get the configuration
+	// of the user for the agent (agents.UserConfig): AgentConfigShare or
+	// AgentConfigOff. Empty means that the user made no choice, and has the
+	// effect of AgentConfigOff. Use AgentConfigShared to read it.
+	AgentConfig string `yaml:"agent_config,omitempty" json:"agent_config,omitempty"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -776,6 +803,47 @@ func (s Settings) BrowserShimEnabled() bool {
 	return s.OAuth.BrowserShim == nil || *s.OAuth.BrowserShim
 }
 
+// HostTimeZoneEnabled tells if the sandboxes that start get the time zone of
+// the host.
+func (s Settings) HostTimeZoneEnabled() bool {
+	return s.HostTimeZone == nil || *s.HostTimeZone
+}
+
+// AgentConfigShared tells if the sandboxes that start get the configuration
+// of the user for the agent.
+func (s Settings) AgentConfigShared() bool { return s.AgentConfig == AgentConfigShare }
+
+// AgentSetupEnabled tells if Sandpit answers the questions of the first
+// start of the agent in the sandboxes that start.
+func (s Settings) AgentSetupEnabled(agent string) bool {
+	if on, ok := s.AgentSetup[agent]; ok {
+		return on
+	}
+	on, ok := s.AgentSetup[AllAgents]
+	return on || !ok
+}
+
+// AllAgents is the key of agent_setup for each agent with no key of its
+// own.
+const AllAgents = "*"
+
+// validateAgentSetup checks the agent names of agent_setup.
+func (s Settings) validateAgentSetup() error {
+	for _, name := range slices.Sorted(maps.Keys(s.AgentSetup)) {
+		if name == AllAgents {
+			continue
+		}
+		if _, ok := agents.Lookup(name); !ok {
+			var names []string
+			for _, a := range agents.Builtin() {
+				names = append(names, a.Name)
+			}
+			return fmt.Errorf("agent_setup: %q is not an agent; use one of %s, or \"*\" for all agents", name, strings.Join(names, ", "))
+		}
+	}
+	return nil
+}
+
 // MirrorEnabled tells if the registry mirror is on for the sandboxes that
 // start.
 func (s Settings) MirrorEnabled() bool {
@@ -959,6 +1027,12 @@ func (s Settings) Validate() error {
 		if p.path != "" && !filepath.IsAbs(p.path) {
 			return fmt.Errorf("%s must be an absolute path, not %q; the daemon does not expand ~ or variables", p.key, p.path)
 		}
+	}
+	if err := s.validateAgentSetup(); err != nil {
+		return err
+	}
+	if err := validateAgentConfig(s.AgentConfig); err != nil {
+		return err
 	}
 	if c := s.OAuth.OpenCommand; len(c) > 0 && !filepath.IsAbs(c[0]) {
 		return fmt.Errorf("oauth.open_command must start with an absolute path, not %q; the daemon runs the command with no shell and does not expand ~ or variables", c[0])
@@ -1663,4 +1737,13 @@ func ParseByteSize(s string) (int64, error) {
 		return 0, fmt.Errorf("bad size %q", s)
 	}
 	return int64(v * float64(mult)), nil
+}
+
+// validateAgentConfig checks a value of Settings.AgentConfig.
+func validateAgentConfig(v string) error {
+	switch v {
+	case "", AgentConfigShare, AgentConfigOff:
+		return nil
+	}
+	return fmt.Errorf("agent_config must be %s or %s, not %q", AgentConfigShare, AgentConfigOff, v)
 }

@@ -54,9 +54,9 @@ const (
 )
 
 // systemPaths are guest paths that a mount must not cover, because the
-// guest needs them. Sandpit makes the SSH agent, BROWSER, review and kit
-// folders in the guest.
-var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.KitDir, "/etc/resolv.conf", "/etc/hosts"}
+// guest needs them. Sandpit makes the SSH agent, BROWSER, review, kit and
+// agent configuration folders in the guest.
+var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.KitDir, guestproto.AgentConfigDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // createPlan is a checked create request.
 type createPlan struct {
@@ -91,6 +91,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 // mv.e and mv.plan. The caller then holds the operation lock of mv.e, and
 // runs runCreate.
 func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCreate) (*Operation, error) {
+	from := ctx
 	m.mu.Lock()
 	closed := m.closed
 	m.mu.Unlock()
@@ -131,6 +132,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	args, xerr := checkArgs(req.AgentArgs)
 	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkAgentConfigRequest(req, ag); xerr != nil {
 		return nil, xerr
 	}
 	sshCfg, xerr := checkSSHRequest(req.SSHAgent)
@@ -206,7 +210,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			tplRef = r
 		}
 	}
-	extra, xerr := m.checkMounts(req.Mounts)
+	extra, xerr := m.checkMounts(req.Mounts, m.guestHome(req, mode))
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -248,6 +252,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			return nil, xerr
 		}
 		if req.Worktree != "" {
+			// A refused create leaves no worktree.
+			if sensitive := m.checkSensitive(req, "", extra); sensitive != nil {
+				return nil, sensitive
+			}
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
 			} else if xerr := m.checkOfficialWorktree(tplRef, ws, req.Worktree); xerr != nil {
@@ -287,6 +295,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if kitReq == nil && mv == nil {
 		missing = m.checkOfficial(tplRef)
 	}
+	// A sensitive folder also stops only a new sandbox: the user accepted
+	// the folder of a sandbox that exists.
+	sensitive := m.checkSensitive(req, ws.RealPath, extra)
 	// A mount over the Docker folder of a microVM guest also stops only a
 	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
 	// that exists.
@@ -347,6 +358,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		if xerr := m.checkReuseAgentConfig(reuse.sb, req.AgentConfig); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		// The labels are also fixed at create.
 		if xerr := checkReuseLabels(reuse.sb, labels); xerr != nil {
 			m.mu.Unlock()
@@ -355,9 +370,14 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		start := req.Start
-		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(ctx, reuse, start, opID)
-		})
+		m.noteTerminal(ctx, reuse)
+		return m.runOp(OpCreate, id, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+			return m.runReuse(keepWithoutAgent(from, ctx), reuse, start, opID)
+		}))
+	}
+	if sensitive != nil {
+		m.mu.Unlock()
+		return nil, sensitive
 	}
 	if missing != nil {
 		m.mu.Unlock()
@@ -408,6 +428,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		RestartPolicy: normalPolicy(req.RestartPolicy),
 		IdleTimeout:   req.IdleTimeout,
 		AutoRemove:    req.AutoRemove,
+		AgentConfig:   copyBool(req.AgentConfig),
 	}
 	mv.moveShadowDirs(sb)
 	setHelperFields(sb, req.helper)
@@ -440,9 +461,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, nil
 	}
 
-	op, err := m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		return m.runCreate(ctx, e, plan, opID)
-	})
+	m.noteTerminal(ctx, e)
+	op, err := m.runOp(OpCreate, id, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		return m.runCreate(keepWithoutAgent(from, ctx), e, plan, opID)
+	}))
 	if err != nil {
 		m.mu.Lock()
 		e.gone = true
@@ -1698,8 +1720,7 @@ func (m *manager) checkProtected(real string) *Error {
 				"the folder %s is in the Sandpit folder %s, which a sandbox must not see", real, d)
 		}
 		if within(d, real) {
-			return newError(CodeForbidden, "Use a folder that does not hold "+d+".",
-				"the folder %s holds the Sandpit folder %s, which a sandbox must not see", real, d)
+			return m.holdsProtected(real, d)
 		}
 	}
 	return nil
@@ -1772,9 +1793,27 @@ func checkDestination(dst string) *Error {
 	return nil
 }
 
+// guestHome returns the home folder of the user that runs the agent in the
+// sandbox of a create request (agentIdentity).
+func (m *manager) guestHome(req CreateRequest, mode Mode) string {
+	sb := &Sandbox{Mode: mode}
+	if hasWorkspace(mode) && req.Workspace != "" {
+		if req.Worktree != "" && m.uid == 0 {
+			// The new worktree belongs to the user of the daemon.
+			return "/root"
+		}
+		if real, err := realpath.Eval(filepath.Clean(req.Workspace)); err == nil {
+			sb.Mounts = []backend.Mount{{Source: real}}
+		}
+	}
+	_, home, _, _ := m.agentIdentity(sb)
+	return home
+}
+
 // checkMounts checks the extra mounts. The sources are host paths that
-// exist; they become real paths.
-func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
+// exist; they become real paths. A destination that starts with "~/" is in
+// the home folder home of the sandbox.
+func (m *manager) checkMounts(in []backend.Mount, home string) ([]backend.Mount, *Error) {
 	if len(in) > maxMounts {
 		return nil, errInvalid("", "too many mounts: %d (the limit is %d)", len(in), maxMounts)
 	}
@@ -1801,10 +1840,19 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 		if xerr := m.checkProtected(real); xerr != nil {
 			return nil, xerr
 		}
-		if !path.IsAbs(mt.Destination) {
-			return nil, errInvalid("Give an absolute guest path.", "mount %d: the destination %q is not an absolute path", n, cleanText(mt.Destination, 256))
+		dst := mt.Destination
+		if rest, ok := strings.CutPrefix(dst, "~/"); ok && home != "" {
+			// "/" stops a path such as ~/../etc at the home folder.
+			if rest = path.Clean("/" + rest); rest == "/" {
+				return nil, errInvalid("Give a folder in the home folder, for example ~/data.", "mount %d: a mount cannot cover the home folder of the sandbox", n)
+			}
+			dst = home + rest
 		}
-		dst := path.Clean(mt.Destination)
+		if !path.IsAbs(dst) {
+			return nil, errInvalid("Give an absolute guest path, or a path that starts with ~/ for the home folder of the sandbox.",
+				"mount %d: the destination %q is not an absolute path", n, cleanText(mt.Destination, 256))
+		}
+		dst = path.Clean(dst)
 		if xerr := checkDestination(dst); xerr != nil {
 			xerr.Message = fmt.Sprintf("mount %d: %s", n, xerr.Message)
 			return nil, xerr
@@ -2075,14 +2123,17 @@ func builtinBackend(name string) bool {
 // daemon. Such a guest agent can refuse all the agent files, or write an
 // entry at the wrong place. The check runs in the background, so the start
 // does not wait for the guest agent. The log line has no file content.
-func (m *manager) warnPluginGuest(e *entry, files []guestproto.AgentFile) {
+//
+// later are the files that pluginFiles took out of the guest config. The
+// guest gets them now when its agent has guestproto.FeatureAgentFiles3.
+func (m *manager) warnPluginGuest(e *entry, files, later []guestproto.AgentFile) {
 	n := 0
 	for _, f := range files {
 		if f.NeedsFiles2() {
 			n++
 		}
 	}
-	if n == 0 {
+	if n == 0 && len(later) == 0 {
 		return
 	}
 	sb, _ := m.snapshot(e)
@@ -2113,13 +2164,49 @@ func (m *manager) warnPluginGuest(e *entry, files []guestproto.AgentFile) {
 				// Other parts of the manager report that.
 				return
 			}
-			if !slices.Contains(features, guestproto.FeatureAgentFiles2) {
+			if len(later) > 0 {
+				m.sendPluginFiles(ctx, rt, sb.Name, features, later)
+			}
+			if n > 0 && !slices.Contains(features, guestproto.FeatureAgentFiles2) {
 				m.log.Warn("the guest agent of the driver plug-in is too old for some agent files; it can refuse the agent files or write them at the wrong place",
 					"sandbox", sb.Name, "backend", cleanText(sb.Backend, 64), "files", n)
 			}
 			return
 		}
 	})
+}
+
+// pluginFiles splits the agent files of a start for a sandbox on a driver
+// plug-in. The guest agent of a plug-in can be older than the daemon, and an
+// older guest agent writes a file with a Rule over the values of the user.
+// So the guest config has no such file (later), and warnPluginGuest sends
+// it when the guest agent can write it. A built-in backend boots the guest
+// agent of the daemon and gets all files in its config.
+func pluginFiles(backend string, files []guestproto.AgentFile) (now, later []guestproto.AgentFile) {
+	if builtinBackend(backend) {
+		return files, nil
+	}
+	for _, f := range files {
+		if f.NeedsFiles3() {
+			later = append(later, f)
+		} else {
+			now = append(now, f)
+		}
+	}
+	return now, later
+}
+
+// sendPluginFiles sends the files that pluginFiles left out to the guest
+// agent of a driver plug-in with the features features.
+func (m *manager) sendPluginFiles(ctx context.Context, rt *runtime, name string, features []string, files []guestproto.AgentFile) {
+	if !slices.Contains(features, guestproto.FeatureAgentFiles) || !slices.Contains(features, guestproto.FeatureAgentFiles3) {
+		m.log.Info("the guest agent of the driver plug-in cannot write the answers to the first questions of the agent", "sandbox", name)
+		return
+	}
+	resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpAgentFiles, Files: files})
+	if err != nil || !resp.OK {
+		m.log.Warn("the guest agent did not write the answers to the first questions of the agent", "sandbox", name, "err", cleanText(resp.Error, maxErrText))
+	}
 }
 
 // checkOrgBackend checks a backend against the organisation policy: the

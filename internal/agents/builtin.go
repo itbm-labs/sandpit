@@ -27,8 +27,9 @@ const (
 )
 
 // ShellCommand returns the command of the shell agent. A template with no
-// Bash, for example Alpine, gets sh. The shell gets the agent arguments,
-// for example -c and a command line. The last item is $0 of the script.
+// Bash, for example Alpine, gets sh. The arguments after the command go to
+// that shell, for example -c and a command line. The last item is the name
+// ($0) of the script.
 func ShellCommand() []string {
 	return []string{"/bin/sh", "-c", `command -v bash >/dev/null 2>&1 && exec bash -l "$@"; exec sh -l "$@"`, "sh"}
 }
@@ -109,13 +110,16 @@ var builtins = []Agent{
 		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:   claudeMCP,
+		Setup: claudeSetup,
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
 		},
-		available: true,
+		Resume:     claudeResume,
+		UserConfig: claudeConfig,
+		available:  true,
 	},
 	{
 		Name:        "codex",
@@ -133,9 +137,12 @@ var builtins = []Agent{
 		Rules: []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
 		OAuth: &OAuth{Service: "openai", Files: codexFiles},
 		MCP:   codexMCP,
+		Setup: codexSetup,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
+		Resume:     codexResume,
+		UserConfig: codexConfig,
 		available:  true,
 	},
 	{
@@ -154,9 +161,15 @@ var builtins = []Agent{
 		},
 		OAuth: &OAuth{Service: "google", Files: geminiFiles},
 		MCP:   geminiMCP,
+		Setup: geminiSetup,
+		// With both variables of the google service, Gemini CLI prints a
+		// warning at each start and uses GOOGLE_API_KEY.
+		OmitEnv: []string{"GOOGLE_API_KEY"},
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
+		Resume:     geminiResume,
+		UserConfig: geminiConfig,
 		available:  true,
 	},
 	{
@@ -191,8 +204,10 @@ var builtins = []Agent{
 			"COPILOT_AUTO_UPDATE":        "false",
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
-		MCP:       copilotMCP,
-		available: true,
+		MCP:        copilotMCP,
+		Resume:     copilotResume,
+		UserConfig: copilotConfig,
+		available:  true,
 	},
 	{
 		Name:        "opencode",
@@ -213,9 +228,11 @@ var builtins = []Agent{
 			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
 			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
 		},
-		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-		MCP:       opencodeMCP,
-		available: true,
+		Env:        map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		MCP:        opencodeMCP,
+		Resume:     opencodeResume,
+		UserConfig: opencodeConfig,
+		available:  true,
 	},
 	{
 		Name:        "kiro",
@@ -233,9 +250,12 @@ var builtins = []Agent{
 		},
 		// The root-owned default settings of the template turn off the
 		// auto-updater and the telemetry.
-		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		MCP:       kiroMCP,
-		available: true,
+		Env:        map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		MCP:        kiroMCP,
+		Setup:      kiroSetup,
+		Resume:     kiroResume,
+		UserConfig: kiroConfig,
+		available:  true,
 	},
 	{
 		Name:        "docker-agent",
@@ -274,6 +294,8 @@ var builtins = []Agent{
 		// The session database and the logs, and the OAuth tokens of
 		// the remote MCP servers with the key that seals them.
 		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		Resume:     dockerAgentResume,
+		UserConfig: dockerAgentConfig,
 		available:  true,
 	},
 }
@@ -319,6 +341,13 @@ func (a Agent) clone() Agent {
 		mc := *a.MCP
 		a.MCP = &mc
 	}
+	if a.Setup != nil {
+		st := *a.Setup
+		a.Setup = &st
+	}
+	a.Resume = a.Resume.clone()
+	a.UserConfig = a.UserConfig.clone()
+	a.OmitEnv = slices.Clone(a.OmitEnv)
 	return a
 }
 

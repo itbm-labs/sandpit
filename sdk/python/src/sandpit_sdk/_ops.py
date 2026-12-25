@@ -288,8 +288,8 @@ def create_sandbox(req: SandboxCreate | Mapping[str, Any], key: str) -> Call[Ope
     return _json(kw, 202, Operation.from_dict)
 
 
-def start_sandbox(id: str, key: str) -> Call[Operation]:
-    return _json(_start_sandbox._get_kwargs(id, **_key(key)), 202, Operation.from_dict)
+def start_sandbox(id: str, start_agent: bool | None, key: str) -> Call[Operation]:
+    return _json(_start_sandbox._get_kwargs(id, start_agent=_u(start_agent), **_key(key)), 202, Operation.from_dict)
 
 
 def stop_sandbox(id: str, timeout: int | None, key: str) -> Call[Operation]:
@@ -353,7 +353,12 @@ def export_sandbox(id: str, template: bool | None, disk: str | None) -> dict[str
 
 
 def import_sandbox(
-    name: str | None, workspace: str | None, backend: str | None, drop_mounts: bool, start: bool
+    name: str | None,
+    workspace: str | None,
+    backend: str | None,
+    drop_mounts: bool,
+    start: bool,
+    allow_sensitive_folders: bool,
 ) -> dict[str, Any]:
     """Return the arguments of import_sandbox, with no body.
 
@@ -367,6 +372,7 @@ def import_sandbox(
         backend=backend or UNSET,
         drop_mounts=drop_mounts or UNSET,
         start=start or UNSET,
+        allow_sensitive_folders=allow_sensitive_folders or UNSET,
     )
     kw.pop("content", None)
     return kw

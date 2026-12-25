@@ -146,6 +146,17 @@ func (r *reaper) signalGroup(pid int, sig syscall.Signal) error {
 	return err
 }
 
+// niceGroup sets the nice value of the process group of pid, if the reaper
+// has not yet collected pid.
+func (r *reaper) niceGroup(pid, nice int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.waiters[pid]; !ok {
+		return errNotRunning
+	}
+	return syscall.Setpriority(syscall.PRIO_PGRP, pid, nice)
+}
+
 // signalPID sends sig to pid only, if the reaper has not yet collected pid.
 func (r *reaper) signalPID(pid int, sig syscall.Signal) error {
 	r.mu.Lock()

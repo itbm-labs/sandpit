@@ -534,7 +534,7 @@ const (
 )
 
 // errSaveCancelled is the error of a template save that Ctrl-C cancelled.
-var errSaveCancelled = &cmdError{msg: "the template save was cancelled"}
+var errSaveCancelled = &stopError{code: exitInterrupted, msg: "the template save was cancelled"}
 
 func (a *app) templateSaveCmd() *cobra.Command {
 	var o saveOpts
@@ -673,7 +673,7 @@ func (a *app) cancelSave(ctx context.Context, c *client.Client, opID string) (*a
 		a.infof("The save completed before the cancel.")
 		return final, nil
 	case wctx.Err() != nil:
-		return final, &cmdError{msg: errSaveCancelled.msg, hint: "The daemon stops the save. When the save stopped the sandbox, the daemon starts it again."}
+		return final, &stopError{code: exitInterrupted, msg: errSaveCancelled.msg, hint: "The daemon stops the save. When the save stopped the sandbox, the daemon starts it again."}
 	case isCancelled(final):
 		return final, errSaveCancelled
 	}

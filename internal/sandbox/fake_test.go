@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -73,6 +74,9 @@ type fakeDriver struct {
 	// control answers the control requests of the fake helper, as
 	// serveControl does. Nil answers each request with OK.
 	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
+	// boot, when it is not nil, is the boot of the guest of each new
+	// sandbox (ready_test.go).
+	boot *fakeBoot
 }
 
 type fakeBox struct {
@@ -109,6 +113,7 @@ func (d *fakeDriver) box(id string) *fakeBox {
 	b := d.boxes[id]
 	if b == nil {
 		b = &fakeBox{guest: newFakeGuest()}
+		b.guest.boot = d.boot
 		d.boxes[id] = b
 	}
 	return b
@@ -152,6 +157,9 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	b.running = true
 	b.startedAt = time.Now()
 	b.guest.reset()
+	b.guest.mu.Lock()
+	b.guest.env = maps.Clone(spec.Guest.Env)
+	b.guest.mu.Unlock()
 	if spec.Guest.Review != nil {
 		// As a backend does before it mounts the review overlay.
 		b.guest.upper.prune(spec.ReviewPrune)
@@ -393,6 +401,10 @@ type fakeGuest struct {
 	// OpPortForward call needs guestproto.FeaturePortForward, as in an old
 	// guest agent.
 	features []string
+	// conversation is the answer of each OpAgentConversation call.
+	// promptConversation is the answer of a call that finds also the
+	// conversations of a prompt: its item has no Contains.
+	conversation, promptConversation bool
 	// forward, when it is not nil, serves the forward stream of an
 	// OpPortForward call. Nil echoes the data (echoForward).
 	forward func(port uint16, fc *guestproto.ForwardConn)
@@ -424,6 +436,22 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// boot, when it is not nil, are the boot steps of the guest: each
+	// request other than hello, health and shutdown waits for its end
+	// (ready_test.go).
+	boot *fakeBoot
+	// env is the environment of the new sessions. OpAgentEnv changes it. The
+	// calls need guestproto.FeatureAgentEnv in features. envFail, when it is
+	// not empty, is the error of each call.
+	env     map[string]string
+	envFail string
+}
+
+// sessionEnv returns the environment of the new sessions.
+func (g *fakeGuest) sessionEnv() map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return maps.Clone(g.env)
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -547,7 +575,11 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	g.mu.Lock()
 	g.reqs = append(g.reqs, req)
+	boot := g.boot
 	g.mu.Unlock()
+	if !boot.wait(req, st) {
+		return
+	}
 	ok := guestproto.Response{OK: true}
 	fail := func(f string, a ...any) {
 		_ = guestproto.WriteJSON(st, guestproto.Response{Error: fmt.Sprintf(f, a...)})
@@ -557,8 +589,9 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		g.mu.Lock()
 		limited := slices.Clone(g.limited)
 		features := slices.Clone(g.features)
+		step := g.boot.stepName()
 		g.mu.Unlock()
-		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features, CPUNanos: g.cpu.Load()})
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features, CPUNanos: g.cpu.Load(), Boot: step})
 	case guestproto.OpPortForward:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeaturePortForward)
@@ -591,11 +624,21 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		fwd(req.GuestPort, fc)
 	case guestproto.OpExecStart:
 		g.mu.Lock()
+		if _, exited := g.exited[req.ExecID]; req.New && g.execs[req.ExecID] != nil && !exited {
+			g.mu.Unlock()
+			fail("%s", guestproto.ErrAgentRunning)
+			return
+		}
 		r := req
 		g.execs[req.ExecID] = &r
 		delete(g.exited, req.ExecID)
 		g.mu.Unlock()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+	case guestproto.OpAgentConversation:
+		g.mu.Lock()
+		found := g.conversation || g.promptConversation && len(req.Find) > 0 && req.Find[0].Contains == ""
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Found: found})
 	case guestproto.OpExecStatus:
 		g.mu.Lock()
 		_, found := g.execs[req.ExecID]
@@ -696,6 +739,19 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.upper.serve(req, st)
+	case guestproto.OpAgentFiles:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureAgentFiles)
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		if err := guestproto.ValidateAgentFiles(req.Files); err != nil {
+			fail("%v", err)
+			return
+		}
+		_ = guestproto.WriteJSON(st, ok)
 	case guestproto.OpKitInstall, guestproto.OpKitStart:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeatureKit)
@@ -722,6 +778,29 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		reverse(req, st)
+	case guestproto.OpAgentEnv:
+		g.mu.Lock()
+		supported, failText := slices.Contains(g.features, guestproto.FeatureAgentEnv), g.envFail
+		old := maps.Clone(g.env)
+		err := guestproto.CheckAgentEnv(req.Env, req.Unset)
+		if supported && failText == "" && err == nil {
+			maps.Copy(g.env, req.Env)
+			for _, k := range req.Unset {
+				delete(g.env, k)
+			}
+		}
+		changed := !maps.Equal(old, g.env)
+		g.mu.Unlock()
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+		case failText != "":
+			fail("%s", failText)
+		case err != nil:
+			fail("%v", err)
+		default:
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Changed: changed})
+		}
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:
@@ -945,6 +1024,7 @@ func (te *testEnv) open(o Options) {
 		mi.backoffMax = 50 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
 		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
+		mi.timeZone = func() string { return "Asia/Tokyo" }
 	})
 	if err != nil {
 		te.t.Fatal(err)

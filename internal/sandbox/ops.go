@@ -57,6 +57,7 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			delete(m.opCancels, o.ID)
 			o.FinishedAt = time.Now().UTC()
 			o.Sandbox = publicSandbox(sb)
+			m.fillAgentConfig(o.Sandbox)
 			o.Template = cloneTemplate(tpl)
 			switch {
 			case err != nil && opCancelled(ctx):
@@ -180,6 +181,7 @@ func copyOp(op *Operation) *Operation {
 		l := *op.Login
 		c.Login = &l
 	}
+	c.Sandboxes = slices.Clone(op.Sandboxes)
 	return &c
 }
 

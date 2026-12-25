@@ -37,7 +37,7 @@ func startSessionBox(te *testEnv, name, ref string, args ...string) *guestproto.
 	sb := te.create(CreateRequest{Agent: "shell", Name: name, Kits: []kits.RefArgs{{Ref: ref}}, AgentArgs: args})
 	g := te.setKitGuest(sb.ID, nil)
 	g.mu.Lock()
-	g.features = append(g.features, guestproto.FeatureKitSessions)
+	g.features = append(g.features, guestproto.FeatureKitSessions, guestproto.FeatureAgentConversation)
 	g.mu.Unlock()
 	te.mustOp(te.m.Start(bg, name))
 	kc := te.drv.spec(sb.ID).Guest.Kit

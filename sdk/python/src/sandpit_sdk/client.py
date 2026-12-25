@@ -744,9 +744,17 @@ class Client(_Common):
         """
         return self._retry(lambda key: _ops.create_sandbox(req, key), idempotency_key)
 
-    def start_sandbox(self, id: str, *, idempotency_key: str | None = None) -> Operation:
-        """Start the operation that starts a stopped sandbox."""
-        return self._retry(lambda key: _ops.start_sandbox(id, key), idempotency_key)
+    def start_sandbox(
+        self, id: str, *, start_agent: bool | None = None, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that starts a stopped sandbox.
+
+        With start_agent=False, the sandbox starts with no agent session.
+        create_exec with agent then starts the agent, for example with
+        resume or agent_args. A daemon with no agent-run in the features of
+        system_info starts the agent too.
+        """
+        return self._retry(lambda key: _ops.start_sandbox(id, start_agent, key), idempotency_key)
 
     def stop_sandbox(self, id: str, *, timeout: int | None = None, idempotency_key: str | None = None) -> Operation:
         """Start the operation that stops a sandbox.
@@ -847,15 +855,18 @@ class Client(_Common):
         backend: str | None = None,
         drop_mounts: bool = False,
         start: bool = False,
+        allow_sensitive_folders: bool = False,
     ) -> Operation:
         """Send a move bundle to the daemon, and return the operation that makes the sandbox.
 
         Send the manifest to check_import first. An option that you do not
-        set takes the value of the manifest. The call sends no
+        set takes the value of the manifest. allow_sensitive_folders
+        accepts a workspace or a mount that is the home folder of the user,
+        that holds it, or that has keys or logins. The call sends no
         Idempotency-Key and does not send the bundle again, because the
         client cannot read a stream two times.
         """
-        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start)
+        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start, allow_sensitive_folders)
         kw["content"] = _sync_body(body)
         return self._execute(Call(kw, 202, Operation.from_dict))
 
@@ -868,7 +879,12 @@ class Client(_Common):
     def create_exec(
         self, sandbox: str, req: ExecCreate | Mapping[str, Any], *, idempotency_key: str | None = None
     ) -> Exec:
-        """Make a command session in a sandbox."""
+        """Make a command session in a sandbox.
+
+        With agent, the call gives the agent session and starts the agent
+        when it does not run: resume continues the last conversation, and
+        prompt runs one task with no terminal.
+        """
         return self._retry(lambda key: _ops.create_exec(sandbox, req, key), idempotency_key)
 
     def get_exec(self, id: str) -> Exec:
@@ -1618,9 +1634,17 @@ class AsyncClient(_Common):
         """Start the operation that creates a sandbox. See Client.create_sandbox."""
         return await self._retry(lambda key: _ops.create_sandbox(req, key), idempotency_key)
 
-    async def start_sandbox(self, id: str, *, idempotency_key: str | None = None) -> Operation:
-        """Start the operation that starts a stopped sandbox."""
-        return await self._retry(lambda key: _ops.start_sandbox(id, key), idempotency_key)
+    async def start_sandbox(
+        self, id: str, *, start_agent: bool | None = None, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that starts a stopped sandbox.
+
+        With start_agent=False, the sandbox starts with no agent session.
+        create_exec with agent then starts the agent, for example with
+        resume or agent_args. A daemon with no agent-run in the features of
+        system_info starts the agent too.
+        """
+        return await self._retry(lambda key: _ops.start_sandbox(id, start_agent, key), idempotency_key)
 
     async def stop_sandbox(
         self, id: str, *, timeout: int | None = None, idempotency_key: str | None = None
@@ -1692,9 +1716,10 @@ class AsyncClient(_Common):
         backend: str | None = None,
         drop_mounts: bool = False,
         start: bool = False,
+        allow_sensitive_folders: bool = False,
     ) -> Operation:
         """Send a move bundle to the daemon. See Client.import_sandbox."""
-        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start)
+        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start, allow_sensitive_folders)
         kw["content"] = _async_body(body)
         return await self._execute(Call(kw, 202, Operation.from_dict))
 
@@ -1707,7 +1732,12 @@ class AsyncClient(_Common):
     async def create_exec(
         self, sandbox: str, req: ExecCreate | Mapping[str, Any], *, idempotency_key: str | None = None
     ) -> Exec:
-        """Make a command session in a sandbox."""
+        """Make a command session in a sandbox.
+
+        With agent, the call gives the agent session and starts the agent
+        when it does not run: resume continues the last conversation, and
+        prompt runs one task with no terminal.
+        """
         return await self._retry(lambda key: _ops.create_exec(sandbox, req, key), idempotency_key)
 
     async def get_exec(self, id: str) -> Exec:

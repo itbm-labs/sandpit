@@ -18,6 +18,7 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/templates"
@@ -294,6 +295,9 @@ type kitRun struct {
 	// template on the host (templates.Template.Rootfs). It is empty when
 	// the backend uses a base disk.
 	rootfs []string
+	// setup are the setup files of the agent (setupfiles.go) for the current
+	// start.
+	setup []guestproto.AgentFile
 }
 
 // registeredHandler is a kitHandler with its types in full form.
@@ -1083,7 +1087,7 @@ func (m *Manager) Recreate(ctx context.Context, key string, req RecreateRequest)
 	return m.impl.recreate(ctx, key, req)
 }
 
-func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (*Operation, error) {
+func (m *manager) recreate(ctx context.Context, key string, req RecreateRequest) (*Operation, error) {
 	e, xerr := m.lookup(key)
 	if xerr != nil {
 		return nil, xerr
@@ -1119,13 +1123,14 @@ func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (
 	if xerr != nil {
 		return nil, xerr
 	}
-	return m.runOp(OpRecreate, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	m.noteTerminal(ctx, e)
+	return m.runOp(OpRecreate, sb.ID, sb.Name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		// The old composed image, or the new one of a recreate that
 		// failed, can lose its last sandbox. The prune starts after
 		// runRecreate released its lease on the new image.
 		defer m.goBackground(func() { m.pruneTemplatesAfter(opID) })
 		return m.runRecreate(ctx, e, kr, opID)
-	})
+	}))
 }
 
 // runRecreate is the recreate operation. The new composition, the approval

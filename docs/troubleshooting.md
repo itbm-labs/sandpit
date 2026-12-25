@@ -317,7 +317,34 @@ The error is often "operation not permitted" when the sandbox starts.
    [The libkrun backend does not work](#the-libkrun-backend-does-not-work).
 
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
-or a large first pull can need more time. Start the sandbox again.
+or a large first pull can need more time. Start the sandbox again. If the
+sandbox runs, but a command fails with "is not ready", see
+[The guest is not ready](#the-guest-is-not-ready).
+
+## The guest is not ready
+
+After the kernel of the sandbox runs, `sandpit-init` does the boot steps: for
+example, it adds the Sandpit CA and makes the agent user. `sandpit run`,
+`sandpit create` and `sandpit start` wait for the end of these steps. When the
+wait takes more than one second, a progress line tells which step runs:
+
+```text
+create: waiting for the guest: install the Sandpit CA
+```
+
+The error "sandbox NAME is not ready after 1m0s" tells that the steps took
+more than 60 seconds. The command did not run, and it does not run later.
+
+1. Examine the load of the host. On a host with a heavy load, wait, and run
+   the command again.
+2. If the sandbox does not get ready, read its log. The hint of the error
+   gives the path.
+3. Start the sandbox again:
+
+   ```console
+   $ sandpit stop NAME
+   $ sandpit start NAME
+   ```
 
 ## The libkrun backend does not work
 
@@ -592,8 +619,7 @@ CLI` means that an old daemon still runs after an update of Sandpit. Start
 it again:
 
 ```console
-$ sandpit daemon stop
-$ sandpit daemon start
+$ sandpit daemon restart
 ```
 
 ## A connection is blocked in the sandbox
@@ -642,8 +668,10 @@ the CA to the system bundle, and sets `NODE_EXTRA_CA_CERTS`,
 
 Some programs use their own trust store or pin their certificates:
 
-- For Java, import `/.sandpit/ca.pem` into the trust store of the JVM in
-  the sandbox:
+- For the Java packages of Debian, Ubuntu and Alpine, `sandpit-init` adds
+  the CA to the Java key store. It does this in the background after the
+  first start, and it can take some seconds. For another JVM, import
+  `/.sandpit/ca.pem` into the key store in the sandbox:
 
   ```console
   $ sudo keytool -importcert -noprompt -cacerts -alias sandpit -file /.sandpit/ca.pem
@@ -673,12 +701,20 @@ of this file.
 
 2. Set the secret if it is missing, for example with
    `sandpit secret set anthropic`.
-3. Restart the sandbox. A sandbox gets the placeholder of a new service
-   only at start:
+3. Start the agent again. A running sandbox gets the placeholder of a new
+   service at once, but an agent reads its credential only at its start.
+   Exit the agent, then run:
+
+   ```console
+   $ sandpit attach NAME
+   ```
+
+   If `sandpit secret set` tells you that the sandbox gets the credential at
+   its next start, restart the sandbox:
 
    ```console
    $ sandpit stop NAME
-   $ sandpit run claude
+   $ sandpit start NAME
    ```
 
 4. Look for `credential-misuse` records in the policy log. The gateway
@@ -693,6 +729,46 @@ of this file.
 The key in the sandbox is always a placeholder, for example
 `sk-ant-sandpit-...`. This is correct. The gateway writes the real key into
 each request to the host of the service.
+
+## The agent does not know my instructions or skills
+
+A sandbox does not see your home folder, so the agent does not find
+`~/.claude/CLAUDE.md` or your skills.
+
+1. Share them with a new sandbox:
+
+   ```console
+   $ sandpit run claude --name claude-skills --agent-config
+   ```
+
+2. Or share them with all sandboxes: set `agent_config: share` in
+   `settings.yaml`, then stop and start the sandbox.
+3. If an item is not there, read the warnings of the sandbox:
+
+   ```console
+   $ sandpit inspect claude-my-app
+   ```
+
+   A warning that starts with "Your configuration of the agent:" names the
+   items that Sandpit did not copy, and gives the reason.
+
+See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+## The agent forgot the conversation
+
+A new start of the agent makes a new conversation. The old one is still on
+the disk of the sandbox. To continue it:
+
+1. End the agent, if it runs.
+2. Run this command in the same folder:
+
+   ```console
+   $ sandpit run claude --continue
+   ```
+
+A sandbox that you removed has no conversations. See
+[Continue the last conversation](agents.md#continue-the-last-conversation).
 
 ## An OAuth login needs a new login
 
@@ -727,8 +803,8 @@ Copy the URL into a browser on the same computer.
 
 For a URL from a sandbox, the daemon opens the browser. When it cannot,
 the browser shim writes "Sandpit could not open a browser on the host.
-Open this URL in a browser on the host." and the URL to stderr in the
-sandbox.
+Open the URL of the page in a browser on the host." and the URL to stderr
+in the sandbox.
 
 | Cause | What to do |
 | --- | --- |
@@ -741,6 +817,23 @@ sandbox.
 In an SSH session, or on Linux with no `DISPLAY` and no `WAYLAND_DISPLAY`,
 `sandpit secret login` uses the manual or the device login by default. Then
 it opens no browser.
+
+### Sandpit refuses the login URL of an agent
+
+The terminal of the agent shows a message of Sandpit with the reason and a
+command for the host.
+
+1. Run the command on the host, for example:
+
+   ```console
+   $ sandpit secret login anthropic
+   ```
+
+2. Exit the agent.
+3. Start the agent again with `sandpit attach NAME`.
+
+When the reason is a network rule, `sandpit policy ls` shows the rules. A
+login on the host does not use the network rules of the sandbox.
 
 ### The port of the login is in use
 
@@ -785,12 +878,13 @@ value.
 3. Make sure that the placeholder is in a header value, in the query or in
    the body. The gateway does not change the URL path, the header names or
    a compressed body.
-4. Restart the sandbox after a new custom secret, new variables or a new
-   prefix. A sandbox gets the variables and the placeholder at start:
+4. Start the program again after a new custom secret, new variables or a new
+   prefix. A running sandbox gets the variables and the placeholder at
+   once, but a program that runs keeps the variables of its start. For the
+   agent, exit it, then run:
 
    ```console
-   $ sandpit stop NAME
-   $ sandpit start NAME
+   $ sandpit attach NAME
    ```
 
 5. Make sure that the network policy allows the host.
@@ -840,6 +934,31 @@ Sandpit remove them with the correct IDs:
 
 If a folder stays, for example because the range of your subordinate IDs
 changed, remove it with `sudo rm -rf`.
+
+## A feature works only partly
+
+The first `sandpit run` or `sandpit create` on a computer can show this
+warning: "these features work only partly on the gvisor backend: docker,
+file-ownership". The names come from the backend and from your host. Your
+sandbox works. The warning tells you which function has a limit, so that you
+do not look for an error in your project.
+
+The CLI shows the warning one time, and again when the list changes. To see
+the list of a sandbox, run `sandpit inspect NAME` and look at `Limited`. To
+see the list of each backend, run `sandpit doctor`.
+
+| Feature | What it means | More information |
+| --- | --- | --- |
+| `docker` | Docker works in the sandbox, but some builds fail on gVisor. | [Docker in the sandbox fails](#docker-in-the-sandbox-fails) |
+| `docker-network` | Containers on a bridge network cannot connect out. | [Containers on a bridge network cannot connect out](#containers-on-a-bridge-network-cannot-connect-out) |
+| `file-events` | A file watcher in the sandbox can miss changes that you make on the host. | [A file watcher misses changes on the host](#a-file-watcher-misses-changes-on-the-host) |
+| `file-ownership` | The daemon runs as root, so files that root makes in the sandbox belong to root on the host. | [Files in the workspace belong to another user](#files-in-the-workspace-belong-to-another-user) |
+| `helper-jail` | The helper process of the sandbox has fewer restrictions on the host. | [The kernel has no Landlock](#the-kernel-has-no-landlock) |
+| `resource-limits` | The CPU and memory limits do not apply. | [A rootless sandbox has no resource limits](#a-rootless-sandbox-has-no-resource-limits) |
+
+A driver plug-in can add other names. The microVM backend has fewer limits.
+On Linux, it needs KVM. See
+[The libkrun backend does not work](#the-libkrun-backend-does-not-work).
 
 ## Docker in the sandbox fails
 
@@ -949,8 +1068,9 @@ the disk use and stops a sandbox above its limit. Sandpit tells you when the
 limits do not apply:
 
 - `sandpit doctor` shows `warn` for the `resource limits` check.
-- `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
-  shows `resource-limits` in the list of limited features.
+- `sandpit create` and `sandpit run` show a warning one time, and `sandpit
+  inspect` shows `resource-limits` in the list of limited features. See
+  [A feature works only partly](#a-feature-works-only-partly).
 
 The microVM backends apply the CPU and memory limits in the virtual
 machine, and need no cgroups.
@@ -1302,6 +1422,7 @@ a running sandbox does not have a new feature until it starts again.
 | "the guest agent of sandbox NAME cannot write agent files" | Stop the sandbox, and start it again. The next start writes the files. |
 | "the guest agent of the export VM cannot export layers; install sandpit-init of the same release as the daemon" | Install the `sandpit-init` of the same release as the daemon. A package or a tarball of one release has the correct file. |
 | A program in the sandbox cannot open a URL with the browser shim | Stop the sandbox, and start it again. Also check that `oauth.browser_shim` is `true`. |
+| After a new attach, the mouse, the paste or the screen of the agent does not work correctly, or the agent has fewer colours than on the host | Stop the sandbox, and start it again. A new guest agent sends the modes of the terminal at each attach, and gives `COLORTERM` to the agent. |
 | "the guest agent of sandbox NAME has no SSH server" | Stop the sandbox, and start it again. Then `ssh`, `sftp` and the editors can connect. |
 | "the guest agent of sandbox NAME does not support port forwarding" | Stop the sandbox, and start it again. |
 | "the guest agent of sandbox NAME cannot run the PHASE phase of its kits" | The guest agent is older than the daemon. Update Sandpit and its guest files, then make the sandbox again with `sandpit recreate NAME`. |
@@ -1404,6 +1525,7 @@ A request on the remote socket or on the TLS listener needs a token. See
 | --- | --- |
 | HTTP 401 (`unauthenticated`) | Give a valid token. Save the host with `sandpit host add`, or set `SANDPIT_TOKEN`. A token that expired or that was revoked does not work: make a new token on the server with `sandpit token create`, and save the host again. |
 | HTTP 403 with the reason `insufficient_scope`, for example "this request needs the admin scope; the token has the run scope" | Use a token with the scope that the message names. |
+| HTTP 403 with the reason `sensitive_folder` | The workspace or a mount is your home folder, or has keys or logins. Use a project folder. See [Sensitive folders](workspaces.md#sensitive-folders). |
 | HTTP 403 with the reason `org_locked` | The organisation policy does not allow the change. Run `sandpit policy org show`, and ask your administrator. |
 | HTTP 403 with the reason `org_policy_invalid` | The organisation policy is not valid or expired. See [The organisation policy is not valid](#the-organisation-policy-is-not-valid). |
 | HTTP 403 with the reason `kit_approval_required` | See [A kit sandbox cannot be made](#a-kit-sandbox-cannot-be-made). |
@@ -1588,12 +1710,22 @@ this version. The CLI stops with exit code 125, and the API returns
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | The command failed on the host, for example a local file that is not valid, or you did not confirm a question. |
-| 125 | A Sandpit error: a wrong command line, an error from the daemon, no connection to the daemon, or a feature that this version does not have. |
+| 1 | The command ran, and its result is not good: you answered no to a question, a check of `sandpit doctor` failed, `sandpit apply` found changes that it does not write, the organisation policy is not valid, or a setup line of `sandpit env up` failed. |
+| 125 | An error of Sandpit itself: a wrong command line, a file or a folder on the host that does not exist, an error from the daemon, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox is not found. |
+| 130 | You pressed Ctrl-C. For another signal, the code is 128 plus the number of the signal, for example 143 for SIGTERM. |
 | 255 | `sandpit editor proxy` failed. `ssh` uses the same code for a connection error. |
 | Other | The exit code of the agent or the command (`sandpit run`, `sandpit attach` and `sandpit exec`). |
+
+With `sandpit run`, the code 125 tells you that the agent did not run, or
+that Sandpit lost its session. The code 1 comes from the agent, or from your
+answer no to a question of `sandpit run`. Each other code comes from the
+agent, or from a signal.
+
+With `--prompt`, Ctrl-C goes to the agent. Some agents then end with the code
+0. `sandpit run` returns 130 in this case, so that a script does not take the
+task as completed.
 
 The desktop app stops with exit code 2 when you give it a remote daemon.
 See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-daemon).

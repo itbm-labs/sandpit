@@ -239,6 +239,13 @@ have this field. When the variables are not set,
 Docker Agent shows a warning for the entry and continues with its other
 tools.
 
+Gemini CLI shows an error for an MCP server that has no tools. So the
+`gemini` agent gets the entry only when the gateway has a server for it: a
+definition that is approved and enabled. When you add the first server while
+the sandbox runs, the sandbox gets the entry at once. Then restart Gemini
+CLI in the sandbox, because it reads the file only at its start. The other
+agents always have the entry.
+
 The entries of the user in the file stay. Sandpit changes only its own
 entry. In `config.toml`, Sandpit changes only the block between
 `# BEGIN sandpit (managed)` and `# END sandpit (managed)`.

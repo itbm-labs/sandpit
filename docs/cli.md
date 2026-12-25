@@ -85,6 +85,12 @@ mode, or with --name, create uses it. When that sandbox does not have the
 options of the command, create stops and tells which options are not the
 same. Change the sandbox with sandpit update.
 
+The sandbox keeps the arguments after --: the agent gets them at each start.
+For the arguments of one run, use sandpit run AGENT -- ARGS.
+
+When the host has no credential for the agent, create asks you to log in or
+to set a key. With no terminal, or with --no-input, it shows a warning.
+
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
@@ -114,6 +120,8 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent-config` | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config). |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -132,7 +140,7 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
-| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
@@ -431,6 +439,22 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The arguments after -- are for this run of the agent. The sandbox does not
+keep them. When the agent runs already, it cannot get arguments: run says so
+and offers to attach.
+
+With --continue, the agent goes on with its last conversation, for example
+after a stop of the sandbox. When there is none, it starts a new one.
+
+With --prompt, the agent does one task and ends. It gets no terminal, so the
+output is clean. Run sends its input to the agent, and returns the exit code
+of the agent. The agent also gets no terminal when the input or the output
+of run is not a terminal.
+
+When the host has no credential for the agent of a new sandbox, run asks you
+to log in or to set a key. With no terminal, or with --no-input, it shows a
+warning.
+
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
 Copy them to the host with sandpit apply NAME. Extra mounts must be
@@ -463,7 +487,10 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent-config` | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config). |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--continue` | Go on with the last conversation of the agent in the sandbox. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -482,9 +509,10 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
-| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--prompt STRING` | Give the agent this one task, with no terminal, and end; - reads the task from the input. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
 | `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
@@ -499,6 +527,9 @@ Examples:
 
 ```console
 $ sandpit run claude
+$ sandpit run claude --continue
+$ sandpit run claude --prompt "fix the failing test"
+$ git diff | sandpit run claude --prompt "review this change"
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
@@ -1544,6 +1575,10 @@ tokens in the secret store. A sandbox gets only placeholder tokens. The
 daemon refreshes the tokens on the host. The LOGIN column of "sandpit
 services" shows the services that have a login, and their methods.
 
+Gemini CLI works with a login of google only when the account has a Gemini
+Code Assist Standard or Enterprise licence. With another account, set a paid
+API key: sandpit secret set google.
+
 The methods are:
 
   - browser: login opens the page of the provider in a browser on this
@@ -1565,8 +1600,9 @@ default is the manual or the device method. The tokens stay on the server.
 
 The scope is global, or one sandbox with --sandbox. A login replaces the
 secret of the service in that scope, also an API key. Running sandboxes
-that use the login get its agent files at once. Other sandboxes get them at
-their next start.
+that use the login get its agent files at once. Login names the sandboxes
+where you must start the agent again. Other sandboxes get the files at their
+next start.
 
 Login waits until the login is complete, at most for the time of
 --timeout. With --timeout 0, only the time limit of the daemon applies.
@@ -1682,6 +1718,9 @@ server.
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
 
+A running sandbox gets a new secret at once. A process that runs keeps its
+variables, so set names the sandboxes where you must start the agent again.
+
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
 reads the key as JSON in the credential_process format of the AWS CLI.
@@ -1763,9 +1802,11 @@ one sandbox with --sandbox. Set-custom warns when a variable is also a
 variable of a built-in service, and when the network policy does not allow
 HOST.
 
-A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. To
-change only the value, run "sandpit secret set NAME".
+A running sandbox gets the placeholder at once. A process that runs keeps
+its variables, so start the agent again: set-custom names the sandboxes. A
+stopped sandbox gets the placeholder at its next start. A new value or a new
+host has an effect at once. Run set-custom again to replace the definition.
+To change only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with
@@ -2852,6 +2893,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--dry-run` | Show the plan and change nothing. |
 | `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
 | `--recreate` | Remove each sandbox with drift and create it again, after a question. |
@@ -3423,6 +3465,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount on the target that is the home folder of the user, that holds it, or that has keys or logins. |
 | `--backend STRING` | Backend of the sandbox on the target (default: the backend of the sandbox). |
 | `--drop-mounts` | Leave out the extra mounts of the sandbox. |
 | `--force` | Do not ask before move removes the secrets of the sandbox on the source. |
@@ -3466,6 +3509,8 @@ Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
+  - c: attach too, but an agent that does not run goes on with its last
+    conversation, as sandpit run --continue does.
   - t: open a shell in the selected sandbox.
   - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
     open does.
@@ -3475,8 +3520,9 @@ Keys in the Sandboxes tab:
 
 The details of a sandbox have three parts: Info, Network and Ports. Left
 and Right, or h and l, go to the previous or the next part. In the Info
-part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
-shows the network log of the sandbox, and has the keys of the Network tab.
+part, the keys a, c, t, s and S work as in the Sandboxes tab. The Network
+part shows the network log of the sandbox, and has the keys of the Network
+tab.
 Esc closes the details. With --sandbox, the dashboard shows the details of
 that sandbox first.
 

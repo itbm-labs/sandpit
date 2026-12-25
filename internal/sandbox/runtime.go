@@ -65,6 +65,10 @@ type runtime struct {
 	// gfeatures are the features in the hello answer of gc.
 	gfeatures []string
 
+	// ready closes when the boot steps of the guest agent ended
+	// (ready.go).
+	ready chan struct{}
+
 	// fwd forwards the published ports. The end of the sessions closes
 	// it.
 	fwd *portfwd.Forwarder
@@ -214,7 +218,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		return
 	}
 	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), started: time.Now(),
-		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1)}
+		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1), ready: make(chan struct{})}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
 	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
@@ -280,6 +284,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	rt.goRun(rt.readyLoop)
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)
@@ -652,21 +657,12 @@ func (rt *runtime) call(ctx context.Context, req guestproto.Request) (guestproto
 	if err != nil {
 		return guestproto.Response{}, err
 	}
-	type result struct {
-		resp guestproto.Response
-		err  error
+	st, resp, err := openStream(ctx, c, req)
+	if err != nil {
+		return resp, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		resp, err := c.Call(req)
-		ch <- result{resp, err}
-	}()
-	select {
-	case r := <-ch:
-		return r.resp, r.err
-	case <-ctx.Done():
-		return guestproto.Response{}, ctx.Err()
-	}
+	st.Close()
+	return resp, nil
 }
 
 // stream opens a guest stream for a call that carries more data.
@@ -675,27 +671,7 @@ func (rt *runtime) stream(ctx context.Context, req guestproto.Request) (net.Conn
 	if err != nil {
 		return nil, guestproto.Response{}, err
 	}
-	type result struct {
-		st   net.Conn
-		resp guestproto.Response
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		st, resp, err := c.Stream(req)
-		ch <- result{st, resp, err}
-	}()
-	select {
-	case r := <-ch:
-		return r.st, r.resp, r.err
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, guestproto.Response{}, ctx.Err()
-	}
+	return openStream(ctx, c, req)
 }
 
 // shutdownGuest asks the guest agent to stop all processes, and waits up

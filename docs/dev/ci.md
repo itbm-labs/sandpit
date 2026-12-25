@@ -35,10 +35,10 @@ commit SHAs.
 | `templates.yml` | Build base | On `main`, each week and on a manual run, after the test of the base templates: builds, pushes and signs the base templates. The summary of the run shows their sizes. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the templates and shows a warning. |
 | `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new docker image, the default base template, or on a docker image that it builds itself when the base job pushed no image. It pushes no image. |
 | `templates.yml` | Check the pinned checksums | Pull requests only: `make agent-pins AGENT_PINS_FLAGS=-check`. |
-| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive. It compares the image with the layer that the daemon makes (`TestDockerfileImage`), and runs `TestAgentSmoke` and `TestAgentOAuth` on the image. |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive. It compares the image with the layer that the daemon makes (`TestDockerfileImage`), and runs `TestAgentSmoke`, `TestAgentSmokeTerminal` and `TestAgentOAuth` on the image. A pull request that changes `internal/agents` also starts this workflow. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
-| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
+| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex`, `gemini`, `opencode` and `docker-agent` with the latest version of the agent, and runs `TestAgentSmoke`, `TestAgentSmokeTerminal` and `TestAgentOAuth` on them. It pushes no image. |
 | `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
 | `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
 | `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |
@@ -137,8 +137,9 @@ Sandpit copies some OAuth values from the agents: the client IDs, the
 endpoints, the authorize parameters, the redirect forms and the names of
 the agent files. A new agent version can change them.
 `scripts/oauth-drift.sh` checks the values against the npm packages of
-the agents. It downloads the packages with `npm pack`. It never installs
-or runs a package.
+the agents. It also checks the keys of the files for the first start of an
+agent (`internal/agents/setup.go`). It downloads the packages with
+`npm pack`. It never installs or runs a package.
 
 ```console
 $ scripts/oauth-drift.sh
@@ -149,7 +150,10 @@ $ scripts/oauth-drift.sh gemini@0.71.1
 With no agent, the script checks `claude-code`, `codex` and `gemini`.
 Without `--latest`, it checks the pinned version of the Dockerfile of the
 official template. The exit code is 0 when the packages have all values,
-1 when a value is missing or a download fails, and 2 for a usage error.
+1 when a value is missing, a login scope is new or a download fails, and 2
+for a usage error. Add a new scope to `Scopes` or `GuestScopes` of the
+provider in `internal/oauth/provider.go`. A new scope does not stop a login
+in a sandbox.
 Run the script before you change the pinned version of one of these
 agents. It needs `npm` and `node`.
 

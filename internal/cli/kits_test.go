@@ -630,7 +630,7 @@ func TestKitGrant(t *testing.T) {
 
 	// The kits have new permissions. With no terminal, the grant needs
 	// --yes.
-	if code := h.run("kit", "grant", "acme/kit:1", "--reject-capability", "clipboard@1"); code != exitFailed ||
+	if code := h.run("kit", "grant", "acme/kit:1", "--reject-capability", "clipboard@1"); code != exitSandpit ||
 		!strings.Contains(h.errs(), "needs a confirmation") || !strings.Contains(h.errs(), "--yes") {
 		t.Errorf("grant with no terminal: exit %d, %q", code, h.errs())
 	}
@@ -639,7 +639,7 @@ func TestKitGrant(t *testing.T) {
 		t.Fatalf("%d grant requests with no confirmation", n)
 	}
 	h.term.isTerm = true
-	if code := h.run("--no-input", "kit", "grant", "acme/kit:1"); code != exitFailed || !strings.Contains(h.errs(), "needs a confirmation") {
+	if code := h.run("--no-input", "kit", "grant", "acme/kit:1"); code != exitSandpit || !strings.Contains(h.errs(), "needs a confirmation") {
 		t.Errorf("grant with --no-input: exit %d, %q", code, h.errs())
 	}
 	h.stdin = strings.NewReader("n\n")
@@ -686,7 +686,7 @@ func TestKitGrant(t *testing.T) {
 	h.srv.SetKitInspection(nil)
 	h.srv.AddKit(api.Kit{Ref: "docker.io/acme/raw:1", Capabilities: []string{"volume@1"}})
 	n := len(h.srv.KitGrantRequests())
-	if code := h.run("kit", "grant", "acme/raw:1", "--yes"); code != exitFailed || !strings.Contains(h.errs(), "does not support capability types that the kits need: volume@1") {
+	if code := h.run("kit", "grant", "acme/raw:1", "--yes"); code != exitSandpit || !strings.Contains(h.errs(), "does not support capability types that the kits need: volume@1") {
 		t.Errorf("grant of unsupported types: exit %d, %q", code, h.errs())
 	}
 	if len(h.srv.KitGrantRequests()) != n {
@@ -877,16 +877,16 @@ func TestRunKits(t *testing.T) {
 		t.Errorf("%d create requests", n)
 	}
 
-	if code := h.run("run", "-d", "--name", "box", "--kit", "acme/other:1"); code != exitFailed ||
+	if code := h.run("run", "-d", "--name", "box", "--kit", "acme/other:1"); code != exitSandpit ||
 		!strings.Contains(h.errs(), "sandbox box exists with other kits") || !strings.Contains(h.errs(), "sandpit recreate box --kit REF") {
 		t.Errorf("run with other kits: exit %d, %q", code, h.errs())
 	}
 	h.srv.AddSandbox(api.Sandbox{Name: "plain", Agent: "claude"})
-	if code := h.run("run", "-d", "--name", "plain", "--kit", "acme/kit:1"); code != exitFailed || !strings.Contains(h.errs(), "sandbox plain exists and has no kits") {
+	if code := h.run("run", "-d", "--name", "plain", "--kit", "acme/kit:1"); code != exitSandpit || !strings.Contains(h.errs(), "sandbox plain exists and has no kits") {
 		t.Errorf("run of a sandbox with no kits: exit %d, %q", code, h.errs())
 	}
 	ws := h.workspace("empty")
-	if code := h.run("run", "--kit", "acme/kit:1", ws); code != exitFailed || !strings.Contains(h.errs(), "sandpit run shell --kit REF") {
+	if code := h.run("run", "--kit", "acme/kit:1", ws); code != exitSandpit || !strings.Contains(h.errs(), "sandpit run shell --kit REF") {
 		t.Errorf("run with no sandbox: exit %d, %q", code, h.errs())
 	}
 }

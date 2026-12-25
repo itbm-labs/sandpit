@@ -28,6 +28,8 @@ type envUpFlags struct {
 	yes      bool
 	dryRun   bool
 	recreate bool
+	// allowSensitive accepts the home folder and the folders with keys.
+	allowSensitive bool
 }
 
 // envDownFlags are the flags of "sandpit env down".
@@ -106,6 +108,7 @@ The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return a.envUp(cmd, args, o) },
 	}
 	fs := cmd.Flags()
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted")
 	fs.StringVarP(&o.file, "file", "f", "", "path of the environment file (default: sandpit.yaml in this folder or in a parent folder)")
 	fs.BoolVar(&o.yes, "yes", false, "accept the plan and answer yes to each question; up still asks for secret values")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "show the plan and change nothing")
@@ -219,11 +222,20 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 				return err
 			}
 			if !ok {
-				return &cmdError{msg: "cancelled"}
+				return errDeclined
 			}
 		}
 		if err := store.Trust(f.Path, plan.Digest); err != nil {
 			return &sandpitError{msg: "cannot write the trust store: " + err.Error()}
+		}
+	}
+	// Before the first change, so that a refused folder changes nothing.
+	for _, it := range plan.Creates(o.recreate) {
+		if o.allowSensitive {
+			it.Request.AllowSensitiveFolders = ptr(true)
+		}
+		if err := a.allowSensitive(ctx, c, &it.Request); err != nil {
+			return err
 		}
 	}
 	out := &envOutput{a: a}
@@ -272,7 +284,7 @@ func (a *app) envDown(cmd *cobra.Command, keys []string, o envDownFlags) error {
 	out.flush()
 	switch {
 	case errors.Is(err, envfile.ErrDeclined):
-		return &cmdError{msg: "cancelled"}
+		return errDeclined
 	case errors.Is(err, envfile.ErrNeedInput):
 		return &sandpitError{msg: err.Error(), hint: "Run: " + envCommand("down", f, o.file != "", keys, "--rm --yes", false)}
 	}
@@ -464,6 +476,15 @@ func (a *app) readNoEcho(ctx context.Context, prompt string) ([]byte, error) {
 		return nil, &cmdError{msg: "read the secret: " + r.err.Error()}
 	}
 	return r.b, nil
+}
+
+// readKey is readNoEcho for a command that does not handle Ctrl-C itself.
+// Ctrl-C and SIGTERM give context.Canceled, and so the exit code of the
+// signal, after the terminal has its echo again.
+func (a *app) readKey(ctx context.Context, prompt string) ([]byte, error) {
+	ctx, stop := a.signalContext(ctx)
+	defer stop()
+	return a.readNoEcho(ctx, prompt)
 }
 
 // envOutput shows the progress of env up and env down on stderr. The

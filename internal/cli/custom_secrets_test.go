@@ -140,7 +140,7 @@ func TestSecretSetCustomErrors(t *testing.T) {
 	}
 	// An empty value.
 	h.stdin = strings.NewReader("\n")
-	if code := h.run("secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 1 || !strings.Contains(h.errs(), "the secret is empty") {
+	if code := h.run("secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 125 || !strings.Contains(h.errs(), "the secret is empty") {
 		t.Errorf("empty: exit %d, %q", code, h.errs())
 	}
 	// The daemon refuses a short value and a host with a wildcard.
@@ -162,13 +162,13 @@ func TestSecretSetCustomErrors(t *testing.T) {
 	if !strings.HasPrefix(h.errs(), "Value for stripe (no echo): \n") {
 		t.Errorf("prompt = %q", h.errs())
 	}
-	if code := h.run("--no-input", "secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 1 ||
+	if code := h.run("--no-input", "secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 125 ||
 		!strings.Contains(h.errs(), "secret set-custom needs a value") ||
 		!strings.Contains(h.errs(), "Hint: Give the value on stdin: sandpit secret set-custom stripe --host api.stripe.com --value-stdin < FILE") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 	// The hint keeps the variables, the prefix and the scope.
-	if code := h.run("--no-input", "secret", "set-custom", "jira", "--host", "jira.example.com", "--env", "JIRA_TOKEN", "--env", "JIRA_KEY", "--prefix", "", "--sandbox", "box"); code != 1 ||
+	if code := h.run("--no-input", "secret", "set-custom", "jira", "--host", "jira.example.com", "--env", "JIRA_TOKEN", "--env", "JIRA_KEY", "--prefix", "", "--sandbox", "box"); code != 125 ||
 		!strings.Contains(h.errs(), `Hint: Give the value on stdin: sandpit secret set-custom jira --host jira.example.com --env JIRA_TOKEN,JIRA_KEY --prefix "" --sandbox box --value-stdin < FILE`) {
 		t.Errorf("--no-input with a sandbox: exit %d, %q", code, h.errs())
 	}

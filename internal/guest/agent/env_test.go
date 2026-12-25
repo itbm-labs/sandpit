@@ -3,9 +3,12 @@
 package agent
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 func TestBuildEnv(t *testing.T) {
@@ -57,6 +60,66 @@ func TestBuildEnvDefaults(t *testing.T) {
 	env = buildEnv(envSpec{User: u, Config: map[string]string{"TERM": "dumb"}, TTY: true})
 	if envValue(env, "TERM") != "dumb" {
 		t.Fatal("TERM was replaced")
+	}
+}
+
+// TestBuildEnvTerminal checks the layer of the terminal: it is above the
+// image, below each value that the user gives, and only for a TTY.
+func TestBuildEnvTerminal(t *testing.T) {
+	u := userInfo{Name: "agent", Home: "/home/agent", Shell: "/bin/sh"}
+	spec := envSpec{
+		Image:    []string{"COLORTERM=image", "TERM_PROGRAM=image"},
+		User:     u,
+		Terminal: map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "iTerm.app", "TERM_PROGRAM_VERSION": "3.5"},
+		Config:   map[string]string{"TERM_PROGRAM": "user"},
+		Request:  map[string]string{"TERM_PROGRAM_VERSION": "exec"},
+		TTY:      true,
+	}
+	env := buildEnv(spec)
+	for k, want := range map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "user", "TERM_PROGRAM_VERSION": "exec", "TERM": "xterm-256color"} {
+		if got := envValue(env, k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	spec.TTY, spec.Request = false, nil
+	env = buildEnv(spec)
+	if got := envValue(env, "COLORTERM"); got != "image" {
+		t.Errorf("COLORTERM = %q with no TTY", got)
+	}
+	if got := envValue(env, "TERM_PROGRAM_VERSION"); got != "" {
+		t.Errorf("TERM_PROGRAM_VERSION = %q with no TTY", got)
+	}
+}
+
+// TestAgentTerminal checks the terminal of the agent session: the request
+// wins over the boot config, also with a terminal that has no variables.
+func TestAgentTerminal(t *testing.T) {
+	a := newTestAgent("/")
+	a.cfg = guestproto.Config{AgentUser: "0", AgentCommand: []string{"/bin/sh"}, Terminal: map[string]string{"TERM_PROGRAM": "boot"}}
+	for _, tc := range []struct {
+		name     string
+		terminal map[string]string
+		want     string
+	}{
+		{"the daemon knows no terminal", nil, "boot"},
+		{"another terminal", map[string]string{"TERM_PROGRAM": "other"}, "other"},
+		{"a terminal with no variables", map[string]string{}, ""},
+	} {
+		b, err := json.Marshal(guestproto.Request{Op: guestproto.OpExecStart, Terminal: tc.terminal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req guestproto.Request
+		if err := json.Unmarshal(b, &req); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := a.resolveExec(req, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := envValue(spec.env, "TERM_PROGRAM"); got != tc.want {
+			t.Errorf("%s: TERM_PROGRAM %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

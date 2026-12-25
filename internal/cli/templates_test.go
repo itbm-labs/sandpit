@@ -193,7 +193,7 @@ func TestTemplateBuildFails(t *testing.T) {
 	b, _ := buildSetup(t, h)
 	b.code = 2
 	code := h.run("template", "build", "app")
-	if code != 1 || !strings.Contains(h.errs(), "Error: docker build failed with exit code 2") || !strings.Contains(h.errs(), "--keep") {
+	if code != 125 || !strings.Contains(h.errs(), "Error: docker build failed with exit code 2") || !strings.Contains(h.errs(), "--keep") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	h.srv.Lock()
@@ -204,7 +204,7 @@ func TestTemplateBuildFails(t *testing.T) {
 	}
 
 	code = h.run("template", "build", "--keep", "app")
-	if code != 1 || !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") {
+	if code != 125 || !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") || strings.Contains(h.errs(), "Use --keep") {
 		t.Errorf("--keep: exit %d, stderr %q", code, h.errs())
 	}
 	h.srv.Lock()
@@ -227,7 +227,7 @@ func TestTemplateBuildFails(t *testing.T) {
 		{"template", "build", "nope"},
 		{"template", "build", "-f", "nope/Dockerfile", "app"},
 	} {
-		if code := h.run(args...); code != 1 {
+		if code := h.run(args...); code != 125 {
 			t.Errorf("%v: exit %d, %q", args, code, h.errs())
 		}
 	}
@@ -535,7 +535,7 @@ func TestTemplateSaveCancel(t *testing.T) {
 		return len(ops) == 1 && ops[0].State == api.OperationStateRunning
 	})
 	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-	if code := <-done; code != 1 || !strings.Contains(h.errs(), "Error: the template save was cancelled") ||
+	if code := <-done; code != 130 || !strings.Contains(h.errs(), "Error: the template save was cancelled") ||
 		!strings.Contains(h.errs(), "Cancelling the template save.") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}

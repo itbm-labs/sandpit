@@ -184,6 +184,8 @@ func TestMatchAuthorize(t *testing.T) {
 		port   uint16
 		manual bool
 		v6     bool
+		// unknown are the scopes that the provider does not list.
+		unknown []string
 	}
 	tests := []struct {
 		name string
@@ -218,7 +220,25 @@ func TestMatchAuthorize(t *testing.T) {
 		{"state with space", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("state", "a b") }), want{}},
 		{"long state", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("state", strings.Repeat("s", maxBrowserState+1)) }), want{}},
 		{"control in value", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("login_hint", "a\x00b") }), want{}},
-		{"unknown scope", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", "user:profile admin:all") }), want{}},
+		{"unknown scope", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", "user:profile admin:all new:scope admin:all") }),
+			want{ok: true, host: "localhost", port: 45678, v6: true, unknown: []string{"admin:all", "new:scope"}}},
+		{"unknown scope of codex", openai, withQuery(t, codex, func(q url.Values) { q.Set("scope", "openid api.new") }),
+			want{ok: true, host: "127.0.0.1", port: 1455, unknown: []string{"api.new"}}},
+		{"claude 2.1.332", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", q.Get("scope")+" org:desktop_config") }),
+			want{ok: true, host: "localhost", port: 45678, v6: true}},
+		{"unknown scope and foreign client ID", anthropic, withQuery(t, claude, func(q url.Values) {
+			q.Set("scope", "admin:all")
+			q.Set("client_id", "someone-else")
+		}), want{}},
+		{"unknown scope and remote redirect", anthropic, withQuery(t, claude, func(q url.Values) {
+			q.Set("scope", "admin:all")
+			q.Set("redirect_uri", "http://evil.com:4567/callback")
+		}), want{}},
+		{"most scopes", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", strings.Repeat("user:profile ", maxScopes)) }),
+			want{ok: true, host: "localhost", port: 45678, v6: true}},
+		{"too many scopes", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", strings.Repeat("user:profile ", maxScopes+1)) }), want{}},
+		{"long scope", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", strings.Repeat("s", maxScopeLen+1)) }), want{}},
+		{"scope with a letter that is not ASCII", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", "user:pröfile") }), want{}},
 		{"empty scope", anthropic, withQuery(t, claude, func(q url.Values) { q.Set("scope", " ") }), want{}},
 		{"other host", anthropic, strings.Replace(claude, "https://claude.com/", "https://claude.evil.com/", 1), want{}},
 		{"other path", anthropic, strings.Replace(claude, "/oauth/authorize?", "/oauth/authorize/?", 1), want{}},
@@ -268,6 +288,9 @@ func TestMatchAuthorize(t *testing.T) {
 			}
 			if len(a.Scopes) == 0 {
 				t.Error("no scopes")
+			}
+			if !slices.Equal(a.UnknownScopes, tt.want.unknown) {
+				t.Errorf("unknown scopes %q, want %q", a.UnknownScopes, tt.want.unknown)
 			}
 		})
 	}
@@ -374,6 +397,44 @@ func TestDecide(t *testing.T) {
 			}
 			if d.Login && (d.Authorize.Provider != ProviderAnthropic || d.Authorize.RedirectPort != 45678) {
 				t.Errorf("authorize %+v", d.Authorize)
+			}
+		})
+	}
+}
+
+// Service names the service of a login page, also when Sandpit does not
+// open the URL.
+func TestDecideService(t *testing.T) {
+	anthropic := mustProvider(t, ProviderAnthropic)
+	login := loginURL(t, anthropic, "http://localhost:45678/callback")
+	param := login + "&new=1"
+	tests := []struct {
+		name      string
+		url       string
+		services  []string
+		policy    policy.Decision
+		approvals bool
+		action    BrowserAction
+		service   string
+		reason    string
+	}{
+		{"login", login, []string{"github", "anthropic"}, allowAll, false, BrowserActionOpen, "anthropic", "login URL of the provider"},
+		{"policy denies", login, []string{"anthropic"}, denyAll, false, BrowserActionDeny, "anthropic", "Rule r-deny denies"},
+		{"new parameter asks", param, []string{"anthropic"}, allowAll, true, BrowserActionAsk, "anthropic", "a part that Sandpit does not know. The user must approve"},
+		{"new parameter, approvals off", param, []string{"anthropic"}, allowAll, false, BrowserActionDeny, "anthropic", "a part that Sandpit does not know, and approvals are off"},
+		{"new parameter, policy asks", param, []string{"anthropic"}, askAll, true, BrowserActionAsk, "anthropic", "No network rule allows"},
+		{"unbound service", login, []string{"openai"}, allowAll, true, BrowserActionAsk, "", "not a login URL"},
+		{"another path of the host", "https://claude.com/pricing", []string{"anthropic"}, allowAll, true, BrowserActionAsk, "", "not a login URL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := Decide(context.Background(), BrowserInput{
+				Request:   BrowserRequest{Sandbox: "box", Services: tt.services, URL: tt.url},
+				Policy:    &fakePolicy{d: tt.policy},
+				Approvals: tt.approvals,
+			})
+			if d.Action != tt.action || d.Service != tt.service || !strings.Contains(d.Reason, tt.reason) {
+				t.Errorf("Decide = %s service=%q (%s), want %s service=%q (%s)", d.Action, d.Service, d.Reason, tt.action, tt.service, tt.reason)
 			}
 		})
 	}
@@ -759,6 +820,7 @@ func FuzzMatchAuthorize(f *testing.F) {
 	f.Add(loginURL(f, anthropic, "http://evil.com:4567/callback"))
 	f.Add(loginURL(f, anthropic, "http://localhost:4567/callback") + "&prompt=none")
 	f.Add(loginURL(f, anthropic, "http://localhost:4567/callback") + "&state=x")
+	f.Add(strings.Replace(loginURL(f, anthropic, "http://localhost:4567/callback"), "scope=", "scope=org%3Adesktop_config+new%3Ascope+", 1))
 	f.Add("https://claude.com/cai/oauth/authorize?client_id=x")
 	providers := []Provider{anthropic, openai}
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -803,9 +865,15 @@ func FuzzMatchAuthorize(f *testing.F) {
 			if err != nil || r.Scheme != "http" || r.User != nil || r.RawQuery != "" || r.Fragment != "" {
 				t.Fatalf("redirect URI %q", a.RedirectURI)
 			}
+			if len(a.Scopes) == 0 || len(a.Scopes) > maxScopes {
+				t.Fatalf("%s accepts %d scopes", p.Name, len(a.Scopes))
+			}
 			for _, s := range a.Scopes {
-				if !slices.Contains(p.Scopes, s) && !slices.Contains(p.RefreshScopes, s) {
+				if s == "" || len(s) > maxScopeLen || !visibleASCII(s) {
 					t.Fatalf("%s accepts the scope %q", p.Name, s)
+				}
+				if p.knowsScope(s) == slices.Contains(a.UnknownScopes, s) {
+					t.Fatalf("%s: the scope %q is known and unknown", p.Name, s)
 				}
 			}
 		}

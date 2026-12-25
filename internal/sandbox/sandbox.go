@@ -121,8 +121,9 @@
 // data of an agent file.
 //
 // The API server runs an OAuth login on the host in a host operation
-// (RunHostOp with OpSecretLogin). After a login, PushOAuthFiles sends the
-// new agent files to the running sandboxes that use the login.
+// (RunHostOp with OpSecretLogin). After a login, and after each other
+// change of a secret, PushCredential gives the credential to the running
+// sandboxes that use it (credpush.go).
 //
 // # Review mode
 //
@@ -431,26 +432,30 @@ type TemplateRef struct {
 
 // Sandbox is the state of one sandbox.
 type Sandbox struct {
-	ID        string               `json:"id"`
-	Name      string               `json:"name"`
-	Agent     string               `json:"agent"`
-	Workspace string               `json:"workspace,omitempty"`
-	Mode      Mode                 `json:"mode"`
-	Backend   string               `json:"backend"`
-	Template  TemplateRef          `json:"template"`
-	State     State                `json:"state"`
-	Error     string               `json:"error,omitempty"`
-	Resources backend.Resources    `json:"resources"`
-	Mounts    []backend.Mount      `json:"mounts"`
-	Shadows   []string             `json:"shadows,omitempty"`
-	Workdir   string               `json:"workdir"`
-	CreatedAt time.Time            `json:"created_at"`
-	StartedAt time.Time            `json:"started_at,omitzero"`
-	Limited   []string             `json:"limited,omitempty"`
-	Warnings  []string             `json:"warnings,omitempty"`
-	Env       map[string]string    `json:"env,omitempty"`
-	AgentArgs []string             `json:"agent_args,omitempty"`
-	Creds     *credentials.Sandbox `json:"creds,omitempty"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Agent     string            `json:"agent"`
+	Workspace string            `json:"workspace,omitempty"`
+	Mode      Mode              `json:"mode"`
+	Backend   string            `json:"backend"`
+	Template  TemplateRef       `json:"template"`
+	State     State             `json:"state"`
+	Error     string            `json:"error,omitempty"`
+	Resources backend.Resources `json:"resources"`
+	Mounts    []backend.Mount   `json:"mounts"`
+	Shadows   []string          `json:"shadows,omitempty"`
+	Workdir   string            `json:"workdir"`
+	CreatedAt time.Time         `json:"created_at"`
+	StartedAt time.Time         `json:"started_at,omitzero"`
+	Limited   []string          `json:"limited,omitempty"`
+	Warnings  []string          `json:"warnings,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	AgentArgs []string          `json:"agent_args,omitempty"`
+	// AgentConfig tells if the sandbox gets the configuration of the user
+	// for the agent at each start (agentconfig.go). Nil means the setting
+	// agent_config. Get and List give the value for the next start.
+	AgentConfig *bool                `json:"agent_config,omitempty"`
+	Creds       *credentials.Sandbox `json:"creds,omitempty"`
 	// StopReason tells why a sandbox stopped or stops when no user stopped
 	// it, for example StopReasonMemoryLimit. It is empty when the manager
 	// does not know. Error has the text for the user.
@@ -650,6 +655,14 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// AgentConfig shares the configuration of the user for the agent with
+	// the sandbox, or not (agentconfig.go). Nil means the setting
+	// agent_config at each start.
+	AgentConfig *bool
+	// AllowSensitive accepts a workspace or a mount that is the home folder
+	// of the user, that holds it, or that has keys or logins
+	// (sensitive.go).
+	AllowSensitive bool
 
 	// RestartPolicy, IdleTimeout and AutoRemove are the settings of the new
 	// sandbox (Sandbox).
@@ -754,12 +767,30 @@ type Operation struct {
 	// not in the JSON form of the operation, and an operation event never
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
+	// Sandboxes are the running sandboxes that got the login of an
+	// operation of the kind OpSecretLogin, with what each of them needs.
+	// It is set when the login is complete (SetOperationSandboxes). Only
+	// the API answers of the operation show it.
+	Sandboxes []CredentialSandbox `json:"-"`
 }
 
 // ExecRequest is the input of Exec.
 type ExecRequest struct {
 	// Agent returns the agent session, and starts the agent if it does not run.
-	Agent   bool
+	Agent bool
+	// AgentArgs are the arguments of the agent for this run, in the place
+	// of those that the sandbox keeps (CreateRequest.AgentArgs). Nil means
+	// the arguments of the sandbox. Only with Agent.
+	AgentArgs *[]string
+	// Resume goes on with the last conversation of the agent. An agent
+	// with no conversation starts a new one. Only with Agent.
+	Resume bool
+	// Headless runs the command of the agent as a command of its own, with
+	// no terminal, beside the agent session. Only with Agent.
+	Headless bool
+	// Prompt is one task that the agent does with no terminal. It includes
+	// Headless. Only with Agent.
+	Prompt  string
 	Cmd     []string
 	Env     map[string]string
 	Workdir string
@@ -781,6 +812,21 @@ type Exec struct {
 	Running   bool      `json:"running"`
 	ExitCode  *int      `json:"exit_code,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+
+	// Agent tells that this is the answer to a request with
+	// ExecRequest.Agent. Only then the next fields have a value.
+	Agent bool `json:"-"`
+	// Started tells that the request started the agent. It is false when
+	// the agent session ran already.
+	Started bool `json:"-"`
+	// Resumed tells that the agent goes on with its last conversation.
+	Resumed bool `json:"-"`
+	// Conversation tells that the agent had a conversation before this
+	// start.
+	Conversation bool `json:"-"`
+	// PromptConversation tells that a request with ExecRequest.Resume and
+	// no prompt found only a conversation that needs a prompt.
+	PromptConversation bool `json:"-"`
 }
 
 // TemplateInfo is a template and its use.
@@ -870,6 +916,11 @@ type Options struct {
 	// placeholders to forget at Remove. Nil means no OAuth logins: no
 	// sandbox gets agent files or the BROWSER shim.
 	OAuth OAuthHooks
+	// MCPServers tells if the MCP gateway has a server that a sandbox with
+	// the agent can use: a definition that is approved and enabled. Some
+	// agents get the gateway entry only then (agents.MCPAdapter). Nil means
+	// yes. Call Manager.MCPServersChanged after a change.
+	MCPServers func(sandbox, agent string) bool
 	// OAuthPlaceholders returns each OAuth placeholder that the daemon
 	// gave to a sandbox, of all sandboxes (oauth.State.KnownAll). A
 	// template save refuses a layer that holds one of them. Nil means

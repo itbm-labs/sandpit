@@ -377,6 +377,73 @@ terminal escape sequences. Sandpit does not let them reach your terminal:
 - The desktop app shows all text from a sandbox as plain text.
 - The browser shim refuses a URL with a control character.
 
+## Trust in the workspace
+
+Some agents ask if you trust the workspace folder before they start. The
+reason is that a workspace can bring its own hooks, MCP servers and
+settings, and the agent runs them with no more questions. Sandpit gives the
+answer "yes" for the workspace of a sandbox (see
+[First start of an agent](configuration.md#first-start-of-an-agent)):
+
+- The sandbox is the boundary, not the question of the agent. A hook or an
+  MCP server of the workspace runs in the sandbox. It has the rights of the
+  agent and no more: the files of the workspace, the hosts that the network
+  policy allows, and the placeholders of the credentials.
+- The agent runs with no permission prompts in the official templates. It
+  can already run each command of the workspace.
+- The answer is only in the files of the sandbox. It does not change the
+  settings of the agent on your host. When the folder of the agent in the
+  sandbox is a mount of a host folder, for example with
+  `--mount ~/.codex:~/.codex`, Sandpit writes no answer there. A warning
+  names the files, and the agent asks its questions.
+
+The risk that stays is the same as for the agent itself. A workspace that
+you do not know can use the hosts and the credentials of the sandbox. For
+such a workspace:
+
+- Give the sandbox no secrets that it does not need.
+- Use clone mode or review mode.
+- To decide yourself, turn the answers off with `agent_setup`. The agent then
+  asks you.
+
+On your host, do not trust such a workspace. The hooks of the workspace then
+run with your rights.
+
+## Your configuration of an agent
+
+With `agent_config: share` or `--agent-config`, a sandbox gets your own
+instructions, skills and commands for its agent. See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+- It is off by default. Only you can turn it on: a `run` token, a workspace,
+  a kit or `sandpit.yaml` cannot.
+- The list of the files is fixed for each agent. It has no logins, no
+  history, no settings files, no hooks, no plug-ins and no MCP servers. A
+  file with a usual name of a login or a key stays out, also inside a skill.
+- The sandbox sees a copy, read-only. It cannot change your files, and it
+  cannot see the other files of these folders.
+- The daemon follows a link to another folder only when the link is an item
+  of the list itself, in your home folder. It does not follow a link to a
+  folder with keys or logins, to a file with a usual name of a login or a
+  key, or to a file with another ending. A deeper link that leaves its folder
+  stays out. A warning names each of these links.
+- Such a link can lead to the workspace of a sandbox, for example to your
+  dotfiles. A program in that sandbox can put its own links there. So the
+  daemon follows no second link that leaves its own folder, also after you
+  removed the sandbox. A program can also change the text of the files there,
+  and the other sandboxes get the new text.
+- When you give a sandbox a writable mount of the agent folder itself, a
+  program in it can make links there. The daemon does not follow them while
+  the sandbox exists. Before you remove such a sandbox, look for new links in
+  that folder.
+- The front matter of a skill, of a command or of a subagent can name hooks
+  and tools. The agent runs them in the sandbox, with the access of the
+  sandbox. This is the same as for the files of the workspace.
+- Each program in the sandbox can read the copy, and can send it to a host
+  that the network policy allows. Do not turn this on when your instructions
+  are secret.
+- `sandpit template save` leaves the copy out of the template.
+
 ## OAuth logins and the browser shim
 
 The real OAuth tokens stay on the host. See
@@ -412,7 +479,7 @@ browser only when all these rules pass:
 4. The URL is the login URL of a service of the sandbox, or you approve
    it. A login URL must have the exact host and path of the provider, its
    client ID, `response_type=code`, a PKCE challenge with the method
-   `S256`, a state value and the known scopes. It can have no other
+   `S256`, a state value and 1 to 64 scopes. It can have no other
    parameters, and its redirect URI must follow the rules of the provider.
 5. The sandbox sent at most 5 URLs in the last minute, and at most 2 URLs
    at the same time.
@@ -426,6 +493,11 @@ hosts. With approvals off, a URL that needs an approval does not open. See
   of the host to the sandbox before the URL opens. A sandbox has at most 2
   such forwards. A forward closes 60 seconds after the login, after
   10 minutes with no login, or when the sandbox stops.
+- The daemon does not refuse a login URL with a scope that it does not
+  know, because a new version of an agent can add a scope. It writes a
+  warning with the scope to its log. The client ID, the redirect and the
+  PKCE challenge bind the login to the agent. The tokens stay on the host,
+  and the page of the provider shows the permissions before you allow them.
 - The daemon starts the browser with the URL as one argument, with no
   shell. With `oauth.open_command`, the URL is the last argument.
 - Logs and the policy log record only the host and the path of a URL. The
@@ -439,8 +511,8 @@ Risks that stay:
 - An approved page can ask you for data or offer a download. Treat it as
   any other link from an unknown source.
 - A mount of the agent folder of the host, for example `~/.claude` or
-  `~/.gemini`, lets the guest agent write placeholder files into these
-  host folders.
+  `~/.gemini`, lets the guest agent write the placeholder files of a login
+  and the entry of the MCP gateway into these host folders.
 - `sandpit secret rm google` sends no revoke request to Google. Remove the
   access of Gemini CLI in your Google account to end the login.
 
@@ -1046,7 +1118,9 @@ Risks that stay:
 
 - The agent deletes or changes files outside the workspace and the mounts.
 - The agent reads your SSH keys, your cloud credentials or other files in
-  your home folder.
+  your home folder. Sandpit asks before it gives a sandbox your home folder
+  or a folder with keys. See
+  [Sensitive folders](workspaces.md#sensitive-folders).
 - The agent reads the real value of an API key or a token that Sandpit
   injects.
 - The agent sends an injected secret, or its placeholder, to another host.

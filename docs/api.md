@@ -232,6 +232,31 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_approval_required` | The kits ask for more than their grant, and the daemon cannot ask for an approval. The hint gives the kits to approve. |
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
 | `display_off` | The sandbox has no display. The code is `conflict`. |
+| `sensitive_folder` | The workspace or a mount is the home folder of the user, holds it, or has keys or logins. The code is `forbidden`. The message names what an agent can read there. Ask the user, then send the request again with `allow_sensitive_folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
+| `agent_running` | The agent session runs already, so the request cannot give it arguments or an earlier conversation. The code is `conflict`. Attach to the session with no `agent_args` and no `resume`, or wait until the agent ends. |
+
+### The terminal of the client
+
+The requests that can start a session accept a `Sandpit-Terminal` header:
+the create, the start and the recreate of a sandbox, and
+`POST /v1/sandboxes/{id}/exec`. It tells the programs in the sandbox which
+colours and features the terminal of the user has:
+
+```text
+Sandpit-Terminal: COLORTERM=truecolor; TERM_PROGRAM=iTerm.app; TERM_PROGRAM_VERSION=3.5.0
+```
+
+- The names are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A
+  value has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+  The daemon ignores each other name and value.
+- The agent session gets the variables when it starts. A session of `exec`
+  gets them when `tty` is `true`.
+- A variable of `env`, of the sandbox or of the session, has priority.
+- With no header, an agent session keeps the variables of the last client.
+  When the terminal of the user has none of the variables, send the value
+  `none`. Then the agent does not get those of an earlier terminal.
+- In the Go SDK, use the option `client.WithTerminal`. The CLI sends the
+  values of its environment, or `none` in a terminal that has none.
 
 ### Idempotency
 
@@ -336,9 +361,10 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`,
-`restart_policy`, `idle_timeout_seconds`, `auto_remove` and `start` (default
-`true`). If a sandbox for the same workspace, agent
+`agent_args`, `agent_config`, `allow_sensitive_folders`, `labels`, `kits`,
+`reject_capabilities`, `kit_options`, `mcp`, `restart_policy`,
+`idle_timeout_seconds`, `auto_remove`, `start` (default `true`) and
+`start_agent` (default `true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
@@ -352,6 +378,23 @@ and mode exists, the operation returns it.
   backend that does not work on the host, or a backend of another
   operating system, gives `503 unavailable` with the reason. For example,
   `openvmm` on Linux gives "the openvmm backend needs Windows".
+- `mounts` lists the extra folders. A `destination` is an absolute path in
+  the sandbox, or a path that starts with `~/`, for the home folder of the
+  sandbox user. The sandbox object shows the absolute path.
+- `agent_args` are the arguments that the sandbox keeps for each start of
+  its agent. For the arguments of one run, see
+  [Run an agent](#run-an-agent).
+- `start_agent: false` starts the sandbox with no agent session. The next
+  start of the sandbox starts the agent again.
+- `agent_config` gives the sandbox a read-only copy of the user's own
+  instructions, skills and commands for the agent, or leaves them out. The
+  default is the setting `agent_config`. It needs the `admin` scope. A
+  sandbox with kits, and an agent with no such files (`shell`), give
+  `400 invalid_argument`. See
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+- `allow_sensitive_folders` accepts a home folder, or a folder with keys or
+  logins. It needs the `admin` scope. See
+  [Sensitive folders](workspaces.md#sensitive-folders).
 - `kits` lists at most 32 kits, the workload kit first. Each item has
   `ref` and `args`, the arguments of the kit. A sandbox with kits cannot
   have a `template`. `reject_capabilities` lists the optional capability
@@ -419,7 +462,7 @@ Other calls:
 | --- | --- |
 | List sandboxes | `GET /v1/sandboxes` (filters: `workspace`, `agent`, `label`; and `usage` and `helpers`) |
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
-| Start | `POST /v1/sandboxes/{id}/start` |
+| Start | `POST /v1/sandboxes/{id}/start` (`start_agent=false` starts it with no agent session) |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
 | Restart | `POST /v1/sandboxes/{id}/restart?timeout=10` |
 | Change the settings | `PATCH /v1/sandboxes/{id}`. See [Change a sandbox](#change-a-sandbox). |
@@ -721,6 +764,63 @@ $ curl --unix-socket "$SOCK" -X POST \
   client attaches.
 - `GET /v1/execs/{id}` shows if the command runs, and its exit code.
 
+### Run an agent
+
+With `"agent": true`, a request can change how the agent starts. The fields
+are for one run, and the sandbox does not keep them:
+
+| Field | Effect |
+| --- | --- |
+| `agent_args` | The arguments of the agent. They take the place of the `agent_args` of the sandbox. An empty list gives no arguments. At most 256. |
+| `resume` | The agent goes on with its last conversation. When it has none, it starts a new one. |
+| `prompt` | The agent does this one task and ends. At most 64 KiB. An agent with no command for a task, for example `shell`, gives `400 invalid_argument`. |
+| `headless` | The start command of the agent runs with no terminal. |
+
+There are two kinds of run:
+
+- **The agent session.** With no `prompt` and no `headless`, the request
+  returns the terminal session of the agent. When the agent runs already, a
+  request with `agent_args` or `resume` gives `409 conflict` with the reason
+  `agent_running`.
+- **A headless run.** With `prompt` or `headless`, the agent runs as a
+  command of its own, beside the agent session. It has no terminal, so stdout
+  and stderr are separate, and a client can send the input. The exit code is
+  the exit code of the agent.
+
+For example, give the agent one task that goes on with its last
+conversation:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"agent": true, "prompt": "fix the failing test", "resume": true, "detach": true}' \
+    http://sandpitd/v1/sandboxes/claude-my-app/exec
+```
+
+The answer has these fields, only with `agent`:
+
+- `started`: true when the request started the agent, and false when the
+  agent session ran already.
+- `resumed`: true when the agent goes on with its last conversation.
+- `conversation`: true when the agent started, and the sandbox has an
+  earlier conversation of the agent. A later `resume` can continue it.
+- `prompt_conversation`: true when a request with `resume` and no `prompt`
+  found only a conversation that comes from a `prompt`, and the agent cannot
+  open it in a terminal. A request with `prompt` and `resume` continues it.
+
+The daemon starts the agent with the start of the sandbox. To give the
+arguments of a run to an agent of a stopped sandbox, start the sandbox with
+`start_agent=false` first.
+
+An older daemon refuses the fields that it does not know. Look for these
+names in `features` of `GET /v1/system/info` before you use them:
+
+| Feature | Fields |
+| --- | --- |
+| `agent-run` | `agent_args`, `resume`, `prompt` and `headless` of an exec, and `start_agent` of a create and a start |
+| `sensitive-folders` | `allow_sensitive_folders` |
+| `agent-config` | `agent_config` of a create |
+
 ### Attach
 
 `GET /v1/execs/{id}/attach` upgrades the connection to a WebSocket. Each
@@ -980,6 +1080,14 @@ example `anthropic`, or the name of a custom secret.
   See [Kit credentials](credentials.md#kit-credentials).
 - Else a `PUT` with no `custom` to a name with no definition gives
   `400 invalid_argument` with the hint `sandpit secret set-custom`.
+- The answer of a `PUT` has `sandboxes`: the running sandboxes that use the
+  secret, each with a `name` and a `restart` field. With `none`, the agent
+  can use the secret now. With `agent`, the agent runs since before the
+  change: exit it and start it again. With `sandbox`, only the next start
+  of the sandbox has the secret. A sandbox that does not run is not in the
+  list. The answer of an earlier version of the daemon has no `sandboxes`.
+  The daemon waits at most 10 seconds for the sandboxes. See
+  [New credentials and running sandboxes](credentials.md#new-credentials-and-running-sandboxes).
 - `PUT /v1/secrets/{scope}/{name}/helper` makes a helper secret. The daemon
   runs the program `sandpit-credential-<helper>` with `key` when it needs
   the value. It keeps the value in memory for `cache_seconds`; 0 means the
@@ -1064,7 +1172,9 @@ The answer is `202` with an operation of the kind `secret.login`. Its
   `400 invalid_argument`, and the login continues to wait.
 - The daemon never puts the code in a log, an event or an error.
 - After the login, the daemon sends the agent files with the new
-  placeholders to the running sandboxes that use the login.
+  placeholders to the running sandboxes that use the login. `login` then
+  has `sandboxes`, with the same fields as the answer of a `PUT` of a
+  secret.
 
 ## Approvals
 
@@ -1338,6 +1448,11 @@ default of the host. The answer also has these fields:
 
 - `mcp_gateway`: true when new sandboxes get the MCP gateway (the setting
   `mcp.gateway`). A `PUT` can change it.
+- `agent_config`: `share` when the sandboxes get the user's own
+  configuration of the agent, else `off` (the setting `agent_config`). The
+  field is not there when the settings file has no value. A `PUT` can change
+  it, and the change applies at the next start of a sandbox. See
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
 - `templates_base_image`: the base image of the templates (the setting
   `templates.base_image`, or the default). It is read-only.
 - `agents`: the template of each agent whose template the settings change
@@ -1613,7 +1728,7 @@ its rules and its settings. Secrets do not move. `sandpit move` and
 - The problem codes are `name_taken`, `workspace_missing`,
   `workspace_in_use`, `mount_missing`, `agent_unknown`,
   `backend_unavailable`, `review_changes`, `format_unknown`, `no_space`,
-  `kit_missing` and `kit_approval_required`.
+  `kit_missing`, `kit_approval_required` and `sensitive_folder`.
 
 ## Events
 

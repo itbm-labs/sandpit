@@ -17,6 +17,12 @@ type outChunk struct {
 // outputRing keeps the last max bytes of output, with the stream of each
 // byte, in order. It is not safe for concurrent use.
 type outputRing struct {
+	// dropped, when it is not nil, gets the output that leaves the ring, in
+	// order. It must not keep p.
+	dropped func(p []byte)
+	// lost tells that output left the ring.
+	lost bool
+
 	max    int
 	size   int
 	chunks []outChunk // the oldest first; chunks[head:] are in use
@@ -30,7 +36,16 @@ func (r *outputRing) write(typ byte, p []byte) {
 	if len(p) == 0 || r.max <= 0 {
 		return
 	}
+	if r.size+len(p) > r.max {
+		r.lost = true
+	}
 	if len(p) >= r.max {
+		if r.dropped != nil {
+			for _, c := range r.chunks[r.head:] {
+				r.dropped(c.data)
+			}
+			r.dropped(p[:len(p)-r.max])
+		}
 		r.chunks, r.head, r.size = r.chunks[:0], 0, 0
 		p = p[len(p)-r.max:]
 	}
@@ -60,6 +75,9 @@ func (r *outputRing) trim() {
 	for r.size > r.max {
 		c := &r.chunks[r.head]
 		excess := r.size - r.max
+		if r.dropped != nil {
+			r.dropped(c.data[:min(excess, len(c.data))])
+		}
 		if len(c.data) <= excess {
 			r.size -= len(c.data)
 			r.chunks[r.head] = outChunk{}

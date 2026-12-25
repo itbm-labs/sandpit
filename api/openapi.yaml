@@ -157,13 +157,21 @@ paths:
         create fails with `forbidden` and the reason
         `kit_approval_required`.
 
+        A workspace or a mount that is the home folder of the user, that
+        holds it, or that has keys or logins, gives `forbidden` with the
+        reason `sensitive_folder`. The message names what an agent can read
+        there. Ask the user, then send the request again with
+        `allow_sensitive_folders`.
+
         Some fields need the scope `admin`, also with a `run` token:
-        `ssh_agent.enabled`, a `template` that is not a registry reference,
-        and the host paths of `kit_options`. With a `run` token, the
+        `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+        `template` that is not a registry reference, and the host paths of
+        `kit_options`. With a `run` token, the
         workspace, the sources of `mounts` and the base of `worktree` must
         be in the roots of the token.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       requestBody:
         required: true
         content:
@@ -247,7 +255,15 @@ paths:
       x-sandpit-scope: run
       summary: Start a stopped sandbox.
       parameters:
+        - name: start_agent
+          in: query
+          description: |
+            False starts the sandbox with no agent session. `createExec`
+            with `agent` starts the session later, for example with
+            `agent_args` or `resume`. The default is true.
+          schema: {type: boolean}
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       responses:
         "202":
           description: The operation that starts the sandbox.
@@ -370,8 +386,19 @@ paths:
         Creates a command session. When `agent` is true, the daemon returns the
         agent session of the sandbox and starts the agent if it does not run.
         A session with `detach: false` starts when the first client attaches.
+
+        `agent_args` and `resume` change how the agent starts. They are for
+        one run, and the sandbox does not keep them. When the agent session
+        runs already, the answer is `conflict` with the reason
+        `agent_running`: attach to the session with no `agent_args` and no
+        `resume`, or wait until the agent ends.
+
+        With `prompt` or `headless`, the agent runs as a command of its own
+        and not as the agent session: with no terminal, so that the output
+        is clean and the exit code is the exit code of the agent.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       requestBody:
         required: true
         content:
@@ -983,6 +1010,10 @@ paths:
       description: |
         For a built-in service, send only `value`.
 
+        The daemon gives a credential that is new for a running sandbox to
+        the sandbox. `sandboxes` in the answer tells which sandboxes use the
+        secret, and if you must start the agent or the sandbox again.
+
         For a custom secret, send `custom` with the value. `custom` sets the
         one host that gets the value, and the guest variables that hold the
         placeholder. A PUT with `custom` makes the definition or replaces it.
@@ -1591,6 +1622,7 @@ paths:
         `kit_options` need the scope `admin`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientTerminal"
       requestBody:
         required: true
         content:
@@ -1821,6 +1853,10 @@ paths:
           in: query
           description: Leave out the extra mounts of the sandbox.
           schema: {type: boolean, default: false}
+        - name: allow_sensitive_folders
+          in: query
+          description: Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins. The default is false.
+          schema: {type: boolean}
         - name: backend
           in: query
           description: The backend of the new sandbox. The default is the backend in the manifest.
@@ -2551,6 +2587,21 @@ components:
         repeated key returns the first response again (the API description
         gives the exceptions). The daemon ignores the key on a `PUT`.
       schema: {type: string, maxLength: 255}
+    ClientTerminal:
+      name: Sandpit-Terminal
+      in: header
+      required: false
+      description: |
+        The terminal of the client: `NAME=value` parts with `;` between them,
+        for example `COLORTERM=truecolor; TERM_PROGRAM=iTerm.app`. The names
+        are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A value
+        has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+        The daemon ignores other names and values. The agent session and
+        each session with `tty` get the variables. A variable in the `env`
+        of the sandbox or of the session wins. With no header, the agent
+        session keeps the variables of the last client. The value `none`
+        tells that the terminal has no variables, and removes them.
+      schema: {type: string, maxLength: 512}
     McpScope:
       name: scope
       in: path
@@ -2608,6 +2659,11 @@ components:
               the operation needs.
             - `display_off`: the sandbox has no display. The display is
               fixed at create.
+            - `sensitive_folder`: the workspace or a mount is the home folder
+              of the user, holds it, or has keys or logins. The message
+              names what an agent can read there.
+            - `agent_running`: the agent session runs already, so a request
+              cannot give it arguments.
     SandboxState:
       type: string
       enum: [creating, stopped, starting, running, stopping, removing, error]
@@ -2642,7 +2698,11 @@ components:
       required: [source, destination]
       properties:
         source: {type: string, description: Absolute host path.}
-        destination: {type: string, description: Absolute guest path.}
+        destination:
+          type: string
+          description: |
+            Absolute guest path. In a create request, a path that starts
+            with `~/` is in the home folder of the sandbox user.
         read_only: {type: boolean, default: false}
         review:
           type: boolean
@@ -2706,7 +2766,36 @@ components:
           additionalProperties: {type: string}
         agent_args:
           type: array
+          description: |
+            Arguments for the command of the agent at each start. The sandbox
+            keeps them. For the arguments of one run, use `agent_args` of
+            `createExec`.
           items: {type: string}
+        # The fields for one run of an agent, for sensitive folders and for
+        # the agent configuration have no "default": the Python SDK sends
+        # each default value, and an old daemon refuses a field that it does
+        # not know.
+        start_agent:
+          type: boolean
+          description: |
+            False starts the sandbox with no agent session. `createExec`
+            with `agent` starts the session later, for example with
+            `agent_args` or `resume`. The next start of the sandbox starts
+            the agent again. The default is true.
+        allow_sensitive_folders:
+          type: boolean
+          description: |
+            Accept a workspace or a mount that is the home folder of the
+            user, that holds it, or that has keys or logins. Without it,
+            such a create gives `forbidden` with the reason
+            `sensitive_folder`. The default is false.
+        agent_config:
+          type: boolean
+          description: |
+            Share the configuration files of the user for the agent with the
+            sandbox, read-only: the instructions, the skills, the commands
+            and the subagents. Never a login, a hook, a plug-in or an MCP
+            server. The default comes from the setting `agent_config`.
         labels:
           type: object
           description: |
@@ -2790,6 +2879,11 @@ components:
           type: array
           description: Mounts to add. A mount with the guest path of an extra mount replaces that mount.
           items: {$ref: "#/components/schemas/Mount"}
+        allow_sensitive_folders:
+          type: boolean
+          description: |
+            See `SandboxCreate`. It is for the folders in `add_mounts`. The
+            default is false.
         remove_mounts:
           type: array
           description: Guest paths of the extra mounts to remove.
@@ -2938,6 +3032,13 @@ components:
           type: array
           items: {type: string}
         workdir: {type: string, description: The folder where the agent starts.}
+        agent_args:
+          type: array
+          description: The arguments that the sandbox keeps for each start of the agent.
+          items: {type: string}
+        agent_config:
+          type: boolean
+          description: True when the sandbox gets the configuration files of the user for the agent at its next start.
         created_at: {type: string, format: date-time}
         started_at: {type: [string, "null"], format: date-time}
         limited:
@@ -3089,6 +3190,36 @@ components:
           type: boolean
           default: false
           description: Use the agent session of the sandbox. The daemon ignores `cmd`.
+        agent_args:
+          type: array
+          maxItems: 256
+          description: |
+            With `agent`: the arguments of the agent for this run. They take
+            the place of the `agent_args` of the sandbox, and an empty list
+            gives no arguments. The sandbox does not keep them.
+          items: {type: string}
+        resume:
+          type: boolean
+          description: |
+            With `agent`: continue the last conversation of the agent in the
+            folder of the sandbox. When the sandbox has no conversation, or
+            the agent cannot continue one, the agent starts a new
+            conversation, and `resumed` of the answer is false. The default
+            is false.
+        prompt:
+          type: string
+          maxLength: 65536
+          description: |
+            With `agent`: run this one task with no terminal, and end. The
+            agent gets the prompt with its own command for a script, for
+            example `claude -p`. An agent with no such command gives
+            `invalid_argument`.
+        headless:
+          type: boolean
+          description: |
+            With `agent`: run the command of the agent as a command of its
+            own, with no terminal. `prompt` needs no `headless`. The default
+            is false.
         cmd:
           type: array
           items: {type: string}
@@ -3118,6 +3249,25 @@ components:
         running: {type: boolean}
         exit_code: {type: [integer, "null"]}
         created_at: {type: string, format: date-time}
+        started:
+          type: boolean
+          description: "In the answer of `createExec` with `agent`: true when the request started the agent, and false when the agent session ran already."
+        resumed:
+          type: boolean
+          description: "In the answer of `createExec` with `resume`: true when the agent continues its last conversation."
+        conversation:
+          type: boolean
+          description: |
+            In the answer of `createExec` with `agent`: true when the agent
+            started and an earlier conversation of the agent is in the
+            sandbox. `resume` continues it at the next start.
+        prompt_conversation:
+          type: boolean
+          description: |
+            In the answer of `createExec` with `resume` and no `prompt`: true
+            when the sandbox has only a conversation that the agent cannot
+            open in a terminal, because it comes from a `prompt`. A request
+            with `prompt` and `resume` continues it.
     PortState:
       type: string
       description: |
@@ -3339,6 +3489,29 @@ components:
         helper:
           type: string
           description: The name of the credential helper that gives the value. Set only for a helper secret.
+        sandboxes:
+          type: array
+          description: The running sandboxes that use the secret, and what each of them needs. The answer of a `PUT` always has it.
+          items: {$ref: "#/components/schemas/CredentialSandbox"}
+    CredentialSandbox:
+      type: object
+      description: |
+        A running sandbox that uses a credential that changed. The gateway
+        uses a new value at once. A credential that is new for the sandbox
+        also needs guest variables or credential files. The daemon gives
+        them to the sandbox, and each process that starts later has them.
+      required: [name, restart]
+      properties:
+        name: {type: string}
+        restart:
+          type: string
+          description: |
+            `none`: the agent can use the credential now. `agent`: the agent
+            runs since before the change. End the agent and start it again:
+            the sandbox can run on. `sandbox`: only the next start of the
+            sandbox gives the credential to the agent.
+          enum: [none, agent, sandbox]
+          x-enum-varnames: [CredentialRestartNone, CredentialRestartAgent, CredentialRestartSandbox]
     CustomSecretSpec:
       type: object
       description: |
@@ -3736,6 +3909,11 @@ components:
             `listAgents` and `updateAgent`. `base-templates`: the daemon
             knows the short names `slim`, `docker` and `full` of the base
             templates.
+            `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+            and `headless`, and a create and a start have `start_agent`.
+            `sensitive-folders`: a create and an update have
+            `allow_sensitive_folders`.
+            `agent-config`: a create has `agent_config`.
           items: {type: string}
     SSHKey:
       type: object
@@ -4050,6 +4228,10 @@ components:
         verification_uri: {type: string, description: "The page where you type `user_code` (`device`)."}
         expires_at: {type: string, format: date-time, description: The time when the login stops if it is not complete.}
         account_email: {type: string, description: The email address of the account. Set when the login is complete.}
+        sandboxes:
+          type: array
+          description: The running sandboxes that use the login, and what each of them needs. Set when the login is complete.
+          items: {$ref: "#/components/schemas/CredentialSandbox"}
     LoginCode:
       type: object
       required: [code]
@@ -4144,6 +4326,12 @@ components:
         mcp_gateway:
           type: boolean
           description: "True when new sandboxes get the MCP gateway (`mcp.gateway`)."
+        agent_config:
+          type: string
+          description: |
+            `share` when the sandboxes get the configuration files of the
+            user for the agent (`agent_config`), else `off`. Not set when the
+            settings file has no value, which means `off`.
     DaemonSettingsUpdate:
       type: object
       properties:
@@ -4154,6 +4342,10 @@ components:
         mcp_gateway:
           type: boolean
           description: "Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`)."
+        agent_config:
+          type: string
+          description: "`share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not."
+          enum: ["off", share]
     ShutdownResult:
       type: object
       required: [status]
@@ -4835,6 +5027,9 @@ components:
         name: {type: string, description: The name of the new sandbox.}
         workspace: {type: string, description: The absolute path of the workspace on this host.}
         drop_mounts: {type: boolean, default: false}
+        allow_sensitive_folders:
+          type: boolean
+          description: Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins. The default is false.
         backend: {type: string}
     ImportProblem:
       type: object
@@ -4846,7 +5041,7 @@ components:
             `name_taken`, `workspace_missing`, `workspace_in_use`,
             `mount_missing`, `agent_unknown`, `backend_unavailable`,
             `review_changes`, `format_unknown`, `no_space`,
-            `kit_missing` or `kit_approval_required`.
+            `kit_missing`, `kit_approval_required` or `sensitive_folder`.
         message: {type: string}
         hint: {type: string}
     SandboxImportPlan:

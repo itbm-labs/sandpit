@@ -213,6 +213,18 @@ func (it *Item) Name() string {
 	return str(it.Request.Name)
 }
 
+// Creates returns the items whose sandbox Apply creates. With recreate,
+// these are also the sandboxes with drift.
+func (p *Plan) Creates(recreate bool) []*Item {
+	var out []*Item
+	for _, it := range p.Items {
+		if it.Action() == ActionCreate || recreate && len(it.Drift) > 0 {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // Action returns what Apply does to the sandbox, with no recreate.
 func (it *Item) Action() Action {
 	switch {
@@ -523,7 +535,7 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 			if _, err := os.Stat(src); err != nil {
 				return req, f.errAt(index(field+".mounts", i)+".source", "the mount source %s does not exist", cleanText(src, 1024))
 			}
-			mt := api.Mount{Source: src, Destination: path.Clean(m.Target)}
+			mt := api.Mount{Source: src, Destination: cleanTarget(m.Target)}
 			if m.ReadOnly {
 				mt.ReadOnly = ptr(true)
 			}
@@ -989,7 +1001,7 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	if req.Mounts != nil {
 		for _, m := range *req.Mounts {
 			want := mountText(m)
-			i := slices.IndexFunc(now.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
+			i := MountAt(now.Mounts, m.Destination)
 			if i < 0 {
 				add("mounts", want, "no mount at "+m.Destination)
 				continue
@@ -1052,6 +1064,27 @@ func sameShadows(want, have []string) bool {
 		}
 	}
 	return true
+}
+
+// cleanTarget returns the clean form of the target of a mount. "~/" stays: the
+// daemon knows the home folder of the sandbox.
+func cleanTarget(t string) string {
+	if rest, ok := strings.CutPrefix(t, "~/"); ok {
+		return "~" + path.Clean("/"+rest)
+	}
+	return path.Clean(t)
+}
+
+// MountAt returns the index in have of the mount with the destination dst of a
+// request, or -1. have are the mounts of a sandbox: the daemon wrote the home
+// folder of the sandbox in place of "~".
+func MountAt(have []api.Mount, dst string) int {
+	return slices.IndexFunc(have, func(h api.Mount) bool {
+		if rest, ok := strings.CutPrefix(dst, "~/"); ok {
+			return h.Destination == "/home/agent/"+rest || h.Destination == "/root/"+rest
+		}
+		return h.Destination == dst
+	})
 }
 
 func mountText(m api.Mount) string {

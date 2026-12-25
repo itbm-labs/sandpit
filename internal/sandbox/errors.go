@@ -43,6 +43,13 @@ const (
 	// ReasonDisplayOff: the sandbox has no display. A display is set at
 	// create only.
 	ReasonDisplayOff = "display_off"
+	// ReasonSensitiveFolder: the workspace or a mount is the home folder
+	// of the user, holds it, or has keys or logins
+	// (CreateRequest.AllowSensitive).
+	ReasonSensitiveFolder = "sensitive_folder"
+	// ReasonAgentRunning: the agent session runs already, so a request
+	// cannot start the agent with its own arguments.
+	ReasonAgentRunning = "agent_running"
 )
 
 func newError(code, hint, format string, args ...any) *Error {

@@ -473,6 +473,7 @@ its code and a hint, and changes nothing:
 | `no_space` | The target does not have enough free disk space. |
 | `kit_missing` | The target cannot pull a kit of the sandbox. |
 | `kit_approval_required` | No grant on the target covers the permissions of the kits, and approvals are off. |
+| `sensitive_folder` | The workspace or a mount on the target is the home folder of the user, holds it, or has keys or logins. Use `--workspace` or `--drop-mounts`, or accept the folder with `--allow-sensitive-folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
 
 ## Correct problems
 

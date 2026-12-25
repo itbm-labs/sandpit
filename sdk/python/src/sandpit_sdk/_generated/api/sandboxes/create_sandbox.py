@@ -14,10 +14,14 @@ def _get_kwargs(
     *,
     body: SandboxCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(idempotency_key, Unset):
         headers["Idempotency-Key"] = idempotency_key
+
+    if not isinstance(sandpit_terminal, Unset):
+        headers["Sandpit-Terminal"] = sandpit_terminal
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -57,6 +61,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SandboxCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Operation]:
     """Create a sandbox.
 
@@ -69,14 +74,22 @@ def sync_detailed(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
     Args:
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (SandboxCreate):
 
     Raises:
@@ -90,6 +103,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = client.get_httpx_client().request(
@@ -104,6 +118,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SandboxCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Operation | None:
     """Create a sandbox.
 
@@ -116,14 +131,22 @@ def sync(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
     Args:
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (SandboxCreate):
 
     Raises:
@@ -138,6 +161,7 @@ def sync(
         client=client,
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     ).parsed
 
 
@@ -146,6 +170,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SandboxCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Operation]:
     """Create a sandbox.
 
@@ -158,14 +183,22 @@ async def asyncio_detailed(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
     Args:
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (SandboxCreate):
 
     Raises:
@@ -179,6 +212,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -191,6 +225,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SandboxCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Operation | None:
     """Create a sandbox.
 
@@ -203,14 +238,22 @@ async def asyncio(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
     Args:
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (SandboxCreate):
 
     Raises:
@@ -226,5 +269,6 @@ async def asyncio(
             client=client,
             body=body,
             idempotency_key=idempotency_key,
+            sandpit_terminal=sandpit_terminal,
         )
     ).parsed

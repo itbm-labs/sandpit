@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -18,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/termenv"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -106,6 +109,30 @@ type app struct {
 	// ctx is the context of a command that uses the daemon (needsDaemon),
 	// else nil. With it, client prepares the local daemon (readyLocal).
 	ctx context.Context
+	// info is the answer of the daemon to daemonInfo, or nil before the
+	// first call.
+	info *api.SystemInfo
+	// args are the arguments of the command line, with no program name.
+	args []string
+	// noCredential is the service whose missing credential ensureCredential
+	// told, or "".
+	noCredential string
+	// stopSignal is the signal that ended a context of signalContext, or
+	// nil. It gives the exit code of a command that a signal stopped.
+	stopSignal *atomic.Pointer[os.Signal]
+}
+
+// clientOptions returns the options of each client of the CLI. getenv reads
+// the environment of the user, and term is the terminal.
+func clientOptions(getenv func(string) string, term Terminal) []client.Option {
+	env := termenv.FromEnv(getenv)
+	if len(env) == 0 && !term.StdinIsTerminal() && !term.StdoutIsTerminal() {
+		env = nil // A script tells nothing about a terminal.
+	}
+	return []client.Option{
+		client.WithUserAgent("sandpit-cli/" + version.Version),
+		client.WithTerminal(env),
+	}
 }
 
 func newApp(d Deps) *app {
@@ -126,13 +153,12 @@ func newApp(d Deps) *app {
 	}
 	if d.NewClient == nil {
 		d.NewClient = func(host string) (*client.Client, error) {
-			return client.New(host, client.WithUserAgent("sandpit-cli/"+version.Version))
+			return client.New(host, clientOptions(d.Getenv, d.Terminal)...)
 		}
 	}
 	if d.NewClientOptions == nil {
 		d.NewClientOptions = func(host string, opts ...client.Option) (*client.Client, error) {
-			all := append([]client.Option{client.WithUserAgent("sandpit-cli/" + version.Version)}, opts...)
-			return client.New(host, all...)
+			return client.New(host, append(clientOptions(d.Getenv, d.Terminal), opts...)...)
 		}
 	}
 	if d.Terminal == nil {
@@ -150,7 +176,7 @@ func newApp(d Deps) *app {
 	if d.DiskFree == nil {
 		d.DiskFree = diskspace.Free
 	}
-	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
+	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes(), stopSignal: new(atomic.Pointer[os.Signal])}
 }
 
 // NewRootCommand returns the sandpit command tree.
@@ -159,6 +185,7 @@ func NewRootCommand(d Deps) *cobra.Command { return newApp(d).rootCmd() }
 // Run runs the CLI with args and returns the exit code.
 func Run(d Deps, args []string) int {
 	a := newApp(d)
+	a.args = args
 	root := a.rootCmd()
 	root.SetArgs(args)
 	err := root.ExecuteContext(context.Background())
@@ -204,7 +231,7 @@ the credentials on the host.`,
 	root.SetOut(a.out)
 	root.SetErr(a.errOut)
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return &usageError{msg: err.Error(), cmd: cmd.CommandPath()}
+		return &usageError{msg: err.Error(), cmd: cmd.CommandPath(), hint: a.agentFlagHint(cmd, err)}
 	})
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
@@ -297,14 +324,15 @@ func (a *app) client() (*client.Client, error) {
 	return c, nil
 }
 
-// signalContext returns a context that ends at SIGINT or SIGTERM.
+// signalContext returns a context that ends at a signal of contextSignals.
 func (a *app) signalContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	ch := make(chan os.Signal, 2)
-	a.d.Notify(ch, os.Interrupt, sigTerm)
+	a.d.Notify(ch, contextSignals()...)
 	go func() {
 		select {
-		case <-ch:
+		case sig := <-ch:
+			a.stopSignal.Store(&sig)
 			cancel()
 		case <-ctx.Done():
 		}
@@ -324,6 +352,18 @@ func followErr(ctx context.Context, follow bool, err error) error {
 		return nil
 	}
 	return err
+}
+
+// contextSignals returns the signals that end a context of signalContext. The
+// hangup of a terminal that closed is one of them, so that, for example, a
+// build removes its builder sandbox. A command that nohup started ignores the
+// hangup, and it must continue.
+func contextSignals() []os.Signal {
+	sigs := []os.Signal{os.Interrupt, sigTerm}
+	if sigHup != nil && !signal.Ignored(sigHup) {
+		sigs = append(sigs, sigHup)
+	}
+	return sigs
 }
 
 // warnf prints a warning to stderr.
@@ -371,7 +411,7 @@ func (a *app) confirm(question, command string) error {
 	case "y", "yes":
 		return nil
 	}
-	return &cmdError{msg: "cancelled"}
+	return errDeclined
 }
 
 // waitOp waits for an operation and prints its progress to stderr.

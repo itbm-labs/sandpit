@@ -90,6 +90,8 @@ export interface DefaultsForm {
   cpus: string;
   memory: string;
   disk: string;
+  /** agentConfig shares the configuration of the user for the agents. */
+  agentConfig: boolean;
 }
 
 /** defaultsForm makes the form from the settings of the daemon. */
@@ -99,6 +101,7 @@ export function defaultsForm(s: api.DaemonSettings): DefaultsForm {
     cpus: cpuText(s.resources?.cpus),
     memory: gibText(s.resources?.memory_bytes),
     disk: gibText(s.resources?.disk_bytes),
+    agentConfig: s.agent_config === "share",
   };
 }
 
@@ -121,6 +124,9 @@ export function defaultsUpdate(s: api.DaemonSettings, f: DefaultsForm): { update
   if (f.backend !== (s.backend || "auto")) {
     u.backend = f.backend;
   }
+  if (f.agentConfig !== (s.agent_config === "share")) {
+    u.agent_config = (f.agentConfig ? "share" : "off") as api.DaemonSettingsUpdateAgentConfig;
+  }
   const r: api.Resources = {};
   if (cpus.cpus !== (s.resources?.cpus ?? 0)) {
     r.cpus = cpus.cpus;
@@ -138,6 +144,9 @@ export function defaultsUpdate(s: api.DaemonSettings, f: DefaultsForm): { update
   }
   return { update: Object.keys(u).length > 0 ? u : null, problem: "" };
 }
+
+/** AgentConfigFeature is the name in SystemInfo.features of a daemon that can share the configuration of the user. */
+export const AgentConfigFeature = "agent-config";
 
 /** BackendOption is a choice of the backend field. */
 export interface BackendOption {

@@ -43,7 +43,7 @@ func TestDialStdioDefaultSocket(t *testing.T) {
 	// socket is the local socket (sandpitd.sock).
 	rh.paths.RuntimeDir = rh.fake.dir
 	rh.stdin = strings.NewReader(healthRequest)
-	if code := rh.run("system", "dial-stdio"); code != 1 || !strings.Contains(rh.errs(), "sandpitd-remote.sock: the socket does not exist") {
+	if code := rh.run("system", "dial-stdio"); code != 125 || !strings.Contains(rh.errs(), "sandpitd-remote.sock: the socket does not exist") {
 		t.Errorf("remote socket: exit %d\n%s", code, rh.errs())
 	}
 	if err := os.MkdirAll(rh.paths.ConfigDir, 0o700); err != nil {
@@ -71,7 +71,7 @@ func TestDialStdioRefuses(t *testing.T) {
 	sock := filepath.Join(rh.fake.dir, "none.sock")
 	code := rh.run("system", "dial-stdio", "--socket", sock)
 	lines := strings.Split(strings.TrimSpace(rh.errs()), "\n")
-	if code != 1 || len(lines) != 1 || !strings.Contains(lines[0], noDaemonMessage+" ("+sock+": the socket does not exist); start it with: sandpit daemon start") {
+	if code != 125 || len(lines) != 1 || !strings.Contains(lines[0], noDaemonMessage+" ("+sock+": the socket does not exist); start it with: sandpit daemon start") {
 		t.Errorf("no daemon: exit %d\n%s", code, rh.errs())
 	}
 	if code := rh.run("system", "dial-stdio", "extra"); code != 125 {

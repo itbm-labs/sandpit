@@ -24,6 +24,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/hosttz"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/mirror"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
@@ -94,6 +95,13 @@ type entry struct {
 	rt    *runtime
 	execs map[string]*execEntry
 	gone  bool
+	// terminal is the terminal of the agent session (terminal.go), or nil.
+	// It is guarded by manager.mu, and nobody changes the map.
+	terminal map[string]string
+	// agentCmd is the command of the last start of the agent session with
+	// the arguments of one run (agentrun.go), or nil. It is guarded by
+	// manager.mu, and nobody changes the slice.
+	agentCmd []string
 
 	usage   int64
 	usageAt time.Time
@@ -182,6 +190,8 @@ type manager struct {
 	fsrc fsevents.Source
 	// oauth is Options.OAuth (oauthfiles.go), or nil.
 	oauth OAuthHooks
+	// mcpServers is Options.MCPServers.
+	mcpServers func(sandbox, agent string) bool
 	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
 	oauthAll func() []string
 	// mirror is Options.Mirror (lifecycle.go), or nil.
@@ -240,7 +250,14 @@ type manager struct {
 	backoffMax     time.Duration
 	uid, gid       int
 	gitIdentity    func(context.Context) (string, string)
+	timeZone       func() string
 	createWorktree func(ctx context.Context, repo, branch string) (string, error)
+	// homeFolders returns the home folders of the check for sensitive
+	// folders (sensitive.go).
+	homeFolders func(p string) []string
+	// userHome returns the home folder with the configuration of the user
+	// for the agents (agentconfig.go).
+	userHome func() (string, error)
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
 	protected []string
@@ -292,6 +309,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		signConfirmer:  opts.SignConfirmer,
 		fsrc:           opts.FileEvents,
 		oauth:          opts.OAuth,
+		mcpServers:     opts.MCPServers,
 		oauthAll:       opts.OAuthPlaceholders,
 		mirror:         opts.Mirror,
 		byID:           map[string]*entry{},
@@ -307,7 +325,10 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
 		gitIdentity:    workspace.GitIdentity,
+		timeZone:       hosttz.Name,
 		createWorktree: workspace.CreateWorktree,
+		homeFolders:    workspace.HomeFolders,
+		userHome:       os.UserHomeDir,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskspace.Free,
 		layers:         agentlayer.New(nil),
@@ -955,8 +976,9 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	sb, ag := m.snapshot(e)
+	sb, _ := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
+	m.fillAgentConfig(sb)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
@@ -965,7 +987,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		// same time.
 		u := make(chan hostUse, 1)
 		go func() { u <- m.helperUsage(ctx, e) }()
-		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
+		sb.AgentSession = m.agentStatus(ctx, e, sb)
 		sb.setHostUse(<-u)
 	}
 	sb.PortStatus = m.portStatus(e)
@@ -1092,6 +1114,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	for _, e := range es {
 		sb, _ := m.snapshot(e)
 		sb.DiskUsage = m.usageFor(ctx, e, false)
+		m.fillAgentConfig(sb)
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}

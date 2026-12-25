@@ -58,11 +58,10 @@ class SystemInfo:
         features (list[str] | Unset): The names of the functions that a client can look for before it
             uses them. A daemon that does not have a function leaves its
             name out, and an old daemon does not send the field.
-            `official-templates`: the daemon makes the official agent
-            templates. `agent-versions`: the daemon has the operations
-            `listAgents` and `updateAgent`. `base-templates`: the daemon
-            knows the short names `slim`, `docker` and `full` of the base
-            templates.
+            `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+            and `headless`, and a create and a start have `start_agent`.
+            `sensitive-folders`: a create has `allow_sensitive_folders`.
+            `agent-config`: a create has `agent_config`.
     """
 
     version: str

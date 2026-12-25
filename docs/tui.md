@@ -115,6 +115,7 @@ tells why.
 | --- | --- |
 | `Enter` | Show the details of the selected sandbox. |
 | `a` | Attach to the agent session of the selected sandbox. |
+| `c` | Attach too, but an agent that does not run goes on with its last conversation. See [Continue the last conversation](agents.md#continue-the-last-conversation). |
 | `t` | Open a login shell in the selected sandbox. |
 | `e` | Open the selected sandbox in VS Code or Cursor, as `sandpit editor open` does. See [Open a sandbox in an editor](#open-a-sandbox-in-an-editor). |
 | `s` | Start the selected sandbox. |
@@ -125,8 +126,8 @@ tells why.
 
 The details of a sandbox have three parts:
 
-- Info: the settings and the state of the sandbox. The keys `a`, `t`, `s`
-  and `S` work as in the Sandboxes tab.
+- Info: the settings and the state of the sandbox. The keys `a`, `c`,
+  `t`, `s` and `S` work as in the Sandboxes tab.
 - Network: the network log of the sandbox. The keys of the Network tab work
   here.
 - Ports: the published ports of the sandbox.
@@ -137,8 +138,8 @@ The details of a sandbox have three parts:
 ### Attach to a sandbox
 
 1. In the Sandboxes tab, select the sandbox.
-2. Press `a` to attach to the agent session. To open a login shell, press
-   `t`.
+2. Press `a` to attach to the agent session. If the agent ended and you
+   want its last conversation, press `c`. To open a login shell, press `t`.
 3. Use the session.
 4. To go back to the dashboard, press `Ctrl-P Ctrl-Q`.
 

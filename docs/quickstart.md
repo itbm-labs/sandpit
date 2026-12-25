@@ -82,10 +82,14 @@ placeholder tokens.
 | --- | --- | --- |
 | Claude Code | A Claude account | `sandpit secret login anthropic` |
 | Codex | A ChatGPT account | `sandpit secret login openai` |
-| Gemini CLI | A Google account | `sandpit secret login google` |
+| Gemini CLI | A Google account with a Gemini Code Assist Standard or Enterprise licence | `sandpit secret login google` |
 
 - A login replaces the secret of the service in the same scope, also an
   API key.
+- Gemini CLI does not work with the free plan of Google, Google AI Pro or
+  Google AI Ultra. With such an account, set a paid API key:
+  `sandpit secret set google`. See
+  [Google accounts and Gemini CLI](credentials.md#google-accounts-and-gemini-cli).
 - In an SSH session, or on Linux with no display, the CLI shows a URL.
   Open the URL in a browser on any computer. For `anthropic` and `google`,
   paste the code of the page when the CLI asks for it. For `openai`, type
@@ -118,16 +122,24 @@ sandboxes. See [OAuth logins](credentials.md#oauth-logins).
 
 The command does these steps:
 
-1. The first time, the daemon makes the official Claude Code template on
+1. When the host has no credential for the agent, it asks you to log in or
+   to set a key. See
+   [A new sandbox with no credential](credentials.md#a-new-sandbox-with-no-credential).
+2. When you have your own instructions, skills or commands for Claude Code
+   on the host, for example `~/.claude/CLAUDE.md`, it asks one time if the
+   sandboxes can have a read-only copy. See
+   [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+3. The first time, the daemon makes the official Claude Code template on
    your computer. It downloads the published base template `docker`, and adds
    Claude Code from the npm registry: about 440 MB in total for x86-64. This
    happens once for each Sandpit version. See
    [Agent templates on first use](templates.md#agent-templates-on-first-use).
    To use the newest version of an agent, see
    [Agent versions](templates.md#agent-versions).
-2. It makes the sandbox `claude-my-app` for this folder and this agent.
-3. It mounts `~/src/my-app` in the sandbox at the same path.
-4. It starts Claude Code in that folder and attaches your terminal.
+4. It makes the sandbox `claude-my-app` for this folder and this agent.
+5. It mounts `~/src/my-app` in the sandbox at the same path.
+6. It starts Claude Code in that folder and attaches your terminal. The first
+   screen of Claude Code is its input prompt: type your task.
 
 The sandbox has Git, GitHub CLI, Node.js, Python and its own private Docker
 Engine: `docker build`, `docker run` and `docker compose` work with no
@@ -148,8 +160,11 @@ To cancel the create of the sandbox, press Ctrl-C before the agent starts.
 The daemon then removes the new sandbox.
 
 To detach your terminal, press Ctrl-P, then Ctrl-Q. The agent continues to
-run. When the agent exits, `sandpit run` stops with the exit code of the
-agent.
+run. To attach again, use the same `sandpit run claude` in the same folder.
+
+When the agent ends, for example with `/exit` in Claude Code, `sandpit run`
+returns the exit code of the agent. The sandbox still runs. The last line
+shows the command that stops it.
 
 ## Watch the network traffic
 
@@ -207,12 +222,15 @@ The shell runs as the `agent` user, in the same sandbox as the agent. The
    $ sandpit ls --all
    ```
 
-3. Start the agent again. Run the command in the same folder:
+3. Start the agent again, and go on with your last conversation. Run the
+   command in the same folder:
 
    ```console
    $ cd ~/src/my-app
-   $ sandpit run claude
+   $ sandpit run claude --continue
    ```
+
+   With no `--continue`, the agent starts a new conversation.
 
 `sandpit run` uses the existing sandbox for this folder and this agent. The
 sandbox keeps its disk: the packages that you installed and the files
@@ -236,14 +254,17 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | Task | Command |
 | --- | --- |
 | Start Codex | `sandpit secret set openai` or `sandpit secret login openai`, then `sandpit run codex` |
-| Start Gemini CLI | `sandpit secret set google` or `sandpit secret login google`, then `sandpit run gemini` |
+| Start Gemini CLI | `sandpit secret set google` with a paid API key, or `sandpit secret login google` with a [Gemini Code Assist licence](credentials.md#google-accounts-and-gemini-cli), then `sandpit run gemini` |
 | Start Copilot CLI | `sandpit secret set copilot`, then `sandpit run copilot` |
 | Start OpenCode | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run opencode` |
 | Start Kiro CLI | `sandpit secret set kiro`, `sandpit policy allow network prod.download.cli.kiro.dev:443` for the first build, then `sandpit run kiro` |
 | Start Docker Agent | Set the secret of a model provider, for example `sandpit secret set openai`, then `sandpit run docker-agent` |
 | Start a shell with no agent | `sandpit run shell` |
 | Start in the background | `sandpit run claude --detach`, then `sandpit attach claude-my-app` |
-| Give arguments to the agent | `sandpit run claude -- --continue` |
+| Continue the last conversation | `sandpit run claude --continue` |
+| Give the agent one task with no terminal | `sandpit run claude --prompt "fix the failing test"` |
+| Give arguments to the agent, for this run only | `sandpit run claude -- --verbose` |
+| Give the sandbox your own instructions, skills and commands | `sandpit run claude --agent-config` |
 | Use another folder | `sandpit run claude ~/src/other-app` |
 | Use no host folder | `sandpit run claude --mode mountless` |
 | Keep the repository read-only, and fetch the commits of the agent | `sandpit run claude --mode clone`, then `git fetch sandpit-NAME` on the host (see [Clone mode](workspaces.md#clone-mode)) |
@@ -254,9 +275,11 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | Watch all sandboxes in a terminal dashboard | `sandpit tui` (see [The terminal dashboard](tui.md)) |
 | Open the sandbox in VS Code or Cursor | `sandpit editor open claude-my-app` (see [Editors](editors.md)) |
 
-The options that change a sandbox, and the arguments after `--`, apply only
-when `sandpit run` makes a new sandbox. If the sandbox exists, the command
-shows a warning. Remove the sandbox first to change them.
+The options that change a sandbox apply only when `sandpit run` makes a new
+sandbox. If the sandbox exists, the command shows a warning. Remove the
+sandbox first to change them. `--continue`, `--prompt` and the arguments
+after `--` belong to one run, so they work with each sandbox. See
+[Agents](agents.md).
 
 ## Open a server of the sandbox on the host
 

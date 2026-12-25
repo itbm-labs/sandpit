@@ -24,10 +24,13 @@ from .bundle_source import BundleSource
 from .client_access import ClientAccess
 from .client_access_transport import ClientAccessTransport
 from .clone_info import CloneInfo
+from .credential_sandbox import CredentialSandbox
+from .credential_sandbox_restart import CredentialSandboxRestart
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
 from .daemon_settings_update import DaemonSettingsUpdate
+from .daemon_settings_update_agent_config import DaemonSettingsUpdateAgentConfig
 from .disk_usage import DiskUsage
 from .display_size import DisplaySize
 from .driver_plugin import DriverPlugin
@@ -247,10 +250,13 @@ __all__ = (
     "ClientAccess",
     "ClientAccessTransport",
     "CloneInfo",
+    "CredentialSandbox",
+    "CredentialSandboxRestart",
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
     "DaemonSettingsUpdate",
+    "DaemonSettingsUpdateAgentConfig",
     "DiskUsage",
     "DisplaySize",
     "DriverPlugin",

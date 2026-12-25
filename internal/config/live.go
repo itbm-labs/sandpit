@@ -35,16 +35,18 @@ import (
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
-//     reads file_events.enabled, file_events.max_watches,
-//     oauth.browser_shim, mirror.enabled and mcp.gateway when a sandbox
-//     starts. A running sandbox keeps the values of its start.
+//     reads host_time_zone, agent_setup, agent_config,
+//     file_events.enabled, file_events.max_watches, oauth.browser_shim,
+//     mirror.enabled and mcp.gateway when a sandbox starts. A running
+//     sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
 //     remote.tls keys and drivers.plugins) only when it starts. The
 //     daemon log tells when a reload changes one of them.
 //
-// SetApprovals, SetDefaults, SetMCPGateway and SetAgentVersion change the
-// file and reload it. They keep the comments and the other keys of the file.
+// SetApprovals, SetDefaults, SetMCPGateway, SetAgentVersion and
+// SetAgentConfig change the file and reload it. They keep the comments and
+// the other keys of the file.
 type Live struct {
 	path string
 	// wmu orders Reload and the Set methods: each holds it from
@@ -114,6 +116,21 @@ func (l *Live) SetMCPGateway(enabled bool) error {
 			*v = emptyMap(v)
 		}
 		setScalar(v, "gateway", fmt.Sprint(enabled), "!!bool")
+		return nil
+	})
+}
+
+// SetAgentConfig writes agent_config to the file and reloads it, as
+// SetMCPGateway does. A change applies at the next start of a sandbox.
+func (l *Live) SetAgentConfig(v string) error {
+	if v == "" {
+		return errors.New("agent_config needs a value")
+	}
+	if err := validateAgentConfig(v); err != nil {
+		return err
+	}
+	return l.write(func(root *yaml.Node) error {
+		setScalar(root, "agent_config", v, "!!str")
 		return nil
 	})
 }

@@ -44,6 +44,13 @@ RUN set -eux; \
     grep -qF "${CODEX_VERSION}" "${tmp}/version"; \
     rm -rf "${tmp}"
 
+# The system configuration of Codex: no refresh of the model list with an API
+# key (see config.toml). COPY also gives its mode to a folder that it makes.
+# The agent user cannot open a folder with the mode 0644, so the folder comes
+# first.
+RUN install -d -m 0755 /etc/codex
+COPY --chmod=0644 config.toml /etc/codex/config.toml
+
 # The sandbox is the isolation boundary, so Codex runs with no approval
 # prompts and with its own sandbox off. The rules allow the API host of an
 # API key, and the hosts of a ChatGPT login (OAuth): the authorize and

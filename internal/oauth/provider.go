@@ -113,8 +113,12 @@ type Provider struct {
 	TokenEncoding string
 	// RefreshEncoding is the encoding of a refresh request.
 	RefreshEncoding string
-	// Scopes are the scopes that the agent asks for at a login.
+	// Scopes are the scopes that the agent asks for at a login. A login on
+	// the host asks for the same scopes.
 	Scopes []string
+	// GuestScopes are more scopes that the agent can ask for at a login in
+	// the sandbox. A login on the host does not ask for them.
+	GuestScopes []string
 	// RefreshScopes are the scopes of a refresh request when the record
 	// has no scopes. When RefreshScopes is nil, a refresh request has no
 	// scope parameter.
@@ -204,6 +208,15 @@ var builtinProviders = []Provider{
 			"org:create_api_key", "user:profile", "user:inference",
 			"user:sessions:claude_code", "user:mcp_servers", "user:file_upload",
 			"user:plugins", "user:privacy_consents:write",
+		},
+		// Claude Code asks for org:desktop_config at each login. The scope
+		// gives the settings of an organization that uses Claude with
+		// another provider, for example Amazon Bedrock. Sandpit does not use
+		// these settings, so a login on the host does not ask for it. The
+		// other two scopes are in the scope list of Claude Code, but its
+		// login does not ask for them now.
+		GuestScopes: []string{
+			"org:desktop_config", "user:projects:read", "user:projects:write",
 		},
 		RefreshScopes: []string{
 			"user:profile", "user:inference", "user:sessions:claude_code",
@@ -391,6 +404,7 @@ func (p Provider) Clone() Provider {
 	}
 	p.TokenURLs = slices.Clone(p.TokenURLs)
 	p.Scopes = slices.Clone(p.Scopes)
+	p.GuestScopes = slices.Clone(p.GuestScopes)
 	p.RefreshScopes = slices.Clone(p.RefreshScopes)
 	p.RedirectPaths = slices.Clone(p.RedirectPaths)
 	p.LoopbackPorts = slices.Clone(p.LoopbackPorts)
@@ -463,7 +477,7 @@ func (p Provider) Validate() error {
 	if len(p.Scopes) == 0 {
 		return bad("scope list", errors.New("is empty"))
 	}
-	for _, s := range append(slices.Clone(p.Scopes), p.RefreshScopes...) {
+	for _, s := range slices.Concat(p.Scopes, p.GuestScopes, p.RefreshScopes) {
 		if s == "" || !visibleASCII(s) {
 			return bad("scope", errors.New("must be visible ASCII and not empty"))
 		}

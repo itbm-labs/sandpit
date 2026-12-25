@@ -2,9 +2,12 @@ package agents
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"path"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -66,6 +69,9 @@ func TestBuiltin(t *testing.T) {
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:         claudeMCP,
+		Setup:       claudeSetup,
+		Resume:      claudeResume,
+		UserConfig:  claudeConfig,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -108,6 +114,8 @@ func TestBuiltin(t *testing.T) {
 		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
 		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
 		MCP:         copilotMCP,
+		Resume:      copilotResume,
+		UserConfig:  copilotConfig,
 		available:   true,
 	}
 	if !sameAgent(copilot, wantCopilot) {
@@ -126,9 +134,11 @@ func TestBuiltin(t *testing.T) {
 			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
 			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
 		},
-		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-		MCP:       opencodeMCP,
-		available: true,
+		Env:        map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		MCP:        opencodeMCP,
+		Resume:     opencodeResume,
+		UserConfig: opencodeConfig,
+		available:  true,
 	}
 	if !sameAgent(opencode, wantOpencode) {
 		t.Errorf("opencode = %+v", opencode)
@@ -146,9 +156,12 @@ func TestBuiltin(t *testing.T) {
 			"runtime.us-east-1.kiro.dev:443", "runtime.eu-central-1.kiro.dev:443",
 			"management.us-east-1.kiro.dev:443", "management.eu-central-1.kiro.dev:443",
 		},
-		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		MCP:       kiroMCP,
-		available: true,
+		Env:        map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		MCP:        kiroMCP,
+		Setup:      kiroSetup,
+		Resume:     kiroResume,
+		UserConfig: kiroConfig,
+		available:  true,
 	}
 	if !sameAgent(kiro, wantKiro) {
 		t.Errorf("kiro = %+v", kiro)
@@ -159,6 +172,8 @@ func TestBuiltin(t *testing.T) {
 		Description: dockerAgent.Description,
 		Template:    mustRef(t, "docker-agent"),
 		Command:     []string{"docker-agent", "run", "--yolo", "/etc/docker-agent/sandpit.yaml"},
+		Resume:      dockerAgentResume,
+		UserConfig:  dockerAgentConfig,
 		Prompt:      []string{"docker-agent", "run", "--exec", "--yolo", "--last", "/etc/docker-agent/sandpit.yaml", PromptPlaceholder},
 		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
 		Rules: []string{
@@ -208,16 +223,26 @@ func TestBuiltin(t *testing.T) {
 
 // sameAgent tells if two adapters are equal. reflect.DeepEqual is false
 // for two func values that are not nil, so the OAuth adapters compare by
-// their service and by the address of their Files function, and the MCP
-// adapters by their files.
+// their service and by the address of their Files function, the MCP
+// adapters by their files, and the resume adapters by their commands.
 func sameAgent(a, b Agent) bool {
 	oa, ob := a.OAuth, b.OAuth
 	ma, mb := a.MCPFiles("http://mcp.test:1/mcp", "t"), b.MCPFiles("http://mcp.test:1/mcp", "t")
 	if (a.MCP == nil) != (b.MCP == nil) || !reflect.DeepEqual(ma, mb) {
 		return false
 	}
+	if (a.Setup == nil) != (b.Setup == nil) ||
+		(a.Setup != nil && reflect.ValueOf(a.Setup.Files).Pointer() != reflect.ValueOf(b.Setup.Files).Pointer()) {
+		return false
+	}
 	a.OAuth, b.OAuth = nil, nil
 	a.MCP, b.MCP = nil, nil
+	a.Setup, b.Setup = nil, nil
+	ra, rb := a.Resume, b.Resume
+	if (ra == nil) != (rb == nil) || ra != nil && (!reflect.DeepEqual(ra.Args, rb.Args) || !reflect.DeepEqual(ra.Prompt, rb.Prompt)) {
+		return false
+	}
+	a.Resume, b.Resume = nil, nil
 	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
 		return false
 	}
@@ -517,5 +542,20 @@ func TestDockerAgentFile(t *testing.T) {
 	// The file holds no token: the guest token is only in the variable.
 	if strings.Contains(df, "MCP_SENTINEL_TOKEN_NAME=") || strings.Contains(df, "ENV MCP_") {
 		t.Error("the Dockerfile sets an MCP variable")
+	}
+}
+
+// The arguments of a run of the shell agent go to the shell:
+// sandpit run shell -- -c 'make test'.
+func TestShellCommandArguments(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the command is for the guest")
+	}
+	cmd := append(ShellCommand(), "-c", `printf '%s|' "$0" "$@"`, "name", "a b", "$c")
+	c := exec.Command(cmd[0], cmd[1:]...)
+	c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	out, err := c.Output()
+	if err != nil || !strings.HasSuffix(string(out), "name|a b|$c|") {
+		t.Errorf("%q: got %q, %v", cmd, out, err)
 	}
 }

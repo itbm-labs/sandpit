@@ -250,6 +250,44 @@ export interface CloneInfo {
 }
 
 /**
+ * CredentialSandbox A running sandbox that uses a credential that changed. The gateway
+ * uses a new value at once. A credential that is new for the sandbox
+ * also needs guest variables or credential files. The daemon gives
+ * them to the sandbox, and each process that starts later has them.
+ */
+export interface CredentialSandbox {
+    "name": string;
+
+    /**
+     * Restart `none`: the agent can use the credential now. `agent`: the agent
+     * runs since before the change. End the agent and start it again:
+     * the sandbox can run on. `sandbox`: only the next start of the
+     * sandbox gives the credential to the agent.
+     */
+    "restart": CredentialSandboxRestart;
+}
+
+/**
+ * CredentialSandboxRestart `none`: the agent can use the credential now. `agent`: the agent
+ * runs since before the change. End the agent and start it again:
+ * the sandbox can run on. `sandbox`: only the next start of the
+ * sandbox gives the credential to the agent.
+ */
+export enum CredentialSandboxRestart {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for CredentialSandboxRestart.
+     */
+    CredentialRestartAgent = "agent",
+    CredentialRestartNone = "none",
+    CredentialRestartSandbox = "sandbox",
+};
+
+/**
  * CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
  * with the value only in requests to `host`, in headers, in the query
  * and in the body. The placeholder in a request to another host is a
@@ -278,6 +316,13 @@ export interface CustomSecretSpec {
  * DaemonSettings The settings of new sandboxes.
  */
 export interface DaemonSettings {
+    /**
+     * AgentConfig `share` when the sandboxes get the configuration files of the
+     * user for the agent (`agent_config`), else `off`. Not set when the
+     * settings file has no value, which means `off`.
+     */
+    "agent_config"?: string | null;
+
     /**
      * Agents The template of each agent that the settings change (`agents`): agent name to template reference.
      */
@@ -310,6 +355,11 @@ export interface DaemonSettings {
  */
 export interface DaemonSettingsUpdate {
     /**
+     * AgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+     */
+    "agent_config"?: DaemonSettingsUpdateAgentConfig | null;
+
+    /**
      * Backend The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
      */
     "backend"?: string | null;
@@ -322,35 +372,32 @@ export interface DaemonSettingsUpdate {
 }
 
 /**
+ * DaemonSettingsUpdateAgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+ */
+export enum DaemonSettingsUpdateAgentConfig {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DaemonSettingsUpdateAgentConfig.
+     */
+    Off = "off",
+    Share = "share",
+};
+
+/**
  * DiskUsage defines model for DiskUsage.
  */
 export interface DiskUsage {
-    /**
-     * LeftoverBytes The files in the template store that no template uses, for example
-     * from a pull that stopped. `templates_bytes` includes them.
-     * `POST /v1/templates/prune` removes them. Not set while a pull
-     * runs, because the files can be of that pull.
-     */
-    "leftover_bytes"?: number | null;
-
     /**
      * MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
      */
     "mirror_bytes"?: number | null;
     "sandboxes": SandboxUsage[] | null;
-
-    /**
-     * Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
-     * includes the downloaded layers and the kits.
-     */
-    "templates"?: Template[] | null;
     "templates_bytes": number;
     "total_bytes": number;
-
-    /**
-     * Volumes The volumes of kits. `total_bytes` includes them.
-     */
-    "volumes"?: VolumeUsage[] | null;
 }
 
 /**
@@ -442,6 +489,11 @@ export interface Error {
      *   the operation needs.
      * - `display_off`: the sandbox has no display. The display is
      *   fixed at create.
+     * - `sensitive_folder`: the workspace or a mount is the home folder
+     *   of the user, holds it, or has keys or logins. The message
+     *   names what an agent can read there.
+     * - `agent_running`: the agent session runs already, so a request
+     *   cannot give it arguments.
      */
     "reason"?: string | null;
 }
@@ -948,34 +1000,6 @@ export interface KitWidening {
 }
 
 /**
- * MemoryKill The processes in a running sandbox that the kernel of the host
- * stopped because of the memory, since the sandbox started. The sandbox
- * continues to run. Only the gVisor backend can tell it. Not set when
- * there is no such process. When the kernel stops the sandbox itself,
- * see `stop_reason`.
- */
-export interface MemoryKill {
-    /**
-     * At The time of the last one.
-     */
-    "at": string;
-
-    /**
-     * Count The number of processes.
-     */
-    "count": number;
-
-    /**
-     * Reason Why the kernel stopped the processes. A later version can have
-     * more reasons.
-     * 
-     * - `memory-limit`: the sandbox needed more than its memory limit.
-     * - `host-memory`: the host had no free memory.
-     */
-    "reason": string;
-}
-
-/**
  * MirrorInfo The pull-through registry mirror of the daemon.
  */
 export interface MirrorInfo {
@@ -1010,7 +1034,8 @@ export interface MirrorInfo {
  */
 export interface Mount {
     /**
-     * Destination Absolute guest path.
+     * Destination Absolute guest path. In a create request, a path that starts
+     * with `~/` is in the home folder of the sandbox user.
      */
     "destination": string;
     "read_only"?: boolean | null;
@@ -1140,7 +1165,6 @@ export enum OperationKind {
     OperationKindSandboxImport = "sandbox.import",
     OperationKindSandboxRecreate = "sandbox.recreate",
     OperationKindSandboxRemove = "sandbox.remove",
-    OperationKindSandboxRestart = "sandbox.restart",
     OperationKindSandboxStart = "sandbox.start",
     OperationKindSandboxStop = "sandbox.stop",
     OperationKindSecretLogin = "secret.login",
@@ -1746,25 +1770,6 @@ export interface Resources {
 }
 
 /**
- * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
- * example after a restart of the computer. `no`: the sandbox stays
- * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
- * before and nobody stopped it.
- */
-export enum RestartPolicy {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    /**
-     * Defines values for RestartPolicy.
-     */
-    RestartNo = "no",
-    RestartUnlessStopped = "unless-stopped",
-};
-
-/**
  * ReviewApply defines model for ReviewApply.
  */
 export interface ReviewApply {
@@ -2225,12 +2230,17 @@ export interface SSHSignRequest {
  */
 export interface Sandbox {
     "agent": string;
-    "agent_session"?: AgentSession | null;
 
     /**
-     * AutoRemove The daemon removes the sandbox when it stops.
+     * AgentArgs The arguments that the sandbox keeps for each start of the agent.
      */
-    "auto_remove"?: boolean | null;
+    "agent_args"?: string[] | null;
+
+    /**
+     * AgentConfig True when the sandbox gets the configuration files of the user for the agent at its next start.
+     */
+    "agent_config"?: boolean | null;
+    "agent_session"?: AgentSession | null;
     "backend": string;
 
     /**
@@ -2244,14 +2254,6 @@ export interface Sandbox {
      */
     "cpu_usage_ns"?: number | null;
     "created_at": string;
-
-    /**
-     * DiskStopBytes Set only for a running sandbox that started above its disk limit.
-     * The daemon stops the sandbox when the disk uses more than this
-     * number of bytes. Delete files in the sandbox, or copy your work
-     * out of it.
-     */
-    "disk_stop_bytes"?: number | null;
     "disk_usage_bytes"?: number | null;
 
     /**
@@ -2265,11 +2267,6 @@ export interface Sandbox {
      */
     "helper"?: SandboxHelper | null;
     "id": string;
-
-    /**
-     * IdleTimeoutSeconds The daemon stops the sandbox when nobody uses it for this time. Not set when the idle timeout is off.
-     */
-    "idle_timeout_seconds"?: number | null;
 
     /**
      * Kit The kits of a sandbox. Set only for a sandbox with kits.
@@ -2286,13 +2283,6 @@ export interface Sandbox {
     "labels"?: { [_ in string]?: string } | null;
 
     /**
-     * LastUsedAt The last time that somebody or the agent used the sandbox. The
-     * daemon measures it about each 30 seconds. Not set for a sandbox
-     * that never ran.
-     */
-    "last_used_at"?: string | null;
-
-    /**
      * Limited Features that work only partly in this sandbox:
      * 
      * - `docker`: the Docker Engine runs with extra settings of the
@@ -2304,15 +2294,6 @@ export interface Sandbox {
      *   the guest.
      */
     "limited"?: string[] | null;
-
-    /**
-     * MemoryKill The processes in a running sandbox that the kernel of the host
-     * stopped because of the memory, since the sandbox started. The sandbox
-     * continues to run. Only the gVisor backend can tell it. Not set when
-     * there is no such process. When the kernel stops the sandbox itself,
-     * see `stop_reason`.
-     */
-    "memory_kill"?: MemoryKill | null;
 
     /**
      * MemoryUsageBytes The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
@@ -2352,37 +2333,10 @@ export interface Sandbox {
     "name": string;
 
     /**
-     * NetworkReceivedBytes The bytes that the sandbox received from the network since the
-     * daemon connected to this run. Not set for a sandbox that does not
-     * run.
-     */
-    "network_received_bytes"?: number | null;
-
-    /**
-     * NetworkSentBytes The bytes that the sandbox sent, as `network_received_bytes`.
-     */
-    "network_sent_bytes"?: number | null;
-
-    /**
-     * Pending Settings of an update that wait for the next start of the sandbox. A
-     * field that is not set does not change. `resources` has only the limits
-     * that change. `mounts` and `shadows` have the full new lists.
-     */
-    "pending"?: SandboxPending | null;
-
-    /**
      * Ports The published ports of the sandbox, with their live state.
      */
     "ports"?: Port[] | null;
     "resources": Resources;
-
-    /**
-     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
-     * example after a restart of the computer. `no`: the sandbox stays
-     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
-     * before and nobody stopped it.
-     */
-    "restart_policy"?: RestartPolicy | null;
 
     /**
      * Review The state of a sandbox in review mode. Set only in `review` mode.
@@ -2403,22 +2357,6 @@ export interface Sandbox {
     "ssh_agent"?: SSHAgentConfig | null;
     "started_at": string | null;
     "state": SandboxState;
-
-    /**
-     * StopReason Why the sandbox stopped, when no user stopped it. It is also
-     * there while the daemon stops the sandbox. `error` has the text
-     * for the user. A later version can have more reasons.
-     * 
-     * - `disk-limit`: the disk used more than its limit, and the
-     *   daemon stopped the sandbox.
-     * - `memory-limit`: the sandbox needed more than its memory limit,
-     *   and the kernel of the host stopped it.
-     * - `host-memory`: the host had no free memory, and its kernel
-     *   stopped the sandbox.
-     * - `idle-timeout`: nobody used the sandbox for its idle timeout,
-     *   and the daemon stopped it.
-     */
-    "stop_reason"?: string | null;
     "template": TemplateRef;
     "warnings"?: string[] | null;
 
@@ -2441,16 +2379,29 @@ export interface SandboxCreate {
      * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
      */
     "agent": string;
+
+    /**
+     * AgentArgs Arguments for the command of the agent at each start. The sandbox
+     * keeps them. For the arguments of one run, use `agent_args` of
+     * `createExec`.
+     */
     "agent_args"?: string[] | null;
 
     /**
-     * AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
-     * the idle timeout, and when the agent ends. It stays when it stopped
-     * because of an error, and when it has changes of review mode that
-     * are not applied. It does not work with the restart policy
-     * `unless-stopped`.
+     * AgentConfig Share the configuration files of the user for the agent with the
+     * sandbox, read-only: the instructions, the skills, the commands
+     * and the subagents. Never a login, a hook, a plug-in or an MCP
+     * server. The default comes from the setting `agent_config`.
      */
-    "auto_remove"?: boolean | null;
+    "agent_config"?: boolean | null;
+
+    /**
+     * AllowSensitiveFolders Accept a workspace or a mount that is the home folder of the
+     * user, that holds it, or that has keys or logins. Without it,
+     * such a create gives `forbidden` with the reason
+     * `sensitive_folder`. The default is false.
+     */
+    "allow_sensitive_folders"?: boolean | null;
 
     /**
      * Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -2466,12 +2417,6 @@ export interface SandboxCreate {
      */
     "display"?: DisplaySize | null;
     "env"?: { [_ in string]?: string } | null;
-
-    /**
-     * IdleTimeoutSeconds Stop the sandbox when nobody uses it for this time. 0, the
-     * default, turns it off. The smallest time is 60 seconds.
-     */
-    "idle_timeout_seconds"?: number | null;
 
     /**
      * KitOptions Host values for some kit capabilities. Each host path needs the
@@ -2544,14 +2489,6 @@ export interface SandboxCreate {
     "resources"?: Resources | null;
 
     /**
-     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
-     * example after a restart of the computer. `no`: the sandbox stays
-     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
-     * before and nobody stopped it.
-     */
-    "restart_policy"?: RestartPolicy | null;
-
-    /**
      * Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
      */
     "shadows"?: string[] | null;
@@ -2563,6 +2500,14 @@ export interface SandboxCreate {
      */
     "ssh_agent"?: SSHAgentConfig | null;
     "start"?: boolean | null;
+
+    /**
+     * StartAgent False starts the sandbox with no agent session. `createExec`
+     * with `agent` starts the session later, for example with
+     * `agent_args` or `resume`. The next start of the sandbox starts
+     * the agent again. The default is true.
+     */
+    "start_agent"?: boolean | null;
 
     /**
      * Template Template image reference. The default comes from the agent.
@@ -2702,21 +2647,6 @@ export interface SandboxKitSummary {
 }
 
 /**
- * SandboxPending Settings of an update that wait for the next start of the sandbox. A
- * field that is not set does not change. `resources` has only the limits
- * that change. `mounts` and `shadows` have the full new lists.
- */
-export interface SandboxPending {
-    /**
-     * Env The names of the environment variables that change. The values never show.
-     */
-    "env"?: string[] | null;
-    "mounts"?: Mount[] | null;
-    "resources"?: Resources | null;
-    "shadows"?: string[] | null;
-}
-
-/**
  * SandboxState defines model for SandboxState.
  */
 export enum SandboxState {
@@ -2743,14 +2673,7 @@ export enum SandboxState {
 export interface SandboxUsage {
     "bytes": number;
     "id": string;
-    "last_used_at"?: string | null;
-
-    /**
-     * LimitBytes The disk limit of the sandbox.
-     */
-    "limit_bytes"?: number | null;
     "name": string;
-    "state"?: SandboxState | null;
 }
 
 /**
@@ -2774,6 +2697,11 @@ export interface Secret {
      * Oauth The OAuth record of a secret. The tokens stay on the host, and no field has a token.
      */
     "oauth"?: SecretOAuth | null;
+
+    /**
+     * Sandboxes The running sandboxes that use the secret, and what each of them needs. The answer of a `PUT` always has it.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
     "scope": string;
 
     /**
@@ -2877,6 +2805,11 @@ export interface SecretLogin {
     "redirect_uri"?: string | null;
 
     /**
+     * Sandboxes The running sandboxes that use the login, and what each of them needs. Set when the login is complete.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
+
+    /**
      * Scope `global`, or the name of a sandbox.
      */
     "scope": string;
@@ -2974,6 +2907,11 @@ export interface Service {
      */
     "login_methods"?: SecretLoginMethod[] | null;
     "name": string;
+
+    /**
+     * Phase The phase of the Sandpit plan that added the service.
+     */
+    "phase": number;
 }
 
 /**
@@ -2999,6 +2937,17 @@ export interface SystemInfo {
      */
     "daemon_id"?: string | null;
     "default_backend": string;
+
+    /**
+     * Features The names of the functions that a client can look for before it
+     * uses them. A daemon that does not have a function leaves its
+     * name out, and an old daemon does not send the field.
+     * `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+     * and `headless`, and a create and a start have `start_agent`.
+     * `sensitive-folders`: a create has `allow_sensitive_folders`.
+     * `agent-config`: a create has `agent_config`.
+     */
+    "features"?: string[] | null;
 
     /**
      * KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.
@@ -3231,15 +3180,6 @@ export enum VolumeStorage {
     VolumeStorageBlock = "block",
     VolumeStorageTmpfs = "tmpfs",
 };
-
-/**
- * VolumeUsage defines model for VolumeUsage.
- */
-export interface VolumeUsage {
-    "bytes": number;
-    "name": string;
-    "sandbox": string;
-}
 
 /**
  * WorkspaceMode `direct`, `mountless`, `clone` and `review` are available.

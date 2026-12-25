@@ -953,4 +953,17 @@ export interface TerminalInfo {
      * Stream is the name of the Wails stream to open for the session.
      */
     "stream": string;
+
+    /**
+     * Started tells that this call started the agent. It is false for a
+     * shell, for an agent that ran already and for a daemon of an earlier
+     * version.
+     */
+    "started": boolean;
+
+    /**
+     * Resumed tells that this call started the agent with its last
+     * conversation.
+     */
+    "resumed": boolean;
 }

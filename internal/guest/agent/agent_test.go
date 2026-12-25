@@ -748,6 +748,11 @@ func TestAgentSession(t *testing.T) {
 	if again.PID != st.PID {
 		t.Fatalf("start returned PID %d, want %d", again.PID, st.PID)
 	}
+	// A start of a new session does not get the one that runs.
+	fresh := guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, New: true, Argv: []string{"/bin/sh", "-c", "echo other; read x"}}
+	if resp, err := g.client.Call(fresh); err == nil || resp.Error != guestproto.ErrAgentRunning {
+		t.Fatalf("a new start of the running agent: %+v, %v", resp, err)
+	}
 	a.send(guestproto.FrameStdin, []byte("\n"))
 	if code := a.wait(); code != 7 {
 		t.Fatalf("exit code %d", code)
@@ -763,6 +768,50 @@ func TestAgentSession(t *testing.T) {
 	if runs := readTestFile(t, marker); runs != "run\nrun\n" {
 		t.Fatalf("runs %q", runs)
 	}
+	b.send(guestproto.FrameStdin, []byte("\n"))
+	b.wait()
+	// A start with a command is for this session only.
+	g.start(fresh)
+	c := g.attach(guestproto.AgentExecID)
+	c.waitFor("other")
+	c.send(guestproto.FrameStdin, []byte("\n"))
+	c.wait()
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID})
+	g.attach(guestproto.AgentExecID).waitFor("agent-up")
+}
+
+// TestTerminalOfSessions checks which terminal variables a session gets: the
+// agent session has the terminal of the start until a request gives another
+// one, and a command has only the terminal of its request.
+func TestTerminalOfSessions(t *testing.T) {
+	show := []string{"/bin/sh", "-c", `echo "[$COLORTERM][$TERM_PROGRAM]"`}
+	g := startGuest(t, guestproto.Config{
+		AgentAutostart: true,
+		AgentCommand:   show,
+		Env:            map[string]string{"TERM_PROGRAM": "mine"},
+		Terminal:       map[string]string{"COLORTERM": "boot", "TERM_PROGRAM": "boot"},
+	}, nil)
+	g.waitAgentSession()
+	want := func(id, out string) {
+		t.Helper()
+		a := g.attach(id)
+		if a.wait(); strings.TrimSpace(a.out.String()) != out {
+			t.Errorf("%s: output %q, want %q", id, a.out.String(), out)
+		}
+	}
+	want(guestproto.AgentExecID, "[boot][mine]")
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID})
+	want(guestproto.AgentExecID, "[boot][mine]")
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID, Terminal: map[string]string{"COLORTERM": "client"}})
+	want(guestproto.AgentExecID, "[client][mine]")
+
+	g.start(guestproto.Request{ExecID: "tty", Argv: show, TTY: true, User: execUser(), Terminal: map[string]string{"COLORTERM": "client"}})
+	want("tty", "[client][mine]")
+	// A command of a client that says nothing, for example an SSH session.
+	g.start(guestproto.Request{ExecID: "none", Argv: show, TTY: true, User: execUser()})
+	want("none", "[][mine]")
+	g.start(guestproto.Request{ExecID: "pipe", Argv: show, User: execUser(), Terminal: map[string]string{"COLORTERM": "client"}})
+	want("pipe", "[][mine]")
 }
 
 func TestShutdownStopsExecs(t *testing.T) {

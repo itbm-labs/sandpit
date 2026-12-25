@@ -509,7 +509,8 @@ func (m *manager) saveExcludes(sb *Sandbox, base *templates.Template, req SaveRe
 
 // saveScrubbers returns the scrubbers of the files that sandpit-init
 // writes: the Sandpit CA in the CA bundles, the host Git identity in the
-// .gitconfig files, and the registry mirror file.
+// .gitconfig files, the configuration of the user for the agent, and the
+// registry mirror file.
 func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Scrubber {
 	var der [][]byte
 	for rest := m.caPEM; ; {
@@ -533,7 +534,7 @@ func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Sc
 			}
 		}
 	}
-	return append(out, savelayer.MarkerFileScrubber(mirrorHostsFile, mirrorHostsMarker))
+	return append(out, agentConfigScrub(m.saveHomes(sb)), savelayer.MarkerFileScrubber(mirrorHostsFile, mirrorHostsMarker))
 }
 
 // saveScanner returns the scanner of the save of a sandbox. Its patterns

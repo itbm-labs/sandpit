@@ -782,8 +782,13 @@ $ sandpit template build -t claude-pg:1 .
 - The builder sandbox starts from the base template `docker`, or from your
   setting `templates.base_image`. It uses your network policy. The policy must
   allow the registries of the `FROM` images.
-- The command removes the builder sandbox at the end. Use `--keep` to keep
-  it and look for errors.
+- The command removes the builder sandbox at the end, also when you press
+  Ctrl-C or close the terminal. Use `--keep` to keep it and look for errors.
+  The output shows its name: open a shell in it with
+  `sandpit exec -it NAME -- bash`, and remove it with `sandpit rm -f NAME`.
+- When the CLI ends in another way, for example at `SIGKILL`, the builder
+  sandbox stays. `sandpit ls` shows it with a name that starts with
+  `sandpit-build-`.
 - The command copies the image archive out of the builder sandbox to the
   folder `builds` in the data folder of this computer. Then it sends the
   archive to the daemon with a template import, and removes the archive.

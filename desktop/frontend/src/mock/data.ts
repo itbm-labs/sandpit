@@ -45,6 +45,8 @@ export interface MockState {
   patches: Record<string, string>;
   ports: Record<string, api.Port[]>;
   execs: Record<string, { sandbox: string; kind: string }>;
+  /** conversation tells that the agents have an earlier conversation (TerminalService.Continue). */
+  conversation: boolean;
   /** displays are the open display sessions (DisplayService.Open), by session ID. */
   displays: Record<string, { sandbox: string; claimed: boolean }>;
   /**
@@ -493,6 +495,7 @@ export function demoState(now: number): MockState {
       commit: "a2d2618",
       os: "linux",
       arch: "amd64",
+      features: ["agent-run", "sensitive-folders", "agent-config"],
       pid: 2048,
       uid: 1000,
       backends: [
@@ -556,6 +559,7 @@ export function demoState(now: number): MockState {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
     execs: {},
+    conversation: false,
     displays: {},
     displayState: {},
     displayInput: { keys: [], clicks: [], cutText: 0 },

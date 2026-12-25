@@ -15,8 +15,8 @@ and only with the hosts of its service. It can never read the real value.
 1. You put a secret in the store, for example with
    `sandpit secret set anthropic`. For a host that has no built-in
    service, you make a custom secret with `sandpit secret set-custom`.
-2. At start, the sandbox gets a placeholder in the variables of the service,
-   for example `ANTHROPIC_API_KEY=sk-ant-sandpit-<32 random characters>`.
+2. The sandbox gets a placeholder in the variables of the service, for
+   example `ANTHROPIC_API_KEY=sk-ant-sandpit-<32 random characters>`.
    Each sandbox gets different placeholders. A placeholder stays the same
    when the sandbox restarts.
 3. For a request to a host of the service, the gateway decrypts TLS. It
@@ -28,12 +28,65 @@ and only with the hosts of its service. It can never read the real value.
    gateway blocks the request.
 
 The gateway reads the secrets at request time. A new value of a secret has
-an effect at once, with no restart. A sandbox gets the placeholder of a new
-service only at start, because the agent reads its variables at start.
-Restart the sandbox after you set a secret for a new service.
+an effect at once, with no restart. For a new secret, see
+[New credentials and running sandboxes](#new-credentials-and-running-sandboxes).
 
 The gateway never writes a real value into a plain HTTP request. Only
 requests over TLS get real values.
+
+### New credentials and running sandboxes
+
+You can add a credential while a sandbox runs. A running sandbox gets the
+placeholder of a new secret at once, with no restart. The new sessions of
+the sandbox have it, for example the next `sandpit exec`.
+
+A program that runs keeps the variables of its start, and an agent reads
+its credential at its start. So `sandpit secret set`, `set-custom` and
+`login` name each running sandbox where a step is necessary:
+
+- The agent of a sandbox runs since before the change. Exit the agent, then
+  start it again with `sandpit run AGENT --name NAME --continue`. The agent
+  goes on with its conversation. The sandbox and the other programs in it
+  run on.
+- A sandbox gets the credential at its next start. This is a sandbox that
+  started with an earlier version of Sandpit, or a sandbox that did not
+  answer. Run `sandpit stop NAME`, then
+  `sandpit run AGENT --name NAME --continue`.
+
+For an agent with no conversations, for example `shell`, the commands are
+`sandpit attach NAME` and `sandpit start NAME`.
+
+When you remove a secret, the new sessions of the running sandboxes do not
+have its variables.
+
+A sandbox that is stopped gets the placeholder at its next start.
+
+### A new sandbox with no credential
+
+An agent with no credential shows its own login page in the sandbox, or it
+stops. So `sandpit run` and `sandpit create` look for the credential of the
+agent before they make a sandbox. In a terminal, they ask you what to do
+when the host has none:
+
+```console
+$ sandpit run claude
+The agent claude needs a credential, and the host has no secret for the service anthropic:
+  1) Log in on the host (sandpit secret login anthropic)
+  2) Set an API key (sandpit secret set anthropic)
+  3) Continue with no credential
+Choice [1]:
+```
+
+- When the variable of the service is set in your shell, for example
+  `ANTHROPIC_API_KEY`, you can also select its value.
+- OpenCode and Docker Agent work with many model providers. For these
+  agents, type the name of a service to set its key.
+- The credential goes into the global scope, for all sandboxes.
+- With no terminal, and with `--no-input`, `--quiet` or `--format json`, the
+  command shows a warning with the commands, and makes the sandbox.
+- The command asks nothing when you give the agent a credential or another
+  provider with `--env`, for example `--env CLAUDE_CODE_USE_BEDROCK=1`. It
+  also asks nothing for a sandbox with kits.
 
 ## Built-in services
 
@@ -41,7 +94,7 @@ requests over TLS get real values.
 | --- | --- | --- | --- |
 | `anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` | `x-api-key` for an API key, or `Authorization: Bearer` for an OAuth token (a value that starts with `sk-ant-oat`) |
 | `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer` |
-| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter |
+| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` (the `gemini` agent gets only `GEMINI_API_KEY`) | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter |
 | `github` | `GH_TOKEN`, `GITHUB_TOKEN` | `api.github.com`, `github.com` | `Authorization: Bearer` for the API, and Basic auth with the token as the password for Git over HTTPS |
 | `copilot` | `COPILOT_GITHUB_TOKEN` | `api.github.com`, `**.githubcopilot.com` (all subdomains), `copilot-proxy.githubusercontent.com` | `Authorization: Bearer`. See [GitHub Copilot CLI](#github-copilot-cli). |
 | `mistral` | `MISTRAL_API_KEY` | `api.mistral.ai` | `Authorization: Bearer` |
@@ -350,6 +403,9 @@ host, in the secret store. The sandbox gets only placeholder tokens. The
 gateway writes the real access token into the requests to the API host of
 the provider. The daemon refreshes the tokens on the host.
 
+A Google login works only with a licence. See
+[Google accounts and Gemini CLI](#google-accounts-and-gemini-cli).
+
 | Service | Agent | Methods on the host | API host | Token hosts |
 | --- | --- | --- | --- | --- |
 | `anthropic` | `claude` | `browser`, `manual` | `api.anthropic.com` | `platform.claude.com`, `console.anthropic.com` |
@@ -367,6 +423,28 @@ login, and their methods. The other services take only a value.
 You can log in on the host or in the sandbox. A login on the host is
 better: it works for all sandboxes, and it needs no browser URL from the
 sandbox.
+
+### Google accounts and Gemini CLI
+
+Since 18 June 2026, Google accepts Gemini CLI only with one of these
+credentials:
+
+- a Google login of an account that has a Gemini Code Assist Standard or
+  Enterprise licence,
+- a paid Gemini API key.
+
+The free plan (Gemini Code Assist for individuals), Google AI Pro and
+Google AI Ultra do not work with Gemini CLI any more. The login itself can
+succeed, but Google then refuses the requests of Gemini CLI. See the
+[announcement of Google](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/).
+
+If your account has no such licence, set a paid API key:
+
+```console
+$ sandpit secret set google
+```
+
+`sandpit secret login google` shows this condition before you log in.
 
 ### Log in on the host
 
@@ -470,6 +548,14 @@ that a program in the sandbox opens to the daemon.
   not open. For example, a login of Codex on the host uses port 1455.
 - When no program on the host can open the URL, the shim writes a message
   and the URL to stderr. Open the URL in a browser on the host.
+- When the daemon refuses a login URL, the shim writes the reason and the
+  command for a login on the host, for example
+  `sandpit secret login anthropic`. Some agents hide the output of the
+  shim. So the guest agent also shows this message in the terminal of the
+  agent after 4 seconds.
+- A new version of an agent can ask for a scope that Sandpit does not know.
+  The login URL still opens, and the daemon log names the scope. The page
+  of the provider shows the permissions.
 - A sandbox can send at most 5 URLs in each minute.
 - Other URLs, and login URLs of hosts that no rule allows, need an
   approval. See [Approvals of URLs](network-policy.md#approvals-of-urls).
@@ -508,20 +594,30 @@ of its agent. The real tokens never go into the sandbox.
 | `codex` | `~/.codex/auth.json` (mode 0600) |
 | `gemini` | `~/.gemini/oauth_creds.json` (mode 0600), the auth type `oauth-personal` in `~/.gemini/settings.json`, and the account in `~/.gemini/google_accounts.json` |
 
+With an API key and no login, Codex and Gemini CLI also need a value in
+their files. Sandpit writes the placeholder of the key into
+`~/.codex/auth.json`, and the auth type `gemini-api-key` into
+`~/.gemini/settings.json`. See
+[First start of an agent](configuration.md#first-start-of-an-agent).
+
 - The files go to the home folder of the agent user. Sandpit does not
   follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
-- Each object that Sandpit writes for `claude` and `codex` has the key
-  `"sandpit_placeholders": true`. When a key holds a value that Sandpit did
+- Each object of a login that Sandpit writes for `claude` and `codex` has the
+  key `"sandpit_placeholders": true`. When a key holds a value that Sandpit did
   not write, the guest agent keeps the file. An example is a login or an
   API key that you made in the sandbox.
+- When you replace an API key with a login, or a login with an API key,
+  Sandpit also replaces its value in the file of Codex.
 - The files of `gemini` have no such key. Sandpit writes a key of these
   files only when the file does not have the key. So a login that you made
-  in the sandbox stays, and an auth type that you selected in Gemini CLI
-  stays.
-- After a Google login, Gemini CLI uses the login and not the API key. To
-  use an API key again, select it with `/auth` in Gemini CLI.
-- A running sandbox gets new files at once after a login on the host. A
-  stopped sandbox gets them at its next start.
+  in the sandbox stays.
+- For `gemini`, Sandpit also sets the auth type at each start. After a Google
+  login, Gemini CLI uses the login. After you set an API key in its place,
+  Gemini CLI uses the key. Another auth type that you selected in Gemini CLI
+  stays, for example Vertex AI.
+- A running sandbox gets new files at once after a login on the host, or
+  after you set an API key. An agent reads the files at its start. A stopped
+  sandbox gets the files at its next start.
 - With a login, the sandbox gets no `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `GEMINI_API_KEY` or `GOOGLE_API_KEY` variable for that service.
 - The access placeholder of `anthropic` starts with
@@ -576,13 +672,13 @@ or an API key:
 - A revoke request of the agent gets a local answer. The daemon forgets the
   placeholders of the sandbox. It revokes and removes only a login that the
   agent made in the sandbox.
-- With an `openai` login, `api.openai.com` gets no token. An `openai`
-  placeholder sent there is misuse.
+- With an `openai` login, `api.openai.com` gets no token. The gateway
+  blocks an `openai` placeholder sent there.
 - With a `google` login, `generativelanguage.googleapis.com` gets no token.
-  A `google` placeholder sent there is misuse. The other Google hosts also
-  get no token.
-- Each placeholder of a login is misuse outside the API and token hosts of
-  its provider. See [Misuse blocks](#misuse-blocks).
+  The gateway blocks a `google` placeholder sent there. The other Google
+  hosts also get no token.
+- Each placeholder of a login is misuse outside the hosts of its provider.
+  See [Misuse blocks](#misuse-blocks).
 
 ### Network rules for a login
 
@@ -658,8 +754,9 @@ To make a custom secret:
    $ sandpit policy allow network api.stripe.com
    ```
 
-4. Restart the sandboxes that use the secret. A sandbox gets the
-   placeholder at start.
+4. If the command names a running sandbox, start the agent of that sandbox
+   again. See
+   [New credentials and running sandboxes](#new-credentials-and-running-sandboxes).
 
 To give the value on stdin, add `--value-stdin`:
 
@@ -762,10 +859,12 @@ The daemon holds at most 1024 custom secrets.
 - To change the definition, run `sandpit secret set-custom` again. The new
   definition replaces the old one. With no `--env` or `--prefix`, the
   defaults apply again. A new host and a new value have an effect at once.
-  New variables and a new prefix apply at the next start of a sandbox. A
-  new prefix gives the sandbox a new placeholder.
+  New variables and a new prefix apply at once to the new sessions of a
+  running sandbox. A new prefix gives the sandbox a new placeholder. The
+  gateway does not replace the old placeholder any more, so start the agent
+  again.
 - To remove the custom secret, run `sandpit secret rm NAME`. This removes
-  the value and the definition. A running sandbox keeps the placeholder,
+  the value and the definition. A program that runs keeps the placeholder,
   but the gateway then does not replace it.
 
 ## Kit credentials
@@ -1166,6 +1265,39 @@ record, the alert and the daemon log show `[redacted]` in its place. This is
 true for the records of all connections and HTTP requests of the sandbox,
 also for requests that the gateway allows or that a rule denies. The records
 of DNS queries show the name that the sandbox asked for.
+
+### Another host of the same provider
+
+Some agents ask two hosts of their provider with the same credential. For
+example, Codex with an OpenAI API key can also ask `chatgpt.com` for its
+list of models. Sandpit sends the API key only to `api.openai.com`, and
+`chatgpt.com` gets only a ChatGPT login. This is a usual request of the
+agent and not an attack, so the gateway does not send an alert for it:
+
+- The gateway blocks the request. The host does not get the credential.
+- The policy log gets a usual `deny` record (kind `network`) with the rule
+  `builtin:credential-host`. The reason names the service.
+- The event stream gets no `alert` event.
+
+This applies only when each of these conditions is true:
+
+- The service is a built-in service, for example `openai`.
+- The request uses HTTPS, and the host is an API host or a token host of
+  the same provider.
+- The request has a placeholder in a header or in the URL, and no real
+  value.
+
+All other cases are misuse. A real value is always misuse outside its
+hosts. A placeholder in the body of a request to such a host is also
+misuse.
+
+The official `codex` template turns off the refresh of the model list with
+an API key, so Codex uses the model list of its version. See the
+[README of the template](../templates/codex/README.md). With an earlier
+image of the template or with a template of your own, Codex can print
+`failed to refresh available models`. The error does not stop the work of
+Codex. To remove it, set `api_key_model_discovery = false` in the table
+`[features]` of `~/.codex/config.toml` in the sandbox.
 
 ## Rate limits
 

@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -312,6 +315,117 @@ func TestBuilderImportFails(t *testing.T) {
 		t.Errorf("the builder sandbox stays")
 	}
 	wantEmpty(t, mh.harness, tmp)
+}
+
+// A signal stops the build: Ctrl-C, or the hangup when the user closes the
+// terminal. The builder sandbox and the temporary folder do not stay.
+func TestBuilderSignal(t *testing.T) {
+	for _, sig := range []os.Signal{os.Interrupt, sigTerm, sigHup} {
+		if sig == nil {
+			continue // Not a signal of this system.
+		}
+		t.Run(signalName(sig), func(t *testing.T) {
+			tmp := tempDir(t)
+			h := newHarness(t)
+			buildSetup(t, h)
+			started := make(chan struct{})
+			h.srv.Lock()
+			h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+				close(started)
+				<-x.Ctx.Done()
+				return 1
+			}
+			h.srv.Unlock()
+			done := make(chan int, 1)
+			go func() { done <- h.run("template", "build", "-t", "my-tools:1", "app") }()
+			<-started
+			if !h.signal(sig) {
+				t.Error("the build does not handle the signal")
+				h.signal(os.Interrupt)
+			}
+			if code := <-done; code != signalExit(sig) {
+				t.Errorf("exit %d, want %d; stderr %q", code, signalExit(sig), h.errs())
+			}
+			h.srv.Lock()
+			for _, sb := range h.srv.Sandboxes {
+				t.Errorf("the sandbox %s stays", sb.Name)
+			}
+			h.srv.Unlock()
+			wantEmpty(t, h, tmp)
+		})
+	}
+}
+
+// A command that nohup started ignores the hangup, and signalContext does not
+// change this.
+func TestContextSignalsNohup(t *testing.T) {
+	if sigHup == nil || sigHup == sigTerm {
+		t.Skip("this system has no hangup signal")
+	}
+	if !slices.Contains(contextSignals(), sigHup) {
+		t.Error("the hangup does not end a context")
+	}
+	signal.Ignore(sigHup)
+	defer signal.Reset(sigHup)
+	if got := contextSignals(); slices.Contains(got, sigHup) {
+		t.Errorf("signals %v with an ignored hangup", got)
+	}
+}
+
+// The hint of a failed build does not name the builder sandbox that the CLI
+// removed. With --keep, or when the CLI cannot remove the sandbox, the hint
+// of the daemon is still correct.
+func TestBuilderHint(t *testing.T) {
+	const daemonHint = "Check the sandbox: sandpit inspect "
+	for _, tc := range []struct {
+		name string
+		job  buildJob
+		// hint makes the hint of the daemon from the name of the builder.
+		hint func(name string) string
+		// lost makes the sandbox stay: its remove fails.
+		lost bool
+		want string
+	}{
+		{name: "the same command", hint: func(n string) string { return daemonHint + n },
+			want: "Run the command again. Use --keep to keep the builder sandbox and look for the cause."},
+		{name: "keep", job: buildJob{keep: true}, hint: func(n string) string { return daemonHint + n }, want: daemonHint + "NAME"},
+		{name: "the remove fails", hint: func(n string) string { return daemonHint + n }, lost: true, want: daemonHint + "NAME"},
+		{name: "another hint", hint: func(string) string { return "Free some disk space." }, want: "Free some disk space."},
+		{name: "no hint", hint: func(string) string { return "" }, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			buildSetup(t, h)
+			c, err := client.New(h.srv.Host(), client.WithPollInterval(2*time.Millisecond, 10*time.Millisecond))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := newApp(h.deps())
+			var name string
+			job := tc.job
+			job.base, job.tag = officialtemplates.BuilderImage(""), "my-tools:1"
+			job.prepare = func(_ context.Context, _ *client.Client, n string, _ *api.Sandbox) ([]string, error) {
+				name = n
+				if tc.lost {
+					h.srv.Close()
+				}
+				return nil, fmt.Errorf("prepare the builder: %w", &client.Error{Status: 500, Code: client.CodeInternal,
+					Message: "cannot reach the guest agent of sandbox " + n, Hint: tc.hint(n)})
+			}
+			_, err = a.runBuildJob(context.Background(), c, job)
+			if err == nil || name == "" {
+				t.Fatalf("error %v, builder %q", err, name)
+			}
+			// A command can add its own text.
+			code, msg, hint := classify(fmt.Errorf("the first use: %w", err))
+			if code != exitSandpit || msg != "the first use: prepare the builder: cannot reach the guest agent of sandbox "+name {
+				t.Errorf("exit %d, message %q", code, msg)
+			}
+			if want := strings.ReplaceAll(tc.want, "NAME", name); hint != want {
+				t.Errorf("hint %q, want %q", hint, want)
+			}
+		})
+	}
 }
 
 // When the wait ends (Ctrl-C), importStream cancels the import on the

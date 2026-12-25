@@ -43,6 +43,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Limited:   slicePtr(sb.Limited),
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
+		AgentArgs: slicePtr(sb.AgentArgs),
+
+		AgentConfig: sb.AgentConfig,
 	}
 	out.StopReason = ptrIf(sb.StopReason)
 	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
@@ -339,7 +342,7 @@ func copyInt(p *int) *int {
 }
 
 func apiExec(x *sandbox.Exec) api.Exec {
-	return api.Exec{
+	out := api.Exec{
 		Id:        x.ID,
 		SandboxId: x.SandboxID,
 		Cmd:       nonNil(append([]string(nil), x.Cmd...)),
@@ -348,6 +351,12 @@ func apiExec(x *sandbox.Exec) api.Exec {
 		ExitCode:  copyInt(x.ExitCode),
 		CreatedAt: x.CreatedAt,
 	}
+	if x.Agent {
+		started, resumed, conversation := x.Started, x.Resumed, x.Conversation
+		out.Started, out.Resumed, out.Conversation = &started, &resumed, &conversation
+		out.PromptConversation = ptrIf(x.PromptConversation)
+	}
+	return out
 }
 
 func apiSandboxError(e *sandbox.Error) api.Error {
@@ -380,6 +389,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 	}
 	if op.Login != nil {
 		out.Login = apiSecretLogin(op.Login)
+		if op.Kind == sandbox.OpSecretLogin && op.State == sandbox.OpSucceeded {
+			out.Login.Sandboxes = apiCredentialSandboxes(op.Sandboxes)
+		}
 	}
 	if t := op.Template; t != nil {
 		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}
@@ -426,6 +438,17 @@ func apiSecretLogin(l *oauth.HostLogin) *api.SecretLogin {
 		ExpiresAt:       timePtr(l.ExpiresAt),
 		AccountEmail:    ptrIf(l.AccountEmail),
 	}
+}
+
+// apiCredentialSandboxes converts the sandboxes of a credential push to the
+// API model. The list is never nil, so that a client can see that the daemon
+// gives a credential to running sandboxes: an earlier version has no list.
+func apiCredentialSandboxes(list []sandbox.CredentialSandbox) *[]api.CredentialSandbox {
+	out := make([]api.CredentialSandbox, len(list))
+	for i, s := range list {
+		out[i] = api.CredentialSandbox{Name: s.Name, Restart: api.CredentialSandboxRestart(s.Restart)}
+	}
+	return &out
 }
 
 // apiSecretOAuth converts an OAuth record to the API model. The model has

@@ -328,6 +328,9 @@ for each agent. The adapter gives:
 - the credential services whose placeholders the agent gets,
 - the hosts that the sandbox allows by default,
 - extra environment variables,
+- the commands that give the agent one task and that continue its last
+  conversation,
+- the list of your own files that you can share with the agent,
 - the guest paths of the agent state, which a template save leaves out,
 - for an agent with an OAuth login, the agent files that get the
   placeholder tokens of the login.
@@ -343,7 +346,8 @@ for each agent. The adapter gives:
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API
 key. With an OAuth login, the real tokens stay on the host, and the
-sandbox gets only placeholder tokens. See
+sandbox gets only placeholder tokens. Gemini CLI needs an account with a
+Gemini Code Assist Standard or Enterprise licence. See
 [OAuth logins](credentials.md#oauth-logins).
 
 The official agent templates are not published. The daemon makes the
@@ -352,6 +356,9 @@ agent, from a published base template. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
 The labels of a template can change the values of the adapter. See
 [Templates](templates.md#labels).
+
+[Agents](agents.md) shows how to start an agent, how to give it a task and
+how a sandbox gets your own instructions and skills.
 
 ### Agent session
 
@@ -362,9 +369,19 @@ in the workspace folder.
   terminal or SSH connection closes. The CLI sends no signals to a terminal
   session.
 - The session keeps the last 256 KiB of output. When you attach again, you
-  see this output first.
+  see this output first. Then a full-screen program draws its screen again.
+- At the end of an attach, the CLI sets back the modes that the session set
+  on your terminal, for example the alternate screen, the mouse and a hidden
+  cursor.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
   detach, press Ctrl-P, then Ctrl-Q.
+- `sandpit run AGENT` also starts the agent again when it has ended. The
+  arguments after `--` belong to that run only. With `--continue`, the agent
+  goes on with its last conversation. See
+  [Continue the last conversation](agents.md#continue-the-last-conversation).
+- `sandpit run AGENT --prompt TEXT` runs one task beside the agent session,
+  with no terminal. See
+  [Give an agent one task](agents.md#give-an-agent-one-task).
 - When the connection to the daemon closes, for example because the daemon
   restarts, `sandpit run`, `sandpit attach` and `sandpit exec -t` connect to
   the session again. They try for up to 30 seconds. To stop, press Ctrl-C.
@@ -624,7 +641,9 @@ PID 1 of the guest, a static Go binary. At start, it:
 - gives the `agent` user the UID of your host user, so that file ownership
   stays correct in the workspace (UID and GID 1000 on Windows),
 - writes the Git `user.name` and `user.email` of your host,
-- writes the agent files with the placeholder tokens of an OAuth login,
+- writes the agent files: the placeholder tokens of an OAuth login, the entry
+  of the [MCP gateway](mcp.md) and the answers to the
+  [first questions of the agent](configuration.md#first-start-of-an-agent),
 - starts the agent in a terminal session,
 - starts `dockerd` on the first use of the Docker socket.
 
@@ -647,7 +666,22 @@ The guest gets these environment variables:
 | Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |
 | The variables of your custom secrets | A placeholder, when the secret has a value. See [Custom secrets](credentials.md#custom-secrets). |
 | `SSH_AUTH_SOCK` | `/run/sandpit-ssh/agent.sock`. Only a sandbox with SSH agent forwarding gets it. |
+| `TZ` | The name of the time zone of the host, for example `Europe/London`, when the setting `host_time_zone` is on. It is on by default. A `TZ` value of `sandpit run --env` or of the template has priority. See [Time zone](configuration.md#time-zone). |
+| `COLORTERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` | The values of your terminal, so that a program finds its colours and features. Only a session with a terminal gets them. See below. |
 | `BROWSER` | `/run/sandpit-browser/sandpit-browser`, the browser shim, when the setting `oauth.browser_shim` is on. It is on by default. A `BROWSER` value of the agent adapter, or of the `env` of the sandbox (`sandpit run --env`), has priority. See [Log in in the sandbox](credentials.md#log-in-in-the-sandbox). |
+
+The terminal variables come from the client:
+
+- The agent session gets the values of the client that starts the agent. The
+  agent keeps them when you attach from another terminal. When a script with
+  no terminal starts the agent, the agent gets the values of the last
+  terminal.
+- `sandpit exec --tty` and the shell of the dashboard get the values of
+  their own terminal.
+- A value of `sandpit run --env` or `sandpit exec --env` has priority.
+- `TERM` is always `xterm-256color`, unless you give another value. The
+  template can be without the data of a special terminal, for example
+  `xterm-kitty`, and programs such as `vim` then fail.
 
 ## Gateway
 

@@ -69,6 +69,13 @@ func (s *server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, e)
 		return
 	}
+	if v := body.AgentConfig; v != nil {
+		if err := s.opts.Settings.SetAgentConfig(string(*v)); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		attrs = append(attrs, "agent_config", string(*v))
+	}
 	backend := deref(body.Backend)
 	u := body.Resources
 	if u != nil && u.Cpus == nil && u.MemoryBytes == nil && u.DiskBytes == nil {
@@ -147,6 +154,7 @@ func (s *server) daemonSettings() api.DaemonSettings {
 	// gateway settings in mcp.go.
 	s.fillSettingsImport(&out)
 	s.fillSettingsMCP(&out)
+	out.AgentConfig = ptrIf(cur.AgentConfig)
 	return out
 }
 
@@ -155,6 +163,10 @@ func checkSettingsUpdate(b api.DaemonSettingsUpdate) error {
 	if b.Backend != nil && !slices.Contains(settingsBackends, *b.Backend) {
 		return invalid("backend must be auto, gvisor, libkrun, vz, microvm or openvmm, not %q", *b.Backend).
 			withHint(`Give a backend name, for example {"backend": "gvisor"}.`)
+	}
+	if v := b.AgentConfig; v != nil && !v.Valid() {
+		return invalid("agent_config must be share or off, not %q", string(*v)).
+			withHint(`Give a value, for example {"agent_config": "share"}.`)
 	}
 	u := b.Resources
 	if u == nil {

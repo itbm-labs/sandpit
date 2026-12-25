@@ -28,6 +28,9 @@ const minRealLen = 8
 
 // Error tells what was blocked. It never contains a secret value.
 func (m *Misuse) Error() string {
+	if m.SameProvider {
+		return fmt.Sprintf("The credential of service %s is not for this host of the same provider. The request had only a placeholder, and the gateway blocked it.", m.Service)
+	}
 	kind := "a placeholder"
 	if m.Real {
 		kind = "the real value"
@@ -262,6 +265,9 @@ type needle struct {
 	real    bool
 	// custom is true when service is the name of a custom secret.
 	custom bool
+	// related is true for a placeholder of a built-in service in a request
+	// to another host of its provider (see Misuse.SameProvider).
+	related bool
 }
 
 func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) (*Misuse, error) {
@@ -298,6 +304,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	// the host, and the request is TLS. Plain HTTP requests have no owner.
 	var owners []value
 	var needles []needle
+	hasRelated := false
 	for _, v := range vals {
 		owns := tls && v.cs.svc.Available() && v.ownsHost(h, port)
 		if owns {
@@ -309,11 +316,13 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		// key: an agent can still have the placeholders of an earlier
 		// login, and the gateway answers its refresh.
 		oauthHost := tls && v.cs.svc.Available() && v.prov != nil && v.prov.matchHost(h, port)
+		related := tls && v.ofProvider(h, port)
 		for _, p := range v.placeholders() {
 			if oauthHost && slices.Contains(v.known, p) && !slices.Contains(v.b.placeholders(), p) {
 				continue
 			}
-			needles = append(needles, needle{s: p, service: v.b.Service, custom: v.b.Custom})
+			needles = append(needles, needle{s: p, service: v.b.Service, custom: v.b.Custom, related: related})
+			hasRelated = hasRelated || related
 		}
 		for _, p := range v.parts {
 			if len(p.real) >= minRealLen {
@@ -322,7 +331,17 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		}
 	}
 
-	if m := findMisuse(r, needles, host); m != nil {
+	strict := needles
+	if hasRelated {
+		// The other values come first, so that a placeholder for a host of
+		// its own provider does not hide a misuse in the same request.
+		strict = slices.DeleteFunc(slices.Clone(needles), func(n needle) bool { return n.related })
+	}
+	m := findMisuse(r, strict, host)
+	if m == nil && hasRelated {
+		m = findMisuse(r, needles, host)
+	}
+	if m != nil {
 		// The value can be in the host name, and the error has the host.
 		m.Host = v.redact(m.Host)
 		return m, nil
@@ -598,7 +617,7 @@ func findFold(where, name string, needles []needle, host string) *Misuse {
 
 // misuse returns the Misuse for the needle in a request to host.
 func (n needle) misuse(host, where string) *Misuse {
-	return &Misuse{Service: n.service, Host: host, Where: where, Real: n.real, Custom: n.custom}
+	return &Misuse{Service: n.service, Host: host, Where: where, Real: n.real, Custom: n.custom, SameProvider: n.related}
 }
 
 // unescape returns the percent-decoded form of s, or "" when s has no
@@ -716,9 +735,13 @@ func replaceQueryParam(raw, name, old, new string) string {
 // a needle. It also wraps GetBody, which the transport uses to send the
 // body again.
 func wrapRequestBody(r *http.Request, needles []needle, host string) {
+	// The check of a body stops at the first value, so it cannot tell if
+	// another value follows. Thus each value in a body is a full misuse.
+	needles = slices.Clone(needles)
 	pats := make([]string, len(needles))
-	for i, n := range needles {
-		pats[i] = n.s
+	for i := range needles {
+		needles[i].related = false
+		pats[i] = needles[i].s
 	}
 	m := newMatcher(pats)
 	if m == nil {

@@ -77,6 +77,10 @@ approvals:
   enabled: false
   timeout: 30s
 docker: true
+host_time_zone: true
+agent_setup:
+  "*": true
+agent_config: off        # share | off
 runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
@@ -149,6 +153,9 @@ drivers:
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
+| `host_time_zone` | `true` | Give the name of the time zone of the host, for example `Europe/London`, to each sandbox in the variable `TZ`. See [Time zone](#time-zone). A change applies at the next start of a sandbox. |
+| `agent_setup` | empty | For each agent, `true` or `false`: answer the questions of the first start of the agent. The key is an agent name, or `"*"` for each other agent. An agent with no value gets the answers. See [First start of an agent](#first-start-of-an-agent). A change applies at the next start of a sandbox. |
+| `agent_config` | empty | `share` gives each sandbox a read-only copy of your own instructions, skills and commands for its agent, for example `~/.claude/CLAUDE.md`. `off` gives no copy. Empty has the effect of `off`, but the CLI asks one time if it can share them. `--agent-config` of `sandpit run` and `sandpit create` changes the value for one sandbox. See [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent). A change applies at the next start of a sandbox. |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
@@ -160,7 +167,7 @@ drivers:
 | `hooks.start` | empty | Programs that run when a sandbox starts. Give absolute paths. |
 | `hooks.stop` | empty | Programs that run when a sandbox stops. Give absolute paths. |
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
-| `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. |
+| `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. The trust of a guest changes at the next start of its sandbox after that: it then trusts each new certificate, and no longer trusts a certificate that you removed from the file. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents.<name>.template` | empty | A template reference, or the name of a [base template](templates.md#base-templates): `slim`, `docker` or `full`. A reference changes the default template of the agent. A name selects the base template of the official template of the agent. The short form `<name>: <template>` is the same. A change has an effect at once for new sandboxes. See [Use a custom template as the default of an agent](templates.md#use-a-custom-template-as-the-default-of-an-agent). |
 | `agents.<name>.version` | `pinned` | The version of the agent in new sandboxes: `pinned` (the version that the Sandpit project tested), `latest` or a version number. It applies to the official template of the agent, so an agent has a template reference or a `version`, not both. The name of a base template can stand next to a `version`. `sandpit agent update` changes this key. A change has an effect at once for new sandboxes. A Sandpit version that is older than this key does not read a settings file with it. See [Agent versions](templates.md#agent-versions). |
@@ -213,6 +220,76 @@ drivers:
   the same as `4GiB`.
 - A duration is a number of seconds, or a number with a unit: `30s`, `2m`
   or `1h`.
+
+### Time zone
+
+With `host_time_zone: true`, the daemon sets `TZ` in each sandbox that
+starts. The times of the logs and of the Git commits of an agent are then
+the same as on the host.
+
+- The daemon reads the name of the zone at each start of a sandbox. After
+  you go to another time zone, stop the sandbox and start it again.
+- On Linux and macOS, the name comes from the `TZ` variable of the daemon,
+  or else from the link `/etc/localtime`. On Linux, the daemon also reads
+  `/etc/timezone`.
+- On Windows, the name comes only from the `TZ` variable of the daemon.
+  Windows has other names for the time zones.
+- When the daemon does not find the name, it sets no `TZ`, and the sandbox
+  uses the time zone of its template (usually UTC).
+- To give another time zone to one sandbox, use
+  `sandpit run --env TZ=Asia/Tokyo`. This value has priority. A template
+  with its own `TZ` variable also keeps it.
+- The template must have the time zone data (the package `tzdata`). Without
+  it, many programs show UTC.
+
+The name of the time zone tells an agent, and the provider of its model, in
+which region you are. To keep it private, set `host_time_zone: false`.
+
+### First start of an agent
+
+An agent asks questions at its first start, for example "Do you trust the
+files in this folder?". In a sandbox, Sandpit knows the answers. At each
+start of a sandbox, it writes them into the files of the agent. The first
+screen of the agent is then its input prompt.
+
+| Agent | Answers | Files in the sandbox |
+| --- | --- | --- |
+| `claude` | The theme "auto", the approval of the placeholder key, the trust in the workspace folder, and the warning about `--dangerously-skip-permissions`. | `~/.claude.json`, `~/.claude/settings.json` |
+| `codex` | The sign-in with the API key, and the trust in the workspace folder. | `~/.codex/auth.json`, `~/.codex/config.toml` |
+| `gemini` | The sign-in method. The official template turns the folder trust off. | `~/.gemini/settings.json` |
+| `kiro` | The trust in the workspace folder, and the warning about `--trust-all-tools`. | `~/.kiro/settings/cli.json`, `~/.kiro/workspace-roots/` |
+
+The `copilot`, `opencode` and `docker-agent` agents ask no such question.
+
+- Sandpit writes only the values that the files do not have. Your own
+  values stay, for example your theme or an API key that you rejected.
+- Sandpit answers a warning about a mode with no permission prompts only
+  when the start command turns this mode on. The official templates do that.
+  When your template starts the agent with its permission prompts, the
+  agent asks. Codex then also asks for the trust in the folder, because
+  that trust sets its approval policy.
+- Without a secret or a login for the agent, the sign-in screen of the agent
+  stays, so that you can log in in the sandbox.
+- Sandpit approves only its own placeholder. When you give Claude Code a key
+  with `--env ANTHROPIC_API_KEY=...`, Claude Code asks for the approval.
+- Sandpit writes no answers into a folder of the host. An example is
+  `--mount ~/.codex:~/.codex`. A warning in `sandpit inspect NAME` names the
+  files, and the agent asks its questions.
+- In a kit sandbox, Sandpit writes the answers after the files and the hooks
+  of the kits. The values of the kits stay.
+- The trust in the workspace folder lets the hooks and the MCP servers of the
+  workspace run in the sandbox. See
+  [Trust in the workspace](security.md#trust-in-the-workspace).
+
+To see the questions of Codex again, set:
+
+```yaml
+agent_setup:
+  codex: false
+```
+
+To turn the answers off for all agents, use the key `"*"`. A sandbox keeps
+the answers that it has.
 
 ### OAuth and the browser shim
 
@@ -431,8 +508,9 @@ secret, for example from a password manager. See
 
 ### Change the settings from the desktop app or the API
 
-The desktop app changes the default backend and the default resources in
-**Settings** > **Defaults**. It uses `PUT /v1/system/settings` of the API.
+The desktop app changes the default backend, the default resources and
+`agent_config` in **Settings** > **Defaults**. It uses
+`PUT /v1/system/settings` of the API.
 
 - The daemon writes the change to `settings.yaml`, and keeps the comments
   and the other keys of the file.
@@ -596,7 +674,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
-| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
+| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `cli-shown.json` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
 The daemon makes the folders with mode 0700. It does not start if the
@@ -682,6 +760,7 @@ read the XDG variables there.
 | `<state>/version-check.json` | The time of the last check of the CLI for a daemon with another version. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
+| `<state>/cli-shown.json` | The warnings that the CLI shows one time and that it showed already. To see them again, remove this file. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
 | `<runtime>/sandpitd-remote.sock` | The remote socket (`remote.ssh`). Each request on it needs a token. On Windows, it is the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>`. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |

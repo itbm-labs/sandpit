@@ -19,8 +19,10 @@ import (
 
 // fakeTerm is a terminal for tests.
 type fakeTerm struct {
-	mu       sync.Mutex
-	isTerm   bool
+	mu     sync.Mutex
+	isTerm bool
+	// outFile tells that the output is not a terminal.
+	outFile  bool
 	password string
 	raw      int
 	restored int
@@ -29,7 +31,7 @@ type fakeTerm struct {
 }
 
 func (f *fakeTerm) StdinIsTerminal() bool  { return f.isTerm }
-func (f *fakeTerm) StdoutIsTerminal() bool { return f.isTerm }
+func (f *fakeTerm) StdoutIsTerminal() bool { return f.isTerm && !f.outFile }
 
 func (f *fakeTerm) MakeRaw() (func() error, error) {
 	f.mu.Lock()
@@ -89,6 +91,9 @@ type harness struct {
 	probes *probes
 	// diskFree is Deps.DiskFree.
 	diskFree func(string) (int64, error)
+	// homeFolders are the home folders for the check of sensitive
+	// folders. Nil: no check in the CLI.
+	homeFolders func(string) []string
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
@@ -154,9 +159,12 @@ func (h *harness) run(args ...string) int {
 	h.stderr.buf.Reset()
 	h.stderr.mu.Unlock()
 	a := newApp(h.deps())
+	a.args = args
 	if h.probes != nil {
 		a.probes = h.probes
 	}
+	// The home folder of most tests is also the current folder.
+	a.probes.homeFolders = h.homeFolders
 	root := a.rootCmd()
 	root.SetArgs(args)
 	return a.report(root.Execute())

@@ -1204,7 +1204,7 @@ needs the admin scope.`,
 				fmt.Fprint(a.errOut, "Store a grant for these permissions? [y/N] ")
 				ans, err := a.readLine()
 				if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
-					return &cmdError{msg: "cancelled"}
+					return errDeclined
 				}
 			}
 			greq := api.KitGrantRequest{Kits: kits, Accept: ptr(acceptTypes(ins))}

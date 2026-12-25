@@ -253,6 +253,16 @@ service("SandboxService", {
       setSandboxState(sb, "running");
     });
   },
+  StartToContinue: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    setSandboxState(sb, "starting");
+    return runOp("sandbox.start", sb.id, () => {
+      sb.started_at = now();
+      sb.error = undefined;
+      setSandboxState(sb, "running");
+    });
+  },
   Stop: (id: string) => {
     needDaemon();
     const sb = findSandbox(id);
@@ -410,23 +420,26 @@ service("SandboxService", {
   },
 });
 
+function openTerminal(sandbox: string, kind: string, cols: number, rows: number, resumed: boolean) {
+  needDaemon();
+  const sb = findSandbox(sandbox);
+  if (kind !== "agent" && kind !== "shell") {
+    throw new MockError("invalid_argument", "the kind must be agent or shell");
+  }
+  if (cols < 1 || rows < 1) {
+    throw new MockError("invalid_argument", "the terminal size is not valid");
+  }
+  if (sb.state !== "running") {
+    throw new MockError("conflict", `the sandbox "${sb.name}" is not running`, "Start the sandbox first.");
+  }
+  const id = nextID("exec");
+  state.execs[id] = { sandbox: sb.id, kind };
+  return { exec_id: id, sandbox, kind, stream: "sandpit.attach", started: kind === "agent", resumed };
+}
+
 service("TerminalService", {
-  Open: (sandbox: string, kind: string, cols: number, rows: number) => {
-    needDaemon();
-    const sb = findSandbox(sandbox);
-    if (kind !== "agent" && kind !== "shell") {
-      throw new MockError("invalid_argument", "the kind must be agent or shell");
-    }
-    if (cols < 1 || rows < 1) {
-      throw new MockError("invalid_argument", "the terminal size is not valid");
-    }
-    if (sb.state !== "running") {
-      throw new MockError("conflict", `the sandbox "${sb.name}" is not running`, "Start the sandbox first.");
-    }
-    const id = nextID("exec");
-    state.execs[id] = { sandbox: sb.id, kind };
-    return { exec_id: id, sandbox, kind, stream: "sandpit.attach" };
-  },
+  Open: (sandbox: string, kind: string, cols: number, rows: number) => openTerminal(sandbox, kind, cols, rows, false),
+  Continue: (sandbox: string, cols: number, rows: number) => openTerminal(sandbox, "agent", cols, rows, state.conversation),
   Close: (execID: string) => {
     delete state.execs[execID];
   },
@@ -1730,6 +1743,9 @@ service("SystemService", {
     }
     if (u.resources) {
       state.settings.resources = { ...state.settings.resources, ...u.resources };
+    }
+    if (u.agent_config) {
+      state.settings.agent_config = u.agent_config;
     }
     return state.settings;
   },

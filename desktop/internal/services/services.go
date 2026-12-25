@@ -15,6 +15,8 @@
 //     daemon reports for that sandbox, or, for VS Code and Cursor, a
 //     vscode-remote URI that the app makes from the sandbox. The app asks
 //     in a native dialog before it changes ~/.ssh/config.
+//   - SandboxService.Create asks in a native dialog before a sandbox gets
+//     the home folder or a folder with keys.
 //   - SystemService.RevokeToken revokes a token only after the user agrees
 //     in a native dialog. No method returns a token value.
 //   - The editor preference is a name of a fixed list, or the absolute path

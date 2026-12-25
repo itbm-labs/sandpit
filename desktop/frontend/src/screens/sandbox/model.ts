@@ -29,6 +29,11 @@ export const TerminalKinds: ReadonlyArray<{ kind: "agent" | "shell"; label: stri
   { kind: "shell", label: "Shell" },
 ];
 
+/** hasConversations tells that the agent of a sandbox can have a conversation to continue: a shell has none. */
+export function hasConversations(sb: api.Sandbox): boolean {
+  return sb.agent !== "shell";
+}
+
 /** tabLabels are the labels of the tabs. */
 export const tabLabels: Record<SandboxTab, string> = {
   terminal: "Terminal",

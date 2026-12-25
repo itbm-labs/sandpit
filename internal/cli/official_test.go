@@ -223,7 +223,7 @@ func TestCreateBuildsNothing(t *testing.T) {
 			if len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 || len(h.srv.Imports()) != 0 || len(pulls) != 0 || len(checks) != 0 {
 				t.Errorf("the command makes a template: pulls %q, checks %q, stderr %q", pulls, checks, h.errs())
 			}
-			for _, p := range []string{"/v1/system/info", "/v1/system/settings", "/v1/templates"} {
+			for _, p := range []string{"/v1/system/settings", "/v1/templates"} {
 				if n := len(h.srv.RequestsTo("GET", p)); n != 0 {
 					t.Errorf("%d requests to %s", n, p)
 				}
@@ -248,7 +248,7 @@ func TestOfficialBuilderPolicyDenies(t *testing.T) {
 	h.srv.CheckResult = nil
 	h.srv.Rules = []api.PolicyRule{{Id: "r-0001", Decision: api.RuleDecisionAllow, Hosts: []string{"registry-1.docker.io", "auth.docker.io"}}}
 	h.srv.Unlock()
-	h.mustRun(1, build...)
+	h.mustRun(125, build...)
 	for _, want := range []string{
 		"Error: the network policy does not allow production.cloudflare.docker.com:443, production.cloudfront.docker.com:443, registry.npmjs.org:443, which the build of the codex template needs\n",
 		"Hint: Allow the hosts, then run the command again: sandpit policy allow network production.cloudflare.docker.com:443 production.cloudfront.docker.com:443 registry.npmjs.org:443\n",
@@ -290,7 +290,7 @@ func TestOfficialBuilderBaseFallback(t *testing.T) {
 	h.srv.Rules = []api.PolicyRule{{Id: "r-0001", Decision: api.RuleDecisionAllow, Hosts: []string{
 		"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "production.cloudfront.docker.com", "registry.npmjs.org"}}}
 	h.srv.Unlock()
-	h.mustRun(1, build...)
+	h.mustRun(125, build...)
 	for _, want := range []string{
 		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-docker again: the CLI cannot read the template store: no such file or directory.\n",
 		"Error: the network policy does not allow ghcr.io:443, pkg-containers.githubusercontent.com:443, which the download of the base image needs\n",

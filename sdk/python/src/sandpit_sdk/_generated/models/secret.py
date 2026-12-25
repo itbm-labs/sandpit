@@ -11,6 +11,7 @@ from ..models.secret_kind import SecretKind
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.credential_sandbox import CredentialSandbox
     from ..models.secret_o_auth import SecretOAuth
 
 
@@ -32,6 +33,8 @@ class Secret:
         oauth (SecretOAuth | Unset): The OAuth record of a secret. The tokens stay on the host, and no field has a
             token.
         helper (str | Unset): The name of the credential helper that gives the value. Set only for a helper secret.
+        sandboxes (list[CredentialSandbox] | Unset): The running sandboxes that use the secret, and what each of them
+            needs. The answer of a `PUT` always has it.
     """
 
     scope: str
@@ -43,6 +46,7 @@ class Secret:
     store: str | Unset = UNSET
     oauth: SecretOAuth | Unset = UNSET
     helper: str | Unset = UNSET
+    sandboxes: list[CredentialSandbox] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +76,13 @@ class Secret:
 
         helper = self.helper
 
+        sandboxes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.sandboxes, Unset):
+            sandboxes = []
+            for sandboxes_item_data in self.sandboxes:
+                sandboxes_item = sandboxes_item_data.to_dict()
+                sandboxes.append(sandboxes_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -93,11 +104,14 @@ class Secret:
             field_dict["oauth"] = oauth
         if helper is not UNSET:
             field_dict["helper"] = helper
+        if sandboxes is not UNSET:
+            field_dict["sandboxes"] = sandboxes
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.credential_sandbox import CredentialSandbox  # noqa: PLC0415
         from ..models.secret_o_auth import SecretOAuth  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -129,6 +143,15 @@ class Secret:
 
         helper = d.pop("helper", UNSET)
 
+        _sandboxes = d.pop("sandboxes", UNSET)
+        sandboxes: list[CredentialSandbox] | Unset = UNSET
+        if _sandboxes is not UNSET:
+            sandboxes = []
+            for sandboxes_item_data in _sandboxes:
+                sandboxes_item = CredentialSandbox.from_dict(sandboxes_item_data)
+
+                sandboxes.append(sandboxes_item)
+
         secret = cls(
             scope=scope,
             name=name,
@@ -139,6 +162,7 @@ class Secret:
             store=store,
             oauth=oauth,
             helper=helper,
+            sandboxes=sandboxes,
         )
 
         secret.additional_properties = d

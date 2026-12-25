@@ -233,8 +233,12 @@ type fakeManager struct {
 	creates   int
 	lastReq   sandbox.CreateRequest
 	lastExec  sandbox.ExecRequest
-	stopT     time.Duration
-	force     bool
+	// noAgent is IsWithoutAgent of the last create or start.
+	noAgent bool
+	stopT   time.Duration
+	force   bool
+	// terminal is the terminal of the last Create, Start or Exec.
+	terminal map[string]string
 	// createGate, when set, holds Create until it is closed.
 	createGate chan struct{}
 	// errs makes a method return an error.
@@ -333,7 +337,7 @@ func (m *fakeManager) newOp(kind, target string, sb *sandbox.Sandbox) *sandbox.O
 	return &c
 }
 
-func (m *fakeManager) Create(_ context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error) {
+func (m *fakeManager) Create(ctx context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error) {
 	if err := m.check("Create"); err != nil {
 		return nil, err
 	}
@@ -345,8 +349,10 @@ func (m *fakeManager) Create(_ context.Context, req sandbox.CreateRequest) (*san
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.noAgent = sandbox.IsWithoutAgent(ctx)
 	m.creates++
 	m.lastReq = req
+	m.terminal = sandbox.TerminalOf(ctx)
 	id := fmt.Sprintf("%012x", m.creates)
 	sb := &sandbox.Sandbox{ID: id, Name: req.Name, Agent: req.Agent, State: sandbox.StateCreating, Mode: sandbox.ModeMountless, Backend: "gvisor", CreatedAt: time.Now().UTC()}
 	if sb.Name == "" {
@@ -369,7 +375,10 @@ func (m *fakeManager) lifecycle(method, kind, key string) (*sandbox.Operation, e
 	return m.newOp(kind, sb.ID, sb), nil
 }
 
-func (m *fakeManager) Start(_ context.Context, key string) (*sandbox.Operation, error) {
+func (m *fakeManager) Start(ctx context.Context, key string) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.terminal, m.noAgent = sandbox.TerminalOf(ctx), sandbox.IsWithoutAgent(ctx)
+	m.mu.Unlock()
 	return m.lifecycle("Start", sandbox.OpStart, key)
 }
 
@@ -485,7 +494,7 @@ func (m *fakeManager) SandboxOperation(id string) string {
 	return m.working[id]
 }
 
-func (m *fakeManager) Exec(_ context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error) {
+func (m *fakeManager) Exec(ctx context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error) {
 	if err := m.check("Exec"); err != nil {
 		return nil, err
 	}
@@ -496,12 +505,14 @@ func (m *fakeManager) Exec(_ context.Context, key string, req sandbox.ExecReques
 		return nil, notFoundErr("sandbox", key)
 	}
 	m.lastExec = req
+	m.terminal = sandbox.TerminalOf(ctx)
 	m.seq++
 	id := fmt.Sprintf("%s.%012x", sb.ID, m.seq)
 	if req.Agent {
 		id = sb.ID + ".agent"
 	}
-	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC()}
+	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC(),
+		Agent: req.Agent, Started: req.Agent, Resumed: req.Resume, Conversation: req.Resume, PromptConversation: req.Headless}
 	m.execs[id] = x
 	c := *x
 	return &c, nil

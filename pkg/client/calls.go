@@ -39,7 +39,7 @@ func (c *Client) GetSandbox(ctx context.Context, id string) (*api.Sandbox, error
 // wait for the sandbox.
 func (c *Client) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.CreateSandboxWithResponse(ctx, &api.CreateSandboxParams{IdempotencyKey: &key}, req)
+		resp, err := c.api.CreateSandboxWithResponse(ctx, &api.CreateSandboxParams{IdempotencyKey: &key, SandpitTerminal: c.terminal}, req)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -52,8 +52,21 @@ func (c *Client) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*api
 
 // StartSandbox starts the operation that starts a stopped sandbox.
 func (c *Client) StartSandbox(ctx context.Context, id string) (*api.Operation, error) {
+	return c.startSandbox(ctx, id, nil)
+}
+
+// StartSandboxNoAgent is StartSandbox, but the sandbox starts with no agent
+// session. CreateExec with Agent then starts the agent, for example with the
+// arguments of one run. A daemon with no api.FeatureAgentRun starts the agent
+// too.
+func (c *Client) StartSandboxNoAgent(ctx context.Context, id string) (*api.Operation, error) {
+	no := false
+	return c.startSandbox(ctx, id, &no)
+}
+
+func (c *Client) startSandbox(ctx context.Context, id string, agent *bool) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.StartSandboxWithResponse(ctx, id, &api.StartSandboxParams{IdempotencyKey: &key})
+		resp, err := c.api.StartSandboxWithResponse(ctx, id, &api.StartSandboxParams{IdempotencyKey: &key, SandpitTerminal: c.terminal, StartAgent: agent})
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -163,7 +176,7 @@ func (c *Client) GetOperation(ctx context.Context, id string) (*api.Operation, e
 // to it.
 func (c *Client) CreateExec(ctx context.Context, sandbox string, req api.ExecCreate) (*api.Exec, error) {
 	return withRetry(ctx, func(key string) (*api.Exec, error) {
-		resp, err := c.api.CreateExecWithResponse(ctx, sandbox, &api.CreateExecParams{IdempotencyKey: &key}, req)
+		resp, err := c.api.CreateExecWithResponse(ctx, sandbox, &api.CreateExecParams{IdempotencyKey: &key, SandpitTerminal: c.terminal}, req)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}

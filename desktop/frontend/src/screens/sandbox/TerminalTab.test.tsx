@@ -91,6 +91,8 @@ function sandbox(id: string): api.Sandbox {
   return JSON.parse(JSON.stringify(sb)) as api.Sandbox;
 }
 
+const notStarted = () => Promise.resolve(false);
+
 type LinkHandler = { activate: (ev: MouseEvent, text: string) => void; allowNonHttpProtocols?: boolean };
 
 async function connected() {
@@ -100,14 +102,14 @@ async function connected() {
 
 describe("Terminal tab", () => {
   it("opens the agent session and shows its output", async () => {
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await connected();
     expect(mockCalls("TerminalService.Open").map((c) => c.args)).toEqual([["sb-7f3a9c", "agent", 80, 24]]);
     expect(screen.getByTestId("terminal-status").textContent).toBe("Connected to the agent session.");
   });
 
   it("has a scrollback of 5000 lines and no clipboard or web links addon", () => {
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     const t = term();
     expect(t.options.scrollback).toBe(5000);
     expect(t.addons.length).toBe(1);
@@ -116,7 +118,7 @@ describe("Terminal tab", () => {
   });
 
   it("sends the keys and shows the echo, then the exit code", async () => {
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await connected();
     act(() => term().type("echo hi\r"));
     await waitFor(() => expect(term().output).toContain("echo hi"));
@@ -127,7 +129,7 @@ describe("Terminal tab", () => {
   });
 
   it("opens only https links, and only through the native dialog of the app", async () => {
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     const link = term().options.linkHandler as LinkHandler;
     act(() => link.activate(new MouseEvent("click"), "http://example.com/"));
     await waitFor(() => expect(screen.getByTestId("error-note").textContent).toContain("only https links"));
@@ -139,14 +141,14 @@ describe("Terminal tab", () => {
   });
 
   it("shows the title as cleaned text", async () => {
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await connected();
     act(() => term().setTitle("vim \u202Eevil"));
     await waitFor(() => expect(screen.getByTestId("terminal-title").textContent).toBe("Title: vim \uFFFDevil"));
   });
 
   it("opens a shell when the user selects it, and closes the old session", async () => {
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await connected();
     fireEvent.change(screen.getByTestId("terminal-kind"), { target: { value: "shell" } });
     await waitFor(() => expect(mockCalls("TerminalService.Open").length).toBe(2));
@@ -157,7 +159,7 @@ describe("Terminal tab", () => {
   });
 
   it("disconnects and connects again", async () => {
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await connected();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(screen.getByTestId("terminal-status").dataset.state).toBe("closed"));
@@ -168,7 +170,7 @@ describe("Terminal tab", () => {
   });
 
   it("closes the session and the terminal when the tab goes away", async () => {
-    const view = render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    const view = render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await connected();
     const t = term();
     view.unmount();
@@ -179,7 +181,7 @@ describe("Terminal tab", () => {
 
   it("asks to start a stopped sandbox and opens no session", async () => {
     const onStart = vi.fn();
-    render(<TerminalTab sandbox={sandbox("sb-c4e512")} busy={false} onStart={onStart} />);
+    render(<TerminalTab sandbox={sandbox("sb-c4e512")} busy={false} onStart={onStart} onStartToContinue={notStarted} />);
     expect(screen.getByTestId("terminal-stopped")).toBeTruthy();
     expect(screen.getByTestId("terminal-status").dataset.state).toBe("stopped");
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
@@ -188,9 +190,49 @@ describe("Terminal tab", () => {
     expect(mockCalls("TerminalService.Open")).toEqual([]);
   });
 
+  it("continues the last conversation after the agent ended", async () => {
+    mockState().conversation = true;
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
+    await connected();
+    expect(screen.queryByTestId("terminal-continue")).toBeNull();
+    act(() => term().type("exit\r"));
+    fireEvent.click(await screen.findByTestId("terminal-continue"));
+    await connected();
+    expect(mockCalls("TerminalService.Continue").map((c) => c.args)).toEqual([["sb-7f3a9c", 80, 24]]);
+    expect(mockCalls("TerminalService.Open").length).toBe(1);
+    expect(screen.queryByTestId("terminal-note")).toBeNull();
+    // The usual connect starts a new conversation again.
+    act(() => term().type("exit\r"));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect again" }));
+    await waitFor(() => expect(mockCalls("TerminalService.Open").length).toBe(2));
+    expect(mockCalls("TerminalService.Continue").length).toBe(1);
+  });
+
+  it("starts a stopped sandbox to continue, and says when there is no conversation", async () => {
+    const start = vi.fn(() => Promise.resolve(true));
+    const view = render(<TerminalTab sandbox={sandbox("sb-c4e512")} busy={false} onStart={() => undefined} onStartToContinue={start} />);
+    fireEvent.click(screen.getByTestId("terminal-start-continue"));
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-c4e512");
+    if (sb) {
+      sb.state = "running" as api.SandboxState;
+    }
+    view.rerender(<TerminalTab sandbox={sandbox("sb-c4e512")} busy={false} onStart={() => undefined} onStartToContinue={start} />);
+    await connected();
+    expect(mockCalls("TerminalService.Continue").length).toBe(1);
+    expect(mockCalls("TerminalService.Open")).toEqual([]);
+    expect(screen.getByTestId("terminal-note").textContent).toContain("no earlier conversation");
+  });
+
+  it("offers no conversation of a shell", () => {
+    const sb = { ...sandbox("sb-c4e512"), agent: "shell" };
+    render(<TerminalTab sandbox={sb} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
+    expect(screen.queryByTestId("terminal-start-continue")).toBeNull();
+  });
+
   it("shows the error of the daemon when no session opens", async () => {
     mockState().daemonUp = false;
-    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await waitFor(() => expect(screen.getByTestId("error-note").dataset.code).toBe("unavailable"));
     expect(screen.getByTestId("terminal-status").dataset.state).toBe("failed");
   });
@@ -198,7 +240,7 @@ describe("Terminal tab", () => {
   it("shows the output of the xss scenario as terminal text only", async () => {
     const { resetMock } = await import("../../mock/index.ts");
     resetMock("xss", { opDelay: 0 });
-    const { container } = render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} />);
+    const { container } = render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
     await connected();
     expect(term().output).toContain("img src=x");
     expect(container.querySelector("img, iframe, script, svg")).toBeNull();

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
-	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
@@ -393,83 +392,5 @@ func TestHostOpClose(t *testing.T) {
 	_, err = te.m.RunHostOp(OpSecretLogin, "global/anthropic", func(context.Context, *Operation) error { return nil })
 	if err == nil {
 		t.Error("RunHostOp works after Close")
-	}
-}
-
-// startAgent makes a sandbox of the agent for the workspace name, and
-// starts it with a guest agent that can write agent files.
-func startAgent(te *testEnv, agent, name string) *Sandbox {
-	te.t.Helper()
-	sb := te.create(CreateRequest{Agent: agent, Workspace: workspaceDir(te.t, name)})
-	te.drv.guest(sb.ID).setForward([]string{guestproto.FeaturePortForward, guestproto.FeatureAgentFiles}, nil)
-	te.mustOp(te.m.Start(bg, sb.Name))
-	return te.get(sb.Name)
-}
-
-func TestPushOAuthFiles(t *testing.T) {
-	f := newFakeOAuth()
-	d := &filesDriver{}
-	te := newTestEnv(t, withOAuth(f), withFilesDriver(d))
-	a := startAgent(te, "claude", "a")
-	b := startAgent(te, "claude", "b")
-	cx := startAgent(te, "codex", "c")
-	stopped := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "s")})
-	for _, sb := range []*Sandbox{a, b, stopped} {
-		f.set(sb.Name, "anthropic", claudeTokens)
-	}
-	f.set(cx.Name, "openai", codexTokens)
-
-	pushed := func(t *testing.T, scope, service string, want int) {
-		t.Helper()
-		before := len(d.pushes())
-		if err := te.m.PushOAuthFiles(bg, scope, service); err != nil {
-			t.Fatalf("push %s/%s: %v", scope, service, err)
-		}
-		if n := len(d.pushes()) - before; n != want {
-			t.Errorf("push %s/%s: %d sandboxes got files, want %d", scope, service, n, want)
-		}
-	}
-
-	// The global scope: each running sandbox of the service.
-	pushed(t, "global", "anthropic", 2)
-	pushed(t, "global", "openai", 1)
-	// The scope of a sandbox: that sandbox only.
-	pushed(t, a.Name, "anthropic", 1)
-	pushed(t, cx.Name, "anthropic", 0)
-	pushed(t, "nosuch", "anthropic", 0)
-	pushed(t, stopped.Name, "anthropic", 0)
-
-	// A sandbox whose own scope has a secret for the service does not use
-	// the global login.
-	if err := te.sec.Set(b.Name, "anthropic", []byte("sk-own-key")); err != nil {
-		t.Fatal(err)
-	}
-	pushed(t, "global", "anthropic", 1)
-	pushed(t, b.Name, "anthropic", 1)
-
-	// A guest error names the sandbox.
-	d.mu.Lock()
-	d.fail = "cannot write"
-	d.mu.Unlock()
-	err := te.m.PushOAuthFiles(bg, "global", "anthropic")
-	if err == nil || !strings.Contains(err.Error(), a.Name) {
-		t.Errorf("error %v, want one that names %s", err, a.Name)
-	}
-	d.mu.Lock()
-	d.fail = ""
-	d.mu.Unlock()
-
-	// An ended context: each error names its sandbox.
-	ctx, cancel := context.WithCancel(bg)
-	cancel()
-	err = te.m.PushOAuthFiles(ctx, "global", "anthropic")
-	if err == nil || !strings.Contains(err.Error(), a.Name) {
-		t.Errorf("error %v, want one that names %s", err, a.Name)
-	}
-
-	// With no OAuth hooks, nothing happens.
-	te2 := newTestEnv(t)
-	if err := te2.m.PushOAuthFiles(bg, "global", "anthropic"); err != nil {
-		t.Error(err)
 	}
 }

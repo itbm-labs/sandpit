@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
@@ -104,7 +105,7 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		}
 	}
 	for _, m := range deref(req.Mounts) {
-		i := slices.IndexFunc(now.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
+		i := envfile.MountAt(now.Mounts, m.Destination)
 		if i >= 0 && sameFolder(now.Mounts[i].Source, m.Source, remote) && val(now.Mounts[i].ReadOnly) == val(m.ReadOnly) {
 			continue
 		}
@@ -170,8 +171,13 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 	if req.Kits != nil && kitArgsGiven(*req.Kits) {
 		add(otherOption{flag: "the arguments of --kit", unknown: true, daemon: true})
 	}
-	if req.AgentArgs != nil {
-		add(otherOption{flag: "the agent arguments", unknown: true})
+	if v := req.AgentConfig; v != nil && *v != val(sb.AgentConfig) {
+		add(otherOption{flag: fmt.Sprintf("--%s=%t", agentConfigFlag, *v), daemon: true})
+	}
+	// A daemon of an earlier version does not show the agent arguments.
+	if req.AgentArgs != nil && !slices.Equal(*req.AgentArgs, strs(sb.AgentArgs)) {
+		add(otherOption{flag: "the agent arguments", unknown: true,
+			add: fmt.Sprintf("For the arguments of one run, use: sandpit run --name %s %s -- ARGS", sb.Name, sb.Agent)})
 	}
 	return out
 }
