@@ -2,6 +2,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { Toasts } from "../../components/Toasts.tsx";
 import { mockCalls, mockState } from "../../mock/index.ts";
 import { PullRequestDialog } from "./PullRequestDialog.tsx";
 
@@ -50,6 +51,47 @@ describe("PullRequestDialog", () => {
     click("Push and open…");
     expect(await screen.findByText("Type a title that tells what the changes do.")).toBeTruthy();
     expect(mockCalls("SandboxService.OpenPullRequest")).toEqual([]);
+  });
+
+  it("gives a commit message only for the files of the sandbox", async () => {
+    render(<PullRequestDialog sandbox={attempt} saved onClose={() => undefined} />);
+    // The commits of a saved result do not change, and the CLI refuses a message.
+    expect(document.getElementById("pr-message")).toBeNull();
+    type("pr-from", "sandbox");
+    type("pr-message", "Work");
+    type("pr-from", "result");
+    click("Show the changes");
+    await screen.findByTestId("pr-files");
+    click("Back");
+    type("pr-from", "sandbox");
+    click("Show the changes");
+    await screen.findByTestId("pr-files");
+    expect(mockCalls("SandboxService.PreparePullRequest").map((c) => c.args[1])).toMatchObject([
+      { from: "result", message: "" },
+      { from: "sandbox", message: "Work" },
+    ]);
+  });
+
+  it("tells the end of a push after the user closed the dialog", async () => {
+    const page = render(
+      <>
+        <PullRequestDialog sandbox={attempt} saved onClose={() => undefined} />
+        <Toasts />
+      </>,
+    );
+    click("Show the changes");
+    await screen.findByTestId("pr-files");
+    click("Push and open…");
+    page.rerender(
+      <>
+        {null}
+        <Toasts />
+      </>,
+    );
+    expect(await screen.findByText("The pull request is open")).toBeTruthy();
+    expect(screen.queryByTestId("pull-request")).toBeNull();
+    click("Open the page");
+    await waitFor(() => expect(mockCalls("AppService.OpenURL").length).toBe(1));
   });
 
   it("tells why the branch cannot go to a remote", async () => {

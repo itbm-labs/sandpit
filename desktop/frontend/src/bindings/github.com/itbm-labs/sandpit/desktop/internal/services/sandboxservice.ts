@@ -165,8 +165,8 @@ export function OpenPort(id: string, hostIP: string, hostPort: number): $Cancell
 /**
  * OpenPullRequest pushes the branch of a preview with the Git credentials of
  * the user, and opens the pull request. It first asks the user in a native
- * dialog. When the sandbox has other work than the preview, it pushes
- * nothing.
+ * dialog. When the sandbox has other work than the preview, or when a remote
+ * has another URL, it pushes nothing.
  */
 export function OpenPullRequest(preview: string, text: $models.PullRequestText): $CancellablePromise<$models.PullRequestResult | null> {
     return $Call.ByID(278093283, preview, text);

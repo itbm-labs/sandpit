@@ -129,7 +129,6 @@ function AttemptChanges({ task, attempt: a }: { task: api.Task; attempt: api.Tas
   const others = (task.attempts ?? []).filter((x) => x.number !== a.number && x.result);
   const [to, setTo] = useState(0);
   const [view, setView] = useState<View>("unified");
-  const { data, error } = useCall(() => TaskService.Diff(task.id, a.number, to), [task.id, a.number, to]);
   return (
     <>
       <div className="tab-toolbar">
@@ -155,14 +154,23 @@ function AttemptChanges({ task, attempt: a }: { task: api.Task; attempt: api.Tas
           ))}
         </div>
       </div>
+      {/* The key drops the last changes at once, so that they do not show with the name of the other attempt. */}
+      <AttemptPatch key={to} task={task} number={a.number} to={to} view={view} />
+    </>
+  );
+}
+
+function AttemptPatch({ task, number, to, view }: { task: api.Task; number: number; to: number; view: View }) {
+  const { data, error } = useCall(() => TaskService.Diff(task.id, number, to), [task.id, number, to]);
+  return (
+    <>
       <ErrorNote error={error} title="Cannot load the changes" />
       {data ? (
         <PatchView
-          key={to}
           patch={data}
           view={view}
           empty={to ? "The two attempts have the same files." : "The agent changed no file."}
-          command={`sandpit task diff ${cleanText(task.name, 64)} ${a.number}${to ? ` ${to}` : ""}`}
+          command={`sandpit task diff ${cleanText(task.name, 64)} ${number}${to ? ` ${to}` : ""}`}
         />
       ) : error ? null : (
         <p className="muted" role="status">

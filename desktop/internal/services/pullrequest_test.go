@@ -13,7 +13,7 @@ import (
 const prTip = "4f2a9c1b7e4f2a9c1b7e4f2a9c1b7e4f2a9c1b7e"
 
 const prJSON = `{"branch":"sandpit/box","created":true,"work":{"repository":"/src/app","commit":"` + prTip + `"},
-"pull_request":{"title":"Fix \u202e the login","body":"- a\n- b\n","base":"main","remote":{"name":"origin","url":"https://github.com/acme/app.git"},
+"pull_request":{"title":"Fix \u202e the login","body":"- a\n- b\n","base":"main","remote":{"name":"origin","url":"https://github.com/me/app.git"},"target":{"name":"upstream","url":"https://github.com/acme/app.git"},
 "commit_count":1,"commits":[{"id":"` + prTip + `","subject":"Fix","author":"Agent"}],"file_count":1,"lines_added":2,"lines_deleted":1,
 "files":[{"path":"a\u001b.txt","change":"modified","lines_added":2,"lines_deleted":1}],"warnings":["Read it."]}}`
 
@@ -39,19 +39,21 @@ func TestPullRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Branch != "sandpit/box" || p.Title != "Fix   the login" || p.Body != "- a\n- b\n" || p.Remote != "origin" || p.Files[0].Path != "a .txt" || p.Commit != prTip || len(p.Warnings) != 1 {
+	if p.Branch != "sandpit/box" || p.Title != "Fix   the login" || p.Body != "- a\n- b\n" || p.Remote != "origin" || p.Target != "upstream" || p.Files[0].Path != "a .txt" || p.Commit != prTip || len(p.Warnings) != 1 {
 		t.Errorf("preview %+v", p)
 	}
 	if got, want := e.cli.all()[0], []string{"--json", "pr", box.Id, "--message=Work", "--from=sandbox", "--no-push"}; !slices.Equal(got, want) {
 		t.Errorf("CLI got %q, want %q", got, want)
 	}
 
+	// The limit of the title is for characters, not for bytes.
+	title := strings.Repeat("\u4fee", maxPRTitle)
 	// Nothing goes to the remote before the user agrees in the native dialog.
-	text := PullRequestText{Title: " Fix the login ", Body: "Line 1\r\nLine 2", Draft: true}
+	text := PullRequestText{Title: " " + title + " ", Body: "Line 1\r\nLine 2", Draft: true}
 	if r, err := s.OpenPullRequest(ctx, p.ID, text); err != nil || r.Pushed || len(e.cli.all()) != 1 {
 		t.Errorf("no: %+v, %v", r, err)
 	}
-	if m := e.dialogs.messages[0]; !strings.Contains(m, "sandpit/box") || !strings.Contains(m, "https://github.com/acme/app.git") || !strings.Contains(m, prTip[:10]) {
+	if m := e.dialogs.messages[0]; !strings.Contains(m, "sandpit/box") || !strings.Contains(m, "Remote: https://github.com/me/app.git\nPull request in: https://github.com/acme/app.git\n") || !strings.Contains(m, prTip[:10]) {
 		t.Errorf("the question is %q", m)
 	}
 	e.dialogs.answer = true
@@ -60,7 +62,7 @@ func TestPullRequest(t *testing.T) {
 		t.Fatalf("yes: %+v, %v", r, err)
 	}
 	got := e.cli.all()[1]
-	for _, want := range []string{box.Id, "--branch=sandpit/box", "--base=main", "--yes", "--expect=" + prTip, "--title=Fix the login", "--draft"} {
+	for _, want := range []string{box.Id, "--branch=sandpit/box", "--base=main", "--yes", "--expect=" + prTip, "--expect-remote=https://github.com/me/app.git", "--expect-target=https://github.com/acme/app.git", "--title=" + title, "--draft"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("no %q in %q", want, got)
 		}
@@ -80,7 +82,7 @@ func TestPullRequestErrors(t *testing.T) {
 			t.Errorf("a bad %s: %v", name, err)
 		}
 	}
-	for _, text := range []PullRequestText{{}, {Title: "a\nb"}, {Title: "x", Body: strings.Repeat("x", maxPRBody+1)}} {
+	for _, text := range []PullRequestText{{}, {Title: "a\nb"}, {Title: strings.Repeat("x", maxPRTitle+1)}, {Title: "x", Body: strings.Repeat("x", maxPRBody+1)}} {
 		if _, err := s.OpenPullRequest(ctx, "pr-1", text); errCode(err) != CodeInvalid {
 			t.Errorf("a bad text: %v", err)
 		}

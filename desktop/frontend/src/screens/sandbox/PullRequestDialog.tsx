@@ -5,12 +5,12 @@
 //
 // The first step makes the branch in the repository of the user and pushes
 // nothing. Before the push, the app asks the user in a native dialog, and it
-// pushes only the commit that the preview shows.
+// pushes only the commit that the preview shows, and only to its remote.
 //
 // The commits, the paths and the texts come from the sandbox: they show only
 // as cleaned text, and the user can change the title and the text.
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Field } from "../../components/Field.tsx";
 import { Modal } from "../../components/Modal.tsx";
@@ -20,7 +20,7 @@ import type { AppError } from "../../lib/errors.ts";
 import { plural } from "../../lib/format.ts";
 import { AppService, type PullRequestPreview, type PullRequestResult, SandboxService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import { showError } from "../../lib/toasts.ts";
+import { showError, showToast } from "../../lib/toasts.ts";
 import { branchProblem } from "../sandboxes/create.ts";
 import { kindOf } from "./review.ts";
 import "./pullrequest.css";
@@ -34,7 +34,7 @@ const MaxRows = 200;
 
 export interface PullRequestDialogProps {
   sandbox: { id: string; name: string };
-  /** saved tells that the sandbox is of an attempt, which has a saved result. */
+  /** saved tells that the sandbox is of an attempt, which can have a saved result. */
   saved?: boolean;
   onClose: () => void;
 }
@@ -52,6 +52,14 @@ export function PullRequestDialog({ sandbox, saved = false, onClose }: PullReque
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [result, setResult] = useState<PullRequestResult | null>(null);
+  // The push goes on when the user closes the dialog. A message then tells its end.
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const name = cleanText(sandbox.name, 64);
   const badBranch = branch.trim() === "" ? "" : branchProblem(branch.trim());
   const badBase = base.trim() === "" ? "" : branchProblem(base.trim());
@@ -64,7 +72,7 @@ export function PullRequestDialog({ sandbox, saved = false, onClose }: PullReque
     }
     setBusy(true);
     setError(null);
-    const r = await attempt(SandboxService.PreparePullRequest(sandbox.id, { branch: branch.trim(), base: base.trim(), message: message.trim(), from }));
+    const r = await attempt(SandboxService.PreparePullRequest(sandbox.id, { branch: branch.trim(), base: base.trim(), message: from === "result" ? "" : message.trim(), from }));
     setBusy(false);
     if (r.error || !r.value) {
       setError(r.error ?? null);
@@ -85,6 +93,15 @@ export function PullRequestDialog({ sandbox, saved = false, onClose }: PullReque
     setBusy(true);
     setError(null);
     const r = await attempt(SandboxService.OpenPullRequest(preview.id, { title: title.trim(), body, draft }));
+    if (!live.current) {
+      if (r.error) {
+        showError("Cannot open the pull request", r.error);
+      } else if (r.value?.pushed) {
+        const { opened, url, note } = r.value;
+        showToast({ kind: "ok", title: doneTitle(r.value), message: note || `The branch is ${preview.branch}.`, action: url ? { label: opened ? "Open the page" : "Open the pull request…", run: () => void openURL(url) } : undefined });
+      }
+      return;
+    }
     setBusy(false);
     if (r.error) {
       setError(r.error);
@@ -106,7 +123,7 @@ export function PullRequestDialog({ sandbox, saved = false, onClose }: PullReque
   return (
     <Modal
       key={result ? "result" : preview ? "preview" : "names"}
-      title={result ? (result.opened ? "The pull request is open" : "The branch is on the remote") : `Pull request from ${name}`}
+      title={result ? doneTitle(result) : `Pull request from ${name}`}
       onClose={onClose}
       beside={preview && !result ? "never" : undefined}
       wide={!!preview && !result}
@@ -190,14 +207,20 @@ export function PullRequestDialog({ sandbox, saved = false, onClose }: PullReque
               )}
             </Field>
           ) : null}
-          <Field id="pr-message" label="Commit message (optional)" help="For the commit that Sandpit makes when some files are in no commit.">
-            {(c) => <input {...c} className="input" value={message} maxLength={MaxTitle} autoComplete="off" onChange={(e) => setMessage(e.target.value)} />}
-          </Field>
+          {from === "result" ? null : (
+            <Field id="pr-message" label="Commit message (optional)" help="For the commit that Sandpit makes when some files are in no commit.">
+              {(c) => <input {...c} className="input" value={message} maxLength={MaxTitle} autoComplete="off" onChange={(e) => setMessage(e.target.value)} />}
+            </Field>
+          )}
           <ErrorNote error={error} title="Cannot prepare the pull request" />
         </form>
       )}
     </Modal>
   );
+}
+
+function doneTitle(r: PullRequestResult): string {
+  return r.opened ? "The pull request is open" : "The branch is on the remote";
 }
 
 function Preview({ p }: { p: PullRequestPreview }) {
@@ -223,6 +246,14 @@ function Preview({ p }: { p: PullRequestPreview }) {
             <dt>Push to</dt>
             <dd>
               <Untrusted value={p.remote} max={255} /> (<Untrusted value={p.remote_url} max={Limits.path} className="mono wrap-any" />)
+            </dd>
+          </>
+        ) : null}
+        {p.target_url ? (
+          <>
+            <dt>Pull request in</dt>
+            <dd>
+              <Untrusted value={p.target} max={255} /> (<Untrusted value={p.target_url} max={Limits.path} className="mono wrap-any" />)
             </dd>
           </>
         ) : null}
@@ -278,10 +309,10 @@ function Preview({ p }: { p: PullRequestPreview }) {
           {plural(p.file_count, "changed file", "changed files")} <span className="add-count">+{p.lines_added}</span> <span className="del-count">-{p.lines_deleted}</span>
         </h3>
         <ul className="pr-list" data-testid="pr-files">
-          {(p.files ?? []).slice(0, MaxRows).map((f) => {
+          {(p.files ?? []).slice(0, MaxRows).map((f, i) => {
             const k = kindOf({ kind: f.change as never });
             return (
-              <li key={f.path}>
+              <li key={i}>
                 <span className={`badge ${k.style}`}>{k.label}</span>
                 <span className="grow">
                   <Untrusted value={f.path} max={Limits.path} className="mono wrap-any" />

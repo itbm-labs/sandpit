@@ -1259,6 +1259,13 @@ export interface PullRequestPreview {
     "remote_url"?: string;
 
     /**
+     * Target and TargetURL tell which repository gets the pull request, when
+     * it is not the one of the push: the remote upstream of a fork.
+     */
+    "target"?: string;
+    "target_url"?: string;
+
+    /**
      * Problem and ProblemHint tell why the branch cannot go to a remote.
      * OpenPullRequest then fails.
      */

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/desktop/internal/opener"
 	"github.com/itbm-labs/sandpit/internal/workspace"
@@ -21,8 +22,10 @@ import (
 //
 //  1. PreparePullRequest runs "sandpit pr --no-push". The branch is then in
 //     the repository of the user, and the app gets the commits and the files.
-//  2. OpenPullRequest runs "sandpit pr --yes --expect COMMIT". The CLI pushes
-//     only the commit that the app showed.
+//  2. OpenPullRequest runs "sandpit pr --yes" with the commit and the URLs of
+//     the remotes that the app showed (--expect, --expect-remote and
+//     --expect-target). The CLI pushes nothing when one of them is different
+//     now: an agent in direct mode can change the remotes at any time.
 //
 // The page gives the texts of the pull request, and the ID of a preview. The
 // sandbox, the branch, the remote and the commit come from the preview.
@@ -32,9 +35,10 @@ const (
 	// maxPullRequests is the most previews that the app keeps.
 	maxPullRequests = 20
 	maxBranchName   = 255
-	maxPRTitle      = 500
-	// maxPRBody is the longest text. GitHub has the same limit.
-	maxPRBody = 64 << 10
+	// maxPRTitle and maxPRBody are the longest texts in characters. GitHub
+	// has the same limit for the body.
+	maxPRTitle = 500
+	maxPRBody  = 64 << 10
 	// maxPRMessage is the longest message of a commit.
 	maxPRMessage = 8 << 10
 	// preparePRTime also has the start of a stopped sandbox, and openPRTime
@@ -78,6 +82,10 @@ type PullRequestPreview struct {
 	// Remote and RemoteURL tell where the push goes.
 	Remote    string `json:"remote,omitempty"`
 	RemoteURL string `json:"remote_url,omitempty"`
+	// Target and TargetURL tell which repository gets the pull request, when
+	// it is not the one of the push: the remote upstream of a fork.
+	Target    string `json:"target,omitempty"`
+	TargetURL string `json:"target_url,omitempty"`
 	// Problem and ProblemHint tell why the branch cannot go to a remote.
 	// OpenPullRequest then fails.
 	Problem      string              `json:"problem,omitempty"`
@@ -143,15 +151,13 @@ type cliPullRequest struct {
 	Opened bool   `json:"opened"`
 	Note   string `json:"note"`
 	PR     *struct {
-		Title          string `json:"title"`
-		TitleIsDefault bool   `json:"title_is_default"`
-		Body           string `json:"body"`
-		Base           string `json:"base"`
-		Remote         struct {
-			Name string `json:"name"`
-			URL  string `json:"url"`
-		} `json:"remote"`
-		Problem struct {
+		Title          string    `json:"title"`
+		TitleIsDefault bool      `json:"title_is_default"`
+		Body           string    `json:"body"`
+		Base           string    `json:"base"`
+		Remote         cliRemote `json:"remote"`
+		Target         cliRemote `json:"target"`
+		Problem        struct {
 			Message string `json:"message"`
 			Hint    string `json:"hint"`
 		} `json:"problem"`
@@ -163,6 +169,11 @@ type cliPullRequest struct {
 		Files        []PullRequestFile   `json:"files"`
 		Warnings     []string            `json:"warnings"`
 	} `json:"pull_request"`
+}
+
+type cliRemote struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 // pullRequests keeps the last previews of this app run. The zero value is
@@ -177,6 +188,8 @@ type pullRequest struct {
 	id, sandbox string
 	source      PullRequestSource
 	preview     PullRequestPreview
+	// remoteURL and targetURL are the URLs as the CLI gave them.
+	remoteURL, targetURL string
 }
 
 func (p *pullRequests) add(x pullRequest) string {
@@ -240,11 +253,14 @@ func (s *SandboxService) PreparePullRequest(ctx context.Context, id string, src 
 	pr := out.PR
 	p := PullRequestPreview{
 		Repository: cleanText(out.Work.Repository, maxHostPath), Branch: out.Branch, Base: cleanText(pr.Base, maxBranchName), Commit: out.Work.Commit,
-		Title: cleanText(pr.Title, maxPRTitle), TitleIsDefault: pr.TitleIsDefault, Body: pr.Body,
+		Title: cleanText(pr.Title, utf8.UTFMax*maxPRTitle), TitleIsDefault: pr.TitleIsDefault, Body: pr.Body,
 		Remote: cleanText(pr.Remote.Name, maxBranchName), RemoteURL: cleanText(pr.Remote.URL, maxHostPath),
 		Problem: cleanText(pr.Problem.Message, maxErrorText), ProblemHint: cleanText(pr.Problem.Hint, maxErrorText),
 		CommitCount: pr.CommitCount, Commits: pr.Commits, FileCount: pr.FileCount, LinesAdded: pr.LinesAdded, LinesDeleted: pr.LinesDeleted,
 		Files: pr.Files, Warnings: []string{},
+	}
+	if pr.Target.URL != pr.Remote.URL {
+		p.Target, p.TargetURL = cleanText(pr.Target.Name, maxBranchName), cleanText(pr.Target.URL, maxHostPath)
 	}
 	if p.Commits == nil {
 		p.Commits = []PullRequestCommit{}
@@ -264,23 +280,23 @@ func (s *SandboxService) PreparePullRequest(ctx context.Context, id string, src 
 		p.Warnings = append(p.Warnings, cleanText(w, maxErrorText))
 	}
 	src.Branch, src.Base = out.Branch, pr.Base
-	p.ID = s.pulls.add(pullRequest{sandbox: sb.Id, source: src, preview: p})
+	p.ID = s.pulls.add(pullRequest{sandbox: sb.Id, source: src, preview: p, remoteURL: pr.Remote.URL, targetURL: pr.Target.URL})
 	return &p, nil
 }
 
 // OpenPullRequest pushes the branch of a preview with the Git credentials of
 // the user, and opens the pull request. It first asks the user in a native
-// dialog. When the sandbox has other work than the preview, it pushes
-// nothing.
+// dialog. When the sandbox has other work than the preview, or when a remote
+// has another URL, it pushes nothing.
 func (s *SandboxService) OpenPullRequest(ctx context.Context, preview string, text PullRequestText) (*PullRequestResult, error) {
 	title := strings.TrimSpace(text.Title)
 	switch {
 	case title == "":
 		return nil, invalidf("type a title")
-	case len(title) > maxPRTitle || hasControl(title):
+	case utf8.RuneCountInString(title) > maxPRTitle || hasControl(title):
 		return nil, invalidf("the title is too long or has characters that are not valid")
-	case len(text.Body) > maxPRBody || strings.ContainsRune(text.Body, 0):
-		return nil, invalidf("the text is longer than %d bytes", maxPRBody)
+	case utf8.RuneCountInString(text.Body) > maxPRBody || strings.ContainsRune(text.Body, 0):
+		return nil, invalidf("the text is longer than %d characters or has a NUL character", maxPRBody)
 	}
 	x, ok := s.pulls.get(preview)
 	switch {
@@ -288,12 +304,18 @@ func (s *SandboxService) OpenPullRequest(ctx context.Context, preview string, te
 		return nil, &Error{Code: CodeNotFound, Message: "the app does not have this preview any more", Hint: "Look at the changes again."}
 	case x.preview.Problem != "":
 		return nil, &Error{Code: CodeConflict, Message: x.preview.Problem, Hint: x.preview.ProblemHint}
+	case x.remoteURL == "" || x.targetURL == "":
+		return nil, errorf(CodeInternal, "sandpit pr returned no remote for the push")
 	case s.d.Dialogs == nil:
 		return nil, errorf(CodeUnavailable, "the app cannot show dialogs")
 	}
 	p := x.preview
-	msg := fmt.Sprintf("Push the branch %s to %s and open a pull request?\n\nRepository: %s\nRemote: %s\nCommit: %.10s\n\nThe push uses your Git credentials. Each person who can read the remote can then read the changes.",
-		p.Branch, p.Remote, p.Repository, p.RemoteURL, p.Commit)
+	target := ""
+	if p.TargetURL != "" {
+		target = "\nPull request in: " + p.TargetURL
+	}
+	msg := fmt.Sprintf("Push the branch %s to %s and open a pull request?\n\nRepository: %s\nRemote: %s%s\nCommit: %.10s\n\nThe push uses your Git credentials. Each person who can read the remote can then read the changes.",
+		p.Branch, p.Remote, p.Repository, p.RemoteURL, target, p.Commit)
 	yes, err := s.d.Dialogs.Confirm(ctx, "Open a pull request", msg, "Push")
 	if err != nil {
 		return nil, err
@@ -311,7 +333,7 @@ func (s *SandboxService) OpenPullRequest(ctx context.Context, preview string, te
 	if err = errors.Join(err, f.Close()); err != nil {
 		return nil, errorf(CodeInternal, "cannot write the text of the pull request: %v", err)
 	}
-	args := append(prArgs(x.sandbox, x.source), "--yes", "--expect="+p.Commit, "--title="+title, "--body-file="+f.Name())
+	args := append(prArgs(x.sandbox, x.source), "--yes", "--expect="+p.Commit, "--expect-remote="+x.remoteURL, "--expect-target="+x.targetURL, "--title="+title, "--body-file="+f.Name())
 	if text.Draft {
 		args = append(args, "--draft")
 	}

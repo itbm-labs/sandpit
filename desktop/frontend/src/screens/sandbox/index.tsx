@@ -41,6 +41,9 @@ import { TerminalTab } from "./TerminalTab.tsx";
 import "./sandbox.css";
 
 /** sandboxCrumbs is the way back from a sandbox to the list. */
+/** taskLabel is the label of the sandbox of an attempt (internal/tasks). */
+const taskLabel = "io.sandpit.task";
+
 const sandboxCrumbs = [{ label: "Sandboxes", path: "/sandboxes" }] as const;
 
 interface Failure {
@@ -334,7 +337,7 @@ function SandboxDetail({ params }: ScreenProps) {
           ) : null}
         </>
       ) : null}
-      {pulling && sb ? <PullRequestDialog sandbox={sb} onClose={() => setPulling(false)} /> : null}
+      {pulling && sb ? <PullRequestDialog sandbox={sb} saved={Object.hasOwn(sb.labels ?? {}, taskLabel)} onClose={() => setPulling(false)} /> : null}
       {removing && sb ? (
         <RemoveDialog sandboxes={[sb]} onConfirm={(worktree) => void confirmRemove(worktree)} onCancel={() => setRemoving(false)} />
       ) : null}

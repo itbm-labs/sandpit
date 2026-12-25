@@ -12,6 +12,9 @@ import { type DiffLine, type FilePatch, moreOfLine, parsePatch, PatchPage } from
 import { patchPath } from "./model.ts";
 import "../sandbox/changes.css";
 
+/** FilePage is the number of files that the page shows at first. A patch of a guest can have very many files with no lines. */
+export const FilePage = 300;
+
 export interface PatchViewProps {
   patch: PatchText;
   view: View;
@@ -23,6 +26,7 @@ export interface PatchViewProps {
 
 export function PatchView({ patch, view, empty, command }: PatchViewProps) {
   const [limit, setLimit] = useState(PatchPage);
+  const [most, setMost] = useState(FilePage);
   const [lengths, setLengths] = useState<ReadonlyMap<number, number>>(new Map());
   const parsed = useMemo(() => parsePatch(patch.text, limit, lengths), [patch, limit, lengths]);
   const onRest = useCallback((l: DiffLine) => setLengths((m) => new Map(m).set(l.at, moreOfLine(l))), []);
@@ -35,9 +39,17 @@ export function PatchView({ patch, view, empty, command }: PatchViewProps) {
   }
   return (
     <div className="task-patch" data-testid="task-patch">
-      {parsed.files.map((f, i) => (
+      {parsed.files.slice(0, most).map((f, i) => (
         <FilePart key={i} file={f} view={view} onRest={onRest} cut={parsed.more > 0} />
       ))}
+      {parsed.files.length > most ? (
+        <div className="row">
+          <button type="button" className="btn small" onClick={() => setMost((n) => n + FilePage)} data-testid="patch-more-files">
+            Show more files
+          </button>
+          <span className="muted">{plural(parsed.files.length - most, "file", "files")} not shown.</span>
+        </div>
+      ) : null}
       {parsed.more > 0 ? (
         <div className="row">
           <button type="button" className="btn small" onClick={() => setLimit((n) => n + PatchPage)} data-testid="patch-more">

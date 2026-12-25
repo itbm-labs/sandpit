@@ -7,6 +7,7 @@ import type { api } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import TasksScreen from "./index.tsx";
+import { FilePage } from "./PatchView.tsx";
 
 const login = "a1f09c22d3e4";
 const show = (params: Record<string, string> = {}) =>
@@ -95,6 +96,20 @@ describe("Tasks screen", () => {
     fireEvent.change(screen.getByTestId("compare"), { target: { value: "2" } });
     await waitFor(() => expect(mockCalls("TaskService.Diff").map((c) => c.args)).toEqual([[login, 1, 0], [login, 1, 2]]));
     await waitFor(() => expect(screen.getAllByTestId("task-file").length).toBe(1));
+  });
+
+  it("limits the files of a patch, and drops the old changes when the next ones fail", async () => {
+    const texts = mockState().tasks.texts[`${login}/1`];
+    texts.patch = Array.from({ length: FilePage + 5 }, (_, i) => `diff --git a/f${i} b/f${i}\nnew file mode 100644\nindex 0000000..e69de29\n`).join("");
+    show({ id: login, attempt: "1", view: "changes" });
+    expect((await screen.findAllByTestId("task-file")).length).toBe(FilePage);
+    fireEvent.click(screen.getByTestId("patch-more-files"));
+    expect(screen.getAllByTestId("task-file").length).toBe(FilePage + 5);
+    attemptOf(2).result = undefined;
+    fireEvent.change(screen.getByTestId("compare"), { target: { value: "2" } });
+    expect(screen.queryAllByTestId("task-file")).toEqual([]);
+    expect(await screen.findByText(/the attempt 2 of the task fix-login has no result/)).toBeTruthy();
+    expect(screen.queryAllByTestId("task-file")).toEqual([]);
   });
 
   it("follows the output until the attempt ends", async () => {

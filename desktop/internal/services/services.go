@@ -25,8 +25,9 @@
 //     ask in a native dialog before a sandbox gets the home folder or a folder
 //     with keys.
 //   - SandboxService.OpenPullRequest pushes only the commit of a preview of
-//     this app run, and only after the user agrees in a native dialog. The
-//     dialog shows the branch and the URL of the remote.
+//     this app run, only to the remote of the preview, and only after the user
+//     agrees in a native dialog. The dialog shows the branch and the URL of
+//     the remote.
 //   - SandboxService.OpenPort takes a sandbox ID and a host port, not a
 //     URL. It opens http://IP:PORT/ only for a port that the daemon reports
 //     for that sandbox.

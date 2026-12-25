@@ -611,10 +611,16 @@ computer that has the repository.
 2. Read the commits, the files and the warnings. Correct the title and the
    text.
 3. Select **Push and open…**. A native dialog shows the remote, the branch
-   and the commit. Select **Push** to agree.
+   and the commit. For a fork, it also shows the repository that gets the pull
+   request. Select **Push** to agree.
 
-The app pushes only the commit that it showed. When the sandbox has other work
-now, it pushes nothing: select **Back**, and look at the changes again.
+The app pushes only the commit that it showed, and only to the remote that it
+showed. When the sandbox has other work now, or when a remote of the repository
+has another URL, it pushes nothing. Select **Back**, and look at the changes
+again.
+
+When you close the dialog, a push that started goes on. A message then shows
+its result.
 
 The app opens the pull request with [`gh`](https://cli.github.com), when `gh`
 is installed and has a login for the host. Else, it gives you the page for a
@@ -653,7 +659,9 @@ only when Sandpit counted some for the sandbox (see [Usage](#usage)).
   request…** opens the dialog of [Pull requests](#pull-requests).
 - **Stop all** stops the attempts that did not end. To stop only one, open
   **More** beside it.
-- **Run again…** opens a new task with the same values.
+- **Run again…** opens a new task with the same folder, work, agents, check and
+  time limit. The CPUs, the memory and the option to keep the sandboxes running
+  have their default values again.
 - **Remove…** deletes the task, its results and its sandboxes. The branches
   stay.
 
@@ -1441,7 +1449,7 @@ With no tray, the app works without the icon:
   files of a pull request, only as plain text.
 - Before a push, the app asks you in a native dialog. The page cannot answer
   it, and it cannot select the remote or the commit. `sandpit pr` does the
-  push. See [Tasks and pull requests](security.md#tasks-and-pull-requests).
+  push, and stops when the commit or the URL of the remote is different now. See [Tasks and pull requests](security.md#tasks-and-pull-requests).
 - The page can change only the settings of the history and of the
   notifications in `settings.yaml` by their keys. None of these keys names a
   program, a file or a host.
