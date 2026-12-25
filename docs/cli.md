@@ -2073,7 +2073,7 @@ sandpit template
 Aliases: `templates`.
 
 A template is an OCI image with an agent and tools. The daemon pulls
-templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1.
+templates on the host.
 
 Sandpit has three base templates. Each one has all that the ones before it
 have:
@@ -2084,7 +2084,9 @@ have:
 
 To select one for a new sandbox, use --template, for example:
 sandpit run claude --template docker. To change the default for all new
-sandboxes, set templates.base_image in the settings.
+sandboxes, set templates.base_image in the settings. For a template of your
+own, start the Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1-slim.
+The other two images are base:1-docker and base:1 (full).
 
 The official agent templates are not published. The daemon makes each one
 from the base template and the packages of the vendor, the first time that a
