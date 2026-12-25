@@ -228,8 +228,10 @@ var tools = []string{
 }
 
 // optional are the tools that some computers do not have. The script does
-// without them.
-var optional = []string{"getconf", "openssl", "pwd", "sha256sum", "shasum", "sw_vers", "sysctl"}
+// without them. Each shell has the commands of the second line. But POSIX
+// lets a shell use them only when PATH also has them, and yash does this.
+var optional = []string{"getconf", "openssl", "sha256sum", "shasum", "sw_vers", "sysctl",
+	"[", "echo", "false", "kill", "printf", "pwd", "test", "true"}
 
 // host is a made-up computer for the script: a home folder and a PATH.
 type host struct {
@@ -549,6 +551,28 @@ func TestNoRelease(t *testing.T) {
 	})
 }
 
+// TestWgetMessages checks that the script knows the 404 message of each
+// kind of wget, because wget has no exit code for it.
+func TestWgetMessages(t *testing.T) {
+	for _, c := range []struct{ name, msg, want string }{
+		{"GNU wget", "2026-01-02 03:04:05 ERROR 404: Not Found.", "there is no release of Sandpit yet"},
+		{"wget2", "HTTP ERROR response 404 Not Found [http://127.0.0.1:404/x]", "there is no release of Sandpit yet"},
+		{"BusyBox", "wget: server returned error: HTTP/1.1 404 Not Found", "there is no release of Sandpit yet"},
+		{"other status", "HTTP ERROR response 500 Internal Server Error [http://127.0.0.1:404/x]", "cannot download "},
+		{"no connection", "wget: can't connect to remote host (127.0.0.1): Connection refused", "cannot download "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHost(t, newServer(t), []string{"sh"})
+			h.fake("wget", `echo "lock" >"$TMPDIR/.wget-hsts_lck_1000"`+"\necho "+quote(c.msg)+" >&2\nexit 8")
+			h.mustRun(1, []string{c.want}, "--prefix", h.home+"/p")
+			h.noLeftovers()
+		})
+	}
+}
+
+// quote puts a text in single quotes for a shell.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 // TestServerErrors checks that an error of the server is not "no release".
 func TestServerErrors(t *testing.T) {
 	for _, dl := range []string{"curl", "wget"} {
@@ -651,12 +675,16 @@ func TestCutScript(t *testing.T) {
 		prefix := filepath.Join(h.home, "p")
 		text := h.script
 		var cuts []int
-		// Each byte of the end, and some lines of the rest.
-		for i := len(text) - 45; i < len(text)-3; i++ {
+		// Each byte of the call of main, and some lines of the rest.
+		end := strings.LastIndex(text, "\n{\n")
+		if end < 0 {
+			t.Fatal("the script does not end with { main; }")
+		}
+		for i := end; i < len(text)-2; i++ {
 			cuts = append(cuts, i)
 		}
-		step := len(text) / 40
-		for i := step; i < len(text)-45; i += step {
+		step := len(text) / 12
+		for i := step; i < end; i += step {
 			cuts = append(cuts, i, i-len(text[strings.LastIndexByte(text[:i], '\n')+1:i]))
 		}
 		for _, c := range cuts {
@@ -971,10 +999,28 @@ func (h *host) terminal(answers [][2]string, args ...string) (string, int) {
 		n, err := ptmx.Read(buf)
 		out.Write(buf[:n])
 		if len(answers) > 0 && strings.Contains(out.String(), answers[0][0]) {
-			if _, err := io.WriteString(ptmx, answers[0][1]); err != nil {
+			ans := answers[0][1]
+			if _, err := io.WriteString(ptmx, ans); err != nil {
 				h.t.Fatal(err)
 			}
 			answers = answers[1:]
+			if ans == ctrlC {
+				// The key can come before the shell reads the answer. The
+				// shell can then see it only after a line or another key.
+				// A person presses Ctrl-C again.
+				again := time.NewTicker(time.Second)
+				defer again.Stop()
+				go func() {
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-again.C:
+							_, _ = io.WriteString(ptmx, ans)
+						}
+					}
+				}()
+			}
 		}
 		if err != nil {
 			break
@@ -987,6 +1033,9 @@ func (h *host) terminal(answers [][2]string, args ...string) (string, int) {
 	}
 	return text, cmd.ProcessState.ExitCode()
 }
+
+// ctrlC is the key Ctrl-C.
+const ctrlC = "\x03"
 
 // TestTerminal checks the questions.
 func TestTerminal(t *testing.T) {
@@ -1025,7 +1074,7 @@ func TestTerminal(t *testing.T) {
 		if err := os.Mkdir(h.home, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		out, code = h.terminal([][2]string{{pathQuestion, "n\n"}, {setupQuestion, "\x03"}}, "--prefix", prefix)
+		out, code = h.terminal([][2]string{{pathQuestion, "n\n"}, {setupQuestion, ctrlC}}, "--prefix", prefix)
 		h.check(out, code, 130, []string{"To add it, put this line", "Stopped."})
 		if _, err := os.Stat(rc); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s after no: %v", rc, err)

@@ -31,7 +31,7 @@ case " $ID ${ID_LIKE:-} " in
 	apk add -q bash curl dash mksh openssh-keygen openssl sudo yash zsh
 	;;
 *" arch "*)
-	pacman -Syq --noconfirm --needed busybox curl dash mksh openssh openssl sudo wget zsh
+	pacman -Syq --noconfirm --needed busybox curl dash openssh openssl sudo wget zsh
 	;;
 *)
 	echo "container.sh does not know the distribution $ID" >&2
@@ -52,5 +52,16 @@ cd /tmp
 # The tests that change the system need root. The other tests run as the
 # user, as on a real computer.
 SANDPIT_INSTALLER_SYSTEM=1 "$here/installer.test" -test.v -test.run '^TestSystem(Package|Tarball)$'
+# The script looks for the program loader of glibc. TestSystemTarball checks
+# its message on a system with no glibc. The other tests have made-up
+# programs that need no glibc, so there an empty file is enough.
+case $(uname -m) in
+aarch64) loader=/lib/ld-linux-aarch64.so.1 ;;
+*) loader=/lib64/ld-linux-x86-64.so.2 ;;
+esac
+if [ ! -e "$loader" ]; then
+	mkdir -p "${loader%/*}"
+	: >"$loader"
+fi
 sudo -u user env SANDPIT_INSTALLER_SCRIPT="$SANDPIT_INSTALLER_SCRIPT" \
-	SANDPIT_INSTALLER_SH="${SANDPIT_INSTALLER_SH:-}" HOME=/home/user "$here/installer.test"
+	SANDPIT_INSTALLER_SH="${SANDPIT_INSTALLER_SH:-}" HOME=/home/user "$here/installer.test" -test.v

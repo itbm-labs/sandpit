@@ -153,6 +153,7 @@ cleanup() {
 # shellcheck disable=SC2317
 interrupted() {
 	trap - EXIT
+	trap '' INT TERM HUP
 	cleanup
 	echo >&2
 	echo 'Stopped.' >&2
@@ -357,15 +358,17 @@ fetch() {
 			}
 		fi
 	else
+		# wget2 leaves lock files in the folder of the temporary files.
 		url=$1 file=$2 show=${3:-} status=200
 		if [ -n "$show" ] && [ -n "$terminal" ]; then
-			wget -O "$file" "$url" || status=
+			TMPDIR=$tmp wget -O "$file" "$url" || status=
 		else
-			wget -O "$file" "$url" >"$log" 2>&1 || status=
+			TMPDIR=$tmp wget -O "$file" "$url" >"$log" 2>&1 || status=
 		fi
 		if [ -z "$status" ]; then
-			# GNU wget says "ERROR 404: Not Found.", and BusyBox "HTTP/1.1 404".
-			if grep -Eq '(ERROR|HTTP/[0-9.]+) 404' "$log"; then
+			# GNU wget says "ERROR 404: Not Found.", wget2 "HTTP ERROR
+			# response 404 Not Found" and BusyBox "HTTP/1.1 404".
+			if grep -Eq '(ERROR|response|HTTP/[0-9.]+) 404' "$log"; then
 				status=404
 			else
 				tail -n 3 "$log" >&2
