@@ -1039,7 +1039,7 @@ func TestPortPublishAddress(t *testing.T) {
 		for spec, want := range map[string]string{
 			"[fe80::1]:8080:3000": "is an IPv6 link-local address",
 			"224.0.0.1:8080:3000": "is a multicast address",
-			"0:3000":              "host port 0 is not correct",
+			"8080:0":              "the guest port 0 is not from 1 to 65535",
 			"8080:3000/udp":       "UDP ports are not supported",
 		} {
 			if _, r := d.publishPort(t, sb.Name, spec); r.Code != 125 || !strings.Contains(r.Stderr, want) {
