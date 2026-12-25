@@ -136,8 +136,11 @@ type guard struct {
 	// incomplete is set after the alert for a search that stopped at its
 	// bound.
 	incomplete bool
-	mu         sync.Mutex
-	state      guardState
+	// checked, when it is not nil, gets a call after each check of all the
+	// Git directories in run, when the watches are on. Only tests set it.
+	checked func()
+	mu      sync.Mutex
+	state   guardState
 }
 
 type guardState int
@@ -369,6 +372,9 @@ func (g *guard) run(ctx context.Context) error {
 	g.watch()
 	g.checkAll()
 	g.watch()
+	if g.checked != nil {
+		g.checked()
+	}
 
 	ticker := time.NewTicker(guardInterval)
 	defer ticker.Stop()
@@ -434,6 +440,9 @@ func (g *guard) run(ctx context.Context) error {
 			}
 			g.checkAll()
 			g.watch()
+			if g.checked != nil {
+				g.checked()
+			}
 		}
 	}
 }
