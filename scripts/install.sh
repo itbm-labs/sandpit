@@ -410,7 +410,7 @@ fetch_wget() {
 				echo 'The server sends too many redirects.' >&2
 				return 1
 			fi
-			url=$(redirect "$url") || return 1
+			url=$(next_address "$url") || return 1
 			continue
 		fi
 		# wget2 has the exit code 0 also for some errors, for example 403. It
@@ -435,9 +435,10 @@ fetch_wget() {
 	done
 }
 
-# redirect prints the address to which the server sent the request for $1.
-# It permits only the addresses that SANDPIT_INSTALL_URL can have.
-redirect() {
+# next_address prints the address to which the server sent the request for $1.
+# It permits only the addresses that SANDPIT_INSTALL_URL can have. Its name is
+# not "redirect": that is an alias in ksh, for example on macOS.
+next_address() {
 	to=$(sed -n -E 's/^ *[Ll]ocation: *([^[:space:]]+).*$/\1/p' "$log" | tail -n 1)
 	host=${1#*://}
 	case $to in
