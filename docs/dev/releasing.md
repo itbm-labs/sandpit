@@ -3,6 +3,32 @@
 This page is for maintainers. It tells how to prepare a release, what the
 release workflow does, and which files a release has.
 
+## Before the first release
+
+Only the lead maintainer can do these steps, because they are settings of the
+repository on GitHub.
+
+1. Protect the version tags. A tag `v*` starts a public release, so other
+   accounts and tokens must not make one. Open **Settings**, **Rules**,
+   **Rulesets**, **New ruleset**, **New tag ruleset**, and set:
+
+   | Setting | Value |
+   | --- | --- |
+   | Ruleset name | `Release tags` |
+   | Enforcement status | **Active** |
+   | Bypass list | Only the lead maintainer, with **Always allow** |
+   | Target tags | **Include by pattern**, `v*` |
+   | Rules | **Restrict creations**, **Restrict updates**, **Restrict deletions** and **Block force pushes** |
+
+   The list has roles, teams and apps. When it cannot name one person, select
+   the role **Repository admin**, and give this role only to the lead
+   maintainer.
+2. Make sure that the run of `release-dry-run.yml` on `main` is green. See
+   [Test the release configuration](#test-the-release-configuration).
+3. Make the first tag a pre-release, for example `v0.1.0-rc.1`. It tests the
+   parts that a dry run cannot test: the signature, the upload and the
+   attestation.
+
 ## Prepare a release
 
 1. Make sure that CI passes on `main`.
@@ -28,13 +54,20 @@ release workflow does, and which files a release has.
    lists the texts that say that the SDK packages are not published.
 4. Merge this change into `main`.
 5. Make the tag `vX.Y.Z` on that commit, and push the tag. A tag with a
-   suffix, for example `v0.2.0-rc.1`, makes a pre-release.
+   suffix, for example `v0.2.0-rc.1`, makes a pre-release. The tag must be on
+   a commit of `main`. The release waits until the workflows of that commit
+   are green.
 6. When the workflow is complete, install a package of the release on a
    clean host, and run `sandpit doctor` and one sandbox.
 
 The first job of the workflow runs the same script. When it finds a
 problem, the workflow stops before it publishes a file. Delete the tag,
 correct the problem, and start again at step 3.
+
+The first job also reads the results of the push to `main`. When a test
+failed and the cause is not in Sandpit, run the failed jobs of that workflow
+again. Then run the failed job of the release again. You do not need a new
+tag.
 
 ## The jobs of the release workflow
 
@@ -106,9 +139,13 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     The attestation names the commit and the workflow run that made each
     file. GitHub stores it in the repository. When the job fails, run it
     again: it does not change the release.
-13. Changelog and documentation (`check`): this job runs before all other
-    jobs. It runs `scripts/release-check.sh` for the tag, with `--sdk` when
-    the SDK jobs are on.
+13. Changelog, documentation and tests (`check`): this job runs before all
+    other jobs. It runs `scripts/release-check.sh` for the tag, with `--sdk`
+    when the SDK jobs are on. Then it runs `scripts/release-gate.sh`. This
+    script stops the release when the commit is not on `main`. It waits for
+    `ci.yml` and for each other workflow that ran for the push of this commit
+    to `main`, and stops the release when one of them is not green. While
+    `SANDPIT_RELEASE_DARWIN` is not `true`, `e2e-vz.yml` gives only a warning.
 14. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
     `scripts/homebrew-formula.sh` writes the formula `sandpit.rb` from the
     template `packaging/homebrew/sandpit.rb` and from `checksums.txt`. The
@@ -138,6 +175,9 @@ kernel, libkrunfw and e2fsprogs (see
 The release has no macOS, Windows or desktop files while their jobs are
 off.
 
+The project publishes the packages only on the GitHub release: Sandpit has no
+apt or dnf repository.
+
 The build provenance attestation covers all files in `checksums.txt`. After
 a release, check it on one file (see
 [Verify a release](../install.md#verify-a-release)).
@@ -154,21 +194,99 @@ update `NOTICE`. Also update `NOTICE` when a Go module with a licence that
 asks for a notice comes into a program, and when a runtime dependency of
 an SDK changes.
 
+Each `.sbom.json` file is an SBOM (SPDX format) of one tarball or package.
+`packaging/sbom` unpacks the file, and runs syft on the programs in it. So the
+SBOM has the Go modules of each program. The command also adds gVisor,
+libkrun, libkrunfw, the Linux kernel of the guest and e2fsprogs, with their
+versions from `packaging/guest/VERSIONS` and `scripts/fetch-runsc.sh`.
+
+The version of a pre-release in a package is `0.2.0~rc.1`, so that the final
+version is newer. The file name has `-` in place of `~`, because GitHub changes
+a `~` in the name of a release file.
+
 ## Reproducible builds
 
-The builds are reproducible: the same commit gives the same static
-binaries. `sandpit-vmm` is a cgo build, so its result also depends on the
-versions of the C compiler and of glibc. The project publishes the packages
-only on the GitHub release. Sandpit has no apt or dnf repository and no
-Homebrew tap yet.
+The builds are reproducible: the same commit gives the same files.
+`sandpit-vmm` is a cgo build, so its result also depends on the versions of
+the C compiler and of glibc. The release uses the Ubuntu 22.04 container that
+`release.yml` names. `release-dry-run.yml` builds each file two times on two
+computers, and compares them.
+
+To check a published release, build it again and compare the files. You need
+Linux with Docker or Podman, Go, `syft` at the version of `release.yml`,
+`bsdtar` and the [GitHub CLI](https://cli.github.com/):
+
+1. Download the files of the release:
+
+   ```console
+   $ gh release download v0.1.0 --repo itbm-labs/sandpit --dir /tmp/published
+   ```
+
+2. Check the signature of `checksums.txt` (see
+   [Verify a release](../install.md#verify-a-release)).
+3. Get the source of the release:
+
+   ```console
+   $ git clone --branch v0.1.0 https://github.com/itbm-labs/sandpit
+   $ cd sandpit
+   ```
+
+4. Build the files again in the container of the release. The command takes
+   libkrun, the guest kernel and `mke2fs` from the published tarballs. To build
+   these too, see [packaging/guest/README.md](../../packaging/guest/README.md):
+
+   ```console
+   $ scripts/release-dry-run.sh -c -r /tmp/published
+   ```
+
+5. Compare your build with the release:
+
+   ```console
+   $ scripts/release-compare.sh /tmp/published dist
+   ```
+
+The script tells which files are the same. For a file that is different, it
+names the parts that differ. `not built` is not an error: it is the name of a
+file that this build does not make, for example a macOS file. Without `syft`,
+your build has no `.sbom.json` files.
+
+Ubuntu can publish a new version of the C compiler for the container after the
+release. Then `sandpit-vmm`, the tarballs and the packages can differ. The
+other programs must be the same.
 
 ## Test the release configuration
 
-To test the release configuration on your computer, put the guest
-artefacts in a folder (see the top of `.goreleaser.yaml`), then run:
+`scripts/release-dry-run.sh` builds the Linux files of a release as a
+snapshot. It publishes and signs nothing. Then it checks the names, the
+checksums and the SBOMs of the files in `dist/`. Run it when you change
+`.goreleaser.yaml` or a file of `packaging`:
 
 ```console
-$ SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off goreleaser release --snapshot --clean --skip=publish,sign
+$ scripts/release-dry-run.sh
+```
+
+| Option | Use |
+| --- | --- |
+| `-g FOLDER` | Uses real guest artefacts (see the top of `.goreleaser.yaml` for the layout). Without it, the script uses files that are not real, and libkrun does not work in the packages. |
+| `-c` | Builds in the container of the release. The host must be Linux with Docker or Podman. |
+| `-i IMAGE` | Installs the package in a container of this image, starts the daemon as a normal user, and runs `sandpit doctor` and one gVisor sandbox. You can give it more than one time. |
+
+For example, test the packages on the oldest Debian and on RHEL 9:
+
+```console
+$ scripts/release-dry-run.sh -c -i debian:12 -i rockylinux:9
+```
+
+To test packages that you have already, run
+`scripts/test-packages.sh IMAGE FOLDER`.
+
+The workflow `release-dry-run.yml` does the same each week, and when a file of
+the release changes. It uses the real guest artefacts, and it tests the
+packages on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora and Rocky Linux 9,
+for amd64 and arm64. To run it now:
+
+```console
+$ gh workflow run release-dry-run.yml --ref my-branch
 ```
 
 ## The templates
