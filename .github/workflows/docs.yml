@@ -1,0 +1,102 @@
+# Builds the documentation site (website/README.md) and checks it.
+#
+#   - site: for each change of the documents, "make docs-site". A warning of
+#     the generator, a dead internal link and a missing anchor are errors.
+#   - external-links: each week and on a manual run. It opens the links to
+#     other sites, and writes a report to the page of the run. A dead link
+#     does not fail the job, and the job never runs for a pull request.
+#   - deploy: publishes the site on GitHub Pages, only from main.
+#
+# Set-up:
+#   - The deploy job runs only when the repository variable
+#     SANDPIT_DOCS_SITE is "true". Before that, turn on GitHub Pages. See
+#     docs/dev/releasing.md, "Turn on the documentation site".
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Documentation site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "website/**"
+      - "Makefile"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "website/**"
+      - "Makefile"
+      - ".github/workflows/docs.yml"
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DOCS_SITE: .cache/docs-site
+
+jobs:
+  site:
+    name: Build and check the site
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the scripts
+        run: python3 website/test_site.py
+      - name: Build the site and check its links
+        run: make docs-site
+      - name: Keep the site for the deploy job
+        if: github.ref == 'refs/heads/main' && vars.SANDPIT_DOCS_SITE == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ env.DOCS_SITE }}/site
+
+  external-links:
+    name: Links to other sites
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the site
+        run: make docs-site
+      - name: Open the links
+        run: |
+          python3 website/check.py "$DOCS_SITE" --external "$RUNNER_TEMP/external-links.md"
+          cat "$RUNNER_TEMP/external-links.md" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Publish the site on GitHub Pages
+    needs: site
+    if: github.ref == 'refs/heads/main' && vars.SANDPIT_DOCS_SITE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish the site
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
