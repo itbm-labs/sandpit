@@ -77,9 +77,19 @@ func TestInstallTarball(t *testing.T) {
 		t.Errorf("progress: %d of %d", last, size)
 	}
 	// The modes come from the names of the entries only: no setuid bit.
-	for name, want := range map[string]os.FileMode{"sandpit": 0o755, "LICENSE": 0o644, "lib/sandpit": 0o755 | os.ModeDir, "git-remote-sandpit": 0o777 | os.ModeSymlink} {
-		if fi, err := os.Lstat(filepath.Join(dir, name)); err != nil || fi.Mode() != want {
-			t.Errorf("%s: %v, %v, want %v", name, fi, err, want)
+	for name, want := range map[string]os.FileMode{"sandpit": 0o755, "LICENSE": 0o644, "lib/sandpit": 0o755 | os.ModeDir, "git-remote-sandpit": os.ModeSymlink} {
+		fi, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := fi.Mode()
+		if want == os.ModeSymlink {
+			// The permissions of a link have no meaning. Linux always gives
+			// 0777, and macOS uses the umask.
+			got = got.Type()
+		}
+		if got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
 		}
 	}
 	if err := u.InstallTarball(t.Context(), dir, mustVersion(t, "0.3.0-rc.1")); err != nil {
