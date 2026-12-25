@@ -2817,6 +2817,15 @@ export interface SystemInfo {
     "default_backend": string;
 
     /**
+     * Features The names of the functions that a client can look for before it
+     * uses them. A daemon that does not have a function leaves its
+     * name out, and an old daemon does not send the field.
+     * `official-templates`: the daemon makes the official agent
+     * templates.
+     */
+    "features"?: string[] | null;
+
+    /**
      * KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.
      */
     "kit_capabilities"?: string[] | null;
