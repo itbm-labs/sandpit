@@ -601,7 +601,7 @@ export function parsePatch(text: string, maxLines = PatchPage, lengths: Readonly
     const mode = /^(old|new|new file|deleted file) mode ([0-7]{3,6})$/.exec(line);
     if (mode) {
       f[mode[1] === "old" || mode[1] === "deleted file" ? "oldMode" : "newMode"] = mode[2];
-    } else if (line.startsWith("Binary files ")) {
+    } else if (line.startsWith("Binary files ") || line === "GIT binary patch") {
       f.binary = true;
     }
   }

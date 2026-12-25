@@ -23,6 +23,12 @@ describe("folderNote", () => {
     expect(folderNote(folder({ repo: "/" }), "review", false)).toMatchObject({ useRepo: true });
   });
 
+  it("lets a task run in each folder of a repository", () => {
+    expect(folderNote(folder({ repo: "/" }), "task", false)).toBeNull();
+    expect(folderNote(folder({ repo: "" }), "task", false)?.text).toContain("A task needs a Git repository");
+    expect(folderNote(folder({ state: "missing" as never }), "task", false)?.text).toContain("does not exist");
+  });
+
   it("warns about the home folder when the agent can change it", () => {
     expect(folderNote(folder({ home: true, repo: "" }), "direct", false)?.text).toContain("home folder");
     expect(folderNote(folder({ home: true, repo: "" }), "review", false)).toBeNull();

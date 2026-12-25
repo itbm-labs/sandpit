@@ -25,6 +25,8 @@ export interface MockTasks {
   pulls: Record<string, PullRequestPreview>;
   /** agree is the answer of the user in the native dialog of a push. */
   agree: boolean;
+  /** problem tells why a branch cannot go to a remote. */
+  problem?: string;
 }
 
 const attemptsOf = (t: api.Task) => (t.attempts ??= []);
@@ -411,7 +413,17 @@ export function pullRequests(h: TaskHost) {
       const name = found?.a.sandbox ?? sb?.name ?? "";
       const w = found?.a.result?.work ?? work(sb?.workspace || sb?.clone?.source || "/home/dev/src/app", "Changes of sandbox " + name, "3d10c8f7e2", 1, 3);
       const commits = w.commits ?? [];
-      const files = found ? [...found.patch.matchAll(/^diff --git a\/(.+) b\//gm)].map((m) => m[1]) : ["README.md", "src/index.ts"];
+      const countOf = (patch: string, sign: RegExp) => patch.match(sign)?.length ?? 0;
+      const files: PullRequestPreview["files"] = found
+        ? found.patch
+            .split(/^(?=diff --git )/m)
+            .filter((p) => p !== "")
+            .map((p) => ({ path: /^diff --git a\/(.+) b\//.exec(p)?.[1] ?? "", change: "modified", lines_added: countOf(p, /^\+(?!\+\+ )/gm), lines_deleted: countOf(p, /^-(?!-- )/gm) }))
+        : [
+            { path: "README.md", change: "modified", lines_added: 6, lines_deleted: 2 },
+            { path: "src/index.ts", change: "added", lines_added: 18, lines_deleted: 0 },
+          ];
+      const sum = (key: "lines_added" | "lines_deleted") => (files ?? []).reduce((n, f) => n + f[key], 0);
       const preview: PullRequestPreview = {
         id: h.nextID("pr"),
         repository: w.repository,
@@ -432,10 +444,11 @@ export function pullRequests(h: TaskHost) {
         commit_count: w.commit_count,
         commits: commits.map((c) => ({ id: c.id, subject: c.subject, author: c.author })),
         file_count: files.length,
-        lines_added: found?.a.result?.lines_added ?? 24,
-        lines_deleted: found?.a.result?.lines_deleted ?? 6,
-        files: files.map((path, i) => ({ path, change: i === 0 ? "modified" : "added", lines_added: i === 0 ? 7 : 11, lines_deleted: i === 0 ? 3 : 0 })),
+        lines_added: sum("lines_added"),
+        lines_deleted: sum("lines_deleted"),
+        files,
         warnings: w.warnings,
+        ...(h.state().tasks.problem ? { problem: h.state().tasks.problem, problem_hint: "Add a remote with git remote add." } : {}),
       };
       h.state().tasks.pulls[preview.id] = preview;
       return preview;

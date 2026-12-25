@@ -10,6 +10,9 @@
 //	/sandboxes/:id              Sandbox detail (screen "sandbox")
 //	/sandboxes/:id/:tab         Sandbox detail tab: terminal, overview, display, network, diff, logs or settings
 //	/jobs/:job                  A job that makes a sandbox (screen "job")
+//	/tasks                      Tasks: the list
+//	/tasks/:id                  A task: the comparison of its attempts
+//	/tasks/:id/:attempt/:view   An attempt: changes, output or check
 //	/history                    Saved conversations: the list
 //	/history/:id                A saved conversation
 //	/usage                      Tokens, cost and budgets
@@ -35,6 +38,7 @@ export const screenNames = [
   "sandboxes",
   "sandbox",
   "job",
+  "tasks",
   "history",
   "usage",
   "policy",
@@ -85,6 +89,10 @@ export const routes: readonly RouteDef[] = [
   { pattern: "/sandboxes/:id", screen: "sandbox", title: "Sandbox", under: "sandboxes" },
   { pattern: "/sandboxes/:id/:tab", screen: "sandbox", title: "Sandbox", under: "sandboxes" },
   { pattern: "/jobs/:job", screen: "job", title: "Job", under: "sandboxes" },
+  { pattern: "/tasks", screen: "tasks", title: "Tasks", nav: "Tasks" },
+  { pattern: "/tasks/:id", screen: "tasks", title: "Task" },
+  { pattern: "/tasks/:id/:attempt", screen: "tasks", title: "Attempt" },
+  { pattern: "/tasks/:id/:attempt/:view", screen: "tasks", title: "Attempt" },
   { pattern: "/history", screen: "history", title: "History", nav: "History" },
   { pattern: "/history/:id", screen: "history", title: "History" },
   { pattern: "/usage", screen: "usage", title: "Usage", nav: "Usage" },

@@ -38,7 +38,7 @@ describe("the shortcuts of the shell", () => {
       ctrl(n);
       seen.push(window.location.hash);
     }
-    expect(seen).toEqual(["#/sandboxes", "#/history", "#/usage", "#/policy", "#/approvals", "#/secrets", "#/mcp", "#/templates", "#/kits"]);
+    expect(seen).toEqual(["#/sandboxes", "#/tasks", "#/history", "#/usage", "#/policy", "#/approvals", "#/secrets", "#/mcp", "#/templates"]);
     ctrl("1");
     ctrl(",");
     expect(window.location.hash).toBe("#/settings");

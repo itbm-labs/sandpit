@@ -298,7 +298,7 @@ export function parseBytes(text: string): number | null {
 }
 
 /** sizeProblem checks a memory or disk limit. */
-function sizeProblem(text: string): string {
+export function sizeProblem(text: string): string {
   const v = parseBytes(text);
   if (v === null) {
     return "Give a size, for example 8g or 512m.";
@@ -306,7 +306,7 @@ function sizeProblem(text: string): string {
   return v < CreateLimits.minSize ? "Give at least 64m." : "";
 }
 
-function cpusProblem(text: string, cpus: number): string {
+export function cpusProblem(text: string, cpus: number): string {
   if (!/^\d{1,6}$/.test(text) || Number(text) === 0) {
     return "Give a whole number, for example 4.";
   }

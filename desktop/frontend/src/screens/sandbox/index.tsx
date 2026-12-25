@@ -35,6 +35,7 @@ import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInte
 import { LogsTab } from "./LogsTab.tsx";
 import { NetworkTab } from "./NetworkTab.tsx";
 import { OverviewTab } from "./OverviewTab.tsx";
+import { PullRequestDialog } from "./PullRequestDialog.tsx";
 import { SettingsTab } from "./SettingsTab.tsx";
 import { TerminalTab } from "./TerminalTab.tsx";
 import "./sandbox.css";
@@ -77,6 +78,7 @@ function SandboxDetail({ params }: ScreenProps) {
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState<Failure | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [pulling, setPulling] = useState(false);
   const [diffSupported, setDiffSupported] = useState(true);
   const [terminalSeen, setTerminalSeen] = useState(false);
   const live = useRef(true);
@@ -220,6 +222,11 @@ function SandboxDetail({ params }: ScreenProps) {
       subtitle={sb ? <Subtitle sandbox={sb} busy={busy} /> : gone ? "" : "Loading the sandbox…"}
       actions={
         <>
+          {sb && !job && String(sb.mode) !== "mountless" ? (
+            <button type="button" className="btn" onClick={() => setPulling(true)} disabled={actionBusy} data-testid="header-pull-request">
+              Pull request…
+            </button>
+          ) : null}
           {sb && isRunning(sb) ? (
             <button type="button" className="btn" onClick={stop} disabled={actionBusy} data-testid="header-stop">
               Stop
@@ -327,6 +334,7 @@ function SandboxDetail({ params }: ScreenProps) {
           ) : null}
         </>
       ) : null}
+      {pulling && sb ? <PullRequestDialog sandbox={sb} onClose={() => setPulling(false)} /> : null}
       {removing && sb ? (
         <RemoveDialog sandboxes={[sb]} onConfirm={(worktree) => void confirmRemove(worktree)} onCancel={() => setRemoving(false)} />
       ) : null}

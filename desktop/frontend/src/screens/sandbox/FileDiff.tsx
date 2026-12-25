@@ -288,7 +288,8 @@ function hunkText(h: Hunk): string {
   return last === undefined ? `From line ${h.old} of the host` : last === h.new ? `Line ${h.new}` : `Lines ${h.new} to ${last}`;
 }
 
-const Lines = memo(function Lines({ files, path, view, onRest }: { files: readonly FilePatch[]; path: string; view: View; onRest: (l: DiffLine) => void }) {
+/** Lines shows the lines of patches with the colours of the file at path. */
+export const Lines = memo(function Lines({ files, path, view, onRest }: { files: readonly FilePatch[]; path: string; view: View; onRest: (l: DiffLine) => void }) {
   const lang = useMemo(() => langOf(path), [path]);
   // The two sides are two texts: a comment that starts on one side does
   // not change the colours of the other one.

@@ -30,7 +30,7 @@ describe("routes", () => {
   });
 
   it("puts the main screens in the sidebar", () => {
-    expect(navRoutes().map((r) => r.nav)).toEqual(["Sandboxes", "History", "Usage", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]);
+    expect(navRoutes().map((r) => r.nav)).toEqual(["Sandboxes", "Tasks", "History", "Usage", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]);
   });
 
   it("only uses route paths that the Go side accepts", () => {

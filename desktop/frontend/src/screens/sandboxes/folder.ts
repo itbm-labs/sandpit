@@ -60,7 +60,7 @@ export interface FolderNote {
   useRepo?: boolean;
 }
 
-/** folderNote returns what the user must know about a folder before the create, or null. */
+/** folderNote returns what the user must know about a folder before the create, or null. The mode "task" is for a new task, which can run in each folder of a repository. */
 export function folderNote(f: Folder | null, mode: string, worktree: boolean): FolderNote | null {
   switch (f?.state as string | undefined) {
     case "missing":
@@ -75,6 +75,9 @@ export function folderNote(f: Folder | null, mode: string, worktree: boolean): F
       return null;
   }
   const repo = f?.repo ?? "";
+  if (mode === "task") {
+    return repo === "" ? { text: "A task needs a Git repository, and this folder is in none." } : null;
+  }
   if (mode === "clone" || worktree) {
     const what = mode === "clone" ? "The mode Clone" : "A new worktree";
     if (repo === "") {
