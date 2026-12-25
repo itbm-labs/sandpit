@@ -170,6 +170,9 @@ func officialError(tp officialtemplates.Template, base string, err error) error 
 		case CodeUnavailable:
 			e.Hint = "Check that this computer can connect to the registry of the base image " + base + ". Then try again: " + retry
 		}
+		if up := upstreamHint(err); up != "" {
+			e.Hint = up
+		}
 		return e
 	}
 	hint := downloadHint(le, "try again: "+retry)

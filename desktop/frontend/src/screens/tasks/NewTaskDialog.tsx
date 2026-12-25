@@ -16,7 +16,7 @@ import { useComputer, useFolder } from "../sandboxes/folder.ts";
 import { FolderField } from "../sandboxes/FolderField.tsx";
 import { agentReadiness } from "../sandboxes/model.ts";
 import { SignIn } from "../sandboxes/SignIn.tsx";
-import { type CheckedTask, checkTask, inMore, MaxAttempts, newTaskForm, type TaskField, taskFields, type TaskForm, Times } from "./model.ts";
+import { type CheckedTask, checkTask, inMore, MaxAttempts, newTaskForm, type TaskField, taskFields, type TaskForm, Times, usesMore } from "./model.ts";
 
 export interface NewTaskDialogProps {
   /** from is a task whose values the dialog starts with, or null. */
@@ -37,7 +37,7 @@ export function NewTaskDialog({ from, onClose, onCreated }: NewTaskDialogProps) 
   const [form, setForm] = useState<TaskForm>(() => newTaskForm(from));
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [tried, setTried] = useState(false);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(() => usesMore(form));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [focus, setFocus] = useState<{ field: TaskField } | null>(null);

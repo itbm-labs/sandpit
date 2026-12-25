@@ -2,6 +2,7 @@ package cli
 
 import (
 	"archive/tar"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,17 +29,19 @@ type builder struct {
 	mu   sync.Mutex
 	cmds [][]string
 	code int
+	// fail is the error output for a code that is not 0.
+	fail string
 }
 
 func (b *builder) exec(x *clienttest.ExecIO) int {
 	b.mu.Lock()
 	b.cmds = append(b.cmds, append([]string{x.Exec.Sandbox, *x.Exec.Request.User}, x.Cmd...))
-	code := b.code
+	code, fail := b.code, cmp.Or(b.fail, "ERROR: failed to solve")
 	b.mu.Unlock()
 	if len(x.Cmd) > 0 && x.Cmd[0] == "sh" {
 		fmt.Fprintln(x.Stdout, "Step 1/2 : FROM ghcr.io/itbm-labs/sandpit/base:1")
 		if code != 0 {
-			fmt.Fprintln(x.Stderr, "ERROR: failed to solve")
+			fmt.Fprintln(x.Stderr, fail)
 		}
 		return code
 	}
@@ -276,6 +279,56 @@ func TestTemplateBuildForeignTags(t *testing.T) {
 	// The same tag in another form is the tag of the build.
 	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["docker.io/library/my-tools:1"],"Layers":[]}]`)
 	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
+}
+
+// A Dockerfile can start from a base template that the registry does not have
+// yet. The hint tells which base template to use then.
+func TestTemplateBuildNoBase(t *testing.T) {
+	const text = "ERROR: failed to solve: %[1]s: failed to resolve source metadata for %[1]s: %[1]s: not found"
+	full, _ := officialtemplates.LookupBase(officialtemplates.BaseFull)
+	docker, _ := officialtemplates.LookupBase(officialtemplates.BaseDocker)
+	for _, tc := range []struct {
+		name, fail string
+		want       bool
+	}{
+		{"not there", fmt.Sprintf(text, docker.Ref), true},
+		{"after much output", strings.Repeat("#5 0.1 a line\n", 9000) + fmt.Sprintf(text, docker.Ref) + "\n" + strings.Repeat("-", 200), true},
+		{"the full one", fmt.Sprintf(text, full.Ref), false},
+		{"another image", fmt.Sprintf(text, "docker.io/acme/base:1-docker"), false},
+		{"no network", "failed to resolve source metadata for " + docker.Ref + ": dial tcp: i/o timeout", false},
+	} {
+		h := newHarness(t)
+		b, _ := buildSetup(t, h)
+		b.code, b.fail = 1, tc.fail
+		if code := h.run("template", "build", "app"); code != exitSandpit {
+			t.Errorf("%s: exit %d", tc.name, code)
+		}
+		_, hint, _ := strings.Cut(h.errs(), "Hint: ")
+		if got := strings.Contains(hint, "The registry does not have the base template "+docker.Ref) && strings.Contains(hint, "FROM "+full.Ref); got != tc.want {
+			t.Errorf("%s: hint %q", tc.name, hint)
+		}
+	}
+}
+
+// A release pins the base templates, and a registry mirror can still have only
+// the full one.
+func TestNoBaseHintPinned(t *testing.T) {
+	const image = "ghcr.io/itbm-labs/sandpit/base:1"
+	var pins []string
+	for _, n := range officialtemplates.BaseNames() {
+		for _, arch := range []string{"amd64", "arm64"} {
+			pins = append(pins, n+"/"+arch+"=sha256:"+strings.Repeat("a", 64))
+		}
+	}
+	restore, err := officialtemplates.ReplaceBases(image, strings.Join(pins, ","))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restore)
+	hint := noBaseHint([]byte("failed to resolve source metadata for " + image + "-slim: " + image + "-slim: not found\n"))
+	if !strings.Contains(hint, "FROM "+image+".") || strings.Contains(hint, "release") {
+		t.Errorf("hint %q", hint)
+	}
 }
 
 func TestTemplateBuildFails(t *testing.T) {

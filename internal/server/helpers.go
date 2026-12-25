@@ -211,7 +211,9 @@ func (s *server) helperSecret(e secrets.Entry) api.Secret {
 
 // ListSecretHelpers implements api.ServerInterface. The daemon runs the
 // verb version of each helper program that it finds. A program that the
-// daemon does not run, because it is not safe, has no version.
+// daemon does not run, because it is not safe, has no version and has the
+// reason in problem. The reason can have host paths, as the path of the
+// program.
 func (s *server) ListSecretHelpers(w http.ResponseWriter, r *http.Request) {
 	hs := s.helperStore()
 	if hs == nil {
@@ -223,12 +225,12 @@ func (s *server) ListSecretHelpers(w http.ResponseWriter, r *http.Request) {
 	for _, h := range list {
 		switch {
 		case h.Problem != "":
-			// The problem can have host paths: the daemon log only.
 			s.log.Warn("credential helper: the daemon does not run the program", "helper", h.Name, "problem", h.Problem)
 		case h.VersionError != "":
 			s.log.Warn("credential helper: the verb version failed", "helper", h.Name, "error", h.VersionError)
 		}
-		out.Items = append(out.Items, api.SecretHelper{Name: h.Name, Path: h.Path, Version: ptrIf(h.Version)})
+		out.Items = append(out.Items, api.SecretHelper{Name: h.Name, Path: h.Path, Version: ptrIf(h.Version),
+			Problem: ptrIf(pluginText(h.Problem, maxPluginText))})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

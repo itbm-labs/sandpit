@@ -31,7 +31,8 @@ Sandboxes and workspaces:
 - The state of each agent in `sandpit ls`, the terminal dashboard and the
   desktop app: it works, waits for you, finished or failed. `sandpit wait`
   waits for an agent in a script. Notifications come on the desktop, in the
-  terminal and from your own program (`hooks.notify`). See
+  terminal and from your own program (`hooks.notify`). A task gives one
+  notification after its last attempt. See
   [Agent status and notifications](docs/agent-status.md).
 - A history of the conversations of Claude Code, Codex, Gemini CLI and
   Copilot CLI, which stays after a sandbox is gone. A new sandbox continues
@@ -57,12 +58,14 @@ Sandboxes and workspaces:
   host files into the clone.
 - Checkpoints of the disk and of the workspace of a sandbox. `sandpit
   checkpoint` makes, compares and restores them, and `sandpit fork` makes a new
-  sandbox from the state of another one. A checkpoint before each
+  sandbox from the state of another one. The comparison also shows a change of
+  the permissions of a file. A checkpoint before each
   `sandpit apply` lets you undo the apply. See
   [Checkpoints and forks](docs/checkpoints.md).
 - `sandpit task`, which runs one prompt in more than one sandbox and compares
   the results, and `sandpit pr`, which opens a pull request with the work of a
-  sandbox. See [Parallel agents and pull requests](docs/parallel-agents.md).
+  sandbox. In the desktop app, you can run a task again with the same values. See
+  [Parallel agents and pull requests](docs/parallel-agents.md).
 - Package caches with `--cache`, which sandboxes of the same project share.
   `sandpit cache` lists and removes them. See
   [Package caches](docs/package-caches.md).
@@ -128,6 +131,7 @@ Network and credentials:
 - SSH agent forwarding with an approval for each signature.
 - Credential helpers for 1Password, HashiCorp Vault, AWS, Google Cloud and
   Azure. The helper `exec` gets a secret from a command of your settings.
+  `sandpit secret helpers ls` tells why the daemon does not run a helper.
 - `sandpit policy allow github-repo`, which limits a sandbox to one repository
   on GitHub, and `network.github_repos` in `sandpit.yaml`.
 - For company networks: SOCKS5 proxies, the proxy settings of macOS, hosts

@@ -297,7 +297,11 @@ type Options struct {
 	Dir string
 	// Settings returns the current settings.
 	Settings func() config.Settings
-	Logger   *slog.Logger
+	// Ended gets a copy of a task when its last attempt ended by itself. A
+	// task that ends because of Stop or Remove is no news for the user. Ended
+	// must not block. Nil means nothing.
+	Ended  func(t *Task)
+	Logger *slog.Logger
 }
 
 // Service runs tasks. It is safe for concurrent use.

@@ -814,7 +814,7 @@ A lifecycle hook is a program on the host. The daemon runs it when a
 sandbox is made (`hooks.create`), when a sandbox starts (`hooks.start`)
 and when a sandbox stops (`hooks.stop`). It also runs the programs of
 `hooks.notify` for each [notification](agent-status.md#notifications), for
-example when an agent waits for you.
+example when an agent waits for you or when a task ended.
 
 - Only the settings file can add hooks. A template, a kit or an
   environment file cannot add them.
@@ -853,6 +853,7 @@ A `hooks.notify` program also gets these variables:
 
 | Variable | Value |
 | --- | --- |
+| `SANDPIT_TASK` | The name of the task, for the end of a [task](parallel-agents.md). The variables of the sandbox and the agent are then empty, and `SANDPIT_WORKSPACE` is the repository. For the other notifications, the variable is not set. |
 | `SANDPIT_NOTIFICATION` | The event: a value of `notifications.events`. |
 | `SANDPIT_TITLE` | The title, for example `claude-my-app waits for your permission`. |
 | `SANDPIT_MESSAGE` | The message, or an empty value. It can be a text of the agent, so do not use it as a command. It has one line with no control characters, and it does not start with a hyphen. |

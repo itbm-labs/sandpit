@@ -260,6 +260,7 @@ func (m *manager) hasMCPServers(sb *Sandbox) bool {
 func (m *Manager) MCPServersChanged(scope string) { m.impl.mcpServersChanged(scope) }
 
 func (m *manager) mcpServersChanged(scope string) {
+	m.forksGotServer(scope)
 	m.mu.Lock()
 	var targets []*entry
 	for _, e := range m.byID {

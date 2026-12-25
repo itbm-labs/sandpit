@@ -3096,7 +3096,8 @@ is [Templates](../templates.md).
 - `env up` finds the sandboxes of a file by the labels
   `io.sandpit.env.file` and `io.sandpit.env.key`. The label
   `io.sandpit.env.vars` has 16 bits of the digest of `env`, so that `env up`
-  finds a change. It is too short to confirm a guess of a value. A sandbox
+  finds a change. It is too short to confirm a guess of a value.
+  `io.sandpit.env.kit-args` has the same for the `args` of the kits. A sandbox
   can have at most 32 labels. The create sets them, and they are fixed from
   then on.
   `GET /v1/sandboxes?label=key=value` returns only the sandboxes with all
@@ -4714,6 +4715,11 @@ The user guide is [Agent status and notifications](../agent-status.md).
   decides if the user gets a notification, and who shows it: the desktop
   app, the daemon or an attached terminal. It publishes one
   `notification` event and runs the programs of `hooks.notify`.
+- Package `tasks` calls `Options.Ended` after the last attempt of a task,
+  but not after a stop by the user. The notifier then makes one notification
+  with the event `finished` or `failed`. Its event has `task` and no
+  `sandbox`. An attempt has no agent session, so its end has no
+  `agent.state` event.
 - After a start of the daemon, a state of the last minute gives a
   notification, but not when `<state>/notifications.json` has it. The state
   can have started while no daemon ran.

@@ -36,3 +36,29 @@ func placeText(from, to name.Reference) string {
 	}
 	return " from " + to.Name() + " (the setting mirror.upstreams)"
 }
+
+// UpstreamError is an error of a registry that mirror.upstreams selects in
+// place of another one. It adds no text: Err has it.
+type UpstreamError struct {
+	// Registry is the registry of the image name, for example docker.io.
+	Registry string
+	// Target is the registry that gave the error.
+	Target string
+	Err    error
+}
+
+func (e *UpstreamError) Error() string { return e.Err.Error() }
+func (e *UpstreamError) Unwrap() error { return e.Err }
+
+// upstreamError returns err as an *UpstreamError when mirror.upstreams
+// changed the reference from to the reference to, else err.
+func upstreamError(from, to name.Reference, err error) error {
+	if err == nil || placeText(from, to) == "" {
+		return err
+	}
+	reg := from.Context().RegistryStr()
+	if reg == name.DefaultRegistry {
+		reg = "docker.io" // The name in the settings.
+	}
+	return &UpstreamError{Registry: reg, Target: to.Context().RegistryStr(), Err: err}
+}

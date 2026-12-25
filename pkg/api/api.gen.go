@@ -2666,8 +2666,17 @@ type CheckpointChange struct {
 	// LinesDeleted The number of deleted lines of a text file of the workspace.
 	LinesDeleted *int `json:"lines_deleted,omitempty"`
 
+	// NewMode The permission bits in the second state. Set together with `old_mode`.
+	NewMode *int `json:"new_mode,omitempty"`
+
 	// NewSize The size of the file in the second state in bytes.
 	NewSize *int64 `json:"new_size,omitempty"`
+
+	// OldMode The permission bits in the first state, for example 420 (octal
+	// 0644). Set only when the daemon knows that the permission bits
+	// changed. The copy of the workspace knows only if a file is
+	// executable (0755) or not (0644).
+	OldMode *int `json:"old_mode,omitempty"`
 
 	// OldSize The size of the file in the first state in bytes.
 	OldSize *int64 `json:"old_size,omitempty"`
@@ -6180,6 +6189,11 @@ type SecretHelper struct {
 	// Path The path of the helper program.
 	Path string `json:"path"`
 
+	// Problem Why the daemon does not run the program, for example because
+	// other users can write to it. A helper with no problem has no
+	// value. The text can have paths of the host.
+	Problem *string `json:"problem,omitempty"`
+
 	// Version The output of the verb `version`.
 	Version *string `json:"version,omitempty"`
 }
@@ -6666,6 +6680,9 @@ type Task struct {
 	Folder *string `json:"folder,omitempty"`
 	Id     string  `json:"id"`
 
+	// KeepRunning True when the sandboxes run on after the end of their attempts.
+	KeepRunning *bool `json:"keep_running,omitempty"`
+
 	// Mode `direct`, `mountless`, `clone` and `review` are available.
 	//
 	// In `review` mode, the host workspace is the read-only lower layer of
@@ -6695,7 +6712,10 @@ type Task struct {
 
 	// Repository The folder of the host repository.
 	Repository string `json:"repository"`
-	TimeoutS   *int   `json:"timeout_s,omitempty"`
+
+	// Resources The limits that the request gave for each sandbox. A limit that is not set has its default value.
+	Resources *Resources `json:"resources,omitempty"`
+	TimeoutS  *int       `json:"timeout_s,omitempty"`
 }
 
 // TaskAttempt defines model for TaskAttempt.
@@ -8457,9 +8477,10 @@ type ClientInterface interface {
 	// `message`. `previous` is not set for the first state after a start
 	// of the sandbox or of the daemon.
 	//
-	// `notification` tells the user something about an agent, for example
-	// that it waits. The settings select the events. Its data has
-	// `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+	// `notification` tells the user something about an agent or a task,
+	// for example that an agent waits. The settings select the events. Its
+	// data has `sandbox`, or `task` (the name) for the end of a task,
+	// `agent`, `event` (`waiting-permission`, `waiting-input`,
 	// `finished`, `failed`, `idle` or `approval`), `title`, `message`,
 	// `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
 	// shows the notification, `desktop` when the daemon showed it on the
@@ -11120,9 +11141,10 @@ func (c *Client) RemovePackageCache(ctx context.Context, cache string, reqEditor
 // `message`. `previous` is not set for the first state after a start
 // of the sandbox or of the daemon.
 //
-// `notification` tells the user something about an agent, for example
-// that it waits. The settings select the events. Its data has
-// `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+// `notification` tells the user something about an agent or a task,
+// for example that an agent waits. The settings select the events. Its
+// data has `sandbox`, or `task` (the name) for the end of a task,
+// `agent`, `event` (`waiting-permission`, `waiting-input`,
 // `finished`, `failed`, `idle` or `approval`), `title`, `message`,
 // `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
 // shows the notification, `desktop` when the daemon showed it on the
@@ -23366,9 +23388,10 @@ type ClientWithResponsesInterface interface {
 	// `message`. `previous` is not set for the first state after a start
 	// of the sandbox or of the daemon.
 	//
-	// `notification` tells the user something about an agent, for example
-	// that it waits. The settings select the events. Its data has
-	// `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+	// `notification` tells the user something about an agent or a task,
+	// for example that an agent waits. The settings select the events. Its
+	// data has `sandbox`, or `task` (the name) for the end of a task,
+	// `agent`, `event` (`waiting-permission`, `waiting-input`,
 	// `finished`, `failed`, `idle` or `approval`), `title`, `message`,
 	// `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
 	// shows the notification, `desktop` when the daemon showed it on the
@@ -33261,9 +33284,10 @@ func (c *ClientWithResponses) RemovePackageCacheWithResponse(ctx context.Context
 // `message`. `previous` is not set for the first state after a start
 // of the sandbox or of the daemon.
 //
-// `notification` tells the user something about an agent, for example
-// that it waits. The settings select the events. Its data has
-// `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+// `notification` tells the user something about an agent or a task,
+// for example that an agent waits. The settings select the events. Its
+// data has `sandbox`, or `task` (the name) for the end of a task,
+// `agent`, `event` (`waiting-permission`, `waiting-input`,
 // `finished`, `failed`, `idle` or `approval`), `title`, `message`,
 // `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
 // shows the notification, `desktop` when the daemon showed it on the

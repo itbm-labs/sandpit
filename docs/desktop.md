@@ -561,8 +561,9 @@ To make a checkpoint:
 
 To see what changed after a checkpoint, select **Compare**. The view has a
 list for the workspace, for the disk and, in review mode, for the changes that
-wait for a review. It shows the lines only for the workspace files. Press J for
-the next file and K for the previous file. In **Compare with**, select another
+wait for a review. It shows the lines only for the workspace files, and the
+permissions of a file when they changed. Press J for the next file and K for the
+previous file. In **Compare with**, select another
 checkpoint to compare the two.
 
 To go back to a checkpoint:
@@ -723,9 +724,12 @@ only when Sandpit counted some for the sandbox (see [Usage](#usage)).
   request…** opens the dialog of [Pull requests](#pull-requests).
 - **Stop all** stops the attempts that did not end. To stop only one, open
   **More** beside it.
-- **Run again…** opens a new task with the same folder, work, agents, check and
-  time limit. The CPUs, the memory and the option to keep the sandboxes running
-  have their default values again.
+- **Run again…** opens a new task with the same folder, work, agents, check, time
+  limit, mode, CPUs and memory. It also keeps the option that the sandboxes run
+  on after the end. A daemon of an older version does not tell the CPUs, the
+  memory and this option. Then they have their default values. The other options
+  of `sandpit task run`, for example the disk limit and the environment
+  variables, are not in the new task.
 - **Remove…** deletes the task, its results and its sandboxes. The branches
   stay.
 
@@ -1404,11 +1408,13 @@ the approval window. When more than three approvals wait, the app shows
 one summary notification and no notification for each request.
 
 The app also shows a notification when an agent waits for you, and when it
-finished or failed. A click on it shows the terminal of the sandbox. The
-notification of a wait goes away when the agent goes on. While the app
-runs, the daemon shows no notification itself. To select the events, go to
-**Settings** > **Notifications**. The choice also applies to the
-notifications of the daemon and of the terminals. See
+finished or failed. A click on it shows the terminal of the sandbox. When the
+last attempt of a [task](#tasks) ended, one notification tells how many
+attempts succeeded. A click on it shows the task. The notification of a wait
+goes away when the agent goes on. While the app runs, the daemon shows no
+notification itself. To select the events, go to **Settings** >
+**Notifications**. The choice also applies to the notifications of the daemon
+and of the terminals. See
 [Agent status and notifications](agent-status.md#notifications).
 
 The notification shows the text from the sandbox as plain text. When the

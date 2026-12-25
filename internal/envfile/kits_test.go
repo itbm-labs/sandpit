@@ -56,6 +56,57 @@ func TestPlanKits(t *testing.T) {
 	}
 }
 
+// TestPlanDriftKitArgs checks that changed args of a kit are drift, with no
+// name and no value in the text, and that a sandbox with no label of its args
+// has no such drift.
+func TestPlanDriftKitArgs(t *testing.T) {
+	e := newTestEnv(t)
+	load := func(kits string) *File {
+		t.Helper()
+		return e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n"+kits)
+	}
+	f := load("    kits: [{ref: ghcr.io/acme/a:1, args: {level: one, mode: two}}, ghcr.io/acme/b:1]\n")
+	req, err := f.request(f.Lookup("web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (*req.Labels)[LabelKitArgs]; len(got) != 4 {
+		t.Errorf("label %q", got)
+	}
+	sb := api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct, Labels: req.Labels,
+		Kit: &api.SandboxKitSummary{Refs: []string{"ghcr.io/acme/a:1", "ghcr.io/acme/b:1"}, AgentBase: ptr(true)}}
+	e.srv.AddSandbox(sb)
+	for _, tt := range []struct{ kits, field string }{
+		{"    kits: [{ref: ghcr.io/acme/a:1, args: {mode: two, level: one}}, ghcr.io/acme/b:1]\n", ""},
+		{"    kits: [{ref: ghcr.io/acme/a:1, args: {level: secret-three, mode: two}}, ghcr.io/acme/b:1]\n", "kits.args"},
+		{"    kits: [{ref: ghcr.io/acme/a:1, args: {level: one}}, {ref: ghcr.io/acme/b:1, args: {mode: two}}]\n", "kits.args"},
+		{"    kits: [ghcr.io/acme/a:1, ghcr.io/acme/b:1]\n", "kits.args"},
+		{"    kits: [ghcr.io/acme/a:2, ghcr.io/acme/b:1]\n", "kits"},
+	} {
+		it := e.plan(t, load(tt.kits)).Item("web")
+		if got := len(it.Drift) == 1 && it.Drift[0].Field == tt.field; got != (tt.field != "") || tt.field == "" && len(it.Drift) > 0 {
+			t.Errorf("%q: drift %+v", tt.kits, it.Drift)
+		}
+		for _, d := range it.Drift {
+			if s := d.String(); strings.Contains(s, "three") || strings.Contains(s, "level") {
+				t.Errorf("the drift shows an argument: %s", s)
+			}
+		}
+	}
+	// A sandbox of an earlier version has no label. An entry with no kits
+	// has none either.
+	old := newTestEnv(t)
+	f = old.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    kits: [ghcr.io/acme/a:1, ghcr.io/acme/b:1]\n")
+	sb.Workspace, sb.Labels = ptr(old.dir), &map[string]string{LabelFile: f.Path, LabelKey: "web"}
+	old.srv.AddSandbox(sb)
+	if it := old.plan(t, f).Item("web"); it.Sandbox == nil || len(it.Drift) != 0 {
+		t.Errorf("no label: drift %+v", it.Drift)
+	}
+	if _, ok := (*e.plan(t, load("")).Item("web").Request.Labels)[LabelKitArgs]; ok {
+		t.Error("an entry with no kits has the label")
+	}
+}
+
 const gitCommit = "0123456789abcdef0123456789abcdef01234567"
 
 // TestPlanGitKit checks that a changed commit of a Git kit is a drift.

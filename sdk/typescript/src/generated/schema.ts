@@ -1774,9 +1774,10 @@ export interface paths {
          *     `message`. `previous` is not set for the first state after a start
          *     of the sandbox or of the daemon.
          *
-         *     `notification` tells the user something about an agent, for example
-         *     that it waits. The settings select the events. Its data has
-         *     `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+         *     `notification` tells the user something about an agent or a task,
+         *     for example that an agent waits. The settings select the events. Its
+         *     data has `sandbox`, or `task` (the name) for the end of a task,
+         *     `agent`, `event` (`waiting-permission`, `waiting-input`,
          *     `finished`, `failed`, `idle` or `approval`), `title`, `message`,
          *     `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
          *     shows the notification, `desktop` when the daemon showed it on the
@@ -5554,6 +5555,15 @@ export interface components {
             lines_added?: number;
             /** @description The number of deleted lines of a text file of the workspace. */
             lines_deleted?: number;
+            /**
+             * @description The permission bits in the first state, for example 420 (octal
+             *     0644). Set only when the daemon knows that the permission bits
+             *     changed. The copy of the workspace knows only if a file is
+             *     executable (0755) or not (0644).
+             */
+            old_mode?: number;
+            /** @description The permission bits in the second state. Set together with `old_mode`. */
+            new_mode?: number;
         };
         CheckpointChanges: {
             changes: components["schemas"]["CheckpointChange"][];
@@ -5771,6 +5781,10 @@ export interface components {
             check?: string;
             parallel?: number;
             timeout_s?: number;
+            /** @description The limits that the request gave for each sandbox. A limit that is not set has its default value. */
+            resources?: components["schemas"]["Resources"];
+            /** @description True when the sandboxes run on after the end of their attempts. */
+            keep_running?: boolean;
             /** @description True while an attempt did not end. */
             active: boolean;
             /** Format: date-time */
@@ -7577,6 +7591,12 @@ export interface components {
             path: string;
             /** @description The output of the verb `version`. */
             version?: string;
+            /**
+             * @description Why the daemon does not run the program, for example because
+             *     other users can write to it. A helper with no problem has no
+             *     value. The text can have paths of the host.
+             */
+            problem?: string;
         };
         SecretHelperList: {
             items: components["schemas"]["SecretHelper"][];

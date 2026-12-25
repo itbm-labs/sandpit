@@ -782,6 +782,9 @@ type Sandbox struct {
 	Caches *PackageCaches `json:"caches,omitempty"`
 	// ForkedFrom is the sandbox that a fork made this sandbox from, or nil.
 	ForkedFrom *ForkSource `json:"forked_from,omitempty"`
+	// ForkMissing is what a fork does not have from its source, or nil. The
+	// warnings name it (forkmissing.go).
+	ForkMissing *ForkMissing `json:"fork_missing,omitempty"`
 	// Checkpoints is filled by Get and List: the number of checkpoints.
 	Checkpoints int `json:"-"`
 }
@@ -1327,6 +1330,9 @@ type Options struct {
 	// agents get the gateway entry only then (agents.MCPAdapter). Nil means
 	// yes. Call Manager.MCPServersChanged after a change.
 	MCPServers func(sandbox, agent string) bool
+	// MCPServerNames returns the names of the MCP servers of a scope, for the
+	// warnings of the forks. Nil means that a fork keeps its warning.
+	MCPServerNames func(scope string) []string
 	// OAuthPlaceholders returns each OAuth placeholder that the daemon
 	// gave to a sandbox, of all sandboxes (oauth.State.KnownAll). A
 	// template save refuses a layer that holds one of them. Nil means
@@ -1515,6 +1521,12 @@ func (m *Manager) AgentInUse(key string) bool { return m.impl.agentInUse(key) }
 // notification about a sandbox, in the background.
 func (m *Manager) NotifyHooks(key, event, title, message string) {
 	m.impl.notifyHooks(key, event, title, message)
+}
+
+// NotifyTaskHooks does the same for the end of a task (package tasks).
+// repository is the folder of its Git repository.
+func (m *Manager) NotifyTaskHooks(task, repository, event, title, message string) {
+	m.impl.notifyTaskHooks(task, repository, event, title, message)
 }
 
 // GetExec returns a command session.

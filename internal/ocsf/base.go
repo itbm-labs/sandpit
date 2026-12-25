@@ -37,7 +37,7 @@ var baseFields = map[string][]string{
 	// The message of both types is a text of the agent, for example the
 	// first line of its answer, so a record does not have it.
 	events.TypeAgentState:   {"sandbox", "agent", "state", "previous", "since", "source", "guess"},
-	events.TypeNotification: {"sandbox", "agent", "event", "title", "shown_by"},
+	events.TypeNotification: {"sandbox", "task", "agent", "event", "title", "shown_by"},
 }
 
 // displayFields are the data fields of the display events.

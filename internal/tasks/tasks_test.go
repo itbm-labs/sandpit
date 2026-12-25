@@ -101,8 +101,30 @@ func (f *fakeBoxes) Stop(_ context.Context, key string, _ time.Duration) (*sandb
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log = append(f.log, "stop "+key)
-	f.byID(key).State = sandbox.StateStopped
+	b := f.byID(key)
+	if b == nil {
+		return nil, &sandbox.Error{Code: sandbox.CodeNotFound}
+	}
+	b.State = sandbox.StateStopped
 	return f.op(nil), nil
+}
+
+// removeRunning removes a sandbox while its commands run, as the user can do.
+func (f *fakeBoxes) removeRunning(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.boxes[name]
+	b.State = sandbox.StateRemoving
+	for id, x := range f.execs {
+		if strings.HasPrefix(id, b.ID+".") && x.code == nil {
+			x.end <- 143
+		}
+	}
+	time.AfterFunc(20*time.Millisecond, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.boxes, name)
+	})
 }
 
 func (f *fakeBoxes) Remove(_ context.Context, key string, _ bool) (*sandbox.Operation, error) {
@@ -215,6 +237,9 @@ func (f *fakeBoxes) Attach(_ context.Context, id string) (net.Conn, error) {
 }
 
 func (f *fakeBoxes) CollectWork(ctx context.Context, key string, req sandbox.WorkRequest, fn func(*sandbox.Work, func(context.Context, io.Writer) error, func(context.Context, io.Writer) error) error) error {
+	if b, err := f.Lookup(key); err != nil || b.State == sandbox.StateRemoving {
+		return &sandbox.Error{Code: sandbox.CodeNotFound, Message: "no sandbox"}
+	}
 	w := &sandbox.Work{Repository: "/r", Base: strings.Repeat("a", 40), Commit: strings.Repeat("b", 40), CommitCount: 1,
 		Diff: &review.Diff{Changes: []review.Change{{Path: "x", Kind: review.KindAdded, LinesAdded: 5, LinesDeleted: 1}}}}
 	text := func(s string) func(context.Context, io.Writer) error {
@@ -467,6 +492,70 @@ func TestTaskFailures(t *testing.T) {
 		if a.State != StateFailed || !strings.Contains(a.Error, want) || a.Result == nil || a.Check != nil {
 			t.Errorf("attempt %+v, want the error %q", a, want)
 		}
+	}
+}
+
+// The end of a command with the exit code 143 is not news of the agent when the
+// user removed the sandbox.
+func TestTaskSandboxRemoved(t *testing.T) {
+	f := newBoxes()
+	f.code = func(argv []string, name string) (int, bool) { return 0, argv[0] == "claude" && name == "gone-2" }
+	s := newService(t, f, t.TempDir(), 4)
+	_, err := s.Create(bg, Spec{Name: "gone", Prompt: "x", Agents: []string{"claude"}, Count: 2, Check: "make test", KeepRunning: true, Sandbox: SandboxSpec{Workspace: testRepo(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "gone", func(t *Task) bool {
+		return t.Attempts[0].State == StateRunning && t.Attempts[1].State == StateChecking
+	})
+	f.removeRunning("gone-1")
+	f.removeRunning("gone-2")
+	task := waitFor(t, s, "gone", ended)
+	if a := task.Attempts[0]; a.State != StateFailed || a.Error != "the sandbox was removed before the agent ended" || a.Hint == "" {
+		t.Errorf("attempt %+v", a)
+	}
+	if a := task.Attempts[1]; a.State != StateSucceeded || a.Check.ExitCode != nil || a.Check.Error != "the sandbox was removed before the check ended" {
+		t.Errorf("attempt %+v, check %+v", a, a.Check)
+	}
+}
+
+// The end of a task is news one time, after its last attempt. A stop by the
+// user is no news.
+func TestTaskEnded(t *testing.T) {
+	f := newBoxes()
+	f.code = func(argv []string, name string) (int, bool) {
+		return map[string]int{"news-2": 3}[name], !strings.HasPrefix(name, "stop")
+	}
+	news := make(chan *Task, 10)
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	repo := testRepo(t)
+	for _, name := range []string{"stop", "news"} {
+		if _, err := s.Create(bg, Spec{Name: name, Prompt: "x", Agents: []string{"claude"}, Count: 3, Parallel: 2, Sandbox: SandboxSpec{Workspace: repo}}); err != nil {
+			t.Fatal(err)
+		}
+		if name == "stop" {
+			if _, err := s.Stop(bg, name, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	waitFor(t, s, "news", ended)
+	s.Close()
+	close(news)
+	var got []string
+	for task := range news {
+		var states []string
+		for _, a := range task.Attempts {
+			states = append(states, string(a.State))
+		}
+		got = append(got, task.Name+" "+strings.Join(states, " "))
+	}
+	if want := []string{"news succeeded failed succeeded"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

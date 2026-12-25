@@ -24,6 +24,17 @@ export function isFolder(c: api.ReviewChange): boolean {
   return (!!c.old || !!c.new) && (!c.old || c.old.type === dir) && (!c.new || c.new.type === dir);
 }
 
+function modeText(mode: number | null | undefined): string {
+  return typeof mode === "number" && Number.isInteger(mode) && mode >= 0 ? (mode & 0o7777).toString(8).padStart(4, "0") : "";
+}
+
+/** modeChange tells how the permissions of a file change, for example "from 0644 to 0755", or "". */
+export function modeChange(c: api.ReviewChange): string {
+  const a = modeText(c.old?.mode);
+  const b = modeText(c.new?.mode);
+  return a && b && a !== b ? `from ${a} to ${b}` : "";
+}
+
 /** ChangeNode is a file or a folder of the tree. */
 export interface ChangeNode {
   /** path is relative to the workspace. */

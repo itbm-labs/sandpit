@@ -174,7 +174,7 @@ func TestRunContinueWithNoHistory(t *testing.T) {
 		t.Errorf("agent arguments %v, stderr %q", req.AgentArgs, h.errs())
 	}
 	// A sandbox with no folder has no history of a folder.
-	h.mustRun(0, "run", "claude", "-d", "--continue", "--mode", "mountless", "--name", "x")
+	h.mustRun(0, "run", "claude", "-d", "--continue", "--mode", "mountless", "--name", "x1")
 	if !strings.Contains(h.errs(), "so it starts a new one") {
 		t.Errorf("mountless: stderr %q", h.errs())
 	}

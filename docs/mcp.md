@@ -326,6 +326,7 @@ the host of the server is not a host of that secret, the gateway blocks
 the call:
 
 - The agent gets the JSON-RPC error -32602.
+- The gateway does not send the call to the server.
 - The policy log shows a `credential-misuse` record with the rule
   `builtin:credential-misuse`.
 - The daemon sends an alert.
@@ -576,7 +577,7 @@ the rules of the records:
 | `mcp:<scope>/<name>` | The gateway sent the call to the server. |
 | `mcp:tool-denied` | The tool filter of the definition blocked the call. |
 | `mcp:not-approved` | The definition waits for an approval. |
-| `builtin:credential-misuse` | The call had a secret for another host. |
+| `builtin:credential-misuse` | The call had a secret for another host. The gateway did not send the call. |
 | `builtin:credential-rate-limit` | A credential of the call is over its rate limit. The gateway did not send the call. The agent gets the MCP error `-32003`. |
 
 A record never has the arguments, the result or a header value of a call.

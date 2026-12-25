@@ -407,7 +407,7 @@ func TestListSecretHelpers(t *testing.T) {
 	}
 	h.run.set(func(f *fakeHelperRunner) {
 		f.helpers = []credhelper.Helper{
-			{Name: "bad", Path: "/opt/helpers/sandpit-credential-bad", Problem: "the folder can be written by other users"},
+			{Name: "bad", Path: "/opt/helpers/sandpit-credential-bad", Problem: "the folder can be written by other users\x1b[2J"},
 			{Name: "blocked", Path: "/opt/helpers/sandpit-credential-blocked", Version: "1.0"},
 			{Name: "pass", Path: "/opt/helpers/sandpit-credential-pass", VersionError: "credential helper \"pass\": the helper failed"},
 			{Name: "vault", Path: "/opt/helpers/sandpit-credential-vault", Version: "2.1.0"},
@@ -425,12 +425,20 @@ func TestListSecretHelpers(t *testing.T) {
 		out.Items[2].Path != "/opt/helpers/sandpit-credential-vault" {
 		t.Fatalf("items %+v", out.Items)
 	}
-	// The problems go to the daemon log, not to the answer.
+	// The answer tells why the daemon does not run a program, with no
+	// control characters. The reason also goes to the daemon log. The error
+	// of the verb version goes only to the log.
+	if got := deref(out.Items[0].Problem); got != "the folder can be written by other users [2J" {
+		t.Errorf("problem %q", got)
+	}
+	if out.Items[1].Problem != nil || out.Items[2].Problem != nil {
+		t.Errorf("items %+v", out.Items)
+	}
 	if !strings.Contains(h.logs.String(), "the folder can be written by other users") {
 		t.Errorf("no log of the problem:\n%s", h.logs.String())
 	}
-	if bytes.Contains(h.allBodies(), []byte("the folder can be written")) {
-		t.Error("the answer has the problem")
+	if bytes.Contains(h.allBodies(), []byte("the helper failed")) {
+		t.Error("the answer has the error of the verb version")
 	}
 }
 

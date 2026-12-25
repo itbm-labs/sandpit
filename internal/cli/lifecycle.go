@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -350,9 +351,27 @@ func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount
 // On a remote host, PATH and the source of --mount are paths on the
 // server (see serverPath). With no PATH and no --mode, the sandbox is
 // mountless. The CLI reads no file on this computer for them.
+//
+// A kit folder in --kit builds, and that takes long. A command with more
+// checks calls parseCreate, then its checks, and then buildKitFolders.
 func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
+	req, err := a.parseCreate(cmd, f, agent, paths, agentArgs)
+	if err != nil {
+		return req, err
+	}
+	return req, a.buildKitFolders(cmd, deref(req.Kits))
+}
+
+// parseCreate is buildCreate without the build of the kit folders: the kits
+// of the request have the references that the user gave.
+func (a *app) parseCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
 	req := api.SandboxCreate{Agent: agent}
 	remote := a.remote()
+	if f.name != "" {
+		if err := checkSandboxName(cmd, f.name); err != nil {
+			return req, err
+		}
+	}
 	switch f.mode {
 	case "":
 	case "direct", "mountless", "clone", "review":
@@ -516,8 +535,6 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
-	// Check the resource flags before the kits: a kit folder can need a
-	// build, and a usage error must come before it.
 	if req.Resources, err = resourceFlags(cmd, f.cpus, f.memory, f.disk); err != nil {
 		return req, err
 	}
@@ -537,7 +554,7 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		return req, err
 	}
 	req.SshAgent = ssh
-	if err := a.buildKits(cmd, f, &req); err != nil {
+	if err := a.parseKits(cmd, f, &req); err != nil {
 		return req, err
 	}
 	if remote {
@@ -572,6 +589,27 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	return req, nil
 }
+
+// checkSandboxName checks --name before the CLI tells that it creates the
+// sandbox. Run and create also take the ID of a sandbox that exists, so
+// createSandbox refuses a name that looks like an ID. The daemon checks the
+// name again.
+func checkSandboxName(cmd *cobra.Command, name string) error {
+	switch {
+	case len(name) < 2 || len(name) > 63:
+		return usagef(cmd, "the sandbox name %s must have 2 to 63 characters", quoted(name))
+	case !validSandboxName(name):
+		return usagef(cmd, "the sandbox name %s is not valid: use only letters, digits, hyphens and periods, and start and end each part between periods with a letter or a digit", quoted(name))
+	}
+	switch strings.ToLower(name) {
+	case "default", "global", "system":
+		return usagef(cmd, "the sandbox name %s is reserved", quoted(name))
+	}
+	return nil
+}
+
+// sandboxID matches the ID of a sandbox.
+var sandboxID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // checkRemoteCreatePaths checks the other host paths of run and create for
 // a remote host. These are paths on the server: the --ssh-key paths, the
@@ -779,6 +817,9 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // When its kits need a kit approval, the CLI shows the new permissions and
 // asks (see runKitOp). Ctrl-C cancels the create (see runCreateOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	if sandboxID.MatchString(str(req.Name)) {
+		return nil, &cmdError{msg: "the sandbox name " + *req.Name + " looks like a sandbox ID; use another name"}
+	}
 	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
 		return nil, err
 	}
@@ -1226,7 +1267,7 @@ A sandbox that existed before stays.`,
 				return usagef(cmd, "create needs an AGENT, for example: sandpit create claude")
 			}
 			agent := agentName(pre[0])
-			req, err := a.buildCreate(cmd, &f, agent, pre[1:], agentArgs)
+			req, err := a.parseCreate(cmd, &f, agent, pre[1:], agentArgs)
 			if err != nil {
 				return err
 			}
@@ -1241,6 +1282,9 @@ A sandbox that existed before stays.`,
 				return err
 			}
 			if err := a.checkCopiedEnv(cmd.Context(), c, f.envSet, f.name); err != nil {
+				return err
+			}
+			if err := a.buildKitFolders(cmd, deref(req.Kits)); err != nil {
 				return err
 			}
 			sb, err := a.existingSandbox(cmd.Context(), c, req)

@@ -15,7 +15,7 @@ import { formatBytes, plural } from "../../lib/format.ts";
 import { highlight, langOf, type Token } from "../../lib/highlight.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { changesAt, type DiffLine, expectFor, type FilePatch, type Hunk, isFolder, moreOfLine, parsePatch, PatchPage, splitRows, versionOf } from "./review.ts";
+import { changesAt, type DiffLine, expectFor, type FilePatch, type Hunk, isFolder, modeChange, moreOfLine, parsePatch, PatchPage, splitRows, versionOf } from "./review.ts";
 
 /** View is how the tab shows the lines: one column, or the host beside the sandbox. */
 export type View = "unified" | "split";
@@ -58,10 +58,6 @@ function hasPatch(c: api.ReviewChange): boolean {
   return !isFolder(c) && !c.binary;
 }
 
-function modeText(mode: number | null | undefined): string {
-  return typeof mode === "number" && Number.isInteger(mode) && mode >= 0 ? (mode & 0o7777).toString(8).padStart(4, "0") : "";
-}
-
 function sideText(s: api.ReviewSide | null | undefined): string {
   switch (s?.type as string | undefined) {
     case undefined:
@@ -80,13 +76,12 @@ function sideText(s: api.ReviewSide | null | undefined): string {
 /** facts are the lines over the patch that tell what the patch does not show. */
 function facts(c: api.ReviewChange): string[] {
   const out: string[] = [];
-  const a = modeText(c.old?.mode);
-  const b = modeText(c.new?.mode);
+  const mode = modeChange(c);
   if (c.old && c.new && c.old.type !== c.new.type) {
     out.push(`The host has ${sideText(c.old)}. The sandbox has ${sideText(c.new)}.`);
   }
-  if (a && b && a !== b) {
-    out.push(`The permissions change from ${a} to ${b}.`);
+  if (mode) {
+    out.push(`The permissions change ${mode}.`);
   }
   return out;
 }

@@ -263,21 +263,21 @@ func TestRestart(t *testing.T) {
 
 func TestCreateLifecycleFlags(t *testing.T) {
 	h := newHarness(t)
-	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "x", "--restart", "unless-stopped", "--idle-timeout", "1h")
+	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "x1", "--restart", "unless-stopped", "--idle-timeout", "1h")
 	b := h.jsonBody("POST", "/v1/sandboxes")
 	if b["restart_policy"] != "unless-stopped" || b["idle_timeout_seconds"] != 3600.0 || b["auto_remove"] != nil {
 		t.Errorf("body = %v", b)
 	}
-	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "y", "--rm")
+	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "y1", "--rm")
 	if b := h.jsonBody("POST", "/v1/sandboxes"); b["auto_remove"] != true || b["restart_policy"] != nil || b["idle_timeout_seconds"] != nil {
 		t.Errorf("body = %v", b)
 	}
 	// The daemon removes the sandbox at a stop.
-	h.mustRun(0, "stop", "y")
-	if h.out() != "y\n" || !strings.Contains(h.errs(), "Removed sandbox y and its disk, because it has --rm.") {
+	h.mustRun(0, "stop", "y1")
+	if h.out() != "y1\n" || !strings.Contains(h.errs(), "Removed sandbox y1 and its disk, because it has --rm.") {
 		t.Errorf("stop = %q, %q", h.out(), h.errs())
 	}
-	if got := h.names(); !reflect.DeepEqual(got, []string{"x"}) {
+	if got := h.names(); !reflect.DeepEqual(got, []string{"x1"}) {
 		t.Errorf("sandboxes = %q", got)
 	}
 	// Stop --all names only the sandboxes that are gone.

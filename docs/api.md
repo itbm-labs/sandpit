@@ -1445,7 +1445,8 @@ a service name, for example `anthropic`, or the name of a custom secret.
   same secret gives `409 conflict`: remove the secret first. See
   [Credential helpers](credentials.md#credential-helpers).
 - `GET /v1/secret-helpers` lists the helpers that the daemon finds, with
-  `name`, `path` and `version`. `GET /v1/secret-helpers/{name}/keys` runs
+  `name`, `path` and `version`. For a program that is not safe, `problem`
+  tells why the daemon does not run it. `GET /v1/secret-helpers/{name}/keys` runs
   the helper with the verb `list`. It needs the `admin` scope, because the
   names of the keys can tell what the secrets are. No answer has a value.
 - The value of the `aws` service is JSON in the `credential_process` format
@@ -2406,8 +2407,11 @@ $ curl --unix-socket "$SOCK" -X POST \
 - `sandbox` is the request of a [new sandbox](#sandboxes). The daemon uses it
   for each attempt, with the agent and the name of the attempt. The mode is
   `clone` or `review`.
-- The request for a task answers at once. There is no operation and no event
-  for a task: read the task again until `active` is `false`.
+- `resources` and `keep_running` of a task are the values of the request. They
+  are not set when the request did not have them.
+- The request for a task answers at once. There is no operation for a task: read
+  the task again until `active` is `false`. When the settings permit
+  notifications, a `notification` [event](#events) also tells the end.
 - The state of an attempt is `queued`, `starting`, `running`, `saving`,
   `checking`, `succeeded`, `failed` or `stopped`. `result` has the files, the
   lines and the `work`: the base commit, the newest commit and at most 100
@@ -2508,7 +2512,7 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `mcp.server` | An MCP server of a sandbox changed its state: `sandbox`, `server`, `state` and `error`. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
 | `agent.state` | The state of the agent of a sandbox changed: `sandbox`, `agent`, `previous` (the state before it), and the fields of `agent_status`. See [The state of the agent](#the-state-of-the-agent). |
-| `notification` | The daemon tells the user about an agent or an approval: `sandbox`, `agent`, `event` (a value of the setting `notifications.events`), `title`, `message`, `shown_by` (`app`, `desktop` or `none`) and `terminal` (true when a terminal that is attached to the agent must show it). See [Notifications](agent-status.md#notifications). |
+| `notification` | The daemon tells the user about an agent, an approval or the end of a task: `sandbox`, or `task` (the name of the task) for the end of a task, `agent`, `event` (a value of the setting `notifications.events`), `title`, `message`, `shown_by` (`app`, `desktop` or `none`) and `terminal` (true when a terminal that is attached to the agent must show it). See [Notifications](agent-status.md#notifications). |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
 the approval: `network`, `ssh-sign`, `browser` or `kit`. The

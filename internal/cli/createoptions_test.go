@@ -97,3 +97,31 @@ func TestCreateOptionsOldDaemon(t *testing.T) {
 		}
 	}
 }
+
+// Run and create refuse a bad name before they tell that they create the
+// sandbox, and before they send a request.
+func TestCreateBadName(t *testing.T) {
+	for name, want := range map[string]string{
+		"Bad Name":              `the sandbox name "Bad Name" is not valid`,
+		"x\x1b[2J":              `is not valid`,
+		"-bad":                  `is not valid`,
+		"x..y":                  `is not valid`,
+		"a":                     `must have 2 to 63 characters`,
+		strings.Repeat("a", 64): `must have 2 to 63 characters`,
+		"Default":               `is reserved`,
+		"0123456789ab":          `looks like a sandbox ID`,
+	} {
+		for _, args := range [][]string{{"run", "claude", "--name", name}, {"run", "--name", name, "claude", "--detach"}, {"create", "claude", "--name", name}} {
+			h := newHarness(t)
+			if code := h.run(args...); code != exitSandpit || !strings.Contains(h.errs(), want) {
+				t.Errorf("%q: exit %d, stderr %q, want %q", args, code, h.errs(), want)
+			}
+			if strings.Contains(h.errs(), "Creating") || strings.Contains(h.errs(), "\x1b[2J") {
+				t.Errorf("%q: stderr %q", args, h.errs())
+			}
+			if n := h.creates(); n != 0 {
+				t.Errorf("%q sent %d create requests", args, n)
+			}
+		}
+	}
+}

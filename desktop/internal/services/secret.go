@@ -158,6 +158,7 @@ func cleanHelpers(list []api.SecretHelper) []api.SecretHelper {
 			Name:    h.Name,
 			Path:    cleanText(h.Path, maxPathText),
 			Version: cleanPtr(h.Version, maxHelperVersion),
+			Problem: cleanPtr(h.Problem, maxErrorText),
 		})
 	}
 	return out

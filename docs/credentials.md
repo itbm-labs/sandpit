@@ -1959,8 +1959,9 @@ only when it is safe:
 
 When a program is not safe, the daemon does not run it, and it does not
 look in the next folders. `sandpit secret helpers ls` shows the program
-with no version, and the daemon log tells why. To correct it, run for
-example `chmod go-w` on the program and its folder.
+with no version, and the PROBLEM column tells why. The JSON output has the
+reason in `problem`. To correct it, run for example `chmod go-w` on the
+program and its folder.
 
 ### Built-in helpers
 

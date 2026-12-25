@@ -2856,7 +2856,8 @@ Ls lists the credential helpers that the daemon finds and that the
 organisation policy allows. The daemon runs each helper with the verb
 version. The VERSION column shows "-" when the helper gives no version,
 when the verb fails, or when the daemon does not run the program because it
-is not safe. The daemon log tells why.
+is not safe. For a program that is not safe, the PROBLEM column tells why.
+When the verb fails, the daemon log tells why.
 
 ### sandpit secret import
 

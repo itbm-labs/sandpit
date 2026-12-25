@@ -221,8 +221,53 @@ func (s *ObjectStore) Push(ctx context.Context, u, commit, branch string, progre
 	if !ValidObjectID(commit) || !ValidBranch(branch) {
 		return errors.New("bad commit or branch")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false", "-c", "push.recurseSubmodules=no", "-c", "push.followTags=false",
+	cmd := s.remoteCommand(ctx, "-c", "push.recurseSubmodules=no", "-c", "push.followTags=false",
 		"push", "--no-verify", "--no-force", "--no-mirror", "--", u, commit+":refs/heads/"+branch)
+	cmd.Stdout, cmd.Stderr = progress, progress
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("git push: %w", err)
+	}
+	return nil
+}
+
+// HasRemoteBranch tells if the repository at u has the branch. It connects in
+// the same way as Push. progress gets the messages of Git and of the server,
+// which are untrusted.
+func (s *ObjectStore) HasRemoteBranch(ctx context.Context, u, branch string, progress io.Writer) (bool, error) {
+	if err := CheckPushURL(u); err != nil {
+		return false, err
+	}
+	if !ValidBranch(branch) {
+		return false, errors.New("bad branch")
+	}
+	ref := "refs/heads/" + branch
+	cmd := s.remoteCommand(ctx, "ls-remote", "--", u, ref)
+	var out cappedBuffer
+	cmd.Stdout, cmd.Stderr = &out, progress
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, fmt.Errorf("git ls-remote: %w", err)
+	}
+	// Git also gives a ref that ends with the name, such as
+	// refs/remotes/x/refs/heads/main.
+	for line := range strings.Lines(out.String()) {
+		if id, name, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && name == ref && ValidObjectID(id) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// remoteCommand returns a git command that connects to a remote with the
+// configuration and the credentials of the user, and with no setting of the
+// repository.
+func (s *ObjectStore) remoteCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Dir = s.priv
 	for _, kv := range os.Environ() {
 		if !slices.ContainsFunc(pushEnvDrop, func(p string) bool { return strings.HasPrefix(kv, p) }) {
@@ -231,13 +276,6 @@ func (s *ObjectStore) Push(ctx context.Context, u, commit, branch string, progre
 	}
 	cmd.Env = append(cmd.Env, "GIT_DIR="+s.priv, "GIT_OBJECT_DIRECTORY="+filepath.Join(s.common, "objects"), "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
 	cmd.Stdin = os.Stdin
-	cmd.Stdout, cmd.Stderr = progress, progress
 	cmd.WaitDelay = gitWaitDelay
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fmt.Errorf("git push: %w", err)
-	}
-	return nil
+	return cmd
 }

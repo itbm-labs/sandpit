@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/tasks"
 	"github.com/itbm-labs/sandpit/internal/tokens"
@@ -94,6 +95,14 @@ func TestTasksAPI(t *testing.T) {
 	if !got.Active || got.Mode != api.Clone || *got.TimeoutS != 3600 || a.State != api.TaskStateChecking || a.Result.Files != 2 || len(a.Result.Work.Commits) != 1 ||
 		!a.Check.Passed || a.Check.DurationMs != 1500 {
 		t.Errorf("task %+v", got)
+	}
+	if got.Resources != nil || got.KeepRunning != nil {
+		t.Errorf("a task with the default limits has the resources %+v and keep_running %v", got.Resources, got.KeepRunning)
+	}
+	f.task.Sandbox.Resources, f.task.KeepRunning = backend.Resources{CPUs: 2, MemoryBytes: 4 << 30}, true
+	h.expect(http.StatusOK, "GET", "/v1/tasks/fix", nil, &got)
+	if r := got.Resources; r == nil || *r.Cpus != 2 || *r.MemoryBytes != 4<<30 || r.DiskBytes != nil || got.KeepRunning == nil || !*got.KeepRunning {
+		t.Errorf("resources %+v, keep_running %v", r, got.KeepRunning)
 	}
 	h.expectError(http.StatusNotFound, "not_found", "GET", "/v1/tasks/other", nil)
 

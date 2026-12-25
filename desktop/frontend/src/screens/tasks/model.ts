@@ -4,6 +4,7 @@
 
 import type { api } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
+import { sizeArg } from "../sandboxes/command.ts";
 import { cpusProblem, type Facts, parseBytes, pathProblem, sizeProblem } from "../sandboxes/create.ts";
 
 /** MaxAttempts is the most attempts of a task. */
@@ -161,11 +162,15 @@ export function newTaskForm(t?: api.Task | null): TaskForm {
     name: "",
     mode: String(t?.mode ?? "") === "review" ? "review" : "clone",
     parallel: t?.parallel ? String(t.parallel) : "",
-    cpus: "",
-    memory: "",
-    keepRunning: false,
+    // A daemon of an older version does not tell these values.
+    cpus: t?.resources?.cpus ? String(t.resources.cpus) : "",
+    memory: t?.resources?.memory_bytes ? sizeArg(t.resources.memory_bytes) : "",
+    keepRunning: !!t?.keep_running,
   };
 }
+
+/** usesMore tells if the part "More options" has a value that is not the default, so that the dialog shows the part. */
+export const usesMore = (f: TaskForm): boolean => f.mode !== "clone" || [f.name, f.parallel, f.cpus, f.memory].some((v) => v !== "") || f.keepRunning;
 
 const bytesOf = (s: string) => new TextEncoder().encode(s).length;
 

@@ -1,4 +1,5 @@
-// Package notifier tells the user when an agent needs them.
+// Package notifier tells the user when an agent needs them, and when a task
+// ended.
 //
 // A Notifier reads the event bus of the daemon. It makes a notification
 // when the agent of a sandbox comes to a state that the user selected
@@ -23,6 +24,10 @@
 // programs of the settings.
 //
 // The desktop notification goes away when the wait ends.
+//
+// The end of a task (package tasks) gives one notification for all its
+// attempts (TaskEnded), with the event finished or failed. No terminal is
+// attached to a task, so only a desktop and the hooks.notify programs show it.
 package notifier
 
 import (
@@ -64,6 +69,8 @@ const (
 	desktopRetry = 30 * time.Second
 	// eventBuffer is the number of events that can wait for the Notifier.
 	eventBuffer = 4096
+	// taskBuffer is the number of ends of tasks that can wait for it.
+	taskBuffer = 64
 )
 
 // Sandboxes is the part of the sandbox manager that a Notifier uses.
@@ -75,6 +82,21 @@ type Sandboxes interface {
 	AgentInUse(name string) bool
 	// NotifyHooks runs the hooks.notify programs in the background.
 	NotifyHooks(name, event, title, message string)
+	// NotifyTaskHooks does the same for a task. repository is the folder of
+	// its Git repository.
+	NotifyTaskHooks(task, repository, event, title, message string)
+}
+
+// Task is a task that ended.
+type Task struct {
+	Name, Repository string
+	// Attempts is the number of the attempts, and Succeeded the number of
+	// those whose agent succeeded.
+	Attempts, Succeeded int
+	// Check tells that the task has a check command. Passed is the number of
+	// the attempts that passed it.
+	Check  bool
+	Passed int
 }
 
 // Options configure a Notifier.
@@ -96,8 +118,9 @@ type Options struct {
 
 // Notifier makes the notifications. Use New.
 type Notifier struct {
-	o    Options
-	apps atomic.Int64
+	o     Options
+	apps  atomic.Int64
+	tasks chan Task
 
 	// Only the goroutine of Run uses the fields below.
 	boxes     map[string]*box
@@ -140,7 +163,7 @@ func New(o Options) *Notifier {
 	if o.recheck <= 0 {
 		o.recheck = defaultRecheck
 	}
-	n := &Notifier{o: o, boxes: map[string]*box{}}
+	n := &Notifier{o: o, boxes: map[string]*box{}, tasks: make(chan Task, taskBuffer)}
 	if o.File != "" {
 		var err error
 		n.known, err = readKnown(o.File)
@@ -155,6 +178,15 @@ func (n *Notifier) AddApp() (release func()) {
 	n.apps.Add(1)
 	var once sync.Once
 	return func() { once.Do(func() { n.apps.Add(-1) }) }
+}
+
+// TaskEnded tells the user that a task ended. It does not block.
+func (n *Notifier) TaskEnded(t Task) {
+	select {
+	case n.tasks <- t:
+	default:
+		n.o.Logger.Info("too many tasks ended, so one gives no notification", "task", t.Name)
+	}
 }
 
 // Info tells which program shows the next notification: events.ShownByApp,
@@ -193,6 +225,8 @@ func (n *Notifier) Run(ctx context.Context) {
 				return
 			}
 			n.handle(ctx, e, time.Now())
+		case t := <-n.tasks:
+			n.taskEnded(ctx, t, time.Now())
 		case <-timer.C:
 			n.tick(ctx, time.Now())
 		}
@@ -370,7 +404,7 @@ func (n *Notifier) agentDue(ctx context.Context, name string, b *box, now time.T
 	}
 	n.know(name, b, st, now)
 	title, body := agentText(name, b.agent, st)
-	if n.tell(ctx, b, agentID(name), events.NotificationEvent{Sandbox: name, Agent: b.agent, Event: string(st.State), Title: title, Message: body}, now) {
+	if n.tell(ctx, b, agentID(name), events.NotificationEvent{Sandbox: name, Agent: b.agent, Event: string(st.State), Title: title, Message: body}, "", now) {
 		b.shown = st
 	}
 }
@@ -413,19 +447,41 @@ func (n *Notifier) approvalsDue(ctx context.Context, name string, b *box, now ti
 	if c := len(b.waiting); c > 1 {
 		title, fresh = fmt.Sprintf("%s asks for %d approvals", name, c), ""
 	}
-	if n.tell(ctx, b, approvalID(name), events.NotificationEvent{Sandbox: name, Agent: b.agent, Event: config.NotifyApproval, Title: title, Message: fresh}, now) {
+	if n.tell(ctx, b, approvalID(name), events.NotificationEvent{Sandbox: name, Agent: b.agent, Event: config.NotifyApproval, Title: title, Message: fresh}, "", now) {
 		b.approvalShown = true
 	}
 }
 
+func (n *Notifier) taskEnded(ctx context.Context, t Task, now time.Time) {
+	event, title := config.NotifyFinished, "Task "+t.Name+" finished"
+	if t.Succeeded == 0 {
+		event, title = config.NotifyFailed, "Task "+t.Name+" failed"
+	}
+	if !n.o.Settings().Wants(event) {
+		return
+	}
+	body := fmt.Sprintf("%d of %d attempts succeeded", t.Succeeded, t.Attempts)
+	if t.Attempts == 1 {
+		body = fmt.Sprintf("%d of 1 attempt succeeded", t.Succeeded)
+	}
+	if t.Check && t.Succeeded > 0 {
+		body += fmt.Sprintf(", and %d passed the check", t.Passed)
+	}
+	n.tell(ctx, nil, "task."+t.Name, events.NotificationEvent{Task: t.Name, Event: event, Title: title, Message: body}, t.Repository, now)
+}
+
 // tell shows a notification and publishes its event. It tells if the
-// daemon showed it on the desktop, so that it must remove it later.
-func (n *Notifier) tell(ctx context.Context, b *box, id string, ev events.NotificationEvent, now time.Time) bool {
-	if !allow(&b.times, maxPerSandbox, now) || !allow(&n.times, maxTotal, now) {
-		n.o.Logger.Debug("too many notifications in one minute", "sandbox", ev.Sandbox, "event", ev.Event)
+// daemon showed it on the desktop, so that it must remove it later. For a
+// task, b is nil, and repository is the folder of its repository.
+func (n *Notifier) tell(ctx context.Context, b *box, id string, ev events.NotificationEvent, repository string, now time.Time) bool {
+	if b != nil && !allow(&b.times, maxPerSandbox, now) || !allow(&n.times, maxTotal, now) {
+		n.o.Logger.Debug("too many notifications in one minute", "sandbox", ev.Sandbox, "task", ev.Task, "event", ev.Event)
 		return false
 	}
-	b.times, n.times = append(b.times, now), append(n.times, now)
+	if b != nil {
+		b.times = append(b.times, now)
+	}
+	n.times = append(n.times, now)
 	set := n.o.Settings()
 	ev.ShownBy = events.ShownByNone
 	if set.DesktopOn() {
@@ -435,15 +491,20 @@ func (n *Notifier) tell(ctx context.Context, b *box, id string, ev events.Notifi
 			ev.ShownBy = events.ShownByDesktop
 		}
 	}
-	switch set.TerminalMode() {
-	case config.NotifyOn:
+	switch mode := set.TerminalMode(); {
+	case ev.Task != "": // no terminal is attached to a task
+	case mode == config.NotifyOn:
 		ev.Terminal = true
-	case config.NotifyAuto:
+	case mode == config.NotifyAuto:
 		ev.Terminal = ev.ShownBy == events.ShownByNone
 	}
-	n.o.Logger.Debug("notification", "sandbox", ev.Sandbox, "event", ev.Event, "shown_by", ev.ShownBy, "terminal", ev.Terminal)
+	n.o.Logger.Debug("notification", "sandbox", ev.Sandbox, "task", ev.Task, "event", ev.Event, "shown_by", ev.ShownBy, "terminal", ev.Terminal)
 	n.o.Bus.Publish(events.Event{Type: events.TypeNotification, Sandbox: ev.Sandbox, Data: ev})
-	n.o.Sandboxes.NotifyHooks(ev.Sandbox, ev.Event, ev.Title, ev.Message)
+	if ev.Task != "" {
+		n.o.Sandboxes.NotifyTaskHooks(ev.Task, repository, ev.Event, ev.Title, ev.Message)
+	} else {
+		n.o.Sandboxes.NotifyHooks(ev.Sandbox, ev.Event, ev.Title, ev.Message)
+	}
 	return ev.ShownBy == events.ShownByDesktop
 }
 

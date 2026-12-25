@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { api } from "../../lib/services.ts";
 import { demoTasks } from "../../mock/tasks.ts";
-import { agentTime, checkBadge, checkTask, folderOf, formatSpan, newTaskForm, patchPath, stateBadge, taskBadge, taskSummary } from "./model.ts";
+import { agentTime, checkBadge, checkTask, folderOf, formatSpan, newTaskForm, patchPath, stateBadge, taskBadge, taskSummary, usesMore } from "./model.ts";
 
 const facts = { windows: false, cpus: 8 };
 const now = Date.parse("2026-01-31T12:00:00Z");
@@ -28,7 +28,11 @@ describe("tasks", () => {
 
   it("makes the values for the same work again", () => {
     expect(newTaskForm(login)).toMatchObject({ folder: "/home/dev/src/webapp", agents: ["claude", "codex"], count: "2", check: "npm ci && npm test", timeout: 7200, mode: "clone", name: "" });
-    expect(newTaskForm(dark)).toMatchObject({ folder: "/home/dev/src/docs/site", mode: "review", parallel: "1" });
+    expect(newTaskForm(dark)).toMatchObject({ folder: "/home/dev/src/docs/site", mode: "review", parallel: "1", cpus: "2", memory: "1536MiB", keepRunning: true });
+    expect(checkTask(newTaskForm(dark), facts).request).toMatchObject({ keep_running: true, sandbox: { resources: dark.resources } });
+    // The values of the part "More options" show, and a daemon of an older version does not tell them.
+    expect([newTaskForm(), newTaskForm(login), newTaskForm(dark)].map(usesMore)).toEqual([false, false, true]);
+    expect(newTaskForm({ ...dark, resources: undefined, keep_running: undefined })).toMatchObject({ cpus: "", memory: "", keepRunning: false });
     expect(folderOf({ repository: "C:\\src\\app", folder: "web/site" })).toBe("C:\\src\\app\\web\\site");
   });
 

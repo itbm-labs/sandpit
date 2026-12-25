@@ -478,6 +478,10 @@ func TestCleanHelperKeys(t *testing.T) {
 	if hs := cleanHelpers([]api.SecretHelper{{Name: "ok"}, {Name: "Bad"}, {Name: ""}}); len(hs) != 1 {
 		t.Fatalf("cleanHelpers = %+v", hs)
 	}
+	bad := ptr("the group can write to the folder\x1b[2J" + strings.Repeat("x", 2*maxErrorText))
+	if hs := cleanHelpers([]api.SecretHelper{{Name: "ok", Problem: bad}}); hs[0].Problem == nil || strings.Contains(*hs[0].Problem, "\x1b") || len(*hs[0].Problem) > maxErrorText+8 {
+		t.Fatalf("cleanHelpers = %+v", hs)
+	}
 }
 
 // refuseHelper is an HTTP transport to the fake daemon that refuses each
