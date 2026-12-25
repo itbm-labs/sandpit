@@ -180,7 +180,7 @@ test("New sandbox can make a sandbox with a display", async ({ page }) => {
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toHaveCount(0);
   expect(await calls(page, "JobService.CreateSandbox")).toEqual([
-    [{ agent: "claude", mode: "mountless", start: true, name: "desktop-scratch", display: { width: 1024, height: 768 } }],
+    [{ agent: "claude", mode: "mountless", start: true, name: "desktop-scratch", display: { width: 1024, height: 768 } }, ""],
   ]);
   // The app opens the terminal when the sandbox runs.
   await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+\/terminal$/);
