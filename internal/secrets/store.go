@@ -167,7 +167,9 @@ func (s *store) Set(scope, name string, value []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 
-	at := s.now().UTC().Truncate(time.Millisecond)
+	// credentials.Rejections compares this time with the time at which the
+	// gateway read a value, so keep more than the milliseconds.
+	at := s.now().UTC().Truncate(time.Microsecond)
 	// Drop the cache entry first, so that no reader sees the old value
 	// after the backend has the new one.
 	s.invalidate(k)
