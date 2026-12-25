@@ -334,7 +334,7 @@ func TestUserAgentKits(t *testing.T) {
 	if _, err := te.m.PutKitGrant(bg, KitGrantRequest{Kits: []kits.RefArgs{{Ref: ref}}}); err != nil {
 		t.Fatal(err)
 	}
-	te.putAgent("version: 1\nname: kitted\nkits: [\"" + ref + "\"]\nenv: {A: b}\n")
+	te.putAgent("version: 1\nname: kitted\nkits: ['" + ref + "']\nenv: {A: b}\n")
 	ws := workspaceDir(t, "proj")
 	sb := te.create(CreateRequest{Agent: "kitted", Workspace: ws})
 	if sb.Kit == nil || !slices.Equal(sb.Kit.Refs, []string{ref}) || sb.Agent != "kitted" {

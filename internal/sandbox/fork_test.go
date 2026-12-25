@@ -262,27 +262,28 @@ func TestForkWorkspaceRequests(t *testing.T) {
 	te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "plain"), Name: "plain"})
 	te.create(CreateRequest{Agent: "claude", Name: "none"})
 	base := realTempDir(t)
+	sep := string(filepath.Separator)
 	for _, tc := range []struct {
 		req  ForkRequest
 		code string
 		text string
 	}{
 		{ForkRequest{Sandbox: "box", Workspace: "rel"}, CodeInvalid, "absolute"},
-		{ForkRequest{Sandbox: "box", Workspace: base + "/a/../b"}, CodeInvalid, "absolute"},
-		{ForkRequest{Sandbox: "box", Workspace: "/"}, CodeInvalid, "absolute"},
-		{ForkRequest{Sandbox: "box", Workspace: base + "/a/b"}, CodeInvalid, "does not exist"},
+		{ForkRequest{Sandbox: "box", Workspace: base + sep + "a" + sep + ".." + sep + "b"}, CodeInvalid, "absolute"},
+		{ForkRequest{Sandbox: "box", Workspace: filepath.VolumeName(base) + sep}, CodeInvalid, "absolute"},
+		{ForkRequest{Sandbox: "box", Workspace: filepath.Join(base, "a", "b")}, CodeInvalid, "does not exist"},
 		{ForkRequest{Sandbox: "box", Workspace: full}, CodeConflict, "not empty"},
 		{ForkRequest{Sandbox: "box", Workspace: filepath.Join(full, "x")}, CodeConflict, "not empty"},
 		{ForkRequest{Sandbox: "box", Workspace: filepath.Join(repo, "copy")}, CodeInvalid, "in the workspace"},
 		{ForkRequest{Sandbox: "box", Workspace: filepath.Join(te.paths.DataDir, "copy")}, CodeForbidden, "Sandpit folder"},
-		{ForkRequest{Sandbox: "box", Workspace: base + "/a", Worktree: "b"}, CodeInvalid, "cannot have a new folder and a new worktree"},
+		{ForkRequest{Sandbox: "box", Workspace: filepath.Join(base, "a"), Worktree: "b"}, CodeInvalid, "cannot have a new folder and a new worktree"},
 		{ForkRequest{Sandbox: "box", Worktree: "../b"}, CodeInvalid, "branch"},
 		{ForkRequest{Sandbox: "box", Worktree: "main"}, CodeConflict, "exists already"},
 		{ForkRequest{Sandbox: "box", Worktree: "packed"}, CodeConflict, "exists already"},
 		{ForkRequest{Sandbox: "box", Worktree: "loose"}, CodeConflict, "exists already"},
 		{ForkRequest{Sandbox: "sub", Worktree: "b"}, CodeInvalid, "a part of the Git work tree"},
 		{ForkRequest{Sandbox: "plain", Worktree: "b"}, CodeInvalid, "not in a Git work tree"},
-		{ForkRequest{Sandbox: "none", Workspace: base + "/a"}, CodeInvalid, "mountless"},
+		{ForkRequest{Sandbox: "none", Workspace: filepath.Join(base, "a")}, CodeInvalid, "mountless"},
 		{ForkRequest{Sandbox: "none", Worktree: "b"}, CodeInvalid, "mountless"},
 	} {
 		_, err := te.m.Fork(bg, tc.req)
