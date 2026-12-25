@@ -93,7 +93,9 @@ func (a *app) completeArgs(root *cobra.Command) {
 				cmd.ValidArgsFunction = cobra.NoFileCompletions
 			}
 		}
-		cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) { a.completeFlag(cmd, f) })
+		// Not LocalFlags: it adds the global flags to the command, and the
+		// help then shows [flags] for each command.
+		cmd.Flags().VisitAll(func(f *pflag.Flag) { a.completeFlag(cmd, f) })
 		for _, c := range cmd.Commands() {
 			walk(c)
 		}

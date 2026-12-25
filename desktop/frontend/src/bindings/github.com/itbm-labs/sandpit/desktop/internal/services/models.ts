@@ -283,8 +283,8 @@ export interface EditorInfo {
     "available": boolean;
 
     /**
-     * SSH tells that the editor can open a sandbox over SSH: VS Code
-     * (code) and Cursor (cursor). See prefs.Prefs.EditorRemote.
+     * SSH tells that the editor can open a sandbox over SSH, for example
+     * VS Code (code). See prefs.Prefs.EditorRemote.
      */
     "ssh": boolean;
 }
@@ -300,7 +300,7 @@ export interface EditorResult {
     "ssh": boolean;
 
     /**
-     * Editor is the name of the editor for SSH: VS Code or Cursor. It is
+     * Editor is the name of the editor for SSH, for example VS Code. It is
      * empty for the host folder.
      */
     "editor"?: string;

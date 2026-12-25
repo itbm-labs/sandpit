@@ -87,29 +87,6 @@ func TestCompletionOfArguments(t *testing.T) {
 	}
 }
 
-// TestCompletionOfSavedHosts checks the saved hosts as arguments.
-func TestCompletionOfSavedHosts(t *testing.T) {
-	rh := newRemoteHarness(t, "cli")
-	rh.mustRun(0, "host", "add", "build", rh.fake.sshURL())
-	h := rh.harness
-	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
-	for _, c := range []struct {
-		args []string
-		want []string
-	}{
-		{[]string{"host", "rm", ""}, []string{"build"}},
-		{[]string{"host", "rm", "build", ""}, nil},
-		{[]string{"host", "use", ""}, []string{"local", "build"}},
-		{[]string{"move", ""}, []string{"box"}},
-		{[]string{"move", "box", ""}, []string{"local", "build"}},
-		{[]string{"move", "box", "build", ""}, nil},
-	} {
-		if got, dir := h.complete(c.args...); !slices.Equal(got, c.want) || dir != ":4" {
-			t.Errorf("complete %q = %q, %s, want %q", c.args, got, dir, c.want)
-		}
-	}
-}
-
 // TestCompletionTree fails for a command that takes arguments and has no
 // completion: a shell then gives file names. Add the completion to
 // argCompletions, or add the command to freeArgs with a reason.

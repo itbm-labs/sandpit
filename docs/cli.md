@@ -2756,14 +2756,15 @@ $ sandpit run claude --template my-claude:1
 
 ### sandpit editor
 
-Open sandboxes in VS Code or Cursor over SSH.
+Open sandboxes in VS Code, Cursor and other editors over SSH.
 
 ```text
 sandpit editor
 ```
 
-Editor connects VS Code and Cursor to sandboxes over SSH. The editor runs
-its server and its extensions in the sandbox, not on this computer.
+Editor connects VS Code, Cursor and editors of the same family to
+sandboxes over SSH. The editor runs its server and its extensions in the
+sandbox, not on this computer.
 
 The guest agent of the sandbox is the SSH server. ssh connects to it
 through the daemon API with "sandpit editor proxy", so no network port
@@ -2812,36 +2813,40 @@ $ sandpit editor config >> ~/.ssh/sandpit-hosts
 
 ### sandpit editor open
 
-Open a sandbox in VS Code or Cursor.
+Open a sandbox in VS Code, Cursor or another editor.
 
 ```text
 sandpit editor open NAME [flags]
 ```
 
-Open opens a sandbox in VS Code (code) or Cursor (cursor). It does these
-steps:
+Open opens a sandbox in one of these editors:
+  - code: VS Code, with the extension ms-vscode-remote.remote-ssh
+  - cursor: Cursor, with the extension anysphere.remote-ssh
+  - code-insiders: VS Code Insiders, with the extension ms-vscode-remote.remote-ssh
+  - codium: VSCodium, with the extension jeanp413.open-remote-ssh
+  - windsurf: Windsurf (Devin Desktop), SSH is built in
+
+Open does these steps:
   1. It writes the SSH host entry and the host key of the sandbox.
   2. It adds the Include line to ~/.ssh/config, after a question. With
      --yes, it does not ask. With --no-input, or with no terminal, it stops
      and shows the command that adds the line.
   3. It starts the sandbox if the sandbox is stopped.
-  4. It shows a warning if the editor does not have its SSH extension:
-     Remote - SSH (ms-vscode-remote.remote-ssh) for VS Code, and Remote SSH
-     (anysphere.remote-ssh) for Cursor.
+  4. It shows a warning if the editor does not have its SSH extension.
   5. It shows a warning if the network policy of the sandbox does not allow
      the hosts from which the editor downloads its server into the
      sandbox. The warning shows the commands that allow the hosts.
   6. It opens the working folder of the sandbox in the editor. Use --path
-     to open another folder in the sandbox.
+     to open another folder in the sandbox. The folder must exist.
 
-With no --editor, open uses VS Code if it is on this computer, else
-Cursor.
+With no --editor, open uses the first editor of the list that is on this
+computer.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--editor STRING` | The editor: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
+| `--editor STRING` | The editor: code, cursor, code-insiders, codium or windsurf; the default is the first of these on this computer. |
 | `--path STRING` | The folder in the sandbox to open (default: the working folder of the sandbox). |
 | `-y, --yes` | Add the Include line to ~/.ssh/config with no question. |
 
@@ -3512,7 +3517,7 @@ $ sandpit mcp serve --http 127.0.0.1:8765 --tools sandbox_list,sandbox_exec,exec
 Show the MCP servers of a sandbox and their state.
 
 ```text
-sandpit mcp status SANDBOX
+sandpit mcp status SANDBOX [--check] [flags]
 ```
 
 Status shows the MCP gateway of a sandbox, and the MCP servers that the
@@ -3533,10 +3538,22 @@ TOOLS is the number of tools that agents can use. HELPER is the helper
 sandbox of a local server. The error texts come from the servers, so
 status shows them as escaped text.
 
+For a stopped server, LAST RESULT is the last known state and its time,
+for example from "sandpit mcp tools". TOOLS and ERROR are then of that
+time. With --check, the gateway connects to each server now, which can
+take up to 30 seconds. The sandbox must run.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--check` | Connect to each server now. |
+
 Examples:
 
 ```console
 $ sandpit mcp status claude-my-app
+$ sandpit mcp status claude-my-app --check
 ```
 
 ### sandpit mcp tools
@@ -3552,6 +3569,8 @@ gateway connects to each server to list its tools, which can take up to
 30 seconds. TOOL is the name that the agent sees, with the prefix of the
 server. ALLOWED is no for a tool that --allow-tool or --deny-tool of the
 definition blocks.
+
+When a server gives no tools, the command tells why on standard error.
 
 The tool names and descriptions come from the MCP servers, so they are
 untrusted. Tools shows them as escaped text, and cuts long descriptions.
@@ -3737,7 +3756,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--editor STRING` | The editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
+| `--editor STRING` | The editor of the key e: code, cursor, code-insiders, codium or windsurf; the default is the first of these on this computer. |
 | `--refresh DURATION` | Time between two reads of the CPU and memory use (at least 500ms). The default is `2s`. |
 | `--sandbox STRING` | Show this sandbox first. |
 

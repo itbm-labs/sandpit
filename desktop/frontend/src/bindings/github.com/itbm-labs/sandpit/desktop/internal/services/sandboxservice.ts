@@ -59,7 +59,7 @@ export function List(): $CancellablePromise<$models.SandboxRow[] | null> {
  * OpenEditor opens a sandbox in the editor of the preferences:
  * 
  *   - When the preference editor_remote is on (the default) and the editor
- *     is VS Code (code) or Cursor (cursor), or the automatic choice finds
+ *     is one of opener.SSHEditors, or the automatic choice finds
  *     one of them, the editor opens the working folder in the sandbox over
  *     SSH. The app writes the SSH files of package editor, asks in a
  *     native dialog before it adds the Include line to ~/.ssh/config,
