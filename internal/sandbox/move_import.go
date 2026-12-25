@@ -1461,6 +1461,65 @@ func (m *manager) removeMovedTemplate(sb *Sandbox) {
 	}
 }
 
+// removeLostMoves removes the templates of moved sandboxes that are gone: a
+// stop of the daemon during an import or a remove leaves them. A template
+// that another sandbox uses stays.
+func (m *manager) removeLostMoves() {
+	if m.tpl == nil {
+		return
+	}
+	for _, t := range m.tpl.List() {
+		id := movedTemplateID(t)
+		if id == "" {
+			continue
+		}
+		m.mu.Lock()
+		used := false
+		for have := range m.byID {
+			used = used || strings.HasPrefix(have, id)
+		}
+		m.mu.Unlock()
+		if used {
+			continue
+		}
+		switch err := m.tpl.Remove(t.Digest, m.digestInUse); {
+		case err == nil:
+			m.log.Info("removed the template of a moved sandbox that is gone", "template", t.ID)
+		case errors.Is(err, templates.ErrNotFound), errors.Is(err, templates.ErrInUse):
+		default:
+			m.log.Warn("cannot remove the template of a moved sandbox that is gone", "template", t.ID, "err", cleanText(err.Error(), maxErrText))
+		}
+	}
+}
+
+// movedTemplateID returns the first 8 digits of the ID of the sandbox
+// whose import made the template t, or "" when no import made it
+// (movedTemplate).
+func movedTemplateID(t *templates.Template) string {
+	id := t.Config.Labels[LabelMovedSandbox]
+	if len(t.Refs) > 0 || t.Ref != "" {
+		ref := t.Ref
+		if len(t.Refs) > 0 {
+			ref = t.Refs[0]
+		}
+		_, id, _ = strings.Cut(strings.TrimPrefix(ref, "docker.io/"), ":")
+	}
+	if len(id) < 8 {
+		return ""
+	}
+	id = id[:8]
+	// movedTemplate checks each reference. It compares the label with the
+	// full ID.
+	full := id
+	if l := t.Config.Labels[LabelMovedSandbox]; strings.HasPrefix(l, id) {
+		full = l
+	}
+	if !movedTemplate(t, full) {
+		return ""
+	}
+	return id
+}
+
 // firstErrWriter keeps the first write error of w. It also counts the
 // layer entries that stageBundle wrote.
 type firstErrWriter struct {

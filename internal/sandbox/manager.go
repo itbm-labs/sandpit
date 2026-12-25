@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -380,6 +381,8 @@ func (m *manager) load(ctx context.Context) error {
 		return err
 	}
 	var orphans []string
+	// The sandboxes that can be read take their names first.
+	unreadable := map[string]error{}
 	for _, d := range dirs {
 		if !d.IsDir() || !validID(d.Name()) {
 			continue
@@ -391,11 +394,11 @@ func (m *manager) load(ctx context.Context) error {
 			continue
 		}
 		if err != nil {
-			m.log.Warn("cannot read a sandbox state file; the manager ignores the sandbox", "id", d.Name(), "err", err)
+			unreadable[d.Name()] = err
 			continue
 		}
 		if other := m.byName[sb.Name]; other != nil {
-			m.log.Warn("two sandboxes have the same name; the manager ignores the second", "name", sb.Name, "id", sb.ID, "other", other.sb.ID)
+			unreadable[d.Name()] = fmt.Errorf("the sandbox %s with the ID %s has the same name", sb.Name, other.sb.ID)
 			continue
 		}
 		if sb.Mounts == nil {
@@ -419,7 +422,10 @@ func (m *manager) load(ctx context.Context) error {
 				// The sandbox cannot start until a recreate.
 				m.log.Warn("cannot read the kit state of a sandbox", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
 			} else {
+				// The daemon writes the kit state first, so the summary
+				// can be older.
 				e.kit = st
+				sb.Kit.Refs, sb.Kit.Phase = refRefs(st.Refs), st.Phase
 			}
 		}
 		m.byID[sb.ID] = e
@@ -429,6 +435,9 @@ func (m *manager) load(ctx context.Context) error {
 				m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
 			}
 		}
+	}
+	for id, cause := range unreadable {
+		m.addUnreadable(id, cause)
 	}
 	// Take the entries before the first recover, because a recover can start
 	// a remove that changes the maps.
@@ -447,6 +456,7 @@ func (m *manager) load(ctx context.Context) error {
 	if len(orphans) > 0 {
 		m.goBackground(func() { m.removeOrphans(orphans) })
 	}
+	m.goBackground(m.removeLostMoves)
 	return nil
 }
 
@@ -456,6 +466,9 @@ func (m *manager) load(ctx context.Context) error {
 // remove is finished or marked as an error.
 func (m *manager) recover(ctx context.Context, e *entry) {
 	sb, ag := m.snapshot(e)
+	if sb.Repair == RepairStateFile {
+		return
+	}
 	m.setTemplateRules(sb.Name, ag.Rules)
 	drv := m.drivers[sb.Backend]
 	st := backend.Status{State: backend.StateStopped}
@@ -476,11 +489,28 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 		return
 	}
-	state, msg, startedAt := sb.State, sb.Error, sb.StartedAt
+	if sb.State == StateCreating && sb.Repair == RepairRemove {
+		// The bundle is gone, so nothing can finish the import.
+		m.log.Info("removing a sandbox whose import did not finish; import it again", "sandbox", sb.Name)
+		if _, err := m.startRemove(e, true); err != nil {
+			m.log.Warn("cannot remove a sandbox whose import did not finish", "sandbox", sb.Name, "err", err)
+		}
+		return
+	}
+	if sb.State == StateCreating && m.finishCreate(e, sb, ag, drv) {
+		return
+	}
+	state, msg, startedAt, repair := sb.State, sb.Error, sb.StartedAt, sb.Repair
 	reconnect, unguarded := false, false
 	switch {
-	case sb.State == StateCreating:
-		state, msg = m.finishCreate(ctx, sb, ag, drv)
+	case sb.State == StateCreating, sb.State == StateError && sb.Template.Digest == "" && repair == "":
+		// An older daemon wrote no marker.
+		repair = RepairCreate
+		fallthrough
+	case repair != "":
+		if state != StateError || msg == "" {
+			state, msg, startedAt = StateError, stoppedText(repair), time.Time{}
+		}
 	case drv == nil:
 		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available", time.Time{}
 	case st.State == backend.StateRunning:
@@ -509,10 +539,10 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		state, startedAt = StateStopped, time.Time{}
 		unguarded = true
 	}
-	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) {
+	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) || repair != sb.Repair {
 		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)
 		m.mu.Lock()
-		e.sb.State, e.sb.Error, e.sb.StartedAt = state, msg, startedAt
+		e.sb.State, e.sb.Error, e.sb.StartedAt, e.sb.Repair = state, msg, startedAt, repair
 		m.mu.Unlock()
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
@@ -526,6 +556,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// the host, and not only at the next start.
 		sb, _ := m.snapshot(e)
 		m.restoreAfterOutage(sb)
+	}
+	if state == StateStopped && sb.StartAgain {
+		m.startAgain(e)
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
@@ -549,24 +582,39 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	}
 }
 
-// finishCreate finishes a create that a crash interrupted: when the
-// template is in the store, it prepares the disk, and the sandbox is
-// stopped. Else the sandbox gets the error state. It returns the new state
-// and error text.
-func (m *manager) finishCreate(ctx context.Context, sb *Sandbox, ag agentState, drv backend.Driver) (State, string) {
-	const msg = "the daemon stopped before the create finished; remove the sandbox and make it again"
+// finishCreate finishes a create that a stop of the daemon interrupted, when
+// the state file has the template and the template is in the store: only
+// the disk is missing. It prepares the disk in the background and holds
+// the operation lock meanwhile, because a disk can take a long time. It
+// returns false when it cannot finish the create.
+func (m *manager) finishCreate(e *entry, sb *Sandbox, ag agentState, drv backend.Driver) bool {
 	if drv == nil || sb.Template.Digest == "" || len(ag.Command) == 0 || m.tpl == nil {
-		return StateError, msg
+		return false
 	}
 	tpl, err := m.tpl.Get(sb.Template.Digest)
 	if err != nil {
-		return StateError, msg
+		return false
 	}
-	spec := m.buildSpec(ctx, sb, ag, tpl)
-	if err := drv.Prepare(ctx, spec); err != nil {
-		return StateError, "cannot prepare the disk of the sandbox: " + cleanText(err.Error(), maxErrText)
+	// Nobody else has the entry yet, so this does not wait.
+	e.lock <- struct{}{}
+	m.log.Info("finishing the create of a sandbox", "sandbox", sb.Name)
+	if !m.goBackground(func() {
+		defer unlockEntry(e)
+		err := drv.Prepare(m.ctx, m.buildSpec(m.ctx, sb, ag, tpl))
+		switch {
+		case err == nil:
+			m.createDone(e)
+		case m.ctx.Err() != nil:
+			// The daemon stops. The next one finishes the create.
+		default:
+			msg := "cannot prepare the disk of the sandbox: " + cleanText(err.Error(), maxErrText)
+			m.log.Warn("cannot finish the create of a sandbox", "sandbox", sb.Name, "err", msg)
+			m.setBroken(e, RepairCreate, msg)
+		}
+	}) {
+		unlockEntry(e)
 	}
-	return StateStopped, ""
+	return true
 }
 
 // removeOrphans removes sandbox folders that have no state file. A crash
@@ -586,7 +634,8 @@ func (m *manager) removeOrphans(ids []string) {
 			}
 		}
 		if running {
-			m.log.Warn("a sandbox with no state file runs; the manager does not touch it", "id", id)
+			// The user can remove it.
+			m.addUnreadable(id, errNoStateFile)
 			continue
 		}
 		m.log.Info("removing a sandbox folder with no state file", "id", id)
@@ -688,6 +737,10 @@ func (m *manager) save(e *entry) error {
 		m.mu.Unlock()
 		return nil
 	}
+	if e.sb.Repair == RepairStateFile {
+		m.mu.Unlock()
+		return errStateUnreadable
+	}
 	data, err := encodeState(e.sb, e.ag)
 	id := e.sb.ID
 	m.mu.Unlock()
@@ -714,7 +767,7 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	changed := e.sb.State != oldState || e.sb.Error != oldErr
 	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
 	m.mu.Unlock()
-	if err := m.save(e); err != nil {
+	if err := m.save(e); err != nil && !errors.Is(err, errStateUnreadable) {
 		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
 	}
 	if changed {
@@ -788,7 +841,9 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	}
 	m.mu.Lock()
 	for _, e := range m.byID {
-		if !e.gone && e.sb.State == StateCreating {
+		if !e.gone && (e.sb.State == StateCreating || e.sb.Repair == RepairStateFile && e.sb.Template.Digest == "") {
+			// A sandbox whose state file the manager cannot read uses a
+			// template that the manager does not know.
 			m.mu.Unlock()
 			return
 		}

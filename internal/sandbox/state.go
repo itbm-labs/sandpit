@@ -67,7 +67,14 @@ var knownStates = map[State]bool{
 // folder of the file.
 func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	var f stateFile
-	if err := json.Unmarshal(data, &f); err != nil {
+	err := json.Unmarshal(data, &f)
+	if f.Version > stateVersion {
+		// This comes before err: a newer format can have a field with
+		// another type.
+		return nil, agentState{}, fmt.Errorf("a newer version of Sandpit wrote the state file (version %d of the format, and this daemon reads version %d); update Sandpit",
+			f.Version, stateVersion)
+	}
+	if err != nil {
 		return nil, agentState{}, fmt.Errorf("bad state file: %w", err)
 	}
 	if f.Version != stateVersion {
@@ -85,6 +92,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	}
 	if !knownStates[sb.State] {
 		return nil, agentState{}, fmt.Errorf("unknown state %q", cleanText(string(sb.State), 40))
+	}
+	if !knownRepairs[sb.Repair] {
+		return nil, agentState{}, fmt.Errorf("unknown repair %q", cleanText(string(sb.Repair), 40))
 	}
 	switch sb.Mode {
 	case ModeDirect, ModeMountless, ModeClone, ModeReview:

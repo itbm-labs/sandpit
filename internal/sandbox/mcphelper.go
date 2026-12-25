@@ -716,9 +716,10 @@ func (m *manager) ensureHelper(ctx context.Context, parentKey string, srv mcpdef
 			return m.createHelper(ctx, cur, plan)
 		}
 		hsb, _ := m.snapshot(he)
-		if !sameHelper(hsb.Helper, plan.info) || hsb.State == StateRemoving {
-			// The definition changed: the helper goes, and a new helper
-			// comes in the next pass.
+		if !sameHelper(hsb.Helper, plan.info) || hsb.State == StateRemoving || hsb.State == StateError && hsb.Repair != "" {
+			// The definition changed, or the helper cannot start before a
+			// repair (repair.go): the helper goes, and a new helper comes
+			// in the next pass.
 			if err := m.removeHelper(ctx, hsb); err != nil {
 				return "", err
 			}
@@ -788,7 +789,7 @@ func (m *manager) startHelper(ctx context.Context, e *entry, sb *Sandbox, timeou
 
 // removeHelper removes a helper with force and waits for the remove.
 func (m *manager) removeHelper(ctx context.Context, sb *Sandbox) error {
-	m.log.Info("removing an MCP helper sandbox for a changed definition", "sandbox", sb.Name)
+	m.log.Info("removing an MCP helper sandbox to make it again", "sandbox", sb.Name)
 	op, err := m.remove(ctx, sb.ID, true)
 	if err != nil {
 		if xerr := asError(err, CodeInternal); xerr.Code == CodeNotFound {

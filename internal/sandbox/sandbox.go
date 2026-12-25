@@ -401,15 +401,24 @@ type TemplateRef struct {
 
 // Sandbox is the state of one sandbox.
 type Sandbox struct {
-	ID        string               `json:"id"`
-	Name      string               `json:"name"`
-	Agent     string               `json:"agent"`
-	Workspace string               `json:"workspace,omitempty"`
-	Mode      Mode                 `json:"mode"`
-	Backend   string               `json:"backend"`
-	Template  TemplateRef          `json:"template"`
-	State     State                `json:"state"`
-	Error     string               `json:"error,omitempty"`
+	ID        string      `json:"id"`
+	Name      string      `json:"name"`
+	Agent     string      `json:"agent"`
+	Workspace string      `json:"workspace,omitempty"`
+	Mode      Mode        `json:"mode"`
+	Backend   string      `json:"backend"`
+	Template  TemplateRef `json:"template"`
+	State     State       `json:"state"`
+	Error     string      `json:"error,omitempty"`
+	// Repair is what the sandbox needs before it can start again, or ""
+	// (repair.go).
+	Repair Repair `json:"repair,omitempty"`
+	// StartAgain tells that the manager stopped the running sandbox for an
+	// operation that starts it again at its end: a template save or a
+	// recreate. When the daemon stops during the operation, the next
+	// daemon starts the sandbox (startAgain). A start and a stop clear it.
+	StartAgain bool `json:"start_again,omitempty"`
+
 	Resources backend.Resources    `json:"resources"`
 	Mounts    []backend.Mount      `json:"mounts"`
 	Shadows   []string             `json:"shadows,omitempty"`

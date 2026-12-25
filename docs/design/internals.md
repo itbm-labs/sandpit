@@ -447,6 +447,54 @@ the runsc state in the same way.
    published ports, the SSH agent loop and the file event loop of the
    sandbox, when they apply.
 
+## Crash recovery
+
+The daemon can stop at each point of an operation: a crash, `kill -9`, or a
+loss of power. The state file of a sandbox (`sandbox.json`) must always tell
+the next daemon what to do. The rules are:
+
+- Each sandbox is in the list. No operation leaves a folder that the user
+  cannot see.
+- A sandbox that is not complete does not start.
+- A retry of the command that stopped works.
+- An operation leaves no data after its retry, or after a remove.
+
+The state file goes to the disk with `internal/atomicfile`: a new file, an
+fsync, a rename, and an fsync of the folder. So a crash leaves the old state
+or the new state, never a part.
+
+### The repair marker
+
+`Sandbox.Repair` tells what a sandbox needs before it can start
+(`internal/sandbox/repair.go`). An operation writes the marker before its
+first step that it cannot take back, and removes it at its end. A stop
+between these points leaves the marker. When the manager loads a sandbox
+with a marker, it gives the sandbox the state `error`.
+
+| Marker | Written by | The way out |
+| --- | --- | --- |
+| `create` | A create, with the first state file. | The next create with the same key, or with the same name, makes the sandbox complete (`runRepair`). It removes the parts of the root disk and the kit data of the first create, and keeps the ID and the name. |
+| `recreate` | A recreate, before the reset of the root disk. | Another recreate. When the marker cannot go to the disk, the recreate stops, and the root disk does not change. |
+| `remove` | A remove, before it removes the policy rules; and an import, with the first state file. | Another remove. The manager removes an import that did not end by itself, because its bundle is gone. |
+| `state-file` | Never on the disk: the manager cannot read the state file. | `sandpit rm -f ID`. |
+
+`checkRepair` refuses a start, a save, an export and a create of a sandbox
+with a marker. When the manager finds a sandbox in the state `creating` with
+a template digest, only the last step of the create is open. The manager
+then ends the create itself, in the background.
+
+`Sandbox.StartAgain` marks a sandbox that a save (`--stop`) or a recreate
+stopped. The next daemon starts it again, one time.
+
+### State files that cannot be read
+
+The manager lists a sandbox whose state file it cannot read
+(`internal/sandbox/unreadable.go`). It never writes that file, because a
+newer version or a person can still read it. It keeps the templates while it
+does not know which template such a sandbox uses. A folder with no state
+file whose helper runs is in the list too. A folder with no state file and
+no helper is left over, and the manager removes it.
+
 ## OCI spec
 
 - Process: `/.sandpit/bin/sandpit-init` as UID 0, cwd `/`, the image
@@ -1381,7 +1429,8 @@ its root file system. The user guide is
 
 - A running sandbox gives a conflict. With `--stop`, the manager stops the
   sandbox first, and starts it again after the save. A failed restart is a
-  warning; the new template stays.
+  warning; the new template stays. When the daemon stops during the save,
+  the next daemon starts the sandbox again (see "Crash recovery").
 - The driver writes the layer (`backend.ChangeExporter`). The gVisor
   driver reads the upper layer of the root overlay on the host
   (`overlay.WriteLayer`): as root in the daemon process with the

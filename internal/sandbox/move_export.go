@@ -41,7 +41,7 @@ func checkMovable(sb *Sandbox) *Error {
 	case sb.State == StateRemoving:
 		return newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
 	}
-	return nil
+	return checkRepair(sb)
 }
 
 func (m *manager) exportManifest(ctx context.Context, key string) (*move.Manifest, error) {

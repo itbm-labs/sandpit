@@ -183,7 +183,7 @@ func checkSave(sb *Sandbox, req SaveRequest, running bool) *Error {
 	case running && !req.Stop:
 		return newError(CodeConflict, "Stop it first, or use --stop.", "sandbox %s is running", sb.Name)
 	}
-	return nil
+	return checkRepair(sb)
 }
 
 // isRunningState tells if a sandbox in the state s runs, or is about to
@@ -296,6 +296,9 @@ func (m *manager) runSave(ctx context.Context, opID string, e *entry, ref string
 		// during the stop does not leave the sandbox half stopped. The
 		// save then stops, and the sandbox starts again.
 		m.reviewAtStop(m.ctx, e)
+		// Also when the daemon stops before the save ends (startAgain).
+		m.update(e, func(s *Sandbox) { s.StartAgain = true })
+		defer m.dropStartAgain(e)
 		if err := m.doStop(m.ctx, e, defaultStopTimeout); err != nil {
 			out, _ := m.snapshot(e)
 			return out, nil, err

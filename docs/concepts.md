@@ -63,6 +63,13 @@ A sandbox is an isolated Linux environment for one agent and one workspace.
 The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 `stopping`, `removing` and `error`.
 
+In the state `error`, `sandpit inspect` shows the cause. Most errors need no
+repair: the next `sandpit start` tries again. An operation that stopped half
+way, for example because the computer lost its power, can leave a sandbox
+that is not complete. Sandpit does not start such a sandbox. It tells you
+how to repair it. See
+[A sandbox needs a repair](troubleshooting.md#a-sandbox-needs-a-repair).
+
 ### Default limits
 
 | Limit | Default |

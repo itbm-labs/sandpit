@@ -42,6 +42,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
 	}
+	if sb.State == sandbox.StateError && sb.Repair != "" {
+		// In another state, an operation runs that completes the sandbox.
+		out.Repair = ptr(api.SandboxRepair(sb.Repair))
+	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
 	if sb.CPUUsage > 0 {

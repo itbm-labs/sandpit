@@ -891,7 +891,9 @@ func readKitState(dir string, sb *Sandbox) (*kits.KitState, error) {
 	if st.SandboxID != sb.ID {
 		return nil, errors.New("the kit state is for another sandbox")
 	}
-	if !slices.Equal(refRefs(st.Refs), sb.Kit.Refs) {
+	// A recreate with other kits writes the kit state before the state file
+	// of the sandbox. When it did not end, the kit state counts.
+	if sb.Repair != RepairRecreate && !slices.Equal(refRefs(st.Refs), sb.Kit.Refs) {
 		return nil, errors.New("the kit state does not have the kits of the sandbox")
 	}
 	return st, nil
@@ -1092,6 +1094,9 @@ func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (
 	sb := cloneSandbox(e.sb)
 	st := e.kit
 	m.mu.Unlock()
+	if xerr := checkRepair(sb); xerr != nil && sb.Repair != RepairRecreate {
+		return nil, xerr
+	}
 	if sb.Kit == nil {
 		return nil, newError(CodeConflict, "Only a sandbox with kits can be made again.", "sandbox %s has no kits", sb.Name)
 	}
@@ -1144,6 +1149,9 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	case StateCreating, StateRemoving:
 		return nil, nil, newError(CodeConflict, "", "sandbox %s is %s", sb.Name, sb.State)
 	}
+	if xerr := checkRepair(sb); xerr != nil && sb.Repair != RepairRecreate {
+		return nil, nil, xerr
+	}
 	drv := m.drivers[sb.Backend]
 	if drv == nil {
 		return nil, nil, newError(CodeUnavailable, "Run: sandpit doctor", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
@@ -1190,21 +1198,40 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		return nil, nil, err
 	}
 
-	wasRunning := sb.State == StateRunning || sb.State == StateStarting
-	if wasRunning {
+	running := sb.State == StateRunning || sb.State == StateStarting
+	// The sandbox of a recreate that did not end starts again too.
+	startAgain := running || sb.StartAgain
+	if running {
 		progress("stopping the sandbox")
+		// Also when the daemon stops before the recreate ends.
+		m.update(e, func(s *Sandbox) { s.StartAgain = true })
 		if err := m.doStop(ctx, e, defaultStopTimeout); err != nil {
+			m.dropStartAgain(e)
 			return nil, nil, err
 		}
 	}
 	progress("making the root disk again")
+	// The marker goes to the disk before the root disk changes: after a
+	// stop of the daemon, a start must not use a root disk with the parts
+	// of two kits, or the phase of the old kits with an empty disk.
+	if err := m.markRecreate(e); err != nil {
+		if startAgain {
+			if serr := m.doStart(ctx, e, opID); serr != nil {
+				m.log.Warn("the sandbox did not start again", "sandbox", sb.Name, "err", asError(serr, CodeInternal).Message)
+			}
+			m.dropStartAgain(e)
+		}
+		return nil, nil, newError(CodeInternal, "Free some disk space, then try again.",
+			"cannot write the state of sandbox %s, so its root disk did not change: %s", sb.Name, cleanText(err.Error(), maxErrText))
+	}
 	if err := m.resetRootDisk(ctx, drv, sb.ID); err != nil {
 		xerr := newError(CodeInternal, "Run: sandpit doctor", "cannot remove the root disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 		m.setState(e, StateError, xerr.Message)
 		return nil, nil, xerr
 	}
 	// From here on, the old root disk is gone: an error leaves the
-	// sandbox in the error state, and a new recreate repairs it.
+	// sandbox in the error state with the marker, and a new recreate
+	// repairs it.
 	if err := m.setKitState(e, st, kr.opts); err != nil {
 		xerr := asError(err, CodeInternal)
 		m.setState(e, StateError, xerr.Message)
@@ -1236,10 +1263,12 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		m.setState(e, StateError, xerr.Message)
 		return nil, nil, xerr
 	}
-	m.setState(e, StateStopped, "")
+	m.update(e, func(s *Sandbox) { s.State, s.Error, s.Repair = StateStopped, "", "" })
 	m.log.Info("sandbox recreated from its kits", "sandbox", sb.Name, "kits", len(st.Refs), "asked", cp.asked)
-	if wasRunning {
-		if err := m.doStart(ctx, e, opID); err != nil {
+	if startAgain {
+		err := m.doStart(ctx, e, opID)
+		m.dropStartAgain(e)
+		if err != nil {
 			out, _ := m.snapshot(e)
 			return out, nil, err
 		}
