@@ -130,7 +130,8 @@ The daemon can start each time you log in. To set this up:
 1. Go to **Settings** > **Daemon**.
 2. Under **Start at login**, select **Install the service**.
 
-The app installs a per-user service:
+In a terminal, `sandpit daemon install` does the same. Both install a
+per-user service:
 
 | System | Service |
 | --- | --- |

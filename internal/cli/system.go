@@ -28,7 +28,7 @@ import (
 
 func (a *app) daemonCmd() *cobra.Command {
 	cmd := groupCmd("daemon", "Start, stop and check the daemon")
-	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
+	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonInstallCmd(), a.daemonUninstallCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
 	return cmd
 }
 
@@ -231,8 +231,8 @@ log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
 at login, so start also runs sandpitd in the background. Start waits until
 the daemon answers.
 
-The desktop app installs the service. A package or "make install" can also
-install the systemd user unit.
+"sandpit daemon install" and the desktop app install the service. A package
+or "make install" can also install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or

@@ -103,11 +103,14 @@ and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
    $ codesign --force --sign - --entitlements packaging/macos/vz.entitlements out/sandpit-vmm
    ```
 
-4. Start the daemon:
+4. Install the daemon as a launchd agent of your user, and start it:
 
    ```console
-   $ out/sandpit daemon start
+   $ out/sandpit daemon install
    ```
+
+   The daemon then also starts at each login. To start it only now, use
+   `out/sandpit daemon start`.
 
 5. Check the host:
 
@@ -274,11 +277,16 @@ rights:
 > sandpit daemon start
 ```
 
-To start the daemon when you sign in to Windows, open the desktop app. In
-the settings, go to "Start at login" and select "Install the service". The
-app then writes the start-up entry `Sandpit Daemon` in the `Run` key of
-your user (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`). The
-installer does not write this entry.
+To start the daemon also when you sign in to Windows, use this command:
+
+```console
+> sandpit daemon install
+```
+
+It writes the start-up entry `Sandpit Daemon` in the `Run` key of your user
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`). The installer does
+not write this entry. In the settings of the desktop app, "Install the
+service" does the same. `sandpit daemon uninstall` removes the entry.
 
 The daemon listens on a named pipe of your user:
 `\\.\pipe\sandpitd-<SID>-<hash>`. The access list of the pipe gives
@@ -399,12 +407,10 @@ Windows. The installer of the final release replaces the pre-release.
    > sandpit secret rm anthropic
    ```
 
-4. Remove the start-up entry. In the desktop app, go to "Start at login" in
-   the settings, and select "Remove the service". Or remove the entry in
-   PowerShell:
+4. Remove the start-up entry:
 
    ```console
-   > Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Sandpit Daemon'
+   > sandpit daemon uninstall
    ```
 
 5. Stop the daemon:
@@ -532,17 +538,7 @@ The tarball does not contain `runsc`.
        /usr/lib/sandpit/guest/amd64/mke2fs
    ```
 
-7. Install the systemd user unit. Change the path of `ExecStart` to the path
-   of `sandpitd`:
-
-   ```console
-   $ mkdir -p ~/.config/systemd/user
-   $ sed "s|/usr/bin/sandpitd|$HOME/.local/bin/sandpitd|" \
-       sandpit_0.1.0_linux_amd64/packaging/systemd/sandpitd.service \
-       > ~/.config/systemd/user/sandpitd.service
-   ```
-
-8. Start the daemon. See [Start the daemon](#start-the-daemon).
+7. Start the daemon. See [Start the daemon](#start-the-daemon).
 
 Use `install` and not `cp` for the files of a new version. `install`
 replaces each file with a new file. `cp` writes into the old file. A
@@ -804,32 +800,38 @@ files that belong to root on the host, also setuid programs, in the
 workspace and in the mounts. `sandpit doctor` then shows `file-ownership`
 as a limited feature. See [File ownership](workspaces.md#file-ownership).
 
-1. Tell systemd about the new unit:
+1. Install the service and start the daemon:
 
    ```console
-   $ systemctl --user daemon-reload
+   $ sandpit daemon install
    ```
 
-2. Enable and start the daemon:
+   The command enables the unit of the package. After a tarball install, it
+   writes the unit `~/.config/systemd/user/sandpitd.service`. When the
+   daemon runs in the background already, the service takes its place.
+
+2. Check the state of the daemon:
 
    ```console
-   $ systemctl --user enable --now sandpitd
+   $ sandpit daemon status
    ```
 
-3. Check the state of the daemon:
+3. To keep sandboxes running after you log out, turn on lingering:
 
    ```console
-   $ systemctl --user status sandpitd
+   $ sandpit daemon install --linger
    ```
 
-4. To keep sandboxes running after you log out, enable lingering:
-
-   ```console
-   $ loginctl enable-linger "$(id -un)"
-   ```
+   When the system asks for more rights, use
+   `sudo loginctl enable-linger "$(id -un)"`.
 
 Without lingering, systemd stops your user services, and the sandboxes,
 when your last session ends.
+
+`sandpit daemon uninstall` turns the service off, and removes a unit that
+Sandpit wrote. You can also use systemd, for example
+`systemctl --user enable --now sandpitd` and
+`systemctl --user status sandpitd`.
 
 The daemon writes its log to `~/.local/state/sandpit/sandpitd.log`. To read
 it, use `sandpit daemon logs`. `journalctl --user -u sandpitd` shows the
@@ -1023,10 +1025,11 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    $ sandpit secret rm anthropic
    ```
 
-4. Stop the daemon:
+4. Remove the service of the daemon, and stop the daemon:
 
    ```console
-   $ systemctl --user disable --now sandpitd
+   $ sandpit daemon uninstall
+   $ sandpit daemon stop
    ```
 
 5. Remove the packages. The desktop app package needs the `sandpit`
@@ -1077,7 +1080,8 @@ For a tarball install, remove the files that you copied:
        ~/.local/bin/git-remote-sandpit
    ```
 
-2. Remove the systemd user unit:
+2. If you wrote the systemd user unit yourself, remove it. `sandpit daemon
+   uninstall` removes only a unit that Sandpit wrote:
 
    ```console
    $ rm -f ~/.config/systemd/user/sandpitd.service

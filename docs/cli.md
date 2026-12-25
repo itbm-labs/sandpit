@@ -3271,6 +3271,49 @@ Start, stop and check the daemon.
 sandpit daemon
 ```
 
+### sandpit daemon install
+
+Install the daemon as a service of your user, and start it.
+
+```text
+sandpit daemon install [--linger] [flags]
+```
+
+Install makes the daemon start at each login, and starts it now:
+
+  - Linux: the systemd user unit sandpitd.service. When a package gave the
+    unit, install enables it. Else install writes the unit to
+    ~/.config/systemd/user. It does not change a unit that you wrote.
+  - macOS: a launchd agent in ~/Library/LaunchAgents.
+  - Windows: the start-up entry "Sandpit Daemon" of your user.
+
+The service needs no administrator rights, and it is never a service of
+root. When the daemon runs in the background already, install stops it and
+the service starts a new one. The sandboxes keep running. A second install
+changes nothing, or writes the new path of the daemon after it moved.
+
+On Linux, systemd stops the daemon and the sandboxes when your last session
+ends. With --linger, they keep running after you log out. Use it on a
+server.
+
+The service does not get the variables of your shell. Install refuses to
+work when SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR, SANDPIT_STATE_DIR or
+SANDPIT_RUNTIME_DIR is set. On a system with no service manager, for
+example in a container, use "sandpit daemon start".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--linger` | Keep the daemon and the sandboxes running after you log out (Linux with systemd). |
+
+Examples:
+
+```console
+$ sandpit daemon install
+$ sandpit daemon install --linger
+```
+
 ### sandpit daemon logs
 
 Show the daemon log.
@@ -3310,8 +3353,8 @@ log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
 at login, so start also runs sandpitd in the background. Start waits until
 the daemon answers.
 
-The desktop app installs the service. A package or "make install" can also
-install the systemd user unit.
+"sandpit daemon install" and the desktop app install the service. A package
+or "make install" can also install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -3349,6 +3392,22 @@ that does not answer, that does not have this call, or that does not end
 in 15 seconds, gets a signal: stop finds its process in the PID file of
 the runtime folder. Windows has no signal for this, so there stop ends the
 process (TerminateProcess), but only when its program is sandpitd.exe.
+
+### sandpit daemon uninstall
+
+Remove the service of the daemon.
+
+```text
+sandpit daemon uninstall
+```
+
+Uninstall removes the service that "sandpit daemon install" or the desktop
+app made. The daemon then does not start at login. With systemd and launchd,
+uninstall also stops the daemon. The sandboxes keep running, and your
+settings, secrets and templates stay.
+
+A systemd unit that a package installed, or that you wrote, stays on the
+disk. Uninstall only turns it off. Lingering also stays as it is.
 
 ### sandpit df
 
