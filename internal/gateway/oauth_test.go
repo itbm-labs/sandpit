@@ -720,7 +720,7 @@ func TestOAuthSandboxServices(t *testing.T) {
 	}
 	inj := credentials.NewInjectorOptions(credentials.InjectorOptions{Store: secrets.NewMemory()})
 	f := func(o Options, c *credentials.Sandbox) *flow {
-		return &flow{g: &gw{opts: o}, sb: &Sandbox{Name: sandboxName, Creds: c}}
+		return &flow{g: &gw{opts: o}, sb: &Sandbox{Name: sandboxName, Creds: c}, creds: c}
 	}
 
 	got := f(Options{OAuth: px, Injector: inj}, creds).oauthSandbox()

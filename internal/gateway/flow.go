@@ -29,6 +29,9 @@ type flow struct {
 	hdr   helperproto.StreamHeader
 	log   *slog.Logger
 	start time.Time
+	// creds are the credential bindings of the sandbox at the start of the
+	// connection, or nil.
+	creds *credentials.Sandbox
 
 	mu sync.Mutex
 	// once holds the destinations that the user allowed once for this
@@ -45,6 +48,7 @@ func newFlow(ctx context.Context, g *gw, sb *Sandbox, st *sbState, h helperproto
 		hdr:   h,
 		log:   g.log.With("sandbox", sb.Name),
 		start: time.Now(),
+		creds: sb.CurrentCreds(),
 	}
 }
 
@@ -158,7 +162,7 @@ func (f *flow) audit(r audit.Record) audit.Record {
 // read a real value (for example in a workspace file) can put it there. No
 // record, event or log line has a secret value.
 func (f *flow) redact(r audit.Record) audit.Record {
-	inj, creds := f.g.opts.Injector, f.sb.Creds
+	inj, creds := f.g.opts.Injector, f.creds
 	if inj == nil || creds == nil || len(creds.Bindings) == 0 {
 		return r
 	}
@@ -254,8 +258,8 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 	if credentials.DockerAuthFor(f.sb.ID).Intercepts(host, port) {
 		return true
 	}
-	return f.g.opts.Injector != nil && f.sb.Creds != nil &&
-		f.g.opts.Injector.Bound(f.sb.Creds, net.JoinHostPort(host, strconv.Itoa(int(port))))
+	return f.g.opts.Injector != nil && f.creds != nil &&
+		f.g.opts.Injector.Bound(f.creds, net.JoinHostPort(host, strconv.Itoa(int(port))))
 }
 
 // oauthSandbox returns the sandbox for the OAuth endpoints: its name and
@@ -264,11 +268,11 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 // injector, or the sandbox binds no such service. With no injector, no
 // credential check runs before the endpoints and no scrub runs after them.
 func (f *flow) oauthSandbox() *oauth.Sandbox {
-	if f.g.opts.OAuth == nil || f.g.opts.Injector == nil || f.sb.Creds == nil {
+	if f.g.opts.OAuth == nil || f.g.opts.Injector == nil || f.creds == nil {
 		return nil
 	}
 	var services []string
-	for _, b := range f.sb.Creds.Bindings {
+	for _, b := range f.creds.Bindings {
 		if b.Custom || slices.Contains(services, b.Service) {
 			continue
 		}

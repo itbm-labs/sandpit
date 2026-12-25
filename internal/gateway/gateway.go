@@ -153,6 +153,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync/atomic"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
@@ -169,7 +170,8 @@ import (
 type Sandbox struct {
 	ID   string
 	Name string
-	// Creds are the credential bindings. Nil means no bindings.
+	// Creds are the credential bindings at the start of the sandbox. Nil
+	// means no bindings. SetCreds replaces them in a running sandbox.
 	Creds *credentials.Sandbox
 	// ProcessLookup finds the guest process that owns a TCP source port, for
 	// approval prompts. It can be nil.
@@ -195,6 +197,24 @@ type Sandbox struct {
 	// handler of the MCP gateway checks it. The gateway never logs it and
 	// never puts it in an audit record.
 	MCPToken string
+
+	// creds are the bindings of SetCreds, or nil.
+	creds atomic.Pointer[credentials.Sandbox]
+}
+
+// SetCreds gives the sandbox other credential bindings while the gateway
+// serves it, for example after a new custom secret. A connection uses the
+// bindings of its start, so the new bindings apply to the connections that
+// start later. The caller must not change c after the call.
+func (sb *Sandbox) SetCreds(c *credentials.Sandbox) { sb.creds.Store(c) }
+
+// CurrentCreds returns the bindings of SetCreds, or Creds before the first
+// SetCreds.
+func (sb *Sandbox) CurrentCreds() *credentials.Sandbox {
+	if c := sb.creds.Load(); c != nil {
+		return c
+	}
+	return sb.Creds
 }
 
 // String names the sandbox. It holds no token, so that a format verb

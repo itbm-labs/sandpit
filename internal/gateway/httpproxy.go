@@ -343,7 +343,7 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if ri == nil {
 		return nil, errors.New("gateway: request with no state")
 	}
-	inj, creds := p.f.g.opts.Injector, p.f.sb.Creds
+	inj, creds := p.f.g.opts.Injector, p.f.creds
 	// vals are the values that the request gets. The response is scrubbed
 	// of the same values, so that a store failure or a new value in
 	// between cannot let an injected value through.
@@ -960,7 +960,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.ic != nil || u.tls {
 		ri.scheme, ri.tls = "https", true
 		inj := f.g.opts.Injector
-		ri.strip = inj != nil && f.sb.Creds != nil && inj.Bound(f.sb.Creds, ri.credHost)
+		ri.strip = inj != nil && f.creds != nil && inj.Bound(f.creds, ri.credHost)
 	}
 	cw := &countWriter{ResponseWriter: w}
 	var body *countBody
