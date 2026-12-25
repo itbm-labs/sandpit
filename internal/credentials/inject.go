@@ -124,9 +124,11 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 		if !ok {
 			continue
 		}
-		v := value{b: b, cs: cs, prov: i.provider(cs.svc)}
+		v := value{b: b, cs: cs, prov: i.bindingProvider(b, cs.svc)}
 		real, scope, err := lookupSecretScope(i.store, sb.Name, b.Service)
 		switch {
+		case err == nil && !b.takes(cs.svc, real):
+			// The agent of the sandbox cannot use an OAuth login.
 		case err == nil:
 			v.real, v.scope = real, scope
 		case !errors.Is(err, secrets.ErrNotFound):
@@ -233,7 +235,7 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 			if !ok || !cs.svc.Available() {
 				continue
 			}
-			if p := i.provider(cs.svc); p != nil && p.matchHost(h, port) {
+			if p := i.bindingProvider(b, cs.svc); p != nil && p.matchHost(h, port) {
 				// The first login of an agent goes to these hosts, before
 				// the secret exists.
 				return true
@@ -241,7 +243,11 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 			if !cs.matchHost(h, port) {
 				continue
 			}
-			_, err = lookupSecret(i.store, sb.Name, b.Service)
+			var real []byte
+			real, err = lookupSecret(i.store, sb.Name, b.Service)
+			if err == nil && !b.takes(cs.svc, real) {
+				continue
+			}
 		}
 		if err == nil {
 			return true
@@ -386,6 +392,11 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			if customUsed(r, o) {
 				bindings = append(bindings, o.b.Service)
 			}
+		case InjectSession:
+			if sessionUsed(r, o, h) {
+				writers = append(writers, o)
+				bindings = append(bindings, o.b.Service)
+			}
 		default:
 			writers = append(writers, o)
 			bindings = append(bindings, o.b.Service)
@@ -398,6 +409,8 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		var err error
 		if o.format == ValueOAuth {
 			err = injectOAuth(r, o, h, port)
+		} else if o.cs.svc.Session != nil {
+			err = v.injectSession(r, o, h)
 		} else {
 			err = inject(r, o, h, port)
 		}
@@ -678,6 +691,9 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 		// Values.prepare replaces the placeholders of all custom secrets
 		// in one step.
 		return fmt.Errorf("custom secret %s replaces its placeholder, which runs only in Prepare", v.b.Service)
+	case InjectSession:
+		// Values.prepare writes the value or a session token.
+		return fmt.Errorf("credential service %s has session tokens, which only Prepare writes", v.b.Service)
 	default:
 		return fmt.Errorf("credential service %s has an unknown injection kind %q", v.b.Service, rule.Kind)
 	}
@@ -796,6 +812,7 @@ func (v *Values) scrubResponse(resp *http.Response) {
 		failResponse(resp)
 		return
 	}
+	v.sealResponse(resp)
 	pairs := make(map[string]string)
 	sameLen := true
 	for _, x := range v.vals {
@@ -807,6 +824,12 @@ func (v *Values) scrubResponse(resp *http.Response) {
 			if len(p.real) != len(p.placeholder) {
 				sameLen = false
 			}
+		}
+	}
+	for _, p := range v.session.secrets() {
+		if len(p.real) >= minRealLen {
+			pairs[p.real] = p.placeholder
+			sameLen = false
 		}
 	}
 	if len(pairs) == 0 {

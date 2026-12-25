@@ -269,7 +269,7 @@ func (f *flow) oauthSandbox() *oauth.Sandbox {
 	}
 	var services []string
 	for _, b := range f.sb.Creds.Bindings {
-		if b.Custom || slices.Contains(services, b.Service) {
+		if b.Custom || b.KeyOnly || slices.Contains(services, b.Service) {
 			continue
 		}
 		if svc, ok := credentials.LookupService(b.Service); ok && svc.Available() && svc.OAuth != "" {

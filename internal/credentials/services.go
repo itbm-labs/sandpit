@@ -15,8 +15,9 @@ import (
 
 // builtin are the built-in services, sorted by name. The table follows the
 // specification, "Built-in services in phase 1". Phase 2 adds aws, and the
-// services of the agents Copilot CLI (copilot) and Kiro CLI (kiro). Set
-// available to true only when this version of Sandpit supports the
+// services of the agents Copilot CLI (copilot) and Kiro CLI (kiro). Phase
+// 4 adds the services of Cursor CLI (cursor) and Factory Droid (factory).
+// Set available to true only when this version of Sandpit supports the
 // service. A guest variable must not be in two services. OAuth names a
 // provider of package oauth whose Service is the name of the service.
 var builtin = []Service{
@@ -71,6 +72,45 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "github_pat_sandpit%s",
 		Phase:             2,
+		available:         true,
+	},
+	{
+		// Cursor CLI. It sends the API key only to the exchange endpoint,
+		// which gives a short-lived access token and a refresh token. It
+		// sends the access token in all other requests. With an API key,
+		// it never uses the refresh token: it exchanges the key again. The
+		// template makes the CLI use HTTP/1.1, and then it sends all
+		// requests to this host. The names of the calls (Connect RPC) that
+		// make or read another credential of the account have one of the
+		// Blocked texts.
+		Name:         "cursor",
+		EnvVars:      []string{"CURSOR_API_KEY"},
+		Hosts:        []string{"api2.cursor.sh"},
+		Inject:       []InjectRule{{Kind: InjectSession}},
+		OwnedHeaders: []string{"authorization"},
+		Session: &SessionExchange{
+			Host:   "api2.cursor.sh",
+			Path:   "/auth/exchange_user_api_key",
+			Tokens: []string{"accessToken", "refreshToken"},
+			Blocked: []string{
+				"apikey", "accesstoken", "bearertoken", "refreshtoken", "scimtoken",
+				"servicetoken", "sessiontoken", "secret", "serviceaccount", "mint",
+			},
+		},
+		PlaceholderFormat: "crsr_sandpit%s",
+		Phase:             4,
+		available:         true,
+	},
+	{
+		// Factory Droid with a Factory API key (keys that start with fk-).
+		// The models of Factory have the same host as its API.
+		Name:              "factory",
+		EnvVars:           []string{"FACTORY_API_KEY"},
+		Hosts:             []string{"api.factory.ai"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "fk-sandpit%s",
+		Phase:             4,
 		available:         true,
 	},
 	{
@@ -248,6 +288,12 @@ func cloneService(s Service) Service {
 		s.Inject[i].Hosts = slices.Clone(s.Inject[i].Hosts)
 	}
 	s.VarFormats = maps.Clone(s.VarFormats)
+	if s.Session != nil {
+		x := *s.Session
+		x.Tokens = slices.Clone(x.Tokens)
+		x.Blocked = slices.Clone(x.Blocked)
+		s.Session = &x
+	}
 	return s
 }
 
@@ -454,7 +500,7 @@ func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 		if !ok || !cs.svc.Available() || b.Placeholder == "" {
 			continue
 		}
-		if _, err := lookupSecret(store, s.Name, b.Service); err != nil {
+		if v, err := lookupSecret(store, s.Name, b.Service); err != nil || !b.takes(cs.svc, v) {
 			continue
 		}
 		out = append(out, b)

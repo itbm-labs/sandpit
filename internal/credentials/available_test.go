@@ -15,6 +15,8 @@ func TestAvailable(t *testing.T) {
 		"anthropic":  true,
 		"aws":        true,
 		"copilot":    true,
+		"cursor":     true,
+		"factory":    true,
 		"github":     true,
 		"google":     true,
 		"groq":       true,
@@ -50,8 +52,9 @@ func TestAvailable(t *testing.T) {
 			avail = append(avail, s.Name)
 		}
 	}
-	// Phase 2 adds aws, copilot and kiro to the services of phase 1.
-	allAvailable := []string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
+	// Phase 2 adds aws, copilot and kiro to the services of phase 1. Phase
+	// 4 adds cursor and factory.
+	allAvailable := []string{"anthropic", "aws", "copilot", "cursor", "factory", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
 	if !slices.Equal(avail, allAvailable) {
 		t.Errorf("available services %v, want %v", avail, allAvailable)
 	}
