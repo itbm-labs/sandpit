@@ -28,6 +28,8 @@ from ._generated.api.sandboxes import connect_sandbox_display as _connect_displa
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
+    AgentAdd,
+    AgentInfo,
     Approval,
     ApprovalAnswer,
     CustomSecretSpec,
@@ -1290,6 +1292,24 @@ class Client(_Common):
         """List the driver plugins."""
         return self._execute(_ops.driver_plugins())
 
+    # Agents.
+
+    def list_agents(self) -> list[AgentInfo]:
+        """List the built-in agents and the agents of the user."""
+        return self._execute(_ops.list_agents())
+
+    def agent(self, name: str) -> AgentInfo:
+        """Get an agent. definition is the text of the agent file of the user."""
+        return self._execute(_ops.agent(name))
+
+    def add_agent(self, req: AgentAdd | Mapping[str, Any], *, idempotency_key: str | None = None) -> AgentInfo:
+        """Add an agent from the text of an agent file."""
+        return self._retry(lambda key: _ops.add_agent(req, key), idempotency_key)
+
+    def remove_agent(self, name: str) -> None:
+        """Remove the agent file of an agent."""
+        self._execute(_ops.remove_agent(name))
+
     # Kits.
 
     def list_kits(self) -> list[Kit]:
@@ -1995,6 +2015,22 @@ class AsyncClient(_Common):
     async def driver_plugins(self) -> list[DriverPlugin]:
         """List the driver plugins."""
         return await self._execute(_ops.driver_plugins())
+
+    async def list_agents(self) -> list[AgentInfo]:
+        """List the built-in agents and the agents of the user."""
+        return await self._execute(_ops.list_agents())
+
+    async def agent(self, name: str) -> AgentInfo:
+        """Get an agent. definition is the text of the agent file of the user."""
+        return await self._execute(_ops.agent(name))
+
+    async def add_agent(self, req: AgentAdd | Mapping[str, Any], *, idempotency_key: str | None = None) -> AgentInfo:
+        """Add an agent from the text of an agent file."""
+        return await self._retry(lambda key: _ops.add_agent(req, key), idempotency_key)
+
+    async def remove_agent(self, name: str) -> None:
+        """Remove the agent file of an agent."""
+        await self._execute(_ops.remove_agent(name))
 
     async def list_kits(self) -> list[Kit]:
         """List the kits in the kit store."""

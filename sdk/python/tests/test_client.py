@@ -116,6 +116,25 @@ def test_start_and_stop(sp: Client) -> None:
     assert sp.get_sandbox("sdk-codex").state == "stopped"
 
 
+def test_agents(sp: Client) -> None:
+    text = "version: 1\nname: sdk-agent\nimage: acme/agent:1\ncommand: [agent]\npermission_flags: [--yes]\n"
+    agent = sp.add_agent({"definition": text, "origin": "a test"})
+    assert (agent.name, agent.source, agent.command) == ("sdk-agent", "user", ["agent", "--yes"])
+    assert sp.agent("sdk-agent").definition == text
+    assert {"claude", "shell", "sdk-agent"} <= {a.name for a in sp.list_agents()}
+    with pytest.raises(SandpitError) as info:
+        sp.add_agent({"definition": text})
+    assert is_conflict(info.value)
+    with pytest.raises(SandpitError) as info:
+        sp.add_agent({"definition": "version: 1\nname: sdk-agent\ncomand: [x]\n", "replace": True})
+    assert info.value.status == 400
+    assert "3:1" in str(info.value)
+    sp.remove_agent("sdk-agent")
+    with pytest.raises(SandpitError) as info:
+        sp.agent("sdk-agent")
+    assert is_not_found(info.value)
+
+
 def test_command_session(sp: Client) -> None:
     ex = sp.create_exec("sdk-claude", {"cmd": ["echo", "hi"]})
     assert ex.id

@@ -100,7 +100,7 @@ class Sandbox:
             in nanoseconds. Not set when the daemon cannot measure it.
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
-        helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
+        helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made.
     """
 
     id: str

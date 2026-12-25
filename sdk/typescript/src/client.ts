@@ -15,6 +15,8 @@ import {
 import { RequestError, errorFromAnswer, errorFromOperation } from "./errors.js";
 import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
+  AgentAdd,
+  AgentInfo,
   Approval,
   ApprovalAnswer,
   CustomSecretSpec,
@@ -1327,6 +1329,33 @@ export class Sandpit {
   /** driverPlugins lists the driver plug-ins of the daemon. */
   async driverPlugins(o: CallOptions = {}): Promise<DriverPlugin[]> {
     return (await this.#json(200, this.api.GET("/v1/system/plugins", { signal: o.signal }))).items;
+  }
+
+  // Agents.
+
+  /** listAgents lists the built-in agents and the agents of the user. */
+  async listAgents(o: CallOptions = {}): Promise<AgentInfo[]> {
+    return this.#json(200, this.api.GET("/v1/agents", { signal: o.signal }));
+  }
+
+  /** agent gets one agent. definition is the text of the agent file of the user. */
+  async agent(name: string, o: CallOptions = {}): Promise<AgentInfo> {
+    return this.#json(200, this.api.GET("/v1/agents/{name}", { params: { path: { name } }, signal: o.signal }));
+  }
+
+  /** addAgent adds an agent from the text of an agent file. */
+  async addAgent(req: AgentAdd, o: IdempotentCallOptions = {}): Promise<AgentInfo> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        201,
+        this.api.POST("/v1/agents", { params: { header: { "Idempotency-Key": key } }, body: req, signal: o.signal }),
+      ),
+    );
+  }
+
+  /** removeAgent removes the agent file of an agent. */
+  async removeAgent(name: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/agents/{name}", { params: { path: { name } }, signal: o.signal }));
   }
 
   // Kits, kit grants, host mounts and volumes.

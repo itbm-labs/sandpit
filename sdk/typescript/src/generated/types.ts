@@ -2,6 +2,18 @@
 
 import type { components } from "./schema.js";
 
+/** The schema AgentAdd of the API. */
+export type AgentAdd = components["schemas"]["AgentAdd"];
+
+/** The schema AgentBuild of the API. */
+export type AgentBuild = components["schemas"]["AgentBuild"];
+
+/** The schema AgentInfo of the API. */
+export type AgentInfo = components["schemas"]["AgentInfo"];
+
+/** The schema AgentInstall of the API. */
+export type AgentInstall = components["schemas"]["AgentInstall"];
+
 /** The schema AgentSession of the API. */
 export type AgentSession = components["schemas"]["AgentSession"];
 

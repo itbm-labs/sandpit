@@ -28,7 +28,8 @@ class SandboxCreate:
     """
     Attributes:
         agent (str): Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`,
-            `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`.
+            `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user
+            (`listAgents`).
         name (str | Unset): Sandbox name. The default is `<agent>-<workspace folder name>`.
         workspace (str | Unset): Absolute host path of the primary workspace. Empty for a mountless sandbox.
         mode (WorkspaceMode | Unset): `direct`, `mountless`, `clone` and `review` are available.

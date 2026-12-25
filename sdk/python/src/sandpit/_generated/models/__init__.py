@@ -1,5 +1,12 @@
 """Contains all the data models used in inputs/outputs"""
 
+from .agent_add import AgentAdd
+from .agent_build import AgentBuild
+from .agent_info import AgentInfo
+from .agent_info_env import AgentInfoEnv
+from .agent_info_source import AgentInfoSource
+from .agent_install import AgentInstall
+from .agent_install_user import AgentInstallUser
 from .agent_session import AgentSession
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
@@ -210,6 +217,13 @@ from .volume_storage import VolumeStorage
 from .workspace_mode import WorkspaceMode
 
 __all__ = (
+    "AgentAdd",
+    "AgentBuild",
+    "AgentInfo",
+    "AgentInfoEnv",
+    "AgentInfoSource",
+    "AgentInstall",
+    "AgentInstallUser",
     "AgentSession",
     "Approval",
     "ApprovalAnswer",

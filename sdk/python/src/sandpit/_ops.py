@@ -13,6 +13,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
+from ._generated.api.agents import add_agent as _add_agent
+from ._generated.api.agents import get_agent as _get_agent
+from ._generated.api.agents import list_agents as _list_agents
+from ._generated.api.agents import remove_agent as _remove_agent
 from ._generated.api.approvals import answer_approval as _answer_approval
 from ._generated.api.approvals import list_approvals as _list_approvals
 from ._generated.api.execs import create_exec as _create_exec
@@ -99,6 +103,8 @@ from ._generated.api.templates import list_templates as _list_templates
 from ._generated.api.templates import pull_template as _pull_template
 from ._generated.api.templates import save_template as _save_template
 from ._generated.models import (
+    AgentAdd,
+    AgentInfo,
     Approval,
     ApprovalAnswer,
     CustomSecretSpec,
@@ -627,6 +633,26 @@ def put_event_sink_credential(name: str, cred: EventSinkCredential | Mapping[str
 
 def driver_plugins() -> Call[list[DriverPlugin]]:
     return _json(_list_driver_plugins._get_kwargs(), 200, _items(DriverPluginList.from_dict))
+
+
+# Agents.
+
+
+def list_agents() -> Call[list[AgentInfo]]:
+    return _json(_list_agents._get_kwargs(), 200, _list(AgentInfo.from_dict))
+
+
+def agent(name: str) -> Call[AgentInfo]:
+    return _json(_get_agent._get_kwargs(name), 200, AgentInfo.from_dict)
+
+
+def add_agent(req: AgentAdd | Mapping[str, Any], key: str) -> Call[AgentInfo]:
+    kw = _add_agent._get_kwargs(body=model(AgentAdd, req), **_key(key))
+    return _json(kw, 201, AgentInfo.from_dict)
+
+
+def remove_agent(name: str) -> Call[None]:
+    return _empty(_remove_agent._get_kwargs(name))
 
 
 # Kits.
