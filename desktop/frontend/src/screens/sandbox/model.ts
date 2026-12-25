@@ -4,6 +4,7 @@
 // daemon or a guest. The functions here never make HTML of it.
 
 import type { DaemonEvent } from "../../lib/events.ts";
+import { plural } from "../../lib/format.ts";
 import type { api } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
 import { type SandboxTab, sandboxTabs } from "../../routes.tsx";
@@ -235,6 +236,7 @@ export const noteLabels: Record<string, string> = {
   "setuid-dropped": "Set-ID bit dropped",
   "host-code": "Host code",
   large: "Large",
+  "host-edited": "Host edited it too",
 };
 
 /** kindLabel returns the label of a kind of change. An unknown kind shows cleaned. */
@@ -271,7 +273,7 @@ export function expectFor(changes: readonly api.ReviewChange[], paths: readonly 
 }
 
 /** applyRequest returns the ReviewApply of the selected changes. */
-export function applyRequest(changes: readonly api.ReviewChange[], paths: readonly string[], opts: { discard?: boolean; overwrite?: boolean } = {}): api.ReviewApply {
+export function applyRequest(changes: readonly api.ReviewChange[], paths: readonly string[], opts: { discard?: boolean; overwrite?: boolean; merge?: boolean } = {}): api.ReviewApply {
   const req: api.ReviewApply = { paths: [...paths], expect: expectFor(changes, paths) };
   if (opts.discard) {
     req.discard = true;
@@ -279,7 +281,48 @@ export function applyRequest(changes: readonly api.ReviewChange[], paths: readon
   if (opts.overwrite) {
     req.overwrite = true;
   }
+  if (opts.merge) {
+    req.merge = true;
+  }
   return req;
+}
+
+/** maxHiddenPaths is the largest number of ignored paths in a note. */
+const maxHiddenPaths = 3;
+
+/**
+ * hiddenNotes returns the notes about the changes that are not in the list:
+ * the Git data of the sandbox, and the changes in paths that .gitignore
+ * ignores. The paths come from the guest, so the notes have cleaned text.
+ */
+export function hiddenNotes(diff: api.ReviewDiff | null | undefined): string[] {
+  const out: string[] = [];
+  const git = diff?.git;
+  if (git) {
+    const has: string[] = [];
+    if (git.commits > 0) {
+      has.push(`${git.commits_unknown ? "at least " : ""}${plural(git.commits, "commit", "commits")}`);
+    } else if (git.commits_unknown) {
+      has.push("new Git data");
+    }
+    if (git.stash) {
+      has.push("a Git stash");
+    }
+    if (has.length > 0) {
+      out.push(`The sandbox has ${has.join(" and ")} in its private .git folder. Sandpit never copies Git data to the host.`);
+    }
+  }
+  const ignored = diff?.ignored;
+  if (ignored && ignored.changes > 0) {
+    const all = ignored.paths ?? [];
+    const paths = all.slice(0, maxHiddenPaths).map((p) => cleanText(p.path, 80));
+    const more = all.length - paths.length + ignored.more_paths;
+    out.push(
+      `${plural(ignored.changes, "change", "changes")} in ignored paths (${paths.join(", ")}${more > 0 ? ` and ${more} more` : ""}) ` +
+        `${ignored.changes === 1 ? "is" : "are"} not in the list. To see them, run sandpit diff with --ignored in a terminal on the host.`,
+    );
+  }
+  return out;
 }
 
 /** PatchLine is one line of a patch, as text, with its style. */

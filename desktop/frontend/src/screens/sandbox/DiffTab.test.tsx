@@ -79,6 +79,38 @@ describe("Changes tab", () => {
     ]);
   });
 
+  it("merges the changes in conflict, or replaces the host changes", async () => {
+    const d = mockState().diffs[review];
+    d.changes = (d.changes ?? []).map((c) => (c.path === "src/app.ts" ? { ...c, conflict: "the host file changed" } : c));
+    render(<DiffTab sandbox={sandbox(review)} onUnsupported={() => undefined} />);
+    await changeRows(3);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select src/app.ts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply selected" }));
+    const dialog = screen.getByTestId("confirm-dialog");
+    const merge = within(dialog).getByTestId<HTMLInputElement>("merge");
+    const overwrite = within(dialog).getByTestId<HTMLInputElement>("overwrite");
+    fireEvent.click(overwrite);
+    expect([merge.checked, overwrite.checked]).toEqual([false, true]);
+    fireEvent.click(merge);
+    expect([merge.checked, overwrite.checked]).toEqual([true, false]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(mockCalls("SandboxService.Apply").length).toBe(1));
+    const req = mockCalls("SandboxService.Apply")[0].args[1] as api.ReviewApply;
+    expect([req.merge, req.overwrite]).toEqual([true, undefined]);
+  });
+
+  it("tells about the changes that are not in the list", async () => {
+    const d = mockState().diffs[review];
+    d.git = { changes: 9, commits: 2, commits_unknown: false, stash: false };
+    d.ignored = { changes: 40, more_paths: 0, paths: [{ path: `dist${probes.img}`, changes: 40 }] };
+    render(<DiffTab sandbox={sandbox(review)} onUnsupported={() => undefined} />);
+    await changeRows(3);
+    const notes = screen.getAllByTestId("diff-hidden").map((n) => n.textContent);
+    expect(notes.length).toBe(2);
+    expect(notes[0]).toContain("2 commits in its private .git folder");
+    expect(notes[1]).toContain("40 changes in ignored paths (dist<img");
+  });
+
   it("does not apply when the user cancels", async () => {
     render(<DiffTab sandbox={sandbox(review)} onUnsupported={() => undefined} />);
     await changeRows(3);

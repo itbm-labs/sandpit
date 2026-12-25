@@ -1702,6 +1702,13 @@ export interface Resources {
  */
 export interface ReviewApply {
     /**
+     * ConflictMarkers Write also the merged files that have changes to the same lines.
+     * Such a file has both versions between conflict markers. It needs
+     * `merge`.
+     */
+    "conflict_markers"?: boolean | null;
+
+    /**
      * Discard Discard the selected changes, and do not apply them. They leave
      * the diff at once. The next start of the sandbox removes them, so
      * the sandbox sees the host files again.
@@ -1715,7 +1722,21 @@ export interface ReviewApply {
     "expect"?: ReviewExpect[] | null;
 
     /**
-     * Overwrite Apply also the changes that are in conflict with the host.
+     * Ignored Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
+     */
+    "ignored"?: boolean | null;
+
+    /**
+     * Merge Merge the text files that the host and the sandbox changed, as
+     * `git merge-file` does. The merge starts from the version of the
+     * file that the sandbox started from. When both sides changed the
+     * same lines, or the daemon does not have that version, the change
+     * stays in conflict.
+     */
+    "merge"?: boolean | null;
+
+    /**
+     * Overwrite Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
      */
     "overwrite"?: boolean | null;
 
@@ -1723,28 +1744,41 @@ export interface ReviewApply {
      * Paths The changes to apply, as paths or folders relative to the workspace. Empty means all changes.
      */
     "paths"?: string[] | null;
+
+    /**
+     * SkipConflicts Leave out the changes that are in conflict, and the changes that need them, and apply the others.
+     */
+    "skip_conflicts"?: boolean | null;
 }
 
 /**
  * ReviewApplyItem defines model for ReviewApplyItem.
  */
 export interface ReviewApplyItem {
+    /**
+     * Action `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
+     */
     "action": ReviewApplyItemAction;
+
+    /**
+     * MergeConflicts The number of conflicts with markers in the merged file. Set only when the file has conflict markers.
+     */
+    "merge_conflicts"?: number | null;
     "path": string;
 
     /**
-     * Reason Why the change is refused, in conflict or skipped.
+     * Reason Why the change is refused, in conflict or skipped. For an applied change, it can hold a note.
      */
     "reason"?: string | null;
 
     /**
-     * Status `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+     * Status `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
      */
     "status": ReviewApplyItemStatus;
 }
 
 /**
- * ReviewApplyItemAction defines model for ReviewApplyItem.Action.
+ * ReviewApplyItemAction `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
  */
 export enum ReviewApplyItemAction {
     /**
@@ -1758,13 +1792,14 @@ export enum ReviewApplyItemAction {
     ReviewApplyItemActionChmod = "chmod",
     ReviewApplyItemActionDelete = "delete",
     ReviewApplyItemActionDiscard = "discard",
+    ReviewApplyItemActionMerge = "merge",
     ReviewApplyItemActionMkdir = "mkdir",
     ReviewApplyItemActionSymlink = "symlink",
     ReviewApplyItemActionWrite = "write",
 };
 
 /**
- * ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+ * ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
  */
 export enum ReviewApplyItemStatus {
     /**
@@ -1789,6 +1824,18 @@ export interface ReviewApplyResult {
     "applied": number;
     "conflicts": number;
     "dry_run": boolean;
+
+    /**
+     * Git The changes in the `.git` folders of the sandbox that are not in the
+     * list. They are private to the sandbox, because the daemon never
+     * applies them. The counts come from the guest, so they are untrusted.
+     */
+    "git"?: ReviewGitChanges | null;
+
+    /**
+     * Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+     */
+    "ignored"?: ReviewIgnoredChanges | null;
     "items": ReviewApplyItem[] | null;
     "refused": number;
 }
@@ -1895,9 +1942,21 @@ export interface ReviewDiff {
     "changes": ReviewChange[] | null;
 
     /**
+     * Git The changes in the `.git` folders of the sandbox that are not in the
+     * list. They are private to the sandbox, because the daemon never
+     * applies them. The counts come from the guest, so they are untrusted.
+     */
+    "git"?: ReviewGitChanges | null;
+
+    /**
      * Hidden The number of sandbox entries that are the same as the host entry, and so are not changes.
      */
     "hidden"?: number | null;
+
+    /**
+     * Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+     */
+    "ignored"?: ReviewIgnoredChanges | null;
 
     /**
      * Sandbox The name of the sandbox.
@@ -1927,6 +1986,68 @@ export interface ReviewExpect {
 }
 
 /**
+ * ReviewGitChanges The changes in the `.git` folders of the sandbox that are not in the
+ * list. They are private to the sandbox, because the daemon never
+ * applies them. The counts come from the guest, so they are untrusted.
+ */
+export interface ReviewGitChanges {
+    /**
+     * Changes The number of changes in `.git` folders.
+     */
+    "changes": number;
+
+    /**
+     * Commits The number of commits of the branches and of `HEAD` of the sandbox that the host does not have.
+     */
+    "commits": number;
+
+    /**
+     * CommitsUnknown True when the sandbox can have more commits than `commits`, for example in a pack file.
+     */
+    "commits_unknown": boolean;
+
+    /**
+     * Stash True when the sandbox has a new Git stash.
+     */
+    "stash": boolean;
+}
+
+/**
+ * ReviewIgnoredChanges The changes of the paths that `.gitignore` ignores and that are not in the list.
+ */
+export interface ReviewIgnoredChanges {
+    /**
+     * Changes The number of changes.
+     */
+    "changes": number;
+
+    /**
+     * MorePaths The number of ignored paths that are not in `paths`.
+     */
+    "more_paths": number;
+
+    /**
+     * Paths The ignored paths with the most changes, for example `node_modules`. They come from the guest, so they are untrusted.
+     */
+    "paths": ReviewIgnoredPath[] | null;
+}
+
+/**
+ * ReviewIgnoredPath defines model for ReviewIgnoredPath.
+ */
+export interface ReviewIgnoredPath {
+    /**
+     * Changes The number of changes at the path.
+     */
+    "changes": number;
+
+    /**
+     * Path The path of an ignored folder or file.
+     */
+    "path": string;
+}
+
+/**
  * ReviewInfo The state of a sandbox in review mode. Set only in `review` mode.
  */
 export interface ReviewInfo {
@@ -1941,7 +2062,7 @@ export interface ReviewInfo {
     "checked_at"?: string | null;
 
     /**
-     * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
+     * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
      */
     "pending": number;
 }

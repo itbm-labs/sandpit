@@ -245,6 +245,10 @@ tabs:
   apply send the digests of the list, so the apply writes only the
   content that the patch showed. When the sandbox changed a file after
   the list, the patch fails. Select **Refresh** to load the list again.
+  When a selected change is in conflict with the host, the question of the
+  apply can merge the text files, or replace the changes on the host. The
+  list does not have the Git data of the sandbox and the changes in ignored
+  paths. A note tells how many there are.
 - **Settings**: the details of the sandbox, its published ports, its
   rules, its secrets and its MCP servers (see
   [MCP servers in a sandbox](#mcp-servers-in-a-sandbox)). For a sandbox

@@ -25,6 +25,7 @@ import {
   applyRequest,
   applySummary,
   expectFor,
+  hiddenNotes,
   isOfSandbox,
   kindLabel,
   kindStyles,
@@ -92,6 +93,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   const [patchError, setPatchError] = useState<AppError | null>(null);
   const [asking, setAsking] = useState<"apply" | "discard" | null>(null);
   const [overwrite, setOverwrite] = useState(false);
+  const [merge, setMerge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [failure, setFailure] = useState<AppError | null>(null);
@@ -166,9 +168,10 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
     setBusy(true);
     setFailure(null);
     setResult(null);
-    const r = await attempt(SandboxService.Apply(sandboxID, applyRequest(changes, paths, { discard, overwrite: !discard && overwrite })));
+    const r = await attempt(SandboxService.Apply(sandboxID, applyRequest(changes, paths, { discard, overwrite: !discard && overwrite, merge: !discard && merge })));
     setBusy(false);
     setOverwrite(false);
+    setMerge(false);
     if (r.error) {
       setFailure(r.error);
     } else if (r.value) {
@@ -232,6 +235,11 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
           <p>
             <Untrusted value={w} max={Limits.message} />
           </p>
+        </div>
+      ))}
+      {hiddenNotes(diff).map((text) => (
+        <div className="note info" key={text} data-testid="diff-hidden">
+          <p>{text}</p>
         </div>
       ))}
       <div className="table-wrap">
@@ -372,6 +380,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
           onCancel={() => {
             setAsking(null);
             setOverwrite(false);
+            setMerge(false);
           }}
         >
           {asking === "apply" ? (
@@ -381,12 +390,37 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
                 <Untrusted value={diff?.workspace || sandbox.workspace || ""} max={Limits.path} className="mono" /> on the host.
               </p>
               {conflicts > 0 ? (
-                <label className="row">
-                  <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} data-testid="overwrite" />
-                  <span>
-                    Also apply the {plural(conflicts, "change", "changes")} in conflict. This replaces the changes on the host.
-                  </span>
-                </label>
+                <>
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={merge}
+                      onChange={(e) => {
+                        setMerge(e.target.checked);
+                        setOverwrite(false);
+                      }}
+                      data-testid="merge"
+                    />
+                    <span>
+                      Merge the text files in conflict. The host files then have the changes of both sides. When both sides changed the same
+                      lines, Sandpit applies nothing.
+                    </span>
+                  </label>
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={overwrite}
+                      onChange={(e) => {
+                        setOverwrite(e.target.checked);
+                        setMerge(false);
+                      }}
+                      data-testid="overwrite"
+                    />
+                    <span>
+                      Also apply the {plural(conflicts, "change", "changes")} in conflict. This replaces the changes on the host.
+                    </span>
+                  </label>
+                </>
               ) : null}
             </>
           ) : (

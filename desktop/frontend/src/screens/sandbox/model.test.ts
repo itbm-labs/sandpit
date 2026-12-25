@@ -19,6 +19,7 @@ import {
   isTab,
   kindLabel,
   newestFirst,
+  hiddenNotes,
   noteLabel,
   parsePort,
   patchLines,
@@ -279,7 +280,21 @@ describe("review", () => {
     expect(applyRequest(changes, ["b.txt"])).toEqual({ paths: ["b.txt"], expect: [{ path: "b.txt", new_digest: "sha256:3" }] });
     expect(applyRequest(changes, ["b.txt"], { discard: true })).toMatchObject({ discard: true });
     expect(applyRequest(changes, ["a.txt"], { overwrite: true })).toMatchObject({ overwrite: true });
+    expect(applyRequest(changes, ["a.txt"], { merge: true })).toMatchObject({ merge: true });
     expect(applyRequest(changes, [], {})).toEqual({ paths: [], expect: [] });
+  });
+
+  it("tells which changes are not in the list", () => {
+    const diff = (d: Partial<api.ReviewDiff>) => d as api.ReviewDiff;
+    expect(hiddenNotes(null)).toEqual([]);
+    expect(hiddenNotes(diff({ git: { changes: 3, commits: 0, commits_unknown: false, stash: false }, ignored: { changes: 0, more_paths: 0, paths: [] } }))).toEqual([]);
+    expect(hiddenNotes(diff({ git: { changes: 3, commits: 1, commits_unknown: true, stash: true } }))[0]).toContain(
+      "The sandbox has at least 1 commit and a Git stash in its private .git folder.",
+    );
+    expect(hiddenNotes(diff({ git: { changes: 3, commits: 0, commits_unknown: true, stash: false } }))[0]).toContain("has new Git data in");
+    const paths = ["a", "b\u202E", "c", "d"].map((path) => ({ path, changes: 1 }));
+    expect(hiddenNotes(diff({ ignored: { changes: 9, more_paths: 2, paths } }))[0]).toContain("9 changes in ignored paths (a, b\uFFFD, c and 3 more) are not in the list.");
+    expect(hiddenNotes(diff({ ignored: { changes: 1, more_paths: 0, paths: null } }))[0]).toContain("1 change in ignored paths");
   });
 
   it("labels the kinds and notes, and cleans unknown ones", () => {
@@ -288,6 +303,7 @@ describe("review", () => {
     expect(kindLabel("evil\u202Ekind")).toBe("evil\uFFFDkind");
     expect(kindLabel(undefined)).toBe("Changed");
     expect(noteLabel("setuid-dropped")).toBe("Set-ID bit dropped");
+    expect(noteLabel("host-edited")).toBe("Host edited it too");
     expect(noteLabel("x\u0007")).toBe("x\uFFFD");
   });
 
