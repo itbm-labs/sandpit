@@ -248,10 +248,16 @@ nfpms:
       - sandpit-credential-aws
       - sandpit-credential-gcp
       - sandpit-credential-azure
-    file_name_template: "{{ .ConventionalFileName }}"
+    # A pre-release has the version 1.4.0~rc.1 in the package, so that the
+    # final version is newer. GitHub changes a "~" in the name of a release
+    # file, and checksums.txt would then name a file that does not exist. So
+    # the file names have "-".
+    file_name_template: '{{ replace .ConventionalFileName "~" "-" }}'
     vendor: The Sandpit Authors
     homepage: https://github.com/itbm-labs/sandpit
-    maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
+    # The same address as in packaging/desktop/nfpm.yaml. The project
+    # controls this GitHub account name.
+    maintainer: The Sandpit Authors <itbm-labs@users.noreply.github.com>
     description: |-
       Sandboxes for coding agents.
       Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
