@@ -88,6 +88,8 @@ func TestAgentStateLoop(t *testing.T) {
 	frames <- jsonFrame(`{"state":"waiting-permission","source":"hook","message":"Permission [2J to use","age_ms":900,"seq":3}`)
 	frames <- jsonFrame(`{"state":"finished","source":"terminal","guess":true,"age_ms":0,"seq":4}`)
 	te.waitAgentState("claude-app", agentstate.Finished)
+	// The daemon sends the event after the list has the state.
+	eventually(t, "the event of each change", func() bool { return len(sub.C) >= 3 })
 	var got []string
 	for len(sub.C) > 0 {
 		e := (<-sub.C).Data.(events.AgentStateEvent)
