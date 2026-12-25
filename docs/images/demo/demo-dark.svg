@@ -917,7 +917,7 @@ text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',mono
 <text x="495.6" y="527" class="b t313">r</text>
 <text x="504" y="527" class="b t314">y</text>
 <text x="0" y="546" textLength="823.2" class="t315">COUNT   DECISION   SANDBOX   HOST          PORT   RULE                  LAST       SENT   RECEIVED</text>
-<text x="0" y="565" textLength="781.2" class="t316">1       deny       demo      example.com   443    preset:default-deny   14:01:48   0 B    0 B</text>
+<text x="0" y="565" textLength="781.2" class="t316">1       deny       demo      example.com   443    preset:default-deny   14:10:39   0 B    0 B</text>
 <text x="0" y="603" textLength="420" class="t317">To allow a destination, run one of these commands:</text>
 <text x="0" y="622" textLength="512.4" class="t318">  sandpit policy allow network example.com:443 --sandbox demo</text>
 <text x="0" y="660" class="n t319">#</text>

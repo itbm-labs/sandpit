@@ -95,7 +95,7 @@ func svg(sc *scenario, s *screen, end duration, th theme, motion bool) string {
 		for from := 0; from < len(l.cells); {
 			c := l.cells[from]
 			to := from + 1
-			for to < len(l.cells) && same(l.cells[to], c) {
+			for to < len(l.cells) && same(l.cells[to], c, motion) {
 				to++
 			}
 			text := make([]rune, 0, to-from)
@@ -142,9 +142,10 @@ func svg(sc *scenario, s *screen, end duration, th theme, motion bool) string {
 	return b.String()
 }
 
-// same tells if two cells belong in one text element.
-func same(a, b cell) bool {
-	return a.st == b.st && a.at == b.at && (a.r == 0) == (b.r == 0)
+// same tells if two cells belong in one text element. The times matter only
+// for a picture with motion.
+func same(a, b cell, motion bool) bool {
+	return a.st == b.st && (a.at == b.at || !motion) && (a.r == 0) == (b.r == 0)
 }
 
 // classes returns the classes of a style.

@@ -14,21 +14,7 @@ text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',mono
 <svg x="16" y="16" width="840" height="475">
 <g class="s"><rect class="c" width="8.4" height="17" y="1" fill="#656c76"/>
 <text x="0" y="831" textLength="16.8" class="p">$ </text>
-<text x="16.8" y="831" class="b">s</text>
-<text x="25.2" y="831" class="b">a</text>
-<text x="33.6" y="831" class="b">n</text>
-<text x="42" y="831" class="b">d</text>
-<text x="50.4" y="831" class="b">p</text>
-<text x="58.8" y="831" class="b">i</text>
-<text x="67.2" y="831" class="b">t</text>
-<text x="84" y="831" class="b">d</text>
-<text x="92.4" y="831" class="b">i</text>
-<text x="100.8" y="831" class="b">f</text>
-<text x="109.2" y="831" class="b">f</text>
-<text x="126" y="831" class="b">d</text>
-<text x="134.4" y="831" class="b">e</text>
-<text x="142.8" y="831" class="b">m</text>
-<text x="151.2" y="831" class="b">o</text>
+<text x="16.8" y="831" textLength="142.8" class="b">sandpit diff demo</text>
 <text x="0" y="850" textLength="302.4" class="b">diff --git a/index.html b/index.html</text>
 <text x="0" y="869" textLength="798" class="b">index 4a7f8d2101b6b73d646cf6a3010ce7b4b9489b70..a5c375af94ac39d6c379b4400b9995a5584b11b6 100644</text>
 <text x="0" y="888" textLength="134.4" class="b">--- a/index.html</text>
@@ -43,63 +29,15 @@ text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',mono
 <text x="0" y="1059" textLength="134.4" class="b">+++ b/title.html</text>
 <text x="0" y="1078" textLength="126" class="f6">@@ -0,0 +1,1 @@</text>
 <text x="0" y="1097" textLength="252" class="f2">+&lt;title&gt;Example Domain&lt;/title&gt;</text>
-<text x="0" y="1135" class="n">#</text>
-<text x="16.8" y="1135" class="n">C</text>
-<text x="25.2" y="1135" class="n">o</text>
-<text x="33.6" y="1135" class="n">p</text>
-<text x="42" y="1135" class="n">y</text>
-<text x="58.8" y="1135" class="n">t</text>
-<text x="67.2" y="1135" class="n">h</text>
-<text x="75.6" y="1135" class="n">e</text>
-<text x="84" y="1135" class="n">m</text>
-<text x="100.8" y="1135" class="n">t</text>
-<text x="109.2" y="1135" class="n">o</text>
-<text x="126" y="1135" class="n">y</text>
-<text x="134.4" y="1135" class="n">o</text>
-<text x="142.8" y="1135" class="n">u</text>
-<text x="151.2" y="1135" class="n">r</text>
-<text x="168" y="1135" class="n">f</text>
-<text x="176.4" y="1135" class="n">i</text>
-<text x="184.8" y="1135" class="n">l</text>
-<text x="193.2" y="1135" class="n">e</text>
-<text x="201.6" y="1135" class="n">s</text>
-<text x="210" y="1135" class="n">.</text>
+<text x="0" y="1135" textLength="218.4" class="n"># Copy them to your files.</text>
 <text x="0" y="1154" textLength="16.8" class="p">$ </text>
-<text x="16.8" y="1154" class="b">s</text>
-<text x="25.2" y="1154" class="b">a</text>
-<text x="33.6" y="1154" class="b">n</text>
-<text x="42" y="1154" class="b">d</text>
-<text x="50.4" y="1154" class="b">p</text>
-<text x="58.8" y="1154" class="b">i</text>
-<text x="67.2" y="1154" class="b">t</text>
-<text x="84" y="1154" class="b">a</text>
-<text x="92.4" y="1154" class="b">p</text>
-<text x="100.8" y="1154" class="b">p</text>
-<text x="109.2" y="1154" class="b">l</text>
-<text x="117.6" y="1154" class="b">y</text>
-<text x="134.4" y="1154" class="b">d</text>
-<text x="142.8" y="1154" class="b">e</text>
-<text x="151.2" y="1154" class="b">m</text>
-<text x="159.6" y="1154" class="b">o</text>
-<text x="0" y="1173" textLength="344.4">Apply 2 changes to /tmp/hello-web? [y/N] </text>
-<text x="344.4" y="1173">y</text>
+<text x="16.8" y="1154" textLength="151.2" class="b">sandpit apply demo</text>
+<text x="0" y="1173" textLength="352.8">Apply 2 changes to /tmp/hello-web? [y/N] y</text>
 <text x="0" y="1192" textLength="243.6">applied   write    index.html</text>
 <text x="0" y="1211" textLength="243.6">applied   write    title.html</text>
 <text x="0" y="1230" textLength="302.4">Applied 2 changes to /tmp/hello-web.</text>
 <text x="0" y="1249" textLength="16.8" class="p">$ </text>
-<text x="16.8" y="1249" class="b">c</text>
-<text x="25.2" y="1249" class="b">a</text>
-<text x="33.6" y="1249" class="b">t</text>
-<text x="50.4" y="1249" class="b">i</text>
-<text x="58.8" y="1249" class="b">n</text>
-<text x="67.2" y="1249" class="b">d</text>
-<text x="75.6" y="1249" class="b">e</text>
-<text x="84" y="1249" class="b">x</text>
-<text x="92.4" y="1249" class="b">.</text>
-<text x="100.8" y="1249" class="b">h</text>
-<text x="109.2" y="1249" class="b">t</text>
-<text x="117.6" y="1249" class="b">m</text>
-<text x="126" y="1249" class="b">l</text>
+<text x="16.8" y="1249" textLength="117.6" class="b">cat index.html</text>
 <text x="0" y="1268" textLength="176.4">&lt;h1&gt;Hello, world&lt;/h1&gt;</text>
 <text x="0" y="1287" textLength="16.8" class="p">$ </text>
 </g>

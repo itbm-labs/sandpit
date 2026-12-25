@@ -25,7 +25,7 @@ Sandpit blocked 1 host in this session:
 # The log shows the host that the network policy blocked.
 $ sandpit policy log --sandbox demo --decision deny --summary
 COUNT   DECISION   SANDBOX   HOST          PORT   RULE                  LAST       SENT   RECEIVED
-1       deny       demo      example.com   443    preset:default-deny   14:01:48   0 B    0 B
+1       deny       demo      example.com   443    preset:default-deny   14:10:39   0 B    0 B
 
 To allow a destination, run one of these commands:
   sandpit policy allow network example.com:443 --sandbox demo

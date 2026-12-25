@@ -67,6 +67,9 @@ comments and the times. To change the demo:
 
 - Do not edit the pictures. Each line of output comes from the real CLI, the
   real daemon and a real sandbox.
+- The demo leaves out one type of line: the progress of a new sandbox, which
+  depends on the speed of the computer. The key `leave_out` of the scenario
+  selects these lines.
 - The recording has its own daemon, with its own folders in `/tmp`. It does
   not use your sandboxes, your settings or your keychain.
 - The times come from the scenario, so they are not the times of the
