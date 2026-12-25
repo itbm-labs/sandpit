@@ -285,7 +285,7 @@ func TestTimeout(t *testing.T) {
 	m := newTestManager(&fakeRules{}, bus, 50*time.Millisecond)
 	start := time.Now()
 	a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "slow.example", Port: 443})
-	if a != policy.Deny || id != policy.RuleApprovalDenied {
+	if a != policy.Deny || id != policy.RuleApprovalTimeout {
 		t.Errorf("Ask = %s %s", a, id)
 	}
 	if d := time.Since(start); d < 40*time.Millisecond {
@@ -301,6 +301,20 @@ func TestTimeout(t *testing.T) {
 	}
 	if len(m.List()) != 0 {
 		t.Error("an expired approval still waits")
+	}
+}
+
+// TestDenyReason checks that each cause of a deny has its own text.
+func TestDenyReason(t *testing.T) {
+	m := NewManager(Options{Timeout: func() time.Duration { return 45 * time.Second }, MaxPendingPerSandbox: 7})
+	for id, want := range map[string]string{
+		policy.RuleApprovalDenied:  "The user denied the connection.",
+		policy.RuleApprovalTimeout: "did not answer the approval in 45s",
+		policy.RuleApprovalLimit:   "7 approvals already wait",
+	} {
+		if got := m.DenyReason(id); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", id, got)
+		}
 	}
 }
 
@@ -358,7 +372,7 @@ func TestRateLimit(t *testing.T) {
 	waitPending(t, m, 3)
 	start := time.Now()
 	a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "d.example", Port: 443})
-	if a != policy.Deny || id != policy.RuleApprovalDenied || time.Since(start) > time.Second {
+	if a != policy.Deny || id != policy.RuleApprovalLimit || time.Since(start) > time.Second {
 		t.Errorf("fourth Ask = %s %s after %v", a, id, time.Since(start))
 	}
 	// A request that joins an approval is not limited.

@@ -549,11 +549,12 @@ connection to the same host and port asks again. To block a host for
 longer, add a deny rule, for example `sandpit policy deny network HOST`.
 The API refuses a deny with the scope `sandbox` or `always`.
 
-- With no answer before the timeout, the decision is deny.
+- With no answer before the timeout, the decision is deny, with the rule ID
+  `approval:timeout`.
 - The gateway joins the requests for the same sandbox, host and port into
   one approval.
 - A sandbox can have at most 5 approvals that wait. The gateway denies new
-  requests above this limit.
+  requests above this limit, with the rule ID `approval:limit`.
 - An approval shows a warning when the scope is wide, for example for a
   wildcard.
 - The rules that an approval adds have the source `approval` in the policy
@@ -915,7 +916,9 @@ Built-in rule IDs:
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |
-| `approval:denied` | You denied the connection, or the approval timed out. |
+| `approval:denied` | You denied the connection. |
+| `approval:timeout` | You did not answer the approval before its timeout. |
+| `approval:limit` | The gateway did not ask you, because 5 approvals already wait for the sandbox. |
 | `hook:<name>` | A decision hook made the decision. |
 
 The log file is `~/.local/state/sandpit/audit.jsonl`, one JSON record on

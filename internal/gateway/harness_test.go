@@ -94,18 +94,20 @@ type harness struct {
 	gw         *Gateway
 	engine     *policy.Engine
 	approvalOn atomic.Bool
-	appr       *approvals.Manager
-	bus        *events.Bus
-	log        *audit.Log
-	store      secrets.Store
-	gwCA       *ca.CA
-	upCA       *ca.CA
-	roots      *x509.CertPool // the guest trusts both CAs
-	gwRoots    *x509.CertPool
-	upRoots    *x509.CertPool
-	res        *fakeResolver
-	sb         *Sandbox
-	helper     *helperproto.Session
+	// approvalTimeout is the approval timeout in nanoseconds; 0 is 5 seconds.
+	approvalTimeout atomic.Int64
+	appr            *approvals.Manager
+	bus             *events.Bus
+	log             *audit.Log
+	store           secrets.Store
+	gwCA            *ca.CA
+	upCA            *ca.CA
+	roots           *x509.CertPool // the guest trusts both CAs
+	gwRoots         *x509.CertPool
+	upRoots         *x509.CertPool
+	res             *fakeResolver
+	sb              *Sandbox
+	helper          *helperproto.Session
 
 	mu        sync.Mutex
 	routes    map[string]string // "ip:port" to a local test server
@@ -143,7 +145,12 @@ func newHarness(t *testing.T, policyYAML string, opts ...harnessOpt) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.log.Close() })
-	h.appr = approvals.NewManager(approvals.Options{Rules: h.engine, Bus: h.bus, Timeout: func() time.Duration { return 5 * time.Second }})
+	h.appr = approvals.NewManager(approvals.Options{Rules: h.engine, Bus: h.bus, Timeout: func() time.Duration {
+		if d := h.approvalTimeout.Load(); d > 0 {
+			return time.Duration(d)
+		}
+		return 5 * time.Second
+	}})
 	h.store = secrets.NewMemory()
 	for name, v := range map[string]string{"anthropic": realAnthropic, "github": realGitHub} {
 		if err := h.store.Set(secrets.ScopeGlobal, name, []byte(v)); err != nil {

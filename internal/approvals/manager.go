@@ -126,7 +126,7 @@ func (m *manager) ask(ctx context.Context, req Request) (policy.Action, string) 
 		if m.perSandbox[req.Sandbox] >= m.opts.MaxPendingPerSandbox {
 			// Too many prompts wait for this sandbox. Deny at once.
 			m.mu.Unlock()
-			return policy.Deny, policy.RuleApprovalDenied
+			return policy.Deny, policy.RuleApprovalLimit
 		}
 		var err error
 		if e, err = m.newEntry(req, key); err != nil {
@@ -366,12 +366,23 @@ func (m *manager) finish(e *entry, action policy.Action, ruleID, st string) bool
 
 func (m *manager) expire(e *entry) {
 	m.mu.Lock()
-	ok := m.finish(e, policy.Deny, policy.RuleApprovalDenied, StateExpired)
+	ok := m.finish(e, policy.Deny, policy.RuleApprovalTimeout, StateExpired)
 	p := e.p
 	m.mu.Unlock()
 	if ok {
 		m.publish(events.TypeApprovalResolved, p)
 	}
+}
+
+// denyReason is the text for a rule ID of ask. See Manager.DenyReason.
+func (m *manager) denyReason(ruleID string) string {
+	switch ruleID {
+	case policy.RuleApprovalLimit:
+		return fmt.Sprintf("No rule allows the connection, and the gateway did not ask the user: %d approvals already wait for this sandbox.", m.opts.MaxPendingPerSandbox)
+	case policy.RuleApprovalTimeout:
+		return fmt.Sprintf("No rule allows the connection, and the user did not answer the approval in %s.", m.timeout())
+	}
+	return "The user denied the connection."
 }
 
 func (m *manager) list() []Pending {

@@ -3,13 +3,16 @@ package gateway
 import (
 	"bufio"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -271,4 +274,54 @@ func TestBlockedTLSAlert(t *testing.T) {
 	if err := handshake(h.open(ipAllowed+":443"), "allowed.example"); err != nil {
 		t.Errorf("allowed: %v", err)
 	}
+}
+
+// TestApprovalReasons checks that the audit log tells apart the three causes
+// of a deny with approvals on: the answer of the user, no answer in time, and
+// too many approvals that wait.
+func TestApprovalReasons(t *testing.T) {
+	h := newHarness(t, "default: deny-all\n")
+	h.approvalOn.Store(true)
+	send := func(host string) (int, string) {
+		resp, body := get(t, h.proxyClient(), "GET", "http://"+host+"/", nil, nil)
+		return resp.StatusCode, body
+	}
+	check := func(host, ruleID, reason string) {
+		t.Helper()
+		r := h.waitRecord(host, func(r audit.Record) bool { return r.Host == host && r.PathType == audit.PathForward })
+		if r.Decision != "deny" || r.RuleID != ruleID || !strings.Contains(r.Reason, reason) {
+			t.Errorf("record %+v", r)
+		}
+	}
+	waiting := func(n int) []approvals.Pending {
+		t.Helper()
+		for range 500 {
+			if p := h.appr.List(); len(p) == n {
+				return p
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%d approvals wait, want %d", len(h.appr.List()), n)
+		return nil
+	}
+	var wg sync.WaitGroup
+	for i := range 5 {
+		wg.Go(func() { send(fmt.Sprintf("wait%d.example", i)) })
+	}
+	pending := waiting(5)
+	if code, body := send("sixth.example"); code != 403 || !strings.Contains(body, "sandpit approvals") {
+		t.Errorf("over the limit: %d %s", code, body)
+	}
+	check("sixth.example", policy.RuleApprovalLimit, "5 approvals already wait")
+	for _, p := range pending {
+		if _, err := h.appr.Answer(p.ID, approvals.Answer{Decision: policy.Deny}); err != nil {
+			t.Error(err)
+		}
+	}
+	wg.Wait()
+	check("wait0.example", policy.RuleApprovalDenied, "The user denied the connection.")
+
+	h.approvalTimeout.Store(int64(50 * time.Millisecond))
+	send("late.example")
+	check("late.example", policy.RuleApprovalTimeout, "did not answer the approval in 50ms")
 }

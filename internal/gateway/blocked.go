@@ -150,6 +150,9 @@ func (b block) hint() string {
 		return "A host service needs a rule for its port. " + toAllow + b.allowNetwork()
 	case ruleID == ruleStreamLimit || ruleID == ruleNoInterception || ruleID == policy.RuleInvalidRequest:
 		return "See \"sandpit policy log\" for the details.\n"
+	case ruleID == policy.RuleApprovalTimeout || ruleID == policy.RuleApprovalLimit:
+		return "To answer an approval, run \"sandpit approvals\" on the host, then send the request\n" +
+			"again. To allow this host with no question, run on the host:\n\n" + b.allowNetwork()
 	case ruleID == "" || ruleID == policy.RulePresetDefault || ruleID == policy.RuleApprovalDenied ||
 		ruleID == policy.RuleKitDefaultDeny || strings.HasPrefix(ruleID, policy.RuleHookPrefix):
 		return "To allow this host, run on the host:\n\n" + b.allowNetwork()

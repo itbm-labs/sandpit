@@ -171,8 +171,14 @@ const (
 	RulePresetDefault  = "preset:default-deny"
 	RuleApprovalOnce   = "approval:once"
 	RuleApprovalDenied = "approval:denied"
-	RuleHookPrefix     = "hook:"
-	RuleHTTPNarrowed   = "builtin:http-not-allowed"
+	// RuleApprovalTimeout is the rule ID of an approval that no person
+	// answered in time.
+	RuleApprovalTimeout = "approval:timeout"
+	// RuleApprovalLimit is the rule ID of a request that the gateway did
+	// not ask about, because too many approvals wait for the sandbox.
+	RuleApprovalLimit = "approval:limit"
+	RuleHookPrefix    = "hook:"
+	RuleHTTPNarrowed  = "builtin:http-not-allowed"
 	// RulePublishedPort denies a connection from a sandbox to the host
 	// address of a published port.
 	RulePublishedPort = "builtin:published-port"

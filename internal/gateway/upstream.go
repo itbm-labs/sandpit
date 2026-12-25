@@ -309,11 +309,7 @@ func (t *UpstreamTransport) decide(ctx context.Context, req policy.Request) poli
 	}
 	action, ruleID := g.opts.Approvals.Ask(ctx, areq)
 	if action != policy.Allow {
-		return policy.Decision{
-			Action: policy.Deny,
-			RuleID: ruleID,
-			Reason: "The user denied the connection, or the approval timed out.",
-		}
+		return g.notApproved(ctx, ruleID)
 	}
 	if ruleID != policy.RuleApprovalOnce {
 		// The answer added a rule. Decide again, so that HTTP rules and

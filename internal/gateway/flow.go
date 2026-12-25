@@ -106,11 +106,7 @@ func (f *flow) decide(req policy.Request, pt audit.PathType) policy.Decision {
 	}
 	action, ruleID := f.g.opts.Approvals.Ask(f.ctx, areq)
 	if action != policy.Allow {
-		return policy.Decision{
-			Action: policy.Deny,
-			RuleID: ruleID,
-			Reason: "The user denied the connection, or the approval timed out.",
-		}
+		return f.g.notApproved(f.ctx, ruleID)
 	}
 	if ruleID != policy.RuleApprovalOnce {
 		// The answer added a rule. Decide again, so that HTTP rules and
@@ -121,6 +117,16 @@ func (f *flow) decide(req policy.Request, pt audit.PathType) policy.Decision {
 	}
 	f.setOnce(key)
 	return f.onceDecision(req, d)
+}
+
+// notApproved is the decision for a deny of approvals.Manager.Ask with
+// ruleID.
+func (g *gw) notApproved(ctx context.Context, ruleID string) policy.Decision {
+	d := policy.Decision{Action: policy.Deny, RuleID: ruleID, Reason: g.opts.Approvals.DenyReason(ruleID)}
+	if ruleID == policy.RuleApprovalDenied && ctx.Err() != nil {
+		d.Reason = "The connection ended before the user answered the approval."
+	}
+	return d
 }
 
 // onceDecision is the decision for a destination that the user allowed
