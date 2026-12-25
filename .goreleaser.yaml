@@ -276,7 +276,8 @@ nfpms:
     description: |-
       Sandboxes for coding agents.
       Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
-      isolated sandboxes with a deny-by-default network policy. Real
+      isolated sandboxes. The default network policy allows only known
+      hosts, such as model APIs, package registries and code hosts. Real
       credentials stay on the host. This package has the CLI, the daemon,
       the credential helpers, the sandbox helper, the guest agent, gVisor
       runsc, and libkrun with the guest kernel for the microVM backend.

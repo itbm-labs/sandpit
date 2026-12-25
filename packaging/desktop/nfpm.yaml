@@ -42,7 +42,8 @@ license: Apache-2.0
 description: |-
   Desktop app of Sandpit.
   Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
-  isolated sandboxes with a deny-by-default network policy. The desktop
+  isolated sandboxes. The default network policy allows only known hosts,
+  such as model APIs, package registries and code hosts. The desktop
   app shows the sandboxes, the network policy, the secrets and the
   templates of the Sandpit daemon of the user. It asks the user to approve
   network connections and SSH signatures.
