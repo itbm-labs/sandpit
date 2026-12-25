@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -149,6 +150,50 @@ func TestCLILostSession(t *testing.T) {
 				if strings.Contains(stderr, w) {
 					t.Errorf("stderr %q has %q", stderr, w)
 				}
+			}
+		})
+	}
+}
+
+// A command that ends with a signal because the daemon stops the sandbox at
+// its disk limit has an exit code, but the user must know the cause.
+func TestCLIExecTellsWhyTheSandboxStops(t *testing.T) {
+	const id = "0123456789ab"
+	const why = "the daemon stopped the sandbox because its disk uses 300 MiB, more than its limit of 100 MiB"
+	for _, tc := range []struct {
+		name, reason, msg string
+		state             sandbox.State
+		code              int
+		want              bool
+	}{
+		{"disk limit", sandbox.StopReasonDiskLimit, why, sandbox.StateStopping, 143, true},
+		{"already stopped", sandbox.StopReasonDiskLimit, why, sandbox.StateStopped, 137, true},
+		{"stopped by a user", "", "", sandbox.StateStopping, 143, false},
+		{"a signal in a running sandbox", "", "", sandbox.StateRunning, 143, false},
+		{"no signal", sandbox.StopReasonDiskLimit, why, sandbox.StateStopping, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			mgr := h.withFakeManager()
+			mgr.add(&sandbox.Sandbox{ID: id, Name: "box", State: sandbox.StateRunning, Mode: sandbox.ModeMountless, Backend: "gvisor"})
+			mgr.attach = func(string) (net.Conn, error) {
+				mgr.mu.Lock()
+				sb := mgr.sandboxes[id]
+				sb.State, sb.StopReason, sb.Error = tc.state, tc.reason, tc.msg
+				mgr.mu.Unlock()
+				a, b := net.Pipe()
+				go func() {
+					_ = guestproto.WriteTyped(b, guestproto.FrameExit, fmt.Appendf(nil, `{"exit_code":%d}`, tc.code))
+					b.Close()
+				}()
+				return a, nil
+			}
+			code, _, stderr := runCLI(serveUnix(t, h), "exec", "box", "--", "make")
+			if code != tc.code {
+				t.Errorf("exit code %d, want %d", code, tc.code)
+			}
+			if got := strings.Contains(stderr, "the command ended because sandbox box stopped: "+why); got != tc.want {
+				t.Errorf("stderr %q, want the cause: %v", stderr, tc.want)
 			}
 		})
 	}

@@ -124,7 +124,35 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	case err != nil:
 		return err
 	}
+	if code > 128 {
+		a.warnStopReason(c, x, o)
+	}
 	return exitFor(code)
+}
+
+// warnStopReason tells the user when a signal ended a command because the
+// sandbox stops, and no user asked for that stop. The exit code alone does
+// not show it.
+func (a *app) warnStopReason(c *client.Client, x *api.Exec, o attachOpts) {
+	ctx, cancel := context.WithTimeout(context.Background(), lostSessionWait)
+	defer cancel()
+	sb, err := c.GetSandbox(ctx, x.SandboxId)
+	if err != nil || (sb.State != api.SandboxStateStopping && sb.State != api.SandboxStateStopped) {
+		return
+	}
+	why := str(sb.Error)
+	if why == "" || str(sb.StopReason) == "" {
+		return
+	}
+	if o.tty {
+		// The command can end in the middle of a line.
+		fmt.Fprint(a.errOut, "\r\n")
+	}
+	what := "command"
+	if o.agent {
+		what = "agent"
+	}
+	a.warnf("the %s ended because sandbox %s stopped: %s", what, clean(sb.Name), clean(why))
 }
 
 // lostSessionWait is how long lostSession waits for the daemon to see that
