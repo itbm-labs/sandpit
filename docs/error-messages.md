@@ -26,6 +26,7 @@ has the exit codes.
 | `the daemon did not accept the settings file` | `settings.yaml` has an error. The daemon keeps its earlier settings. | Run `sandpit settings edit`, and correct the file. See [Configuration](configuration.md). |
 | `this command needs a confirmation:` | The command asks a question, but it has no terminal. | Check the effect, then run the command of the hint. It has the option that answers the question. |
 | `launchd did not stop the daemon within` | On macOS, the daemon did not end after a stop. | Run `sandpit daemon restart`. The sandboxes keep running. |
+| `macOS runs Sandpit.app from a temporary folder` | You opened the app in the disk image or in the Downloads folder. | Drag `Sandpit.app` to the Applications folder. Start it from there, then install the service again. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
 | `is not available in this version of Sandpit.` | The agent, the service or the option is in the list, but it does not work yet. | Use another one. See [A command says that a feature is not available](troubleshooting.md#a-command-says-that-a-feature-is-not-available). |
 
 ## The host and the backends

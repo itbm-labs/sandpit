@@ -302,6 +302,11 @@ func TestLaunchdInstallRefusals(t *testing.T) {
 	if err := m.Install(t.Context()); err == nil || exists(fl.plist) {
 		t.Errorf("Install with a relative path: %v", err)
 	}
+	// An app that runs from the disk image or from Downloads.
+	m.o.DaemonPath = "/private/var/folders/ab/cd/T/AppTranslocation/01234567-89AB/d/Sandpit.app/Contents/MacOS/sandpitd"
+	if err := m.Install(t.Context()); !errors.Is(err, ErrTranslocated) || exists(fl.plist) {
+		t.Errorf("Install from a temporary folder: %v", err)
+	}
 }
 
 // TestLaunchdNoGUI installs the agent of a user with no graphical session,

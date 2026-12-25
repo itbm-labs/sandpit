@@ -172,6 +172,11 @@ per-user service:
 | macOS | The launchd agent `io.github.itbm-labs.sandpit.sandpitd` in `~/Library/LaunchAgents`. |
 | Windows | The start-up entry "Sandpit Daemon" in the Run key of your user. |
 
+On macOS, `Sandpit.app` must be in the Applications folder before you
+install the service. macOS runs an app that you open in the disk image or in
+the Downloads folder from a temporary folder. The daemon would then not start
+at the next login, so Sandpit refuses to install the service.
+
 A computer with no per-user service manager, for example a container, has
 no service. The app then starts the daemon as a process, and the daemon
 does not start at login.

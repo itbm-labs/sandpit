@@ -36,6 +36,11 @@ func (m *launchdManager) plistPath() string {
 	return filepath.Join(m.o.HomeDir, "Library", "LaunchAgents", LaunchdLabel+".plist")
 }
 
+// translocated is in the path of an app that macOS runs from a random,
+// temporary folder (App Translocation). macOS does this with a downloaded app
+// that the user opens in the disk image or in the Downloads folder.
+const translocated = "/AppTranslocation/"
+
 // The launchd domains of a user. The first one is there while the user has
 // a graphical session (session type Aqua). The second one is there for each
 // user with processes, for example on a Mac that the user reaches only with
@@ -86,6 +91,9 @@ func (m *launchdManager) print(ctx context.Context) (out string, ok bool) {
 func (m *launchdManager) Install(ctx context.Context) error {
 	if m.o.privileged() {
 		return ErrRoot
+	}
+	if strings.Contains(m.o.DaemonPath, translocated) {
+		return ErrTranslocated
 	}
 	background := !m.hasGUI(ctx)
 	data, err := LaunchdPlist(LaunchdLabel, m.o.DaemonPath, m.o.LogDir, background)
