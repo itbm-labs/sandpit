@@ -278,6 +278,10 @@ type Config struct {
 	// that does not know the field writes none; at a start, the guest agent
 	// is always the one of the daemon.
 	Seeds []SeedFile `json:"seeds,omitempty"`
+	// TOMLKeys are the keys that the guest agent sets in TOML files after
+	// Seeds and before Files (see tomlkeys.go). As for Seeds, the guest
+	// agent of a start always knows the field.
+	TOMLKeys []TOMLKeys `json:"toml_keys,omitempty"`
 	// RegistryMirror is the URL of the registry mirror of the gateway, for
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.

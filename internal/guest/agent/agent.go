@@ -26,9 +26,10 @@
 //     folder, write the Git identity, make the SSH agent socket
 //     (guestproto.SSHAgentSocket) when Config.SSHAgent is set, start the
 //     BROWSER shim (guestproto.BrowserShim) when Config.Browser is set,
-//     write the seed files of Config.Seeds (seed.go) and then the agent
-//     files of Config.Files (agentfiles.go), and start the display
-//     supervisor when Config.Display is set (display.go).
+//     write the seed files of Config.Seeds (seed.go), then the keys of
+//     Config.TOMLKeys (tomlkeys.go) and then the agent files of
+//     Config.Files (agentfiles.go), and start the display supervisor when
+//     Config.Display is set (display.go).
 //  5. Start the agent in a PTY when Config.AgentAutostart is set.
 //
 // An error in a boot step goes to the log, and the other steps still run.
