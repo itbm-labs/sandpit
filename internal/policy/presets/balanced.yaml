@@ -31,7 +31,8 @@
 #      docker-hub-s3 and docker-hub-s3-read).
 #   5  Adds the download hosts of common toolchains: the section "Toolchain
 #      downloads". The paths of some buckets of storage.googleapis.com are
-#      for downloads only.
+#      for downloads only. Adds dhi.io, the registry of the Docker Hardened
+#      Images (rule docker-hardened-images).
 version: "5"
 rules:
   # ---------------------------------------------------------------------------
@@ -352,6 +353,14 @@ rules:
     allow: http
     hosts: ["docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443"]
     methods: [GET, HEAD]
+  - id: docker-hardened-images
+    allow: network
+    # dhi.io permits only downloads, and an image needs a Docker login. The
+    # images come from Docker Hub, so the layers use the hosts of docker-hub.
+    # The registry of the attestations, registry.scout.docker.com, takes
+    # uploads. It is not in the preset, because dhi.io also gives the
+    # attestations.
+    hosts: ["dhi.io:443"]
   - id: ghcr
     allow: network
     hosts: ["ghcr.io:443", "pkg-containers.githubusercontent.com:443"]

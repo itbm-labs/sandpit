@@ -355,6 +355,8 @@ func TestBalancedPreset(t *testing.T) {
 		"download.pytorch.org", "deno.land", "bun.sh", "deb.nodesource.com", "getcomposer.org", "cache.ruby-lang.org",
 		"pub.dev", "api.adoptium.net", "builds.dotnet.microsoft.com", "releases.hashicorp.com", "dl.k8s.io",
 		"get.helm.sh", "cache.nixos.org", "dl.fedoraproject.org", "apt.postgresql.org", "apt.llvm.org",
+		// Version 5: the Docker Hardened Images.
+		"dhi.io",
 	} {
 		if d := e.Decide(ctx, conn("s", host, 443)); d.Action != Allow {
 			t.Errorf("balanced does not allow %s:443: %s", host, d.Reason)
@@ -373,7 +375,7 @@ func TestBalancedPreset(t *testing.T) {
 		// Hosts where each person can put data. The tools that need them
 		// have a group.
 		{"evil.storage.googleapis.com", 443}, {"storage.cloud.google.com", 443}, {"huggingface.co", 443}, {"uploads.github.com", 443},
-		{"storage.googleapis.com", 80},
+		{"storage.googleapis.com", 80}, {"registry.scout.docker.com", 443},
 		// Only the Bedrock runtime API: not the control plane, and no
 		// other AWS service.
 		{"bedrock.us-east-1.amazonaws.com", 443}, {"s3.us-east-1.amazonaws.com", 443}, {"other.s3.dualstack.us-east-1.amazonaws.com", 443}, {"bedrock-runtime.us-east-1.amazonaws.com", 80},

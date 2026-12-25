@@ -127,8 +127,10 @@ mostly on port 443:
 - Package registries, for example npm, PyPI, the Go module proxy, crates.io,
   RubyGems and Maven Central.
 - Code hosts: GitHub, GitLab, Bitbucket and Codeberg.
-- Container registries, for example Docker Hub, GitHub Container Registry
-  and Quay. On AWS, Docker Hub can send downloads to its own S3 bucket. The
+- Container registries, for example Docker Hub, Docker Hardened Images
+  (`dhi.io`), GitHub Container Registry and Quay. An image of `dhi.io` needs
+  a [login on the host](templates.md#private-images-and-host-credentials).
+  On AWS, Docker Hub can send downloads to its own S3 bucket. The
   gateway decrypts the connections to this bucket, and allows only `GET` and
   `HEAD` requests to it.
 - Downloads of common toolchains, for example Playwright, Cypress, rustup,
@@ -174,7 +176,7 @@ rules. The daemon uses the preset of its own version.
 | `2` | Adds the rule `balanced:aws-bedrock` for the Amazon Bedrock runtime API. |
 | `3` | Adds `cdn.alpinelinux.org` to the rule `balanced:alpine`. New Alpine releases get their packages from this host. |
 | `4` | Adds the S3 bucket of Docker Hub, for downloads only (`balanced:docker-hub-s3` and `balanced:docker-hub-s3-read`). Docker Hub sends clients on AWS to this bucket. |
-| `5` | Adds the download hosts of common toolchains, for example `balanced:playwright`, `balanced:rustup` and `balanced:dotnet`. Adds the buckets of Go, Chrome for Testing, Flutter and Dart on `storage.googleapis.com`, for downloads only (`balanced:google-storage-read`). |
+| `5` | Adds the download hosts of common toolchains, for example `balanced:playwright`, `balanced:rustup` and `balanced:dotnet`. Adds the buckets of Go, Chrome for Testing, Flutter and Dart on `storage.googleapis.com`, for downloads only (`balanced:google-storage-read`). Adds `dhi.io`, the registry of the Docker Hardened Images (`balanced:docker-hardened-images`). |
 
 A host pattern cannot have `*` in the middle of a name, so the
 `balanced:aws-bedrock` rule names the host of each region. It does not have
