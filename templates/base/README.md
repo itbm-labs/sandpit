@@ -58,7 +58,8 @@ Display:
   starts it only in a sandbox that has a display. See
   [the display guide](../../docs/display.md).
 - `xauth`, the DejaVu fonts, `xdotool`, `xsetroot` and `xwd`, from Debian.
-- No window manager. The apps show without window frames.
+- Openbox, a small window manager, from Debian. The guest agent starts it
+  with the display.
 
 ## Size
 

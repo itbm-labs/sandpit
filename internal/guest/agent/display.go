@@ -37,6 +37,8 @@ import (
 // displayReadyTimeout, the supervisor stops the processes, waits (1
 // second, doubled after each quick exit, at most 30 seconds) and starts
 // the server again. It logs each restart.
+// When the image has a window manager (displayWMPaths), the supervisor
+// starts it after the server (see displaywm.go).
 // When no server is in the image, the state is failed, and the supervisor
 // looks again after each wait, so that a server that a user installs later
 // starts.
@@ -107,6 +109,8 @@ type displaySup struct {
 	errText  string
 	restarts int
 	pids     []int
+	// wmPid is the window manager, or 0.
+	wmPid    int
 	exited   chan struct{}
 	stopping bool
 	stop     chan struct{}
@@ -191,10 +195,7 @@ func (d *displaySup) loop() {
 			// A server that does not answer in time stops here, and
 			// starts again after the wait.
 			if d.waitReady(exited) {
-				select {
-				case <-exited:
-				case <-d.stop:
-				}
+				d.manageWindows(exited)
 			}
 			d.killAll(syscall.SIGTERM)
 			select {
@@ -495,6 +496,9 @@ func (a *agent) agentUserInfo() (userInfo, error) {
 func (d *displaySup) killAll(sig syscall.Signal) {
 	d.mu.Lock()
 	pids := append([]int(nil), d.pids...)
+	if d.wmPid != 0 {
+		pids = append(pids, d.wmPid)
+	}
 	d.mu.Unlock()
 	for _, pid := range pids {
 		_ = d.a.reaper.signalGroup(pid, sig)

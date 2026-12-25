@@ -2860,6 +2860,10 @@ the guest agent and the CLI use it. The display is not a kit type.
   X display `:99`. The VNC server listens on `127.0.0.1:5999` in the guest
   and asks for no password. The guest agent starts the server again when
   it stops, with a back-off.
+- After the server, the guest agent starts the window manager Openbox when
+  the image has it, with its own configuration file
+  (`/run/sandpit-openbox.xml`). A window manager that fails does not
+  change the state of the display.
 - An API client asks for a connection (`GET
   /v1/sandboxes/{id}/display/connect`, a WebSocket, scope `run`). The
   daemon opens a guest stream (`display.connect`) and copies the RFB bytes
