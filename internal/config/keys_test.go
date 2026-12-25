@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // writeSettings writes a settings file and returns its path.
@@ -435,14 +436,15 @@ func TestInFile(t *testing.T) {
 // Two programs change the file at the same time: no change gets lost.
 func TestSetKeyAtTheSameTime(t *testing.T) {
 	p := writeSettings(t, "backend: auto\n")
-	const n = 4
+	const n, rounds = 4, 50
 	var wg sync.WaitGroup
 	errs := make([]error, n)
 	for i := range n {
 		wg.Go(func() {
-			k, _ := FindKey(fmt.Sprintf("agents.a%d", i))
-			for {
-				if errs[i] = SetKey(p, k, []string{"reg/x:1"}); !errors.Is(errs[i], ErrFileChanged) {
+			for r := range rounds {
+				k, _ := FindKey(fmt.Sprintf("agents.a%d-%d", i, r))
+				if err := SetKey(p, k, []string{"reg/x:1"}); err != nil {
+					errs[i] = err
 					return
 				}
 			}
@@ -452,8 +454,12 @@ func TestSetKeyAtTheSameTime(t *testing.T) {
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(p); err != nil {
+	s, err := Load(p)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(s.Agents) != n*rounds {
+		t.Errorf("the file has %d of %d changes", len(s.Agents), n*rounds)
 	}
 	if l, _ := filepath.Glob(p + ".*"); len(l) != 0 {
 		t.Errorf("temporary files stay: %v", l)
@@ -483,6 +489,98 @@ func TestReplaceFile(t *testing.T) {
 	}
 	if got := readText(t, p); got != "backend: gvisor\n" {
 		t.Errorf("the target of the link is %q", got)
+	}
+}
+
+// TestReplaceFileNoTarget checks a link to a file that does not exist yet,
+// for example in a folder of dotfiles.
+func TestReplaceFileNoTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symbolic link needs a right")
+	}
+	dir := t.TempDir()
+	for _, d := range []string{"config", "dotfiles"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := filepath.Join(dir, "dotfiles", "sandpit.yaml")
+	for name, to := range map[string]string{"absolute": target, "relative": "../dotfiles/sandpit.yaml", "two": "relative2"} {
+		link := filepath.Join(dir, "config", name)
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+		if name == "two" {
+			if err := os.Symlink("../dotfiles/sandpit.yaml", filepath.Join(dir, "config", to)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := SetKey(link, mustKey(t, "backend"), []string{"gvisor"}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, err := os.Readlink(link); err != nil || got != to {
+			t.Errorf("%s: the link is %q now: %v", name, got, err)
+		}
+		if got := readText(t, target); got != "backend: gvisor\n" {
+			t.Errorf("%s: the target of the link is %q", name, got)
+		}
+		if err := os.Remove(target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No folder for the target: the link stays, and the error names both.
+	link := filepath.Join(dir, "config", "none")
+	if err := os.Symlink("../none/sandpit.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+	err := SetKey(link, mustKey(t, "backend"), []string{"gvisor"})
+	if err == nil || !strings.Contains(err.Error(), link) || !strings.Contains(err.Error(), filepath.Join("none", "sandpit.yaml")) {
+		t.Errorf("error %v", err)
+	}
+	if _, err := os.Readlink(link); err != nil {
+		t.Error(err)
+	}
+	loop := filepath.Join(dir, "config", "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceFile(loop, nil, []byte("backend: gvisor\n")); err == nil {
+		t.Error("no error for a link to itself")
+	}
+}
+
+// TestLockSettings checks that a write waits for the lock, and that a folder
+// with no lock file does not stop it.
+func TestLockSettings(t *testing.T) {
+	p := writeSettings(t, "backend: auto\n")
+	unlock, err := lockSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- SetKey(p, mustKey(t, "backend"), []string{"gvisor"}) }()
+	select {
+	case err := <-done:
+		t.Fatalf("SetKey did not wait for the lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := readText(t, p); got != "backend: auto\n" {
+		t.Errorf("the file is %q", got)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, p); got != "backend: gvisor\n" {
+		t.Errorf("the file is %q", got)
+	}
+	// A folder in the place of the lock file.
+	p = writeSettings(t, "backend: auto\n")
+	if err := os.Mkdir(filepath.Join(filepath.Dir(p), ".settings.yaml.lock"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetKey(p, mustKey(t, "backend"), []string{"gvisor"}); err != nil {
+		t.Error(err)
 	}
 }
 

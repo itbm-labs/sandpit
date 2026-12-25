@@ -228,10 +228,16 @@ const updateTries = 5
 // gets is the top-level map of the file. updateFile keeps the comments and
 // the other keys of the file. It writes the new file only when Load
 // accepts its content. The daemon and the CLI can both change the file, so
-// updateFile calls edit again when the file changed since it read it. An
-// error in the old file is a *FileError, and an error in the new file is a
-// *ValueError.
+// updateFile holds the lock of the file from the read to the write. An
+// editor of the user has no lock: updateFile calls edit again when the file
+// changed since it read it. An error in the old file is a *FileError, and an
+// error in the new file is a *ValueError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
+	unlock, err := lockSettings(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	for try := 1; ; try++ {
 		data, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -246,7 +252,7 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		if _, err := CheckFile(out); err != nil {
 			return &ValueError{fmt.Errorf("the new settings file is not valid: %w", err)}
 		}
-		if err := ReplaceFile(path, data, out); !errors.Is(err, ErrFileChanged) || try == updateTries {
+		if err := replaceFile(path, data, out); !errors.Is(err, ErrFileChanged) || try == updateTries {
 			return err
 		}
 	}
@@ -260,10 +266,22 @@ var ErrFileChanged = errors.New("another program changed the settings file at th
 // still old. A missing file has no content. It writes a temporary file in
 // the same folder first, and then it renames that file. When path is a
 // symbolic link, for example to a folder of dotfiles, it replaces the
-// target and keeps the link. ReplaceFile does not check data: use CheckFile.
+// target and keeps the link, also when the target does not exist yet.
+// ReplaceFile does not check data: use CheckFile.
 func ReplaceFile(path string, old, data []byte) error {
-	if p, err := realpath.Eval(path); err == nil {
-		path = p
+	unlock, err := lockSettings(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return replaceFile(path, old, data)
+}
+
+// replaceFile is ReplaceFile for a caller with the lock of the file.
+func replaceFile(path string, old, data []byte) error {
+	path, err := linkTarget(path)
+	if err != nil {
+		return err
 	}
 	// The mode of the temporary file is 0600: the file can hold the
 	// password of a proxy.
@@ -290,6 +308,49 @@ func ReplaceFile(path string, old, data []byte) error {
 		return ErrFileChanged
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// maxLinks is the largest number of links that linkTarget follows.
+const maxLinks = 40
+
+// linkTarget returns the path of the file that a write to path changes: the
+// target of a symbolic link, or path itself.
+func linkTarget(path string) (string, error) {
+	for range maxLinks {
+		p, err := realpath.Eval(path)
+		if err == nil {
+			return p, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		fi, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !realpath.MayLink(fi.Mode()) {
+			continue // Another program made the file in this moment.
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			dir, err := realpath.Eval(filepath.Dir(path))
+			if err != nil {
+				return "", err
+			}
+			target = filepath.Join(dir, target)
+		}
+		if _, err := os.Stat(filepath.Dir(target)); err != nil {
+			return "", fmt.Errorf("%s is a link to %s, and the folder of that file does not exist; make the folder, or remove the link", path, target)
+		}
+		path = target
+	}
+	return "", fmt.Errorf("%s has too many links", path)
 }
 
 // editSettings returns data, the content of the settings file at path,

@@ -218,7 +218,7 @@ func settingsChangeError(err error) error {
 		return e.withHint("List the keys: sandpit settings ls")
 	case errors.As(err, &ve):
 		return invalid("%s", scrub.Secrets(ve.Error()))
-	case errors.Is(err, config.ErrFileChanged):
+	case errors.Is(err, config.ErrFileChanged), errors.Is(err, config.ErrLocked):
 		return conflict("%s", err.Error()).withHint("Try again.")
 	}
 	return err

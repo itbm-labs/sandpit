@@ -257,6 +257,7 @@ their job object, and Windows ends the job when the daemon ends.
 <config>/
   custom-secrets.json   custom secret definitions with no values, mode 0600
   env-trust.json        accepted environment files and plan digests, mode 0600
+  .settings.yaml.lock   lock of settings.yaml for each change by the daemon or the CLI
   desktop.yaml          desktop app settings; the daemon does not read them
   tokens.json           API tokens: ID, name, scope and SHA-256 hash, no value, mode 0600
   mcp.yaml              MCP server definitions with no secret values, mode 0600
