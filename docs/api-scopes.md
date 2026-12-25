@@ -25,6 +25,11 @@ port on a loopback address only.
 | `getEvents` | GET | `/v1/events` | `read` |
 | `getExec` | GET | `/v1/execs/{id}` | `read` |
 | `attachExec` | GET | `/v1/execs/{id}/attach` | `run` |
+| `listGuardAlerts` | GET | `/v1/guard/alerts` | `read` |
+| `deleteGuardAlert` | DELETE | `/v1/guard/alerts/{id}` | `admin` |
+| `getGuardAlert` | GET | `/v1/guard/alerts/{id}` | `run` |
+| `acceptGuardAlert` | POST | `/v1/guard/alerts/{id}/accept` | `admin` |
+| `restoreGuardAlert` | POST | `/v1/guard/alerts/{id}/restore` | `admin` |
 | `listKits` | GET | `/v1/kits` | `read` |
 | `listKitGrants` | GET | `/v1/kits/grants` | `read` |
 | `putKitGrant` | PUT | `/v1/kits/grants` | `admin` |
@@ -72,6 +77,7 @@ port on a loopback address only.
 | `getSandboxExportManifest` | GET | `/v1/sandboxes/{id}/export/manifest` | `admin` |
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
+| `checkSandboxGuards` | POST | `/v1/sandboxes/{id}/guard/check` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
 | `getSandboxMcp` | GET | `/v1/sandboxes/{id}/mcp` | `read` |
 | `unpublishPort` | DELETE | `/v1/sandboxes/{id}/ports` | `run` |

@@ -34,7 +34,7 @@ var wantScopes = map[string][]string{
 		"listKits", "inspectKit", "listKitGrants", "listHostMounts", "listVolumes", "getSandboxKit",
 		"getRemoteAccess", "listMcpServers", "getMcpServer", "getSandboxMcp", "getSandboxSSH",
 		"getOrgPolicy", "getPolicyLogOCSF", "listEventSinks", "listSecretHelpers", "listDriverPlugins",
-		"getSandboxDisplay",
+		"getSandboxDisplay", "listGuardAlerts",
 	},
 	"run": {
 		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "checkSandboxClone", "createExec", "attachExec",
@@ -44,6 +44,7 @@ var wantScopes = map[string][]string{
 		"pullKit", "removeKit", "removeHostMount", "removeVolume", "recreateSandbox", "importTemplate",
 		"connectSandboxSSH",
 		"connectSandboxDisplay",
+		"checkSandboxGuards", "getGuardAlert",
 	},
 	"admin": {
 		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret",
@@ -53,6 +54,7 @@ var wantScopes = map[string][]string{
 		"getSandboxExportManifest", "exportSandbox", "checkSandboxImport", "importSandbox",
 		"putMcpServer", "deleteMcpServer", "approveMcpServer", "startMcpLogin", "deleteMcpLogin",
 		"reloadOrgPolicy", "putEventSinkCredential", "putSecretHelper", "listSecretHelperKeys",
+		"restoreGuardAlert", "acceptGuardAlert", "deleteGuardAlert",
 	},
 }
 

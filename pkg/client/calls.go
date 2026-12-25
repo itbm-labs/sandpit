@@ -97,6 +97,92 @@ func (c *Client) CheckClone(ctx context.Context, id string) (*api.Sandbox, error
 	return resp.JSON200, nil
 }
 
+// CheckGuards compares the files of the workspace of a sandbox that run
+// programs on the host with the start of the session. It returns the open
+// alerts of the workspace guards that no earlier call returned. An older daemon
+// gives an *Error with the HTTP status 404.
+func (c *Client) CheckGuards(ctx context.Context, id string) ([]api.GuardAlert, error) {
+	resp, err := c.api.CheckSandboxGuardsWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardAlerts lists the alerts of the workspace guards, the newest first.
+// sandbox is an ID or a name, or empty for all. With closed, it also lists the
+// alerts that the user accepted or restored.
+func (c *Client) GuardAlerts(ctx context.Context, sandbox string, closed bool) ([]api.GuardAlert, error) {
+	p := &api.ListGuardAlertsParams{}
+	if sandbox != "" {
+		p.Sandbox = &sandbox
+	}
+	if closed {
+		p.Closed = &closed
+	}
+	resp, err := c.api.ListGuardAlertsWithResponse(ctx, p)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardChange returns an alert of the workspace guards with its change. The
+// change is untrusted text.
+func (c *Client) GuardChange(ctx context.Context, id string) (*api.GuardChange, error) {
+	resp, err := c.api.GetGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// RestoreGuardAlert puts the copy of an alert back: a Git hook, a Git config
+// value, or the earlier content of a file.
+func (c *Client) RestoreGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.RestoreGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// AcceptGuardAlert closes an alert. The files stay as they are.
+func (c *Client) AcceptGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.AcceptGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// DeleteGuardAlert deletes an alert and its copy.
+func (c *Client) DeleteGuardAlert(ctx context.Context, id string) error {
+	resp, err := c.api.DeleteGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return c.transportErr(err)
+	}
+	if resp.StatusCode() != http.StatusNoContent {
+		return responseError(resp.HTTPResponse, resp.Body)
+	}
+	return nil
+}
+
 // RemoveSandbox starts the operation that removes a sandbox and its disk.
 // With force, the daemon also removes a sandbox that runs.
 func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api.Operation, error) {

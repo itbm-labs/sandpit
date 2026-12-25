@@ -54,6 +54,12 @@ type sandboxManager interface {
 	Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error)
 	RunHostOp(kind, target string, fn func(ctx context.Context, op *sandbox.Operation) error) (*sandbox.Operation, error)
 	CancelOperation(id string) (*sandbox.Operation, error)
+	GuardAlerts(key string, closed bool) ([]sandbox.GuardAlert, error)
+	GuardChange(id string) (*sandbox.GuardChange, error)
+	RestoreGuardAlert(ctx context.Context, id string) (*sandbox.GuardAlert, error)
+	AcceptGuardAlert(id string) (*sandbox.GuardAlert, error)
+	RemoveGuardAlert(id string) error
+	CheckGuards(ctx context.Context, key string) ([]sandbox.GuardAlert, error)
 	SetOperationLogin(id string, l *oauth.HostLogin) error
 	PushOAuthFiles(ctx context.Context, scope, service string) error
 }

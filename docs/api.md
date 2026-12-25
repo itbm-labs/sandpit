@@ -1542,8 +1542,9 @@ These are the alert kinds:
 | Kind | Meaning |
 | --- | --- |
 | `credential-misuse` | Sandpit blocked a request that sent a credential to a host outside its binding. |
-| `git-hook-restored` | Sandpit put back a Git hook that changed. |
-| `git-config` | The Git guard found a dangerous Git setting, or it cannot watch a Git folder. |
+| `git-hook-restored` | Sandpit removed or restored a Git hook. |
+| `git-config` | The Git guard found or removed a dangerous Git setting, or it cannot watch a Git folder. |
+| `host-file` | A file in the workspace changed that can run code on the host, for example `.vscode/tasks.json`. |
 | `hard-link` | A file in the workspace has more than one hard link. |
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
 | `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. |

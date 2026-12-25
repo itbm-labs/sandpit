@@ -910,6 +910,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		warnings = append(warnings, w)
 	}
 	warnings = append(warnings, m.kitStorageRemoved(ctx, sb)...)
+	warnings = append(warnings, m.guardWarnings(sb)...)
 	m.kitRemoved(e)
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {

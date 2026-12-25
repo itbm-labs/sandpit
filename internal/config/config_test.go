@@ -247,6 +247,28 @@ func TestCloneKeys(t *testing.T) {
 	}
 }
 
+// Both keys of guard are on by default.
+func TestGuardKeys(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":                       true,
+		"guard:\n":               true,
+		"guard:\n  KEY: ~\n":     true,
+		"guard:\n  KEY: true\n":  true,
+		"guard:\n  KEY: false\n": false,
+	} {
+		for key, get := range map[string]func(Settings) bool{"revert_git_config": Settings.GuardRevertGitConfig, "host_files": Settings.GuardHostFiles} {
+			in := strings.ReplaceAll(in, "KEY", key)
+			p := filepath.Join(t.TempDir(), "settings.yaml")
+			if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := Load(p); err != nil || get(s) != want {
+				t.Errorf("%q: %v %v, want %v", in, get(s), err, want)
+			}
+		}
+	}
+}
+
 // A reload applies a new ssh_agent.socket at once, and keeps the old
 // settings when the new file has an error.
 func TestReloadNewKeys(t *testing.T) {

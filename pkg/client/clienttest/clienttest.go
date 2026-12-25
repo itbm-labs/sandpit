@@ -78,6 +78,12 @@ type Server struct {
 	// CloneCheck, if set, changes the sandbox of a clone check. When it
 	// returns a text, the check fails with it.
 	CloneCheck func(sb *api.Sandbox) (failure string)
+	// GuardAlerts are the alerts of the workspace guards, the newest first,
+	// and GuardDiffs their changes by ID. NewGuardAlerts are the IDs that the
+	// next check of the guards returns.
+	GuardAlerts    []api.GuardAlert
+	GuardDiffs     map[string]string
+	NewGuardAlerts []string
 	// OnCreate, if set, changes the sandbox of a create request that the fake
 	// accepted, for example its copied files.
 	OnCreate func(req api.SandboxCreate, sb *api.Sandbox)

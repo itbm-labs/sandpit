@@ -76,6 +76,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		out.CopiedFiles = &api.CopiedFiles{Count: c.Count, Names: append([]string{}, c.Names...)}
 	}
 	out.SharedWith = slicePtr(sb.SharedWith)
+	out.Guard = apiGuardInfo(sb.Guard)
 	if sb.Mode == sandbox.ModeReview {
 		out.Review = apiReviewInfo(sb.Review)
 	}

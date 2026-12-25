@@ -538,6 +538,22 @@ func (m *manager) checkSandboxGuards(ctx context.Context, key string) ([]GuardAl
 	return out, nil
 }
 
+// guardWarnings returns the texts of the alerts that no client showed yet, for
+// the remove of a sandbox: after it, no client can ask for the new ones.
+func (m *manager) guardWarnings(sb *Sandbox) []string {
+	const limit = 5
+	var out []string
+	list := m.guards.TakeUnseen(sb.ID)
+	for i, a := range list {
+		if i == limit {
+			out = append(out, fmt.Sprintf("%d more alerts of the workspace guards. To see them, run: sandpit guard ls %s", len(list)-limit, sb.Name))
+			break
+		}
+		out = append(out, strings.TrimSpace(a.Message+" "+guardHint(&a)))
+	}
+	return out
+}
+
 // subIDs reads the subordinate IDs of the user one time.
 func (m *manager) subIDs() (userns.Plan, error) {
 	m.subIDOnce.Do(func() { m.subIDPlan, m.subIDErr = userns.NewPlan() })

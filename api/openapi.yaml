@@ -91,6 +91,7 @@ tags:
   - name: remote
   - name: mcp
   - name: org
+  - name: guard
 security:
   - {}
   - token: []
@@ -408,6 +409,125 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Sandbox"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/guard/check:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [guard]
+      operationId: checkSandboxGuards
+      x-sandpit-scope: run
+      summary: Compare the files that run on the host, and give the new alerts of a sandbox.
+      description: |
+        Compares the files of the workspace that run programs on the host with
+        the start of the session, for example `.vscode/tasks.json`. The answer
+        has the open alerts of the sandbox that no earlier call of this
+        operation returned: also those of the Git hooks and of the Git config.
+        The command line shows them at the end of an agent session.
+
+        The daemon does the same check when the sandbox stops, so the
+        operation also works for a stopped sandbox.
+      responses:
+        "200":
+          description: The alerts, the oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/GuardAlert"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/guard/alerts:
+    get:
+      tags: [guard]
+      operationId: listGuardAlerts
+      x-sandpit-scope: read
+      summary: List the alerts of the workspace guards.
+      description: |
+        The guards tell when a sandbox changes something that can run code on
+        the host: a Git hook, a value in the Git config that runs a program,
+        or a file such as `.vscode/tasks.json`. For a hook or a value that
+        Sandpit removed, the alert has a copy. The alerts with a copy stay
+        when you remove the sandbox.
+      parameters:
+        - name: sandbox
+          in: query
+          description: Show only the alerts of this sandbox (ID or name). The name of a removed sandbox also works.
+          schema: {type: string}
+        - name: closed
+          in: query
+          description: Also show the alerts that you accepted or restored. The daemon deletes them after 30 days.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The alerts, the newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/GuardAlert"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/guard/alerts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/GuardAlertID"
+    get:
+      tags: [guard]
+      operationId: getGuardAlert
+      x-sandpit-scope: run
+      summary: Show an alert of the workspace guards with its change.
+      responses:
+        "200":
+          description: The alert.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GuardChange"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [guard]
+      operationId: deleteGuardAlert
+      x-sandpit-scope: admin
+      summary: Delete an alert of the workspace guards and its copy.
+      responses:
+        "204":
+          description: The alert is deleted.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/guard/alerts/{id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/GuardAlertID"
+    post:
+      tags: [guard]
+      operationId: restoreGuardAlert
+      x-sandpit-scope: admin
+      summary: Put the copy of an alert back.
+      description: |
+        Writes the Git hook or the Git config value that Sandpit removed
+        again, and the Git guards then trust it. For a file such as
+        `.vscode/tasks.json`, it writes the content of the start of the
+        session, or removes a file that was not there.
+
+        When another file is in the place, the daemon keeps it as the copy of
+        a closed alert with the action `replaced`. An alert with no copy
+        (`restorable` is false) gives `conflict`.
+      responses:
+        "200":
+          description: The alert, with the state `restored`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GuardAlert"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/guard/alerts/{id}/accept:
+    parameters:
+      - $ref: "#/components/parameters/GuardAlertID"
+    post:
+      tags: [guard]
+      operationId: acceptGuardAlert
+      x-sandpit-scope: admin
+      summary: Close an alert, and accept the files as they are now.
+      responses:
+        "200":
+          description: The alert, with the state `accepted`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GuardAlert"}
         default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/diff:
     parameters:
@@ -2381,6 +2501,12 @@ components:
         request with no token. The remote socket and the TLS listener need
         a token on each request.
   parameters:
+    GuardAlertID:
+      name: id
+      in: path
+      required: true
+      description: The ID of the alert.
+      schema: {type: string}
     SandboxID:
       name: id
       in: path
@@ -2737,6 +2863,82 @@ components:
           maxItems: 20
           description: The paths of the first files, relative to the top folder of the repository.
           items: {type: string}
+    GuardInfo:
+      type: object
+      readOnly: true
+      required: [open, alerts]
+      description: The open alerts of the workspace guards for this sandbox. Not set when there is none.
+      properties:
+        open:
+          type: integer
+          minimum: 0
+          description: The number of the open alerts.
+        alerts:
+          type: array
+          maxItems: 20
+          description: The newest open alerts, at most 20, the newest first.
+          items: {$ref: "#/components/schemas/GuardAlert"}
+    GuardAlert:
+      type: object
+      required: [id, sandbox_id, sandbox, kind, action, message, state, restorable, first_at, last_at, count]
+      description: |
+        An alert of a workspace guard. The names of files come from the
+        sandbox, so they are untrusted. No field has a value of the Git
+        config.
+      properties:
+        id: {type: string, description: "The ID of the alert, for example `g-1a2b3c4d`."}
+        sandbox_id: {type: string}
+        sandbox: {type: string, description: The name of the sandbox. The sandbox can be removed.}
+        kind:
+          type: string
+          description: |
+            The kind of the alert, as in the `alert` event:
+            `git-hook-restored`, `git-config` or `host-file`. A later version
+            can have more.
+        action:
+          type: string
+          description: |
+            What Sandpit did: `removed` (it removed a new file or value),
+            `restored` (it wrote the earlier file or value again), `moved` (it
+            moved the file to `moved_to`), `found` (the change is still
+            there), `failed` (it could not verify the file) or `replaced` (you
+            restored an alert, and this is the file that was there).
+        path: {type: string, description: The path of the file on the host.}
+        key: {type: string, description: The key in the Git config.}
+        parts:
+          type: array
+          description: The parts of the file that changed, for example `scripts.postinstall`.
+          items: {type: string}
+        message: {type: string, description: What happened.}
+        writer:
+          type: string
+          description: |
+            Who wrote the file: `sandbox` or `host`. Not set when Sandpit does
+            not know it. A file of the agent has your user ID, as a file of
+            your own programs.
+        state:
+          type: string
+          description: "`open`, `accepted` or `restored`."
+        restorable: {type: boolean, description: True when Sandpit has a copy that a restore can write.}
+        copy: {type: string, description: The path of the copy on the host. Not set for a symbolic link and for a file that was not there.}
+        moved_to: {type: string, description: The path where Sandpit moved the file because it could not make a copy.}
+        command: {type: string, description: "The command that undoes the action of Sandpit or that removes the change, for example `sandpit guard restore g-1a2b3c4d`."}
+        first_at: {type: string, format: date-time}
+        last_at: {type: string, format: date-time}
+        count: {type: integer, minimum: 1, description: How often the same change came.}
+    GuardChange:
+      type: object
+      required: [alert, diff]
+      properties:
+        alert: {$ref: "#/components/schemas/GuardAlert"}
+        diff:
+          type: string
+          description: |
+            The change as a unified diff, cut at about 256 KiB. For a file
+            that is still there, it is the change since the start of the
+            session. For a file or a value that Sandpit removed, it has the
+            removed text as new lines. It can have secrets of the Git config.
+            Empty when Sandpit has no text.
     CloneBranch:
       type: object
       required: [name, commit]
@@ -2815,6 +3017,7 @@ components:
             the workspace of this sandbox. Not set when there is none. For
             parallel agents, use the mode `clone` or `worktree`.
           items: {type: string}
+        guard: {$ref: "#/components/schemas/GuardInfo"}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
         display:
           $ref: "#/components/schemas/DisplaySize"
