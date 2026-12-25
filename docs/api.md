@@ -1511,7 +1511,9 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
-the approval: `network`, `ssh-sign`, `browser` or `kit`.
+the approval: `network`, `ssh-sign`, `browser` or `kit`. The
+`approval.requested` event of an approval always comes before its
+`approval.resolved` event.
 
 These are the alert kinds:
 
