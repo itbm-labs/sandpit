@@ -403,6 +403,10 @@ func TestBuilderHint(t *testing.T) {
 	}{
 		{name: "the same command", hint: func(n string) string { return daemonHint + n },
 			want: "Run the command again. Use --keep to keep the builder sandbox and look for the cause."},
+		{name: "no flag", job: buildJob{noKeepFlag: true}, hint: func(n string) string { return daemonHint + n }, want: "Run the command again."},
+		{name: "another command", job: buildJob{noKeepFlag: true, keepCmd: []string{"sandpit", "kit", "build", "--keep", "./a kit"}},
+			hint: func(n string) string { return daemonHint + n },
+			want: "Run the command again. To keep the builder sandbox and look for the cause, run: sandpit kit build --keep './a kit'"},
 		{name: "keep", job: buildJob{keep: true}, hint: func(n string) string { return daemonHint + n }, want: daemonHint + "NAME"},
 		{name: "the remove fails", hint: func(n string) string { return daemonHint + n }, lost: true, want: daemonHint + "NAME"},
 		{name: "another hint", hint: func(string) string { return "Free some disk space." }, want: "Free some disk space."},

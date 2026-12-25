@@ -448,7 +448,7 @@ func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op
 	}
 	for i, r := range resp.Kit {
 		if r.Exit != 0 {
-			return newError(CodeInternal, "Look at the output of the hook in the sandbox, or check the kit.",
+			return newError(CodeInternal, "Sandpit does not show the output of a hook. To see it, run the command of the hook with sandpit exec in a sandbox without the kit. Then correct the kit or its arguments.",
 				"sandbox %s: hook %d of the kit %s ended with the exit code %d", sb.Name, i+1, cleanText(hooks[i].Kit, 512), r.Exit)
 		}
 	}

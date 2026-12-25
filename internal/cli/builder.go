@@ -74,6 +74,11 @@ type buildJob struct {
 	// normalised form.
 	tag, want string
 	keep      bool
+	// noKeepFlag tells that the command of the user has no flag --keep, for
+	// example run --kit DIR. keepCmd is then the command that does the same
+	// build with --keep, or nil when there is none.
+	noKeepFlag bool
+	keepCmd    []string
 	// cache is the key of the build cache that the build uses (projectCache),
 	// or "" for a new builder sandbox with no cache.
 	cache string
@@ -110,6 +115,12 @@ func randomHex(n int) string {
 func (j buildJob) keepHint() string {
 	if j.keep {
 		return ""
+	}
+	if j.noKeepFlag {
+		if len(j.keepCmd) == 0 {
+			return ""
+		}
+		return " To keep the builder sandbox and look for the cause, run: " + shellQuote(j.keepCmd)
 	}
 	return " Use --keep to keep the builder sandbox and look for the cause."
 }

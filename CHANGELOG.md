@@ -97,7 +97,8 @@ Sandboxes and workspaces:
   `--deny-network` of `run` and `create`.
 - Environment files (`sandpit.yaml`), with the values of one person in
   `sandpit.local.yaml`, arguments, kits and a JSON schema for editors.
-  `sandpit init` writes the first file, and `sandpit env exec` and `env logs`
+  `sandpit init` writes the first file, with a template that has the languages
+  of the project. `sandpit env exec` and `env logs`
   work with one sandbox of the file. An `env up` that failed in the setup
   continues at the line that failed.
 - Dev containers: `sandpit run --devcontainer` makes a sandbox with the

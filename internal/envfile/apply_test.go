@@ -547,7 +547,7 @@ func TestApplyRequiredSecret(t *testing.T) {
 	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    secrets: {require: [github]}\n  api:\n    agent: codex\n    mode: mountless\n")
 	e.recorder(t)
 	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
-	if err == nil || !strings.Contains(err.Error(), "web: the required secrets github do not exist") {
+	if err == nil || !strings.Contains(err.Error(), "web: the required secrets github do not exist; set each one with: sandpit secret set github") {
 		t.Fatalf("Apply: %v", err)
 	}
 	// Apply continues with the next entry.
@@ -654,9 +654,13 @@ func TestApplyRecreateSecrets(t *testing.T) {
 	e.srv.Lock()
 	e.srv.Secrets["dev/tok"] = api.Secret{Scope: "dev", Name: "tok", Kind: api.SecretKindCustom, Hosts: &[]string{"a.example"}, Env: &[]string{"TOK"}, Store: ptr("file")}
 	e.srv.Unlock()
-	// With no answer, the sandbox stays.
-	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true}); !errors.Is(err, ErrNeedInput) {
+	// With no answer, the sandbox stays, and the result has its state.
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true})
+	if !errors.Is(err, ErrNeedInput) {
 		t.Fatalf("Apply: %v", err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultFailed || ri.Name != "dev" || ri.State == "" || ri.Sandbox == nil {
+		t.Errorf("result %+v", ri)
 	}
 	if n := len(e.srv.RequestsTo("DELETE", "/v1/sandboxes/dev")); n != 0 {
 		t.Fatalf("%d removals", n)
@@ -664,7 +668,7 @@ func TestApplyRecreateSecrets(t *testing.T) {
 	// The removal removes the secrets of the scope, so Apply asks for
 	// the value of each custom secret before it.
 	pr := &fakePrompter{value: secretValue}
-	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true, Prompter: pr})
+	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true, Prompter: pr})
 	if err != nil || res.Items[0].Action != ResultRecreated {
 		t.Fatalf("Apply = %+v, %v", res, err)
 	}

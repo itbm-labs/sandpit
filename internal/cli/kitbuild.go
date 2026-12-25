@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -117,6 +118,23 @@ type kitBuildOpts struct {
 	base    string
 	keep    bool
 	noCache bool
+	// noKeepFlag and keepCmd are the ones of the buildJob.
+	noKeepFlag bool
+	keepCmd    []string
+}
+
+// setKeepCmd sets keepCmd for a build of the kit src by a command with no flag
+// --keep. The argument values are private, so the command has only their
+// names.
+func (o *kitBuildOpts) setKeepCmd(src string) {
+	o.noKeepFlag, o.keepCmd = true, []string{"sandpit", "kit", "build", "--keep"}
+	if o.base != "" {
+		o.keepCmd = append(o.keepCmd, "--base", oneLine(o.base))
+	}
+	for _, name := range slices.Sorted(maps.Keys(o.args)) {
+		o.keepCmd = append(o.keepCmd, "--arg", name+"=VALUE")
+	}
+	o.keepCmd = append(o.keepCmd, oneLine(src))
 }
 
 // builtKit is the result of a kit build.
@@ -359,12 +377,14 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 		storage, cache = kitSetStorage, projectCache(cacheDockerNative, project[0], project[1:]...)
 	}
 	job := buildJob{
-		base:  o.base,
-		tag:   ref,
-		want:  ref,
-		keep:  o.keep,
-		cache: cache,
-		tool:  "docker buildx build",
+		base:       o.base,
+		tag:        ref,
+		want:       ref,
+		keep:       o.keep,
+		cache:      cache,
+		tool:       "docker buildx build",
+		noKeepFlag: o.noKeepFlag,
+		keepCmd:    o.keepCmd,
 		prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
 			if err := a.prepareBuilder(ctx, c, name, "mkdir", "-p", "/work"); err != nil {
 				return nil, err
@@ -787,6 +807,7 @@ func (a *app) folderKit(cmd *cobra.Command, k api.KitRefArgs) (api.KitRefArgs, e
 			rest[name] = v
 		}
 	}
+	o.setKeepCmd(k.Ref)
 	res, err := a.buildKit(cmd, o)
 	if err != nil {
 		return k, err

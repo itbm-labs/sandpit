@@ -5027,6 +5027,9 @@ The new file does not open the network. The hosts that the package managers
 use are in a comment, and you decide about them. Ports get only the loopback
 address of this computer.
 
+For Go, PHP, Ruby, Java and Rust, the file selects the base template full,
+because the default template does not have these languages.
+
 Examine the file, change it, and then run sandpit env up.
 
 Init does not replace a file that exists. To replace it, use --force. To see

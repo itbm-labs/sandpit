@@ -3,8 +3,10 @@ package envfile
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/devcontainer"
 )
 
@@ -36,7 +39,9 @@ type Found struct {
 	// project, or "".
 	Devcontainer string
 
-	hosts   []string
+	hosts []string
+	// full are the languages that only the base template full has.
+	full    []string
 	setup   []string
 	shadows []string
 	ports   []int
@@ -85,40 +90,64 @@ func (f *Found) tool(name string, hosts []string, setup ...string) {
 	}
 }
 
+// fullTool is tool for a language that only the base template full has. With
+// another template, the setup lines of the language fail.
+func (f *Found) fullTool(language, name string, hosts []string, setup ...string) {
+	f.tool(name, hosts, setup...)
+	f.full = append(f.full, language)
+}
+
 // Look looks at the project in the folder dir. It reads only the names and the
 // content of known files, and runs nothing.
 func Look(dir string) *Found {
 	f := &Found{}
 	f.node(dir)
 	if firstFile(dir, "go.mod") != "" {
-		f.tool("Go", []string{"proxy.golang.org", "sum.golang.org"}, "go mod download")
+		f.fullTool("Go", "Go", []string{"proxy.golang.org", "sum.golang.org"}, "go mod download")
 	}
 	pypi := []string{"pypi.org", "files.pythonhosted.org"}
+	// A shadow makes an empty .venv on the host when there is none. Poetry and
+	// Pipenv on the host then no longer use their environment, which is in the
+	// home folder. So .venv gets a shadow only when it is there, or when the
+	// project keeps its environment in it.
+	fi, err := os.Lstat(filepath.Join(dir, ".venv"))
+	noVenv := errors.Is(err, fs.ErrNotExist)
+	venv := err == nil && fi.IsDir()
 	switch {
 	case firstFile(dir, "uv.lock") != "":
 		f.tool("Python (uv)", pypi, "uv sync")
+		venv = venv || noVenv
 	case firstFile(dir, "poetry.lock") != "":
-		f.tool("Python (Poetry)", pypi, "poetry install")
+		// The templates have no Poetry. "uv tool run" finds the program also
+		// when the folder of the uv tools is not in the PATH.
+		f.tool("Python (Poetry)", pypi, "uv tool install poetry", "uv tool run poetry install")
+		venv = venv || noVenv && strings.Contains(string(projectFile(dir, "poetry.toml")), "in-project")
 	case firstFile(dir, "requirements.txt") != "":
 		f.tool("Python (pip)", pypi, "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
+		venv = venv || noVenv
 	case firstFile(dir, "pyproject.toml", "setup.py", "Pipfile") != "":
 		f.tool("Python", pypi)
 	}
+	if venv && firstFile(dir, "uv.lock", "poetry.lock", "requirements.txt", "pyproject.toml", "setup.py", "Pipfile") != "" {
+		// The programs in the virtual environment of the host do not run in the
+		// sandbox, and a setup line can replace them.
+		f.shadows = append(f.shadows, ".venv")
+	}
 	if firstFile(dir, "Cargo.toml") != "" {
-		f.tool("Rust (Cargo)", []string{"index.crates.io", "static.crates.io"}, "cargo fetch")
+		f.fullTool("Rust", "Rust (Cargo)", []string{"index.crates.io", "static.crates.io"}, "cargo fetch")
 	}
 	if firstFile(dir, "Gemfile") != "" {
-		f.tool("Ruby (Bundler)", []string{"rubygems.org"}, "bundle install")
+		f.fullTool("Ruby", "Ruby (Bundler)", []string{"rubygems.org"}, "bundle install")
 	}
 	if firstFile(dir, "composer.json") != "" {
-		f.tool("PHP (Composer)", []string{"repo.packagist.org", "api.github.com"}, "composer install")
+		f.fullTool("PHP", "PHP (Composer)", []string{"repo.packagist.org", "api.github.com"}, "composer install")
 	}
 	maven := []string{"repo.maven.apache.org"}
 	switch {
 	case firstFile(dir, "pom.xml") != "":
-		f.tool("Java (Maven)", maven)
+		f.fullTool("Java", "Java (Maven)", maven)
 	case firstFile(dir, "build.gradle", "build.gradle.kts") != "":
-		f.tool("Java (Gradle)", append(maven, "plugins.gradle.org", "services.gradle.org"))
+		f.fullTool("Java", "Java (Gradle)", append(maven, "plugins.gradle.org", "services.gradle.org"))
 	}
 	f.composeFile(dir)
 	if p, err := devcontainer.Find(dir); err == nil {
@@ -131,6 +160,10 @@ func Look(dir string) *Found {
 	return f
 }
 
+// packageVersionRe is the form of a version of a package manager. An agent can
+// write package.json, so no other text goes into a setup line.
+var packageVersionRe = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-[0-9A-Za-z.-]{1,64})?$`)
+
 // node looks for a Node.js project and its package manager.
 func (f *Found) node(dir string) {
 	b := projectFile(dir, "package.json")
@@ -141,24 +174,52 @@ func (f *Found) node(dir string) {
 		PackageManager string `json:"packageManager"`
 	}
 	_ = json.Unmarshal(b, &pkg)
-	manager, _, _ := strings.Cut(pkg.PackageManager, "@")
-	install := map[string]string{"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --immutable", "bun": "bun install --frozen-lockfile"}
-	if install[manager] == "" {
-		manager = map[string]string{"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun"}[firstFile(dir, "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb")]
+	manager, version, _ := strings.Cut(pkg.PackageManager, "@")
+	// A hash can come after the version.
+	version, _, _ = strings.Cut(version, "+")
+	if !slices.Contains([]string{"npm", "pnpm", "yarn", "bun"}, manager) {
+		manager, version = map[string]string{"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun"}[firstFile(dir, "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb")], ""
 	}
-	line := install[manager]
-	if manager == "" {
-		manager, line = "npm", "npm ci"
+	if !packageVersionRe.MatchString(version) {
+		version = ""
+	}
+	// The templates have only npm, so the setup installs another package
+	// manager first.
+	global := func(pkg string) string {
+		if version != "" {
+			pkg += "@" + version
+		}
+		return "npm install -g " + pkg
+	}
+	var lines []string
+	switch manager {
+	case "pnpm":
+		lines = []string{global("pnpm"), "pnpm install --frozen-lockfile"}
+	case "bun":
+		lines = []string{global("bun"), "bun install --frozen-lockfile"}
+	case "yarn":
+		// The npm package yarn has only the versions 1.
+		if version != "" && !strings.HasPrefix(version, "1.") || version == "" && firstFile(dir, ".yarnrc.yml") != "" {
+			lines = []string{global("@yarnpkg/cli-dist"), "yarn install --immutable"}
+		} else {
+			lines = []string{global("yarn"), "yarn install --frozen-lockfile"}
+		}
+	default:
+		manager, lines = "npm", []string{"npm ci"}
 		if firstFile(dir, "package-lock.json", "npm-shrinkwrap.json") == "" {
-			line = "npm install"
+			lines = []string{"npm install"}
 		}
 	}
 	hosts := []string{"registry.npmjs.org"}
 	if manager == "yarn" {
 		hosts = append(hosts, "registry.yarnpkg.com")
 	}
-	f.tool("Node.js ("+manager+")", hosts, line)
+	f.tool("Node.js ("+manager+")", hosts, lines...)
 	f.shadows = append(f.shadows, "node_modules")
+	if manager == "pnpm" {
+		// pnpm puts its store on the file system of the project.
+		f.shadows = append(f.shadows, ".pnpm-store")
+	}
 }
 
 var composePortRe = regexp.MustCompile(`^(?:[0-9.]+:)?([0-9]{1,5}):([0-9]{1,5})(?:/tcp)?$`)
@@ -227,17 +288,31 @@ func (f *Found) Draft(agent string) []byte {
 	line("sandboxes:")
 	line("  dev:")
 	line("    agent: %s", agent)
+	services := func() {
+		line("    # %s (%s).", f.compose, strings.Join(f.Services, ", "))
+		line("    # Start the services with: sandpit env exec dev -- docker compose up -d")
+	}
+	// An agent of the user has its own template.
+	_, builtin := agents.Lookup(agent)
 	switch {
 	case f.Devcontainer != "":
 		line("")
 		line("    # The project has %s. It gives the image, the", f.Devcontainer)
 		line("    # variables, the ports and the commands of the sandbox.")
 		line("    devcontainer: true")
-	case f.compose != "":
+	case len(f.full) > 0 && builtin:
+		line("")
+		line("    # The template full has the tools for %s. The default template", strings.Join(f.full, ", "))
+		line("    # does not have them, and is smaller.")
+		if f.compose != "" {
+			line("    # The template full also has a Docker Engine in the sandbox, for")
+			services()
+		}
+		line("    template: full")
+	case f.compose != "" && builtin:
 		line("")
 		line("    # The template docker has a Docker Engine in the sandbox, for")
-		line("    # %s (%s).", f.compose, strings.Join(f.Services, ", "))
-		line("    # Start the services with: sandpit env exec dev -- docker compose up -d")
+		services()
 		line("    template: docker")
 	}
 	if len(f.shadows) > 0 {
