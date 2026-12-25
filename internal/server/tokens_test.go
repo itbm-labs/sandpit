@@ -393,6 +393,9 @@ func TestWorktreeInRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	lbase2 := link("base2", base2)
+	// The .git file of a linked worktree has a path with a link.
+	viagit := filepath.Join(repo+".worktrees", "viagit")
+	writeTestFile(t, filepath.Join(viagit, ".git"), "gitdir: "+filepath.Join(lrepo, ".git", "worktrees", "feat")+"\n")
 	// A part of the branch name is a link out of the root.
 	if err := os.Symlink(far, filepath.Join(repo+".worktrees", "out")); err != nil {
 		t.Fatal(err)
@@ -412,6 +415,7 @@ func TestWorktreeInRoots(t *testing.T) {
 		{"workspace not in the root as given", []string{lbase}, repo, "new", false},
 		{"link to the workspace not in a root", []string{base}, lrepo, "new", false},
 		{"Git records a path with a link", []string{base}, repo, "vialink", true},
+		{"Git records a path with a link in a linked worktree", []string{base}, viagit, "new", true},
 		{"Git records a link out of the root", []string{base, links}, repo, "escape", false},
 		{"Git records a broken link", []string{base, links}, repo, "dangling", false},
 		{"worktrees folder is a link out of the root", []string{lbase2}, filepath.Join(lbase2, "repo"), "new", false},
