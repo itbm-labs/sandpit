@@ -1347,3 +1347,39 @@ func FuzzCleanLogTail(f *testing.F) {
 		}
 	})
 }
+
+// TestRemoveKeepsData checks that a remove that cannot remove the runtime
+// folder keeps the data folder: with it, the next start of the daemon finds
+// the sandbox.
+func TestRemoveKeepsData(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove each folder")
+	}
+	d := testDriver(t)
+	spec := testSpec(t, d)
+	stuck := filepath.Join(spec.RuntimeDir, "stuck")
+	for _, p := range []string{spec.DataDir, filepath.Join(stuck, "folder")} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(stuck, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })
+	if err := d.Remove(context.Background(), testID); err == nil {
+		t.Error("the remove gives no error")
+	}
+	if _, err := os.Stat(spec.DataDir); err != nil {
+		t.Errorf("the data folder went first: %v", err)
+	}
+	if err := os.Chmod(stuck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Remove(context.Background(), testID); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(spec.DataDir); err == nil {
+		t.Error("the data folder stays")
+	}
+}
