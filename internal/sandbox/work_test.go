@@ -421,6 +421,39 @@ func TestCollectAndImportWork(t *testing.T) {
 	}
 }
 
+// A saved work never undoes the newer work of its sandbox on the same branch.
+func TestImportWorkAfterNewerWork(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	sb := workBox(te, d, repo)
+	c1 := agentCommit(t, d.dir, "b.txt", "new\n", "add b")
+	var pack bytes.Buffer
+	var w Work
+	if err := te.m.CollectWork(bg, "cl", WorkRequest{}, func(got *Work, p, _ func(context.Context, io.Writer) error) error {
+		w = *got
+		return p(bg, &pack)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data := pack.Bytes()
+	if _, err := te.m.ImportWork(bg, sb.ID, w, bytes.NewReader(data), "pick/one"); err != nil {
+		t.Fatal(err)
+	}
+	c2 := agentCommit(t, d.dir, "b.txt", "newer\n", "change b")
+	te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", Branch: "pick/one"}))
+	res, err := te.m.ImportWork(bg, sb.ID, w, bytes.NewReader(data), "pick/one")
+	if err != nil || res.Created || res.Moved || res.Commit != c2 || subjects(res) != "change b, add b" || rev(t, repo, "pick/one") != c2 {
+		t.Errorf("import of the older work %+v: %v", res, err)
+	}
+
+	// The sandbox went back to an older commit: the branch gets its files.
+	runGitT(t, d.dir, "reset", "-q", "--hard", c1)
+	back := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", Branch: "pick/one"})).Branch
+	if !back.Moved || back.CommitCount != 3 || back.Commits[1].ID != c2 {
+		t.Errorf("branch of the older commit %+v", back)
+	}
+}
+
 func TestBranchOfReview(t *testing.T) {
 	te := newTestEnv(t)
 	repo := gitRepo(t, "proj")

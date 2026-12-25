@@ -182,9 +182,10 @@ func (m *Manager) CollectWork(ctx context.Context, key string, req WorkRequest, 
 
 // ImportWork makes a branch from the pack of an earlier CollectWork. pack
 // can be nil when the host repository has the commit. sandbox is the ID of
-// the sandbox of the work. The sandbox can be gone.
+// the sandbox of the work. The sandbox can be gone. A branch of this sandbox
+// that has the commit and newer work stays as it is.
 func (m *Manager) ImportWork(ctx context.Context, sandbox string, w Work, pack io.Reader, branch string) (*BranchResult, error) {
-	res, err := m.impl.placeWork(ctx, sandbox, w, branch, func(ctx context.Context, store *workspace.ObjectStore) error {
+	res, err := m.impl.placeWork(ctx, sandbox, w, branch, true, func(ctx context.Context, store *workspace.ObjectStore) error {
 		if pack == nil {
 			return errors.New("there is no pack")
 		}
@@ -291,7 +292,7 @@ func (m *manager) makeBranch(_ context.Context, req BranchRequest) (*Operation, 
 				branch = r.branch
 			}
 			progress("making the branch " + branch)
-			if res, err = m.placeWork(ctx, sb.ID, *r.work, branch, func(ctx context.Context, store *workspace.ObjectStore) error {
+			if res, err = m.placeWork(ctx, sb.ID, *r.work, branch, false, func(ctx context.Context, store *workspace.ObjectStore) error {
 				return copyPack(ctx, r, store)
 			}); err != nil {
 				return nil, nil, err
@@ -1176,7 +1177,9 @@ func (m *manager) writeWork(ctx context.Context, r *workRun, tree *workspace.Tre
 
 // placeWork adds the objects of the work to the host repository, and makes or
 // moves the branch. add adds the objects that the repository does not have.
-func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branch string, add func(context.Context, *workspace.ObjectStore) error) (*BranchResult, error) {
+// saved tells that the work is from an earlier CollectWork, so the branch can
+// have newer work of the sandbox.
+func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branch string, saved bool, add func(context.Context, *workspace.ObjectStore) error) (*BranchResult, error) {
 	repo := w.Repository
 	if !workspace.ValidBranch(branch) || !workspace.ValidObjectID(w.Commit) || !workspace.ValidObjectID(w.Base) {
 		return nil, errInvalid("Give another name.", "%q is not a valid name for a Git branch", cleanText(branch, 200))
@@ -1225,9 +1228,19 @@ func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branc
 				return nil, newError(CodeConflict, "Give another name with --branch, or delete the branch: git branch -D "+branch,
 					"the branch %s of %s has commits that are not from this sandbox", branch, cleanText(repo, 400))
 			}
-			next, err := m.joinWork(ctx, store, w, old.Commit)
-			if err != nil {
-				return nil, errWork(ctx, "make a commit", repo, err)
+			next := old.Commit
+			has := false
+			if saved {
+				// A commit with the files of the saved work would undo the
+				// newer work.
+				if has, err = store.IsAncestor(ctx, w.Commit, old.Commit); err != nil {
+					return nil, errWork(ctx, "compare the commits", repo, err)
+				}
+			}
+			if !has {
+				if next, err = m.joinWork(ctx, store, w, old.Commit); err != nil {
+					return nil, errWork(ctx, "make a commit", repo, err)
+				}
 			}
 			res.Commit = next
 			if err := res.list(ctx, store); err != nil {
