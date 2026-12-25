@@ -989,7 +989,11 @@ func TestStreamLimitCount(t *testing.T) {
 	_ = first
 	time.Sleep(100 * time.Millisecond)
 	for i := 0; i < 5; i++ {
-		c := h.open(ipSSH + ":22")
+		dst := ipSSH + ":22"
+		if i == 4 {
+			dst = ipAllowed + ":443"
+		}
+		c := h.open(dst)
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 		_, _ = c.Read(make([]byte, 1))
 	}
@@ -1002,6 +1006,16 @@ func TestStreamLimitCount(t *testing.T) {
 				t.Fatalf("reason %q", r.Reason)
 			}
 			total += n
+			// The first record is for one stream, and the next one for the
+			// others: they have more than one destination.
+			switch {
+			case n == 1 && (r.Count != 0 || r.IP != ipSSH):
+				t.Fatalf("record %+v", r)
+			case n > 1 && (r.Count != n || r.Since.IsZero()):
+				t.Fatalf("summary %+v", r)
+			case n == 4 && (r.Host != audit.ManyHosts || r.IP != "" || r.Port != 0):
+				t.Fatalf("summary %+v", r)
+			}
 		}
 		if total == 5 {
 			return

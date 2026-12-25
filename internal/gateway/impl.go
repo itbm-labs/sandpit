@@ -148,9 +148,16 @@ type sbState struct {
 
 	dropMu    sync.Mutex
 	lastDrop  time.Time
-	dropped   int
-	dropHdr   helperproto.StreamHeader
+	dropped   drops
 	dropTimer *time.Timer
+}
+
+// drops counts the streams over the limit that no record has yet.
+type drops struct {
+	n     int
+	since time.Time // the time of the first one
+	hdr   helperproto.StreamHeader
+	many  bool // the streams are for more than one destination
 }
 
 func newGateway(opts Options) (*Gateway, error) {
@@ -311,9 +318,15 @@ var dropGap = time.Minute
 // count of the streams that the gateway closed after the last record.
 func (g *gw) dropStream(sb *Sandbox, st *sbState, h helperproto.StreamHeader) {
 	st.dropMu.Lock()
-	st.dropped++
-	st.dropHdr = h
 	now := time.Now()
+	d := &st.dropped
+	if d.n == 0 {
+		d.since = now
+	} else if d.hdr.Dst != h.Dst {
+		d.many = true
+	}
+	d.n++
+	d.hdr = h
 	if wait := dropGap - now.Sub(st.lastDrop); wait > 0 {
 		if st.dropTimer == nil {
 			st.dropTimer = time.AfterFunc(wait, func() { g.flushDrops(sb, st) })
@@ -321,11 +334,11 @@ func (g *gw) dropStream(sb *Sandbox, st *sbState, h helperproto.StreamHeader) {
 		st.dropMu.Unlock()
 		return
 	}
-	n := st.dropped
-	st.dropped = 0
+	rec := *d
+	*d = drops{}
 	st.lastDrop = now
 	st.dropMu.Unlock()
-	g.writeDrop(sb, h, n)
+	g.writeDrop(sb, rec)
 }
 
 // flushDrops writes the record of the streams that the gateway closed and
@@ -336,32 +349,39 @@ func (g *gw) flushDrops(sb *Sandbox, st *sbState) {
 		st.dropTimer.Stop()
 		st.dropTimer = nil
 	}
-	n, h := st.dropped, st.dropHdr
-	st.dropped = 0
-	if n > 0 {
+	d := st.dropped
+	st.dropped = drops{}
+	if d.n > 0 {
 		st.lastDrop = time.Now()
 	}
 	st.dropMu.Unlock()
-	if n > 0 {
-		g.writeDrop(sb, h, n)
+	if d.n > 0 {
+		g.writeDrop(sb, d)
 	}
 }
 
-func (g *gw) writeDrop(sb *Sandbox, h helperproto.StreamHeader, n int) {
+func (g *gw) writeDrop(sb *Sandbox, d drops) {
 	pt := audit.PathTCP
-	if h.Type == helperproto.TypeDNS {
+	if d.hdr.Type == helperproto.TypeDNS {
 		pt = audit.PathDNS
 	}
-	g.audit(audit.Record{
+	r := audit.Record{
 		Sandbox:  sb.Name,
-		IP:       addrString(h.Dst.Addr()),
-		Port:     h.Dst.Port(),
+		IP:       addrString(d.hdr.Dst.Addr()),
+		Port:     d.hdr.Dst.Port(),
 		PathType: pt,
 		Decision: string(policy.Deny),
 		RuleID:   ruleStreamLimit,
-		Reason:   fmt.Sprintf("The sandbox has %d open connections, the limit. The gateway closed %d new connections.", streamLimit, n),
-	})
-	g.log.Warn("gateway: stream limit reached", "sandbox", sb.Name, "dropped", n)
+		Reason:   fmt.Sprintf("The sandbox has %d open connections, the limit. The gateway closed %d new connections.", streamLimit, d.n),
+	}
+	if d.n > 1 {
+		r.Count, r.Since = d.n, d.since.UTC()
+	}
+	if d.many {
+		r.Host, r.IP, r.Port = audit.ManyHosts, "", 0
+	}
+	g.audit(r)
+	g.log.Warn("gateway: stream limit reached", "sandbox", sb.Name, "dropped", d.n)
 }
 
 func (g *gw) handleStream(ctx context.Context, sb *Sandbox, h helperproto.StreamHeader, conn net.Conn) {
