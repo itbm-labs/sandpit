@@ -31,6 +31,10 @@ const (
 	// time, so that a client that does not end its builds cannot fill the
 	// host.
 	maxBuilders = 64
+	// maxKeptBuilders limits the kept builders of all build caches. Each
+	// project has its own one, so without a limit the builders of old
+	// projects collect until the size limit.
+	maxKeptBuilders = 16
 )
 
 var (
@@ -42,11 +46,11 @@ var (
 
 // BuilderRequest makes a create request the request for a builder sandbox.
 type BuilderRequest struct {
-	// Cache is the key of the build cache, for example "docker": 1 to 32
-	// lower-case letters, digits and hyphens. The builders with the same
-	// key, template and backend share a cache, so use one key for each
-	// setup of the Docker Engine. Empty means no cache: the builder goes
-	// at the end of the build.
+	// Cache is the key of the build cache: 1 to 32 lower-case letters,
+	// digits and hyphens. The builders with the same key, template and
+	// backend share a cache, and a build can change it for the next one. So
+	// use one key for each project and each setup of the Docker Engine.
+	// Empty means no cache: the builder goes at the end of the build.
 	Cache string
 	// Lease is the ID of the lease, 16 to 64 lower-case hex digits. The
 	// client makes it from random bytes. RenewLease and ReleaseBuilder need
@@ -575,7 +579,7 @@ func (m *manager) idleBuilders() []*entry {
 // trimBuildCache removes the kept builders whose template is not in the
 // store with the same digest any more, and then the builders with the
 // oldest use until the build cache is not larger than
-// templates.build_cache_size.
+// templates.build_cache_size and has at most maxKeptBuilders builders.
 func (m *manager) trimBuildCache() {
 	m.trimMu.Lock()
 	defer m.trimMu.Unlock()
@@ -607,11 +611,19 @@ func (m *manager) trimBuildCache() {
 		list = append(list, kept{e, size})
 		total += size
 	}
-	for _, k := range list {
-		if total <= max || m.ctx.Err() != nil {
+	for i, k := range list {
+		why := ""
+		switch {
+		case m.ctx.Err() != nil:
+			return
+		case total > max:
+			why = fmt.Sprintf("the build cache is larger than %s", formatSize(max))
+		case len(list)-i > maxKeptBuilders:
+			why = fmt.Sprintf("the build cache has more than %d builder sandboxes", maxKeptBuilders)
+		default:
 			return
 		}
-		m.dropBuilder(k.e, fmt.Sprintf("the build cache is larger than %s", formatSize(max)))
+		m.dropBuilder(k.e, why)
 		total -= k.size
 	}
 }

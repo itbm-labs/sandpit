@@ -145,8 +145,8 @@ Specification. The frontend builds the content recipe, checks the kit and
 adds the descriptor to the image. A set (kind: set) gets the kits that it
 names and becomes one workload or mixin kit. Then build copies the kit out
 to this computer and sends it to the kit store of the daemon. The daemon
-keeps the builder sandbox with the build cache for the next build (see
-sandpit template cache). The builder sandbox uses the network policy of the
+keeps the builder sandbox with the build cache for the next build of DIR
+(see sandpit template cache). The builder sandbox uses the network policy of the
 host, so the policy must allow Docker Hub (for the frontend) and the
 registries of the images that the kit uses.
 
@@ -331,9 +331,9 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 		}
 	}
 
-	storage, cache := "", cacheDocker
+	storage, cache := "", projectCache(cacheDocker, src.Dir)
 	if src.Kind() == spec.KindSet {
-		storage, cache = kitSetStorage, cacheDockerNative
+		storage, cache = kitSetStorage, projectCache(cacheDockerNative, src.Dir)
 	}
 	job := buildJob{
 		base:  o.base,

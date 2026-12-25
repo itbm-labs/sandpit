@@ -320,7 +320,9 @@
 // backend gets it. While a build uses it, a second build gets a temporary
 // builder. The kept builders go when their template changes, when they do
 // not start, and the one with the oldest use goes first when all together
-// are larger than templates.build_cache_size (0 keeps no builder).
+// are larger than templates.build_cache_size (0 keeps no builder), or when
+// there are more than maxKeptBuilders. The CLI uses one key for each project,
+// because a build can change the cache for the next build.
 // PruneBuildCache removes them all. DiskUsage does not count the builders,
 // BuildCacheUsage does.
 //

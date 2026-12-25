@@ -523,12 +523,19 @@ To make a template from the changes on the disk of a sandbox, use
 
 `sandpit template build` and `sandpit kit build` run each build in a builder
 sandbox. At the end of a build, the daemon stops the builder sandbox and
-keeps its disk, which has the build cache of Docker. The next build starts
-the same builder sandbox, so a step that did not change does not run again.
+keeps its disk, which has the build cache of Docker. The next build of the
+same project starts the same builder sandbox, so a step that did not change
+does not run again.
 
-- Each base template (`--base`) has its own builder sandbox. The kits of the
-  kind `set` have a builder sandbox of their own, because they use another
-  storage driver.
+- Each project has its own builder sandbox and its own build cache. The
+  project is the CONTEXT folder of `template build` or the folder of the kit.
+  A Dockerfile outside CONTEXT is also part of the project. So the
+  Dockerfile of one project cannot change the layers or the `RUN` cache
+  mounts that a build of another project uses.
+- Each base template (`--base`) of a project also has its own builder
+  sandbox.
+- A build with [`--secret`](#give-a-secret-to-a-build) does not use the build
+  cache.
 - Two builds at the same time do not share a builder sandbox. The second
   build gets a temporary one, which starts with no cache and goes at the end.
 - A `FROM` image that is a template on the host needs no download. The
@@ -537,7 +544,8 @@ the same builder sandbox, so a step that did not change does not run again.
   `FROM --platform=...` always uses the registries.
 - [`templates.build_cache_size`](configuration.md#keys) limits the size. The
   default is `20GiB`. When the cache is too large, the daemon removes the
-  builder sandbox with the oldest use first. `0` turns the build cache off.
+  builder sandbox with the oldest use first. It keeps at most 16 builder
+  sandboxes. `0` turns the build cache off.
 - When you pull a new image for the base template, the next build starts with
   a new builder sandbox.
 
@@ -545,9 +553,9 @@ The builder sandboxes are not in `sandpit ls`. To see them, use
 `sandpit template cache ls` or `sandpit ls -a`. `sandpit template cache prune`
 removes them, and `sandpit reset` also does.
 
-All your builds share the build cache. A Dockerfile from a source that you
-do not trust can put bad data into it. Before and after such a build, run
-`sandpit template cache prune`.
+The builds of one project share its build cache. When a Dockerfile of the
+project had a change that you do not trust, run
+`sandpit template cache prune` before the next build.
 
 The CLI tells the daemon each 15 seconds that its build still runs. When the
 CLI stops with no clean end, for example after `kill -9` or a lost

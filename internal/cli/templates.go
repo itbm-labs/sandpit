@@ -766,7 +766,7 @@ on a remote host. The image then goes from the server to this computer
 and back.
 
 The daemon keeps the builder sandbox with the build cache, and the next
-build uses it. --no-cache runs each step again. To see and to remove the
+build of the same CONTEXT uses it. --no-cache runs each step again. To see and to remove the
 build cache, use sandpit template cache. A FROM image that is a template on
 the host needs no download. --pull looks for a new one in the registry.
 
@@ -863,10 +863,15 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 		return err
 	}
 	secrets.warnShort(a)
-	cache := cacheDocker
-	if len(secrets) > 0 {
+	relFile, err := filepath.Rel(ctxDir, dockerfile)
+	inContext := err == nil && filepath.IsLocal(relFile)
+	cache := projectCache(cacheDocker, ctxDir)
+	switch {
+	case len(secrets) > 0:
 		// See buildsecrets.go: the cache could keep a value.
 		cache = ""
+	case !inContext:
+		cache = projectCache(cacheDocker, ctxDir, dockerfile)
 	}
 
 	c, err := a.client()
@@ -897,8 +902,8 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 				return nil, fmt.Errorf("copy the build context: %w", err)
 			}
 			guestDockerfile := ""
-			if rel, err := filepath.Rel(ctxDir, dockerfile); err == nil && filepath.IsLocal(rel) {
-				guestDockerfile = path.Join("/work", filepath.ToSlash(rel))
+			if inContext {
+				guestDockerfile = path.Join("/work", filepath.ToSlash(relFile))
 			} else {
 				if err := a.sendTar(ctx, c, name, dockerfile, "Dockerfile", "/tmp/sandpit-build"); err != nil {
 					return nil, fmt.Errorf("copy the Dockerfile: %w", err)

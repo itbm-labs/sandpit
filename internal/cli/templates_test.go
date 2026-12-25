@@ -101,7 +101,7 @@ func TestTemplateBuild(t *testing.T) {
 		create.Name != nil || create.Workspace != nil || bc == nil {
 		t.Fatalf("builder body = %+v", create)
 	}
-	if *bc.Cache != "docker" || !*bc.LocalImages || bc.LeaseSeconds != 60 || len(bc.LeaseId) != 32 {
+	if !strings.HasPrefix(*bc.Cache, "docker-") || !*bc.LocalImages || bc.LeaseSeconds != 60 || len(bc.LeaseId) != 32 {
 		t.Errorf("builder = %+v", bc)
 	}
 	name := builderName(t, h)

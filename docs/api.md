@@ -1263,12 +1263,14 @@ cache. `sandpit template build` and `sandpit kit build` use it.
 
    ```json
    {"agent": "shell", "template": "ghcr.io/itbm-labs/sandpit/base:1",
-    "builder": {"cache": "docker", "lease_id": "<32 random hex digits>",
+    "builder": {"cache": "docker-my-app", "lease_id": "<32 random hex digits>",
                 "lease_seconds": 60, "local_images": true}}
    ```
 
    `cache` is the key of the build cache. The daemon gives a builder sandbox
    that it kept for the same key, template and backend, or makes a new one.
+   A build can change the cache for the next build with the same key, so use
+   one key for each project.
    With no `cache`, the builder goes at the end. With `local_images`, the
    registry mirror serves the templates of the host. The error reason
    `builder_lost` tells that the kept builder does not start: send the

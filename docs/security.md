@@ -333,10 +333,10 @@ These rules also apply to a builder sandbox:
   template from a private registry. The network policy does not stop this,
   because the image comes from the host and no request leaves it. To keep a
   template out of a build, remove it with `sandpit template rm` first.
-- The builds of `sandpit template build` and `sandpit kit build` share a
-  [build cache](templates.md#the-build-cache). A Dockerfile that you do not
-  trust can change the cache for the next build. Remove the cache with
-  `sandpit template cache prune` before and after such a build.
+- Each project has its own [build cache](templates.md#the-build-cache) in its
+  own builder sandbox, so a Dockerfile cannot change the cache of another
+  project. It can change the cache for the next build of the same project.
+  To remove the cache, use `sandpit template cache prune`.
 - The value of `--secret` stays in the memory of the builder sandbox. A step
   can write the value to a layer, so a build with `--secret` does not use the
   build cache, and its builder sandbox goes at the end of the build. A step

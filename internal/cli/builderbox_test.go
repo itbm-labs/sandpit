@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +58,30 @@ func TestTemplateBuildCache(t *testing.T) {
 	}
 	if leases[0] == leases[1] || !local[0] || local[1] {
 		t.Errorf("leases %q, local images %v", leases, local)
+	}
+}
+
+// The build of another project gets another builder sandbox: the cache
+// mounts of the first project must not go into its template.
+func TestTemplateBuildCacheOfProject(t *testing.T) {
+	h := newHarness(t)
+	buildSetup(t, h)
+	other := h.workspace("other")
+	if err := os.WriteFile(filepath.Join(other, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun(0, "template", "build", "app")
+	h.mustRun(0, "template", "build", "other")
+	h.mustRun(0, "template", "build", "-f", "other/Dockerfile", "app")
+	h.mustRun(0, "template", "build", "app")
+	rel := h.srv.BuilderReleases()
+	if len(rel) != 4 || rel[0] == rel[1] || rel[2] == rel[0] || rel[2] == rel[1] || rel[3] != rel[0] {
+		t.Errorf("releases %+v, want one builder for each project", rel)
+	}
+	key := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	a, b := projectCache(cacheDockerNative, "/a", "b"), projectCache(cacheDockerNative, "/ab")
+	if !key.MatchString(a) || a == b || a != projectCache(cacheDockerNative, "/a", "b") {
+		t.Errorf("keys %q and %q", a, b)
 	}
 }
 

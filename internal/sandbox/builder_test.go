@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -345,6 +346,28 @@ func TestBuildCacheLimit(t *testing.T) {
 	eventually(t, "the remove of the oldest builder", func() bool { return !te.has(ids[0]) })
 	if !te.has(ids[1]) || !te.has(ids[2]) {
 		t.Error("the trim removed too much")
+	}
+}
+
+// TestBuildCacheCount checks that the builders of old projects go also when
+// the cache is not large.
+func TestBuildCacheCount(t *testing.T) {
+	te := newTestEnv(t)
+	var ids []string
+	for i := range maxKeptBuilders + 1 {
+		req := te.builderReq(1)
+		req.Builder.Cache = fmt.Sprintf("docker-%d", i)
+		sb := te.create(req)
+		te.endBuild(sb, 1)
+		ids = append(ids, sb.ID)
+		time.Sleep(2 * time.Millisecond) // another UsedAt
+	}
+	eventually(t, "the remove of the oldest builder", func() bool { return !te.has(ids[0]) })
+	te.mi.trimBuildCache()
+	for _, id := range ids[1:] {
+		if !te.has(id) {
+			t.Error("the trim removed too much")
+		}
 	}
 }
 

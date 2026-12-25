@@ -9,7 +9,7 @@ import (
 
 func TestTemplateCacheCommands(t *testing.T) {
 	h := newHarness(t)
-	buildSetup(t, h)
+	_, dir := buildSetup(t, h)
 	h.mustRun(0, "template", "cache", "ls")
 	if strings.Count(h.out(), "\n") != 1 {
 		t.Errorf("an empty cache: %q", h.out())
@@ -17,7 +17,7 @@ func TestTemplateCacheCommands(t *testing.T) {
 	h.mustRun(0, "template", "build", "app")
 	name := builderName(t, h)
 	h.mustRun(0, "template", "cache", "ls")
-	if !strings.Contains(h.out(), name+"   docker   "+defaultBaseTemplate+"   gvisor    no ") {
+	if !strings.Contains(h.out(), name+"   "+projectCache(cacheDocker, dir)+"   "+defaultBaseTemplate+"   gvisor    no ") {
 		t.Errorf("ls: %q", h.out())
 	}
 	// An ordinary list does not have the builder.

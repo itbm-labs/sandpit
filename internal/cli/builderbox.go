@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -23,8 +25,8 @@ import (
 // lost connection to a remote host.
 //
 // With a cache key, the daemon keeps the builder after the build, and the
-// next build with the same key and base template gets it, with the build
-// cache of its Docker Engine. See the section Builder sandboxes of the
+// next build of the same project with the same base template gets it, with
+// the build cache of its Docker Engine. See the section Builder sandboxes of the
 // package sandbox.
 
 const (
@@ -39,14 +41,31 @@ const (
 	builderEndTimeout = 2 * time.Minute
 )
 
-// The keys of the build caches. The builders with the same key share their
-// Docker data, so each storage driver has its own key.
+// The first parts of the keys of the build caches (projectCache). Each
+// storage driver has its own one.
 const (
-	// cacheDocker is the cache of template build and kit build.
+	// cacheDocker is for template build and kit build.
 	cacheDocker = "docker"
-	// cacheDockerNative is the cache of the kit sets (kitSetStorage).
+	// cacheDockerNative is for the kit sets (kitSetStorage).
 	cacheDockerNative = "docker-native"
 )
+
+// projectCache returns the key of the build cache for the builds of the
+// project in the host folder dir. extra names other host files that the
+// build reads.
+//
+// The builders with the same key share all their Docker data: the layers,
+// and the cache mounts of RUN steps, whose content no key of BuildKit
+// covers. An agent in direct mode can change the Dockerfile of its
+// workspace. So each project has its own builder, and a build cannot change
+// the files that a build of another project uses.
+func projectCache(kind, dir string, extra ...string) string {
+	h := sha256.New()
+	for _, p := range append([]string{dir}, extra...) {
+		fmt.Fprintf(h, "%d:%s", len(p), p)
+	}
+	return kind + "-" + hex.EncodeToString(h.Sum(nil)[:8])
+}
 
 // reasonBuilderLost is the reason of the error of a create that got a kept
 // builder sandbox that does not start. The daemon removed it.

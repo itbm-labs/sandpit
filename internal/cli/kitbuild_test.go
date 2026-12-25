@@ -438,10 +438,10 @@ kits:
 	if len(builds) != 2 {
 		t.Errorf("%d builds, want 2", len(builds))
 	}
-	// A set has a build cache of its own, because of the storage driver.
+	// The cache of a set has another key, because of the storage driver.
 	var create api.SandboxCreate
 	h.body("POST", "/v1/sandboxes", &create)
-	if create.Builder == nil || *create.Builder.Cache != cacheDockerNative || *create.Builder.LocalImages {
+	if create.Builder == nil || *create.Builder.Cache != projectCache(cacheDockerNative, dir) || *create.Builder.LocalImages {
 		t.Errorf("builder %+v", create.Builder)
 	}
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {

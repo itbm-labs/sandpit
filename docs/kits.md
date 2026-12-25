@@ -305,7 +305,7 @@ The builder sandbox:
   for the frontend `docker/sandbox-kit:3.0.0-m.14`, and the registries of
   the images of the kit.
 - gets none of your credentials.
-- stays on the host with the build cache, and the next kit build uses it. See
+- stays on the host with the build cache, and the next build of the kit uses it. See
   [The build cache](templates.md#the-build-cache). `--no-cache` runs each step
   again. `--keep` gives you the builder sandbox as an ordinary sandbox, so
   that you can look for errors.
