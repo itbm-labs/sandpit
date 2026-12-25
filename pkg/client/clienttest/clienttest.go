@@ -158,6 +158,8 @@ type Server struct {
 	logins loginState
 	// checkpoints holds the checkpoints (checkpoints.go).
 	checkpoints checkpointState
+	// packageCaches are the package caches (caches.go).
+	packageCaches []api.PackageCache
 
 	// DropEventsAfter closes an event stream after this number of events,
 	// once for each value. Zero turns it off.
@@ -674,6 +676,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	s.createMCPOptions(&req, &sb)
+	createCacheOptions(&req, &sb)
 	if e := s.createDisplayOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)
 		return
@@ -1470,6 +1473,14 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	if !s.NoMirror {
 		du.MirrorBytes = ptr(s.MirrorBytes)
 		du.TotalBytes += s.MirrorBytes
+	}
+	if len(s.packageCaches) > 0 {
+		n := int64(0)
+		for _, c := range s.packageCaches {
+			n += deref(c.SizeBytes)
+		}
+		du.PackageCacheBytes = &n
+		du.TotalBytes += n
 	}
 	writeJSON(w, http.StatusOK, du)
 }

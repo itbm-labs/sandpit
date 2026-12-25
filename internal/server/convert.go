@@ -82,6 +82,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	out.Checkpoints = ptrIf(sb.Checkpoints)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
+	fillSandboxCaches(&out, sb)
 	return out
 }
 

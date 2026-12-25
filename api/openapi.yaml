@@ -2029,6 +2029,43 @@ paths:
         "204":
           description: The volume is removed.
         default: {$ref: "#/components/responses/Error"}
+  /v1/caches:
+    get:
+      tags: [system]
+      operationId: listPackageCaches
+      x-sandpit-scope: read
+      summary: List the package caches.
+      description: |
+        A package cache keeps the downloads of a package manager on the
+        host, and sandboxes share it (see `caches` in the create request).
+        It stays when you remove its sandboxes. The daemon reads each file
+        name to find the size, so this call can take some seconds.
+      responses:
+        "200":
+          description: The package caches, sorted by project and name.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackageCacheList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/caches/{cache}:
+    parameters:
+      - name: cache
+        in: path
+        required: true
+        description: The ID of the package cache.
+        schema: {type: string}
+    delete:
+      tags: [system]
+      operationId: removePackageCache
+      x-sandpit-scope: run
+      summary: Remove a package cache and its files.
+      description: |
+        A cache that a running sandbox uses gives `conflict`. A stopped
+        sandbox that has the cache gets an empty one at its next start.
+      responses:
+        "204":
+          description: The package cache is removed.
+        default: {$ref: "#/components/responses/Error"}
   /v1/tokens:
     get:
       tags: [remote]
@@ -2657,6 +2694,17 @@ components:
           type: array
           description: Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
           items: {type: string}
+        caches:
+          type: array
+          description: |
+            The package managers that keep their downloads in a cache on the
+            host. The caches are fixed at create. A sandbox with kits cannot
+            have package caches. Each sandbox that shares a cache can change
+            its files, so code in one sandbox can change a package that
+            another sandbox uses.
+          items: {$ref: "#/components/schemas/PackageCacheName"}
+        cache_scope:
+          $ref: "#/components/schemas/PackageCacheScope"
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
         display:
           $ref: "#/components/schemas/DisplaySize"
@@ -2832,11 +2880,69 @@ components:
         kit: {$ref: "#/components/schemas/SandboxKitSummary"}
         helper: {$ref: "#/components/schemas/SandboxHelper"}
         forked_from: {$ref: "#/components/schemas/ForkSource"}
+        caches: {$ref: "#/components/schemas/SandboxCaches"}
         checkpoints:
           type: integer
           minimum: 0
           readOnly: true
           description: The number of checkpoints of the sandbox. Not set for none.
+    PackageCacheName:
+      type: string
+      description: |
+        A package manager. Only one running sandbox can use a cache of
+        `cargo`, `maven` or `gradle` at the same time.
+      enum: [npm, pip, uv, go, cargo, maven, gradle]
+      x-enum-varnames: [PackageCacheNpm, PackageCachePip, PackageCacheUv, PackageCacheGo, PackageCacheCargo, PackageCacheMaven, PackageCacheGradle]
+    PackageCacheScope:
+      type: string
+      description: |
+        The sandboxes that share a package cache. `project` (the default):
+        the sandboxes of the same workspace folder or of the same Git
+        repository with its worktrees. `all`: each sandbox with this scope.
+      enum: [project, all]
+      x-enum-varnames: [PackageCacheScopeProject, PackageCacheScopeAll]
+    SandboxCaches:
+      type: object
+      description: The package caches of a sandbox. Not set for none.
+      required: [names, scope]
+      properties:
+        names:
+          type: array
+          items: {$ref: "#/components/schemas/PackageCacheName"}
+        scope: {$ref: "#/components/schemas/PackageCacheScope"}
+        project: {type: string, description: The host folder of the project. Only in the scope `project`.}
+        skipped:
+          type: array
+          description: The caches that the last start did not give to the sandbox. `warnings` has the same information as text.
+          items:
+            type: object
+            required: [name, reason]
+            properties:
+              name: {$ref: "#/components/schemas/PackageCacheName"}
+              reason: {type: string}
+    PackageCache:
+      type: object
+      required: [id, name, scope, in_use, sandboxes, created_at, used_at]
+      properties:
+        id: {type: string, description: "The ID, for example `npm-0123456789abcdef`."}
+        name: {$ref: "#/components/schemas/PackageCacheName"}
+        scope: {$ref: "#/components/schemas/PackageCacheScope"}
+        project: {type: string, description: The host folder of the project. Only in the scope `project`.}
+        size_bytes: {type: integer, format: int64, description: The size of the files. Not set when the daemon cannot find it.}
+        in_use: {type: boolean, description: A running sandbox uses the cache.}
+        sandboxes:
+          type: array
+          description: The names of the sandboxes that have the cache.
+          items: {type: string}
+        created_at: {type: string, format: date-time}
+        used_at: {type: string, format: date-time, description: The time of the last start of a sandbox with the cache.}
+    PackageCacheList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/PackageCache"}
     TemplateRef:
       type: object
       required: [ref]
@@ -3604,6 +3710,10 @@ components:
           type: integer
           format: int64
           description: The size of the cache of the registry mirror. `total_bytes` includes it.
+        package_cache_bytes:
+          type: integer
+          format: int64
+          description: The size of the package caches. `total_bytes` includes it.
         total_bytes: {type: integer, format: int64}
     ReviewSide:
       type: object
