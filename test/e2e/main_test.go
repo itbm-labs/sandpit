@@ -62,6 +62,9 @@
 //   - SANDPIT_E2E_AGENT_TEMPLATES: the templates of the agent smoke tests,
 //     as AGENT=REF items with commas between them. A smoke test skips
 //     when its agent is not in the list.
+//   - SANDPIT_E2E_BASE_TEMPLATES: the base templates of TestBaseTemplates,
+//     as NAME=REF items with commas between them. The names are slim,
+//     docker and full.
 //   - SANDPIT_TEST_REQUIRE_IPV6: when it is set (to a value that is not
 //     empty), a host with no IPv6 makes a test of IPv6 fail and not skip.
 //

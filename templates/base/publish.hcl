@@ -9,9 +9,10 @@
 #
 # The layers use zstd. For the same files, a zstd layer is smaller than a
 # gzip layer, and the daemon unpacks it faster. Level 15 selects the best
-# compression of BuildKit, as each level from 9 does. force-compression also compresses the layer of the Debian image
-# again, which Docker Hub has with gzip. Docker Engine 23 and later, containerd,
-# Podman and Sandpit can read the images.
+# compression of BuildKit, as each level from 9 does. force-compression also
+# compresses the layer of the Debian image again, which Docker Hub has with
+# gzip. Docker Engine 23 and later, containerd, Podman and Sandpit can read
+# the images.
 
 variable "REGISTRY" {
   default = "ghcr.io/itbm-labs/sandpit"

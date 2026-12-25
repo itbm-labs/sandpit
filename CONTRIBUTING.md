@@ -350,6 +350,7 @@ These variables change the end-to-end tests:
 | `SANDPIT_E2E_DOCKER_TEMPLATE` | The template of the Docker Engine tests. The default is `docker:29.10.1-dind`, pinned by digest. |
 | `SANDPIT_E2E_GIT_TEMPLATE` | The template of the clone mode tests. It must have Git. The default is `alpine/git:v2.54.1`, pinned by digest. |
 | `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. |
+| `SANDPIT_E2E_BASE_TEMPLATES` | The base templates of `TestBaseTemplates`, as `NAME=REF` items with commas between them. The names are `slim`, `docker` and `full`. For example: `slim=docker-archive:/tmp/base-slim.tar`. The test of a name that is not in the list skips. |
 | `SANDPIT_E2E_SSHD` | The `sshd` program of the tests over SSH, for example `/usr/sbin/sshd`. Each test starts its own `sshd` as the test user on 127.0.0.1, with its own keys and configuration. The tests also need `ssh` in `PATH`. Without the variable, they skip. |
 | `SANDPIT_E2E_MOTO` | `1` or the URL of a moto server, for `TestCredentialHelperAWS`. With `1`, the test starts `moto_server` from `PATH`. The test also needs the AWS CLI (`aws`) in `PATH`. Without the variable, the test skips. |
 | `SANDPIT_E2E_ORG` | Set it to `1` to run the tests of the organisation policy. They need a test build of `bin/` (`GOFLAGS=-tags=e2e make build`), because only a test build reads `SANDPIT_ORG_POLICY_DIR`. As a normal user, they also need `SANDPIT_E2E_ORG_BUNDLES`. |
@@ -556,6 +557,7 @@ phase 2. Some tests need more than a gVisor host. The variables of
 | Terminal user interface | `internal/tui`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
 | SDKs for TypeScript and Python | `sdk/typescript` and `sdk/python` (`make sdk-test`), `test/sdkfake` | `TestSDKTypeScript`, `TestSDKPython`, `TestSDKTypeScriptSSH`, `TestSDKPythonSSH`. They need npm and Python, and the tests over SSH need `SANDPIT_E2E_SSHD`. |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Base templates | `templates`, `internal/templates`, `internal/templates/basedigests`, `internal/sandbox`, `internal/config`, `internal/cli` | `TestBaseTemplates` with `SANDPIT_E2E_BASE_TEMPLATES` |
 | Desktop app | `desktop/internal/services`, `desktop/internal/opener`, `desktop/internal/approvalui`, and the front end in `desktop/frontend` | `TestDesktopKits`, `TestDesktopOrgPolicy` |
 
 These are the fuzz targets of the features in the table:
@@ -857,9 +859,10 @@ commit SHAs.
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
 | `e2e-vz.yml` | End-to-end tests (vz) | A maintainer starts it by hand (`workflow_dispatch`). It runs the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on a self-hosted runner with the labels `self-hosted`, `macOS` and `ARM64`. At the end, it stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. It never runs for a pull request. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](#benchmarks). |
-| `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
-| `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the template and shows a warning. |
-| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image, or on a base template that it builds itself when the base job pushed no image. It pushes no image. |
+| `templates.yml` | Build all templates | Pull requests only: builds the three base templates and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
+| `templates.yml` | Test the base templates | On all events: builds the base templates for amd64 to Docker archives, and runs `TestBaseTemplates` on them. |
+| `templates.yml` | Build base | On `main`, each week and on a manual run, after the test of the base templates: builds, pushes and signs the base templates. The summary of the run shows their sizes. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the templates and shows a warning. |
+| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new slim image, or on a slim image that it builds itself when the base job pushed no image. It pushes no image. |
 | `templates.yml` | Check the pinned checksums | Pull requests only: `make agent-pins AGENT_PINS_FLAGS=-check`. |
 | `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive. It compares the image with the layer that the daemon makes (`TestDockerfileImage`), and runs `TestAgentSmoke` and `TestAgentOAuth` on the image. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
@@ -917,9 +920,9 @@ These repository variables and secrets turn on jobs or give them keys:
 | Name | Kind | Use |
 | --- | --- | --- |
 | `SANDPIT_AGENTS_LATEST` | Variable | `true` turns on `agents-latest.yml`. |
-| `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base template to `TEMPLATE_REGISTRY`. The workflow does not use it when the registry is in `ghcr.io/<owner of the repository>`. |
+| `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base templates to `TEMPLATE_REGISTRY`. The workflow does not use it when the registry is in `ghcr.io/<owner of the repository>`. |
 | `GHCR_USER` | Variable | The user name of `GHCR_TOKEN`. The workflow uses it only with that token. |
-| `TEMPLATE_REGISTRY` | Variable | The registry of the base template. The default is `ghcr.io/itbm-labs/sandpit`. |
+| `TEMPLATE_REGISTRY` | Variable | The registry of the base templates. The default is `ghcr.io/itbm-labs/sandpit`. |
 | `SANDPIT_CI_KITS` | Variable | `true` turns on the jobs of `kits.yml`. |
 | `SANDPIT_HELPERS_LATEST` | Variable | `true` turns on `helpers-latest.yml`. |
 | `SANDPIT_OCSF_DRIFT` | Variable | `true` turns on `ocsf-drift.yml`. |
@@ -1171,7 +1174,7 @@ By making a contribution to this project, I certify that:
 ## Releases
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has eleven jobs:
+(`.github/workflows/release.yml`) has twelve jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
@@ -1228,6 +1231,11 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     `latest`.
 11. Python packages (`sdk-pypi`): after the GitHub release, the job
     publishes the wheel and the source archive of `sandpit-sdk` to PyPI.
+12. Digests of the base templates (`base-digests`): before the builds, the
+    job runs `make base-digests` and checks the cosign signature of each
+    image. The builds pin the base templates to these digests with
+    `-ldflags -X`. When the registry does not have all the base templates,
+    the job shows a warning, and the release has no pins.
 
 The jobs 9 to 11 are off. The repository variable
 `SANDPIT_RELEASE_SDK=true` turns them on. The jobs use trusted publishing,
@@ -1273,8 +1281,11 @@ artefacts in a folder (see the top of `.goreleaser.yaml`), then run:
 $ SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off goreleaser release --snapshot --clean --skip=publish,sign
 ```
 
-The base template in `templates/base` goes to `ghcr.io/itbm-labs/sandpit`. CI
-builds it again each week and signs it with cosign. CI builds the agent templates
+`templates/base` makes the three base templates `base:1-slim`,
+`base:1-docker` and `base:1` in `ghcr.io/itbm-labs/sandpit`. CI builds them
+again each week and signs them with cosign. Each build also has a tag with
+its date, for example `base:1-20261224-slim`. Do not delete these images from
+the registry: the releases pin them by digest. CI builds the agent templates
 only to check their Dockerfiles. The Sandpit binaries embed the agent
 folders and `templates/docker-bake.hcl` (the Go package in `templates/`),
 and Sandpit builds each agent template on the computer of the user. A

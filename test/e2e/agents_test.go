@@ -944,7 +944,7 @@ func (sec *smokeSecrets) redact(s string) string {
 // proxy and that it accepts the placeholder. At the end, the test checks
 // that no log or record has a fake secret.
 func TestAgentSmoke(t *testing.T) {
-	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
+	m, err := parseTemplateRefs(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
 	if err != nil {
 		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
 	}

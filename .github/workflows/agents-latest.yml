@@ -130,7 +130,7 @@ jobs:
       # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
       PLATFORMS: linux/amd64
     steps:
-      # The base image is large. Remove tools that the job does not use, to
+      # The images are large. Remove tools that the job does not use, to
       # get disk space for the build cache, the archive and the test daemon.
       - name: Free disk space
         run: |
@@ -189,7 +189,7 @@ jobs:
           echo "${ASSET}: SHA-256 ${sha}" >> "$GITHUB_STEP_SUMMARY"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Bake builds the base target and then the agent target on it, with
+      # Bake builds the base-slim target and then the agent target on it, with
       # the latest version of the agent. The Dockerfile stops the build if
       # it installs another version. The docker output writes the agent
       # image to a Docker archive, and does not load it into Docker. Bake
