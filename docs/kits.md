@@ -163,6 +163,7 @@ The builder sandbox:
 - uses the network policy of the host. The policy must allow Docker Hub
   for the frontend `docker/sandbox-kit:3.0.0-m.14`, and the registries of
   the images of the kit.
+- gets none of your credentials.
 - goes at the end of the build. `--keep` keeps it, so that you can look
   for errors.
 

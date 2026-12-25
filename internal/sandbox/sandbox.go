@@ -494,6 +494,10 @@ type Sandbox struct {
 	// guest no MCP gateway entry and no MCP gateway variables. The create
 	// sets it (CreateRequest.NoMCP), and it does not change after that.
 	NoMCP bool `json:"no_mcp,omitempty"`
+	// NoCredentials gives the sandbox no binding for the services of its
+	// agent and for the custom secrets. The create sets it
+	// (CreateRequest.NoCredentials), and it does not change after that.
+	NoCredentials bool `json:"no_credentials,omitempty"`
 	// Kit is the kit part of a sandbox with kits (kits.go), or nil. The
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
@@ -574,6 +578,9 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// NoCredentials gives the new sandbox no credential services and no
+	// custom secrets (Sandbox.NoCredentials).
+	NoCredentials bool
 
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
@@ -68,6 +69,13 @@ type buildJob struct {
 	finish func(ctx context.Context, c *client.Client, archive string) (*api.Operation, error)
 }
 
+// isUnknownField tells if err is the answer of a daemon that does not know
+// the field name of a request body.
+func isUnknownField(err error, name string) bool {
+	var ae *client.Error
+	return errors.As(err, &ae) && ae.Code == client.CodeInvalid && strings.Contains(ae.Message, `unknown field "`+name+`"`)
+}
+
 func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
@@ -81,9 +89,18 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 	name := "sandpit-build-" + randomHex(3)
 	mode := api.Mountless
 	base := j.base
-	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true)}
+	// A RUN step has no placeholder, but the gateway adds a secret also to
+	// a request with no placeholder. A build must not use the secrets of
+	// the user in this way, so the builder sandbox gets no credentials.
+	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true), Credentials: ptr(false)}
 	a.infof("Making the builder sandbox %s from %s...", name, clean(base))
 	op, err := c.CreateSandbox(ctx, req)
+	if isUnknownField(err, "credentials") {
+		// A daemon of an earlier version. Its builds run with the
+		// credentials, as before.
+		req.Credentials = nil
+		op, err = c.CreateSandbox(ctx, req)
+	}
 	if err != nil {
 		return nil, err
 	}

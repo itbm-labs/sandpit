@@ -162,3 +162,52 @@ func TestCustomSecretsNoStore(t *testing.T) {
 	}
 	te.mustOp(te.m.Remove(context.Background(), sb.ID, true))
 }
+
+// TestCreateNoCredentials checks a sandbox with no credentials, as the
+// builder sandboxes of template build: no start gives it a binding for a
+// service of its agent or for a custom secret.
+func TestCreateNoCredentials(t *testing.T) {
+	store, err := credentials.OpenCustomStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.CustomSecrets = store })
+	put := func(name, env string) {
+		t.Helper()
+		if _, err := store.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: name, Host: name + ".example.com", Env: []string{env}, Prefix: credentials.DefaultCustomPrefix}); err != nil {
+			t.Fatal(err)
+		}
+		if err := te.sec.Set(secrets.ScopeGlobal, name, []byte("REALREALREALREAL1234")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := te.sec.Set(secrets.ScopeGlobal, "github", []byte("ghp_REALREALREALREALREALREAL")); err != nil {
+		t.Fatal(err)
+	}
+	put("jira", "JIRA_TOKEN")
+
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "nocreds"), NoCredentials: true})
+	check := func(when string) {
+		t.Helper()
+		te.mustOp(te.m.Start(context.Background(), sb.ID))
+		if got := te.get(sb.ID); !got.NoCredentials || (got.Creds != nil && len(got.Creds.Bindings) != 0) {
+			t.Errorf("%s: NoCredentials %v, credentials %+v", when, got.NoCredentials, got.Creds)
+		}
+		env := te.drv.spec(sb.ID).Guest.Env
+		for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "JIRA_TOKEN", "STRIPE_API_KEY"} {
+			if v, ok := env[name]; ok {
+				t.Errorf("%s: the guest has %s=%s", when, name, v)
+			}
+		}
+		te.mustOp(te.m.Stop(context.Background(), sb.ID, 0))
+	}
+	check("the first start")
+	put("stripe", "STRIPE_API_KEY")
+	check("a start after a new custom secret")
+	te.m.Close()
+	o := te.options()
+	o.CustomSecrets = store
+	te.open(o)
+	check("a start after a restart of the manager")
+	te.mustOp(te.m.Remove(context.Background(), sb.ID, true))
+}

@@ -398,12 +398,14 @@ func mcpServerFromSpec(scope, name string, b api.McpServerSpec) (mcpdef.Server, 
 	return srv, nil
 }
 
-// createMCPOptions adds the MCP gateway settings of a create request to
-// req. CreateSandbox calls it after the kits. The value false of mcp
-// turns the MCP gateway off for the sandbox.
+// createMCPOptions adds the MCP gateway and the credential settings of a
+// create request to req. CreateSandbox calls it after the kits. The value
+// false of mcp turns the MCP gateway off for the sandbox, and the value
+// false of credentials gives it no credentials.
 func (s *server) createMCPOptions(body *api.SandboxCreate, req *sandbox.CreateRequest) {
 	traceHook("createMCPOptions")
 	req.NoMCP = body.Mcp != nil && !*body.Mcp
+	req.NoCredentials = body.Credentials != nil && !*body.Credentials
 }
 
 // filterHelpers applies the helpers parameter of a list request. The

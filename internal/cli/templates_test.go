@@ -85,6 +85,9 @@ func TestTemplateBuild(t *testing.T) {
 		create.Name == nil || !strings.HasPrefix(*create.Name, "sandpit-build-") || create.Workspace != nil {
 		t.Fatalf("builder body = %+v", create)
 	}
+	if create.Credentials == nil || *create.Credentials {
+		t.Error("the builder sandbox gets the credentials of the user")
+	}
 	name := *create.Name
 
 	cmds := b.commands()
@@ -128,6 +131,25 @@ func TestTemplateBuild(t *testing.T) {
 	}
 	if !strings.Contains(h.errs(), "Step 1/2 : FROM ghcr.io/itbm-labs/sandpit/base:1") {
 		t.Errorf("the build output is not on stderr: %q", h.errs())
+	}
+}
+
+// A daemon of an earlier version does not know the field credentials of a
+// create. The build works, as with a CLI of that version.
+func TestTemplateBuildOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	buildSetup(t, h)
+	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
+	h.srv.Lock()
+	h.srv.NoCredentialsField = true
+	h.srv.Unlock()
+	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
+	reqs := h.srv.RequestsTo("POST", "/v1/sandboxes")
+	if len(reqs) != 2 {
+		t.Fatalf("%d create requests, want 2", len(reqs))
+	}
+	if strings.Contains(string(reqs[1].Body), "credentials") {
+		t.Errorf("second create request: %s", reqs[1].Body)
 	}
 }
 

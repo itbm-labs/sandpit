@@ -253,10 +253,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 // the sandbox got a binding. The caller holds the operation lock.
 func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	m.mu.Lock()
-	agentName, helper, kit := e.sb.Agent, e.sb.Helper, e.sb.Kit != nil
+	agentName, helper, kit, none := e.sb.Agent, e.sb.Helper, e.sb.Kit != nil, e.sb.NoCredentials
 	m.mu.Unlock()
 	ag, ok := agents.Lookup(agentName)
-	if !ok || tpl == nil {
+	if !ok || tpl == nil || none {
 		return false
 	}
 	if !kit {
@@ -325,7 +325,7 @@ func (m *manager) ensureCustom(e *entry) bool {
 	}
 	changed := false
 	m.mu.Lock()
-	if !e.gone {
+	if !e.gone && !e.sb.NoCredentials {
 		// A copy, so that a snapshot of before does not change.
 		creds := &credentials.Sandbox{Name: e.sb.Name, Bindings: []credentials.Binding{}}
 		if e.sb.Creds != nil {

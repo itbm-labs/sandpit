@@ -328,8 +328,8 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
-and `start` (default `true`). If a sandbox for the same workspace, agent
+`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`,
+`mcp`, `credentials` and `start` (default `true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
@@ -353,6 +353,11 @@ and mode exists, the operation returns it.
 - `mcp: false` turns off the MCP gateway for this sandbox. The default is
   `true`: the sandbox gets the gateway when the setting `mcp.gateway` is
   on. See [MCP servers](#mcp-servers).
+- `credentials: false` gives the sandbox no credentials: no service of its
+  agent and no custom secret. The gateway then adds no secret to its
+  requests. The default is `true`. The value does not change the
+  credentials of the kits. A sandbox keeps the value that it got at the
+  create.
 - `mode: "review"` needs a `workspace`. Each entry of `mounts` must have
   `read_only: true`, else the request gives `400 invalid_argument`. See
   [Review mode](#review-mode).

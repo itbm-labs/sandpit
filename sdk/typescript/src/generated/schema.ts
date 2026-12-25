@@ -2054,6 +2054,15 @@ export interface components {
              * @default true
              */
             mcp?: boolean;
+            /**
+             * @description Give the sandbox the credential services of its agent and the
+             *     custom secrets. With false, the sandbox gets no placeholder,
+             *     and the gateway adds no secret to its requests. This value does
+             *     not change after the create. It does not change the credentials
+             *     of the kits.
+             * @default true
+             */
+            credentials?: boolean;
         };
         /**
          * @description SSH agent forwarding for a sandbox. The settings are fixed when the

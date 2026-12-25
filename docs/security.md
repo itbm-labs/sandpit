@@ -313,6 +313,10 @@ policy as the sandbox. It sees only the placeholder. Set
 `docker_container_ca: false` in `settings.yaml` when your containers must
 not trust the Sandpit CA.
 
+A builder sandbox of `sandpit template build` or `sandpit kit build` gets no
+credentials. The gateway can add a secret to a request with no placeholder,
+so without this rule a Dockerfile could use your GitHub token.
+
 ## Review mode
 
 In review mode, the agent writes to an overlay. The host workspace changes

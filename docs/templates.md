@@ -404,6 +404,9 @@ $ sandpit template build -t claude-pg:1 .
 
 - The builder sandbox starts from the base template and uses your network
   policy. The policy must allow the registries of the `FROM` images.
+- The builder sandbox gets none of your credentials. A `RUN` step cannot
+  use your GitHub token, for example to clone a private repository. Copy
+  such files into the build context.
 - The command removes the builder sandbox at the end. Use `--keep` to keep
   it and look for errors.
 - The command copies the image archive out of the builder sandbox to a

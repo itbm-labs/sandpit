@@ -84,6 +84,9 @@ type Server struct {
 	// that exists fail with this error. The HTTP status comes from the
 	// code, as in the daemon. See ports.go for the port rules.
 	FailPublish *api.Error
+	// NoCredentialsField makes POST /v1/sandboxes refuse the field
+	// credentials, as a daemon of an earlier version.
+	NoCredentialsField bool
 	// Execs by ID.
 	Execs map[string]*Exec
 	// ExecFunc runs a command session. The default is DefaultExec.
@@ -589,6 +592,13 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	if req.Agent == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
+		return
+	}
+	s.mu.Lock()
+	old := s.NoCredentialsField
+	s.mu.Unlock()
+	if old && req.Credentials != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", `bad JSON body: unknown field "credentials"`, "")
 		return
 	}
 	var labels *map[string]string

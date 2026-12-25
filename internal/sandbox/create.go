@@ -378,6 +378,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Display:   disp,
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
+
+		NoCredentials: req.NoCredentials,
 	}
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
@@ -515,6 +517,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// A helper binds only the services of the secrets of its server.
 		services, skipped = helperServices(&p.helper.info), nil
 	}
+	if snap.NoCredentials {
+		services, skipped = nil, nil
+	}
 	creds, err := credentials.NewSandbox(name, services)
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
@@ -522,7 +527,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	// The custom secrets of the global scope. A client can also define
 	// custom secrets of the sandbox scope while the create runs. The start
 	// adds the bindings of later definitions.
-	if m.custom != nil {
+	if m.custom != nil && !snap.NoCredentials {
 		creds.EnsureCustom(m.customFor(snap.Helper))
 	}
 	var warnings []string

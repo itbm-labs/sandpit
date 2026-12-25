@@ -91,6 +91,12 @@ class SandboxCreate:
             setting `mcp.gateway` is on. False turns the gateway off for
             this sandbox.
              Default: True.
+        credentials (bool | Unset): Give the sandbox the credential services of its agent and the
+            custom secrets. With false, the sandbox gets no placeholder,
+            and the gateway adds no secret to its requests. This value does
+            not change after the create. It does not change the credentials
+            of the kits.
+             Default: True.
     """
 
     agent: str
@@ -113,6 +119,7 @@ class SandboxCreate:
     reject_capabilities: list[str] | Unset = UNSET
     kit_options: KitOptions | Unset = UNSET
     mcp: bool | Unset = True
+    credentials: bool | Unset = True
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -186,6 +193,8 @@ class SandboxCreate:
 
         mcp = self.mcp
 
+        credentials = self.credentials
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -231,6 +240,8 @@ class SandboxCreate:
             field_dict["kit_options"] = kit_options
         if mcp is not UNSET:
             field_dict["mcp"] = mcp
+        if credentials is not UNSET:
+            field_dict["credentials"] = credentials
 
         return field_dict
 
@@ -335,6 +346,8 @@ class SandboxCreate:
 
         mcp = d.pop("mcp", UNSET)
 
+        credentials = d.pop("credentials", UNSET)
+
         sandbox_create = cls(
             agent=agent,
             name=name,
@@ -356,6 +369,7 @@ class SandboxCreate:
             reject_capabilities=reject_capabilities,
             kit_options=kit_options,
             mcp=mcp,
+            credentials=credentials,
         )
 
         sandbox_create.additional_properties = d

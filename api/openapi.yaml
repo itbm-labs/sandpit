@@ -2509,6 +2509,15 @@ components:
             Give the sandbox the MCP gateway (`MCP_GATEWAY_URL`) when the
             setting `mcp.gateway` is on. False turns the gateway off for
             this sandbox.
+        credentials:
+          type: boolean
+          default: true
+          description: |
+            Give the sandbox the credential services of its agent and the
+            custom secrets. With false, the sandbox gets no placeholder,
+            and the gateway adds no secret to its requests. This value does
+            not change after the create. It does not change the credentials
+            of the kits.
     SSHAgentConfig:
       type: object
       description: |
