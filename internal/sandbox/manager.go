@@ -1017,8 +1017,9 @@ func (m *manager) removeOrphans(ids []string) {
 		if err := m.removeSandboxCheckpoints(id, ""); err != nil {
 			m.log.Warn("cannot remove the checkpoints of a sandbox folder with no state file", "id", id, "err", err)
 		}
-		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
+		// The data folder goes last: it tells the next daemon what to remove.
 		_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 	}
 }
 

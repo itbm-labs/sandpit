@@ -1287,8 +1287,9 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 			m.log.Warn("cannot remove the disk of a sandbox whose create failed", "sandbox", name, "err", err)
 		}
 	}
-	_ = os.RemoveAll(m.paths.SandboxDataDir(id))
+	// The data folder goes last: it tells the next daemon what to remove.
 	_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+	_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 	_ = m.logBook(e).remove()
 	m.gw.Forget(id)
 	msg := ""

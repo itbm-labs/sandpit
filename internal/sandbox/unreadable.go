@@ -239,7 +239,8 @@ func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) (
 	if err := m.removeSandboxCheckpoints(sb.ID, sb.Backend); err != nil {
 		return fail("cannot remove the checkpoints of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
-	for _, d := range []string{m.paths.SandboxDataDir(sb.ID), m.paths.SandboxRuntimeDir(sb.ID)} {
+	// The data folder goes last: it tells the next daemon what to remove.
+	for _, d := range []string{m.paths.SandboxRuntimeDir(sb.ID), m.paths.SandboxDataDir(sb.ID)} {
 		if err := os.RemoveAll(d); err != nil {
 			return fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
 		}
