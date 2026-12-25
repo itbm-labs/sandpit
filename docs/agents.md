@@ -254,6 +254,10 @@ template one time, before the first sandbox of the agent.
 With `image`, you give a template that has the agent. To make one, see
 [Make a custom template](templates.md#make-a-custom-template).
 
+The [labels](templates.md#labels) of an image in `image` or `build.base` do
+not change the agent. The agent gets only the commands, the credentials and
+the hosts that `sandpit agent show` prints.
+
 ### Change a built-in agent
 
 Give the file the name of the built-in agent, and write only the values that

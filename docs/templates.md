@@ -742,6 +742,8 @@ a pull of a private image needs a registry login in the guest.
 OCI labels of a template tell Sandpit how to start the agent. The labels
 of an image apply when you use it with `--template` or as the default
 template of an agent. A label with a value that is not valid has no effect.
+The labels do not change an agent whose
+[agent file](agents.md#install-the-agent) gives the image.
 
 | Label | Value | Effect |
 | --- | --- | --- |

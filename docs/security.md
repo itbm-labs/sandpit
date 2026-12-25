@@ -638,6 +638,8 @@ changes a built-in agent. It can come from the internet.
   commands, the install lines, the credentials and the hosts as escaped
   text. It asks before the daemon keeps a file from a URL or from the
   standard input.
+- The labels of an image in the file do not change the agent. A new image
+  with the same tag thus gives the agent no more hosts or credentials.
 - The CLI downloads a file only from an `https` address, and it follows
   only redirects to an `https` address. It stops after 256 KiB.
 - The install lines run in a builder sandbox with no workspace, no

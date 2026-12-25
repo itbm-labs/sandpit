@@ -26,13 +26,17 @@ const buildVersion = "1"
 // Adapter returns the agent adapter of the definition. labels are the OCI
 // labels of the template of the sandbox. They change only an agent that
 // extends a built-in agent, as they change the built-in agent, and a value
-// of the file wins over them. The template of an agent with Build is not in
+// of the file wins over them. When the file gives the image, the labels
+// change nothing: the user accepted the file, and not the labels of an image
+// that another person can change. The template of an agent with Build is not in
 // the adapter, because its name depends on the base image of the daemon
 // (Build.Ref).
 func (d *Definition) Adapter(labels map[string]string) agents.Agent {
 	a, ok := agents.Lookup(d.Extends)
 	if ok {
-		a = a.WithLabels(labels)
+		if !d.ownImage() {
+			a = a.WithLabels(labels)
+		}
 	} else {
 		a = agents.Agent{Command: agents.ShellCommand(), Services: []string{}, Rules: []string{}}
 	}
@@ -87,6 +91,12 @@ func (d *Definition) Adapter(labels map[string]string) agents.Agent {
 		a.Model = d.Model.adapter()
 	}
 	return agents.New(a)
+}
+
+// ownImage tells if the file gives the image of the agent, or the base image
+// of its build. The template of a build has the labels of its base image.
+func (d *Definition) ownImage() bool {
+	return d.Image != "" || d.Build != nil && d.Build.Base != ""
 }
 
 // withFlags puts the permission flags in the place of FlagsPlaceholder, or

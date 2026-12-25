@@ -175,6 +175,39 @@ func TestUserAgentOverride(t *testing.T) {
 	}
 }
 
+// The labels of an image that an agent file names give the agent no hosts, no
+// credentials and no command that the file and "agent show" do not have.
+func TestUserAgentImageLabels(t *testing.T) {
+	te := newTestEnv(t)
+	te.setSecret("openai", "sk-REALOPENAIREALOPENAI")
+	te.setSecret("google", "AIzaREALGOOGLEREALGOOGLE")
+	for _, tag := range []string{"claude", "codex"} {
+		info := te.putAgent("version: 1\nname: review\nextends: gemini\nservices: [\"{builtin}\"]\nimage: \"oci-layout:" + te.layout + ":" + tag + "\"\n")
+		sb := te.create(CreateRequest{Agent: "review", Workspace: workspaceDir(t, tag), Start: true})
+		check := func(when string) {
+			t.Helper()
+			g := te.drv.spec(sb.ID).Guest
+			if !slices.Equal(g.AgentCommand, info.Agent.Command) || g.Env["FROM_LABEL"] != "" || g.Env["OPENAI_API_KEY"] != "" {
+				t.Errorf("%s, %s: command %q, environment %v", tag, when, g.AgentCommand, g.Env)
+			}
+			want := slices.Sorted(slices.Values(info.Agent.Rules))
+			if hosts := slices.Sorted(slices.Values(templateHosts(te, sb.Name))); !slices.Equal(hosts, want) {
+				t.Errorf("%s, %s: hosts %q, want %q", tag, when, hosts, want)
+			}
+			for _, b := range te.get(sb.ID).Creds.Bindings {
+				if !slices.Contains(info.Agent.Services, b.Service) {
+					t.Errorf("%s, %s: the sandbox has the credential %s", tag, when, b.Service)
+				}
+			}
+		}
+		check("create")
+		// A start adds the credential services that a sandbox does not have.
+		te.mustOp(te.m.Stop(bg, sb.ID, 0))
+		te.mustOp(te.m.Start(bg, sb.ID))
+		check("start")
+	}
+}
+
 func TestUserAgentErrors(t *testing.T) {
 	te := newTestEnv(t)
 	te.putAgent(te.ownAgent())

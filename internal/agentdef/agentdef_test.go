@@ -342,6 +342,17 @@ state: [~/.work]
 	if !slices.Equal(a.Command, []string{"claude", "--model", "x"}) || !slices.Equal(a.Rules, []string{"labels.example.com"}) {
 		t.Errorf("command = %q, rules = %q", a.Command, a.Rules)
 	}
+	// The labels of an image that the file gives change nothing.
+	for _, base := range []string{"image: acme/agent:1", "build: {base: \"acme/agent:1\", install: [x]}"} {
+		d := mustParse(t, "version: 1\nname: review\nextends: claude\nhosts: [\"{builtin}\"]\n"+base+"\n")
+		if got, want := d.Adapter(labels), d.Adapter(nil); !slices.Equal(got.Command, want.Command) || !slices.Equal(got.Rules, want.Rules) {
+			t.Errorf("%s: command = %q, rules = %q", base, got.Command, got.Rules)
+		}
+	}
+	a = mustParse(t, "version: 1\nname: review\nextends: claude\nbuild: {install: [x]}\n").Adapter(labels)
+	if !slices.Equal(a.Rules, []string{"labels.example.com"}) {
+		t.Errorf("rules = %q", a.Rules)
+	}
 	// The key-only services follow the services.
 	a = mustParse(t, "version: 1\nname: antigravity\nservices: [github]\n").Adapter(nil)
 	if len(a.KeyOnly) != 0 {

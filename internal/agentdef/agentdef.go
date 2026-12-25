@@ -41,7 +41,8 @@
 //
 // Definition.Adapter makes the agent adapter (package agents) from the
 // file. The OCI labels of an image do not change an agent that extends no
-// built-in agent, so the file shows all that the agent gets.
+// built-in agent, and the labels of an image that the file gives change no
+// agent. So the file shows all that the agent gets.
 //
 // # The store
 //
