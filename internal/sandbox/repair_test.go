@@ -404,10 +404,6 @@ func TestImportNotEnded(t *testing.T) {
 			_, serr := os.Stat(dst.paths.SandboxDataDir(sb.ID))
 			return err != nil && errors.Is(serr, os.ErrNotExist)
 		})
-		if digest == "" {
-			// The next daemon finds the template of the move.
-			dst.reopen()
-		}
 		eventually(t, "the template of the import goes", func() bool { return moved() == 0 })
 		_, _, op = moveSandbox(t, src, dst, "web", ImportOptions{})
 		if op.State != OpSucceeded {

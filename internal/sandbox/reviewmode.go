@@ -337,7 +337,7 @@ func (m *manager) saveReview(id string, st *review.State) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
+	return m.writeState(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
 }
 
 // reviewState returns the review state of e. Nobody changes it: copy it

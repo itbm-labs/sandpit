@@ -843,7 +843,7 @@ func (m *manager) setKitState(e *entry, st *kits.KitState, opts *KitOptions) err
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return newError(CodeInternal, "", "cannot write the kit state: %s", cleanText(err.Error(), maxErrText))
 	}
-	if err := writeFileAtomic(filepath.Join(dir, kitStateFile), data); err != nil {
+	if err := m.writeState(filepath.Join(dir, kitStateFile), data); err != nil {
 		return newError(CodeInternal, "", "cannot write the kit state: %s", cleanText(err.Error(), maxErrText))
 	}
 	m.mu.Lock()

@@ -537,6 +537,19 @@ The lock files of the folders (`sandpitd.lock`) use `flock`, so the kernel
 frees the locks when the daemon ends, also after `kill -9`. A lock file that
 stays is no error, and nobody must remove it.
 
+### The crash tests
+
+`internal/sandbox/crash_test.go` checks the rules at each point of a create,
+a start, a stop, a recreate, a remove, a save with `--stop` and an import. A
+recorder copies the folders of the daemon after each write of a state file
+(`manager.stateHook`), after each change of a secret, before and after each
+driver call, and in the kit phases. Each copy is what a kill of the daemon at
+that point leaves. The test opens a new manager on each copy, checks the
+rules, and gives the command again. It does the same for each point of the
+recovery. When you add a step to an operation, these tests check it with no
+change. When you add an operation that changes a sandbox, add a `crashTest`
+for it.
+
 ### The clock of the host
 
 The clock of the host can jump: the computer sleeps, or it gets the time

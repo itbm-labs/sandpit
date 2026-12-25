@@ -1454,7 +1454,13 @@ func copySparse(src, dst string) (err error) {
 // sandbox sb made (movedTemplate). doRemove runs it after the entry is
 // gone. A template that another sandbox uses stays.
 func (m *manager) removeMovedTemplate(sb *Sandbox) {
-	if m.tpl == nil || sb.Template.Digest == "" {
+	if m.tpl == nil {
+		return
+	}
+	if sb.Template.Digest == "" {
+		// A stop of the daemon during the import left a sandbox that does
+		// not know its template.
+		m.removeLostMoves()
 		return
 	}
 	t, err := m.tpl.Get(sb.Template.Digest)

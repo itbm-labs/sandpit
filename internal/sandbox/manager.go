@@ -234,6 +234,9 @@ type manager struct {
 	// opHook, when it is not nil, runs at the start of each operation
 	// goroutine. Tests use it to change the order of goroutines.
 	opHook func(kind, target, opID string)
+	// stateHook, when it is not nil, runs after each write of a state file
+	// (writeState), with the path of the file. The crash tests use it.
+	stateHook func(file string)
 	// portListen, when it is not nil, opens the listeners of the
 	// published ports (portfwd.Options.Listen).
 	portListen func(ctx context.Context, network, address string) (net.Listener, error)
@@ -770,7 +773,19 @@ func (m *manager) save(e *entry) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, stateFileName), data)
+	return m.writeState(filepath.Join(dir, stateFileName), data)
+}
+
+// writeState writes a state file of a sandbox: sandbox.json, kit.json or
+// the state of the review.
+func (m *manager) writeState(file string, data []byte) error {
+	if err := writeFileAtomic(file, data); err != nil {
+		return err
+	}
+	if m.stateHook != nil {
+		m.stateHook(file)
+	}
+	return nil
 }
 
 // update changes a sandbox under the lock, writes the state file and sends

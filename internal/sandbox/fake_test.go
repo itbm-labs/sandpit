@@ -70,6 +70,8 @@ type fakeDriver struct {
 	// control answers the control requests of the fake helper, as
 	// serveControl does. Nil answers each request with OK.
 	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
+	// newGuest, when it is not nil, makes the guest of each new sandbox.
+	newGuest func(id string) *fakeGuest
 }
 
 type fakeBox struct {
@@ -105,7 +107,12 @@ func (d *fakeDriver) Check(context.Context) backend.Check {
 func (d *fakeDriver) box(id string) *fakeBox {
 	b := d.boxes[id]
 	if b == nil {
-		b = &fakeBox{guest: newFakeGuest()}
+		b = &fakeBox{}
+		if d.newGuest != nil {
+			b.guest = d.newGuest(id)
+		} else {
+			b.guest = newFakeGuest()
+		}
 		d.boxes[id] = b
 	}
 	return b
@@ -777,6 +784,8 @@ type testEnv struct {
 	// rr, when it is not nil, is the driver of the manager in place of
 	// drv: drv with backend.ReviewReader (withReviewReader).
 	rr *reviewDriver
+	// stateHook is manager.stateHook of the managers that open makes.
+	stateHook func(file string)
 
 	smu      sync.Mutex
 	settings config.Settings
@@ -923,6 +932,7 @@ func (te *testEnv) open(o Options) {
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
+		mi.stateHook = te.stateHook
 		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
 	})
 	if err != nil {
