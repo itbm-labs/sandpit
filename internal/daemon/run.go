@@ -42,6 +42,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/mcpgw"
 	"github.com/itbm-labs/sandpit/internal/mirror"
+	"github.com/itbm-labs/sandpit/internal/notifier"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/paths"
@@ -217,6 +218,10 @@ type daemon struct {
 	// sinks are the event sinks (sinks.go). close stops them after the
 	// other parts, so that they get the last events.
 	sinks *eventSinks
+	// notifier makes the notifications about the agents. notifierStop
+	// ends it, and close calls it before the manager closes.
+	notifier     *notifier.Notifier
+	notifierStop func()
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -515,6 +520,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
 	}
 	link.set(d.manager)
+	d.startNotifier()
 
 	// The MCP gateway: the server definitions, the broker, and the paths
 	// to the MCP servers. A remote server gets the requests through the
@@ -599,6 +605,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Plugins: d.plugins,
 		// GET /v1/system/sinks and the sink credentials.
 		Sinks: d.sinks,
+		// The notifications of SystemInfo, and the desktop app that shows
+		// them.
+		Notifications: d.notifier,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -694,6 +703,10 @@ func (d *daemon) approvalTimeout() time.Duration {
 
 // close closes the parts in the reverse order. Sandboxes keep running.
 func (d *daemon) close() {
+	if d.notifierStop != nil {
+		d.notifierStop()
+		d.notifierStop = nil
+	}
 	// Before the manager: the MCP gateway closes its upstreams, and so
 	// stops the processes in the helper sandboxes.
 	if d.mcp != nil {
