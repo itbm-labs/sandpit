@@ -633,6 +633,45 @@ func TestSensitiveFolderBeforeKitBuild(t *testing.T) {
 	if req.AllowSensitiveFolders == nil || !*req.AllowSensitiveFolders {
 		t.Errorf("request = %+v", req)
 	}
+
+	// A daemon with no such check does not get the field. The answer and the
+	// flag also count after the build.
+	features := slices.DeleteFunc(slices.Clone(*h.srv.Info.Features), func(s string) bool { return s == api.FeatureSensitiveFolders })
+	h.srv.Info.Features = &features
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "create", "shell", home, "--name", "two", "--no-start", "--kit", "./hello")
+	if strings.Count(h.errs(), "[y/N]") != 1 {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.term.isTerm = false
+	h.mustRun(0, "create", "shell", home, "--name", "three", "--no-start", "--kit", "./hello", "--allow-sensitive-folders")
+	req = api.SandboxCreate{}
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.AllowSensitiveFolders != nil {
+		t.Errorf("request to an old daemon = %+v", req)
+	}
+}
+
+// An answer before the build of a kit folder counts only for the same folders.
+func TestSensitiveFolderAfterKitBuild(t *testing.T) {
+	h, home, project := sensitiveHarness(t)
+	a := newApp(h.deps())
+	a.probes.homeFolders = h.homeFolders
+	c, err := a.client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := filepath.Join(home, ".ssh")
+	mounts := []api.Mount{{Source: keys, Destination: "/keys"}}
+	a.sensitiveYes, _ = a.sensitiveText("", mounts)
+	req := api.SandboxCreate{Workspace: &project, Mounts: &mounts}
+	if err := a.allowSensitive(t.Context(), c, &req); err != nil || req.AllowSensitiveFolders == nil {
+		t.Errorf("the same folders: %v, request %+v", err, req)
+	}
+	req = api.SandboxCreate{Workspace: &home, Mounts: &mounts}
+	if err := a.allowSensitive(t.Context(), c, &req); err == nil || !strings.Contains(err.Error(), "is your home folder") {
+		t.Errorf("another folder: %v", err)
+	}
 }
 
 // A Git source in --kit and in kit build gives a kit whose reference has the

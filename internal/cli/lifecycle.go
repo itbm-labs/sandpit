@@ -875,8 +875,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 }
 
 // checkNewSandbox makes the first checks of createSandbox: the name, the base
-// template and the folders. When the user accepts a sensitive folder, req
-// tells it, so a second call does not ask again.
+// template and the folders.
 func (a *app) checkNewSandbox(ctx context.Context, c *client.Client, req *api.SandboxCreate) error {
 	if sandboxID.MatchString(str(req.Name)) {
 		return &cmdError{msg: "the sandbox name " + *req.Name + " looks like a sandbox ID; use another name"}
@@ -891,6 +890,10 @@ func (a *app) checkNewSandbox(ctx context.Context, c *client.Client, req *api.Sa
 // the kit folders of req, because a build takes long. Only the build gives the
 // references of the kits. So when a sandbox exists that perhaps has these
 // kits, the checks come after the build. checks are more checks of the caller.
+//
+// createSandbox makes the checks again. It asks again only when the sensitive
+// folders are not the same then, for example with the mounts of a dev container.
+// So req does not change: a daemon with no such check does not get the field.
 func (a *app) checkBeforeKitBuild(ctx context.Context, c *client.Client, req *api.SandboxCreate, checks ...func() error) error {
 	if !slices.ContainsFunc(deref(req.Kits), func(k api.KitRefArgs) bool { return needsKitBuild(k.Ref) }) {
 		return nil
@@ -909,7 +912,15 @@ func (a *app) checkBeforeKitBuild(ctx context.Context, c *client.Client, req *ap
 			return err
 		}
 	}
-	return a.checkNewSandbox(ctx, c, req)
+	early, text := *req, ""
+	if !a.remote() {
+		text, _ = a.sensitiveText(sharedWorkspace(req), deref(req.Mounts))
+	}
+	if err := a.checkNewSandbox(ctx, c, &early); err != nil {
+		return err
+	}
+	a.sensitiveYes = text
+	return nil
 }
 
 // requestKits returns the kits of the sandbox of a create request: the kits
