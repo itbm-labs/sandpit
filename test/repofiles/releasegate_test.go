@@ -10,7 +10,8 @@ import (
 // fakeGH writes a program gh into a new folder at the start of PATH. It
 // answers a comparison with the file compare, and a list of the workflow runs
 // with the file runs. The answers have the form that --jq gives. When the file
-// runs.next exists, the second list is its content.
+// runs.next exists, the second list is its content. A list with the text
+// "error" makes gh fail.
 func fakeGH(t *testing.T, compare, runs, next string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -29,8 +30,10 @@ dir=$(dirname "$0")
 case "$*" in
 */compare/main...abc123*) cat "$dir/compare" ;;
 *head_sha=abc123*branch=main*event=push*)
-	cat "$dir/runs"
+	list=$(cat "$dir/runs")
 	[ ! -f "$dir/runs.next" ] || mv "$dir/runs.next" "$dir/runs"
+	[ "$list" != error ] || { echo "gh: HTTP 502" >&2; exit 1; }
+	printf '%s\n' "$list"
 	;;
 *) echo "gh: unexpected arguments: $*" >&2; exit 1 ;;
 esac
@@ -61,6 +64,8 @@ func TestReleaseGate(t *testing.T) {
 		{name: "wait, then red", compare: "identical", runs: "7 ci.yml queued - https://x/7\n", next: "7 ci.yml completed failure https://x/7\n", code: 1, want: "ci.yml: failure"},
 		{name: "too long", compare: "identical", runs: "7 ci.yml queued - https://x/7\n", args: []string{"-t", "0"}, code: 1, want: "after 0 minutes"},
 		{name: "no run of ci.yml", compare: "identical", runs: "8 desktop.yml completed success https://x/8\n", args: []string{"-t", "0"}, code: 1, want: "ci.yml"},
+		{name: "one failed request", compare: "identical", runs: "error", next: green, want: "wait for the-answer-of-GitHub"},
+		{name: "failed requests", compare: "identical", runs: "error", code: 1, want: "cannot read the workflow runs"},
 		{name: "optional and red", compare: "identical", runs: green + "9 e2e-vz.yml completed failure https://x/9\n", args: []string{"-o", "e2e-vz.yml"}, want: "::warning title=e2e-vz.yml"},
 		{name: "optional and running", compare: "identical", runs: green + "9 e2e-vz.yml in_progress - https://x/9\n", args: []string{"-o", "e2e-vz.yml"}, want: "::warning title=e2e-vz.yml"},
 	}

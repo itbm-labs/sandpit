@@ -63,11 +63,13 @@ behind | identical) ;;
 esac
 
 # runs prints one line for each workflow of the push: the file, the status, the
-# result and the address of its newest run.
+# result and the address of its newest run. A pipe hides the exit code of gh, so
+# gh runs before it.
 runs() {
-	gh api --paginate "repos/$repo/actions/runs?head_sha=$commit&branch=main&event=push&per_page=100" \
-		--jq '.workflow_runs[] | [.run_number, (.path | sub("@.*"; "") | sub(".*/"; "")), .status, (.conclusion // "-"), .html_url] | @tsv' |
-		sort -k1,1nr | awk '!seen[$2]++ { print $2, $3, $4, $5 }'
+	all=$(gh api --paginate "repos/$repo/actions/runs?head_sha=$commit&branch=main&event=push&per_page=100" \
+		--jq '.workflow_runs[] | [.run_number, (.path | sub("@.*"; "") | sub(".*/"; "")), .status, (.conclusion // "-"), .html_url] | @tsv') ||
+		return 1
+	printf '%s\n' "$all" | sort -k1,1nr | awk 'NF && !seen[$2]++ { print $2, $3, $4, $5 }'
 }
 
 end=$(($(date +%s) + minutes * 60))
