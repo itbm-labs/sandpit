@@ -27,9 +27,15 @@ func TestAgentRun(t *testing.T) {
 	}
 	// No agent_args means the arguments of the sandbox, and an empty list
 	// means no arguments.
-	h.expect(http.StatusCreated, "POST", exec, map[string]any{"agent": true, "headless": true}, nil)
+	if x.PromptConversation != nil {
+		t.Errorf("exec %+v", x)
+	}
+	h.expect(http.StatusCreated, "POST", exec, map[string]any{"agent": true, "headless": true}, &x)
 	if r := mgr.lastExec; r.AgentArgs != nil || !r.Headless {
 		t.Errorf("exec request %+v", r)
+	}
+	if x.PromptConversation == nil || !*x.PromptConversation {
+		t.Errorf("exec %+v", x)
 	}
 	h.expect(http.StatusCreated, "POST", exec, map[string]any{"agent": true, "agent_args": []string{}, "prompt": "fix it"}, nil)
 	if r := mgr.lastExec; r.AgentArgs == nil || len(*r.AgentArgs) != 0 || r.Prompt != "fix it" {

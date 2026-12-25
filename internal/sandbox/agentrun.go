@@ -109,6 +109,9 @@ type agentPlan struct {
 	resumed bool
 	// conversation tells that the agent has an earlier conversation.
 	conversation bool
+	// promptConversation tells that the only earlier conversation is one
+	// that the agent opens only with a prompt.
+	promptConversation bool
 }
 
 // agentSession returns the agent session of a running sandbox, and starts it
@@ -142,6 +145,7 @@ func (m *manager) agentSession(ctx context.Context, e *entry, rt *runtime, req E
 			return nil, xerr
 		}
 		out.Started, out.Resumed, out.Conversation = true, plan.resumed, plan.conversation
+		out.PromptConversation = plan.promptConversation
 		if own {
 			// Without its own command, the guest uses the command of its
 			// boot config, as at a start of the sandbox.
@@ -196,6 +200,9 @@ func (m *manager) planAgent(ctx context.Context, e *entry, rt *runtime, sb *Sand
 	plan := agentPlan{}
 	found, sure := m.findConversation(ctx, rt, sb, adapter, req.Prompt != "")
 	plan.conversation = found
+	if req.Resume && req.Prompt == "" && sure && !found {
+		plan.promptConversation, _ = m.findConversation(ctx, rt, sb, adapter, true)
+	}
 	// resume tells that the agent can have a conversation to go on with.
 	resume := req.Resume && (found || !sure)
 	wrap := func(argv []string) []string { return kc.WorkloadCommand(argv) }

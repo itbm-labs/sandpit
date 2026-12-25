@@ -2836,6 +2836,13 @@ components:
             In the answer of `createExec` with `agent`: true when the agent
             started and an earlier conversation of the agent is in the
             sandbox. `resume` continues it at the next start.
+        prompt_conversation:
+          type: boolean
+          description: |
+            In the answer of `createExec` with `resume` and no `prompt`: true
+            when the sandbox has only a conversation that the agent cannot
+            open in a terminal, because it comes from a `prompt`. A request
+            with `prompt` and `resume` continues it.
     PortState:
       type: string
       description: |

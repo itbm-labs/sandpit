@@ -21,7 +21,9 @@ $ sandpit run claude
 - When the agent still runs, `sandpit run` attaches your terminal to it.
 - To detach, press Ctrl-P, then Ctrl-Q. The agent continues to run.
 - When the agent ends, `sandpit run` returns its exit code. The sandbox
-  continues to run, and the last line shows the command that stops it.
+  continues to run, and a line shows the command that stops it.
+- When you stop the sandbox from another terminal, `sandpit run` ends too,
+  and a line shows the command that starts it again.
 
 The agent starts at its input prompt. It does not ask for a theme, a login
 or the trust of the folder, because Sandpit answers these questions in the
@@ -117,13 +119,17 @@ $ sandpit run claude --continue
 
 - When the sandbox is stopped, the command starts it first.
 - When the agent has no conversation in this sandbox, it starts a new one,
-  and a line tells you so.
+  and a line tells you so. Claude Code also does this when the only
+  conversation is from `--prompt`. To continue that one, use `--prompt TEXT
+  --continue`.
 - When the agent runs already, the command attaches to it. To continue an
   earlier conversation, end the agent first.
 - `--continue` works with `--prompt`: the task goes to the last
   conversation.
 - When a `sandpit run` with no `--continue` starts a new conversation, and
   the sandbox has an older one, a line shows the command that continues it.
+  An agent can hide this line while it runs. The line shows again when the
+  agent ends.
 
 In the terminal dashboard, select the sandbox and press `c`. In the desktop
 app, use the button **Continue the last conversation** of the terminal.

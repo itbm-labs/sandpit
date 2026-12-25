@@ -202,7 +202,7 @@ export function TerminalTab({ sandbox, busy, onStart, onStartToContinue }: Termi
         if (goOn && !info.started) {
           setNote("The agent runs already, so it goes on with its current conversation.");
         } else if (goOn && !info.resumed) {
-          setNote("The agent has no earlier conversation to continue, so it started a new one.");
+          setNote("The agent has no earlier conversation that it can open in a terminal, so it started a new one.");
         }
         const s = new AttachSession({
           execID: id,

@@ -157,6 +157,30 @@ func TestAgentRunResume(t *testing.T) {
 			t.Errorf("%s: argv %q, want %q; exec %+v", tc.name, st.Argv, want, x)
 		}
 	}
+	// Only a prompt can continue the conversation of a prompt.
+	g.setConversation(true, false)
+	g.mu.Lock()
+	g.promptConversation = true
+	g.mu.Unlock()
+	for _, tc := range []struct {
+		req                   ExecRequest
+		resumed, old, prompts bool
+	}{
+		{ExecRequest{Resume: true}, false, false, true},
+		{ExecRequest{}, false, false, false},
+		{ExecRequest{Resume: true, Prompt: "x", Detach: true}, true, true, false},
+	} {
+		te.mustOp(te.m.Stop(bg, sb.ID, 0))
+		te.mustOp(te.m.Start(WithoutAgent(bg), sb.ID))
+		tc.req.Agent = true
+		x, err := te.m.Exec(bg, sb.ID, tc.req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x.Resumed != tc.resumed || x.Conversation != tc.old || x.PromptConversation != tc.prompts {
+			t.Errorf("%+v: exec %+v", tc.req, x)
+		}
+	}
 	find := g.ops(guestproto.OpAgentConversation)
 	if len(find) == 0 {
 		t.Fatal("no search for a conversation")

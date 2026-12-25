@@ -162,6 +162,9 @@ func (s *Server) CreateExec(w http.ResponseWriter, r *http.Request, id string, _
 	}
 	if agent && s.hasFeatureLocked(api.FeatureAgentRun) {
 		x.Started, x.Resumed, x.Conversation = ptr(true), ptr(resume && s.Conversation), ptr(s.Conversation)
+		if resume && req.Prompt == nil && !s.Conversation && s.PromptConversation {
+			x.PromptConversation = ptr(true)
+		}
 	}
 	s.Execs[eid] = x
 	writeJSON(w, http.StatusCreated, x.Exec)

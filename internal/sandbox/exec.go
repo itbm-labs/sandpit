@@ -170,10 +170,11 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 		Running:   running,
 		CreatedAt: x.created,
 
-		Agent:        req.Agent,
-		Started:      req.Agent,
-		Resumed:      plan.resumed,
-		Conversation: plan.conversation,
+		Agent:              req.Agent,
+		Started:            req.Agent,
+		Resumed:            plan.resumed,
+		Conversation:       plan.conversation,
+		PromptConversation: plan.promptConversation,
 	}, nil
 }
 

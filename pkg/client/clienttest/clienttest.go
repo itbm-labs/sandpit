@@ -139,8 +139,9 @@ type Server struct {
 	// accept with allow_sensitive_folders, with the text of the error.
 	SensitiveFolders map[string]string
 	// Conversation tells that the agent of each sandbox has an earlier
-	// conversation.
-	Conversation bool
+	// conversation. PromptConversation tells that it has one that only a
+	// prompt can continue.
+	Conversation, PromptConversation bool
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
 	// MirrorBytes is the size of the cache of the registry mirror (see
@@ -384,6 +385,16 @@ func (s *Server) AddSandbox(sb api.Sandbox) *api.Sandbox {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.addSandbox(sb)
+}
+
+// SetState sets the state of a sandbox, as another client of the daemon or
+// an end of the sandbox does.
+func (s *Server) SetState(name string, state api.SandboxState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sb := s.find(name); sb != nil {
+		sb.State = state
+	}
 }
 
 func (s *Server) addSandbox(sb api.Sandbox) *api.Sandbox {

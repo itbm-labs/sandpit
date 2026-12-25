@@ -2,8 +2,10 @@ package cli
 
 import (
 	"io"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -142,7 +144,8 @@ func TestRunContinue(t *testing.T) {
 			}
 		})
 	}
-	// The command names the sandbox when the folder does not give it.
+	// The command names the sandbox when the folder does not give it. A
+	// full-screen agent hides the first line, so it comes again at the end.
 	h := runBox(t, api.Sandbox{})
 	h.srv.Conversation, h.term.isTerm = true, true
 	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { return 0 }
@@ -150,6 +153,81 @@ func TestRunContinue(t *testing.T) {
 		h.mustRun(0, args...)
 		if !strings.Contains(h.errs(), "run: sandpit run claude --name claude-app --continue\n") {
 			t.Errorf("%q: stderr %q", args, h.errs())
+		}
+		if !strings.HasSuffix(h.errs(), "\nThis session was a new conversation. To continue the last conversation, run: sandpit run claude --name claude-app --continue\n") {
+			t.Errorf("%q: stderr %q", args, h.errs())
+		}
+	}
+	// Claude Code does not open a conversation of --prompt in a terminal.
+	h.srv.Conversation, h.srv.PromptConversation = false, true
+	h.mustRun(0, "run", "claude", "--continue")
+	if !strings.Contains(h.errs(), "The last conversation in sandbox claude-app is from --prompt, and the agent claude cannot open it in a terminal, so it starts a new one. To continue it, use --prompt TEXT --continue.") ||
+		strings.Contains(h.errs(), "no earlier conversation") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	// The kits of a sandbox can have no way to continue.
+	h = runBox(t, api.Sandbox{Agent: "shell", Kit: &api.SandboxKitSummary{}})
+	h.term.isTerm = true
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { return 0 }
+	h.mustRun(0, "run", "shell", "--continue")
+	if !strings.Contains(h.errs(), "The kits of sandbox claude-app cannot continue a conversation, so the agent starts a new one.") || strings.Contains(h.errs(), "no earlier conversation") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	// Only the daemon knows if the kits can run a prompt.
+	h.mustRun(0, "run", "shell", "--prompt", "x")
+}
+
+// TestRunStopped checks the message for a sandbox that stops while the
+// terminal is attached to its agent.
+func TestRunStopped(t *testing.T) {
+	for _, tc := range []struct {
+		agent, want string
+		state       api.SandboxState
+		drop        bool
+		code        int
+	}{
+		{"claude", "Sandbox claude-app was stopped. Start it again with: sandpit run claude --continue\n", api.SandboxStateStopping, false, 143},
+		{"claude", "Sandbox claude-app was stopped. Start it again with: sandpit run claude --continue\n", api.SandboxStateStopped, true, 125},
+		{"shell", "Sandbox claude-app was stopped. Start it again with: sandpit run shell\n", api.SandboxStateStopped, false, 143},
+	} {
+		h := runBox(t, api.Sandbox{Agent: tc.agent})
+		h.term.isTerm = true
+		h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+			h.srv.SetState("claude-app", tc.state)
+			if tc.drop {
+				x.Drop()
+			}
+			return 143
+		}
+		h.mustRun(tc.code, "run", tc.agent)
+		if !strings.Contains(h.errs(), tc.want) || strings.Contains(h.errs(), "still runs") {
+			t.Errorf("%+v: stderr %q", tc, h.errs())
+		}
+	}
+	// The sandbox is gone, or the CLI lost only the session.
+	h := runBox(t, api.Sandbox{})
+	h.term.isTerm = true
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { x.Drop(); return 0 }
+	h.mustRun(125, "run", "claude")
+	if strings.Contains(h.errs(), "still runs") || strings.Contains(h.errs(), "was stopped") {
+		t.Errorf("stderr %q", h.errs())
+	}
+}
+
+// TestRunPromptSignal checks Ctrl-C and SIGTERM during a headless run: an
+// agent that then ends with code 0 did not do its task.
+func TestRunPromptSignal(t *testing.T) {
+	for _, tc := range []struct {
+		sig         os.Signal
+		agent, want int
+	}{{os.Interrupt, 0, 130}, {syscall.SIGTERM, 0, 143}, {os.Interrupt, 7, 7}} {
+		h := runBox(t, api.Sandbox{})
+		h.srv.ExecFunc = func(x *clienttest.ExecIO) int { <-x.Signals; return tc.agent }
+		done := make(chan int, 1)
+		go func() { done <- h.run("run", "claude", "--prompt", "x") }()
+		waitUntil(t, "the run waits for signals", func() bool { return h.signal(tc.sig) })
+		if code := <-done; code != tc.want {
+			t.Errorf("%v and code %d: exit %d, want %d", tc.sig, tc.agent, code, tc.want)
 		}
 	}
 }
@@ -175,7 +253,7 @@ func TestRunWhileAgentRuns(t *testing.T) {
 	t.Run("no", func(t *testing.T) {
 		h := setup(t)
 		h.stdin = strings.NewReader("n\n")
-		if code := h.run("run", "claude", "--", "--model", "x"); code == 0 || h.out() != "" || !strings.Contains(h.errs(), "sandpit stop claude-app") {
+		if code := h.run("run", "claude", "--", "--model", "x"); code != exitFailed || h.out() != "" || !strings.Contains(h.errs(), "sandpit stop claude-app") {
 			t.Errorf("exit %d, output %q, stderr %q", code, h.out(), h.errs())
 		}
 	})

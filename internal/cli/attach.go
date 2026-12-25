@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -30,6 +32,11 @@ type attachOpts struct {
 	// ended, when it is not nil, is set to true when the session ended and
 	// gave its exit code.
 	ended *bool
+	// signalCode gives the exit code of a signal (130 for Ctrl-C) when the
+	// CLI sent an end signal to a command with no TTY, and the command then
+	// ended with code 0. Some agents do, and a script would take the
+	// interrupted task as a success.
+	signalCode bool
 }
 
 // attachExec attaches the terminal to a command session. It returns nil
@@ -90,6 +97,7 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 		defer a.d.StopNotify(winch)
 	}
 	ended := make(chan os.Signal, 1)
+	var sent atomic.Pointer[os.Signal]
 	go func() {
 		for {
 			select {
@@ -98,6 +106,9 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 					ended <- sig
 					_ = s.Close()
 					return
+				}
+				if slices.Contains(endSignals, sig) {
+					sent.Store(&sig)
 				}
 				_ = s.Signal(signalName(sig))
 			case <-winch:
@@ -156,6 +167,9 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	}
 	if o.ended != nil {
 		*o.ended = true
+	}
+	if s := sent.Load(); s != nil && code == 0 && o.signalCode {
+		return &exitError{code: signalExit(*s)}
 	}
 	return exitFor(code)
 }

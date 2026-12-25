@@ -709,6 +709,9 @@ The answer has these fields, only with `agent`:
 - `resumed`: true when the agent goes on with its last conversation.
 - `conversation`: true when the agent started, and the sandbox has an
   earlier conversation of the agent. A later `resume` can continue it.
+- `prompt_conversation`: true when a request with `resume` and no `prompt`
+  found only a conversation that comes from a `prompt`, and the agent cannot
+  open it in a terminal. A request with `prompt` and `resume` continues it.
 
 The daemon starts the agent with the start of the sandbox. To give the
 arguments of a run to an agent of a stopped sandbox, start the sandbox with

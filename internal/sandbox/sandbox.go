@@ -736,6 +736,9 @@ type Exec struct {
 	// Conversation tells that the agent had a conversation before this
 	// start.
 	Conversation bool `json:"-"`
+	// PromptConversation tells that a request with ExecRequest.Resume and
+	// no prompt found only a conversation that needs a prompt.
+	PromptConversation bool `json:"-"`
 }
 
 // TemplateInfo is a template and its use.

@@ -297,6 +297,7 @@ func apiExec(x *sandbox.Exec) api.Exec {
 	if x.Agent {
 		started, resumed, conversation := x.Started, x.Resumed, x.Conversation
 		out.Started, out.Resumed, out.Conversation = &started, &resumed, &conversation
+		out.PromptConversation = ptrIf(x.PromptConversation)
 	}
 	return out
 }

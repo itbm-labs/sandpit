@@ -451,7 +451,7 @@ func (m *fakeManager) Exec(ctx context.Context, key string, req sandbox.ExecRequ
 		id = sb.ID + ".agent"
 	}
 	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC(),
-		Agent: req.Agent, Started: req.Agent, Resumed: req.Resume, Conversation: req.Resume}
+		Agent: req.Agent, Started: req.Agent, Resumed: req.Resume, Conversation: req.Resume, PromptConversation: req.Headless}
 	m.execs[id] = x
 	c := *x
 	return &c, nil

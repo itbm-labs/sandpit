@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -34,6 +35,9 @@ const (
 	maxPrompt = 64 << 10
 	// maxShownArgs is the longest text of agent arguments in a message.
 	maxShownArgs = 200
+	// endStateTimeout is the time to get the state of the sandbox after
+	// the end of an agent session.
+	endStateTimeout = 5 * time.Second
 )
 
 // agentRun is what one run gives to the agent.
@@ -122,9 +126,6 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if err != nil {
 		return err
 	}
-	if err := checkRun(cmd, agentRun{prompt: ptrIf(flagChanged(cmd.Flags(), "prompt"), f.prompt), resume: f.resume}, agent, req.Kits != nil); err != nil {
-		return err
-	}
 	r, err := a.readRun(cmd, f, post)
 	if err != nil {
 		return err
@@ -154,10 +155,13 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		}
 		return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 	}
+	// The kits of a sandbox that exists count, not those of the command.
+	kits := req.Kits != nil
 	if sb != nil {
-		if err := checkRun(cmd, r, sb.Agent, sb.Kit != nil); err != nil {
-			return err
-		}
+		agent, kits = sb.Agent, sb.Kit != nil
+	}
+	if err := checkRun(cmd, r, agent, kits); err != nil {
+		return err
 	}
 	oneRun, err := a.hasFeature(ctx, c, api.FeatureAgentRun)
 	if err != nil {
@@ -188,24 +192,23 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if sb, err = a.ensureRunningWith(ctx, c, sb, start); err != nil {
 		return err
 	}
-	again := "run: sandpit run " + clean(sb.Agent)
+	command := "sandpit run " + clean(sb.Agent)
 	if len(paths) > 0 || f.name != "" || f.mode != "" || f.worktree != "" || req.Kits != nil {
-		again += " --name " + clean(sb.Name)
+		command += " --name " + clean(sb.Name)
 	}
-	again += " --continue"
 	if !oneRun {
 		r = agentRun{}
 	}
 	switch {
 	case f.detach:
-		if sb, err = a.startAgent(ctx, c, sb, r, again); err != nil {
+		if sb, err = a.startAgent(ctx, c, sb, r, command); err != nil {
 			return err
 		}
 		return a.printSandbox(sb, "runs")
 	case oneRun && (r.prompt != nil || !a.term.StdinIsTerminal() || !a.term.StdoutIsTerminal()):
 		return a.runHeadless(ctx, c, sb, r)
 	}
-	return a.runSession(ctx, c, sb, r, again)
+	return a.runSession(ctx, c, sb, r, command)
 }
 
 // warnSpecFlags warns about the flags of run that only change a new sandbox.
@@ -249,8 +252,8 @@ func (a *app) sessionRequest(r agentRun) api.ExecCreate {
 
 // startAgent starts the agent of a running sandbox when it does not run, and
 // does not attach. The guest starts the agent session at the exec call. It
-// returns the sandbox again.
-func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox, r agentRun, again string) (*api.Sandbox, error) {
+// returns the sandbox again. command is the run command of the sandbox.
+func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox, r agentRun, command string) (*api.Sandbox, error) {
 	if s := sb.AgentSession; s != nil && s.Running && !r.own() {
 		return sb, nil
 	}
@@ -258,7 +261,7 @@ func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox,
 	if err != nil {
 		return nil, err
 	}
-	a.tellRun(sb, x, r, again)
+	a.tellRun(sb, x, r, "run: "+command+" --continue")
 	if nsb, err := c.GetSandbox(ctx, sb.Name); err == nil {
 		sb = nsb
 	}
@@ -268,13 +271,27 @@ func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox,
 // attachAgent attaches to the agent session of a running sandbox, and starts
 // the agent when it does not run.
 func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
-	return a.runSession(ctx, c, sb, agentRun{}, "run: sandpit run "+clean(sb.Agent)+" --name "+clean(sb.Name)+" --continue")
+	return a.runSession(ctx, c, sb, agentRun{}, namedRun(sb))
+}
+
+// namedRun is the run command that finds the sandbox from each folder.
+func namedRun(sb *api.Sandbox) string {
+	return "sandpit run " + clean(sb.Agent) + " --name " + clean(sb.Name)
+}
+
+// canResume tells if the agent of a sandbox has a resume adapter, so that
+// --continue can go on with its last conversation.
+func canResume(sb *api.Sandbox) bool {
+	ag, ok := agents.Lookup(sb.Agent)
+	return ok && ag.Resume != nil
 }
 
 // runSession attaches the terminal to the agent session. When the session
 // runs already, the run cannot give it arguments: the CLI says so, and
-// offers to attach.
-func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox, r agentRun, again string) error {
+// offers to attach. command is the run command of the sandbox, for the
+// messages.
+func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox, r agentRun, command string) error {
+	again := "run: " + command + " --continue"
 	x, err := c.CreateExec(ctx, sb.Name, a.sessionRequest(r))
 	var ae *client.Error
 	if errors.As(err, &ae) && ae.Reason == client.ReasonAgentRunning {
@@ -291,7 +308,7 @@ func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox,
 	if err != nil {
 		return err
 	}
-	a.tellRun(sb, x, r, again)
+	last := a.tellRun(sb, x, r, again)
 	isTerm := a.term.StdinIsTerminal()
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
@@ -299,11 +316,40 @@ func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox,
 	ended := false
 	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
 	a.reviewAfter(ctx, c, sb, err)
-	if ended {
-		// The user can think that the sandbox ended with its agent.
-		a.infof("The agent ended. Sandbox %s still runs. Stop it with: sandpit stop %s", clean(sb.Name), clean(sb.Name))
+	var ex *exitError
+	if ended || err != nil && !errors.As(err, &ex) {
+		a.tellEnd(ctx, c, sb, ended, last, command)
 	}
 	return err
+}
+
+// tellEnd tells the state of the sandbox after the end of the agent session.
+// ended is false when the CLI lost the session. last is the line of tellRun
+// for the end, or "", and command is the run command of the sandbox.
+func (a *app) tellEnd(ctx context.Context, c *client.Client, sb *api.Sandbox, ended bool, last, command string) {
+	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endStateTimeout)
+	defer cancel()
+	now, err := c.GetSandbox(gctx, sb.Name)
+	if err != nil {
+		return // The sandbox is gone, or the daemon does not answer.
+	}
+	name := clean(sb.Name)
+	switch now.State {
+	case api.SandboxStateStopping, api.SandboxStateStopped:
+		if canResume(sb) {
+			command += " --continue"
+		}
+		a.infof("Sandbox %s was stopped. Start it again with: %s", name, command)
+	case api.SandboxStateRunning:
+		if !ended {
+			return
+		}
+		// The user can think that the sandbox ended with its agent.
+		a.infof("The agent ended. Sandbox %s still runs. Stop it with: sandpit stop %s", name, name)
+		if last != "" {
+			a.infof("%s", last)
+		}
+	}
 }
 
 // offerAttach asks if run attaches to the agent that runs, with no
@@ -322,7 +368,7 @@ func (a *app) offerAttach(sb *api.Sandbox, err error) error {
 	case "", "y", "yes":
 		return nil
 	}
-	return &cmdError{msg: "the agent did not get the arguments", hint: "End the agent, or stop the sandbox (sandpit stop " + clean(sb.Name) + "). Then try again."}
+	return &stopError{code: exitFailed, msg: "the agent did not get the arguments", hint: "End the agent, or stop the sandbox (sandpit stop " + clean(sb.Name) + "). Then try again."}
 }
 
 // runHeadless runs the agent with no terminal, and returns its exit code.
@@ -347,7 +393,7 @@ func (a *app) runHeadless(ctx context.Context, c *client.Client, sb *api.Sandbox
 		return startErr(err)
 	}
 	a.tellRun(sb, x, r, "")
-	err = startErr(a.attachExec(ctx, c, x, attachOpts{name: sb.Name, stdin: stdin, closeStdin: stdin}))
+	err = startErr(a.attachExec(ctx, c, x, attachOpts{name: sb.Name, stdin: stdin, closeStdin: stdin, signalCode: true}))
 	a.reviewAfter(ctx, c, sb, err)
 	return err
 }
@@ -366,24 +412,38 @@ func (a *app) reviewAfter(ctx context.Context, c *client.Client, sb *api.Sandbox
 // conversation. again tells how to continue the last conversation, for
 // example "run: sandpit run claude --continue", or is "" for no hint. A daemon
 // of an earlier version tells nothing.
-func (a *app) tellRun(sb *api.Sandbox, x *api.Exec, r agentRun, again string) {
+//
+// end is the line about a new conversation for the end of the session, or
+// "": an agent with a full screen hides the first line.
+func (a *app) tellRun(sb *api.Sandbox, x *api.Exec, r agentRun, again string) (end string) {
 	if x.Started == nil || !*x.Started {
-		return
+		return ""
 	}
+	const fresh = "This session was a new conversation"
 	old := x.Conversation != nil && *x.Conversation
 	resumed := x.Resumed != nil && *x.Resumed
 	name := clean(sb.Name)
 	switch {
+	case r.resume && !resumed && sb.Kit != nil && !canResume(sb):
+		a.infof("The kits of sandbox %s cannot continue a conversation, so the agent starts a new one.", name)
+		end = fresh + ": the kits of the sandbox cannot continue one."
+	case r.resume && !resumed && x.PromptConversation != nil && *x.PromptConversation:
+		a.infof("The last conversation in sandbox %s is from --prompt, and the agent %s cannot open it in a terminal, so it starts a new one. To continue it, use --prompt TEXT --continue.", name, clean(sb.Agent))
+		end = fresh + ". To continue the last conversation of --prompt, use --prompt TEXT --continue."
 	case r.resume && !resumed && old:
 		a.infof("The agent %s cannot continue its conversation in sandbox %s, so it starts a new one.", clean(sb.Agent), name)
+		end = fresh + ": the agent cannot continue the earlier one."
 	case r.resume && !resumed:
 		a.infof("The agent %s has no earlier conversation in sandbox %s, so it starts a new one.", clean(sb.Agent), name)
+		end = fresh + ": the sandbox had no earlier one."
 	case !r.own() && r.prompt == nil && old && again != "":
 		a.infof("The agent starts a new conversation. To continue the last one, end the agent and %s", again)
+		end = fresh + ". To continue the last conversation, " + again
 	}
 	if kept := strs(sb.AgentArgs); len(kept) > 0 && r.args == nil && r.prompt == nil {
 		a.infof("The agent gets the arguments that sandbox %s keeps: %s. To leave them out for one run, add -- at the end of the command.", name, shownArgs(kept))
 	}
+	return end
 }
 
 // warnKeptArgs warns when create returned a sandbox that exists and that
@@ -414,11 +474,4 @@ func shownArgs(args []string) string {
 		cut = cut[:len(cut)-1]
 	}
 	return cut + "..."
-}
-
-func ptrIf[T any](ok bool, v T) *T {
-	if !ok {
-		return nil
-	}
-	return &v
 }

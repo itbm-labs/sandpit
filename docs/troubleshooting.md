@@ -1439,8 +1439,13 @@ this version. The CLI stops with exit code 125, and the API returns
 | Other | The exit code of the agent or the command (`sandpit run`, `sandpit attach` and `sandpit exec`). |
 
 With `sandpit run`, the code 125 tells you that the agent did not run, or
-that Sandpit lost its session. Each other code comes from the agent, or from
-a signal.
+that Sandpit lost its session. The code 1 comes from the agent, or from your
+answer no to a question of `sandpit run`. Each other code comes from the
+agent, or from a signal.
+
+With `--prompt`, Ctrl-C goes to the agent. Some agents then end with the code
+0. `sandpit run` returns 130 in this case, so that a script does not take the
+task as completed.
 
 The desktop app stops with exit code 2 when you give it a remote daemon.
 See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-daemon).
