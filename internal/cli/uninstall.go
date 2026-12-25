@@ -20,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/editor"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/service"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
@@ -435,7 +436,7 @@ func (a *app) removeEach(ctx context.Context, c *client.Client, list []api.Sandb
 // removeBase removes the base folder dir when it is empty. Else it tells what
 // is in it. told is the files that a warning of the caller names.
 func (a *app) removeBase(dir string, told map[string]bool) {
-	target, err := filepath.EvalSymlinks(dir)
+	target, err := realpath.Eval(dir)
 	if err != nil {
 		// A link to a folder that does not exist, or no folder.
 		_ = os.Remove(dir)

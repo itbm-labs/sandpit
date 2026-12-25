@@ -9,6 +9,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend/gvisor"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // removeTree removes a file or a folder of Sandpit. The gVisor backend keeps
@@ -41,7 +42,7 @@ func mountsBelow(dir string) []string {
 	if err != nil {
 		return nil
 	}
-	if target, err := filepath.EvalSymlinks(dir); err == nil {
+	if target, err := realpath.Eval(dir); err == nil {
 		dir = target
 	}
 	return mountsIn(string(b), dir)
