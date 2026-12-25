@@ -19,7 +19,9 @@ case " $ID ${ID_LIKE:-} " in
 *" debian "* | *" ubuntu "*)
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -q
-	apt-get install -yq --no-install-recommends busybox curl ksh mksh openssh-client openssl sudo wget yash zsh
+	apt-get install -yq --no-install-recommends busybox curl ksh mksh openssh-client openssl sudo wget zsh
+	# Debian 13 has no yash.
+	! apt-cache show yash >/dev/null 2>&1 || apt-get install -yq --no-install-recommends yash
 	;;
 *" fedora "* | *" rhel "*)
 	# Some images have curl-minimal, which is enough.
