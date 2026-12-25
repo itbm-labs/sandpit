@@ -167,6 +167,9 @@ type KitSummary struct {
 	// Refs are the normalised kit references, the workload kit first.
 	// They have no arguments.
 	Refs []string `json:"refs"`
+	// Base is the template of the built-in agent under mixin kits, or nil
+	// when a workload kit gives the image (kit_base.go).
+	Base *KitBase `json:"base,omitempty"`
 	// Phase is kits.PhaseInstall, kits.PhaseRuntime, or empty before the
 	// first install.
 	Phase string `json:"phase,omitempty"`
@@ -179,7 +182,7 @@ func (k *KitSummary) clone() *KitSummary {
 	if k == nil {
 		return nil
 	}
-	return &KitSummary{Refs: slices.Clone(k.Refs), Phase: k.Phase, Options: k.Options.clone()}
+	return &KitSummary{Refs: slices.Clone(k.Refs), Base: k.Base.clone(), Phase: k.Phase, Options: k.Options.clone()}
 }
 
 // check checks a kit summary of a state file.
@@ -203,7 +206,7 @@ func (k *KitSummary) check() error {
 	if xerr := k.Options.check(); xerr != nil {
 		return errors.New(xerr.Message)
 	}
-	return nil
+	return k.Base.check()
 }
 
 // RecreateRequest is the input of Recreate.
@@ -270,6 +273,9 @@ type kitCreate struct {
 	opts KitOptions
 	// recreate tells that the step is a recreate.
 	recreate bool
+	// baseDocker tells that the sandbox has the Docker Engine of a sandbox
+	// with no kits, because its kits are mixins on a built-in agent.
+	baseDocker bool
 	// resources are the resources that the kits of a recreate give the
 	// sandbox, or nil for no change. warnings are the warnings about them.
 	// The recreate applies them together with the new kit state
@@ -400,6 +406,11 @@ type kitRequest struct {
 	// reject are the types to turn off, in short form and sorted.
 	reject []string
 	opts   *KitOptions
+	// base is the template of the agent for mixin kits only, or nil.
+	base *kitBaseRequest
+	// dockerLimited tells that the Docker Engine works only in part on the
+	// backend of a create.
+	dockerLimited bool
 }
 
 // checkKitRequest checks the kit part of a request: the references and
@@ -409,6 +420,11 @@ func checkKitRequest(oc *orgpolicy.Constraints, refs []kits.RefArgs, reject []st
 	norm, err := kits.NormaliseRefArgs(refs)
 	if err != nil {
 		return nil, kitRequestError(err)
+	}
+	for _, r := range norm {
+		if kits.IsAgentRef(r.Ref) {
+			return nil, errAgentRef(r.Ref)
+		}
 	}
 	if xerr := checkOrgKitRefs(oc, refRefs(norm), ""); xerr != nil {
 		return nil, xerr
@@ -453,7 +469,9 @@ func checkOrgKitRefs(oc *orgpolicy.Constraints, refs []string, hint string) *Err
 		return errOrgInvalid(oc)
 	}
 	for _, r := range refs {
-		if oc.KitAllowed(r) {
+		if oc.KitAllowed(r) || kits.IsAgentRef(r) && !oc.NoKits {
+			// An agent base is a template of the user or of Sandpit, and
+			// no user can give its reference.
 			continue
 		}
 		if oc.NoKits {
@@ -492,6 +510,9 @@ type composed struct {
 	plan *kits.Plan
 	// asked tells that the user answered a kit approval.
 	asked bool
+	// base is the template of the agent under mixin kits, or nil. Its lease
+	// is at its end.
+	base *kitBase
 	// tpl is the composed image in the template store, and release ends
 	// its lease.
 	tpl     *templates.Template
@@ -529,6 +550,19 @@ func (m *manager) composeKits(ctx context.Context, e *entry, kr *kitRequest, ref
 	// The kit.env expansion needs facts of the workload kit before the
 	// composition. A kit that cannot load gives its error in Compose.
 	wl, _ := kits.PeekWorkload(cctx, kr.refs, rec)
+	refs, from := kr.refs, kits.Source(rec)
+	base, err := m.kitBaseOf(cctx, e, kr, rec, progress)
+	if err != nil {
+		return nil, stopped(err)
+	}
+	if base != nil {
+		defer base.Release()
+		st, err := base.stored(sb.Agent)
+		if err != nil {
+			return nil, kitRequestError(err)
+		}
+		refs, from = withAgentBase(refs, rec, sb.Agent, st)
+	}
 	compose := func(ctx context.Context, reject []string) (*kits.Composition, error) {
 		sel, err := kits.NewSelector(reject)
 		if err != nil {
@@ -536,7 +570,11 @@ func (m *manager) composeKits(ctx context.Context, e *entry, kr *kitRequest, ref
 		}
 		m.backendKitClaims(ctx, sb, sel)
 		withheld := m.kitHostClaims(ctx, sb, kr.opts, sel)
-		c, err := kits.Compose(ctx, kr.refs, kits.ComposeOptions{Source: rec, Selector: sel, VerifyLayers: true, Env: kitComposeEnv(sb, sel, wl)})
+		env := kitComposeEnv(sb, sel, wl)
+		if base != nil {
+			env["HOME"] = agentHome
+		}
+		c, err := kits.Compose(ctx, refs, kits.ComposeOptions{Source: from, Selector: sel, VerifyLayers: true, Env: env})
 		return c, kitHostError(err, withheld)
 	}
 	progress("composing the kits")
@@ -579,7 +617,9 @@ func (m *manager) composeKits(ctx context.Context, e *entry, kr *kitRequest, ref
 	}
 	digests := make([]string, 0, len(c.Lock.Kits))
 	for _, k := range c.Lock.Kits {
-		digests = append(digests, k.Digest)
+		if !kits.IsAgentRef(k.Reference) {
+			digests = append(digests, k.Digest)
+		}
 	}
 	progress("making the image of the kits")
 	t, err := m.tpl.CommitAssembled(cctx, templates.AssembledOptions{
@@ -592,7 +632,7 @@ func (m *manager) composeKits(ctx context.Context, e *entry, kr *kitRequest, ref
 	if err != nil {
 		return nil, newError(CodeConflict, "Try again.", "the image of the kits of sandbox %s was removed while the sandbox was being made", sb.Name)
 	}
-	return &composed{comp: c, plan: appr.Plan, asked: appr.Asked, tpl: t, release: release}, nil
+	return &composed{comp: c, plan: appr.Plan, asked: appr.Asked, base: base, tpl: t, release: release}, nil
 }
 
 // composedRef returns the template reference of the composed image of cp.
@@ -627,14 +667,15 @@ func (m *manager) createKits(ctx context.Context, e *entry, sb *Sandbox, kr *kit
 	e.kit = st
 	m.mu.Unlock()
 	kc := &kitCreate{m: m, e: e, sb: sb, comp: cp.comp, plan: cp.plan, tr: tr, opts: opts}
+	kc.baseDocker = onAgentBase(cp.comp) && m.baseDocker()
 	if err := prepareKitHandlers(ctx, kc, nil); err != nil {
 		return err
 	}
-	if err := m.setKitState(e, st, kr.opts); err != nil {
+	if err := m.setKitState(e, st, kr.opts, kr.baseSummary(cp)); err != nil {
 		return err
 	}
 	m.warnRetained(e, st)
-	m.log.Info("sandbox kits composed", "sandbox", sb.Name, "kits", len(st.Refs), "contributions", len(st.Kits), "asked", cp.asked)
+	m.log.Info("sandbox kits composed", "sandbox", sb.Name, "kits", len(kits.UserRefs(st.Refs)), "contributions", len(st.Kits), "asked", cp.asked)
 	return nil
 }
 
@@ -656,7 +697,7 @@ func checkReuseKits(e *entry, kr *kitRequest, req CreateRequest) *Error {
 	}
 	name := e.sb.Name
 	hint := "The kits are fixed at create. Make the sandbox again with other kits (sandpit recreate " + name + " --kit REF), or give another name."
-	if e.sb.Kit == nil || e.kit == nil || !sameRefArgs(e.kit.Refs, kr.refs) {
+	if e.sb.Kit == nil || e.kit == nil || !sameRefArgs(kits.UserRefs(e.kit.Refs), kr.refs) {
 		return newError(CodeConflict, hint, "sandbox %s exists with other kits", name)
 	}
 	if len(req.RejectCapabilities) > 0 && !slices.Equal(kr.reject, e.kit.Rejected) {
@@ -773,6 +814,9 @@ func kitTranslation(c *kits.Composition, sb *Sandbox, env map[string]string) (*k
 	if err != nil {
 		return nil, grantKitError(err)
 	}
+	if onAgentBase(c) {
+		applyKitBase(&tr.Config)
+	}
 	return tr, nil
 }
 
@@ -829,9 +873,9 @@ func (m *manager) kitRemoved(e *entry) {
 }
 
 // setKitState sets the kit state of e and its summary, and writes
-// kit.json. The caller holds the operation lock of e. The state file of
+// kit.json. base is the template of the agent under mixin kits, or nil. The caller holds the operation lock of e. The state file of
 // the sandbox is written by the caller.
-func (m *manager) setKitState(e *entry, st *kits.KitState, opts *KitOptions) error {
+func (m *manager) setKitState(e *entry, st *kits.KitState, opts *KitOptions, base *KitBase) error {
 	data, err := st.Marshal()
 	if err != nil {
 		return grantKitError(err)
@@ -852,7 +896,7 @@ func (m *manager) setKitState(e *entry, st *kits.KitState, opts *KitOptions) err
 	}
 	m.mu.Lock()
 	e.kit = st
-	e.sb.Kit = &KitSummary{Refs: refRefs(st.Refs), Phase: st.Phase, Options: opts.clone()}
+	e.sb.Kit = &KitSummary{Refs: refRefs(kits.UserRefs(st.Refs)), Base: base.clone(), Phase: st.Phase, Options: opts.clone()}
 	m.mu.Unlock()
 	return nil
 }
@@ -867,9 +911,9 @@ func (m *manager) setKitPhase(e *entry, phase string) error {
 	}
 	st := *e.kit
 	st.Phase = phase
-	opts := e.sb.Kit.Options
+	opts, base := e.sb.Kit.Options, e.sb.Kit.Base
 	m.mu.Unlock()
-	if err := m.setKitState(e, &st, opts); err != nil {
+	if err := m.setKitState(e, &st, opts, base); err != nil {
 		return err
 	}
 	return m.save(e)
@@ -895,7 +939,7 @@ func readKitState(dir string, sb *Sandbox) (*kits.KitState, error) {
 	if st.SandboxID != sb.ID {
 		return nil, errors.New("the kit state is for another sandbox")
 	}
-	if !slices.Equal(refRefs(st.Refs), sb.Kit.Refs) {
+	if !slices.Equal(refRefs(kits.UserRefs(st.Refs)), sb.Kit.Refs) || onAgent(st) != sb.Kit.OnAgent() {
 		return nil, errors.New("the kit state does not have the kits of the sandbox")
 	}
 	return st, nil
@@ -941,12 +985,16 @@ const minRedact = 4
 func redactKitState(st *kits.KitState) *kits.KitState {
 	c := *st
 	private := kitPrivateValues(st)
-	c.Refs = redactRefArgs(st.Refs)
+	c.Refs = redactRefArgs(kits.UserRefs(st.Refs))
 	c.LockJSON = redactLock(st.LockJSON, private)
 	c.Descriptor = nil
 	c.WorkingDir = redactText(st.WorkingDir, private)
 	c.Kits = make([]kits.StateKit, 0, len(st.Kits))
 	for _, k := range st.Kits {
+		if kits.IsAgentRef(k.Reference) {
+			// The template of the agent is in KitSummary.Base.
+			continue
+		}
 		c.Kits = append(c.Kits, kits.StateKit{
 			Reference: k.Reference, Digest: k.Digest, Image: k.Image,
 			Args: redactValues(k.Args), Env: redactValues(k.Env),
@@ -1109,7 +1157,7 @@ func (m *manager) recreate(ctx context.Context, key string, req RecreateRequest)
 			return nil, newError(CodeConflict, "Give the kits with their arguments again: sandpit recreate "+sb.Name+" --kit REF",
 				"the kit state of sandbox %s is missing or not valid", sb.Name)
 		}
-		refs = st.Refs
+		refs = kits.UserRefs(st.Refs)
 	}
 	if reject == nil && st != nil {
 		reject = st.Rejected
@@ -1123,6 +1171,7 @@ func (m *manager) recreate(ctx context.Context, key string, req RecreateRequest)
 	if xerr != nil {
 		return nil, xerr
 	}
+	kr.base = m.recreateBase(sb)
 	m.noteTerminal(ctx, e)
 	return m.runOp(OpRecreate, sb.ID, sb.Name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		// The old composed image, or the new one of a recreate that
@@ -1187,6 +1236,7 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		opts = *kr.opts.clone()
 	}
 	kc := &kitCreate{m: m, e: e, sb: sb, comp: cp.comp, plan: cp.plan, tr: tr, opts: opts, recreate: true}
+	kc.baseDocker = cp.base != nil && m.baseDocker()
 	oldForHandlers := old
 	if oldForHandlers == nil {
 		oldForHandlers = &kits.KitState{}
@@ -1210,7 +1260,7 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	}
 	// From here on, the old root disk is gone: an error leaves the
 	// sandbox in the error state, and a new recreate repairs it.
-	if err := m.setKitState(e, st, kr.opts); err != nil {
+	if err := m.setKitState(e, st, kr.opts, kr.baseSummary(cp)); err != nil {
 		xerr := asError(err, CodeInternal)
 		m.setState(e, StateError, xerr.Message)
 		return nil, nil, xerr
@@ -1219,6 +1269,9 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	kc.commitKitResources()
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: composedRef(cp), Digest: cp.tpl.Digest}
+	if cp.base != nil {
+		e.sb.Template.Base = baseOf(cp.base.Template)
+	}
 	if e.sb.Clone != nil {
 		// The clone was on the old root disk: the next start makes it
 		// again.
@@ -1242,7 +1295,7 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		return nil, nil, xerr
 	}
 	m.setState(e, StateStopped, "")
-	m.log.Info("sandbox recreated from its kits", "sandbox", sb.Name, "kits", len(st.Refs), "asked", cp.asked)
+	m.log.Info("sandbox recreated from its kits", "sandbox", sb.Name, "kits", len(kits.UserRefs(st.Refs)), "asked", cp.asked)
 	if wasRunning {
 		if err := m.doStart(ctx, e, opID); err != nil {
 			out, _ := m.snapshot(e)

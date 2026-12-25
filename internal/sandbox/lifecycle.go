@@ -191,8 +191,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		spec.Guest.Kit = &cfg
 		// A kit sandbox gets the Git identity of the host only from
 		// git-identity@1, and the SSH agent socket also for ssh-agent@1
-		// (kit_ssh.go).
-		spec.Guest.GitName, spec.Guest.GitEmail = "", ""
+		// (kit_ssh.go). A built-in agent with mixin kits keeps both.
+		if !cfg.AgentBase {
+			spec.Guest.GitName, spec.Guest.GitEmail = "", ""
+		}
 		spec.Guest.SSHAgent = spec.Guest.SSHAgent || kitSSHGuest(sb.ID)
 		// open-url@1 needs the BROWSER socket (kit_openurl.go).
 		spec.Guest.Browser = spec.Guest.Browser || kitOpenURLGuest(sb.ID)

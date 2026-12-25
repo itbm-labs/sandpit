@@ -31,7 +31,7 @@ import (
 //     never writes these files to the host.
 //   - The copy follows no link that a program in a sandbox can make
 //     (writableFolders, and links.go of package agentconfig).
-//   - A kit sandbox has no agent of an adapter that Sandpit can rely on, and
+//   - A sandbox with a workload kit has no agent of an adapter that Sandpit can rely on, and
 //     a helper sandbox has no agent: they get no configuration.
 //   - An error does not stop the start. The sandbox gets a warning.
 
@@ -41,7 +41,7 @@ const agentConfigPrefix = "Your configuration of the agent: "
 // takesAgentConfig tells if the sandbox can get the configuration of the
 // user.
 func takesAgentConfig(sb *Sandbox) (*agents.UserConfig, bool) {
-	if sb.Helper != nil || sb.Kit != nil {
+	if sb.Helper != nil || hasWorkloadKit(sb) {
 		return nil, false
 	}
 	ag, ok := agents.Lookup(sb.Agent)
@@ -83,13 +83,19 @@ func checkAgentConfigRequest(req CreateRequest, ag agents.Agent) *Error {
 	if req.AgentConfig == nil || !*req.AgentConfig {
 		return nil
 	}
-	if len(req.Kits) > 0 || req.helper != nil {
-		return errInvalid("Leave out --agent-config (agent_config in the API).", "a sandbox with kits cannot get your configuration of the agent")
+	if req.helper != nil {
+		return errKitAgentConfig()
 	}
 	if ag.UserConfig == nil {
 		return errInvalid("Leave out --agent-config (agent_config in the API).", "the agent %s has no configuration that Sandpit can share", ag.Name)
 	}
 	return nil
+}
+
+// errKitAgentConfig is the error for a sandbox whose workload is not a
+// built-in agent.
+func errKitAgentConfig() *Error {
+	return errInvalid("Leave out --agent-config (agent_config in the API).", "a sandbox with a workload kit cannot get your configuration of the agent")
 }
 
 // checkReuseAgentConfig refuses a create that gives another value than the

@@ -257,6 +257,9 @@ func (m *manager) kitAgentPlan(sb *Sandbox, comp *kits.Composition, tr *kits.Tra
 	}
 	p := &kitAgentPlan{profiles: profiles, files: files}
 	sin := kitSkillsInput{dests: tr.AgentSkills, bundles: tr.SkillBundles}
+	if len(sin.dests) == 0 && onAgentBase(comp) {
+		sin.dests = m.agentSkillFolder(sb)
+	}
 	if opts.SkillsHostMode != SkillsHostOff && opts.SkillsHostStore != "" && len(tr.AgentSkills) > 0 {
 		if sin.store, err = m.readSkillStore(sb.Name, opts.SkillsHostStore); err != nil {
 			return nil, err

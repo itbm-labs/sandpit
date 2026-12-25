@@ -74,7 +74,7 @@ func setupInHostFolder(sb *Sandbox, home, rel string) bool {
 	if inHostFolder(sb, path.Join(home, rel)) {
 		return true
 	}
-	if sb.Kit == nil {
+	if !hasWorkloadKit(sb) {
 		return false
 	}
 	// The kits can run the agent as a user of their image, and only the guest

@@ -504,7 +504,6 @@ func TestKitCreateChecks(t *testing.T) {
 		req    CreateRequest
 		reason string
 	}{
-		{"template and kits", CreateRequest{Agent: "shell", Template: "alpine:3", Kits: []kits.RefArgs{{Ref: ref}}}, ""},
 		{"reject without kits", CreateRequest{Agent: "shell", RejectCapabilities: []string{"port@1"}}, ""},
 		{"options without kits", CreateRequest{Agent: "shell", KitOptions: &KitOptions{}}, ""},
 		{"bad reference", CreateRequest{Agent: "shell", Kits: []kits.RefArgs{{Ref: "Not Valid!"}}}, ReasonKitInvalid},

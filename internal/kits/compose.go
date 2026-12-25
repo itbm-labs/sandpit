@@ -144,7 +144,7 @@ func Compose(ctx context.Context, refs []RefArgs, o ComposeOptions) (*Compositio
 		OnProgress:         o.OnProgress,
 	}
 	if o.VerifyLayers {
-		opts.LayerValidator = fetch.LayerValidatorWithLimits(Inventory)
+		opts.LayerValidator = layerValidator()
 	}
 	result, err := fetch.Assemble(ctx, requests, opts)
 	if err != nil {

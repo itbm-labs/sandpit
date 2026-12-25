@@ -44,6 +44,9 @@ type KitInspectRequest struct {
 	// RejectCapabilities are the optional capability types to turn off,
 	// in short or full form.
 	RejectCapabilities []string
+	// Agent is the built-in agent that takes the place of the workload kit
+	// when no kit is one. Empty means the shell.
+	Agent string
 	// Remote reads a kit that is not on the host from its registry or its
 	// OCI layout, and stores nothing. Without it, such a kit gives
 	// CodeNotFound.
@@ -339,8 +342,12 @@ func (m *manager) inspectKit(ctx context.Context, req KitInspectRequest) (*KitIn
 	defer src.Close()
 	rec := &recordingSource{src: src, got: map[string]*kits.Stored{}}
 
+	refs, from, xerr := planAgentBase(ctx, norm, rec, req.Agent)
+	if xerr != nil {
+		return nil, xerr
+	}
 	wl, _ := kits.PeekWorkload(ctx, norm, rec)
-	c, err := kits.Compose(ctx, norm, kits.ComposeOptions{Source: rec, Selector: sel, Env: kitPlanEnv(sel, wl)})
+	c, err := kits.Compose(ctx, refs, kits.ComposeOptions{Source: from, Selector: sel, Env: kitPlanEnv(sel, wl)})
 	if err != nil {
 		if types, ok := unsupportedTypes(err); ok {
 			return m.unsupportedInspection(norm, rec, types), nil

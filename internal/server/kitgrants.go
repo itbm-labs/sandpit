@@ -118,6 +118,7 @@ func kitGrantRequest(body api.KitGrantRequest) (sandbox.KitGrantRequest, error) 
 		// A list that is set, even an empty one, is a check.
 		req.Accept = append([]string{}, *body.Accept...)
 	}
+	req.Agent = deref(body.Agent)
 	return req, nil
 }
 

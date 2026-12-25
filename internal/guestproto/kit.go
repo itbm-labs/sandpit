@@ -230,6 +230,10 @@ const (
 // KitConfig is the part of the kit plan that runs in the guest
 // (Config.Kit).
 type KitConfig struct {
+	// AgentBase tells that the kits are mixins on the template of a
+	// built-in agent. The guest agent then sets up the Docker Engine as in
+	// a sandbox with no kits, unless Dockerd is set.
+	AgentBase bool `json:"agent_base,omitempty"`
 	// ImageUser runs the workload as the user of the image, and not as
 	// the agent user.
 	ImageUser bool `json:"image_user,omitempty"`

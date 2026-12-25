@@ -24,7 +24,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
+	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/realpath"
@@ -169,12 +171,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if req.helper != nil {
 			return nil, errInvalid("", "an MCP helper sandbox cannot have kits")
 		}
-		if req.Template != "" {
-			return nil, errInvalid("Give a template or kits, not both. The image of a sandbox with kits comes from its workload kit.",
-				"a sandbox with kits cannot have a template")
-		}
 		if kitReq, xerr = checkKitRequest(oc, req.Kits, req.RejectCapabilities, req.KitOptions); xerr != nil {
 			return nil, xerr
+		}
+		// The template of the agent counts only when no kit is a workload
+		// kit (kit_base.go).
+		if mv == nil {
+			kitReq.base = m.newKitBaseRequest(ag, s, req.Template, disp)
 		}
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
@@ -185,29 +188,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
-		ref := req.Template
-		if b, ok := officialtemplates.LookupBase(ref); ok {
-			ref, wantBase = "", b.Name
-		} else if ref == "" {
-			ref = s.AgentTemplate(ag.Name)
-		}
-		if ref == "" {
-			base, xerr := selectBase(s, ag.Name, wantBase, disp)
-			if xerr != nil {
-				return nil, xerr
-			}
-			ref, version = m.agentTemplate(ag, s, base)
-		}
-		if ref == "" && version == nil {
-			return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
-		}
-		if version == nil {
-			r, err := templates.NormaliseRef(ref)
-			if err != nil {
-				return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
-					"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
-			}
-			tplRef = r
+		if tplRef, wantBase, version, xerr = m.createTemplate(ag, s, req.Template, disp); xerr != nil {
+			return nil, xerr
 		}
 	}
 	extra, xerr := m.checkMounts(req.Mounts, m.guestHome(req, mode))
@@ -284,6 +266,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// only from dockerd@1 (kit_dockerd.go).
 	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && kitReq == nil && !mv.hasKits()
 	limited := slices.Clone(chk.Limited)
+	if kitReq != nil {
+		kitReq.dockerLimited = slices.Contains(limited, featureDocker)
+	}
 	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
@@ -477,6 +462,36 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	return op, nil
 }
 
+// createTemplate returns the template of a new sandbox of the agent: ref is
+// the template that the user gave, or "". wantBase is the short name of a
+// base template that ref gave. With a version, tplRef is empty until the
+// vendor answers (resolveVersion).
+func (m *manager) createTemplate(ag agents.Agent, s config.Settings, ref string, disp display.Size) (tplRef, wantBase string, version *agentVersion, xerr *Error) {
+	if b, ok := officialtemplates.LookupBase(ref); ok {
+		ref, wantBase = "", b.Name
+	} else if ref == "" {
+		ref = s.AgentTemplate(ag.Name)
+	}
+	if ref == "" {
+		base, xerr := selectBase(s, ag.Name, wantBase, disp)
+		if xerr != nil {
+			return "", "", nil, xerr
+		}
+		if ref, version = m.agentTemplate(ag, s, base); version != nil {
+			return "", wantBase, version, nil
+		}
+	}
+	if ref == "" {
+		return "", "", nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
+	}
+	r, err := templates.NormaliseRef(ref)
+	if err != nil {
+		return "", "", nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
+			"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+	}
+	return r, wantBase, nil, nil
+}
+
 // checkNameLocked checks the name that a create request gives. It returns
 // the sandbox with the name when the request can use it, or nil when no
 // sandbox has the name. The caller holds m.mu.
@@ -558,6 +573,14 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
+		if err := m.useKitBase(e, p, cp); err != nil {
+			release()
+			return fail(err)
+		}
+		snap, _ = m.snapshot(e)
+		if cp.base != nil {
+			warnings = append(warnings, cp.base.warnings...)
+		}
 	} else {
 		var got pulled
 		if got, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
@@ -582,6 +605,10 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// network rules and credential services that no kit approval
 		// covers. ensureServices has the same rule.
 		ag = ag.WithLabels(tpl.Config.Labels)
+	} else if cp != nil && cp.base != nil {
+		// The labels of the template of the agent apply, and never those
+		// of a mixin kit.
+		ag = ag.WithLabels(cp.base.Template.Config.Labels)
 	}
 	services, skipped := availableServices(ag.Services)
 	if p.helper != nil {
@@ -635,6 +662,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	}
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest, Base: baseOf(tpl)}
+	if cp != nil && cp.base != nil {
+		e.sb.Template.Base = baseOf(cp.base.Template)
+	}
 	if p.mode == ModeMountless {
 		e.sb.Workdir = templateWorkdir(tpl)
 		if p.move != nil && p.move.workdir != "" {
@@ -2024,7 +2054,7 @@ func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr
 		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil {
 			continue
 		}
-		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(e.kit.Refs, kr.refs)) {
+		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(kits.UserRefs(e.kit.Refs), kr.refs)) {
 			continue
 		}
 		found = append(found, e)

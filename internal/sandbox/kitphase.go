@@ -92,6 +92,12 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 	if err != nil {
 		return nil, err
 	}
+	if tr.Config.AgentBase {
+		// The command of the built-in agent, and never that of a kit.
+		m.mu.Lock()
+		launch = slices.Clone(e.ag.Command)
+		m.mu.Unlock()
+	}
 	tr.Config.Launch = launch
 	// The agent arguments of the sandbox go at the end of the workload
 	// command: after the interactive tail of lifecycle@1 (the handler of

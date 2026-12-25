@@ -2816,7 +2816,9 @@ components:
           maxItems: 32
           description: |
             The kits of the sandbox: the workload kit first, then the mixin
-            kits. Each reference is a registry reference or
+            kits. With mixin kits only, the built-in agent of the request
+            takes the place of the workload kit, and the kits add to its
+            template. Each reference is a registry reference or
             `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
             first with `sandpit kit build`.
           items: {$ref: "#/components/schemas/KitRefArgs"}
@@ -4462,6 +4464,12 @@ components:
           maxItems: 32
           description: The workload kit first, then the mixin kits.
           items: {$ref: "#/components/schemas/KitRefArgs"}
+        agent:
+          type: string
+          maxLength: 64
+          description: |
+            The built-in agent that takes the place of the workload kit when
+            no kit is one, for example `claude`. The default is `shell`.
         reject_capabilities:
           type: array
           maxItems: 128
@@ -4527,6 +4535,12 @@ components:
           maxItems: 32
           description: The workload kit first, then the mixin kits.
           items: {$ref: "#/components/schemas/KitRefArgs"}
+        agent:
+          type: string
+          maxLength: 64
+          description: |
+            The built-in agent that takes the place of the workload kit when
+            no kit is one, for example `claude`. The default is `shell`.
         reject_capabilities:
           type: array
           maxItems: 128
@@ -4650,6 +4664,14 @@ components:
           type: array
           description: The kit references, the workload kit first.
           items: {type: string}
+        agent_base:
+          type: boolean
+          description: |
+            True when the kits are mixin kits on the template of the built-in
+            agent of the sandbox. False when a workload kit gives the image.
+        agent_template:
+          type: string
+          description: The template of the agent under the mixin kits, of the last create or recreate.
         phase: {$ref: "#/components/schemas/KitPhase"}
     SandboxKit:
       type: object

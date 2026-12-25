@@ -353,7 +353,7 @@ func (m *manager) pushCredentialFiles(ctx context.Context, e *entry, rt *runtime
 	login := len(files) > 0
 	first := login && len(m.oauth.Placeholders(sb.Name)) > known
 	var launch []string
-	if sb.Kit == nil {
+	if !hasWorkloadKit(sb) {
 		launch = append(slices.Clone(ag.Command), sb.AgentArgs...)
 	}
 	setup, left := m.setupFiles(sb, launch, maps.Clone(env), login)

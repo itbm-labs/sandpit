@@ -66,7 +66,6 @@ func TestCreateWithKits(t *testing.T) {
 
 	// Bad requests add no sandbox.
 	for name, req := range map[string]api.SandboxCreate{
-		"template":  {Agent: "shell", Template: ptr("alpine:3"), Kits: &[]api.KitRefArgs{{Ref: "acme/kit:1"}}},
 		"folder":    {Agent: "shell", Kits: &[]api.KitRefArgs{{Ref: "./kit"}}},
 		"twice":     {Agent: "shell", Kits: &[]api.KitRefArgs{{Ref: "acme/kit:1"}, {Ref: "docker.io/acme/kit:1"}}},
 		"no ref":    {Agent: "shell", Kits: &[]api.KitRefArgs{{Ref: " "}}},

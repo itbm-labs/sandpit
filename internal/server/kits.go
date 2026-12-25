@@ -196,6 +196,7 @@ func inspectRequest(body api.KitInspectRequest) (sandbox.KitInspectRequest, *api
 	if body.RejectCapabilities != nil {
 		req.RejectCapabilities = slices.Clone(*body.RejectCapabilities)
 	}
+	req.Agent = deref(body.Agent)
 	return req, nil
 }
 
