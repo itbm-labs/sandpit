@@ -42,7 +42,7 @@ var (
 )
 
 const (
-	// noticeName starts each notice.
+	// noticeName starts a notice that does not name Sandpit.
 	noticeName = "Sandpit: "
 	// minNoticeRows and minNoticeCols are the size of the smallest terminal
 	// that gets a notice.
@@ -156,7 +156,10 @@ func (n *notices) write(t processTerminal, msg string) {
 	}
 	s := n.a.execs.withPTY(num)
 	alt := s != nil && s.alternate()
-	b := noticeBytes(noticeName+msg, int(ws.Row), int(ws.Col), alt)
+	if !strings.HasPrefix(msg, "Sandpit ") {
+		msg = noticeName + msg
+	}
+	b := noticeBytes(msg, int(ws.Row), int(ws.Col), alt)
 	if len(b) == 0 {
 		return
 	}

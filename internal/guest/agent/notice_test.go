@@ -126,12 +126,12 @@ func TestNoticeAlternateScreen(t *testing.T) {
 	sessionOutput(t, g, id, "ready.")
 	term := terminalOf("/proc", g.agent.execs.get(id).pid)
 	g.agent.notices.send(term, "The first message.")
-	g.agent.notices.send(term, "The last message.")
+	g.agent.notices.send(term, "Sandpit has the last message.")
 	out := sessionOutput(t, g, id, "drawn 24 80.")
-	if !strings.Contains(out, "\x1b7\x1b[0;7m\x1b[1;1HSandpit: The last message.\x1b[K\x1b8") {
+	if !strings.Contains(out, "\x1b7\x1b[0;7m\x1b[1;1HSandpit has the last message.\x1b[K\x1b8") {
 		t.Errorf("no notice in %q", out)
 	}
-	if n := strings.Count(out, "Sandpit: "); n != 1 {
+	if n := strings.Count(out, "Sandpit"); n != 1 {
 		t.Errorf("%d notices, want 1: %q", n, out)
 	}
 }

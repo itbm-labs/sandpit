@@ -66,7 +66,7 @@ const maxQuietSandboxes = 1024
 const (
 	msgOpenedLogin  = "Sandpit opened the login page in the browser of the host."
 	msgOpened       = "Sandpit opened the URL in the browser of the host."
-	msgNotOpened    = "Sandpit could not open a browser on the host. Open this URL in a browser on the host."
+	msgNotOpened    = "Sandpit could not open a browser on the host. Open the URL of the page in a browser on the host."
 	msgUserDenied   = "The user did not allow the URL, or did not answer in time."
 	msgTooMany      = "Too many approvals wait for this sandbox. Try again later."
 	msgAskFailed    = "Sandpit could not ask the user about the URL."

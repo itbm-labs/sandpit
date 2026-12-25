@@ -665,8 +665,8 @@ Copy the URL into a browser on the same computer.
 
 For a URL from a sandbox, the daemon opens the browser. When it cannot,
 the browser shim writes "Sandpit could not open a browser on the host.
-Open this URL in a browser on the host." and the URL to stderr in the
-sandbox.
+Open the URL of the page in a browser on the host." and the URL to stderr
+in the sandbox.
 
 | Cause | What to do |
 | --- | --- |
@@ -682,8 +682,8 @@ it opens no browser.
 
 ### Sandpit refuses the login URL of an agent
 
-The terminal of the agent shows a message that starts with "Sandpit:". It
-has the reason and a command for the host.
+The terminal of the agent shows a message of Sandpit with the reason and a
+command for the host.
 
 1. Run the command on the host, for example:
 
