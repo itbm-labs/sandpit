@@ -67,7 +67,7 @@ function TokenRow({ token, busy, onRevoke }: { token: api.Token; busy: boolean; 
             <span className="badge bad">Expired</span>{" "}
           </>
         ) : null}
-        <span className="nowrap">
+        <span className="token-expiry">
           <Untrusted value={expiry.text} max={64} />
         </span>
       </td>

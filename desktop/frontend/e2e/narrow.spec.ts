@@ -10,6 +10,8 @@ for (const width of [800, 1000]) {
     for (const c of screenCases.filter((x) => x.name !== "approval window")) {
       test(`${c.name} fits the window`, async ({ page }) => {
         await openScreen(page, c);
+        // The font of another computer can be wider.
+        await page.addStyleTag({ content: "table * { letter-spacing: 0.4px !important }" });
         const problems = await page.evaluate(() => {
           const out: string[] = [];
           const root = document.scrollingElement!;

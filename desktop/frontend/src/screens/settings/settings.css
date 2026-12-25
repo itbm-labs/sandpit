@@ -243,7 +243,15 @@
   }
 
   .sink-error {
-    min-width: 72px;
+    min-width: 60px;
+  }
+}
+
+/* The time stays in one line when the table has room for it. In a narrow
+   table, one line pushes the button out with a wide font. */
+@container (min-width: 700px) {
+  .token-expiry {
+    white-space: nowrap;
   }
 }
 
