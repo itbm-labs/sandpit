@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -153,6 +154,12 @@ func officialError(tp officialtemplates.Template, base string, err error) error 
 	switch le.Reason {
 	case agentlayer.ReasonNetwork:
 		hint = fmt.Sprintf("Check that this computer can connect to %s. Behind a proxy, set HTTPS_PROXY for the daemon (see docs/troubleshooting.md). Then try again: %s", le.Host, retry)
+		var ce *tls.CertificateVerificationError
+		if errors.As(err, &ce) {
+			// Many company proxies make their own certificates. The daemon
+			// reads the trusted certificates only when it starts.
+			hint = "This computer does not trust the certificate of " + le.Host + ". When a proxy or a firewall in your network makes its own certificates, add its CA certificate to the trusted certificates of this computer. Start the daemon again, then try again: " + retry
+		}
 	case agentlayer.ReasonStatus:
 		if le.Status == http.StatusNotFound || le.Status == http.StatusGone {
 			hint = "The vendor does not have this version any more. Upgrade Sandpit."

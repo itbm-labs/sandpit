@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -590,6 +591,16 @@ func TestWriteConnection(t *testing.T) {
 	wantReason(t, err, ReasonNetwork, "cannot download x 1.0 from files.example.com: no route to host")
 	if n != maxAttempts-1 {
 		t.Errorf("%d waits, want %d", n, maxAttempts-1)
+	}
+
+	// The caller can find a certificate that this computer does not trust.
+	s, m := newServer(t, serve(nil))
+	s.Config.ErrorLog = log.New(io.Discard, "", 0)
+	m.transport.(*http.Transport).TLSClientConfig = nil
+	err = m.Write(t.Context(), layerOf(archiveOf(nil)), io.Discard, nil)
+	wantReason(t, err, ReasonNetwork, "certificate")
+	if ce := (*tls.CertificateVerificationError)(nil); !errors.As(err, &ce) {
+		t.Errorf("error %v has no certificate error", err)
 	}
 }
 

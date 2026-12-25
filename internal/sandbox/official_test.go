@@ -3,6 +3,8 @@ package sandbox
 import (
 	"archive/tar"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -265,6 +267,7 @@ func TestOfficialTemplateErrors(t *testing.T) {
 		msg, hint string
 	}{
 		"network":        {err: &agentlayer.Error{Reason: agentlayer.ReasonNetwork, Name: pin, Host: "vendor.example.com", Err: errors.New("no route")}, code: CodeUnavailable, msg: "no route", hint: "connect to vendor.example.com. Behind a proxy, set HTTPS_PROXY"},
+		"certificate":    {err: &agentlayer.Error{Reason: agentlayer.ReasonNetwork, Name: pin, Host: "vendor.example.com", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}}, code: CodeUnavailable, msg: "certificate", hint: "does not trust the certificate of vendor.example.com. When a proxy"},
 		"gone":           {err: &agentlayer.Error{Reason: agentlayer.ReasonStatus, Name: pin, Host: "vendor.example.com", Status: 404}, code: CodeUnavailable, msg: "HTTP status 404", hint: "Upgrade Sandpit"},
 		"server error":   {err: &agentlayer.Error{Reason: agentlayer.ReasonStatus, Name: pin, Host: "vendor.example.com", Status: 502}, code: CodeUnavailable, msg: "HTTP status 502", hint: "try again: sandpit template build --official kiro"},
 		"redirect":       {err: &agentlayer.Error{Reason: agentlayer.ReasonRedirect, Name: pin, Host: "vendor.example.com", Err: errors.New("sent to \x1b[2Jevil")}, code: CodeUnavailable, msg: "sent to ", hint: "Upgrade Sandpit"},

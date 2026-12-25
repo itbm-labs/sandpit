@@ -458,6 +458,7 @@ policy has no effect on these downloads.
 | Error | Solution |
 | --- | --- |
 | `cannot download PACKAGE from HOST` | Make sure that the host can connect to HOST on port 443. Behind a company proxy, set `HTTPS_PROXY` and `NO_PROXY` for the daemon, not only for the shell. See [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment). |
+| `x509: certificate signed by unknown authority` | A proxy or a firewall in your network makes its own certificates. Add its CA certificate to the trusted certificates of the host, and start the daemon again. |
 | `HOST sent the HTTP status 403` or `407` | A proxy or a firewall refuses the download. Allow [the hosts of the template](templates.md#hosts-of-the-agent-packages). |
 | `HOST sent the HTTP status 404` | The vendor removed this version. Upgrade Sandpit. |
 | `the download of PACKAGE from HOST does not have the pinned checksum` | A proxy or a filter in the network changed the file. The daemon did not use it. Try again in another network. |
