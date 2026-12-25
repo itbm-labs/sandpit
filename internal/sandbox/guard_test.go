@@ -55,9 +55,8 @@ func TestGuardRestoreHook(t *testing.T) {
 	hook := filepath.Join(gitDir, "hooks", "pre-commit")
 	os.WriteFile(hook, []byte(ownHook), 0o755)
 	a := te.openAlert(sb.Name, "the hook", alertFor(hook, ""))
-	if !gone(hook) {
-		t.Fatal("the hook stays")
-	}
+	// The guard keeps the alert with the copy before it removes the file.
+	eventually(t, "the removal of the hook", func() bool { return gone(hook) })
 	if !a.Restorable || a.Command != "sandpit guard restore "+a.ID || !strings.HasPrefix(a.Copy, te.paths.GuardDir()) || readText(t, a.Copy) != ownHook {
 		t.Fatalf("alert %+v", a)
 	}
@@ -148,9 +147,8 @@ func TestGuardRevertConfig(t *testing.T) {
 	husky := orig + "\thooksPath = .husky/_\n"
 	os.WriteFile(cfg, []byte(husky), 0o644)
 	a := te.openAlert(sb.ID, "core.hooksPath", alertFor(cfg, "core.hookspath"))
-	if got := readText(t, cfg); got != orig {
-		t.Fatalf("config %q", got)
-	}
+	// The guard keeps the alert with the value before it changes the file.
+	eventually(t, "the revert of the config", func() bool { return readText(t, cfg) == orig })
 	if strings.Contains(a.Message, "husky") {
 		t.Fatalf("the message has the value: %s", a.Message)
 	}
@@ -212,7 +210,7 @@ func TestGuardHostFiles(t *testing.T) {
 		}
 		var paths []string
 		for _, a := range as {
-			paths = append(paths, strings.TrimPrefix(a.Path, ws+string(filepath.Separator)))
+			paths = append(paths, filepath.ToSlash(strings.TrimPrefix(a.Path, ws+string(filepath.Separator))))
 		}
 		slices.Sort(paths)
 		if !slices.Equal(paths, want) {
