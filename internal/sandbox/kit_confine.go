@@ -12,7 +12,6 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
-	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/termtext"
@@ -142,11 +141,6 @@ func kitTypeOptional(plan *kits.Plan, short string) bool {
 	return seen
 }
 
-// kitHostMemory returns the memory of the host in bytes, or 0 when it is
-// not known. Then the memory of a resources@1 request is not checked.
-// Tests replace it.
-var kitHostMemory = config.HostMemory
-
 // kitCPUs returns the CPU count of a resource request, rounded up, or 0.
 func kitCPUs(r *kits.ResourceRequest) int {
 	if r == nil || r.CPU <= 0 || math.IsNaN(r.CPU) || math.IsInf(r.CPU, 0) {
@@ -181,7 +175,7 @@ func applyKitResources(kc *kitCreate, prev *kits.ResourceRequest) error {
 		if n, host := kitCPUs(req), goruntime.NumCPU(); n > host {
 			miss = append(miss, fmt.Sprintf("%d CPUs (the host has %d)", n, host))
 		}
-		if n, host := kitMemory(req), kitHostMemory(); host > 0 && n > host {
+		if n, host := kitMemory(req), hostMemory(); host > 0 && n > host {
 			miss = append(miss, fmt.Sprintf("%s of memory (the host has %s)", termtext.Size(n), termtext.Size(host)))
 		}
 		if req.GPU != "" {

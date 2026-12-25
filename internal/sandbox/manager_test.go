@@ -376,6 +376,7 @@ func TestValidationErrors(t *testing.T) {
 		{"ID name", CreateRequest{Agent: "claude", Workspace: ws, Name: "0123456789ab"}, CodeInvalid, ""},
 		{"negative cpus", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{CPUs: -1}}, CodeInvalid, ""},
 		{"too many cpus", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{CPUs: 100000}}, CodeInvalid, ""},
+		{"too much memory", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{MemoryBytes: 1 << 60}}, CodeInvalid, "Use at most "},
 		{"tiny memory", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{MemoryBytes: 1000}}, CodeInvalid, ""},
 		{"bad env name", CreateRequest{Agent: "claude", Workspace: ws, Env: map[string]string{"1X": "y"}}, CodeInvalid, ""},
 		{"env NUL", CreateRequest{Agent: "claude", Workspace: ws, Env: map[string]string{"X": "a\x00b"}}, CodeInvalid, ""},

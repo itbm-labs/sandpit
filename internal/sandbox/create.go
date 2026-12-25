@@ -26,6 +26,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
@@ -1018,6 +1019,9 @@ func lookupAgent(name string) (agents.Agent, *Error) {
 	}
 	ag, ok := lookupBuiltinAgent(name)
 	if !ok {
+		if near := nearest.Matches(name, availableAgents()); len(near) > 0 {
+			hint = "Did you mean " + strings.Join(near, " or ") + "? " + hint
+		}
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}
 	if !ag.Available() {
@@ -1212,6 +1216,10 @@ func (m *manager) resolveBackend(ctx context.Context, name string, s config.Sett
 	return name, drv, chk, nil
 }
 
+// hostMemory returns the memory of the host in bytes, or 0 when it is not
+// known. Then no check compares a memory limit with it. Tests replace it.
+var hostMemory = config.HostMemory
+
 func resolveResources(r backend.Resources, s config.Settings) (backend.Resources, *Error) {
 	if r.CPUs < 0 || r.MemoryBytes < 0 || r.DiskBytes < 0 {
 		return r, errInvalid("Use 0 for the default value.", "resource limits must not be negative")
@@ -1221,6 +1229,9 @@ func resolveResources(r backend.Resources, s config.Settings) (backend.Resources
 	}
 	if r.MemoryBytes != 0 && r.MemoryBytes < minMemory {
 		return r, errInvalid("Give at least 64 MiB.", "the memory limit %s is too small", termtext.Size(r.MemoryBytes))
+	}
+	if host := hostMemory(); host > 0 && r.MemoryBytes > host {
+		return r, errInvalid(fmt.Sprintf("Use at most %s.", termtext.Size(host)), "the sandbox cannot have %s of memory; the host has %s", termtext.Size(r.MemoryBytes), termtext.Size(host))
 	}
 	if r.DiskBytes != 0 && r.DiskBytes < minDisk {
 		return r, errInvalid("Give at least 64 MiB.", "the disk limit %s is too small", termtext.Size(r.DiskBytes))

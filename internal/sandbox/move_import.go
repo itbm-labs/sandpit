@@ -27,6 +27,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
 	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -411,6 +412,10 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if n := goruntime.NumCPU(); res.CPUs > n {
 		pl.warn("The sandbox had %d CPUs. It gets %d, the number of CPUs of this host.", res.CPUs, n)
 		res.CPUs = n
+	}
+	if n := hostMemory(); n > 0 && res.MemoryBytes > n {
+		pl.warn("The sandbox had %s of memory. It gets %s, the memory of this host.", termtext.Size(res.MemoryBytes), termtext.Size(n))
+		res.MemoryBytes = n
 	}
 	if _, xerr := resolveResources(res, s); xerr != nil {
 		return nil, nil, xerr
