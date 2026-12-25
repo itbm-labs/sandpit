@@ -264,7 +264,7 @@ func (s *Server) sandboxGet(ctx context.Context, in nameIn) (sandboxDetail, erro
 }
 
 type sandboxCreateIn struct {
-	Agent     string            `json:"agent" jsonschema:"The agent of the sandbox, for example claude, codex, gemini, antigravity, copilot, cursor, opencode, pi, goose, grok, droid, kiro or shell."`
+	Agent     string            `json:"agent" jsonschema:"The agent of the sandbox, for example claude, codex, gemini, antigravity, copilot, cursor, opencode, pi, goose, grok, droid, kiro or shell. The user can also have agents of their own."`
 	Name      string            `json:"name,omitempty" jsonschema:"The name of the new sandbox. When it is empty, the daemon makes a name from the agent and the workspace."`
 	Workspace string            `json:"workspace,omitempty" jsonschema:"The host folder that the sandbox mounts as its workspace. It must be in a workspace root of this server. A relative path is relative to the first root. Leave it empty for a sandbox with no workspace."`
 	Mode      string            `json:"mode,omitempty" jsonschema:"The workspace mode: direct (the sandbox writes to the host folder), review (the changes stay in the sandbox until review_apply), clone (the sandbox works on a private clone of a Git repository) or mountless (no workspace). The default is direct with a workspace and mountless with no workspace."`
