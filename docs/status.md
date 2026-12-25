@@ -53,8 +53,9 @@ Isolation and workspaces:
 - [Docker Engine in each sandbox](concepts.md#docker-in-the-sandbox): the
   full Docker Engine in a microVM, and Docker with bridge networks and Compose
   service names on gVisor,
-- [published ports](ports.md), and a
-  [virtual screen](display.md) for a sandbox,
+- [published ports](ports.md), and `sandpit port forward`, which opens a port
+  of a sandbox on your computer, also when the daemon is on a server,
+- a [virtual screen](display.md) for a sandbox,
 - the CPU and memory use of each running sandbox.
 
 Network and credentials:
@@ -103,11 +104,13 @@ Images and projects:
 
 Programs and administration:
 
-- the `sandpit` CLI, the [terminal dashboard](tui.md) (`sandpit tui`), the
-  [REST API](api.md) over a Unix socket, SSH or TLS, an OpenAPI file and a Go
-  SDK,
-- [editors in a sandbox over SSH](editors.md) (`sandpit editor open`), for
-  example VS Code and Cursor,
+- the `sandpit` CLI, and the [terminal dashboard](tui.md) (`sandpit tui`),
+  which also creates sandboxes, shows and applies their changes, and publishes
+  their ports,
+- the [REST API](api.md) over a Unix socket, SSH or TLS, an OpenAPI file and a
+  Go SDK,
+- [editors in a sandbox over SSH](editors.md) (`sandpit editor open`): VS Code,
+  VS Code Insiders, VSCodium, Cursor, Windsurf and Zed,
 - [remote daemons](remote.md) over SSH or mutual TLS, API tokens with scopes,
   and `sandpit move`, which moves a sandbox to another daemon,
 - the [organisation policy](org-policy.md): a signed policy that an
