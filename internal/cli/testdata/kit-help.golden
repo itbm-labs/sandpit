@@ -33,9 +33,9 @@ Specification. The frontend builds the content recipe, checks the kit and
 adds the descriptor to the image. A set (kind: set) gets the kits that it
 names and becomes one workload or mixin kit. Then build copies the kit out
 to this computer and sends it to the kit store of the daemon. The daemon
-keeps the builder sandbox with the build cache for the next build (see
-sandpit template cache). The builder sandbox uses the network policy of the
-host, so the policy must allow Docker Hub (for the frontend) and the
+keeps the builder sandbox with the build cache for the next build of DIR
+(see sandpit template cache). The builder sandbox uses the network policy
+of the host, so the policy must allow Docker Hub (for the frontend) and the
 registries of the images that the kit uses.
 
 Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH

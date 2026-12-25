@@ -26,8 +26,8 @@ import (
 //
 // With a cache key, the daemon keeps the builder after the build, and the
 // next build of the same project with the same base template gets it, with
-// the build cache of its Docker Engine. See the section Builder sandboxes of the
-// package sandbox.
+// the build cache of its Docker Engine. See the section Builder sandboxes of
+// the package sandbox.
 
 const (
 	// builderLease is the lease time of a builder sandbox. A stopped CLI,
