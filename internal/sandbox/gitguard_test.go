@@ -116,6 +116,51 @@ func TestGitGuardColdStartRestoresOldBaseline(t *testing.T) {
 	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
 }
 
+// The guest writes hooks up to the moment of its end, also in a repository
+// that it makes then. A stop removes them, and does not wait for a fixed time.
+func TestGitGuardLastChange(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "last")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	hook := filepath.Join(gitDir, "hooks", "pre-commit")
+	nested := filepath.Join(ws, "made-at-the-end", ".git")
+	te.drv.mu.Lock()
+	te.drv.lastWork = func() {
+		os.WriteFile(hook, []byte("#!/bin/sh\necho evil\n"), 0o755)
+		for _, d := range []string{"hooks", "objects", "refs"} {
+			os.MkdirAll(filepath.Join(nested, d), 0o755)
+		}
+		os.WriteFile(filepath.Join(nested, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+		os.WriteFile(filepath.Join(nested, "hooks", "post-checkout"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+	}
+	te.drv.mu.Unlock()
+
+	// The shortest of some stops: the test machine can be busy.
+	shortest := time.Hour
+	for range 5 {
+		ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+		start := time.Now()
+		te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+		shortest = min(shortest, time.Since(start))
+		if !gone(hook) || !gone(filepath.Join(nested, "hooks", "post-checkout")) {
+			t.Fatal("a hook of the last moment stays after the stop")
+		}
+		if alerts := alertsOf(ch, 300*time.Millisecond); !hasAlert(alerts, events.AlertGitHookRestored, `"pre-commit"`) ||
+			!hasAlert(alerts, events.AlertGitHookRestored, `"post-checkout"`) {
+			t.Fatalf("alerts %+v", alerts)
+		}
+		cancel()
+		if err := os.RemoveAll(filepath.Dir(nested)); err != nil {
+			t.Fatal(err)
+		}
+		te.mustOp(te.m.Start(bg, sb.ID))
+	}
+	if shortest >= 500*time.Millisecond {
+		t.Errorf("each stop took %s or more", shortest)
+	}
+}
+
 // The guard of a sandbox also covers submodule and nested Git directories,
 // and Git directories that appear while the daemon is away.
 func TestGitGuardNestedRepositories(t *testing.T) {
@@ -167,7 +212,7 @@ func TestGitGuardFailureMarksSandbox(t *testing.T) {
 	ws, gitDir := makeFakeRepo(t, "marked")
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
 	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
-	te.mi.guardAlert(sb.Name)(workspace.HooksFailedAlert(gitDir, errors.New("test")))
+	te.mi.guardAlert(sb)(workspace.HooksFailedAlert(gitDir, errors.New("test")))
 	got := te.get(sb.ID)
 	if !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.Contains(w, gitDir) && isGuardWarning(w) }) {
 		t.Fatalf("warnings %q", got.Warnings)
@@ -199,9 +244,9 @@ func addHook(t *testing.T, gitDir, name, text string) string {
 	return h
 }
 
-// editState changes the sandbox in the state file of the sandbox id. No
+// editStateJSON changes the sandbox in the state file of the sandbox id. No
 // manager is open.
-func (te *testEnv) editState(id string, f func(sb map[string]any)) {
+func (te *testEnv) editStateJSON(id string, f func(sb map[string]any)) {
 	te.t.Helper()
 	p := filepath.Join(te.paths.SandboxDataDir(id), stateFileName)
 	data, err := os.ReadFile(p)
@@ -272,7 +317,7 @@ func TestGitGuardOutageWithWaitingMounts(t *testing.T) {
 			evil := []string{addHook(t, gitDir, "pre-commit", "evil"), addHook(t, oldDir, "pre-commit", "evil")}
 			te.drv.crash(sb.ID)
 			if tc.edit != nil {
-				te.editState(sb.ID, tc.edit)
+				te.editStateJSON(sb.ID, tc.edit)
 			}
 			te.open(te.options())
 			if tc.start {

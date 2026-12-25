@@ -6,8 +6,8 @@
 # Usage:
 #   scripts/mcp-config-check.sh [--latest] [AGENT]...
 #
-# AGENT is claude, codex, gemini, copilot or opencode. The default is all
-# of them. The script:
+# AGENT is claude, codex, gemini, copilot, droid, opencode or pi. The
+# default is all of them. The script:
 #
 #   1. installs the npm package of each agent, with the pinned version of
 #      the Dockerfile of its official template (templates/<template>/
@@ -25,8 +25,9 @@
 # not resolve, so each server shows as not connected. That is correct.
 # The script never logs in and sends no prompt.
 #
-# Kiro CLI has no npm package, so the script does not check it. Its entry
-# has the documented form of ~/.kiro/settings/mcp.json.
+# Kiro CLI, Antigravity CLI, Cursor CLI, Goose and Grok Build have no npm
+# package with their command, so the script does not check them. Their
+# entries have the documented form of each vendor.
 #
 # The script runs on Linux, because the guest agent is Linux code. The
 # exit code is 0 when each agent reads both entries, 1 when a check or an
@@ -49,7 +50,7 @@ GATEWAY_URL="http://mcp.sandpit.internal:8811/mcp"
 USER_URL="https://user-docs.invalid/mcp"
 
 usage() {
-	echo "usage: $0 [--latest] [claude|codex|gemini|copilot|opencode]..." >&2
+	echo "usage: $0 [--latest] [claude|codex|gemini|copilot|droid|opencode|pi]..." >&2
 	exit 2
 }
 
@@ -57,13 +58,13 @@ AGENTS=""
 LATEST=0
 for a in "$@"; do
 	case "$a" in
-	claude | codex | gemini | copilot | opencode) AGENTS="$AGENTS $a" ;;
+	claude | codex | gemini | copilot | droid | opencode | pi) AGENTS="$AGENTS $a" ;;
 	--latest) LATEST=1 ;;
 	-h | --help) usage ;;
 	*) echo "mcp-config-check: unknown agent $a" >&2 && usage ;;
 	esac
 done
-[ -n "$AGENTS" ] || AGENTS="claude codex gemini copilot opencode"
+[ -n "$AGENTS" ] || AGENTS="claude codex gemini copilot droid opencode pi"
 
 case "$TIMEOUT" in
 "" | *[!0-9]*) echo "mcp-config-check: TIMEOUT is not a number of seconds" >&2 && usage ;;
@@ -102,7 +103,9 @@ package() {
 	codex) name=@openai/codex template=codex arg=CODEX_VERSION ;;
 	gemini) name=@google/gemini-cli template=gemini arg=GEMINI_CLI_VERSION ;;
 	copilot) name=@github/copilot template=copilot arg=COPILOT_VERSION ;;
+	droid) name=@factory/cli template=droid arg=DROID_VERSION ;;
 	opencode) name=opencode-ai template=opencode arg=OPENCODE_VERSION ;;
+	pi) name=@earendil-works/pi-coding-agent template=pi arg=PI_VERSION ;;
 	esac
 	if [ "$LATEST" = 1 ]; then
 		v=$(latest_version "$name") || exit 1
@@ -161,6 +164,7 @@ run_agent() {
 		DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
 		CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
 		COPILOT_AUTO_UPDATE=false COPILOT_TELEMETRY_DISABLED=true OPENCODE_DISABLE_AUTOUPDATE=1 \
+		FACTORY_DROID_AUTO_UPDATE_ENABLED=false PI_OFFLINE=1 \
 		timeout "$TIMEOUT" "$PREFIX/bin/$agent" "$@" </dev/null >"$OUT" 2>&1) || true
 }
 
@@ -224,9 +228,18 @@ for a in $AGENTS; do
 		run_agent copilot mcp list
 		expect copilot "copilot mcp list" "mcp-gateway (http)" "user-docs (http)" || ok=0
 		;;
+	droid)
+		# Droid shows the transport of each server, and not its URL.
+		run_agent droid mcp list
+		expect droid "droid mcp list" "mcp-gateway" "user-docs" " http " || ok=0
+		;;
 	opencode)
 		run_agent opencode mcp list
 		expect opencode "opencode mcp list" "mcp-gateway" "$GATEWAY_URL" "user-docs" "$USER_URL" || ok=0
+		;;
+	pi)
+		run_agent pi mcp list
+		expect pi "pi mcp list" "mcp-gateway" "$GATEWAY_URL" "user-docs" "$USER_URL" || ok=0
 		;;
 	esac
 	if [ "$ok" = 1 ]; then

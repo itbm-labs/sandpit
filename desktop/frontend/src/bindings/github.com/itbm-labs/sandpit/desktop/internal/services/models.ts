@@ -9,6 +9,94 @@ import * as prefs$0 from "../prefs/models.js";
 import * as api$0 from "../../../pkg/api/models.js";
 
 /**
+ * AgentChoice is an agent for "New sandbox". The texts are cleaned.
+ */
+export interface AgentChoice {
+    /**
+     * Name is the name of the agent, for the create.
+     */
+    "name": string;
+
+    /**
+     * Description is one line that tells what the agent is, or "".
+     */
+    "description": string;
+
+    /**
+     * Own tells that the agent has an agent file of the user.
+     */
+    "own": boolean;
+
+    /**
+     * Changed tells that the agent file changes a built-in agent.
+     */
+    "changed": boolean;
+
+    /**
+     * Error tells why the agent file is not valid, or "". A create with the
+     * agent then fails.
+     */
+    "error": string;
+}
+
+/**
+ * AgentTemplate is the template that a new sandbox of an agent uses.
+ */
+export interface AgentTemplate {
+    /**
+     * Agent is the name of the agent, for example claude.
+     */
+    "agent": string;
+
+    /**
+     * Ref is the template reference. It is empty when the daemon must ask
+     * the vendor for the newest version of the agent first.
+     */
+    "ref": string;
+
+    /**
+     * Official is the name of the official agent template of Ref, for
+     * example claude-code. It is empty for another template.
+     */
+    "official"?: string;
+
+    /**
+     * Version is the version of the agent in a new sandbox, or empty when it
+     * is not known.
+     */
+    "version"?: string;
+
+    /**
+     * State tells if the host has the template.
+     */
+    "state": TemplateState;
+}
+
+/**
+ * AgentTemplates is the result of TemplateService.Agents.
+ */
+export interface AgentTemplates {
+    /**
+     * BaseImage is the base image of the official agent templates. The
+     * shell uses it with no other template.
+     */
+    "base_image": string;
+
+    /**
+     * BaseReady tells that the host has the base image, or an official
+     * agent template that has its layers. Without it, the first build also
+     * downloads the base image.
+     */
+    "base_ready": boolean;
+
+    /**
+     * Agents has the agents with an official template, the shell, and the
+     * agents with an agent file of the user.
+     */
+    "agents": AgentTemplate[] | null;
+}
+
+/**
  * AppInfo is the version of the app.
  */
 export interface AppInfo {
@@ -121,6 +209,13 @@ export interface ApprovalQueue {
      * changes, the page disables its buttons for a short time again.
      */
     "shown": number;
+
+    /**
+     * Limit is the most approvals that wait for one sandbox. The daemon
+     * denies each new request of a sandbox that has this many, and asks no
+     * question. Zero: not known.
+     */
+    "limit": number;
 }
 
 /**
@@ -218,6 +313,38 @@ export interface BuildRequest {
 }
 
 /**
+ * Computer describes the computer of the daemon, for the New sandbox dialog.
+ */
+export interface Computer {
+    /**
+     * Host is the value of --host of the CLI for this daemon, or empty for
+     * the daemon that the CLI uses with no --host. It is always a daemon of
+     * this computer (app.CheckLocalHost).
+     */
+    "host": string;
+
+    /**
+     * CPUs is the number of CPUs of the computer.
+     */
+    "cpus": number;
+}
+
+/**
+ * DaemonStart is the state of the start of the daemon by this app.
+ */
+export interface DaemonStart {
+    /**
+     * Running tells that a start has not ended.
+     */
+    "running": boolean;
+
+    /**
+     * Error is the error of the last start, or nil when it worked.
+     */
+    "error"?: Error | null;
+}
+
+/**
  * DaemonState tells if the app can reach the daemon.
  */
 export interface DaemonState {
@@ -245,6 +372,13 @@ export interface DaemonState {
      * Error tells why the app cannot reach the daemon.
      */
     "error"?: string;
+
+    /**
+     * Start tells about the last start of the daemon by this app. Only
+     * SystemService.State sets it: the event of the event stream does not
+     * (see EventDaemonStart).
+     */
+    "start": DaemonStart;
 }
 
 /**
@@ -319,6 +453,75 @@ export interface EditorResult {
 }
 
 /**
+ * Error is an error of a bound method. MarshalError sends it to the front
+ * end as {"code","message","hint"}. The message and the hint never contain
+ * a secret value.
+ */
+export interface Error {
+    "code": string;
+    "message": string;
+    "hint": string;
+}
+
+/**
+ * Folder is what the app knows about a folder for a new sandbox.
+ */
+export interface Folder {
+    /**
+     * Path is the absolute path of the folder, with the home folder in
+     * place of "~".
+     */
+    "path": string;
+    "state": FolderState;
+
+    /**
+     * Repo is the top folder of the Git repository that has the folder. It
+     * is empty when the folder is in no repository.
+     */
+    "repo"?: string;
+
+    /**
+     * Home tells that the path is the home folder of the user.
+     */
+    "home": boolean;
+}
+
+/**
+ * FolderState tells if a new sandbox can use a folder.
+ */
+export enum FolderState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The states of a folder.
+     */
+    FolderOK = "ok",
+
+    /**
+     * FolderMissing: the folder does not exist.
+     */
+    FolderMissing = "missing",
+
+    /**
+     * FolderFile: the path is not a folder.
+     */
+    FolderFile = "file",
+
+    /**
+     * FolderUnreadable: the app cannot read the folder.
+     */
+    FolderUnreadable = "unreadable",
+
+    /**
+     * FolderUnknown: the folder did not answer in time.
+     */
+    FolderUnknown = "unknown",
+};
+
+/**
  * HelperKeys is the list of keys that a credential helper can give.
  */
 export interface HelperKeys {
@@ -332,6 +535,171 @@ export interface HelperKeys {
      */
     "more": number;
 }
+
+/**
+ * Job is the state of a job of the app. The texts come from the daemon and
+ * a registry: show them only as text.
+ */
+export interface Job {
+    "id": string;
+    "kind": JobKind;
+
+    /**
+     * Rev grows with each change of any job. A reader that gets a job from
+     * JobService.List and from an event keeps the one with the larger Rev.
+     */
+    "rev": number;
+    "state": JobState;
+
+    /**
+     * Phases are the phases of the job in their order. Phase is the one
+     * that runs now, or the one in which the job ended.
+     */
+    "phases": JobPhase[] | null;
+    "phase": JobPhase;
+
+    /**
+     * Detail is the last progress text of the daemon.
+     */
+    "detail"?: string;
+
+    /**
+     * DoneBytes and TotalBytes tell how far a download is. TotalBytes is 0
+     * when the daemon does not tell it: at the start and the end of the
+     * phase, and always with a daemon of an old version.
+     */
+    "done_bytes": number;
+    "total_bytes": number;
+
+    /**
+     * Agent, Folder and Mode are values of the create request.
+     */
+    "agent"?: string;
+    "folder"?: string;
+    "mode"?: string;
+
+    /**
+     * Name is the name of the sandbox: the name of the request, or the name
+     * that the daemon gave. It is empty before the daemon knows it.
+     */
+    "name"?: string;
+
+    /**
+     * Template is the reference of the template that the job makes or uses.
+     * Official is the name of its official agent template, or empty.
+     */
+    "template"?: string;
+    "official"?: string;
+
+    /**
+     * Sandbox is the ID of the sandbox when the daemon has it.
+     */
+    "sandbox"?: string;
+
+    /**
+     * Started tells that the sandbox of the request runs at the end.
+     */
+    "started": boolean;
+
+    /**
+     * Reused tells that the daemon had a sandbox for this agent and folder
+     * already, so the job made no new one.
+     */
+    "reused": boolean;
+
+    /**
+     * Cancelling tells that the user cancelled the job, and that the job
+     * removes what it made.
+     */
+    "cancelling": boolean;
+
+    /**
+     * Note is a text for the user about the end of the job, for example
+     * that the daemon continues a download, or that it used another base
+     * image.
+     */
+    "note"?: string;
+
+    /**
+     * Error tells why the job failed.
+     */
+    "error"?: Error | null;
+    "started_at": string;
+    "finished_at"?: string | null;
+}
+
+/**
+ * JobKind tells what a job makes.
+ */
+export enum JobKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The kinds of the jobs.
+     *
+     * JobSandbox makes a sandbox, and first the template that it needs.
+     */
+    JobSandbox = "sandbox",
+
+    /**
+     * JobBuild builds an official agent template on the newest base image.
+     */
+    JobBuild = "build",
+
+    /**
+     * JobPull downloads a template.
+     */
+    JobPull = "pull",
+};
+
+/**
+ * JobPhase is a part of the work of a job.
+ */
+export enum JobPhase {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The phases of the jobs, in their order.
+     *
+     * PhaseDownload downloads the base image or the template.
+     */
+    PhaseDownload = "download",
+
+    /**
+     * PhaseBuild builds the official agent template: the daemon downloads
+     * the files of the agent and adds them to the base image.
+     */
+    PhaseBuild = "build",
+
+    /**
+     * PhaseCreate makes and starts the sandbox.
+     */
+    PhaseCreate = "create",
+};
+
+/**
+ * JobState is the state of a job.
+ */
+export enum JobState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The states of a job.
+     */
+    JobRunning = "running",
+    JobSucceeded = "succeeded",
+    JobFailed = "failed",
+    JobCancelled = "cancelled",
+};
 
 /**
  * KitBuildRequest asks for a kit build with the CLI ("sandpit kit
@@ -704,6 +1072,34 @@ export interface McpTool {
 }
 
 /**
+ * NetworkAccess tells which hosts a new sandbox can reach.
+ */
+export enum NetworkAccess {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The network access of a new sandbox.
+     *
+     * NetworkDefault: the network policy decides, as for all sandboxes.
+     */
+    NetworkDefault = "",
+
+    /**
+     * NetworkAllowAll adds a rule that allows all public hosts for this
+     * sandbox.
+     */
+    NetworkAllowAll = "allow-all",
+
+    /**
+     * NetworkDenyAll adds a rule that denies all hosts for this sandbox.
+     */
+    NetworkDenyAll = "deny-all",
+};
+
+/**
  * PatchText is a unified diff of the changes of a review sandbox. The
  * text comes from the guest: show it only as text.
  */
@@ -931,6 +1327,40 @@ export interface SinkHeader {
 }
 
 /**
+ * TemplateState tells if the host has a template, and how it gets it.
+ */
+export enum TemplateState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The states of a template.
+     *
+     * TemplateReady: the host has the template.
+     */
+    TemplateReady = "ready",
+
+    /**
+     * TemplateBuild: the template is an official agent template that the
+     * first sandbox builds.
+     */
+    TemplateBuild = "build",
+
+    /**
+     * TemplateDownload: the first sandbox downloads the template.
+     */
+    TemplateDownload = "download",
+
+    /**
+     * TemplateUnavailable: the template is an official agent template of
+     * another Sandpit version or base image, so the daemon cannot make it.
+     */
+    TemplateUnavailable = "unavailable",
+};
+
+/**
  * TerminalInfo tells the front end how to attach to a terminal session.
  */
 export interface TerminalInfo {
@@ -950,7 +1380,53 @@ export interface TerminalInfo {
     "kind": string;
 
     /**
+     * Number is the number of a shell of the sandbox, from 1. The agent
+     * session has no number.
+     */
+    "number"?: number;
+
+    /**
      * Stream is the name of the Wails stream to open for the session.
      */
     "stream": string;
+
+    /**
+     * Started tells that this call started the agent. It is false for a
+     * shell, for an agent that ran already and for a daemon of an earlier
+     * version.
+     */
+    "started": boolean;
+
+    /**
+     * Resumed tells that this call started the agent with its last
+     * conversation.
+     */
+    "resumed": boolean;
+}
+
+/**
+ * UsagePoint is one sample of the resources of a running sandbox. A value
+ * that the daemon could not measure is not set.
+ */
+export interface UsagePoint {
+    /**
+     * Time is the time of the sample in milliseconds since 1970.
+     */
+    "time": number;
+
+    /**
+     * CPUPercent is the CPU use since the sample before, in percent of the
+     * CPU limit (of all host CPUs when the sandbox has no limit).
+     */
+    "cpu_percent"?: number | null;
+
+    /**
+     * MemoryBytes is the memory use.
+     */
+    "memory_bytes"?: number | null;
+
+    /**
+     * DiskBytes is the disk use of the sandbox on the host.
+     */
+    "disk_bytes"?: number | null;
 }

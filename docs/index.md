@@ -22,13 +22,17 @@ When something does not work, read [Troubleshooting](troubleshooting.md).
 
 Work with sandboxes:
 
+- [Agents](agents.md): start an agent, give it a task with no terminal, and
+  go on with a conversation.
 - [Workspaces](workspaces.md): direct mode, clone mode, review mode, mounts
   and Git protection.
 - [Environment files](environment-files.md): the sandboxes of a project in
   `sandpit.yaml`.
-- [Published ports](ports.md): use a server in a sandbox from the host.
+- [Published ports](ports.md): use a server in a sandbox from the host, or
+  from your computer.
 - [Display](display.md): give a sandbox a virtual screen.
-- [Editors](editors.md): open a sandbox in VS Code or Cursor.
+- [Editors](editors.md): open a sandbox in VS Code, Cursor or a similar
+  editor.
 - [Terminal dashboard](tui.md): use `sandpit tui`.
 - [Desktop app](desktop.md): install and use the app.
 
@@ -40,6 +44,13 @@ Control the network and the credentials:
   SSH keys.
 - [MCP servers](mcp.md): give an agent MCP servers, and keep their
   credentials on the host.
+
+Select and change the agent:
+
+- [Agents](agents.md): the built-in agents, their logins, and an agent of
+  your own with one YAML file.
+- [Local models](local-models.md): use an agent with a model on your
+  computer, for example with Ollama.
 
 Change what is in a sandbox:
 

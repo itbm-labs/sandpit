@@ -34,6 +34,13 @@ import (
 // runtime phase before the guest boots, and then step 4. A recreate sets
 // the phase back, so that the install runs again.
 //
+// The sandbox has the state starting until the last step ends. A daemon
+// that stops during these steps leaves the sandbox running in this state,
+// and the next daemon goes on (resumeStart). The guest agent keeps the
+// result of the steps 2 and 4 for one boot, and a second call waits for the
+// first one. So the next daemon calls the steps again, and no hook runs two
+// times in one boot.
+//
 // Each step sends a kit.phase event (events.KitPhaseEvent) when it starts
 // and when it ends. A step that fails stops the sandbox, which gets the
 // error state. No event, error or log holds a hook output, an argument
@@ -117,7 +124,7 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 	}
 	kr := &kitRun{m: m, e: e, sb: sb, state: st, comp: comp, tr: tr, opts: opts}
 	if tpl != nil {
-		kr.rootfs = tpl.RootfsDir
+		kr.rootfs = tpl.Rootfs()
 	}
 	return kr, nil
 }
@@ -247,41 +254,66 @@ func (m *manager) startKitRun(ctx context.Context, e *entry, kr *kitRun) error {
 // runKitPhases is the part of a start after the guest boots: the guest
 // steps and the rest of the policy steps (see the comment at the top of
 // the file), then kitHandler.Started of each handler. When no clone must
-// come first, it then starts the agent session, because the guest config
-// of a kit sandbox does not start it (buildSpec). An error stops the
-// sandbox, and gives it the error state.
+// come first, it then gives the sandbox the state running and starts the
+// agent session, because the guest config of a kit sandbox does not start
+// it (buildSpec). An error stops the sandbox, and gives it the error state.
+// A stop of the sandbox ends the steps, and the sandbox gets the state
+// stopped. When the manager closes, the sandbox keeps running in the state
+// starting.
 func (m *manager) runKitPhases(ctx context.Context, e *entry, kr *kitRun, progress func(string)) error {
 	m.mu.Lock()
 	rt := e.rt
 	m.mu.Unlock()
 	sb := kr.sb
 	if rt == nil {
+		if m.ctx.Err() != nil {
+			return errClosed()
+		}
 		xerr := newError(CodeUnavailable, "Start the sandbox again: sandpit start "+sb.Name, "sandbox %s stopped before its kits started", sb.Name)
 		m.kitStopped(e)
 		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{} })
 		return xerr
 	}
-	err := m.kitGuestPhases(ctx, e, rt, kr, progress)
+	bctx, done := m.bootContext(ctx, e)
+	defer done()
+	err := m.kitGuestPhases(bctx, e, rt, kr, progress)
 	if err == nil {
 		for _, h := range kitHandlersFor(selectedTypes(kr.comp)) {
-			if herr := h.Started(ctx, e); herr != nil {
+			if herr := h.Started(bctx, e); herr != nil {
 				err = asError(herr, CodeInternal)
 				break
 			}
 		}
 	}
 	if err != nil {
+		if m.ctx.Err() != nil {
+			// The next manager goes on.
+			return errClosed()
+		}
 		xerr := asError(err, CodeInternal)
 		if xerr.Hint == "" {
 			xerr.Hint = "Start the sandbox again (sandpit start " + sb.Name + "), or make it again from its kits: sandpit recreate " + sb.Name
 		}
+		state, msg := StateError, xerr.Message
+		switch cause := context.Cause(bctx); {
+		case errors.Is(cause, errBootStopped):
+			state, msg = StateStopped, ""
+			xerr = newError(CodeConflict, "Start it again: sandpit start "+sb.Name, "the start of the kits of sandbox %s did not finish: %v", sb.Name, cause)
+		case errors.Is(cause, errPullRemoved):
+			xerr = newError(CodeUnavailable, "", "the start of the kits of sandbox %s did not finish: %v", sb.Name, cause)
+			msg = xerr.Message
+		}
 		m.stopAfterClone(ctx, e, rt)
 		m.kitStopped(e)
-		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{} })
+		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = state, msg, time.Time{} })
 		return xerr
 	}
+	m.sendKitSetup(ctx, rt, kr)
 	cur, _ := m.snapshot(e)
 	if !needsClone(cur) {
+		m.update(e, func(s *Sandbox) { s.State, s.Error = StateRunning, "" })
+	}
+	if !needsClone(cur) && !IsWithoutAgent(ctx) {
 		resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
 		if err != nil {
 			m.log.Warn("cannot start the agent session after the kits", "sandbox", sb.Name, "err", guestCallError(sb.Name, resp, err).Message)
@@ -417,6 +449,19 @@ func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op
 		return guestError(sb.Name, err)
 	}
 	return nil
+}
+
+// kitUnfinished tells if the kit steps of the running sandbox e are perhaps
+// not complete. sb is the sandbox before this look at its helper. A daemon
+// of an earlier version gave a sandbox the state running before these steps,
+// but the phase of the kit state then tells about an open install.
+func (m *manager) kitUnfinished(e *entry, sb *Sandbox) bool {
+	if sb.Kit == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return sb.State != StateRunning || e.kit == nil || e.kit.Phase != kits.PhaseRuntime
 }
 
 // kitRecovered restores the kit run of a kit sandbox that runs when a new

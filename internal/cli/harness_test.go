@@ -2,28 +2,32 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // fakeTerm is a terminal for tests.
 type fakeTerm struct {
-	mu       sync.Mutex
-	isTerm   bool
+	mu     sync.Mutex
+	isTerm bool
+	// outFile tells that the output is not a terminal.
+	outFile  bool
 	password string
 	raw      int
 	restored int
@@ -32,7 +36,7 @@ type fakeTerm struct {
 }
 
 func (f *fakeTerm) StdinIsTerminal() bool  { return f.isTerm }
-func (f *fakeTerm) StdoutIsTerminal() bool { return f.isTerm }
+func (f *fakeTerm) StdoutIsTerminal() bool { return f.isTerm && !f.outFile }
 
 func (f *fakeTerm) MakeRaw() (func() error, error) {
 	f.mu.Lock()
@@ -90,9 +94,25 @@ type harness struct {
 	wd     string
 	paths  paths.Paths
 	probes *probes
+	// diskFree is Deps.DiskFree.
+	diskFree func(string) (int64, error)
+	// homeFolders are the home folders for the check of sensitive
+	// folders. Nil: no check in the CLI.
+	homeFolders func(string) []string
+
+	// renewEvery is app.renewEvery, when it is not 0.
+	renewEvery time.Duration
+
+	// ignored are the signals that the process ignores.
+	ignored []os.Signal
+
+	// transport is the transport of the downloads, or nil.
+	transport http.RoundTripper
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
+	// giveBack is Deps.GiveBack.
+	giveBack func(ctx context.Context, paths []string, o ownership.Options) (ownership.Report, error)
 }
 
 // setVersion changes the version of the program for one test.
@@ -106,10 +126,6 @@ func setVersion(t *testing.T, v string) {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	srv := clienttest.New(t)
-	// The fake host has the official agent templates of this version, so
-	// that run and create do not build them. The tests of the first use
-	// remove them.
-	srv.Templates = builtOfficialTemplates(t)
 	base := t.TempDir()
 	h := &harness{
 		t:      t,
@@ -155,8 +171,12 @@ func (h *harness) deps() Deps {
 			defer h.mu.Unlock()
 			delete(h.notif, c)
 		},
-		Paths: func() (paths.Paths, error) { return h.paths, nil },
+		Ignored:  func(sig os.Signal) bool { return slices.Contains(h.ignored, sig) },
+		Paths:    func() (paths.Paths, error) { return h.paths, nil },
+		GiveBack: h.giveBack,
+		DiskFree: h.diskFree,
 		// The tests never run the gh program of the computer.
+		HTTPTransport: h.transport,
 	}
 }
 
@@ -170,9 +190,15 @@ func (h *harness) run(args ...string) int {
 	h.stderr.buf.Reset()
 	h.stderr.mu.Unlock()
 	a := newApp(h.deps())
+	a.args = args
 	if h.probes != nil {
 		a.probes = h.probes
 	}
+	if h.renewEvery != 0 {
+		a.renewEvery = h.renewEvery
+	}
+	// The home folder of most tests is also the current folder.
+	a.probes.homeFolders = h.homeFolders
 	return a.run(args)
 }
 
@@ -243,22 +269,6 @@ func (h *harness) workspace(name string) string {
 		h.t.Fatal(err)
 	}
 	return r
-}
-
-// builtOfficialTemplates returns the templates of a host that has built
-// each official agent template for the default base image.
-func builtOfficialTemplates(t *testing.T) []api.Template {
-	t.Helper()
-	var out []api.Template
-	for i, tp := range officialtemplates.All() {
-		ref, err := tp.Ref(officialtemplates.DefaultBaseImage())
-		if err != nil {
-			t.Fatal(err)
-		}
-		agent := tp.Agent
-		out = append(out, api.Template{Id: fmt.Sprintf("0fc1a1%06d", i), Ref: ref, Digest: fmt.Sprintf("sha256:%064x", i+1), SizeBytes: 1 << 30, Agent: &agent})
-	}
-	return out
 }
 
 // jsonSandboxes returns the sandboxes of the last output, a JSON list.

@@ -59,14 +59,39 @@ func Find(dir, home string) (string, error) {
 	}
 }
 
-// Load reads and checks the environment file at path. It reads at most
-// MaxFileSize bytes. The error of a bad file is an *Error, or several
+// Load reads and checks the environment file at path. When the name of the
+// file is FileName and its folder has LocalFileName, Load merges the
+// values of that file (see LocalFileName). It reads at most MaxFileSize
+// bytes of each file. The error of a bad file is an *Error, or several
 // joined with errors.Join, each with the line and the column.
 func Load(path string) (*File, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
+	data, err := readFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Base(abs) != FileName {
+		return Parse(abs, data)
+	}
+	local := filepath.Join(filepath.Dir(abs), LocalFileName)
+	ldata, err := readFile(local)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, lerr := os.Lstat(local); lerr != nil {
+			return Parse(abs, data)
+		}
+		return nil, &Error{File: local, Msg: "the file is a symbolic link to a file that does not exist"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ParseWithLocal(abs, data, ldata)
+}
+
+// readFile reads at most MaxFileSize+1 bytes of the environment file abs.
+func readFile(abs string) ([]byte, error) {
 	// Check the type before the open: the open of a named pipe waits
 	// until a program writes to it, and an agent can make one in the
 	// workspace.
@@ -85,11 +110,7 @@ func Load(path string) (*File, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, &Error{File: abs, Msg: "the environment file is not a regular file"}
 	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
-	if err != nil {
-		return nil, err
-	}
-	return Parse(abs, data)
+	return io.ReadAll(io.LimitReader(f, MaxFileSize+1))
 }
 
 // Parse decodes and checks the content of an environment file. path is
@@ -101,11 +122,20 @@ func Parse(path string, data []byte) (*File, error) {
 		return nil, err
 	}
 	d := &decoder{file: abs, pos: map[string]Pos{}}
-	f, err := d.parse(data)
+	root, err := d.root(data)
 	if err != nil {
 		return nil, err
 	}
-	f.Path, f.Dir = abs, filepath.Dir(abs)
+	return d.finish(root)
+}
+
+// finish decodes and checks the YAML tree of the file.
+func (d *decoder) finish(root *yaml.Node) (*File, error) {
+	f, err := d.decode(root)
+	if err != nil {
+		return nil, err
+	}
+	f.Path, f.Dir = d.file, filepath.Dir(d.file)
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
@@ -117,27 +147,57 @@ func Parse(path string, data []byte) (*File, error) {
 type decoder struct {
 	file string
 	pos  map[string]Pos
+	// local is the path of the merged LocalFileName, and localNodes has
+	// the nodes of that file.
+	local      string
+	localNodes map[*yaml.Node]bool
+}
+
+// posOf returns the position of a node, with the file when n is a node of
+// the local file.
+func (d *decoder) posOf(n *yaml.Node) Pos {
+	p := Pos{Line: n.Line, Col: n.Column}
+	if d.localNodes[n] {
+		p.File = d.local
+	}
+	return p
 }
 
 // errAt returns an error at the position of n.
 func (d *decoder) errAt(n *yaml.Node, field, format string, args ...any) error {
-	e := &Error{File: d.file, Field: field, Msg: fmt.Sprintf(format, args...)}
+	var p Pos
 	if n != nil {
-		e.Pos = Pos{Line: n.Line, Col: n.Column}
+		p = d.posOf(n)
 	}
-	return e
+	return newError(d.file, p, field, format, args...)
 }
 
 // mark records the position of a field.
 func (d *decoder) mark(field string, n *yaml.Node) {
-	d.pos[field] = Pos{Line: n.Line, Col: n.Column}
+	d.pos[field] = d.posOf(n)
 }
 
 // yamlLine finds the line in an error text of the YAML parser, such as
 // "yaml: line 3: mapping values are not allowed in this context".
 var yamlLine = regexp.MustCompile(`^yaml: line (\d+): (.*)$`)
 
-func (d *decoder) parse(data []byte) (*File, error) {
+// root returns the YAML tree of the shared file.
+func (d *decoder) root(data []byte) (*yaml.Node, error) {
+	root, err := d.tree(data)
+	switch {
+	case err != nil:
+		return nil, err
+	case root == nil:
+		return nil, &Error{File: d.file, Msg: "the file is empty; it needs version: 1 and sandboxes"}
+	case isNull(root):
+		return nil, d.errAt(root, "", "the file is empty; it needs version: 1 and sandboxes")
+	}
+	return root, nil
+}
+
+// tree parses the YAML text of one file and checks its nodes (see check).
+// It returns nil when the text has no document.
+func (d *decoder) tree(data []byte) (*yaml.Node, error) {
 	if len(data) > MaxFileSize {
 		return nil, &Error{File: d.file, Msg: fmt.Sprintf("the file is larger than %d KiB", MaxFileSize>>10)}
 	}
@@ -148,7 +208,7 @@ func (d *decoder) parse(data []byte) (*File, error) {
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, &Error{File: d.file, Msg: "the file is empty; it needs version: 1 and sandboxes"}
+			return nil, nil
 		}
 		return nil, d.syntaxError(err)
 	}
@@ -166,10 +226,12 @@ func (d *decoder) parse(data []byte) (*File, error) {
 	if err := d.check(root, 0); err != nil {
 		return nil, err
 	}
-	if isNull(root) {
-		return nil, d.errAt(root, "", "the file is empty; it needs version: 1 and sandboxes")
-	}
-	f := &File{pos: d.pos}
+	return root, nil
+}
+
+// decode decodes the YAML tree of the file.
+func (d *decoder) decode(root *yaml.Node) (*File, error) {
+	f := &File{Local: d.local, pos: d.pos}
 	err := d.mapping(root, "", []string{"version", "mcp", "sandboxes"}, func(key string, v *yaml.Node, field string) error {
 		switch key {
 		case "version":
@@ -388,6 +450,7 @@ func (d *decoder) sandboxes(n *yaml.Node, field string, f *File) error {
 var specKeys = []string{
 	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows",
 	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp", "display",
+	"model", "ask",
 }
 
 func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
@@ -448,6 +511,10 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 			s.MCP = &names
 		case "display":
 			s.Display, err = d.display(v, sub)
+		case "model":
+			err = d.model(v, sub, s)
+		case "ask":
+			s.Ask, err = d.ask(v, sub)
 		}
 		return err
 	})

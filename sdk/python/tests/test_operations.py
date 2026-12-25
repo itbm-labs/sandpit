@@ -13,6 +13,7 @@ import inspect
 import json
 import pkgutil
 import re
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from types import ModuleType
@@ -115,9 +116,24 @@ CASES = [
         body={"resources": {"cpus": 4}, "remove_env": ["A"]},
     ),
     Case(
-        "delete_sandbox", 202, lambda s: s.remove_sandbox("sb1", force=True), "/v1/sandboxes/sb1", [("force", "true")]
+        "delete_sandbox",
+        202,
+        lambda s: s.remove_sandbox("sb1", force=True, worktree=True),
+        "/v1/sandboxes/sb1",
+        [("force", "true"), ("worktree", "true")],
     ),
+    Case("check_sandbox_clone", 200, lambda s: s.check_sandbox_clone("sb1"), "/v1/sandboxes/sb1/clone/check"),
     Case("recreate_sandbox", 202, lambda s: s.recreate_sandbox("sb1", {}), "/v1/sandboxes/sb1/recreate", body={}),
+    Case(
+        "renew_lease", 204, lambda s: s.renew_lease("sb1", "abc"), "/v1/sandboxes/sb1/lease", body={"lease_id": "abc"}
+    ),
+    Case(
+        "release_builder",
+        202,
+        lambda s: s.release_builder("sb1", "abc", keep=True),
+        "/v1/sandboxes/sb1/release",
+        body={"lease_id": "abc", "keep": True},
+    ),
     Case("get_sandbox_kit", 200, lambda s: s.sandbox_kit("sb1"), "/v1/sandboxes/sb1/kit"),
     Case(
         "get_sandbox_mcp", 200, lambda s: s.sandbox_mcp("sb1", tools=True), "/v1/sandboxes/sb1/mcp", [("tools", "true")]
@@ -149,9 +165,24 @@ CASES = [
     Case(
         "import_sandbox",
         202,
-        lambda s: s.import_sandbox(TAR, name="n", workspace="/w", backend="gvisor", drop_mounts=True, start=True),
+        lambda s: s.import_sandbox(
+            TAR,
+            name="n",
+            workspace="/w",
+            backend="gvisor",
+            drop_mounts=True,
+            start=True,
+            allow_sensitive_folders=True,
+        ),
         "/v1/sandboxes/import",
-        [("name", "n"), ("workspace", "/w"), ("drop_mounts", "true"), ("backend", "gvisor"), ("start", "true")],
+        [
+            ("name", "n"),
+            ("workspace", "/w"),
+            ("drop_mounts", "true"),
+            ("allow_sensitive_folders", "true"),
+            ("backend", "gvisor"),
+            ("start", "true"),
+        ],
     ),
     Case(
         "check_sandbox_import",
@@ -185,23 +216,23 @@ CASES = [
     Case(
         "get_sandbox_diff",
         200,
-        lambda s: s.sandbox_diff("sb1", paths=["a", "b c"], stat=True),
+        lambda s: s.sandbox_diff("sb1", paths=["a", "b c"], stat=True, git=True, ignored=True),
         "/v1/sandboxes/sb1/diff",
-        [("path", "a"), ("path", "b c"), ("stat", "true")],
+        [("path", "a"), ("path", "b c"), ("stat", "true"), ("git", "true"), ("ignored", "true")],
     ),
     Case(
         "get_sandbox_patch",
         200,
-        lambda s: s.sandbox_patch_text("sb1", paths=["a"], context=5),
+        lambda s: s.sandbox_patch_text("sb1", paths=["a"], context=5, binary=True, ignored=True),
         "/v1/sandboxes/sb1/diff/patch",
-        [("path", "a"), ("context", "5")],
+        [("path", "a"), ("context", "5"), ("binary", "true"), ("ignored", "true")],
     ),
     Case(
         "post_sandbox_patch",
         200,
-        lambda s: s.sandbox_patch_text("sb1", expect=[{"path": "a", "sha256": "x"}], context=1),
+        lambda s: s.sandbox_patch_text("sb1", expect=[{"path": "a", "sha256": "x"}], context=1, binary=True),
         "/v1/sandboxes/sb1/diff/patch",
-        body={"expect": [{"path": "a", "sha256": "x"}], "context": 1},
+        body={"expect": [{"path": "a", "sha256": "x"}], "context": 1, "binary": True},
     ),
     Case(
         "apply_sandbox_changes",
@@ -306,6 +337,14 @@ CASES = [
         "/v1/approvals/ap1",
         body={"decision": "allow", "scope": "once"},
     ),
+    Case("list_agents", 200, lambda s: s.list_agents(check=True), "/v1/agents", [("check", "true")]),
+    Case(
+        "update_agent",
+        202,
+        lambda s: s.update_agent("a/b", "1.2.3"),
+        "/v1/agents/a%2Fb/update",
+        body={"version": "1.2.3"},
+    ),
     Case("list_templates", 200, lambda s: s.list_templates(), "/v1/templates"),
     Case(
         "pull_template",
@@ -328,6 +367,19 @@ CASES = [
         "/v1/templates/save",
         body={"sandbox": "sb1", "ref": "t:1"},
     ),
+    Case(
+        "export_template",
+        200,
+        lambda s: read_all(s.export_template("ghcr.io/x/y:1")),
+        "/v1/templates/ghcr.io%2Fx%2Fy%3A1/archive",
+    ),
+    Case(
+        "push_template",
+        202,
+        lambda s: s.push_template("t:1", "ghcr.io/x/y:1"),
+        "/v1/templates/push",
+        body={"template": "t:1", "destination": "ghcr.io/x/y:1"},
+    ),
     Case("delete_template", 204, lambda s: s.delete_template("t1"), "/v1/templates/t1"),
     Case(
         "prune_templates",
@@ -339,6 +391,14 @@ CASES = [
     Case("get_system_info", 200, lambda s: s.system_info(), "/v1/system/info"),
     Case("get_health", 200, lambda s: s.health(), "/v1/system/health"),
     Case("get_disk_usage", 200, lambda s: s.disk_usage(), "/v1/system/df"),
+    Case(
+        "get_daemon_profile",
+        200,
+        lambda s: read_all(s.daemon_profile("cpu", seconds=5)),
+        "/v1/system/profile",
+        [("kind", "cpu"), ("seconds", "5")],
+    ),
+    Case("clear_build_cache", 200, lambda s: s.clear_build_cache(), "/v1/system/build-cache"),
     Case("clear_mirror", 200, lambda s: s.clear_mirror(), "/v1/system/mirror"),
     Case("get_daemon_settings", 200, lambda s: s.daemon_settings(), "/v1/system/settings"),
     Case(
@@ -381,6 +441,22 @@ CASES = [
         "/v1/system/sinks/otlp/credential",
     ),
     Case("list_driver_plugins", 200, lambda s: s.driver_plugins(), "/v1/system/plugins"),
+    Case("get_agent", 200, lambda s: s.agent("claude"), "/v1/agents/claude"),
+    Case(
+        "add_agent",
+        201,
+        lambda s: s.add_agent({"definition": "version: 1", "replace": True}),
+        "/v1/agents",
+        body={"definition": "version: 1", "replace": True},
+    ),
+    Case("remove_agent", 204, lambda s: s.remove_agent("mine"), "/v1/agents/mine"),
+    Case(
+        "check_model",
+        200,
+        lambda s: s.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list": True}),
+        "/v1/models/check",
+        body={"agent": "claude", "model": {"provider": "ollama"}, "list": True},
+    ),
     Case("list_kits", 200, lambda s: s.list_kits(), "/v1/kits"),
     Case("pull_kit", 202, lambda s: s.pull_kit("ghcr.io/x/kit:1"), "/v1/kits/pull", body={"ref": "ghcr.io/x/kit:1"}),
     Case(
@@ -404,6 +480,18 @@ CASES = [
     Case("remove_host_mount", 204, lambda s: s.remove_host_mount("m1"), "/v1/kits/host-mounts/m1"),
     Case("list_volumes", 200, lambda s: s.list_volumes(sandbox="sb1"), "/v1/volumes", [("sandbox", "sb1")]),
     Case("remove_volume", 204, lambda s: s.remove_volume("v1", sandbox="sb1"), "/v1/volumes/v1", [("sandbox", "sb1")]),
+    Case("check_sandbox_guards", 200, lambda s: s.check_sandbox_guards("sb1"), "/v1/sandboxes/sb1/guard/check"),
+    Case(
+        "list_guard_alerts",
+        200,
+        lambda s: s.list_guard_alerts(sandbox="sb1", closed=True),
+        "/v1/guard/alerts",
+        [("sandbox", "sb1"), ("closed", "true")],
+    ),
+    Case("get_guard_alert", 200, lambda s: s.guard_alert("g-1"), "/v1/guard/alerts/g-1"),
+    Case("restore_guard_alert", 200, lambda s: s.restore_guard_alert("g-1"), "/v1/guard/alerts/g-1/restore"),
+    Case("accept_guard_alert", 200, lambda s: s.accept_guard_alert("g-1"), "/v1/guard/alerts/g-1/accept"),
+    Case("delete_guard_alert", 204, lambda s: s.delete_guard_alert("g-1"), "/v1/guard/alerts/g-1"),
     Case("list_tokens", 200, lambda s: s.list_tokens(), "/v1/tokens"),
     Case(
         "create_token",
@@ -579,6 +667,33 @@ def test_idempotency_key_of_the_caller(sp: Client, server: TestServer) -> None:
     assert server.requests[before].headers["idempotency-key"] == "my-key-1"
 
 
+def test_start_agent(sp: Client, server: TestServer) -> None:
+    # The default sends no start_agent: an old daemon does not know it.
+    sp.status.value = 202  # type: ignore[attr-defined]
+    before = len(server.requests)
+    for agent in (None, False):
+        with pytest.raises(RequestError):
+            sp.start_sandbox("sb1", start_agent=agent)
+    assert [r.query for r in server.requests[before:]] == ["", "start_agent=false"]
+
+
+def test_model_objects_send_no_new_fields(sp: Client, server: TestServer) -> None:
+    # An old daemon refuses a field that it does not know, so an object sends
+    # a new field only when the caller sets it.
+    from sandpit_sdk.models import ExecCreate, SandboxCreate
+
+    sp.status.value = 202  # type: ignore[attr-defined]
+    before = len(server.requests)
+    with pytest.raises(RequestError):
+        sp.create_sandbox(SandboxCreate(agent="shell"))
+    sp.status.value = 201  # type: ignore[attr-defined]
+    with pytest.raises(RequestError):
+        sp.create_exec("sb1", ExecCreate(cmd=["true"]))
+    sent = [set(json.loads(r.body)) for r in server.requests[before:]]
+    assert not sent[0] & {"start_agent", "allow_sensitive_folders", "agent_config"}
+    assert not sent[1] & {"agent_args", "resume", "prompt", "headless"}
+
+
 def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:
     from sandpit_sdk.models import SandboxCreate
 
@@ -595,3 +710,17 @@ def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:
     with pytest.raises(TypeError, match="SandboxCreate"):
         sp.create_sandbox(["agent"])  # type: ignore[arg-type]
     assert len(server.requests) == before + 1
+
+
+def test_profile_read_timeout(server: TestServer) -> None:
+    # The daemon sends nothing while it records a CPU profile, so the time of
+    # the profile adds to the read timeout of the client.
+    def handler(_: Recorded) -> Answer:
+        time.sleep(0.6)
+        return Answer(200, b"profile", {"Content-Type": "application/octet-stream"})
+
+    server.handler = handler
+    with Client(server.host, timeout=0.3) as c:
+        assert read_all(c.daemon_profile("cpu", seconds=5)) == b"profile"
+        with pytest.raises(RequestError):
+            c.disk_usage()

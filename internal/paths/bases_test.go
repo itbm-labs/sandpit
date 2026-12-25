@@ -85,7 +85,6 @@ func TestBaseOwns(t *testing.T) {
 		{"config", "settings.yaml", true},
 		{"config", ".settings.yaml.tmp-1234", true},
 		{"config", ".settings.yaml.lock", true},
-		{"config", "settings.yaml.1234.tmp", true},
 		{"config", "sandpitd.lock", true},
 		{"config", ".gitignore", false},
 		{"config", ".tmp-1", false},
@@ -146,7 +145,7 @@ func TestStandard(t *testing.T) {
 	if err != nil || p.ConfigDir != filepath.Join(dir, "config") || p.RuntimeDir != filepath.Join(dir, "runtime") {
 		t.Fatalf("Default = %+v, %v", p, err)
 	}
-	if got, err := Standard(); err != nil || got != want {
+	if got, err := Standard(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("Standard = %+v, %v, want %+v", got, err, want)
 	}
 }

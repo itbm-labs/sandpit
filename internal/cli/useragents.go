@@ -1,0 +1,293 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/agentdef/agentapi"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
+)
+
+// The commands for the agent files of the user. The daemon keeps the agent
+// files (see package agentdef). The sources of agent add are in
+// useragents_add.go. The commands agent ls and agent update are in agents.go.
+
+// agentFileDocs tells where the format of an agent file is.
+const agentFileDocs = `The keys of an agent file are in docs/agents.md, in the section "Your own agents".`
+
+// noAgentsErr changes the error of a daemon that does not have the calls of
+// the agents. Another error stays as it is.
+func (a *app) noAgentsErr(err error) error {
+	if client.IsUnknownCall(err) {
+		return a.oldDaemon("use agent files")
+	}
+	return err
+}
+
+func (a *app) agentShowCmd() *cobra.Command {
+	var yaml bool
+	cmd := &cobra.Command{
+		Use:   "show NAME [--yaml]",
+		Short: "Show an agent",
+		Long: `Show prints the commands, the template, the credentials and the hosts of an
+agent. For an agent of your own, it also prints the path of the agent file.
+
+With --yaml, show prints the agent file as the daemon has it.`,
+		Example: `  sandpit agent show claude
+  sandpit agent show my-agent --yaml > my-agent.yaml`,
+		Args:              exactArgs(1, "one agent NAME"),
+		ValidArgsFunction: a.completeAgents,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			ag, err := a.getAgent(cmd.Context(), c, args[0])
+			if err != nil {
+				return err
+			}
+			switch {
+			case yaml:
+				if ag.Source != api.AgentSourceUser {
+					return &cmdError{msg: fmt.Sprintf("%s is a built-in agent, and it has no agent file", oneLine(ag.Name)),
+						hint: "To change the agent, add an agent file with its name. " + agentFileDocs}
+				}
+				if a.term.StdoutIsTerminal() {
+					// The file can come from the internet.
+					_, err = fmt.Fprint(a.out, clean(str(ag.Definition)))
+				} else {
+					_, err = fmt.Fprint(a.out, str(ag.Definition))
+				}
+				return err
+			case a.jsonOut():
+				return a.printJSON(ag)
+			case a.quiet:
+				_, err := fmt.Fprintln(a.out, oneLine(ag.Name))
+				return err
+			}
+			return printAgent(a.out, *ag)
+		},
+	}
+	cmd.Flags().BoolVar(&yaml, "yaml", false, "print the agent file")
+	return cmd
+}
+
+func (a *app) agentRmCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "rm NAME...",
+		Aliases: []string{"remove"},
+		Short:   "Remove agents of your own",
+		Long: `Rm removes the agent file of each agent, and the template that the daemon
+made from it. A built-in agent that the file changed is then as before. The
+sandboxes that exist do not change.`,
+		Args:              minArgs(1, "one or more agent NAMEs"),
+		ValidArgsFunction: a.completeUserAgents,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			return a.each(args, func(name string) error {
+				if err := c.RemoveAgent(ctx, name); err != nil {
+					return a.noAgentsErr(err)
+				}
+				if a.quiet {
+					_, err := fmt.Fprintln(a.out, oneLine(name))
+					return err
+				}
+				if ag, err := c.Agent(ctx, name); err == nil && ag.Source == api.AgentSourceBuiltin {
+					_, err := fmt.Fprintf(a.out, "Removed the agent file of %s. New sandboxes use the built-in agent.\n", oneLine(name))
+					return err
+				}
+				_, err := fmt.Fprintf(a.out, "Removed the agent %s.\n", oneLine(name))
+				return err
+			})
+		},
+	}
+}
+
+// getAgent gets an agent for a command that needs it.
+func (a *app) getAgent(ctx context.Context, c *client.Client, name string) (*api.AgentInfo, error) {
+	ag, err := c.Agent(ctx, name)
+	var e *client.Error
+	if client.IsNotFound(err) && !client.IsUnknownCall(err) && errors.As(err, &e) {
+		return nil, &cmdError{msg: e.Message, hint: e.Hint}
+	}
+	return ag, a.noAgentsErr(err)
+}
+
+// agentInfo returns what the daemon knows about the agent of a create
+// request. It returns nil for an unknown agent, for an older daemon and at an
+// error: the create then tells what is wrong.
+func (a *app) agentInfo(ctx context.Context, c *client.Client, name string) *api.AgentInfo {
+	ag, err := c.Agent(ctx, name)
+	if err != nil {
+		return nil
+	}
+	return ag
+}
+
+// warnAgentChanged tells that the agent file of a sandbox that exists
+// changed after its create.
+func (a *app) warnAgentChanged(ctx context.Context, c *client.Client, sb *api.Sandbox) {
+	if sb.AgentChanged == nil {
+		// Only getSandbox gives the value, and a list does not.
+		nsb, err := c.GetSandbox(ctx, sb.Id)
+		if err != nil {
+			return
+		}
+		sb = nsb
+	}
+	if sb.AgentChanged != nil && *sb.AgentChanged {
+		if _, err := c.Agent(ctx, sb.Agent); client.IsNotFound(err) {
+			a.warnf("the agent file of %s was removed, and sandbox %s keeps the values that it was made with", clean(sb.Agent), clean(sb.Name))
+			return
+		}
+		a.warnf("the agent file of %s changed after sandbox %s was made, and the sandbox keeps the earlier values. To use the new values, remove the sandbox first: sandpit rm -f %s", clean(sb.Agent), clean(sb.Name), clean(sb.Name))
+	}
+}
+
+// completeAgents completes the name of one agent.
+func (a *app) completeAgents(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return a.agentWords(cmd, func(api.AgentInfo) bool { return true }), cobra.ShellCompDirectiveNoFileComp
+}
+
+// completeUserAgents completes the names of the agents that have an agent
+// file.
+func (a *app) completeUserAgents(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	return a.agentWords(cmd, func(ag api.AgentInfo) bool { return ag.Source == api.AgentSourceUser }), cobra.ShellCompDirectiveNoFileComp
+}
+
+func (a *app) agentWords(cmd *cobra.Command, want func(api.AgentInfo) bool) []string {
+	c, err := a.client()
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+	defer cancel()
+	list, err := c.ListAgents(ctx, false)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, ag := range list {
+		if want(ag) && agentdef.ValidName(ag.Name) {
+			out = append(out, ag.Name)
+		}
+	}
+	return out
+}
+
+// printAgent writes the values of an agent. The text of an agent file can
+// come from the internet, so each value is on its own line and escaped. No
+// value is cut, because the user decides with this text. The values that ag
+// does not have, such as the content of a file, are in printAgentDetails.
+func printAgent(w io.Writer, ag api.AgentInfo) error {
+	t := tabwriter.NewWriter(w, 0, 8, 2, ' ', 0)
+	row := func(key string, values ...string) {
+		for i, v := range values {
+			if i > 0 {
+				key = ""
+			}
+			fmt.Fprintf(t, "%s\t%s\n", key, oneLine(v))
+		}
+	}
+	list := func(key string, p *[]string) {
+		if l := strs(p); len(l) > 0 {
+			row(key, strings.Join(l, ", "))
+		}
+	}
+	argv := func(key string, p *[]string) {
+		if l := strs(p); len(l) > 0 {
+			row(key, quoteArgs(l))
+		}
+	}
+	row("Agent:", ag.Name)
+	if ag.Description != "" {
+		row("Description:", ag.Description)
+	}
+	switch source := agentapi.SourceText(ag); {
+	case ag.File != nil && source == "changed":
+		row("Source:", "built-in, changed by "+*ag.File)
+	case ag.File != nil:
+		row("Source:", *ag.File)
+	default:
+		row("Source:", source)
+	}
+	if ag.Error != nil {
+		row("Error:", *ag.Error)
+		return t.Flush()
+	}
+	if e := str(ag.Extends); e != "" && e != ag.Name {
+		row("Extends:", e)
+	}
+	if ag.Kits != nil {
+		var refs []string
+		for _, k := range *ag.Kits {
+			ref := k.Ref
+			if k.Args != nil && len(*k.Args) > 0 {
+				// A value can be private.
+				ref += " (arguments: " + strings.Join(slices.Sorted(maps.Keys(*k.Args)), ", ") + ")"
+			}
+			refs = append(refs, ref)
+		}
+		row("Kits:", refs...)
+	}
+	if b := ag.Build; b != nil {
+		base := str(b.Base)
+		if base == "" {
+			base = "the template of the agent without the file"
+			if str(ag.Extends) == "" {
+				base = "the base image of the daemon"
+			}
+		}
+		row("Built from:", base)
+		var lines []string
+		for _, in := range b.Install {
+			for i, l := range strings.Split(strings.TrimRight(in.Run, "\n"), "\n") {
+				if i == 0 {
+					l = string(in.User) + ": " + l
+				} else {
+					l = "  " + l
+				}
+				lines = append(lines, l)
+			}
+		}
+		row("Build lines:", lines...)
+		list("Build hosts:", b.Hosts)
+	}
+	if ref := str(ag.Template); ref != "" {
+		row("Template:", ref+" ("+agentapi.TemplateText(ag)+")")
+	}
+	argv("Start:", ag.Command)
+	argv("One task:", ag.Prompt)
+	argv("Resume:", ag.Resume)
+	argv("Permission flags:", ag.PermissionFlags)
+	list("Model servers:", ag.ModelProviders)
+	list("Credentials:", ag.Services)
+	list("Hosts:", ag.Hosts)
+	if ag.Env != nil {
+		var env []string
+		for _, k := range slices.Sorted(maps.Keys(*ag.Env)) {
+			env = append(env, k+"="+(*ag.Env)[k])
+		}
+		row("Environment:", env...)
+	}
+	list("Files:", ag.Files)
+	return t.Flush()
+}

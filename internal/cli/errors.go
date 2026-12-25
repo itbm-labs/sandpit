@@ -6,14 +6,19 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
-// Exit codes.
+// Exit codes. Each error of Sandpit itself has the code exitSandpit, so that
+// the user of run and exec sees the difference between an error of Sandpit
+// and an exit code of the agent or the command. exitFailed is only for a
+// command that worked and has no good result (see stopError).
 const (
-	exitOK      = 0
-	exitFailed  = 1
-	exitSandpit = 125
+	exitOK          = 0
+	exitFailed      = 1
+	exitSandpit     = 125
+	exitInterrupted = 130
 )
 
 // unavailableError is a feature that this version of Sandpit does not
@@ -42,7 +47,8 @@ type usageError struct {
 
 func (e *usageError) Error() string { return e.msg }
 
-// cmdError is a command that failed (exit 1), with an optional hint.
+// cmdError is a command that failed on the host (exit 125), with an optional
+// hint.
 type cmdError struct {
 	msg  string
 	hint string
@@ -59,9 +65,28 @@ type sandpitError struct {
 
 func (e *sandpitError) Error() string { return e.msg }
 
+// stopError is a command that stopped, and not because of an error of
+// Sandpit. The code is exitFailed for the answer no to a question and for a
+// check that found a problem, and exitInterrupted for Ctrl-C.
+type stopError struct {
+	code int
+	msg  string
+	hint string
+}
+
+func (e *stopError) Error() string { return e.msg }
+
+// errDeclined is the answer no to a question.
+var errDeclined = &stopError{code: exitFailed, msg: "cancelled"}
+
 // exitError carries the exit code of an agent or a command. The CLI prints
 // nothing for it.
-type exitError struct{ code int }
+type exitError struct {
+	code int
+	// signal tells that a signal to the CLI ended the command. Then the
+	// terminal can be gone.
+	signal bool
+}
 
 func (e *exitError) Error() string { return fmt.Sprintf("exit code %d", e.code) }
 
@@ -82,6 +107,15 @@ type startError struct {
 
 func (e *startError) Error() string { return e.err.Error() }
 func (e *startError) Unwrap() error { return e.err }
+
+// hintError replaces the hint of err.
+type hintError struct {
+	err  error
+	hint string
+}
+
+func (e *hintError) Error() string { return e.err.Error() }
+func (e *hintError) Unwrap() error { return e.err }
 
 // startErr returns a *startError when err tells that the guest cannot start
 // the command of an exec. It returns other errors as they are.
@@ -133,6 +167,11 @@ func (a *app) report(err error) int {
 	}
 	code, msg, hint := classify(err)
 	hint = a.firstContact(err, hint)
+	if code == exitInterrupted && a.stopSignal != nil {
+		if sig := a.stopSignal.Load(); sig != nil {
+			code = signalExit(*sig)
+		}
+	}
 	if msg != "" {
 		fmt.Fprintf(a.errOut, "Error: %s\n", clean(strings.TrimSuffix(msg, "\n")))
 		if hint != "" {
@@ -146,10 +185,13 @@ func (a *app) report(err error) int {
 func classify(err error) (code int, msg, hint string) {
 	var (
 		ex  *exitError
+		he  *hintError
 		st  *startError
 		ua  *unavailableError
 		ue  *usageError
 		ce  *cmdError
+		sp  *stopError
+		sl  *envfile.SetupError
 		se  *sandpitError
 		ae  *client.Error
 		un  *client.UnreachableError
@@ -162,6 +204,9 @@ func classify(err error) (code int, msg, hint string) {
 			code = exitFailed
 		}
 		return code, "", ""
+	case errors.As(err, &he):
+		code, msg, _ := classify(he.err)
+		return code, strings.Replace(err.Error(), he.Error(), msg, 1), he.hint
 	case errors.As(err, &st):
 		_, msg, hint := classify(st.err)
 		return st.code, msg, hint
@@ -194,17 +239,21 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &se):
 		return exitSandpit, err.Error(), se.hint
 	case errors.As(err, &ce):
-		return exitFailed, err.Error(), ce.hint
+		return exitSandpit, err.Error(), ce.hint
+	case errors.As(err, &sp):
+		return sp.code, err.Error(), sp.hint
+	case errors.As(err, &sl):
+		return exitFailed, err.Error(), ""
 	case errors.As(err, &ref):
 		hint := "The tar stream from the sandbox has an unsafe entry. Nothing was written out of the target folder."
-		if strings.Contains(ref.Reason, "link") {
+		if ref.Kind == client.UnsafeLink {
 			hint += " To copy the file that a link at SRC points to, use -L."
 		}
-		return exitFailed, err.Error(), hint
+		return exitSandpit, err.Error(), hint
 	case errors.Is(err, context.Canceled):
-		return exitFailed, "cancelled", ""
+		return exitInterrupted, "cancelled", ""
 	}
-	return exitFailed, err.Error(), ""
+	return exitSandpit, err.Error(), ""
 }
 
 // oldDaemonHint is the hint for a daemon that is older than this CLI. The

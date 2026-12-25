@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -91,7 +92,7 @@ func (a *app) allowGitHubRepo(cmd *cobra.Command, args []string, sandbox string,
 	}
 	who, scope := "Each sandbox", ""
 	if sandbox != "" {
-		who, scope = "The sandbox "+clean(sandbox), " --sandbox "+shellWord(sandbox)
+		who, scope = "The sandbox "+clean(sandbox), " --sandbox "+shellquote.Word(sandbox)
 	}
 	can := "read and change"
 	if readOnly {
@@ -204,7 +205,7 @@ func (a *app) githubStillOpen(ctx context.Context, c *client.Client, mine []api.
 	}
 	if sb, err := c.GetSandbox(ctx, sandbox); err == nil && sb.Agent == "copilot" {
 		a.warnf("GitHub Copilot CLI needs more paths of api.github.com for its account. If it does not start, run: %s",
-			a.sandpitCmd("policy allow http api.github.com --path '/copilot_internal/**' --sandbox "+shellWord(sandbox)))
+			a.sandpitCmd("policy allow http api.github.com --path '/copilot_internal/**' --sandbox "+shellquote.Word(sandbox)))
 	}
 }
 

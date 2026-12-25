@@ -245,6 +245,10 @@ const (
 	// does not have the credential of the gateway, while the setting
 	// credentials.only_injected is on.
 	RuleOnlyInjected = "builtin:only-injected"
+	// RuleCredentialHost denies a request that sends the placeholder of a
+	// credential to another host of its provider. The gateway makes this
+	// decision after the policy.
+	RuleCredentialHost = "builtin:credential-host"
 )
 
 // Rule is one policy rule.

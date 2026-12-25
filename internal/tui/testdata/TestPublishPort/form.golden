@@ -7,7 +7,6 @@
                                                                                                     
                                                                                                     
                                                                                                     
-                                                                                                    
             ╭──────────────────────────────────────────────────────────────────────────╮            
             │ Publish a port of claude-app                                             │            
             │                                                                          │            
@@ -15,9 +14,10 @@
             │ the daemon can connect.                                                  │            
             │                                                                          │            
             │ > Port:    _                                                             │            
-            │            HOST_PORT:GUEST_PORT, for example 8080:3000. One number is    │            
-            │            the same port on both sides. For another host address, put it │            
-            │            first, for example 192.168.1.5:8080:3000.                     │            
+            │            HOST_PORT:GUEST_PORT, for example 8080:3000. With only the    │            
+            │            port of the sandbox, the daemon selects a free host port. For │            
+            │            another host address, put it first, for example               │            
+            │            192.168.1.5:8080:3000.                                        │            
             ╰──────────────────────────────────────────────────────────────────────────╯            
                                                                                                     
                                                                                                     

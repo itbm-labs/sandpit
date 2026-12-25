@@ -98,9 +98,9 @@ func TestGitRemoteCapabilities(t *testing.T) {
 	}{
 		{"", ""},
 		{"\n", ""},
-		{"capabilities\n", "connect\n\n"},
-		{"capabilities\n\n", "connect\n\n"},
-		{"capabilities\noption verbosity 1\noption progress true\n\n", "connect\n\nunsupported\nunsupported\n"},
+		{"capabilities\n", "connect\nfetch\n\n"},
+		{"capabilities\n\n", "connect\nfetch\n\n"},
+		{"capabilities\noption verbosity 1\noption progress true\n\n", "connect\nfetch\n\nunsupported\nunsupported\n"},
 	}
 	for _, tc := range tests {
 		if code := h.runHelper(tc.stdin, "sandpit-box", "box"); code != 0 {
@@ -158,7 +158,7 @@ func TestGitRemoteRefusals(t *testing.T) {
 				t.Errorf("stderr %q, want %q", h.errs(), tc.want)
 			}
 			noControl(t, "stderr", h.errs())
-			if out := h.out(); out != "" && out != "connect\n\n" {
+			if out := h.out(); out != "" && out != "connect\nfetch\n\n" {
 				t.Errorf("stdout %q", out)
 			}
 		})
@@ -250,8 +250,53 @@ func TestGitRemoteSandboxState(t *testing.T) {
 			}
 		}
 		// No answer to connect: for Git, the helper cannot connect.
-		if h.out() != "connect\n\n" {
+		if h.out() != "connect\nfetch\n\n" {
 			t.Errorf("%s: stdout %q", tc.name, h.out())
+		}
+	}
+	if x := h.execs(); len(x) != 0 {
+		t.Errorf("the helper made %d command sessions", len(x))
+	}
+}
+
+// TestGitRemoteStopped checks the answers for a stopped sandbox.
+func TestGitRemoteStopped(t *testing.T) {
+	h := newHarness(t)
+	id := strings.Repeat("a", 40)
+	at := time.Now()
+	good := func() *api.CloneInfo {
+		return &api.CloneInfo{Source: "/src", Remote: "sandpit-x", Path: "/src", Ready: true, Unchecked: ptr(false), CheckedAt: &at,
+			UnfetchedCommits: ptr(0), Branch: ptr("main"), Branches: &[]api.CloneBranch{{Name: "main", Commit: id}, {Name: "fix/x", Commit: id}}}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(c *api.CloneInfo)
+		want   string
+	}{
+		{"older-daemon", func(c *api.CloneInfo) { c.Unchecked = nil }, "sandbox older-daemon is not running, and its clone can have commits that are not on the host"},
+		{"unchecked", func(c *api.CloneInfo) { c.Unchecked = ptr(true) }, "its clone can have commits that are not on the host"},
+		{"unfetched", func(c *api.CloneInfo) { c.UnfetchedCommits = ptr(2) }, "sandbox unfetched is not running, and its clone has 2 commits that are not on the host"},
+		{"no-list", func(c *api.CloneInfo) { c.Branches = nil }, "Sandpit has no list of its branches"},
+		{"bad-branch", func(c *api.CloneInfo) { (*c.Branches)[1].Name = "x\ny" }, "Sandpit has no list of its branches"},
+		{"bad-commit", func(c *api.CloneInfo) { (*c.Branches)[1].Commit = "--x" }, "Sandpit has no list of its branches"},
+	} {
+		cl := good()
+		tc.change(cl)
+		h.srv.AddSandbox(api.Sandbox{Name: tc.name, Agent: "shell", Mode: api.Clone, State: api.SandboxStateStopped, Clone: cl})
+		code := h.runHelper("capabilities\nconnect git-upload-pack\nlist\n\n", "r", tc.name)
+		if code == 0 || h.out() != "connect\nfetch\n\n" || !strings.Contains(h.errs(), tc.want) ||
+			!strings.Contains(h.errs(), "sandpit start "+tc.name+". Then fetch again: git fetch sandpit-"+tc.name) {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", tc.name, code, h.out(), h.errs())
+		}
+	}
+	h.srv.AddSandbox(api.Sandbox{Name: "done", Agent: "shell", Mode: api.Clone, State: api.SandboxStateStopped, Clone: good()})
+	want := "connect\nfetch\n\nfallback\n" + id + " refs/heads/main\n" + id + " refs/heads/fix/x\n@refs/heads/main HEAD\n\n"
+	if code := h.runHelper("capabilities\nconnect git-upload-pack\nlist\n\n", "r", "done"); code != 0 || h.out() != want {
+		t.Errorf("exit %d, stdout %q, want %q, stderr %q", code, h.out(), want, h.errs())
+	}
+	for _, line := range []string{"list for-push", "import x", "fetch --help refs/heads/main"} {
+		if code := h.runHelper("connect git-upload-pack\n"+line+"\n\n", "r", "done"); code == 0 || h.out() != "fallback\n" {
+			t.Errorf("%s: exit %d, stdout %q", line, code, h.out())
 		}
 	}
 	if x := h.execs(); len(x) != 0 {
@@ -278,7 +323,7 @@ func TestGitRemoteConnect(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, h.errs())
 	}
-	if want := "connect\n\n" + "\n" + "0008NAK\n" + "0032want 1234\n0000"; h.out() != want {
+	if want := "connect\nfetch\n\n" + "\n" + "0008NAK\n" + "0032want 1234\n0000"; h.out() != want {
 		t.Errorf("stdout %q, want %q", h.out(), want)
 	}
 	if string(gotStdin) != "0032want 1234\n0000" {
@@ -376,7 +421,7 @@ func TestGitRemoteExitCode(t *testing.T) {
 	if want := "fatal: '/proj/.git' does not appear to be a git repository\n"; h.errs() != want {
 		t.Errorf("stderr %q, want %q", h.errs(), want)
 	}
-	if h.out() != "connect\n\n\n" {
+	if h.out() != "connect\nfetch\n\n\n" {
 		t.Errorf("stdout %q", h.out())
 	}
 }
@@ -682,6 +727,32 @@ func TestGitRemoteRealGit(t *testing.T) {
 		t.Errorf("git fetch from a stopped sandbox: %v\n%s", err, out)
 	}
 
+	// A stopped sandbox whose commits are in the repository: a fetch works,
+	// also after the user deleted the branch, and prune deletes nothing. A
+	// repository with no commit of the sandbox gets an error.
+	checked := time.Now()
+	srv.AddSandbox(api.Sandbox{Name: "done", Agent: "shell", Mode: api.Clone, State: api.SandboxStateStopped, Clone: &api.CloneInfo{
+		Source: host, Remote: "sandpit-done", Path: guest, Ready: true, Unchecked: ptr(false), CheckedAt: &checked, Branch: ptr("work"),
+		Branches: &[]api.CloneBranch{{Name: "work", Commit: work}, {Name: "main", Commit: hostMain}}}})
+	must(host, "remote", "add", "--no-tags", "sandpit-done", "sandpit::done")
+	for range 2 {
+		if out, err := fetch(nil, "fetch", "--prune", "sandpit-done"); err != nil || !strings.Contains(out, "Sandbox done is not running. Git uses the branches that Sandpit fetched at") {
+			t.Errorf("git fetch from a stopped sandbox with its branches: %v\n%s", err, out)
+		}
+		if got := must(host, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/remotes/sandpit-done/"); !strings.Contains(got, "sandpit-done/main "+hostMain) || !strings.Contains(got, "sandpit-done/work "+work) {
+			t.Errorf("branches after the fetch: %q", got)
+		}
+	}
+	if out, err := fetch(nil, "ls-remote", "sandpit-done"); err != nil || !strings.Contains(out, work+"\tHEAD") || !strings.Contains(out, work+"\trefs/heads/work") {
+		t.Errorf("git ls-remote from a stopped sandbox: %v\n%s", err, out)
+	}
+	if out, err := fetch(nil, "push", "sandpit-done", "main:refs/heads/x"); err == nil || !strings.Contains(out, "pushing to a sandbox is not supported") {
+		t.Errorf("git push to a stopped sandbox: %v\n%s", err, out)
+	}
+	if out, err := fetch(nil, "clone", "-q", "sandpit::done", filepath.Join(base, "other")); err == nil || !strings.Contains(out, "this repository does not have its commit "+work[:12]) {
+		t.Errorf("git clone from a stopped sandbox: %v\n%s", err, out)
+	}
+
 	// A guest commit after the first fetch arrives with the next fetch.
 	must(guest, "commit", "-q", "--allow-empty", "-m", "more work")
 	work2 := must(guest, "rev-parse", "HEAD")
@@ -798,8 +869,8 @@ func FuzzGitRemoteCommand(f *testing.F) {
 		rest := out.String()
 		for rest != "" {
 			switch {
-			case strings.HasPrefix(rest, "connect\n\n"):
-				rest = rest[len("connect\n\n"):]
+			case strings.HasPrefix(rest, "connect\nfetch\n\n"):
+				rest = rest[len("connect\nfetch\n\n"):]
 			case strings.HasPrefix(rest, "unsupported\n"):
 				rest = rest[len("unsupported\n"):]
 			default:

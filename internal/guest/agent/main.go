@@ -14,11 +14,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm-labs/sandpit/internal/connpass"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/version"
 )
@@ -30,8 +32,6 @@ const (
 	// the longest stop timeout of the daemon, which also limits the call,
 	// so that the guest never cuts a timeout that the user asked for.
 	maxShutdownTimeout = 24 * time.Hour
-	// readyTimeout limits how long a request waits for the boot steps.
-	readyTimeout = 5 * time.Minute
 	// defaultAgentID is the agent UID and GID when the config has none.
 	defaultAgentID = guestproto.DefaultAgentUID
 )
@@ -57,7 +57,8 @@ type options struct {
 	// vminit_linux.go). Stage 0 then made the root file system.
 	vm bool
 	// listener is the listener of the agent. Nil means a Unix socket at
-	// listenPath. In a microVM, it is the vsock listener.
+	// listenPath. In a microVM, it is the vsock listener. On the gVisor
+	// backend, it gets the connections from the helper (package connpass).
 	listener net.Listener
 	// build is the disk of a builder VM. With it, sandpit-init reads no
 	// config, runs no boot steps and serves only the disk build.
@@ -92,6 +93,7 @@ func main(args []string) int {
 	fset.SetOutput(os.Stderr)
 	configPath := fset.String("config", o.configPath, "the path of the guest configuration `file`")
 	listenPath := fset.String("listen", o.listenPath, "the `path` of the agent socket")
+	connsFD := fset.Int(guestproto.ConnsFDFlag, -1, "the `file descriptor` that gives the connections of the daemon, in place of the agent socket")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
@@ -100,6 +102,16 @@ func main(args []string) int {
 		return 2
 	}
 	o.configPath, o.listenPath = *configPath, *listenPath
+	if *connsFD >= 0 {
+		// The listener comes first, because it stops the programs of the
+		// guest from inheriting the file descriptor.
+		ln, err := connpass.NewListener(*connsFD)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sandpit-init: get the connections of the daemon: %v\n", err)
+			return 1
+		}
+		o.listener = ln
+	}
 	return run(o)
 }
 
@@ -113,7 +125,17 @@ type agent struct {
 	started  time.Time
 	imageEnv []string
 	caEnv    map[string]string
-	execs    *execManager
+	// trust is the background work on the trust store (ca.go), or nil.
+	// trustDone closes when it ended.
+	trust     *trustJob
+	trustDone chan struct{}
+	// env is the environment for new sessions (agentenv.go).
+	env     envState
+	execs   *execManager
+	notices *notices
+	// docker is the supervisor of dockerd, or nil. dockerMu guards it: the
+	// user can install dockerd in a sandbox that runs (dockerwatch.go).
+	dockerMu sync.Mutex
 	docker   *dockerd
 	// kit is the kit state of this boot (kit.go).
 	kit kitRuntime
@@ -123,11 +145,21 @@ type agent struct {
 	// guards it.
 	displayMu sync.Mutex
 	display   *displaySup
+	// activity counts the requests of the daemon and the output of the
+	// execs. The port watch reads it (portwatch.go).
+	activity atomic.Uint64
 
+	// ready closes when the boot steps ended. booting is the name of the
+	// boot step that runs, or nil (ready.go).
 	ready    chan struct{}
+	booting  atomic.Pointer[string]
 	quit     chan struct{}
 	quitOnce sync.Once
 	shutOnce sync.Once
+	// stopMu makes a quiesce and a shutdown run one at a time. gate refuses
+	// new processes after them (quiesce.go).
+	stopMu sync.Mutex
+	gate   quietGate
 }
 
 func run(o options) int {
@@ -141,12 +173,15 @@ func run(o options) int {
 		started: time.Now(),
 		ready:   make(chan struct{}),
 		quit:    make(chan struct{}),
+
+		trustDone: make(chan struct{}),
 	}
 	a.imageEnv = o.imageEnv
 	if a.imageEnv == nil {
 		a.imageEnv = os.Environ()
 	}
 	a.execs = newExecManager(a)
+	a.notices = &notices{a: a}
 
 	// Catch SIGPIPE instead of ignoring it: an ignored signal stays ignored
 	// in each child process, and a caught signal does not.
@@ -317,19 +352,23 @@ func (a *agent) setHostname() {
 // boot runs the boot steps. An error in a step is logged, and the other
 // steps still run, so that the sandbox stays usable.
 func (a *agent) boot() {
-	a.step("install the Sandpit CA", a.bootCA)
-	a.step("prepare the agent user", a.bootUser)
-	a.step("make the working folder", a.bootWorkdir)
-	a.step("write the Git identity", a.bootGit)
-	a.step("prepare the SSH agent socket", a.bootSSHAgent)
-	a.step("start the BROWSER shim", a.startBrowser)
-	a.step("make the xdg-open helper of open-url", a.bootKitOpenURL)
-	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
-	a.step("make the kit folder", a.bootKitDir)
-	a.step("write the agent files", a.writeAgentFiles)
-	a.step("write the agent context", a.writeContext)
-	a.step("start the display", a.bootDisplay)
-	close(a.ready)
+	a.bootStep("install the Sandpit CA", a.bootCA)
+	a.bootStep("prepare the agent user", a.bootUser)
+	a.bootStep("make the working folder", a.bootWorkdir)
+	a.bootStep("write the Git identity", a.bootGit)
+	a.bootStep("prepare the SSH agent socket", a.bootSSHAgent)
+	a.bootStep("start the BROWSER shim", a.startBrowser)
+	a.bootStep("make the xdg-open helper of open-url", a.bootKitOpenURL)
+	a.bootStep("make the clipboard helpers of clipboard", a.bootKitClipboard)
+	a.bootStep("make the kit folder", a.bootKitDir)
+	a.bootStep("write the seed files", a.writeSeeds)
+	a.bootStep("write the TOML keys", a.writeTOMLKeys)
+	a.bootStep("write the agent files", a.writeAgentFiles)
+	a.bootStep("write the agent configuration of the user", a.writeAgentConfig)
+	a.bootStep("write the agent context", a.writeContext)
+	a.bootStep("start the display", a.bootDisplay)
+	a.bootDone()
+	a.bootTrust()
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
 			resp := a.execs.start(guestproto.Request{ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
@@ -351,13 +390,45 @@ func (a *agent) bootCA() {
 		a.log.printf("no CA certificate at %s", guestproto.CACertPath)
 		return
 	}
-	bundle, err := a.installCA()
+	bundle, job, err := a.installCA()
 	if err != nil {
 		a.log.printf("install the Sandpit CA: %v", err)
 	} else {
 		a.log.printf("the Sandpit CA is in %s", bundle)
 	}
 	a.caEnv = caEnv(bundle)
+	a.trust = job
+}
+
+// bootTrust starts the background work on the trust store. trustDone
+// closes at its end.
+func (a *agent) bootTrust() {
+	if a.trust == nil {
+		close(a.trustDone)
+		return
+	}
+	go func() {
+		defer close(a.trustDone)
+		defer recoverLog(a.log, "trust store")
+		a.runTrustJob(a.trust)
+	}()
+}
+
+// waitTrust waits until the background work on the trust store ends, for
+// at most limit.
+func (a *agent) waitTrust(limit time.Duration) {
+	select {
+	case <-a.trustDone:
+		return
+	default:
+	}
+	a.log.printf("waiting for the trust store hooks")
+	select {
+	case <-a.trustDone:
+	case <-a.quit:
+	case <-time.After(limit):
+		a.log.printf("the trust store hooks still run after %v", limit)
+	}
 }
 
 func (a *agent) bootUser() {
@@ -398,19 +469,26 @@ func (a *agent) bootUser() {
 
 // bootWorkdir makes the working folder of the agent if it does not exist,
 // for example /home/agent/workspace in a mountless sandbox of a template
-// with no such folder. The new folders belong to the agent user.
+// with no such folder. It also makes the start folder when the daemon asks
+// for it. The new folders belong to the agent user.
 func (a *agent) bootWorkdir() {
 	u, err := a.sys.lookupUser(a.cfg.AgentUser)
 	if err != nil {
 		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
 		return
 	}
-	n, err := a.sys.ensureDir(a.cfg.Workdir, u.UID, u.GID)
-	switch {
-	case err != nil:
-		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
-	case n > 0:
-		a.log.printf("made the working folder %s", a.cfg.Workdir)
+	dirs := []string{a.cfg.Workdir}
+	if a.cfg.StartDir != "" && a.cfg.MakeStartDir {
+		dirs = append(dirs, a.cfg.StartDir)
+	}
+	for _, dir := range dirs {
+		n, err := a.sys.ensureDir(dir, u.UID, u.GID)
+		switch {
+		case err != nil:
+			a.log.printf("make the working folder %s: %v", dir, err)
+		case n > 0:
+			a.log.printf("made the working folder %s", dir)
+		}
 	}
 }
 
@@ -487,6 +565,7 @@ func (a *agent) requestQuit() {
 func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	defer recoverLog(a.log, "request "+req.Op)
+	a.activity.Add(1)
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
 		_ = guestproto.WriteJSON(st, guestproto.Response{
@@ -497,19 +576,14 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 			Features: a.featureList(),
 			Limited:  a.limited.list(),
 			CPUNanos: int64(guestCPUTime()),
+			Boot:     a.bootStepName(),
 		})
 		return
 	case guestproto.OpShutdown:
 		a.opShutdown(req, st)
 		return
 	}
-	select {
-	case <-a.ready:
-	case <-a.quit:
-		_ = guestproto.WriteJSON(st, errResp("the guest is shutting down"))
-		return
-	case <-time.After(readyTimeout):
-		_ = guestproto.WriteJSON(st, errResp("the guest is not ready"))
+	if st = a.waitReady(req, st); st == nil {
 		return
 	}
 	if a.opts.build != nil && req.Op != guestproto.OpDiskBuild {
@@ -543,20 +617,34 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		_ = guestproto.WriteJSON(st, a.processLookup(req.SrcPort))
 	case guestproto.OpPortForward:
 		a.portForward(req, st)
+	case guestproto.OpPortWatch:
+		a.portWatch(st)
 	case guestproto.OpSSHAgentAccept:
 		a.sshAgentAccept(req, st)
+	case guestproto.OpClock:
+		_ = guestproto.WriteJSON(st, a.opClock(req))
+	case guestproto.OpStats:
+		_ = guestproto.WriteJSON(st, a.opStats())
 	case guestproto.OpFSEvents:
 		a.fsEvents(req, st)
 	case guestproto.OpDiskBuild:
 		a.diskBuild(req, st)
 	case guestproto.OpReviewList:
 		a.reviewList(req, st)
+	case guestproto.OpReviewBoot:
+		a.reviewBoot(st)
 	case guestproto.OpReviewGet:
 		a.reviewGet(req, st)
+	case guestproto.OpReviewSync:
+		a.reviewSync(st)
 	case guestproto.OpBrowserAccept:
 		a.browserAccept(req, st)
 	case guestproto.OpAgentFiles:
 		a.agentFiles(req, st)
+	case guestproto.OpAgentEnv:
+		a.agentEnv(req, st)
+	case guestproto.OpAgentConversation:
+		_ = guestproto.WriteJSON(st, a.agentConversation(req))
 	case guestproto.OpLayerExport:
 		a.layerExport(req, st)
 	case guestproto.OpKitInstall:
@@ -571,6 +659,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.opDisplayStatus(st)
 	case guestproto.OpDisplayConnect:
 		a.opDisplayConnect(st)
+	case guestproto.OpQuiesce:
+		a.opQuiesce(req, st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}
@@ -593,11 +683,7 @@ func (a *agent) processLookup(port uint16) guestproto.Response {
 }
 
 func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
-	timeout := defaultShutdownTimeout
-	if req.TimeoutMS > 0 {
-		timeout = min(time.Duration(req.TimeoutMS)*time.Millisecond, maxShutdownTimeout)
-	}
-	a.shutdown(timeout)
+	a.shutdown(stopTimeout(req))
 	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
 	if a.opts.vm {
 		// The VM powers off when run ends. Wait until the daemon closes
@@ -609,55 +695,32 @@ func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
 	a.requestQuit()
 }
 
-// shutdown stops all processes: SIGTERM to each exec process group and to
-// dockerd, a wait of up to timeout, then SIGKILL to the rest. As PID 1, it
-// also gives SIGTERM and the same wait to all other processes. Then it
-// writes the file system caches to disk. A second call waits for the first.
+// stopTimeout returns the timeout of a request that stops the processes.
+func stopTimeout(req guestproto.Request) time.Duration {
+	if req.TimeoutMS > 0 {
+		return min(time.Duration(req.TimeoutMS)*time.Millisecond, maxShutdownTimeout)
+	}
+	return defaultShutdownTimeout
+}
+
+// shutdown stops all processes (endProcesses). Then it writes the data of the
+// file systems to the disks.
+//
 // In a microVM, the VM powers off after the shutdown, when run ends (see
 // bootVM). The answer of the shutdown call thus gets to the daemon first.
 func (a *agent) shutdown(timeout time.Duration) {
+	a.stopMu.Lock()
+	defer a.stopMu.Unlock()
 	a.shutOnce.Do(func() {
 		a.log.printf("shutdown: stopping all processes (timeout %v)", timeout)
-		deadline := time.Now().Add(timeout)
-		waits, groups := a.execs.terminate()
-		var dockerExited <-chan struct{}
-		if a.docker != nil {
-			if ch := a.docker.terminate(); ch != nil {
-				waits = append(waits, ch)
-				dockerExited = ch
-			}
-		}
-		disp := a.displaySupervisor()
-		if disp != nil {
-			waits = append(waits, disp.terminate())
-		}
-		var left int
-		if a.opts.pid1 {
-			left = a.terminateOthers(groups, dockerExited, deadline)
-		} else {
-			left = waitAll(waits, deadline)
-		}
-		if left > 0 {
-			a.log.printf("shutdown: %d processes did not stop in time; sending SIGKILL", left)
-		}
-		a.execs.kill()
-		if a.docker != nil {
-			a.docker.kill()
-		}
-		if disp != nil {
-			disp.kill()
-		}
-		if a.opts.pid1 {
-			// As PID 1, a signal to -1 goes to all other processes.
-			_ = syscall.Kill(-1, syscall.SIGKILL)
-		}
-		waitAll(waits, time.Now().Add(2*time.Second))
+		a.gate.close()
+		a.endProcesses("shutdown", timeout, a.execs.terminate, 0)
 		unix.Sync()
 		a.log.printf("shutdown: done")
 	})
 }
 
-// terminateOthers is the part of a shutdown that only PID 1 can do. The
+// terminateOthers is the part of endProcesses that only PID 1 can do. The
 // exec leaders are not the only processes: an exec can leave background
 // processes when it exits, a daemon or a nohup server calls setsid, and an
 // interactive shell puts each job in its own process group. Each process
@@ -667,18 +730,18 @@ func (a *agent) shutdown(timeout time.Duration) {
 // terminal and gets no SIGHUP: for many daemons, this signal means that
 // they must read their settings again. dockerd stops first, because it stops its containers with
 // their own stop signals. Then terminateOthers waits until no process
-// other than PID 1 runs, or until the deadline. It returns the number of
-// processes that still run.
-func (a *agent) terminateOthers(groups map[int]bool, dockerExited <-chan struct{}, deadline time.Time) int {
+// other than PID 1 and keep runs, or until the deadline. It returns the number
+// of processes that still run.
+func (a *agent) terminateOthers(what string, groups map[int]bool, dockerExited <-chan struct{}, deadline time.Time, keep int) int {
 	if dockerExited != nil {
 		select {
 		case <-dockerExited:
 		case <-time.After(time.Until(deadline)):
 		}
 	}
-	procs, err := listProcs(a.opts.procRoot)
+	procs, err := a.otherProcs(keep)
 	if err != nil {
-		a.log.printf("shutdown: list the processes: %v", err)
+		a.log.printf("%s: list the processes: %v", what, err)
 		return 1
 	}
 	for _, p := range procs {
@@ -692,7 +755,7 @@ func (a *agent) terminateOthers(groups map[int]bool, dockerExited <-chan struct{
 		_ = syscall.Kill(p.pid, syscall.SIGCONT)
 	}
 	for {
-		procs, err := listProcs(a.opts.procRoot)
+		procs, err := a.otherProcs(keep)
 		if err != nil {
 			return 1
 		}
@@ -720,11 +783,57 @@ func waitAll(chs []<-chan struct{}, deadline time.Time) int {
 // runCommand runs a tool of the guest, with the output in a pipe. It
 // returns the first 64 KiB of the output and the exit code.
 func (a *agent) runCommand(timeout time.Duration, env []string, path string, args ...string) ([]byte, int, error) {
+	return a.runProgram(program{timeout: timeout, env: env, path: path, args: args})
+}
+
+// maxProgramInput is the largest input of a program. It fits in the buffer
+// of a pipe, so that the write does not wait for the program.
+const maxProgramInput = 4096
+
+// program is a tool of the guest that sandpit-init runs.
+type program struct {
+	timeout time.Duration
+	env     []string
+	// stdin is the input, of at most maxProgramInput bytes.
+	stdin []byte
+	// nice is the nice value of the program. 0 keeps the value of
+	// sandpit-init.
+	nice int
+	path string
+	args []string
+}
+
+// stdinFile returns the input of p as a file.
+func (p program) stdinFile() (*os.File, error) {
+	if len(p.stdin) == 0 {
+		return os.Open(os.DevNull)
+	}
+	if len(p.stdin) > maxProgramInput {
+		return nil, fmt.Errorf("the input of %s has more than %d bytes", filepath.Base(p.path), maxProgramInput)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	_, err = w.Write(p.stdin)
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+// runProgram runs p, with the output in a pipe. It returns the first
+// 64 KiB of the output and the exit code.
+func (a *agent) runProgram(p program) ([]byte, int, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, 0, err
 	}
-	null, err := os.Open(os.DevNull)
+	in, err := p.stdinFile()
 	if err != nil {
 		r.Close()
 		w.Close()
@@ -733,18 +842,21 @@ func (a *agent) runCommand(timeout time.Duration, env []string, path string, arg
 	exited := make(chan int, 1)
 	attr := &syscall.ProcAttr{
 		Dir:   "/",
-		Env:   env,
-		Files: []uintptr{null.Fd(), w.Fd(), w.Fd()},
+		Env:   p.env,
+		Files: []uintptr{in.Fd(), w.Fd(), w.Fd()},
 		Sys:   &syscall.SysProcAttr{Setsid: true},
 	}
-	pid, err := a.reaper.forkExec(path, append([]string{path}, args...), attr, func(ws syscall.WaitStatus) {
+	pid, err := a.reaper.forkExec(p.path, append([]string{p.path}, p.args...), attr, func(ws syscall.WaitStatus) {
 		exited <- exitCode(ws)
 	})
 	w.Close()
-	null.Close()
+	in.Close()
 	if err != nil {
 		r.Close()
 		return nil, 0, err
+	}
+	if p.nice != 0 {
+		_ = a.reaper.niceGroup(pid, p.nice)
 	}
 	outCh := make(chan []byte, 1)
 	go func() {
@@ -755,10 +867,10 @@ func (a *agent) runCommand(timeout time.Duration, env []string, path string, arg
 	var code int
 	select {
 	case code = <-exited:
-	case <-time.After(timeout):
+	case <-time.After(p.timeout):
 		_ = a.reaper.signalGroup(pid, syscall.SIGKILL)
 		code = <-exited
-		err = fmt.Errorf("%s did not end in %v", filepath.Base(path), timeout)
+		err = fmt.Errorf("%s did not end in %v", filepath.Base(p.path), p.timeout)
 	}
 	var out []byte
 	select {

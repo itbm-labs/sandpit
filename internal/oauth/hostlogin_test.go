@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // The secrets of the host login tests. No log line, error text or page
@@ -1400,20 +1401,25 @@ func TestHostLoginConcurrentStarts(t *testing.T) {
 	}
 	wg.Wait()
 	close(chans)
-	running := 0
+	if started.Load() == 0 {
+		t.Fatal("no login started")
+	}
+	// All logins but one end. The last one runs until the end of the test.
+	results := make(chan LoginResult, 8)
 	for ch := range chans {
+		go func() { results <- <-ch }()
+	}
+	for range started.Load() - 1 {
 		select {
-		case r := <-ch:
+		case r := <-results:
 			if !errors.Is(r.Err, ErrLoginReplaced) {
 				t.Errorf("result %+v", r)
 			}
-		case <-time.After(500 * time.Millisecond):
-			running++
+		case <-time.After(waittest.Limit):
+			t.Fatal("two logins still run, want one")
 		}
 	}
-	if started.Load() == 0 || running != 1 {
-		t.Errorf("%d logins started and %d still run, want 1", started.Load(), running)
-	}
+	noResult(t, results)
 }
 
 func TestLoopbackHostHeader(t *testing.T) {
@@ -1607,6 +1613,7 @@ func FuzzCallbackQuery(f *testing.F) {
 	f.Add("code=a&code=b&state=s")
 	f.Add("code=%zz")
 	f.Add("a=1;b=2&state=%C3%A9")
+	f.Add("code=" + strings.Repeat("!", MaxCallbackQuery/2))
 	f.Add("")
 	f.Fuzz(func(t *testing.T, raw string) {
 		q, err := parseCallbackQuery(raw)
@@ -1640,7 +1647,13 @@ func FuzzCallbackQuery(f *testing.F) {
 				v.Set(k, s)
 			}
 		}
-		back, err := parseCallbackQuery(v.Encode())
+		// Encode writes some characters as three bytes, so the new query can be
+		// over the limit.
+		enc := v.Encode()
+		if len(enc) > MaxCallbackQuery {
+			return
+		}
+		back, err := parseCallbackQuery(enc)
 		if err != nil || back != q {
 			t.Fatalf("round trip: %+v, %v", back, err)
 		}

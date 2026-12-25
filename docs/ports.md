@@ -1,9 +1,10 @@
 # Published ports
 
 This page explains how to make a TCP server in a sandbox available on the
-host: how to publish, list and remove ports, the host addresses, what
-occurs when the sandbox stops and starts, the limits, the security rules
-and how to correct problems. It also explains how to
+host: how to publish, list and remove ports, the free host ports, the ports
+that programs listen on, the host addresses, what occurs when the sandbox
+stops and starts, the limits, the security rules and how to correct
+problems. It also explains how to
 [forward a port to your computer](#forward-a-port-to-your-computer), for
 example when the daemon is on a server.
 
@@ -50,6 +51,19 @@ address of the guest. It does not see the address of the host program.
 
 3. On the host, open `http://127.0.0.1:8080`.
 
+To publish a port when you make the sandbox, give `-p` to `sandpit run` or
+`sandpit create`. The spec is the same:
+
+```console
+$ sandpit run claude -p 8080:3000
+```
+
+The daemon reserves the host ports before it pulls the template. When
+another program or another sandbox uses a host port, the command fails, and
+the daemon makes no sandbox. For a sandbox that exists, `run` publishes the
+ports of `-p` that the sandbox does not have. In a `sandpit.yaml` file, use
+the key [`ports`](environment-files.md#ports).
+
 You can publish a port before the server starts. Until the server listens,
 the daemon accepts each connection and then resets it.
 
@@ -64,25 +78,32 @@ not correct, the command publishes no port.
 
 ### Port specs
 
-A spec of `port publish` has the form
-`[HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]`.
+A port spec has the form `[[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp]`. The spec
+is the same for `sandpit port publish`, for `-p` of `sandpit run` and
+`sandpit create`, and for `ports` in a `sandpit.yaml` file.
 
 | Spec | Host address | Guest port |
 | --- | --- | --- |
+| `3000` or `0:3000` | A [free host port](#free-host-ports) on `127.0.0.1` | 3000 |
 | `8080:3000` | `127.0.0.1:8080` | 3000 |
+| `localhost:8080:3000` | `127.0.0.1:8080` | 3000 |
+| `8000-8002:3000-3002` | `127.0.0.1:8000`, `:8001` and `:8002` | 3000, 3001 and 3002 |
 | `127.0.0.1:8080:3000/tcp` | `127.0.0.1:8080` | 3000 |
 | `[::1]:8080:3000` | `[::1]:8080` (IPv6 loopback) | 3000 |
 | `0.0.0.0:8080:3000` | Port 8080 on all IPv4 addresses of the host | 3000 |
 | `[::]:8080:3000` | Port 8080 on all IPv6 and IPv4 addresses of the host | 3000 |
 | `192.168.1.20:8080:3000` | Port 8080 on one address of the host | 3000 |
+| `0.0.0.0:0:3000` | A free host port on all IPv4 addresses of the host | 3000 |
 
 - The default host address is `127.0.0.1`.
 - Put an IPv6 address in brackets. Do not put an IPv4 address in
   brackets.
-- The host address must be an IP address. The CLI and the API refuse a
-  host name, `localhost` included. Use `127.0.0.1` or `[::1]`.
-- The ports are from 1 to 65535. Sandpit does not select a free host port
-  for you, so host port 0 is not correct.
+- The host address is an IP address or `localhost`. `localhost` is always
+  `127.0.0.1`. Another host name is not correct. For IPv6, use `[::1]`.
+- The ports are from 1 to 65535. Host port 0 is a free host port.
+- `HOST_PORT` and `GUEST_PORT` can be ranges with the same number of ports.
+  A range has at most 32 ports. For a guest range with no host port, each
+  port gets a free host port.
 - Sandpit publishes TCP ports only. `/udp` is not correct.
 - An IPv6 zone (for example `%eth0`), a multicast address and an IPv6
   link-local address are not correct.
@@ -91,6 +112,29 @@ A spec of `port publish` has the form
 
 A spec that is not correct stops the command with exit code 125, before
 the first request to the daemon.
+
+### Free host ports
+
+With no host port, or with host port 0, the daemon selects a free host port:
+
+1. It uses the number of the guest port, when no program and no sandbox uses
+   that host port. The daemon does not do this for a guest port below 1024.
+2. Else it uses a free port that the system gives.
+
+The command shows the host port:
+
+```console
+$ sandpit port publish claude-my-app 3000
+127.0.0.1:3000 -> 3000/tcp
+```
+
+The daemon keeps the host port with the sandbox. So the port stays the same
+when the sandbox or the daemon starts again. If another program uses the
+port at a later start, the port gets the state `failed`. Then remove the
+port, and publish the guest port again.
+
+When you publish the same guest port on the same host address again, the
+daemon gives you the host port that the guest port has already.
 
 ## List the published ports
 
@@ -110,8 +154,12 @@ the first request to the daemon.
 
    The output then has a `SANDBOX` column first.
 
-`--format json` shows the ports as a JSON list. `-q` shows only the host
-addresses. `sandpit inspect NAME` shows one `Port:` row for each port, for
+The command also shows the ports that programs in the sandbox listen on and
+that are not published. See
+[Ports that programs listen on](#ports-that-programs-listen-on).
+
+`--format json` shows the published ports as a JSON list. `-q` shows only
+their host addresses. `sandpit inspect NAME` shows one `Port:` row for each port, for
 example `Port:  127.0.0.1:8080 -> 3000/tcp (listening)`.
 
 ### Port states
@@ -123,6 +171,92 @@ example `Port:  127.0.0.1:8080 -> 3000/tcp (listening)`.
 | `failed` | The daemon cannot open the host port, or the guest agent cannot forward ports. The `ERROR` column tells why and what to do. |
 
 `CONNECTIONS` is the number of open connections through the port.
+
+## Ports that programs listen on
+
+When an agent starts a web server in the sandbox, you do not have to know
+its port. The guest agent reports the TCP ports that programs in the
+sandbox listen on. Sandpit shows you the ports that are not published:
+
+- **At the end of `sandpit run` and `sandpit attach`.** When the agent
+  exits, or when you detach, the CLI shows the ports one time, with the
+  command that publishes them:
+
+  ```text
+  Port 5173 (node) listens in sandbox claude-my-app and is not published.
+  Publish it with: sandpit port publish claude-my-app 5173
+  ```
+
+- **In `sandpit port ls`.** A port that is not published has no host
+  address, and its state is `listening, not published`. The `PROGRAM`
+  column has the name of the program:
+
+  ```console
+  $ sandpit port ls claude-my-app
+  HOST            GUEST     STATE                     PROGRAM  CONNECTIONS  ERROR
+  127.0.0.1:8080  3000/tcp  listening                 node     1            -
+  -               5173/tcp  listening, not published  node     -            -
+  ```
+
+- **In `sandpit inspect NAME`**, and in the
+  [local API](api.md#published-ports), in the field `listening_ports` and in
+  the event `port.listen`.
+
+A container port that Docker in the sandbox publishes (`docker run -p`) is
+also in the list. Its program is `docker-proxy` or `dockerd`.
+
+These rules apply:
+
+- The list has the ports that a published port can reach: the ports on a
+  loopback address of the guest and on all addresses.
+- The list has at most 64 ports for each sandbox.
+- The guest agent looks for new ports each 2 seconds while something
+  occurs in the sandbox. In a quiet sandbox, it looks each 10 seconds, until
+  a program writes output or a command starts.
+- The CLI does not show the ports that the coding agent itself listens on,
+  for example for its login.
+- The program name comes from the sandbox. A program can select its own
+  name, so do not trust it.
+- A sandbox that started before a Sandpit update can have an old guest agent
+  that does not report its ports. Stop the sandbox and start it again.
+
+### Publish the ports automatically
+
+The setting `ports.auto_publish` in `settings.yaml` tells what Sandpit does
+with a port that is not published:
+
+| Value | What Sandpit does |
+| --- | --- |
+| `off` (the default) | It only shows the port. |
+| `ask` | At the end of `sandpit run` and `sandpit attach`, the CLI asks if you want to publish the ports. It asks only in a terminal. |
+| `on` | The daemon publishes the port at once on `127.0.0.1`, with the same number. |
+
+```yaml
+ports:
+  auto_publish: "on"
+```
+
+With `on`, these rules apply:
+
+- The daemon publishes a port only when it is 1024 or higher, and when the
+  same host port is free. Else the port stays `listening, not published`. Then publish it with a
+  [free host port](#free-host-ports).
+- The state of the port is `listening, auto-published`. The daemon removes
+  the port when the program or the sandbox stops, and publishes it again
+  when the program listens again.
+- To keep the port, publish it yourself: `sandpit port publish NAME 5173`.
+- To close the port, remove it with `sandpit port rm`. The daemon does not
+  publish it again until the sandbox starts again.
+- The daemon publishes at most 16 ports of each sandbox itself. It never
+  publishes the ports of the coding agent itself.
+- With a remote daemon, the ports open on the server.
+
+CAUTION: With `on`, the programs in the sandbox select which free ports of
+`127.0.0.1` they get. For example, a program in the sandbox can listen on
+port 5432. A program on the host that looks for a PostgreSQL server on
+`127.0.0.1:5432` then connects to the sandbox, and can send it a password.
+Use `on` only when you trust the programs in your sandboxes, or when no
+program on the host connects to local servers by itself.
 
 ## Remove a published port
 
@@ -140,9 +274,16 @@ example `Port:  127.0.0.1:8080 -> 3000/tcp (listening)`.
    ```
 
 The daemon closes the host port and resets its open connections. A spec of
-`port rm` has the form `[HOST_IP:]HOST_PORT`. Do not give the guest port.
+`port rm` has the form `[HOST_IP:]HOST_PORT[:GUEST_PORT]`. With a guest
+port, the command removes the port only when it forwards to that guest port.
+So the spec of the publish also removes the port:
 
-If the sandbox has no such port, the command fails with exit code 125.
+```console
+$ sandpit port rm claude-my-app 8080:3000
+```
+
+If the sandbox has no such port, the command fails with exit code 125. The
+Tab key completes the published ports of the sandbox.
 
 ## Forward a port to your computer
 
@@ -176,8 +317,9 @@ To forward a port:
 3. On your computer, open `http://127.0.0.1:3000`.
 4. Press Ctrl-C to stop. The command closes the port and its connections.
 
-A spec has the form `[[LOCAL_IP:]LOCAL_PORT:]PORT`. You can give more than
-one:
+A spec has the form `[[LOCAL_IP:]LOCAL_PORT:]PORT`. `LOCAL_PORT` and `PORT`
+can be ranges with the same number of ports. You can give more than one
+spec:
 
 ```console
 $ sandpit port forward claude-my-app 8080:3000 5432
@@ -268,7 +410,7 @@ one host address cannot forward to two guest ports.
 | Open connections in each sandbox, for all its published ports | 256 |
 | Open connections in each sandbox, for all `port forward` commands and SDK clients | 128 |
 | Open connections of one `port forward` command with an `ssh://` host | 32 |
-| Time to open the stream to the guest agent | 10 seconds |
+| Time to open the stream to the guest agent | 30 seconds |
 | Time for the guest agent to connect to the guest port | 5 seconds |
 | Idle time of a connection | No limit |
 
@@ -284,8 +426,7 @@ one host address cannot forward to two guest ports.
   1024, unless the host lets it. See
   [A port below 1024 needs privileges](#a-port-below-1024-needs-privileges).
 
-Sandpit does not publish UDP ports. It does not select a free host port,
-and `sandpit run` has no option to publish a port.
+Sandpit does not publish UDP ports.
 
 ## Security
 
@@ -317,8 +458,10 @@ remove them when you do not need them.
   `host.sandpit.internal` can connect to it. With no such rule, no sandbox
   can connect.
 - **The guest selects nothing on the host.** Only the API and the CLI
-  publish ports. The guest agent connects only to `127.0.0.1` and `[::1]`
-  in the guest, never to an address that the guest gives.
+  publish ports, unless you set `ports.auto_publish` to `on`. See
+  [Publish the ports automatically](#publish-the-ports-automatically). The
+  guest agent connects only to `127.0.0.1` and `[::1]` in the guest, never
+  to an address that the guest gives.
 - **No connection data in logs.** The daemon does not read or keep the
   data of a connection. No log line, event or error contains it.
 
@@ -333,6 +476,10 @@ port. The data has `sandbox`, `host_ip`, `host_port`, `guest_port`,
 $ curl -N --unix-socket "$SOCK" 'http://sandpitd/v1/events?types=port.state'
 ```
 
+A `port.listen` event tells that a program in a sandbox started or stopped
+to listen on a port. The data has `sandbox`, `guest_port`, `state` (`open` or
+`closed`), `process` and `agent`.
+
 The API has `GET`, `POST` and `DELETE /v1/sandboxes/{id}/ports`:
 
 ```console
@@ -342,6 +489,10 @@ $ curl --unix-socket "$SOCK" -X POST -H 'Content-Type: application/json' \
 $ curl --unix-socket "$SOCK" -X DELETE \
     'http://sandpitd/v1/sandboxes/claude-my-app/ports?host_port=8080'
 ```
+
+With `"host_port": 0`, the daemon selects a free host port, and the answer
+has it. `POST /v1/sandboxes` also has the field `ports`, with the same
+objects.
 
 See [Local API](api.md) for the socket and the error format.
 
@@ -368,7 +519,8 @@ program".
    $ ss -ltnp 'sport = :8080'
    ```
 
-2. Stop that program, or publish another host port.
+2. Stop that program, or publish another host port. To let the daemon
+   select a free host port, give only the guest port, for example `3000`.
 3. If the port has the state `failed`, publish the same spec again.
 
 ### A port below 1024 needs privileges

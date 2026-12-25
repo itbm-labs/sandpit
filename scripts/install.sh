@@ -572,30 +572,27 @@ checksum_of() {
 # It looks for the exact names of this version. So a server that gives the
 # signed checksums.txt of another version does not pass.
 find_file() {
-	# A package writes 1.2.3-rc.1 as 1.2.3~rc.1, and an .rpm package also
-	# writes each other "-" as "_".
-	number=${version%%-*}
-	rest=${version#"$number"}
-	rest=${rest#-}
-	debian=$number${rest:+"~$rest"}
-	fedora=$number${rest:+"~$(printf '%s' "$rest" | tr '-' '_')"}
 	case $arch in
 	amd64) rpm_arch=x86_64 ;;
 	arm64) rpm_arch=aarch64 ;;
 	esac
 	case $way in
-	deb) set -- "sandpit_${debian}_$arch.deb" "sandpit_${version}_$arch.deb" ;;
-	rpm) set -- "sandpit-$fedora-1.$rpm_arch.rpm" "sandpit-$version-1.$rpm_arch.rpm" "sandpit_${version}_$arch.rpm" ;;
-	*) set -- "sandpit_${version}_${os}_$arch.tar.gz" ;;
+	deb) name=sandpit_${version}_$arch.deb ;;
+	rpm)
+		# An .rpm package writes each other "-" of a pre-release as "_".
+		number=${version%%-*}
+		rest=${version#"$number"}
+		rest=${rest#-}
+		name=sandpit-$number${rest:+"-$(printf '%s' "$rest" | tr '-' '_')"}-1.$rpm_arch.rpm
+		;;
+	*) name=sandpit_${version}_${os}_$arch.tar.gz ;;
 	esac
-	for name in "$@"; do
-		sum=$(checksum_of "$name")
-		[ -z "$sum" ] || return 0
-	done
+	sum=$(checksum_of "$name")
+	[ -z "$sum" ] || return 0
 	if [ "$os" = darwin ]; then
 		die "the release $version has no files for macOS ($arch) yet." "To build Sandpit from source, see $DOCS_URL#macos"
 	fi
-	die "the release $version has no file $1 for this computer." "The files are at $url_base/tag/v$version"
+	die "the release $version has no file $name for this computer." "The files are at $url_base/tag/v$version"
 }
 
 # get_file downloads the file of find_file to the folder $1, and checks it.
@@ -603,11 +600,6 @@ get_file() {
 	say "Downloading $name"
 	code=0
 	fetch "$release/$name" "$1/$name" show || code=$?
-	if [ "$code" -eq 4 ]; then
-		# GitHub writes a "~" in the name of a release file as ".".
-		code=0
-		fetch "$release/$(printf '%s' "$name" | tr '~' '.')" "$1/$name" show || code=$?
-	fi
 	[ "$code" -eq 0 ] || die "cannot download $release/$name." 'Check your network and your proxy, then run the script again.'
 	if [ "$(sha256 "$1/$name")" != "$sum" ]; then
 		rm -f "$1/$name"

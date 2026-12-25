@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -47,8 +48,8 @@ type displayMsg struct {
 
 // detailKeys are the keys of the detail view.
 type detailKeys struct {
-	next, prev                 key.Binding
-	attach, shell, start, stop key.Binding
+	next, prev                         key.Binding
+	attach, resume, shell, start, stop key.Binding
 	// parts shows next and prev as one item of the short help. The view
 	// does not use it to match keys.
 	parts key.Binding
@@ -92,12 +93,14 @@ func newDetailView(e *env, name string) *detailView {
 		next:   key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "next part")),
 		prev:   key.NewBinding(key.WithKeys("left", "h"), key.WithHelp("←/h", "previous part")),
 		attach: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "attach"), key.WithDisabled()),
+		resume: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "continue"), key.WithDisabled()),
 		shell:  key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "shell"), key.WithDisabled()),
 		start:  key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
 		stop:   key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "stop")),
 		parts:  key.NewBinding(key.WithKeys("left", "right", "h", "l"), key.WithHelp("←/→", "part")),
 	}
 	v.keyMap.attach.SetEnabled(attach)
+	v.keyMap.resume.SetEnabled(attach)
 	v.keyMap.shell.SetEnabled(attach)
 	return v
 }
@@ -121,7 +124,7 @@ func (v *detailView) keys() []key.Binding {
 	out := []key.Binding{k.parts}
 	switch v.part {
 	case partInfo:
-		out = append(out, k.attach, k.shell, k.start, k.stop)
+		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.keys()...)
 	case partPorts:
@@ -139,7 +142,7 @@ func (v *detailView) fullKeys() []key.Binding {
 	out := []key.Binding{k.prev, k.next}
 	switch v.part {
 	case partInfo:
-		out = append(out, k.attach, k.shell, k.start, k.stop)
+		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.fullKeys()...)
 	case partPorts:
@@ -350,9 +353,11 @@ func (v *detailView) infoKey(k tea.KeyPressMsg) tea.Cmd {
 	name := termtext.OneLine(v.name, maxText)
 	switch {
 	case key.Matches(k, km.attach) && km.attach.Enabled():
-		return attachSandbox(v.e, v.name, false)
+		return attachSandbox(v.e, v.name, SessionAgent)
+	case key.Matches(k, km.resume) && km.resume.Enabled():
+		return attachSandbox(v.e, v.name, SessionContinue)
 	case key.Matches(k, km.shell) && km.shell.Enabled():
-		return attachSandbox(v.e, v.name, true)
+		return attachSandbox(v.e, v.name, SessionShell)
 	case key.Matches(k, km.start):
 		if r.sb.State == api.SandboxStateRunning {
 			v.e.setStatus(name + " is already running.")
@@ -427,6 +432,12 @@ func (v *detailView) infoView(w, h int) string {
 	if sb.Workspace != nil && *sb.Workspace != "" {
 		add("Workspace", truncateLeft(termtext.OneLine(*sb.Workspace, maxText), max(w-14, 10)))
 	}
+	if wt := sb.Worktree; wt != nil {
+		add("Worktree", "branch "+termtext.OneLine(wt.Branch, maxText)+" of "+termtext.OneLine(wt.Repository, maxText))
+	}
+	if sb.SharedWith != nil && len(*sb.SharedWith) > 0 {
+		add("Shared", "with "+termtext.OneLine(strings.Join(*sb.SharedWith, ", "), maxErrorText)+" (the same folder)")
+	}
 	add("Created", localTime(sb.CreatedAt).Format("2006-01-02 15:04"))
 	if sb.StartedAt != nil && sb.State == api.SandboxStateRunning {
 		add("Started", localTime(*sb.StartedAt).Format("2006-01-02 15:04"))
@@ -453,6 +464,22 @@ func (v *detailView) infoView(w, h int) string {
 		add("Review", count(sb.Review.Pending, "change waits", "changes wait"))
 	}
 	add("MCP", v.mcp.summary())
+	if cl := sb.Clone; cl != nil {
+		if s := cloneinfo.Short(derefInt(cl.UnfetchedCommits)+derefInt(cl.UnmergedCommits), derefInt(cl.UncommittedFiles), derefInt(cl.Stashes)); s != "" {
+			add("Clone", s+" to take")
+		}
+	}
+	if g := sb.Guard; g != nil && g.Open > 0 {
+		for i := range g.Alerts {
+			if i == maxAlertRows {
+				break
+			}
+			add("Alert", alertText(&g.Alerts[i]))
+		}
+		if more := g.Open - min(len(g.Alerts), maxAlertRows); more > 0 {
+			add("Alert", count(more, "more alert", "more alerts")+", see: sandpit guard ls "+termtext.OneLine(sb.Name, maxText))
+		}
+	}
 	if sb.Kit != nil && len(sb.Kit.Refs) > 0 {
 		add("Kits", termtext.OneLine(strings.Join(sb.Kit.Refs, ", "), maxErrorText))
 	}
@@ -473,6 +500,30 @@ func (v *detailView) infoView(w, h int) string {
 		add("Error", termtext.OneLine(*sb.Error, maxErrorText))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// maxAlertRows limits the alerts of the guards that the Info part shows.
+const maxAlertRows = 3
+
+// alertText names the file or the value of an alert, what happened, and the
+// command that shows the change. The command comes first, because a narrow
+// terminal cuts the end of the row.
+func alertText(al *api.GuardAlert) string {
+	what := ""
+	if al.Path != nil {
+		what = *al.Path
+	}
+	if al.Key != nil && *al.Key != "" {
+		what = *al.Key + " in " + what
+	}
+	action := "changed"
+	switch al.Action {
+	case "removed", "restored", "moved":
+		action = al.Action
+	case "failed":
+		action = "not checked"
+	}
+	return "sandpit guard show " + termtext.OneLine(al.Id, maxText) + ": " + action + " " + termtext.OneLine(what, maxErrorText)
 }
 
 // displayText tells the screen size and the state of the display of a

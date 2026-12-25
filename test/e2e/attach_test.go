@@ -113,7 +113,44 @@ func TestRun(t *testing.T) {
 		t.Errorf("%d sandboxes for the folder after two runs, want 1", n)
 	}
 	// run for a folder with no sandbox and no agent is an error.
-	if r := d.Run(t, "run", NewWorkspace(t)); r.Code != 1 || !strings.Contains(r.Stderr, "no sandbox exists") {
+	if r := d.Run(t, "run", NewWorkspace(t)); r.Code != 125 || !strings.Contains(r.Stderr, "no sandbox exists") {
 		t.Errorf("run with no sandbox and no agent: %s", r)
+	}
+}
+
+// TestRunNoTerminal checks sandpit run with no terminal: the arguments after
+// -- belong to one run, the output is clean, the input goes to the program
+// and the exit code comes back. It also checks that run refuses the home
+// folder.
+func TestRunNoTerminal(t *testing.T) {
+	d := Shared(t)
+	ws, name := NewWorkspace(t), UniqueName("runonce")
+	d.CleanupSandbox(t, name)
+	run := func(args ...string) Result {
+		t.Helper()
+		return d.RunWith(t, RunOptions{Stdin: strings.NewReader("from the input\n")},
+			append([]string{"run", "shell", ws, "--template", Template(), "--name", name}, args...)...)
+	}
+	// The first run makes the sandbox, and the second one uses it.
+	for _, word := range []string{"one", "two"} {
+		r := run("--", "-c", "echo "+word+"; cat; echo problem >&2; exit 7")
+		if r.Code != 7 || r.Stdout != word+"\nfrom the input\n" || !strings.Contains(r.Stderr, "problem\n") {
+			t.Fatalf("run with arguments and no terminal: %s", r)
+		}
+	}
+	sb := d.Inspect(t, name)
+	if sb.AgentArgs != nil && len(*sb.AgentArgs) > 0 {
+		t.Errorf("the sandbox keeps the arguments of a run: %q", *sb.AgentArgs)
+	}
+	if sb.AgentSession != nil && sb.AgentSession.Running {
+		t.Errorf("a run with no terminal started the agent session: %+v", sb.AgentSession)
+	}
+	if r := run("--prompt", "do it"); r.Code != 125 || !strings.Contains(r.Stderr, "cannot run a prompt") {
+		t.Errorf("run shell --prompt: %s", r)
+	}
+
+	r := d.Run(t, "run", "shell", d.Home, "--template", Template(), "--name", UniqueName("runhome"))
+	if r.Code != 125 || !strings.Contains(r.Stderr, "is your home folder") || !strings.Contains(r.Stderr, "--mode mountless") {
+		t.Errorf("run in the home folder: %s", r)
 	}
 }

@@ -68,10 +68,6 @@ const (
 	ruleKitHostPortRemoved = "kit:host-port-removed"
 )
 
-// kitPortTries is the number of free host ports that a port@1 publish
-// tries before it fails.
-const kitPortTries = 8
-
 // kitReverseOpenTimeout limits the time to open one host port in the
 // guest.
 const kitReverseOpenTimeout = 30 * time.Second
@@ -247,40 +243,10 @@ func (m *manager) addWarning(e *entry, w string) {
 }
 
 // publishKitPort publishes guest port gp of the sandbox id on 127.0.0.1
-// with a free host port. Another program can take the port between the
-// check and the publish, so it tries other ports.
+// with a free host port.
 func (m *manager) publishKitPort(ctx context.Context, id string, gp uint16) error {
-	var last error
-	for range kitPortTries {
-		hp, err := freeLoopbackPort()
-		if err != nil {
-			return newError(CodeUnavailable, "", "cannot find a free host port: %s", cleanText(err.Error(), maxErrText))
-		}
-		_, err = m.publishPortMapping(ctx, id, portfwd.Mapping{HostIP: portfwd.DefaultHostIP(), HostPort: hp, GuestPort: gp, Protocol: portfwd.ProtocolTCP})
-		if err == nil {
-			return nil
-		}
-		if asError(err, CodeInternal).Code != CodeConflict {
-			return err
-		}
-		last = err
-	}
-	return last
-}
-
-// freeLoopbackPort returns a TCP port on 127.0.0.1 that no program uses
-// now.
-func freeLoopbackPort() (uint16, error) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	defer ln.Close()
-	ap, err := netip.ParseAddrPort(ln.Addr().String())
-	if err != nil {
-		return 0, err
-	}
-	return ap.Port(), nil
+	_, err := m.publishPortMapping(ctx, id, portfwd.Mapping{HostIP: portfwd.DefaultHostIP(), GuestPort: gp, Protocol: portfwd.ProtocolTCP}, publishOptions{})
+	return err
 }
 
 // kitReverse is the Reverser of one start of a kit sandbox.
@@ -368,34 +334,17 @@ func (rt *runtime) listenReverse(ctx context.Context, req guestproto.PortReverse
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		st  net.Conn
-		err error
+	st, _, err := openStream(ctx, c, guestproto.Request{Op: guestproto.OpPortReverse, Reverse: &req})
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		// Client.Stream has no context. The deadline of the call and the
-		// end of the session limit it.
-		st, _, err := c.Stream(guestproto.Request{Op: guestproto.OpPortReverse, Reverse: &req})
-		ch <- result{st, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			if rt.ctx.Err() != nil {
-				return nil, backend.ErrNotRunning
-			}
-			return nil, errors.New(cleanText(r.err.Error(), portErrText))
+	if err != nil {
+		if rt.ctx.Err() != nil {
+			return nil, backend.ErrNotRunning
 		}
-		return r.st, nil
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, ctx.Err()
+		return nil, errors.New(cleanText(err.Error(), portErrText))
 	}
+	return st, nil
 }
 
 // openKitHostPorts opens the host ports of the kit run kr in the guest of

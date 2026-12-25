@@ -137,24 +137,6 @@ func waitExited(ctx context.Context, pid int, d time.Duration) bool {
 	return true
 }
 
-// daemonPID returns the process ID in the PID file of the local daemon, or
-// 0 when the file is missing or bad.
-func (a *app) daemonPID() int {
-	p, err := a.d.Paths()
-	if err != nil {
-		return 0
-	}
-	b, err := a.probes.readFile(p.PIDFile())
-	if err != nil {
-		return 0
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return 0
-	}
-	return pid
-}
-
 // daemonExe is the file name of the daemon.
 func daemonExe() string {
 	if runtime.GOOS == "windows" {
@@ -170,14 +152,33 @@ func (a *app) daemonBinary() (string, error) {
 			exe = r
 		}
 		p := filepath.Join(filepath.Dir(exe), daemonExe())
-		if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
-			return p, nil
+		for _, p := range []string{brewOptPath(p), p} {
+			if p == "" {
+				continue
+			}
+			if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
+				return p, nil
+			}
 		}
 	}
 	if p, err := a.probes.lookPath("sandpitd"); err == nil {
 		return p, nil
 	}
 	return "", &sandpitError{msg: "cannot find sandpitd next to the sandpit binary or in PATH", hint: "Install Sandpit, or put sandpitd in PATH."}
+}
+
+// brewOptPath returns the path of a program of Homebrew that stays the same
+// after an upgrade: PREFIX/Cellar/NAME/VERSION/bin/X is also
+// PREFIX/opt/NAME/bin/X. The service of the daemon keeps its path, and
+// Homebrew removes the folder of the old version. brewOptPath returns "" for
+// another path.
+func brewOptPath(p string) string {
+	prefix, rest, ok := strings.Cut(filepath.ToSlash(p), "/Cellar/")
+	parts := strings.SplitN(rest, "/", 3)
+	if !ok || len(parts) != 3 {
+		return ""
+	}
+	return filepath.FromSlash(prefix + "/opt/" + parts[0] + "/" + parts[2])
 }
 
 // localDaemon checks that the CLI uses the socket of the local daemon of
@@ -279,7 +280,10 @@ the service manager. Else stop asks the daemon to stop over the API (POST
 that does not answer, that does not have this call, or that does not end
 in 15 seconds, gets a signal: stop finds its process in the PID file of
 the runtime folder. Windows has no signal for this, so there stop ends the
-process (TerminateProcess), but only when its program is sandpitd.exe.`,
+process (TerminateProcess), but only when its program is sandpitd.exe.
+
+An update can change the default runtime folder. Stop then also finds the
+daemon of the earlier version, which runs with the earlier folder.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -540,7 +544,12 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.
+empties the cache of the registry mirror and removes the build cache.
+Secrets and templates stay.
+
+Reset asks first. The question gives the changes of review mode that are not
+applied, and the work in clone mode that is not on the host. This work is lost
+with the disks.
 
 With --all, it removes everything: also the templates, the secrets, the
 settings, the user service of the daemon and the folders of Sandpit, as
@@ -560,7 +569,10 @@ sandpit uninstall does.`,
 				return err
 			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror?", len(list))
+				l := lossesOf(list)
+				// The question is about all sandboxes, so it does not list them.
+				l.running = nil
+				q := l.before() + fmt.Sprintf("Remove all %d sandboxes and their disks", len(list)) + l.lose(", lose ") + ", reset the policy and empty the registry mirror?" + l.after()
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
 					return err
 				}
@@ -574,7 +586,7 @@ sandpit uninstall does.`,
 			if len(names) > 0 {
 				a.working("Removing", names)
 				rmErr = eachParallel(a, names, func(name string) (struct{}, error) {
-					_, err := a.removeSandbox(ctx, c, name, true)
+					_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
 					if client.IsNotFound(err) {
 						err = nil
 					}
@@ -588,6 +600,10 @@ sandpit uninstall does.`,
 			}
 			freed, mirrored, err := clearMirror(ctx, c)
 			if err != nil {
+				return err
+			}
+			// A daemon of an earlier version has no build cache.
+			if _, err := c.ClearBuildCache(ctx); err != nil && !client.IsUnknownCall(err) {
 				return err
 			}
 			if rmErr != nil {
@@ -712,7 +728,7 @@ func (a *app) systemCmd() *cobra.Command {
 			a.printInfo(info)
 			return nil
 		},
-	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd())
+	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd(), a.systemProfileCmd())
 	return cmd
 }
 
@@ -774,6 +790,9 @@ func (a *app) printInfo(info *api.SystemInfo) {
 	t.row("Approvals:", appr)
 	t.row("Secret store:", info.SecretStore)
 	t.row("Registry mirror:", mirrorSummary(info.Mirror))
+	if l := info.NetworkLog; l != nil && l.Lost > 0 {
+		t.row("Network log:", plural(int(l.Lost), "record")+" lost (see sandpit doctor)")
+	}
 	t.row("MCP gateway:", mcpSystemText(info.Mcp))
 	t.row("Sandboxes:", fmt.Sprintf("%d (%d running)", info.SandboxesTotal, info.SandboxesRunning))
 	keys := make([]string, 0, len(info.Paths))

@@ -1,9 +1,9 @@
 # Sandpit template for Docker Agent
 
 The official template `docker-agent` adds Docker Agent to the
-[base template](../base/README.md). The `docker-agent` agent of Sandpit uses
+[base template](../base/README.md) `docker`. The `docker-agent` agent of Sandpit uses
 this template. Sandpit does not publish the image. The Sandpit binaries
-contain this folder, and the first `sandpit run docker-agent` builds the
+contain this folder, and the first `sandpit run docker-agent` makes the
 template on your computer. See
 [Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
@@ -17,6 +17,7 @@ $ sandpit run docker-agent
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `docker-agent` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["docker-agent","run","--yolo","/etc/docker-agent/sandpit.yaml"]` |
 | `io.sandpit.agent.services` | `["anthropic","openai","google","aws","openrouter","groq","mistral","xai","github"]` |
 | `io.sandpit.agent.rules` | `["api.anthropic.com:443","api.openai.com:443","generativelanguage.googleapis.com:443","openrouter.ai:443","api.groq.com:443","api.mistral.ai:443","api.x.ai:443","models.dev:443"]` |
@@ -58,22 +59,22 @@ $ sandpit run docker-agent
   docker-agent run --yolo my-agent.yaml`. Your file gets the MCP gateway
   only when it has an entry that reads the two variables and has
   `allow_private_ips: true`.
-- To get a new version of Docker Agent, upgrade Sandpit.
+- To get a new version of Docker Agent, use `sandpit agent update
+  docker-agent`. See [Agent versions](../../docs/templates.md#agent-versions).
 
 ## Build
 
-The first `sandpit run docker-agent` builds the template. To build it before
+The first `sandpit run docker-agent` makes the template. To make it before
 that, or again after an update of the base template:
 
 ```console
 $ sandpit template build --official docker-agent
 ```
 
-The Sandpit project does not redistribute Docker Agent. The build downloads
-the release binary from GitHub and checks its SHA-256. GitHub sends the
-download to its asset host. The network policy must allow `github.com:443`,
-`release-assets.githubusercontent.com:443` and Docker Hub. See
-[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
+The Sandpit project does not redistribute Docker Agent. The daemon
+downloads the release binary from GitHub and checks its SHA-256. GitHub
+sends the download to its asset host,
+`release-assets.githubusercontent.com`.
 
 `DOCKER_AGENT_VERSION` is the release tag of Docker Agent.
 `DOCKER_AGENT_SHA256_AMD64` and `DOCKER_AGENT_SHA256_ARM64` are the SHA-256
@@ -88,8 +89,8 @@ $ for arch in amd64 arm64; do
   done
 ```
 
-To build another version, give the three build arguments and a name of your
-own:
+To build another version from the Dockerfile, give the three build arguments
+and a name of your own:
 
 ```console
 $ sandpit template build --official docker-agent --build-arg DOCKER_AGENT_VERSION=vX.Y.Z \
@@ -97,7 +98,11 @@ $ sandpit template build --official docker-agent --build-arg DOCKER_AGENT_VERSIO
 $ sandpit run docker-agent --template my-docker-agent:1
 ```
 
-`--base` changes the base image.
+`--base` changes the base image. This build runs in a builder sandbox, and
+the network policy must allow its hosts. See
+[Customise an agent template](../../docs/templates.md#customise-an-agent-template).
 
-The build makes the agent file and checks it with no network. If a new
-version of Docker Agent changes the configuration format, the build stops.
+The build with the Dockerfile checks the agent file `sandpit.yaml` with no
+network. If a new version of Docker Agent changes the configuration format
+or its default agent, the build stops. CI does this build for each change
+of the template.

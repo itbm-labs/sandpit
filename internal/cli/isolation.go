@@ -141,10 +141,10 @@ func (a *app) isolationCmd(cmd *cobra.Command, backend string, asJSON bool) erro
 	case asJSON:
 		return &exitError{code: exitFailed}
 	case failed > 0:
-		return &cmdError{msg: plural(failed, "isolation check") + " failed",
+		return &stopError{code: exitFailed, msg: plural(failed, "isolation check") + " failed",
 			hint: "Look at the rules of your policy with: sandpit policy ls. If no rule of yours explains the result, report it as SECURITY.md tells."}
 	default:
-		return &cmdError{msg: plural(open, "isolation check") + " proved nothing",
+		return &stopError{code: exitFailed, msg: plural(open, "isolation check") + " proved nothing",
 			hint: "Run the command again. If the result stays, look at the log of the daemon: sandpit daemon logs --tail 50"}
 	}
 }

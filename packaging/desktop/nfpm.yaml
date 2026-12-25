@@ -35,7 +35,8 @@ version: ${DESKTOP_PKG_VERSION}
 version_schema: semver
 section: devel
 priority: optional
-maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
+# The same address as in .goreleaser.yaml.
+maintainer: The Sandpit Authors <itbm-labs@users.noreply.github.com>
 vendor: The Sandpit Authors
 homepage: https://github.com/itbm-labs/sandpit
 license: Apache-2.0
@@ -132,6 +133,12 @@ contents:
     file_info:
       mode: 0644
 
+# The same compression as in .goreleaser.yaml. The release job signs the .rpm
+# package later (scripts/package-repository.sh sign).
+deb:
+  compression: zstd:19
+
 rpm:
   summary: Desktop app of Sandpit
   group: Development/Tools
+  compression: zstd:19

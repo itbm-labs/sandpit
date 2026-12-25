@@ -110,31 +110,22 @@ func (u *Updater) cosign(ctx context.Context, v Version, sums []byte, dir string
 // errSum tells that a download is not the file of the release.
 var errSum = errors.New("the download does not agree with its SHA-256 in checksums.txt. It is possibly not complete, or a proxy changed it")
 
-// download gets a file of a release into the folder dir. names are the
-// possible names of the file. It returns the path. The file is complete and
-// agrees with the signed checksums.txt.
-func (u *Updater) download(ctx context.Context, v Version, names []string, dir string) (string, error) {
+// download gets the file name of a release into the folder dir. It returns the
+// path. The file is complete and agrees with the signed checksums.txt.
+func (u *Updater) download(ctx context.Context, v Version, name, dir string) (string, error) {
 	sums, err := u.checksums(ctx, v, dir)
 	if err != nil {
 		return "", err
 	}
-	for _, name := range names {
-		sum, ok := sums[name]
-		if !ok {
-			continue
-		}
-		file := filepath.Join(dir, name)
-		if have, err := fileSum(file); err == nil && have == sum {
-			return file, nil
-		}
-		err := u.fetch(ctx, u.Source.file(v, name), file, sum)
-		if errors.Is(err, errNotFound) && strings.Contains(name, "~") {
-			// GitHub writes a "~" in the name of a release file as ".".
-			err = u.fetch(ctx, u.Source.file(v, strings.ReplaceAll(name, "~", ".")), file, sum)
-		}
-		return file, err
+	sum, ok := sums[name]
+	if !ok {
+		return "", fmt.Errorf("the release %s has no file %s for this computer", v, name)
 	}
-	return "", fmt.Errorf("the release %s has no file %s for this computer", v, names[0])
+	file := filepath.Join(dir, name)
+	if have, err := fileSum(file); err == nil && have == sum {
+		return file, nil
+	}
+	return file, u.fetch(ctx, u.Source.file(v, name), file, sum)
 }
 
 // fileSum returns the SHA-256 of a file.
@@ -204,14 +195,14 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 // dir, for the package manager. It does not download a package again that dir
 // has already. It removes the other files of dir.
 func (u *Updater) Package(ctx context.Context, kind Kind, v Version, dir string) (string, error) {
-	names := packageNames(kind, v)
-	if names == nil {
+	name := packageName(kind, v)
+	if name == "" {
 		return "", fmt.Errorf("a release has no %s package", kind)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	file, err := u.download(ctx, v, names, dir)
+	file, err := u.download(ctx, v, name, dir)
 	if err != nil {
 		return "", err
 	}

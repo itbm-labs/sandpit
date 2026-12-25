@@ -69,7 +69,7 @@ func TestRmAll(t *testing.T) {
 	h.srv.AddSandbox(api.Sandbox{Name: "review", Agent: "claude", Mode: api.Review, State: api.SandboxStateStopped, Review: &api.ReviewInfo{Pending: 2}})
 
 	// With no terminal, it prints the command and removes nothing.
-	h.mustRun(1, "rm", "--all")
+	h.mustRun(125, "rm", "--all")
 	if !strings.Contains(h.errs(), "Run: sandpit rm --all -f") {
 		t.Errorf("stderr = %q", h.errs())
 	}

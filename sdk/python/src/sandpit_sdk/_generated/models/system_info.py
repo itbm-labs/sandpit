@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.backend_info import BackendInfo
     from ..models.client_access import ClientAccess
     from ..models.mirror_info import MirrorInfo
+    from ..models.network_log_info import NetworkLogInfo
     from ..models.ssh_agent_info import SSHAgentInfo
     from ..models.system_info_paths import SystemInfoPaths
     from ..models.system_mcp_info import SystemMcpInfo
@@ -44,6 +45,7 @@ class SystemInfo:
         uid (int | Unset):
         ssh_agent (SSHAgentInfo | Unset): The SSH agent of the host that the daemon forwards to sandboxes.
         mirror (MirrorInfo | Unset): The pull-through registry mirror of the daemon.
+        network_log (NetworkLogInfo | Unset): The state of the network log. Its file is `paths.audit_log`.
         user_sid (str | Unset): The security identifier (SID) of the daemon user. Set only on Windows, where `uid` is
             not set.
         api_address (str | Unset): The address of the API: `unix:///path/to/sandpitd.sock`, or `npipe:////./pipe/NAME`
@@ -61,6 +63,19 @@ class SystemInfo:
             from before the error. Not set when the file is good.
         settings_restart_keys (list[str] | Unset): The settings with a new value that applies only after a restart of
             the daemon.
+        features (list[str] | Unset): The names of the functions that a client can look for before it
+            uses them. A daemon that does not have a function leaves its
+            name out, and an old daemon does not send the field.
+            `official-templates`: the daemon makes the official agent
+            templates. `agent-versions`: the daemon has the operations
+            `listAgents` and `updateAgent`. `base-templates`: the daemon
+            knows the short names `slim`, `docker` and `full` of the base
+            templates.
+            `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+            and `headless`, and a create and a start have `start_agent`.
+            `sensitive-folders`: a create and an update have
+            `allow_sensitive_folders`.
+            `agent-config`: a create has `agent_config`.
     """
 
     version: str
@@ -79,6 +94,7 @@ class SystemInfo:
     uid: int | Unset = UNSET
     ssh_agent: SSHAgentInfo | Unset = UNSET
     mirror: MirrorInfo | Unset = UNSET
+    network_log: NetworkLogInfo | Unset = UNSET
     user_sid: str | Unset = UNSET
     api_address: str | Unset = UNSET
     daemon_id: str | Unset = UNSET
@@ -90,6 +106,7 @@ class SystemInfo:
     log_level: LogLevel | Unset = UNSET
     settings_error: str | Unset = UNSET
     settings_restart_keys: list[str] | Unset = UNSET
+    features: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -132,6 +149,10 @@ class SystemInfo:
         if not isinstance(self.mirror, Unset):
             mirror = self.mirror.to_dict()
 
+        network_log: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.network_log, Unset):
+            network_log = self.network_log.to_dict()
+
         user_sid = self.user_sid
 
         api_address = self.api_address
@@ -166,6 +187,10 @@ class SystemInfo:
         if not isinstance(self.settings_restart_keys, Unset):
             settings_restart_keys = self.settings_restart_keys
 
+        features: list[str] | Unset = UNSET
+        if not isinstance(self.features, Unset):
+            features = self.features
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -193,6 +218,8 @@ class SystemInfo:
             field_dict["ssh_agent"] = ssh_agent
         if mirror is not UNSET:
             field_dict["mirror"] = mirror
+        if network_log is not UNSET:
+            field_dict["network_log"] = network_log
         if user_sid is not UNSET:
             field_dict["user_sid"] = user_sid
         if api_address is not UNSET:
@@ -215,6 +242,8 @@ class SystemInfo:
             field_dict["settings_error"] = settings_error
         if settings_restart_keys is not UNSET:
             field_dict["settings_restart_keys"] = settings_restart_keys
+        if features is not UNSET:
+            field_dict["features"] = features
 
         return field_dict
 
@@ -224,6 +253,7 @@ class SystemInfo:
         from ..models.backend_info import BackendInfo  # noqa: PLC0415
         from ..models.client_access import ClientAccess  # noqa: PLC0415
         from ..models.mirror_info import MirrorInfo  # noqa: PLC0415
+        from ..models.network_log_info import NetworkLogInfo  # noqa: PLC0415
         from ..models.ssh_agent_info import SSHAgentInfo  # noqa: PLC0415
         from ..models.system_info_paths import SystemInfoPaths  # noqa: PLC0415
         from ..models.system_mcp_info import SystemMcpInfo  # noqa: PLC0415
@@ -277,6 +307,13 @@ class SystemInfo:
         else:
             mirror = MirrorInfo.from_dict(_mirror)
 
+        _network_log = d.pop("network_log", UNSET)
+        network_log: NetworkLogInfo | Unset
+        if isinstance(_network_log, Unset):
+            network_log = UNSET
+        else:
+            network_log = NetworkLogInfo.from_dict(_network_log)
+
         user_sid = d.pop("user_sid", UNSET)
 
         api_address = d.pop("api_address", UNSET)
@@ -319,6 +356,8 @@ class SystemInfo:
 
         settings_restart_keys = cast(list[str], d.pop("settings_restart_keys", UNSET))
 
+        features = cast(list[str], d.pop("features", UNSET))
+
         system_info = cls(
             version=version,
             os=os,
@@ -336,6 +375,7 @@ class SystemInfo:
             uid=uid,
             ssh_agent=ssh_agent,
             mirror=mirror,
+            network_log=network_log,
             user_sid=user_sid,
             api_address=api_address,
             daemon_id=daemon_id,
@@ -347,6 +387,7 @@ class SystemInfo:
             log_level=log_level,
             settings_error=settings_error,
             settings_restart_keys=settings_restart_keys,
+            features=features,
         )
 
         system_info.additional_properties = d

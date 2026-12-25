@@ -1,22 +1,67 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func TestClassifyUnsafeEntry(t *testing.T) {
-	link := fmt.Errorf("copy x: %w", &client.UnsafeEntryError{Name: "os-release", Reason: "link target points out of the target folder"})
+	link := fmt.Errorf("copy x: %w", &client.UnsafeEntryError{Name: "os-release", Reason: "link target points out of the target folder", Kind: client.UnsafeLink})
 	code, msg, hint := classify(link)
-	if code != exitFailed || !strings.Contains(msg, "os-release") || !strings.Contains(hint, "-L") {
+	if code != exitSandpit || !strings.Contains(msg, "os-release") || !strings.Contains(hint, "-L") {
 		t.Errorf("link: %d %q %q", code, msg, hint)
 	}
-	dev := &client.UnsafeEntryError{Name: "null", Reason: "device file"}
+	dev := &client.UnsafeEntryError{Name: "null", Reason: "device file", Kind: client.UnsafeSpecial}
 	if _, _, hint := classify(dev); strings.Contains(hint, "-L") {
 		t.Errorf("device file hint %q", hint)
+	}
+}
+
+// Each error of Sandpit has one exit code, so that the user of run sees that
+// it is not the exit code of the agent.
+func TestClassifyExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+		msg  string
+	}{
+		{"an error of the host", &cmdError{msg: "folder /x does not exist"}, exitSandpit, "folder /x does not exist"},
+		{"an error with no type", errors.New("read /x: input/output error"), exitSandpit, "read /x: input/output error"},
+		{"a bad command line", &usageError{msg: "unknown flag: --x", cmd: "sandpit run"}, exitSandpit, "unknown flag: --x"},
+		{"the daemon", &client.Error{Status: 400, Code: client.CodeInvalid, Message: "no"}, exitSandpit, "no"},
+		{"the answer no", errDeclined, exitFailed, "cancelled"},
+		{"the answer no with a hint", &hintError{err: errDeclined, hint: "Use a project folder."}, exitFailed, "cancelled"},
+		{"a check", &stopError{code: exitFailed, msg: "2 checks failed"}, exitFailed, "2 checks failed"},
+		{"a setup line", fmt.Errorf("web: %w", &envfile.SetupError{Line: 2, Code: 3}), exitFailed, "web: setup line 2 exited with code 3"},
+		{"Ctrl-C", fmt.Errorf("wait: %w", context.Canceled), exitInterrupted, "cancelled"},
+		{"Ctrl-C in a login", errLoginCancelled, exitInterrupted, "the login was cancelled"},
+		{"the agent", &exitError{code: 7}, 7, ""},
+	} {
+		if code, msg, _ := classify(tc.err); code != tc.code || !strings.HasPrefix(msg, tc.msg) || (msg == "") != (tc.msg == "") {
+			t.Errorf("%s: %d %q", tc.name, code, msg)
+		}
+	}
+}
+
+// The exit code of a command that a signal stopped is that of the signal.
+func TestReportSignal(t *testing.T) {
+	a := newApp(newHarness(t).deps())
+	if code := a.report(context.Canceled); code != 130 {
+		t.Errorf("no signal: %d", code)
+	}
+	a.stopSignal.Store(&sigTerm)
+	if code := a.report(context.Canceled); code != 143 {
+		t.Errorf("SIGTERM: %d", code)
+	}
+	if code := a.report(errDeclined); code != 1 {
+		t.Errorf("the answer no after a signal: %d", code)
 	}
 }
 

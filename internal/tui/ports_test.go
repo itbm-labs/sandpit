@@ -53,7 +53,8 @@ func TestPublishPort(t *testing.T) {
 	h.press("enter")
 	h.waitText("Published 127.0.0.1:8080 for the port 3000 of the sandbox.")
 	h.waitText("> 127.0.0.1:8080")
-	// One number is the same port on both sides.
+	// With one number, the daemon selects the host port. It uses the same
+	// number when that port is free.
 	h.press("p")
 	h.typeText("9090")
 	h.press("enter")

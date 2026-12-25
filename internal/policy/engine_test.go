@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 func readFile(t *testing.T, path string) string {
@@ -36,13 +38,7 @@ func TestEngineAddRule(t *testing.T) {
 	if !strings.HasPrefix(r.ID, "r-") || r.Source != SourceUser || !r.CreatedAt.Equal(now) {
 		t.Fatalf("rule %+v", r)
 	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("file mode %v, want 0600", fi.Mode().Perm())
-	}
+	hosttest.CheckMode(t, path, 0o600)
 	// The ID in the file is the same after a parse.
 	f, err := ParseFile([]byte(readFile(t, path)))
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -30,7 +31,7 @@ func restartHarness(t *testing.T, next func(x *clienttest.ExecIO) int) (h *harne
 	}
 	old := h.srv
 	return h, func() {
-		if err := os.MkdirAll(strings.TrimSuffix(old.Socket, "/d.sock"), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(old.Socket), 0o700); err != nil {
 			t.Error(err)
 			return
 		}
@@ -41,7 +42,7 @@ func restartHarness(t *testing.T, next func(x *clienttest.ExecIO) int) (h *harne
 		}
 		t.Cleanup(func() {
 			srv.Close()
-			_ = os.RemoveAll(strings.TrimSuffix(old.Socket, "/d.sock"))
+			_ = os.RemoveAll(filepath.Dir(old.Socket))
 		})
 		old.Lock()
 		defer old.Unlock()
@@ -151,7 +152,10 @@ func TestAttachStopWait(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("the attach did not end")
 			}
-			if !strings.Contains(h.errs(), "Attach again with: sandpit attach box") {
+			// A closed terminal gets no text. On Windows, its signal is
+			// SIGTERM.
+			gone := tc.sig != nil && tc.sig == sigHup
+			if strings.Contains(h.errs(), "Attach again with: sandpit attach box") == gone {
 				t.Errorf("stderr = %q", h.errs())
 			}
 		})

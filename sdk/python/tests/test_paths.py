@@ -27,6 +27,7 @@ from sandpit_sdk import (
     windows_clean,
     windows_runtime_dir,
 )
+from sandpit_sdk.paths import mac_runtime_dir
 
 # The SID and the names come from TestPipeName of the Go package
 # internal/paths. The name must not change between versions: the CLI of one
@@ -130,6 +131,19 @@ def test_runtime_dir_rules() -> None:
     uid = 4_000_000_001
     assert runtime_dir(PathEnv(platform="linux", env={"TMPDIR": "/var/tmp"}, uid=uid)) == f"/var/tmp/sandpit-{uid}"
     assert runtime_dir(PathEnv(platform="darwin", env={}, uid=uid)) == f"/tmp/sandpit-{uid}"
+
+
+def test_runtime_dir_on_macos() -> None:
+    uid = 4_000_000_001
+    env = {"HOME": "/Users/me", "TMPDIR": "/var/tmp"}
+    assert runtime_dir(PathEnv(platform="darwin", env=env, uid=uid)) == "/Users/me/.sandpit/run"
+    assert runtime_dir(PathEnv(platform="linux", env=env, uid=uid)) == f"/var/tmp/sandpit-{uid}"
+    # The longest home folder: the socket paths of a sandbox fit in 103 bytes.
+    longest = "/Users/" + "a" * 42
+    assert mac_runtime_dir(longest) == longest + "/.sandpit/run"
+    assert mac_runtime_dir(longest + "a") == ""
+    env["HOME"] = longest + "a"
+    assert runtime_dir(PathEnv(platform="darwin", env=env, uid=uid)) == f"/var/tmp/sandpit-{uid}"
 
 
 def test_runtime_dir_on_windows() -> None:

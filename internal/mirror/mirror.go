@@ -145,6 +145,9 @@ type Options struct {
 	// the company. The policy of the sandbox must allow that registry. Nil
 	// means none.
 	Upstreams func() registrymap.Map
+	// Local gives the images of the host to the builder sandboxes
+	// (BuilderHandler). Nil means no images.
+	Local LocalImages
 	// Logger receives the log records of the mirror. Nil means no log.
 	Logger *slog.Logger
 
@@ -218,6 +221,8 @@ type Access struct {
 	// Cached tells that the answer came from the cache or from the tag
 	// cache in memory.
 	Cached bool
+	// Local tells that the answer came from Options.Local.
+	Local bool
 	// Status is the HTTP status of the answer.
 	Status int
 	// Bytes is the number of body bytes that the guest got.

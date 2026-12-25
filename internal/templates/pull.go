@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,11 @@ type call struct {
 	next     int
 	canceled bool
 	last     string
+	// bytes are the functions of the waiters that get the bytes of the
+	// download, and doneBytes and totalBytes are the last bytes
+	// (download.go).
+	bytes                 map[int]func(done, total int64)
+	doneBytes, totalBytes int64
 	// emitMu makes the progress calls one at a time.
 	emitMu sync.Mutex
 }
@@ -49,6 +56,7 @@ func (c *call) join(progress func(string)) (int, bool) {
 func (c *call) leave(id int) {
 	c.mu.Lock()
 	delete(c.waiters, id)
+	delete(c.bytes, id)
 	if len(c.waiters) == 0 {
 		c.canceled = true
 		c.cancel()
@@ -78,12 +86,25 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 		return nil, errors.New("templates: a pull with no root file system needs a disk builder")
 	}
 	src, err := parseSource(ref)
+	if err == nil {
+		src, err = src.pin(opts.Digest)
+	}
 	if err != nil {
 		return nil, err
 	}
 	// Pulls that make other artefacts do not share a call.
-	key := src.norm + opts.key()
+	return s.share(ctx, src.norm+opts.key(), opts.Bytes, progress, func(ctx context.Context, c *call) (*Template, error) {
+		opts.Bytes = c.emitBytes
+		return s.doPull(ctx, src, opts, c.emit)
+	})
+}
 
+// share runs fn, unless a call with the same key runs: then it waits for
+// that call. fn gets a context that ends when the contexts of all callers
+// ended. It gives its status lines to c.emit and the bytes of its download to
+// c.emitBytes: all callers get them with progress and bytes, not only the
+// first one. progress and bytes can be nil.
+func (s *store) share(ctx context.Context, key string, bytes func(done, total int64), progress func(string), fn func(ctx context.Context, c *call) (*Template, error)) (*Template, error) {
 	s.mu.Lock()
 	c := s.inflight[key]
 	id, joined := 0, false
@@ -95,19 +116,13 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 		c = &call{done: make(chan struct{}), cancel: cancel, waiters: map[int]func(string){}}
 		id, _ = c.join(progress)
 		s.inflight[key] = c
-		go s.run(pctx, src, key, opts, c)
+		go s.run(pctx, key, c, fn)
 	}
 	s.mu.Unlock()
+	c.onBytes(id, bytes)
 
-	if joined && progress != nil {
-		c.mu.Lock()
-		last := c.last
-		c.mu.Unlock()
-		if last != "" {
-			c.emitMu.Lock()
-			progress(last)
-			c.emitMu.Unlock()
-		}
+	if joined {
+		c.replay(progress)
 	}
 
 	select {
@@ -122,16 +137,16 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 	}
 }
 
-func (s *store) run(ctx context.Context, src source, key string, opts PullOptions, c *call) {
-	t, err := s.doPull(ctx, src, opts, c.emit)
+func (s *store) run(ctx context.Context, key string, c *call, fn func(ctx context.Context, c *call) (*Template, error)) {
+	t, err := fn(ctx, c)
 	s.mu.Lock()
 	if s.inflight[key] == c {
 		delete(s.inflight, key)
 	}
 	s.mu.Unlock()
 	if err != nil {
-		// Before the waiters go on: during the sweep, the store looks busy
-		// (LeftoverBytes).
+		// Before the waiters go on, so that a pull that failed has no work
+		// left in the background.
 		s.sweep()
 	}
 	c.tmpl, c.err = t, err
@@ -157,9 +172,6 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 	}
 	if !validHash(h) {
 		return nil, fmt.Errorf("pull %s: invalid manifest digest %q", src.norm, h.String())
-	}
-	if src.digest != "" && src.digest != h.String() {
-		return nil, fmt.Errorf("pull %s: the manifest has digest %s", src.norm, h)
 	}
 	emit("resolved " + src.norm + " to " + h.String())
 	if src.kind == kindArchive {
@@ -216,7 +228,7 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 
 	digest := h.String()
 	s.mu.Lock()
-	if r := s.recs[digest]; r != nil && (opts.NoRootfs || isDir(r.RootfsDir)) {
+	if r := s.recs[digest]; r != nil && (opts.NoRootfs || r.hasRootfs(opts.OneFolder)) {
 		var dangling []string
 		for _, n := range src.names() {
 			dangling = append(dangling, s.addRefLocked(r, n)...)
@@ -227,7 +239,7 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		s.mu.Unlock()
 		emit(fmt.Sprintf("template %s is up to date", t.ID))
 		if err == nil && opts.Disk != nil {
-			t, err = s.ensureDisk(ctx, digest, opts.Disk, emit)
+			t, err = s.ensureDisk(ctx, digest, opts.Disk, opts.OneDisk, emit)
 		}
 		return t, dangling, err
 	}
@@ -267,11 +279,11 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	}
 
 	// Blobs: the layers, then the config, then the manifest.
-	verb := "downloading"
+	what := "downloading the image"
 	if src.kind != kindRegistry {
-		verb = "copying"
+		what = "copying the image"
 	}
-	if err := s.writeLayers(ctx, img, mf.Layers, verb, emit); err != nil {
+	if err := s.writeLayers(ctx, img, mf.Layers, what, emit, opts.Bytes); err != nil {
 		return nil, nil, err
 	}
 	if err := s.writeBlob(ctx, mf.Config.Digest, int64(len(rawCfg)), func() (io.ReadCloser, error) {
@@ -285,48 +297,13 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		return nil, nil, fmt.Errorf("write manifest: %w", err)
 	}
 
-	var rootfs string
-	var size int64
-	if !opts.NoRootfs {
-		rootfs = filepath.Join(s.rootfsPath, h.Hex)
-		if !isDir(rootfs) {
-			if err := s.unpack(ctx, mf.Layers, rootfs, emit); err != nil {
-				return nil, nil, err
-			}
-		}
-		size = diskUsage(rootfs)
-	}
 	// With NoRootfs, the store has no record of the digest here (else the
-	// pull is up to date). The base disk comes first, so that the record
-	// has an artefact when it appears.
-	var disk string
-	var diskBytes int64
-	if opts.NoRootfs {
-		disk, diskBytes, err = s.buildDisk(ctx, h, mf.Layers, opts.Disk, emit)
-		if err != nil {
-			return nil, nil, err
-		}
+	// pull is up to date).
+	r, err := s.newRecord(ctx, h, mf, cfg, opts, emit)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	blobs := []string{digest, mf.Config.Digest.String()}
-	for _, l := range mf.Layers {
-		blobs = append(blobs, l.Digest.String())
-	}
-	r := &record{
-		Template: Template{
-			ID:            h.Hex[:12],
-			Digest:        digest,
-			SizeBytes:     size,
-			PulledAt:      time.Now().UTC(),
-			Config:        imageConfig(cfg),
-			RootfsDir:     rootfs,
-			BaseDisk:      disk,
-			BaseDiskBytes: diskBytes,
-		},
-		MediaType:    string(mediaType),
-		ManifestSize: int64(len(rawMf)),
-		Blobs:        blobs,
-	}
+	r.MediaType, r.ManifestSize = string(mediaType), int64(len(rawMf))
 	s.mu.Lock()
 	r = s.putLocked(r)
 	var dangling []string
@@ -338,10 +315,51 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	s.mu.Unlock()
 	// The record can name a disk file that is gone: ensureDisk then makes
 	// the disk again.
-	if err == nil && opts.Disk != nil && !isDiskFile(t.BaseDisk) {
-		t, err = s.ensureDisk(ctx, digest, opts.Disk, emit)
+	if err == nil && opts.Disk != nil && !t.hasDisk(opts.OneDisk) {
+		t, err = s.ensureDisk(ctx, digest, opts.Disk, opts.OneDisk, emit)
 	}
 	return t, dangling, err
+}
+
+// newRecord makes the artefacts that opts select for the image with digest
+// h, and returns a record of the image with no reference and no manifest
+// size. The artefacts come first, so that a record has an artefact when it
+// appears. The caller holds the digest lock and s.blobMu for reading, and
+// the blobs are in the store. It gives the record to putLocked, which ends
+// the hold of its disks.
+func (s *store) newRecord(ctx context.Context, h v1.Hash, mf *v1.Manifest, cfg *v1.ConfigFile, opts PullOptions, emit func(string)) (*record, error) {
+	r := &record{
+		Template:  Template{ID: h.Hex[:12], Digest: h.String(), Config: imageConfig(cfg)},
+		MediaType: string(types.OCIManifestSchema1),
+		Blobs:     []string{h.String(), mf.Config.Digest.String()},
+	}
+	r.Layers = descDigests(mf.Layers)
+	for _, d := range r.Layers {
+		if !slices.Contains(r.Blobs, d) {
+			r.Blobs = append(r.Blobs, d)
+		}
+	}
+	if opts.NoRootfs {
+		parts, err := s.makeDisks(ctx, h, mf.Layers, opts.baseLayers, opts.OneDisk, opts.Disk, emit)
+		if err != nil {
+			return nil, err
+		}
+		s.setDisks(r, parts)
+		r.heldDisks = parts
+	} else if err := s.makeRootfs(ctx, r, h, mf.Layers, opts.OneFolder, emit); err != nil {
+		return nil, err
+	}
+	r.PulledAt = time.Now().UTC()
+	return r, nil
+}
+
+// descDigests returns the digests of the layers, in order.
+func descDigests(layers []v1.Descriptor) []string {
+	out := make([]string, len(layers))
+	for i, l := range layers {
+		out[i] = l.Digest.String()
+	}
+	return out
 }
 
 // dropDangling removes templates that lost their last reference, when no
@@ -391,15 +409,17 @@ func imageConfig(cfg *v1.ConfigFile) ImageConfig {
 	}
 }
 
-// writeLayers downloads the layer blobs, a few at a time.
-func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, verb string, emit func(string)) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	sem := make(chan struct{}, downloadJobs)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var firstErr error
-	for i, l := range layers {
+// writeLayers downloads the layer blobs that the store does not have, a few
+// at a time. what starts the status lines, for example "downloading the
+// image". bytes gets the bytes of the download, and 0, 0 at its end. It is
+// nil when nobody shows them, for example in an import.
+func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, what string, emit func(string), bytes func(done, total int64)) error {
+	if bytes == nil {
+		bytes = func(int64, int64) {}
+	}
+	missing := map[v1.Hash]bool{}
+	dl := &download{report: bytes}
+	for _, l := range layers {
 		p, err := s.blobPath(l.Digest)
 		if err != nil {
 			return err
@@ -407,6 +427,36 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() == l.Size {
 			continue
 		}
+		if missing[l.Digest] {
+			continue
+		}
+		missing[l.Digest] = true
+		// The sizes come from the registry, so the sum must not overflow.
+		if l.Size > 0 && l.Size <= math.MaxInt64-dl.total {
+			dl.total += l.Size
+		}
+	}
+	if len(missing) == 0 {
+		return ctx.Err()
+	}
+	if dl.total > 0 {
+		bytes(0, dl.total)
+		defer bytes(0, 0)
+	}
+	progress := newByteProgress(what, dl, emit)
+	defer progress.close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sem := make(chan struct{}, downloadJobs)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for i, l := range layers {
+		if !missing[l.Digest] {
+			continue
+		}
+		// An image can have the same layer two times.
+		delete(missing, l.Digest)
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -418,13 +468,16 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			emit(fmt.Sprintf("%s layer %d/%d (%s)", verb, i+1, len(layers), formatBytes(l.Size)))
 			err := s.writeBlob(ctx, l.Digest, l.Size, func() (io.ReadCloser, error) {
 				layer, err := img.LayerByDigest(l.Digest)
 				if err != nil {
 					return nil, err
 				}
-				return layer.Compressed()
+				rc, err := layer.Compressed()
+				if err != nil {
+					return nil, err
+				}
+				return dl.reader(rc), nil
 			})
 			if err != nil {
 				mu.Lock()
@@ -502,7 +555,11 @@ func (s *store) writeBlob(ctx context.Context, h v1.Hash, size int64, open func(
 		return err
 	}
 	if err := os.Rename(tmp, p); err != nil {
-		return err
+		// On Windows, the rename fails while another writer of the same blob
+		// does its rename. The file of that writer has the same digest.
+		if fi, serr := os.Stat(p); serr != nil || !fi.Mode().IsRegular() || fi.Size() != n {
+			return err
+		}
 	}
 	syncDir(dir)
 	return nil
@@ -526,6 +583,10 @@ func (s *store) unpack(ctx context.Context, layers []v1.Descriptor, rootfs strin
 			_ = s.removeTree(context.WithoutCancel(ctx), tmp)
 		}
 	}()
+	// The umask of the daemon must not change the root folder.
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return err
+	}
 	paths := make([]string, 0, len(layers))
 	for _, l := range layers {
 		p, err := s.blobPath(l.Digest)
@@ -537,11 +598,7 @@ func (s *store) unpack(ctx context.Context, layers []v1.Descriptor, rootfs strin
 	// One call for all layers: the limits of the unpacker (size and
 	// number of entries) are for one call, so they apply to the image,
 	// not to each layer.
-	if len(layers) == 1 {
-		emit("unpacking 1 layer")
-	} else {
-		emit(fmt.Sprintf("unpacking %d layers", len(layers)))
-	}
+	emit("unpacking " + layerCount(len(layers)))
 	if err := s.u.UnpackLayers(ctx, paths, tmp); err != nil {
 		return fmt.Errorf("unpack: %w", err)
 	}

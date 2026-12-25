@@ -3,8 +3,8 @@
 This page explains how a sandbox sees your host files: the workspace modes
 (clone mode and review mode included), extra mounts, the folders of a
 microVM, workspaces on Windows, file ownership, the protection of Git
-paths, linked worktrees, shadow folders, file copy, the workspace warnings
-and file watchers.
+paths, linked worktrees, shadow folders and files, file copy, the workspace
+warnings and file watchers.
 
 ## Workspace modes
 
@@ -35,7 +35,9 @@ $ sandpit run claude
   that you gave.
 - The agent starts in this folder.
 - The agent can read and change all files in the folder, `.env` files
-  included. Use Git to review and undo its changes.
+  included. Use Git to review and undo its changes. To hide a file from the
+  agent, use a [shadow file](#shadow-files). The first sandbox of a folder
+  with such files shows [a tip](#the-files-with-secrets-of-a-project).
 
 ### Mountless
 
@@ -69,9 +71,9 @@ $ sandpit run claude --mode clone
 - `--shadow` and `--worktree` do not work in clone mode. For another
   branch, make a worktree with `git worktree add`, then give its folder as
   the workspace.
-- The sandbox sees the repository read-only at `/run/sandbox/source`. For
-  a linked worktree, it also sees the main Git directory read-only at its
-  own path.
+- The sandbox sees the repository read-only at `/run/sandbox/source`, with the
+  files that `.gitignore` ignores. For a linked worktree, it also sees the main
+  Git directory read-only at its own path.
 - The template must have `git`. The default templates have it.
 
 When Sandpit makes the sandbox, it adds a remote to the host repository:
@@ -87,7 +89,8 @@ if you do not use it.
 The first start makes the clone before the agent starts. Sandpit runs
 `git clone` in the sandbox, from `/run/sandbox/source` to the workspace
 path on the sandbox disk, for example `/home/me/src/my-app`. The clone has
-the remote `source`. While the clone runs, the sandbox has the state
+the remote `source`, which is the host repository, and the remote `origin`
+(see [The remote origin](#the-remote-origin)). While the clone runs, the sandbox has the state
 `starting`. The clone can take 10 minutes at most. If it fails, the sandbox
 stops with the state `error` and the error message of Git. Correct the
 problem, then start the sandbox again. `sandpit stop` during the clone
@@ -96,31 +99,112 @@ stops Git and the sandbox.
 The agent starts in the clone. Its files stay on the sandbox disk until
 `sandpit rm`.
 
+#### The remote origin
+
+The clone gets the remote `origin` with the URL that `origin` has in your
+repository. So the agent can push a branch, and tools such as `gh` find the
+repository.
+
+- Sandpit removes the credentials from the URL. When the sandbox has a
+  secret for the host, the gateway adds the credentials to HTTPS requests. See
+  [Credentials](credentials.md). An SSH URL needs
+  [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+- The clone has the branches `origin/*` that your repository has. Your
+  branch follows the same branch of `origin` as on the host.
+- A `git push` with no remote goes to `origin`.
+- When your repository has no `origin`, or its URL is a path on the host, the
+  clone has only `source`.
+- The network policy must permit the host of the URL.
+
+To make a clone with no `origin`, use `--no-origin`. To turn `origin` off for
+all new sandboxes, set [`clone.origin`](configuration.md#keys) to `false`.
+
+#### See the changes of the agent
+
+`sandpit diff <name>` compares the files of the clone with the newest commit
+that your repository also has. So it shows the commits of the agent, and the
+files that are not committed, new files included:
+
+```console
+$ sandpit diff claude-my-app --stat
+ main.go   | 12 +++++++-----
+ README.md |  3 +++
+ 2 changes, 10 insertions(+), 5 deletions(-)
+The clone has 2 commits of the branch main, after the commit 1f6c0a9d2b7e.
+The branches sandpit-claude-my-app/* of /home/me/src/my-app have the commits. Merge them with: git -C /home/me/src/my-app merge sandpit-claude-my-app/main
+```
+
+- The options `--stat`, `--name-only`, `--name-status`, `--binary` and `-U`
+  work as in [review mode](#see-the-changes). `--git` and `--ignored` do not
+  work.
+- For a stopped sandbox, the diff has only the commits that Sandpit got at the
+  stop. A warning tells you when the clone has more.
+- `sandpit apply` does not work in clone mode. Merge the commits. To take
+  changes that are not committed, give the patch to Git:
+
+  ```console
+  $ sandpit diff claude-my-app --binary | git apply
+  ```
+
 #### Get the commits of the agent
 
-1. Make sure that the agent committed its work. Git fetches commits only,
-   not changes in the work tree of the clone.
-2. Fetch on the host, in the repository. The sandbox must run:
+Sandpit gets the commits of the agent into your repository for you. It does
+this when an agent session of `sandpit run` or `sandpit attach` ends, when
+the sandbox stops, and before `sandpit rm -f` removes a running sandbox. The
+commits come into the branches `sandpit-<name>/*`. Your branches and your
+files do not change.
 
-   ```console
-   $ git fetch sandpit-<name>
-   ```
+```console
+Sandbox claude-my-app has 2 commits that you did not merge. The branches sandpit-claude-my-app/* of /home/me/src/my-app have them. Merge them with: git -C /home/me/src/my-app merge sandpit-claude-my-app/main
+```
 
-3. Examine the commits, then merge them:
+1. Examine the commits:
 
    ```console
    $ git log main..sandpit-<name>/main
+   ```
+
+2. Merge them:
+
+   ```console
    $ git merge sandpit-<name>/main
    ```
 
-The fetch runs the Git remote helper `git-remote-sandpit`, which Git finds
+You can also get the commits at any time while the sandbox runs:
+
+```console
+$ git fetch sandpit-<name>
+```
+
+- Sandpit gets commits only. Changes that the agent did not commit stay in
+  the clone. `sandpit inspect <name>` shows the number of files with such
+  changes, and the number of Git stash entries.
+- When the HEAD of the clone is not on a branch, its commits come into the
+  branch `sandpit-<name>/detached-HEAD`.
+- When only a tag has a commit, the commit comes into the branch
+  `sandpit-<name>/tags/<tag>`. Sandpit does not make the tag in your
+  repository. To get the tags, run `git fetch sandpit-<name> --tags` while the
+  sandbox runs.
+- If the clone has a branch with one of these names, Sandpit adds a number, for
+  example `sandpit-<name>/tags-2/<tag>`.
+- Sandpit does not get more than 1 GiB of new objects. `sandpit inspect`
+  then shows a note. Use `git fetch` for such a clone.
+- For a stopped sandbox, `git fetch sandpit-<name>` gives the branches that
+  Sandpit got at the stop. When Sandpit could not get them, the command
+  tells you to start the sandbox first.
+- To get the commits only with `git fetch`, set
+  [`clone.auto_fetch`](configuration.md#keys) to `false`. Sandpit then only
+  counts the commits.
+
+`git fetch` runs the Git remote helper `git-remote-sandpit`, which Git finds
 in `PATH`. The packages, the tarball and `make install` add it as a link to
 `sandpit`. `sandpit doctor` checks it. The fetch writes only
 `refs/remotes/sandpit-<name>/*`, and it gets no tags. A push to the remote
 is refused.
 
-The objects of a fetch come from the sandbox. By default, Git on the host
-does not check them. Tell Git to check each object that a fetch gets:
+The commits come from the sandbox, so do not trust them. Sandpit checks each
+object that it gets with the rules of `git fsck`. By default, `git fetch`
+does not do this. Tell Git to check each object that a fetch gets:
 
 ```console
 $ git config fetch.fsckObjects true
@@ -129,19 +213,85 @@ $ git config fetch.fsckObjects true
 #### What the clone does not have
 
 - Changes that you did not commit on the host, and files that Git does not
-  track. Commit them first, or copy files in with `sandpit cp`.
+  track. When you make the sandbox, a warning gives their names. To copy
+  them, see [Copy files that Git does not
+  have](#copy-files-that-git-does-not-have).
 - Submodules. Run `git submodule update --init` in the sandbox when the
   network policy permits the URLs of the submodules.
 - The files of Git LFS. They are pointer files, unless the template has
   Git LFS and the network policy permits the LFS server.
 
+#### Copy files that Git does not have
+
+A new clone, and a new worktree of [`--worktree`](#make-a-worktree-for-a-parallel-agent),
+has only the files of a commit. Sandpit can copy more host files into it, for
+example an `.env` file:
+
+- Name the files with `--include PATTERN`. You can give the option again. A
+  pattern has the syntax of `.gitignore`, and it finds only files that Git
+  does not track:
+
+  ```console
+  $ sandpit run claude --mode clone --include .env --include 'config/*.local'
+  ```
+
+- To copy the same files each time, write the patterns to the file
+  `.worktreeinclude` at the top of the repository. Claude Code uses the same
+  file. Sandpit copies a file that matches a pattern only when `.gitignore`
+  also ignores it:
+
+  ```text
+  .env
+  .env.local
+  config/secrets.json
+  ```
+
+- To copy your changes that are not committed, and the new files that
+  `.gitignore` does not ignore, use `--include-uncommitted`. Files that you
+  deleted are also deleted in the copy. For a worktree, the new branch must
+  start at your current commit.
+
+Sandpit copies the files one time: into a clone at the first start, and into a
+worktree when it makes the worktree. `sandpit inspect <name>` shows the copied
+files. A file that you copy is in the sandbox, so the agent can read it: do
+not copy a file with secrets that the agent must not have. Use
+[credentials](credentials.md) for these.
+
+A copied file in a clone does not count as work of the agent while the agent
+does not change it. `sandpit rm` then does not ask about it.
+
+- Sandpit copies at most 50000 files and 2 GiB. For more files, it copies
+  none and shows a warning.
+- A symbolic link that points out of the repository, a device file and a FIFO
+  are not copied. A warning gives their names.
+
 #### Remove the sandbox
 
-`sandpit rm` removes the remote `sandpit-<name>` and its refs from the
-host repository, but only when its URL is still `sandpit::<name>`. If you
-changed the URL, the remote stays, and `sandpit rm` shows a warning.
-Commits that you did not fetch are lost with the sandbox disk. Fetch them
-before you remove the sandbox.
+`sandpit rm` deletes the clone with the sandbox disk. So `sandpit rm`,
+`sandpit prune`, the terminal UI and the desktop app ask first when the clone
+has work that is not on the host:
+
+```console
+$ sandpit rm claude-my-app
+Sandbox claude-my-app has 1 file that is not committed. Remove the sandbox and lose this work? [y/N]
+```
+
+- The numbers come from the check at the last stop. The stop first ends the
+  processes in the sandbox, so the check also finds a commit that a process
+  makes when it ends.
+- When Sandpit could not check the clone, for example because the host lost
+  power, the question tells you. Start and stop the sandbox to check the clone.
+- `sandpit rm -f` does not ask. For a running sandbox, it first gets the
+  commits. Then it shows a warning about the work that it deleted.
+- `sandpit rm` removes the remote `sandpit-<name>` from the host repository,
+  but only when its URL is still `sandpit::<name>`. If you changed the URL,
+  the remote stays, and `sandpit rm` shows a warning.
+- `sandpit rm` removes the branches `sandpit-<name>/*` that you merged. A
+  branch with commits that no other branch or tag has stays, and
+  `sandpit rm` shows its name. Delete such a branch with
+  `git branch -r -D sandpit-<name>/<branch>`.
+- When you make a sandbox with the same name again, Sandpit renames the
+  branches that stayed, for example to `sandpit-<name>_1/main`.
 
 ### Review mode
 
@@ -168,7 +318,15 @@ $ sandpit run claude --mode review --shadow node_modules
   The create refuses an extra folder that the sandbox can write, because
   only `sandpit apply` writes to the host.
 - `--shadow` and `--worktree` work. Put dependency and build folders in
-  [shadow folders](#shadow-folders), so that they do not show in the diff.
+  [shadow folders](#shadow-folders), so that the dependencies of the host and
+  of the sandbox stay apart. When a project has `package.json`,
+  `pyproject.toml` or a similar file, and Git ignores its dependency folder,
+  `sandpit run` and `sandpit create` show a tip with the command:
+
+  ```text
+  Tip: sandpit update claude-my-app --shadow node_modules keeps the dependencies out of the review.
+  ```
+
 - The sandbox cannot write the Git files of the host, so Sandpit does not
   watch them (see [Protected Git paths](#protected-git-paths)). Apply
   never writes a path in `.git`.
@@ -184,14 +342,18 @@ $ sandpit run claude --mode review --shadow node_modules
 
 In both cases, the sandbox sees the upper layer read-only at
 `/run/sandpit-review/upper`. Only root in the sandbox can read this folder.
-The guest agent reads the changes there and sends them to the daemon. The
-daemon compares them with the host workspace.
+On the `gvisor` backend, the daemon reads the changes from the upper layer
+on the host. On the other backends, the guest agent reads the changes and
+sends them to the daemon. The daemon compares the changes with the host
+workspace.
 
 #### See the changes
 
 A change is an entry of the sandbox that is not the same as the host entry
 now. A file that the sandbox copied with no change is not a change. The
-removal of a host folder is a removal of each entry in it.
+removal of a host folder is a removal of each entry in it. The changes in
+`.git` folders and of ignored paths are not in the list (see [Git data and
+ignored paths](#git-data-and-ignored-paths)).
 
 1. Show the changes as a patch:
 
@@ -211,9 +373,15 @@ removal of a host folder is a removal of each entry in it.
    $ sandpit diff claude-my-app src/ README.md
    ```
 
-A PATH is relative to the workspace, not to the current folder. You can
-also give an absolute path in the workspace. A folder selects all the
-changes in it.
+A folder selects all the changes in it. Sandpit finds a PATH in this way:
+
+- When the current folder is in the workspace, a relative PATH starts at the
+  current folder, as with `git diff`.
+- In another folder, and with a remote host (`--host`), a relative PATH
+  starts at the workspace.
+- An absolute PATH must be in the workspace.
+
+The paths in the output always start at the workspace.
 
 | Option | Output |
 | --- | --- |
@@ -222,6 +390,9 @@ changes in it.
 | `--name-only`, or the global `-q` | Only the paths. |
 | `--name-status` | A letter for the kind of each change (`A` added, `M` modified, `D` deleted, `T` type changed), a mark (`!` in conflict with the host, `x` refused) and the path. |
 | `--format json` | The list of changes, with their digests and notes. |
+| `--binary` | The patch, with the content of the binary files. |
+| `--ignored` | Also the changes of the paths that `.gitignore` ignores. |
+| `--git` | Also the changes in `.git` folders. Use it with `--stat`, `--name-only`, `--name-status` or `--format json`. |
 | `-U N` | The patch with N lines of context, from 0 to 100. The default is 3. |
 | `--color auto\|always\|never` | Colour for the patch and the `--stat` output. `auto` gives colour only on a terminal, when `NO_COLOR` is empty and `TERM` is not `dumb`. |
 
@@ -233,9 +404,15 @@ commands to your terminal. To a file or a pipe with no colour, the patch
 keeps its bytes, so that `git apply` can read it:
 
 ```console
-$ sandpit diff claude-my-app > changes.patch
-$ git apply --stat changes.patch
+$ sandpit diff claude-my-app --binary > changes.patch
+$ git apply --check changes.patch
 ```
+
+Without `--binary`, the patch has only a line that tells that a binary file
+is different. `git apply` then refuses the patch, and `sandpit diff` shows
+a warning with the number of these files. To apply the other files only,
+use the `--exclude` option of `git apply`. A patch never has the content of
+a file that is larger than 64 MiB. Use `sandpit apply` for such a file.
 
 In the JSON output, a change can have notes. Examine a change with notes
 with care before you apply it:
@@ -246,7 +423,50 @@ with care before you apply it:
 | `executable` | The change adds an execute bit to a file. |
 | `setuid-dropped` | The sandbox file has the set-user-ID or set-group-ID bit. Apply removes these bits. |
 | `host-code` | Host tools can run the file, for example `Makefile`, `package.json`, `.envrc`, `.npmrc` or a file in `.vscode/`, `.githooks/` or `.devcontainer/`. |
-| `large` | The file is larger than 8 MiB. The patch shows it as a binary file. |
+| `host-edited` | The host changed the file while the sandbox ran, before the sandbox wrote it. See [Conflicts with the host](#conflicts-with-the-host). |
+| `large` | The file is larger than 8 MiB. The patch shows it as a binary file, with no lines. |
+
+#### Git data and ignored paths
+
+Two kinds of changes are not in the list. They also do not count in the
+questions, in the exit code and in the number of changes that
+`sandpit inspect`, `sandpit stop` and `sandpit rm` use. `sandpit diff` and
+`sandpit apply` show one line on stderr for each kind.
+
+- **The changes in `.git` folders.** The Git data of the sandbox is private
+  to it. An agent can commit, make branches and change the index, and apply
+  never copies these changes. The line tells how many commits the sandbox
+  has that the host does not have:
+
+  ```text
+  Sandbox claude-my-app has 2 commits in its private .git folder. Apply never copies Git data. To get the commits of an agent, use clone mode.
+  ```
+
+  To list the entries, use `sandpit diff NAME --git --name-status`. The line
+  shows "at least" when the sandbox has a commit that the daemon cannot
+  count, for example in a pack file after `git gc` or `git fetch`.
+
+- **The changes of ignored paths**, for example `node_modules` after `npm
+  install`. The line tells the number of changes and the paths with the most
+  changes:
+
+  ```text
+  8208 changes in ignored paths (node_modules, dist and 3 more) are not in the list. Add --ignored to see them.
+  ```
+
+  To select these changes, add `--ignored` to `sandpit diff` or
+  `sandpit apply`. Or give the PATH, for example `sandpit apply NAME dist`.
+  To keep a dependency folder out of the review, use
+  `--shadow node_modules` (see [Shadow folders](#shadow-folders)).
+
+The daemon uses the rules of Git to find the ignored paths. It reads each
+`.gitignore` file in the workspace and `.git/info/exclude` of the host. A
+`.gitignore` file that the sandbox changed counts as the sandbox has it. A
+file that the host repository tracks is never ignored. The daemon does not
+read your personal ignore file (`core.excludesFile`).
+
+If you remove the sandbox, the commits and the ignored files are lost with
+it. `sandpit rm` does not ask about them.
 
 #### Apply the changes
 
@@ -273,12 +493,16 @@ with care before you apply it:
 | `-n`, `--dry-run` | Shows what apply would do. Apply writes nothing. |
 | `-f`, `--force` | Does not ask for a confirmation. Without a terminal, or with `--no-input`, an apply of all changes needs `-f`. |
 | `-i`, `--interactive` | Asks about each change: `y` applies it, `n` skips it, `d` shows its patch and `q` stops. |
+| `--merge` | Merges the text files that the host and the sandbox changed. See [Conflicts with the host](#conflicts-with-the-host). |
+| `--conflict-markers` | Merges as `--merge`, and writes conflict markers where both changed the same lines. |
+| `--skip-conflicts` | Leaves out the changes that are in conflict with the host, and applies the others. |
 | `--overwrite` | Applies also the changes that are in conflict with the host. |
+| `--ignored` | Selects also the changes of the paths that `.gitignore` ignores. |
 | `--discard` | Discards the selected changes, and does not copy them. See [Discard changes](#discard-changes). |
 
 Apply shows one line for each change, for example
 `applied   write    src/main.go`. It exits with code 1 when a change is
-refused or in conflict with the host.
+refused or in conflict with the host, and when it writes conflict markers.
 
 When apply asks about the changes, it sends the digests of the changes
 that it showed. The `d` answer of `--interactive` sends the same digests
@@ -321,27 +545,55 @@ each refused change. Apply refuses:
 - a FIFO, a socket or a device file,
 - a name that is not valid UTF-8 or that has a backslash,
 - each path with a `.git` name, so that apply never writes Git metadata,
-  hooks or configuration,
+  hooks or configuration. Only `sandpit diff --git`, or a PATH in a `.git`
+  folder, shows such a change,
 - an entry that the overlay keeps in another place (an overlay redirect).
 
 To remove a refused change from the diff, discard it.
 
-After an apply, the sandbox still has its version of the files. A later
-diff does not show them, because they are the same as the host files.
+After an apply, the host and the sandbox have the same files, so a later
+diff does not show them. When you then change, remove or restore an applied
+file on the host, a running sandbox gets the host version within some
+seconds. This is also true for the result of a merge. Sandpit does not
+change the file in the sandbox in these conditions:
+
+- The sandbox changed the file after the apply. The change is then in the
+  diff.
+- A program in the sandbox has the file open for writing. Sandpit tries
+  again some seconds later.
+- The host file has more than 8 MiB, or the change is a folder or a symbolic
+  link.
+- The sandbox started with an older version of Sandpit.
+
+In the last two conditions, the sandbox sees the host version after its next
+start.
 
 #### Conflicts with the host
 
-A change is in conflict with the host when the host entry changed after the
-sandbox read it:
+While the sandbox runs, the daemon looks for new entries in the upper layer
+every few seconds, and after each host change in the workspace. When the
+sandbox writes a path for the first time, the daemon records the host
+version of the path: the base. A change is in conflict with the host when
+the host entry is not the base any more. The base does not change when the
+sandbox writes the path again.
 
-- The change time of the host entry is later than the time of the sandbox
-  version, with a tolerance of 2 seconds. The reason is "the host file
-  changed after the sandbox read it".
-- For a path that apply wrote before, the host entry is not the version
-  that apply wrote. The reason is "the host file changed after the last
-  apply". When apply removed the host entry, the reason is "the host has a
-  new file at this path". Without this check, a later apply would undo
-  your host change.
+| Reason | Meaning |
+| --- | --- |
+| the host file changed after the sandbox read it | The host entry is not the base. |
+| the host file changed after the last apply | The host entry is not the version that apply wrote. The last apply is the base. |
+| the host has a new file at this path | The host had no entry at this path, or apply removed it. |
+| the host removed the file after the sandbox read it | The base is gone. |
+| the host file changed at about the same time, so Sandpit cannot tell if the sandbox read the new version | The sandbox and the host changed the path between two looks of the daemon, or while no daemon ran. |
+| the host file has changes of the last merge that the sandbox file does not have | The sandbox changed its file again after an apply with `--merge`. Use `--merge` again. |
+
+The reason "at about the same time" can show a conflict where there is none.
+For example, you renamed the folder of the file, or added a file to it.
+Examine the patch.
+When the sandbox version has your host change, add `--overwrite`.
+
+A sandbox of an earlier version of Sandpit has no bases. The daemon records
+them when it looks at the sandbox for the first time. A host file that
+changed after the create is then in conflict.
 
 When a selected change is in conflict, apply writes nothing. To continue:
 
@@ -351,21 +603,50 @@ When a selected change is in conflict, apply writes nothing. To continue:
    $ sandpit diff claude-my-app README.md
    ```
 
-2. Apply the other changes, by their PATHs:
+2. Merge the text files that the host and the sandbox changed:
 
    ```console
-   $ sandpit apply claude-my-app src/
+   $ sandpit apply claude-my-app --merge
    ```
 
-3. To write the sandbox version over the host version, add `--overwrite`:
+   The merge starts from the base and has the rules of `git merge-file`. A
+   change of only one side goes into the host file. When both sides changed
+   the same lines, or lines next to each other, the file stays in conflict.
 
-   ```console
-   $ sandpit apply claude-my-app README.md --overwrite
-   ```
+3. For a file that stays in conflict, use one of these options:
 
-The conflict check uses times from the sandbox. A wrong time can hide a
-conflict, but it cannot change the patch: the patch always shows the real
-host content.
+   - `--conflict-markers` writes both versions into the host file, between
+     the lines `<<<<<<< host` and `>>>>>>> sandbox`. Correct the file on the
+     host.
+   - `--overwrite` writes the sandbox version over the host version.
+   - `--skip-conflicts` leaves the file out, and applies the other changes.
+
+To see the result first, add `--dry-run`. `--overwrite` does not work with the
+other options.
+
+Apply can merge a file only in these conditions:
+
+- The host and the sandbox have a text file at the path, of at most 4 MiB
+  and 500000 lines each.
+- The daemon has the content of the base. It keeps the content of text files
+  of at most 1 MiB, and at most 128 MiB for one sandbox. Without the base,
+  only `--conflict-markers` helps. Each difference is then a conflict.
+
+After a merge, the running sandbox gets the merged file, as after a host
+change of an applied file. When the sandbox writes the file before that, the
+change is in conflict. The next `--merge` puts it into the host file.
+
+The patch always shows the real host content. On the `libkrun`, `vz` and
+`openvmm` backends, the list of the upper layer comes from the sandbox. A
+sandbox that sends a false list can hide a conflict, but it cannot change
+the host side of the patch.
+
+An agent can read a file, then you edit the file on the host, and then the
+agent writes its version. The base is then your version, so there is no
+conflict, but your edit can be missing in the sandbox version. Such a change
+has the note `host-edited` in the JSON output, and `sandpit diff` and
+`sandpit apply` show a warning. Examine the patch before you apply the
+change.
 
 #### Discard changes
 
@@ -389,7 +670,8 @@ file and the target of a link must not change. An entry that the sandbox
 changed again stays.
 
 After the start, the sandbox sees the host version of these files again,
-also the host changes that you make later.
+also the host changes that you make later. When the sandbox writes such a
+file again, the base is the host version of that time.
 
 #### Review a stopped sandbox
 
@@ -404,11 +686,12 @@ also the host changes that you make later.
   $ sandpit start claude-my-app
   ```
 
-`sandpit stop` counts the changes before it stops the sandbox, for at most
-10 seconds. A stop with `-t 0` does not count them. `sandpit inspect` shows
-the count of the last check, for example
+`sandpit stop` first ends the processes in the sandbox. Then it counts the
+changes, for at most 10 seconds. A stop with `-t 0` does not count them.
+`sandpit inspect` shows the count of the last check, for example
 `Review: 3 changes not applied (checked 10:42)`. A diff, an apply and a
-stop are checks.
+stop are checks. When the count can be too small, `sandpit inspect` shows
+`there can be more now`.
 
 When a `sandpit run` session of a sandbox in review mode ends, the command
 shows the number of changes. It also shows the commands to see and apply
@@ -417,9 +700,10 @@ them.
 #### Remove a sandbox in review mode
 
 The changes that you did not apply are lost with the sandbox disk.
-`sandpit rm` asks first when the last check found such changes. `sandpit rm
--f` does not ask. The question of `sandpit prune` gives the number of
-changes that the stopped sandboxes lose.
+`sandpit rm` asks first when the last check found such changes, and when
+Sandpit could not count them at the stop. To see the changes, run
+`sandpit diff <name>`. `sandpit rm -f` does not ask. The question of
+`sandpit prune` gives the number of changes that the stopped sandboxes lose.
 
 #### Limits of review mode
 
@@ -447,7 +731,8 @@ changes that the stopped sandboxes lose.
   To correct this, stop the sandbox and start it again.
 - The sandbox can have only read-only extra folders.
 - Apply never writes a path in `.git`. Commits that the agent makes in the
-  sandbox stay in the sandbox. To get the commits of the agent, use
+  sandbox stay in the sandbox (see [Git data and ignored
+  paths](#git-data-and-ignored-paths)). To get the commits of the agent, use
   [clone mode](#clone-mode). Or apply the changes, then commit on the host.
 - For a [linked worktree](#linked-worktrees), the sandbox can read the main
   Git directory, so `git status` and `git diff` work. `git commit` fails.
@@ -480,7 +765,93 @@ changes that the stopped sandboxes lose.
    ```
 
 The first workspace folder is the primary one. The agent starts there.
-`SRC` is a host path and `DST` is an absolute path in the sandbox.
+`SRC` is a host path. `DST` is an absolute path in the sandbox, or a path
+that starts with `~/`, for the home folder of the sandbox user. For example,
+`--mount ~/src/notes:~/notes:ro` puts the folder at `~/notes` of the sandbox
+user.
+
+To give the agent your own instructions, skills and commands, you do not
+need a mount. See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+## Sensitive folders
+
+An agent can read all files of its workspace and of its mounts. So Sandpit
+does not use these host folders without your answer:
+
+- Your home folder, and each folder that holds it.
+- A folder with keys or logins, for example `~/.ssh`, `~/.aws`,
+  `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config`, `~/.claude` and
+  `~/.codex`. On macOS, also `~/Library`. On Windows, also `AppData`.
+- A file with a login, for example `~/.netrc` or `~/.docker/config.json`.
+
+A project in one of these folders is not sensitive, for example
+`~/src/my-app`, `~/.config/nvim` or `~/.claude/skills`. But each folder
+below `~/.ssh`, `~/.aws` and the other folders that have only keys is.
+Sandpit follows symbolic links before it checks a folder.
+
+In a terminal, Sandpit tells what the agent can read, and asks:
+
+```console
+$ sandpit run claude ~/src/my-app --mount ~/.aws:~/.aws:ro
+Warning: the mount /home/sam/.aws has private data. An agent in the sandbox can read ~/.aws (AWS credentials).
+Give the sandbox this folder all the same? [y/N]
+```
+
+The default answer is no. Use a project folder, or run the agent with no
+host folder:
+
+```console
+$ sandpit run claude --mode mountless
+```
+
+With no terminal, or with `--no-input`, the command stops. To accept the
+folder with no question, add `--allow-sensitive-folders` to `sandpit run`,
+`sandpit create`, `sandpit update`, `sandpit env up` or `sandpit move`.
+
+A sandbox must never see the folders of Sandpit. So you cannot use a folder
+that holds one of them, also not with `--allow-sensitive-folders`. Your home
+folder usually does, because the data folder is `~/.local/share/sandpit`:
+
+```console
+$ cd ~
+$ sandpit run claude
+Error: the workspace /home/sam is your home folder. An agent in the sandbox can read all your files, also ~/.ssh (SSH keys), ~/.aws (AWS credentials). It also holds the Sandpit folder /home/sam/.local/share/sandpit, which a sandbox must not see
+Hint: Use a project folder, or run the agent with no host folder: --mode mountless.
+```
+
+The settings are in `~/.config/sandpit`, so `~/.config` has the same limit.
+
+The daemon does the same check for each client. The desktop app asks in a
+dialog of its own. A request to the API gets `403 forbidden` with
+the reason `sensitive_folder`, and `allow_sensitive_folders` accepts the
+folder. The check is only for a new sandbox, and for a folder that
+`sandpit update --mount` adds. A sandbox that you made with an earlier version
+keeps its folders.
+
+The check knows only the usual places. Look at the files of a folder
+before you give it to an agent.
+
+## Working folder
+
+The agent, `sandpit exec` and an SSH session start in the workspace. To
+start in another folder, give `-w` when you make the sandbox:
+
+```console
+$ sandpit run claude ~/src/monorepo -w packages/api
+```
+
+- A relative path starts at the workspace. In a mountless sandbox, it
+  starts at the working folder of the template.
+- An absolute path is a path in the sandbox, for example `-w /srv/tools`.
+- A folder in the workspace or in an extra folder must exist on the host.
+  Otherwise the command stops, and makes no sandbox.
+- The sandbox makes another folder that does not exist.
+- The agent still sees the full workspace.
+
+If the folder goes away later, the agent starts in the workspace. The
+working folder is fixed when `run` or `create` makes the sandbox.
+`sandpit inspect NAME` shows it. For one command, use `sandpit exec -w DIR`.
 
 ## Folders in a microVM
 
@@ -530,6 +901,10 @@ The full 5 seconds can thus apply in these conditions:
 - Too many files change at the same time (more than 4096 paths).
 
 The `vz` and `openvmm` backends can also use old data for a short time.
+On the `vz` backend, the kernel can also use the old size of a file. A
+program that reads the file immediately after a host change can thus get
+only a part of the new data. The file watcher usually corrects this in less
+than one second.
 
 A program that has the old file open continues to use the old file, as on
 Linux without a sandbox.
@@ -592,7 +967,7 @@ an apply sets no mode.
 
 Windows lets a program make symbolic links only in Developer Mode or with
 the right to make symbolic links (`SeCreateSymbolicLinkPrivilege`).
-Without it, `sandpit cp` refuses a symbolic link, and `sandpit apply`
+Without it, `sandpit cp` skips a symbolic link, and `sandpit apply`
 cannot make one. Turn on Developer Mode in the Windows settings when you
 need links.
 
@@ -604,9 +979,31 @@ The `agent` user in the sandbox has the UID of your host user. Files that
 the agent makes in the workspace belong to you on the host.
 
 On the gVisor backend, files that root makes in the sandbox (for example
-with `sudo`) belong to a subordinate ID of your user on the host. Your user
-cannot change these files on the host. Use `sudo chown` in the sandbox, or
-change them on the host with `sudo`.
+with `sudo`) belong to a subordinate ID of your user on the host. While the
+sandbox runs, your user cannot change these files on the host.
+
+When the sandbox stops, Sandpit makes you the owner of these files. It does this
+in the workspace and in each read-write mount, and again before `sandpit rm`
+removes the sandbox. It changes only files that are newer than the sandbox.
+
+Sandpit does not take the files of other users of the sandbox, for example of a
+database in a container. The database needs them at the next start. `sandpit rm`
+tells you when such files stay. To take them, use this command:
+
+```console
+$ sandpit fix-ownership --dry-run ~/src/my-app
+$ sandpit fix-ownership ~/src/my-app
+```
+
+The command also works when the sandbox is gone and when the daemon does not
+run. It asks before it takes files of other users than root, because rootless
+Podman and rootless Docker on the host use the same user IDs. It does not follow
+symbolic links. It refuses your home folder and the storage folders of Podman,
+Docker and Sandpit.
+
+A file with a group that is not the group of your user, for example in a folder
+with the setgid bit, can stay. The command then shows the `sudo chown` command
+for it.
 
 On the libkrun backend, when the daemon runs as your user, the helper
 process of each sandbox has only your user ID on the host. Thus the files
@@ -616,6 +1013,11 @@ Thus a write in the workspace by another guest user, or by a process with
 another group ID, gives the error "Operation not permitted". A change of
 the owner to root or to another guest user, for example
 `sudo chown root:root FILE`, gives the error "Invalid argument".
+
+On the vz backend, all files of the workspace belong to your user on the
+host, and to the `agent` user in the sandbox. A change of the owner in the
+sandbox, for example `sudo chown root:root FILE`, gives no error and has no
+effect.
 
 A daemon that runs as root gives the sandbox no user namespace. Root in
 the sandbox then makes files that belong to root on the host, in the
@@ -643,6 +1045,10 @@ directory that the sandbox can write:
 - each other Git repository in the workspace folders and in read-write
   mounts, also a repository that the agent makes while the sandbox runs.
 
+The disks of macOS and Windows usually ignore the letter case of a name. Git on
+the host then opens a folder with the name `.GIT` as `.git`, so the daemon also
+guards such a folder.
+
 In clone mode, the sandbox cannot write the host repository. The host
 makes the mount at `/run/sandbox/source` read-only, and root in the
 sandbox cannot change it. So only the Git repositories in read-write extra
@@ -653,60 +1059,221 @@ writes only to the overlay, and its extra folders are read-only. Apply is
 the only writer to the host workspace, and it never writes a path in
 `.git`. See [Review mode](#review-mode).
 
-What the daemon does:
+### Git hooks
 
-- It takes a snapshot of the hooks when the sandbox starts. It restores
-  each hook that the agent adds or changes, and sends a
-  `git-hook-restored` alert. In a Git directory that the agent made while
-  the sandbox ran, it removes each hook except the `*.sample` files.
-- When it cannot read or change the hooks folder (for example, root in the
-  sandbox made the folder unreadable), it renames the folder to
-  `sandpit-quarantine-hooks-<time>` in the Git directory, where Git does not
-  use it, and makes the hooks folder again from the snapshot. The alert has
-  the action `moved`. Examine and remove the moved folder; files of root in
-  the sandbox need `sudo` to remove.
-- When it cannot rename the folder either, it sends an alert with the
-  action `failed`. `sandpit inspect` then shows a warning, and the stopped
-  sandbox keeps it as its error. Do not run Git in that repository until
-  you examine it.
-- It sends a `git-config` alert when a config file gets a key that can run
-  a command or make Git write files outside the work tree. A key that the
-  agent removes and adds again gives a new alert. The daemon does not
-  change the config files.
-- It checks again every 10 seconds, in case it misses a file event, and it
+The daemon takes a snapshot of the hooks when the sandbox starts. While the
+sandbox runs:
+
+- It removes a hook that is new, and restores a hook that changed. In a Git
+  directory that the agent made, it removes each hook except the `*.sample`
+  files.
+- It keeps a copy of each hook that it removes, and of the changed version of
+  each hook that it restores. The copy is not in the workspace, so the sandbox
+  cannot change it.
+- It sends a `git-hook-restored` alert.
+
+Sandpit cannot see which program wrote a hook, because the files of the agent
+have your user ID. So it also removes a hook that you install on the host
+while a sandbox runs. This includes the hooks of these commands:
+
+- `pre-commit install`
+- `lefthook install`
+- `git lfs install`
+- `husky`, which sets the Git config value `core.hooksPath`
+
+You do not lose the hook. Look at it, and put it back:
+
+```console
+$ sandpit guard ls
+ID          SANDBOX        ACTION   WHAT                            LAST
+g-1a2b3c4d  claude-my-app  removed  /src/my-app/.git/hooks/pre-commit  2 minutes ago
+$ sandpit guard show g-1a2b3c4d
+$ sandpit guard restore g-1a2b3c4d
+Restored /src/my-app/.git/hooks/pre-commit.
+```
+
+After the restore, the guards trust this version of the hook, and protect it
+against changes. You can also install the hooks while no sandbox writes to the
+folder. The next session starts with them.
+
+A program in a hook can be in the workspace too: `pre-commit` reads
+`.pre-commit-config.yaml`, and `lefthook` reads `lefthook.yml`. The agent can
+change these files, so they are in the list of [Other files that run on the
+host](#other-files-that-run-on-the-host).
+
+When Sandpit cannot read or change the hooks folder (for example, root in the
+sandbox made the folder unreadable), it renames the folder to
+`sandpit-quarantine-hooks-<time>` in the Git directory. Git does not use a
+folder with that name. Then it makes the hooks folder again from the snapshot.
+The alert has the action `moved`. Examine and remove the moved folder. Files of
+root in the sandbox need `sudo` to remove.
+
+When Sandpit cannot rename the folder either, it sends an alert with the action
+`failed`. `sandpit inspect` then shows a warning, and the stopped sandbox keeps
+it as its error. Do not run Git in that repository until you examine it.
+
+### Git config
+
+The daemon also watches the config files for a value that makes Git run a
+program or write files outside the work tree. When the sandbox adds or changes
+such a value, the daemon writes the value of the session start again, or
+removes the new one. It changes no other line of the file. It keeps a copy of
+the value, and sends a `git-config` alert.
+
+If you set such a value on the host while a sandbox runs, put it back with
+`sandpit guard restore ID`.
+
+Sandpit cannot check a config file of more than 4 MiB. It also cannot check a
+file that became a symbolic link. It then does these steps:
+
+1. It renames the file to `sandpit-quarantine-config-<time>` in the Git
+   directory. Git does not use a file with that name.
+2. It writes the content of its last check again.
+3. It sends an alert with the action `moved`.
+
+Examine the moved file before you copy a value from it.
+
+When the file already had more than 4 MiB at the start of the session, Sandpit
+does not change it. The alert has the action `failed`, and `sandpit inspect`
+shows a warning.
+
+To get only an alert, and to keep the value in the file, set
+`guard.revert_git_config` to `false` in the [settings
+file](configuration.md#the-settings-file). For the reason of the default, see
+[Git config that runs programs](security.md#git-config-that-runs-programs).
+
+These are the keys:
+
+- `core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `core.pager`,
+  `core.editor`, `core.askPass`, `core.gitProxy`, `core.worktree`,
+  `core.alternateRefsCommand`
+- `credential.helper`, `diff.external`, `diff.*.textconv`, `diff.*.command`
+- `filter.*.clean`, `filter.*.smudge`, `filter.*.process`
+- `merge.*.driver`, `sequence.editor`, `pager.*`, `interactive.diffFilter`
+- `gpg.program`, `gpg.*.program`, `gpg.ssh.defaultKeyCommand`
+- `mergetool.*`, `difftool.*`, `guitool.*`, `browser.*` and `man.*` with `cmd`
+  or `path`
+- `include.path`, `includeIf.*.path`
+- `alias.*` values that start with `!`, or that run a program with an option
+- `remote.*.vcs`, `remote.*.uploadpack`, `remote.*.receivepack`,
+  `protocol.allow` and `protocol.ext.allow`
+- `submodule.*.update` values that start with `!`
+- `hook.*.command`, `init.templateDir`, `gc.recentObjectsHook`,
+  `uploadpack.packObjectsHook`, `trailer.*.command`, `trailer.*.cmd`,
+  `tar.*.command`
+- the commands of `sendemail`, `imap`, `instaweb`, `svn` and Git LFS
+
+Some values cause no alert, because they run only a common program of the host:
+
+- `cat`, `less`, `more`, `vi`, `vim`, `nvim`, `nano` or `emacs` as a pager or an
+  editor
+- the filter of Git LFS, as `git lfs install --local` writes it
+- `core.worktree` in the Git directory of a submodule, when it points to a
+  folder that the sandbox can write
+
+### Other files that run on the host
+
+Some other files run a program when you open or use the folder on the host. For
+example, an editor reads `.vscode/tasks.json`, and direnv reads `.envrc`. The
+agent also changes such files as a part of its usual work, so Sandpit does not
+change them. It compares them with the start of the session, and tells you one
+time at the end:
+
+```text
+Warning: /src/my-app/.vscode/tasks.json changed while sandbox claude-my-app ran (task build). VS Code and editors that are made from it run programs from this file. Examine it before you use it on the host. To see the change, run: sandpit guard show g-5e6f7a8b
+```
+
+`sandpit guard show ID` shows the change. `sandpit guard restore ID` writes the
+content of the session start again. `sandpit guard accept ID` closes the alert,
+and the file stays as it is.
+
+Sandpit compares these files in the top folder of the workspace and of each
+read-write mount:
+
+| Files | What runs them |
+| --- | --- |
+| `.vscode/tasks.json`, `settings.json`, `launch.json` and `mcp.json`, `*.code-workspace`, `devcontainer.json` | VS Code and editors that are made from it. Sandpit tells only about the parts that run a program: tasks, paths of programs, terminal profiles, `initializeCommand`. |
+| `.idea/runConfigurations/`, `.idea/watcherTasks.xml`, `.idea/startup.xml`, `.idea/tools/`, `.run/` | JetBrains IDEs. |
+| `.zed/`, `.exrc`, `.nvimrc`, `.nvim.lua`, `.vimrc`, `.dir-locals.el` | Zed, Vim, Neovim and Emacs. |
+| `.claude/settings.json`, `.mcp.json`, `.cursor/`, `.codex/`, `.gemini/settings.json`, `opencode.json` and the files of other agents | A coding agent that runs on the host. Sandpit tells only about hooks, MCP servers, helper commands and permissions. |
+| `.envrc`, `mise.toml` | direnv and mise. |
+| `.husky/`, `.pre-commit-config.yaml`, `lefthook.yml` | The Git hooks that these tools installed. |
+| `package.json` | npm, pnpm, Yarn and Bun. Sandpit tells only about the scripts that an install runs, for example `preinstall`, `postinstall` and `prepare`. |
+| `.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `.cargo/config.toml`, the Gradle and Maven wrappers | The package managers and build tools. |
+
+A `Makefile`, the other scripts of `package.json`, a `Dockerfile` and the CI
+configuration are not in the list. They change in most sessions, and they run
+only when you start them. Review such changes before you run them on the host.
+
+To turn the comparison off, set `guard.host_files` to `false`.
+
+In clone mode and in review mode, the sandbox cannot write the files of the
+host folder, so Sandpit does not compare them. Review the changes when you
+fetch or apply them. Sandpit still compares the files in read-write extra
+mounts.
+
+### Alerts
+
+`sandpit run`, `sandpit attach` and `sandpit stop` print the new alerts of the
+sandbox at their end. Each alert has the command that shows or undoes the
+change. An alert stays open until you restore or accept it. The open alerts are
+in:
+
+- `sandpit guard ls`
+- `sandpit ls`, as a number in the column ALERTS
+- `sandpit inspect`, and the Info part of the [dashboard](tui.md)
+- the field `guard` of the [API](api.md#workspace-alerts), and the [event
+  stream](api.md#events)
+
+These are the commands:
+
+| Command | Task |
+| --- | --- |
+| `sandpit guard ls` | List the open alerts. With `-a`, also list the closed ones. |
+| `sandpit guard show ID` | Show the change. |
+| `sandpit guard restore ID` | Put the copy of Sandpit back: the hook, the config value, or the file of the session start. |
+| `sandpit guard accept ID` | Close the alert, and keep the files as they are now. |
+| `sandpit guard rm ID` | Delete the alert and its copy. |
+
+The copies stay when you remove the sandbox. Sandpit deletes a closed alert
+after 30 days. It keeps at most 200 alerts and 64 MiB of copies for each
+sandbox, and then deletes the oldest closed alerts first. It never deletes an
+open alert.
+
+When a sandbox has 200 open alerts, Sandpit still removes new hooks and config
+values. The content then stays in the Git directory, in a file with a name that
+starts with `sandpit-quarantine-`. The new alert is a warning of the sandbox, in
+`sandpit inspect` and at the end of `sandpit stop`. To make room, close the
+alerts of the sandbox:
+
+```sh
+sandpit guard accept claude-my-app
+```
+
+Sandpit cannot copy a hook of more than 16 MiB. It then renames the hook in the
+Git directory, and the alert names the new path. For other files, it keeps the content of files up to
+256 KiB. Of a larger file, it only tells that the file changed.
+
+Sandpit tells who wrote a file only when it knows. With a rootless daemon on
+gVisor, a file of root in the sandbox has a subordinate user ID, so the alert
+says that the sandbox wrote it.
+
+### Limits of the Git guard
+
+- The daemon checks again every 10 seconds, in case it misses a file event. It
   looks for new Git repositories every 30 seconds. The search has limits
   (50,000 folders, 256 Git directories). When it reaches a limit, a
   `git-config` alert with the change `incomplete` names the folders.
-- When the daemon was not running while the sandbox stopped, for example
-  after a crash, the daemon restores the snapshot when it starts again. A
-  sandbox that stopped while the daemon watched it gets a new snapshot at
-  its next start, so a hook that you add between two sessions stays.
+- A Git command on the host can run a hook or a config value in the short time
+  before the daemon removes it.
+- When the daemon was not running while the sandbox stopped, for example after
+  a crash, the daemon restores the snapshot when it starts again. A sandbox
+  that stopped while the daemon watched it gets a new snapshot at its next
+  start, so a hook that you add between two sessions stays.
 - When a shared folder is not there at that time, for example because a disk
   is not connected, the daemon sends an alert with the action `failed`. It
   keeps the snapshot, and restores the hooks before the next start of the
   sandbox. Do not run Git in that repository before.
-
-The keys that cause an alert are:
-
-- `core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `core.pager`,
-  `core.editor`, `core.askPass`, `core.worktree`,
-- `credential.helper`, `diff.external`, `diff.*.textconv`,
-- `filter.*.clean`, `filter.*.smudge`, `filter.*.process`,
-- `merge.*.driver`, `sequence.editor`, `gpg.program`, `gpg.*.program`,
-- `uploadpack.packObjectsHook`, `include.path`, `includeIf.*.path`,
-- `alias.*` values that start with `!`.
-
-Git sets `core.worktree` in the Git directory of a submodule. That value
-causes no alert when it points to a folder that the sandbox can write.
-
-When you get a `git-config` alert, examine `.git/config` before you run Git
-on the host.
-
-The alerts go to the event stream. See [API](api.md#events).
-
-Sandpit does not check other files that can run code later, such as npm
-scripts, a `Makefile` or a CI configuration. Review these changes before
-you run them on the host.
 
 ## Linked worktrees
 
@@ -739,6 +1306,24 @@ Sandpit makes the worktree in `~/src/my-app.worktrees/feature-x`. It makes
 the branch `feature-x` if the branch does not exist. Each worktree gets its
 own sandbox, so you can run more than one agent on the same repository.
 
+- A new branch starts at the current commit of your folder. To start it at
+  another commit, branch or tag, use `--from`:
+
+  ```console
+  $ sandpit run claude --worktree fix/login --from origin/main
+  ```
+
+- The name of the sandbox has the whole branch name. The branch `fix/login`
+  gives the sandbox `claude-fix-login`.
+- When your folder is a linked worktree, the new worktree still goes next to
+  the main repository, in `<main repository>.worktrees`.
+- When the branch or its worktree exists, Sandpit uses it. With `--from`, the
+  branch must then have that commit already, or the create fails.
+- The repository must have a commit. In an empty repository, make a first
+  commit: `git commit --allow-empty -m "first commit"`.
+- The worktree does not have the files that Git ignores, such as `.env`. See
+  [Copy files that Git does not have](#copy-files-that-git-does-not-have).
+
 An agent can change the repository configuration, so Sandpit runs no hook,
 no file system monitor and no filter driver of the repository when it makes
 the worktree. The files of Git LFS stay pointer files: run `git lfs pull`
@@ -747,13 +1332,48 @@ make the worktree when the repository configuration has a key of the list
 in [Protected Git paths](#protected-git-paths), other than `core.fsmonitor`
 and `core.hooksPath`.
 
-When the work is done, remove the sandbox, then remove the worktree on the
-host:
+When you merged the branch, remove the sandbox, the worktree and the branch
+with one command:
+
+```console
+$ sandpit rm --worktree claude-feature-x
+```
+
+`sandpit rm --worktree` refuses when work is lost, also with `-f`, and then
+removes nothing:
+
+- The worktree has a file that is not committed, or a new file that
+  `.gitignore` does not ignore.
+- The branch, or the HEAD of the worktree, has a commit that no other branch
+  or tag has.
+- The worktree is locked, or it has submodules.
+- A folder that `.gitignore` ignores is a Git repository with commits that no
+  remote of it has. The message names the folder.
+- Another sandbox uses the folder.
+
+The files that `.gitignore` ignores, such as `node_modules`, are deleted with
+the worktree. Sandpit deletes the branch only when it made the branch.
+
+With no `--worktree`, `sandpit rm` keeps the worktree and the branch, and shows
+the commands that remove them:
 
 ```console
 $ sandpit rm claude-feature-x
-$ git worktree remove ~/src/my-app.worktrees/feature-x
+claude-feature-x
+The worktree /home/me/src/my-app.worktrees/feature-x and the branch feature-x stay. When you do not need them, run: git -C /home/me/src/my-app worktree remove /home/me/src/my-app.worktrees/feature-x && git -C /home/me/src/my-app branch -d feature-x
 ```
+
+### More than one sandbox in a folder
+
+Two sandboxes in direct mode can use the same folder, for example with two
+agents. Each agent then changes the files of the other one while it works.
+When you make or start such a sandbox, Sandpit shows a note:
+
+```console
+Sandbox claude-my-app also writes to the folder /home/me/src/my-app. For parallel agents, give each sandbox its own copy: use --mode clone or --worktree BRANCH.
+```
+
+`sandpit inspect` shows these sandboxes in the row `Shared with`.
 
 ## Shadow folders
 
@@ -768,6 +1388,139 @@ $ sandpit run claude --shadow node_modules --shadow .venv
 - The path is relative to the workspace.
 - The sandbox sees an empty folder at first. The host keeps its own folder.
 - The data stays on the sandbox disk until `sandpit rm`.
+- When the host does not have the folder, Sandpit makes an empty one.
+- You can delete the folder on the host and make it again, for example with
+  `rm -rf node_modules` and `npm install`. The sandbox keeps its own folder.
+
+### Change the shadows of a sandbox
+
+`sandpit update` adds and removes shadows of a sandbox that exists:
+
+```console
+$ sandpit update claude-my-app --shadow .env --rm-shadow .venv
+$ sandpit restart claude-my-app
+```
+
+- `--shadow` takes a folder, a [file](#shadow-files) or a
+  [pattern](#the-files-with-secrets-of-a-project), as for a new sandbox. A
+  pattern hides the files that match now.
+- `--rm-shadow` takes the path of one shadow. The sandbox then sees the folder
+  or the file of the host. The data of the shadow stays on the sandbox disk, and
+  comes back when you add the shadow again.
+- The change applies at the next start. Until then, the agent can still read
+  the file.
+- The shadows of a sandbox with [kits](kits.md) cannot change.
+
+### Shadow files
+
+`--shadow` also takes a file. Use it to hide a file from the agent, for
+example an `.env` file with keys:
+
+```console
+$ sandpit run claude --shadow .env --shadow config/key.pem
+```
+
+- The sandbox sees an empty file at first. It can write to this file, for
+  example to give its own test values. The data stays on the sandbox disk
+  until `sandpit rm`.
+- Your file on the host does not change.
+- You can change the file on the host while the sandbox runs. The sandbox
+  does not see the change.
+- In the sandbox, a program can write to the file. It cannot delete the file,
+  and it cannot rename another file over it: the error is
+  `Device or resource busy`. Thus `sed -i` and `git checkout` fail on it.
+
+The type of the path comes from the host when you make the sandbox, or when you
+add the shadow with `sandpit update`. When the host does not have the path,
+Sandpit makes a folder. To get a file, put `:file` at the end of the path:
+
+```console
+$ sandpit run claude --shadow .env:file
+```
+
+Use this form in an environment file (`sandpit.yaml`) that other persons
+use: not each person has an `.env` file. `sandpit inspect <name>` shows
+`(file)` after each shadow file.
+
+#### The files with secrets of a project
+
+`--shadow` also takes a pattern. Sandpit makes a shadow for each file and
+each folder in the workspace that matches:
+
+```console
+$ sandpit run claude --shadow '.env*' --shadow 'config/*.pem'
+```
+
+- Put the pattern in quotes, so that your shell does not replace it.
+- A pattern has the syntax of a line in `.gitignore`. A pattern with no slash
+  matches in each folder. A pattern with a slash starts at the workspace:
+  `./.env*` matches only at the top. The case of the letters does not count.
+- Sandpit looks for the files one time, when you make the sandbox. It does not
+  hide a file that you add later. To hide it too, give the pattern again to
+  [`sandpit update`](#change-the-shadows-of-a-sandbox). Or give the path of the
+  file with `:file` before you make it. `sandpit inspect <name>` shows the
+  result.
+- A pattern does not match example files: the names that end with `.example`,
+  `.sample`, `.template` or `.dist`. It does not look in `.git`,
+  `node_modules`, `site-packages`, `vendor`, `.venv`, `venv` and `.tox`. For
+  such a file, give the path.
+- When no file matches, or when a pattern matches only a symbolic link to a
+  file that Sandpit does not hide, a warning tells you.
+- A sandbox can have at most 32 shadows. The create refuses a pattern that
+  gives more.
+
+For all persons of a project, put the patterns in the
+[environment file](environment-files.md):
+
+```yaml
+sandboxes:
+  web:
+    agent: claude
+    shadows: [".env*", "*.pem"]
+```
+
+`sandpit run` and `sandpit create` look for the usual files with secrets:
+`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx` and SSH keys. When the folder has
+such files and no sandbox yet, they show one line with the command:
+
+```text
+Tip: the agent can read 3 files that can have secrets: .env, .env.local and web/.env. To hide them, run: sandpit update claude-my-app --shadow '.env*'
+```
+
+The modes are different:
+
+| Mode | The files with secrets |
+| --- | --- |
+| `direct`, `review` | The agent can read each file of the workspace that has no shadow. In review mode, it cannot change the file on the host. |
+| `clone` | The clone has the files that Git tracks, and the files that you copy with `--include`. The agent can also read all files of the repository in the read-only folder `/run/sandbox/source`. `--shadow` does not work. |
+| `mountless` | The sandbox has no file of the host. |
+
+When Git tracks a hidden file, Git in the sandbox shows it as changed,
+because it is empty there. Do not let the agent commit this change.
+
+#### Limits of shadow files
+
+A shadow file does not hide these copies of the data:
+
+- **Other names of the file.** Examples are a backup file of an editor
+  (`.env~`), a hard link and `.env.local`. Give a shadow for each one, or a
+  pattern such as `.env*`.
+- **The history of the repository.** When Git tracks the file, the agent can
+  read it with `git show HEAD:.env`.
+- **A change that you make while the agent looks.** Many editors save a new
+  file and rename it over the old one. Sandpit then hides the new file again.
+  This takes some milliseconds, and an agent that reads the path all the time
+  can see the new file in this time. Before you put a new secret in the file,
+  stop the sandbox.
+- **An agent that works against you.** The agent can rename the folder of the
+  file, and it can use `sudo` to remove the mount. It can then read the file,
+  at the latest after the next start of the sandbox.
+
+Thus a shadow file stops an agent that reads too much, but it does not stop
+hostile code. To be sure that an agent cannot read a secret, do not put it in
+the workspace. Give it as a [custom secret](credentials.md#custom-secrets).
+[Clone mode](#clone-mode) does not hide the file: the sandbox sees the
+repository read-only, with the files that `.gitignore` ignores.
 
 ## Copy files
 
@@ -781,11 +1534,19 @@ $ sandpit cp ./data claude-my-app:/home/agent/workspace/
 ```
 
 A copy from a sandbox is untrusted data. `sandpit cp` refuses paths that go
-out of the target folder (`..`) and links that point out of the target
-folder. It writes only one name in the target folder, the name of SRC or
-the new name, so a stream with more top entries (for example `.bashrc`
-next to `report.txt`) fails. It does not change the mode of a folder that
-exists.
+out of the target folder (`..`). It writes only one name in the target
+folder, the name of SRC or the new name, so a stream with more top entries
+(for example `.bashrc` next to `report.txt`) fails. It does not change the
+mode of a folder that exists. When a copy fails, `sandpit cp` removes the
+folder that it made.
+
+In a folder that you copy from a sandbox, `sandpit cp` skips these entries.
+It shows a warning for each of the first 10, and copies the rest:
+
+- a symbolic link with an absolute target, for example `bin/python ->
+  /usr/bin/python3` in a Python venv,
+- a link that points out of the target folder,
+- a device file or a FIFO.
 
 The agent can make symbolic links in the workspace and in the mounts that
 are not read-only. So in these folders, a copy from a sandbox does not
@@ -812,8 +1573,8 @@ When you make a sandbox, the daemon checks the workspace and shows warnings.
 | Hard link | A workspace file has more than one link. A hard link to a file outside the workspace lets the agent change that file. |
 | Network folder | The workspace is on network or cloud-synced storage. Each read and write then crosses the network, and the sandbox is slow. |
 
-The check looks at up to 50000 files. It skips `.git` and the shadow
-folders.
+The check looks at up to 50000 files. It skips `.git`, the shadow folders
+and the shadow files.
 
 In review mode, the check looks only for a network folder. The sandbox
 cannot write the host files, so a hard link in the workspace is no risk.
@@ -837,10 +1598,14 @@ files that a host program replaced. In direct mode:
 - The daemon does not watch read-only folders, shadow folders and
   `.git/objects`.
 - The daemon collects the host changes for 50 ms. Then it sends them to the
-  sandbox.
+  sandbox. While many files change, for example during an install of packages,
+  it collects them for up to one second.
 - The guest agent does an operation on each changed path. The operation
   gives an event in the sandbox. It does not change the data or the
   modification time of the file.
+- When no program in the sandbox watches files, the guest agent does nothing
+  with the changes. In a microVM, it also looks if a program watches the
+  folders of the host. On gVisor, each program that watches some file counts.
 
 The replay gives these inotify events in the sandbox:
 
@@ -866,9 +1631,17 @@ polling mode, for example `CHOKIDAR_USEPOLLING=1` for tools that use
 chokidar.
 
 A change that a program in the sandbox makes also shows on the host. The
-daemon replays it too, so a watcher in the sandbox can get two events for
-one change. The daemon does not replay the events of its own replay again,
-so there is no loop.
+daemon cannot tell it from a change of the host, so it sends the change too.
+The guest agent does not replay it, because the watchers in the sandbox already
+got the events. So one save gives one event. In some cases, a watcher still gets
+a second event for a change of the sandbox:
+
+- for the first changes after a program starts to watch files, and for the
+  first change in some folders of a large workspace, because the guest agent
+  watches at most 1024 folders
+- when the host changes the same file at about the same time
+
+The echo of a replay on the host gives no new event, so there is no loop.
 
 On macOS, the daemon gets the host changes from FSEvents:
 

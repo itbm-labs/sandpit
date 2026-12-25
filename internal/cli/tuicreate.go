@@ -7,7 +7,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/spf13/cobra"
+
 	"github.com/itbm-labs/sandpit/internal/tui"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -16,12 +17,11 @@ import (
 // tuiCreate returns the options of the create form of the dashboard. The
 // form starts with the current folder, except for a remote daemon, which
 // cannot see it.
-func (a *app) tuiCreate(c *client.Client) *tui.CreateOptions {
+func (a *app) tuiCreate(cmd *cobra.Command, c *client.Client) *tui.CreateOptions {
 	o := &tui.CreateOptions{Defaults: tui.CreateSpec{Mode: string(api.Direct)}}
-	for _, ag := range agents.Builtin() {
-		if ag.Available() {
-			o.Agents = append(o.Agents, ag.Name)
-		}
+	// The daemon also knows the agents of the user.
+	if o.Agents = a.agentWords(cmd, func(api.AgentInfo) bool { return true }); len(o.Agents) == 0 {
+		o.Agents = agentNames()
 	}
 	if len(o.Agents) > 0 {
 		o.Defaults.Agent = o.Agents[0]
@@ -72,7 +72,15 @@ func (a *app) tuiPrepare(ctx context.Context, c *client.Client, s tui.CreateSpec
 		}
 		return &tui.CreatePlan{Existing: sb.Name}, nil
 	}
-	if err := b.ensureOfficial(ctx, c, req); err != nil {
+	// As in createSandbox. The daemon tells about a missing credential in the
+	// warnings of the sandbox.
+	if err := b.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
+		return nil, formError(err)
+	}
+	if err := b.allowSensitive(ctx, c, &req); err != nil {
+		return nil, formError(err)
+	}
+	if _, err := b.checkModel(ctx, c, req); err != nil {
 		return nil, formError(err)
 	}
 	return &tui.CreatePlan{Request: req}, nil

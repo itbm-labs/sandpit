@@ -39,11 +39,7 @@ func List(s config.Settings, data []byte) ([]api.Setting, error) {
 			return nil, err
 		}
 		for _, e := range v.Entries {
-			ek, err := config.FindKey(k.Name + "." + e)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := add(ek, k.Name); err != nil {
+			if _, err := add(k.Entry(e), k.Name); err != nil {
 				return nil, err
 			}
 		}

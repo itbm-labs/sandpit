@@ -434,6 +434,82 @@ func wantStates(t testing.TB, l *eventLog, sandbox string, hostPort int, want ..
 	}
 }
 
+// listeningPort returns the entry of the guest port in the listening ports
+// of the sandbox, or nil.
+func (d *Daemon) listeningPort(t testing.TB, name string, guestPort int) *api.ListeningPort {
+	t.Helper()
+	var list []api.Sandbox
+	r := d.MustRun(t, "--format", "json", "inspect", name)
+	if err := json.Unmarshal([]byte(r.Stdout), &list); err != nil || len(list) != 1 {
+		t.Fatalf("read the output of inspect: %v\n%s", err, r)
+	}
+	if list[0].ListeningPorts == nil {
+		return nil
+	}
+	for _, p := range *list[0].ListeningPorts {
+		if p.GuestPort == guestPort {
+			return &p
+		}
+	}
+	return nil
+}
+
+// TestListeningPorts checks the ports that programs in the guest listen on:
+// the program and the state of a port, port ls, the events, and the end of
+// the program.
+func TestListeningPorts(t *testing.T) {
+	d := Shared(t)
+	bin := staticProgram(t, "portsrv")
+	events := collectEvents(t, d, "port.listen")
+	sb := d.CreateShell(t, "")
+	d.startPortsrv(t, sb.Name, bin, fmt.Sprintf("echo=127.0.0.1:%d", guestEcho))
+	wait := func(what string, ok func(p *api.ListeningPort) bool) {
+		t.Helper()
+		Poll(t, portTimeout, what, func() error {
+			if p := d.listeningPort(t, sb.Name, guestEcho); !ok(p) {
+				return fmt.Errorf("the port is %+v", p)
+			}
+			return nil
+		})
+	}
+	wait("the port of portsrv is in the list", func(p *api.ListeningPort) bool {
+		return p != nil && !p.Published && str(p.Process) == "portsrv"
+	})
+	if r := d.MustRun(t, "port", "ls", sb.Name); !strings.Contains(r.Stdout, "listening, not published") || !strings.Contains(r.Stdout, "portsrv") {
+		t.Errorf("port ls: %s", r)
+	}
+	// Nothing publishes the port with the default settings.
+	if ports := d.portList(t, sb.Name); len(ports) != 0 {
+		t.Errorf("the ports are %+v, want none", ports)
+	}
+	// A publish with no host port selects a free one.
+	p, _ := d.publishPort(t, sb.Name, strconv.Itoa(guestEcho))
+	waitEcho(t, portAddr(p))
+	wait("the port is published", func(p *api.ListeningPort) bool { return p != nil && p.Published })
+
+	d.MustRun(t, "exec", sb.Name, "--", "sh", "-c", `for p in /proc/[0-9]*; do [ "$(readlink $p/exe)" = "$1" ] && kill "${p#/proc/}"; done; true`, "sh", portsrvGuest)
+	wait("the port is not in the list after the end of portsrv", func(p *api.ListeningPort) bool { return p == nil })
+	var states []string
+	err := PollErr(portTimeout, func() error {
+		states = nil
+		evs, _ := events.events()
+		for _, ev := range evs {
+			name, _ := ev.Data["sandbox"].(string)
+			if port, _ := ev.Data["guest_port"].(float64); name == sb.Name && int(port) == guestEcho {
+				st, _ := ev.Data["state"].(string)
+				states = append(states, st)
+			}
+		}
+		if !hasSequence(states, []string{"open", "closed"}) {
+			return errors.New("not yet")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Errorf("port.listen events %v, want open and closed", states)
+	}
+}
+
 // TestPortPublish checks port publishing on the default address: the
 // data path (echo, an IPv6-only guest server, half-close in both
 // directions, 32 MiB of data, 100 connections at a time), a reset when
@@ -645,8 +721,17 @@ func TestPortPublish(t *testing.T) {
 			t.Errorf("the daemon keeps a port that it cannot open in a running sandbox: %+v", p)
 		}
 		// The CLI refuses a host name before it calls the daemon.
-		if _, r = d.publishPort(t, sb.Name, "localhost:8080:3000"); r.Code != 125 || !strings.Contains(r.Stderr, "Use 127.0.0.1 or [::1]") {
-			t.Errorf("publish on localhost: %s", r)
+		if _, r = d.publishPort(t, sb.Name, "example.com:8080:3000"); r.Code != 125 || !strings.Contains(r.Stderr, "Use an IP address or localhost") {
+			t.Errorf("publish on a host name: %s", r)
+		}
+		// localhost is the exception: it is always 127.0.0.1. The guest port
+		// has a host port on that address, and a publish with no host port
+		// gives the same one.
+		for _, hostPort := range []int{echoPort.HostPort, 0} {
+			spec := publishSpec("localhost", hostPort, guestEcho)
+			if p, r := d.publishPort(t, sb.Name, spec); r.Code != 0 || portAddr(p) != echoAddr {
+				t.Errorf("publish %s: want the port on %s: %s", spec, echoAddr, r)
+			}
 		}
 	})
 
@@ -954,7 +1039,7 @@ func TestPortPublishAddress(t *testing.T) {
 		for spec, want := range map[string]string{
 			"[fe80::1]:8080:3000": "is an IPv6 link-local address",
 			"224.0.0.1:8080:3000": "is a multicast address",
-			"0:3000":              "host port 0 is not correct",
+			"8080:0":              "the guest port 0 is not from 1 to 65535",
 			"8080:3000/udp":       "UDP ports are not supported",
 		} {
 			if _, r := d.publishPort(t, sb.Name, spec); r.Code != 125 || !strings.Contains(r.Stderr, want) {

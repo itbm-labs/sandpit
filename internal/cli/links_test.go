@@ -31,7 +31,7 @@ func TestRunKeepsLinkedPaths(t *testing.T) {
 	if got.Workspace == nil || *got.Workspace != ws {
 		t.Errorf("workspace %v, want %s", got.Workspace, ws)
 	}
-	want := []api.Mount{{Source: lib, Destination: lib}, {Source: ref, Destination: ref}}
+	want := []api.Mount{{Source: lib, Destination: inGuest(t, lib)}, {Source: ref, Destination: inGuest(t, ref)}}
 	if got.Mounts == nil || len(*got.Mounts) != 2 || (*got.Mounts)[0] != want[0] || (*got.Mounts)[1] != want[1] {
 		t.Errorf("mounts %+v, want %+v", got.Mounts, want)
 	}

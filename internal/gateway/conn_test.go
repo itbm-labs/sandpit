@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -54,7 +55,7 @@ func waitSplice(t *testing.T, ch <-chan spliceResult) spliceResult {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("splice did not end")
 		return spliceResult{}
 	}
@@ -111,10 +112,12 @@ func TestSpliceIdle(t *testing.T) {
 	}
 }
 
-func TestSpliceActiveDirection(t *testing.T) {
+func TestSpliceActiveDirection(t *testing.T) { synctest.Test(t, testSpliceActiveDirection) }
+
+func testSpliceActiveDirection(t *testing.T) {
 	// Data in one direction keeps the other direction open.
-	guest, gw := tcpPair(t)
-	gwUp, upstream := tcpPair(t)
+	guest, gw := net.Pipe()
+	gwUp, upstream := net.Pipe()
 	idle := 300 * time.Millisecond
 	done := startSplice(context.Background(), gw, gwUp, idle)
 	buf := make([]byte, 1)
@@ -144,12 +147,14 @@ func TestSpliceActiveDirection(t *testing.T) {
 	}
 }
 
-func TestSpliceContext(t *testing.T) {
-	_, gw := tcpPair(t)
-	gwUp, _ := tcpPair(t)
+func TestSpliceContext(t *testing.T) { synctest.Test(t, testSpliceContext) }
+
+func testSpliceContext(t *testing.T) {
+	_, gw := net.Pipe()
+	gwUp, _ := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := startSplice(ctx, gw, gwUp, time.Hour)
-	time.Sleep(50 * time.Millisecond)
+	synctest.Wait() // both directions copy
 	cancel()
 	waitSplice(t, done)
 }

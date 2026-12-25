@@ -34,6 +34,7 @@ func TestCompletionOfArguments(t *testing.T) {
 	h.mustRun(0, "mcp", "add", "docs", "https://mcp.example.com/mcp")
 	h.mustRun(0, "mcp", "add", "files", "--sandbox", "box", "--", "files-server")
 	h.mustRun(0, "token", "create", "ci", "--scope", "read")
+	h.mustRun(0, "port", "publish", "box", "8080:3000", "5173:5173", "127.0.0.2:5173:5173")
 
 	for _, c := range []struct {
 		args []string
@@ -55,6 +56,8 @@ func TestCompletionOfArguments(t *testing.T) {
 		{[]string{"policy", "rm", ""}, []string{"r-1\tallow network a.example (global)", "r-2\tdeny network b.example\\n\\x1b[31m (box)"}},
 		{[]string{"env", "up", ""}, []string{"web", "api"}},
 		{[]string{"env", "down", "web", ""}, []string{"api"}},
+		{[]string{"port", "rm", "box", ""}, []string{"127.0.0.1:5173\t127.0.0.1:5173 -> 5173/tcp", "8080\t127.0.0.1:8080 -> 3000/tcp", "127.0.0.2:5173\t127.0.0.2:5173 -> 5173/tcp"}},
+		{[]string{"port", "rm", "box", "8080", "127.0.0.1:"}, []string{"127.0.0.1:5173\t127.0.0.1:5173 -> 5173/tcp", "127.0.0.1:8080\t127.0.0.1:8080 -> 3000/tcp", "127.0.0.2:5173\t127.0.0.2:5173 -> 5173/tcp"}},
 		{[]string{"doctor", ""}, nil},
 		{[]string{"create", "--memory", ""}, nil},
 		{[]string{"create", "--name", ""}, nil},

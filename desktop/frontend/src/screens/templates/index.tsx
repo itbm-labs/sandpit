@@ -1,11 +1,12 @@
 // The Templates screen: the pulled templates, the saved templates, the
-// pulls and saves that run, and the template builds with their output. The
-// tab "Kits" (/templates/kits, KitsTab.tsx) shows the kits, the kit grants
-// and the storage of kits.
+// pulls and saves that run, and the template builds with their output.
 //
-//   - Pull and Save start an operation on the daemon. The screen shows its
-//     progress from the operation events and waits for its end with
-//     SandboxService.Wait. A save can be cancelled.
+//   - "Add a template" starts a job of the app (lib/jobs.ts) that pulls a
+//     template, or builds an official agent template. The jobs show with
+//     their progress.
+//   - Save starts an operation on the daemon. The screen shows its progress
+//     from the operation events and waits for its end with
+//     SandboxService.Wait. The user can cancel it.
 //   - Build runs "sandpit template build" on the host. The output comes as
 //     "sandpit:build" events, and BuildLog gives the output so far. The
 //     line indexes of both join them with no line twice.
@@ -15,21 +16,23 @@
 
 import { Events } from "@wailsio/runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Ago } from "../../components/Ago.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
+import { RefName } from "../../components/RefName.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, isCode, toAppError } from "../../lib/errors.ts";
 import { EventNames, EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAge, formatBytes, formatTime, plural } from "../../lib/format.ts";
+import { formatBytes, plural } from "../../lib/format.ts";
+import { onJobEnd, useJobs } from "../../lib/jobs.ts";
 import { type api, type BuildInfo, type BuildRequest, SandboxService, TemplateService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import type { ScreenProps } from "../../routes.tsx";
+import { AddDialog } from "./AddDialog.tsx";
 import { BuildDialog } from "./BuildDialog.tsx";
 import { BuildOutput, stateBadge } from "./BuildOutput.tsx";
-import { KitsTab } from "./KitsTab.tsx";
 import {
   baseOf,
   type BuildEventData,
@@ -44,15 +47,15 @@ import {
   progressOf,
   saveWarnings,
   shortDigest,
+  spaceOf,
   splitTemplates,
 } from "./model.ts";
-import { PullDialog } from "./PullDialog.tsx";
+import { JobList, templateJobs } from "./JobList.tsx";
 import { SaveDialog } from "./SaveDialog.tsx";
-import { TemplateTabs } from "./Tabs.tsx";
 import "./templates.css";
 
 /** Dialog is the dialog that shows. */
-type Dialog = { kind: "pull" } | { kind: "build" } | { kind: "save"; sandboxes: api.Sandbox[] } | { kind: "remove"; template: api.Template };
+type Dialog = { kind: "add" } | { kind: "build" } | { kind: "save"; sandboxes: api.Sandbox[] } | { kind: "remove"; template: api.Template };
 
 /** LogTarget is the build whose output shows, and the events that came while its log loads. */
 interface LogTarget {
@@ -61,12 +64,8 @@ interface LogTarget {
   buffer: BuildEventData[];
 }
 
-/** TemplatesScreen shows the tab of the route: the templates, or the kits. */
-export default function TemplatesScreen({ params }: ScreenProps) {
-  return params.tab === "kits" ? <KitsTab /> : <TemplatesTab />;
-}
 
-function TemplatesTab() {
+export default function TemplatesScreen() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -140,7 +139,18 @@ function TemplatesTab() {
     void loadBuilds();
   }, [loadBuilds]);
 
-  // The progress of a pull or a save comes in operation events.
+  // A job that ended can have made a template. The build phase starts when
+  // the job has the base image.
+  const jobs = templateJobs(useJobs());
+  const phases = jobs.map((j) => `${j.id}:${j.phase}`).join(" ");
+  useEffect(() => {
+    if (phases) {
+      void load();
+    }
+  }, [phases, load]);
+  useEffect(() => onJobEnd(() => void load()), [load]);
+
+  // The progress of a save comes in operation events.
   useEvents(
     { types: [EventTypes.operation] },
     (ev) => {
@@ -217,7 +227,7 @@ function TemplatesTab() {
     setLogError(null);
   };
 
-  // track waits for the end of a pull or a save.
+  // track waits for the end of a save.
   const track = async (view: OpView) => {
     setOps((list) => [...list.filter((o) => o.id !== view.id), view]);
     try {
@@ -225,10 +235,10 @@ function TemplatesTab() {
       if (!live.current) {
         return;
       }
-      setNote(view.kind === "pull" ? `Pulled ${view.ref}.` : `Saved the sandbox ${view.sandbox} as ${view.ref}.`);
+      setNote(`Saved the sandbox ${view.sandbox} as ${view.ref}.`);
       // A save tells in the warnings of its sandbox what the template
       // does not have, or that the sandbox did not start again.
-      setWarnings(view.kind === "save" ? saveWarnings(done?.sandbox, view.known) : []);
+      setWarnings(saveWarnings(done?.sandbox, view.known));
     } catch (err) {
       if (!live.current) {
         return;
@@ -238,7 +248,7 @@ function TemplatesTab() {
       if (cancelled) {
         setNote(`Cancelled the save of ${view.ref}.`);
       } else {
-        setFailure({ title: view.kind === "pull" ? `Cannot pull ${cleanText(view.ref, 200)}` : `Cannot save ${cleanText(view.sandbox, 128)}`, error: e });
+        setFailure({ title: `Cannot save ${cleanText(view.sandbox, 128)}`, error: e });
       }
     }
     setOps((list) => list.filter((o) => o.id !== view.id));
@@ -313,13 +323,12 @@ function TemplatesTab() {
           <button type="button" className="btn" onClick={() => setDialog({ kind: "build" })}>
             Build a template
           </button>
-          <button type="button" className="btn primary" onClick={() => setDialog({ kind: "pull" })} disabled={offline}>
-            Pull a template
+          <button type="button" className="btn primary" onClick={() => setDialog({ kind: "add" })} disabled={offline}>
+            Add a template
           </button>
         </>
       }
     >
-      <TemplateTabs current="templates" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the templates" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -347,28 +356,24 @@ function TemplatesTab() {
         </div>
       ) : null}
 
-      {ops.length > 0 ? (
+      {ops.length > 0 || jobs.length > 0 ? (
         <section className="tpl-section" aria-labelledby="tpl-ops-title">
-          <h2 id="tpl-ops-title">Running</h2>
-          <ul className="tpl-ops" data-testid="tpl-ops">
-            {ops.map((op) => (
-              <li key={op.id} className="tpl-op" data-testid="tpl-op" data-kind={op.kind}>
-                <span className="badge info">{op.kind === "pull" ? "Pull" : "Save"}</span>
-                <span className="tpl-op-text">
-                  {op.kind === "pull" ? "Pulling " : "Saving the sandbox "}
-                  {op.kind === "save" ? (
-                    <>
-                      <Untrusted value={op.sandbox} max={128} /> as{" "}
-                    </>
-                  ) : null}
-                  <span className="mono">
-                    <Untrusted value={op.ref} max={Limits.path} />
+          <h2 id="tpl-ops-title">Jobs</h2>
+          {jobs.length > 0 ? <JobList jobs={jobs} /> : null}
+          {ops.length > 0 ? (
+            <ul className="tpl-ops" data-testid="tpl-ops">
+              {ops.map((op) => (
+                <li key={op.id} className="tpl-op" data-testid="tpl-op" data-kind={op.kind}>
+                  <span className="badge info">Save</span>
+                  <span className="tpl-op-text">
+                    Saving the sandbox <Untrusted value={op.sandbox} max={128} /> as{" "}
+                    <span className="mono">
+                      <Untrusted value={op.ref} max={Limits.path} />
+                    </span>
                   </span>
-                </span>
-                <span className="muted tpl-op-progress" data-testid="tpl-op-progress">
-                  <Untrusted value={op.progress} max={Limits.message} empty="Waiting…" />
-                </span>
-                {op.kind === "save" ? (
+                  <span className="muted tpl-op-progress" data-testid="tpl-op-progress">
+                    <Untrusted value={op.progress} max={Limits.message} empty="Waiting…" />
+                  </span>
                   <button
                     type="button"
                     className="btn small"
@@ -378,17 +383,17 @@ function TemplatesTab() {
                   >
                     {op.cancelling ? "Cancelling…" : "Cancel"}
                   </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </section>
       ) : null}
 
       <section className="tpl-section" aria-labelledby="tpl-pulled-title">
         <h2 id="tpl-pulled-title">Templates</h2>
         <div className="table-wrap">
-          <table className="table" data-testid="templates-table">
+          <table className="table" data-low="3" data-mid="5" data-testid="templates-table">
             <thead>
               <tr>
                 <th scope="col">Template</th>
@@ -399,7 +404,7 @@ function TemplatesTab() {
                 </th>
                 <th scope="col">Pulled</th>
                 <th scope="col">Use</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -411,7 +416,16 @@ function TemplatesTab() {
               {pulled.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="empty" data-testid="templates-empty">
-                    {templates ? "There are no templates. Pull a template, or build one." : "Loading…"}
+                    {templates ? (
+                      <>
+                        <p>There are no templates. Sandpit builds the template of an agent before its first sandbox.</p>
+                        <button type="button" className="btn" onClick={() => setDialog({ kind: "add" })} disabled={offline}>
+                          Add a template now
+                        </button>
+                      </>
+                    ) : (
+                      "Loading…"
+                    )}
                   </td>
                 </tr>
               ) : null}
@@ -424,7 +438,7 @@ function TemplatesTab() {
         <h2 id="tpl-saved-title">Saved templates</h2>
         <p className="muted">A saved template is a sandbox that you saved. Its base is the template of that sandbox.</p>
         <div className="table-wrap">
-          <table className="table" data-testid="saved-table">
+          <table className="table" data-low="4" data-testid="saved-table">
             <thead>
               <tr>
                 <th scope="col">Template</th>
@@ -434,7 +448,7 @@ function TemplatesTab() {
                 </th>
                 <th scope="col">Saved</th>
                 <th scope="col">Use</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -443,21 +457,17 @@ function TemplatesTab() {
               {saved.map((t) => (
                 <tr key={t.id} data-testid="saved-row" data-ref={cleanText(t.ref, Limits.path)}>
                   <td>
-                    <span className="cell-clip mono">
-                      <Untrusted value={t.ref} max={Limits.path} />
-                    </span>
+                    <RefName value={t.ref} />
                   </td>
+                  <td data-testid="saved-base">
+                    <RefName value={baseOf(t)} label="the reference of the base" />
+                  </td>
+                  <SizeCell t={t} />
                   <td>
-                    <span className="cell-clip mono" data-testid="saved-base">
-                      <Untrusted value={baseOf(t)} max={Limits.path} />
-                    </span>
-                  </td>
-                  <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
-                  <td className="nowrap" title={formatTime(t.pulled_at)}>
-                    {formatAge(t.pulled_at) || <span className="muted">-</span>}
+                    <Ago value={t.pulled_at} />
                   </td>
                   <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <RemoveButton t={t} offline={offline} onRemove={() => setDialog({ kind: "remove", template: t })} />
                     </div>
@@ -486,7 +496,7 @@ function TemplatesTab() {
                 <th scope="col">Build</th>
                 <th scope="col">Started</th>
                 <th scope="col">State</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -500,8 +510,8 @@ function TemplatesTab() {
                     <td>
                       <span className="cell-clip mono">{name}</span>
                     </td>
-                    <td className="nowrap" title={formatTime(b.started_at)}>
-                      {formatAge(b.started_at) || <span className="muted">-</span>}
+                    <td>
+                      <Ago value={b.started_at} />
                     </td>
                     <td>
                       <span className={`badge ${stateBadge[st]}`}>{BuildStateText[st]}</span>
@@ -512,7 +522,7 @@ function TemplatesTab() {
                         </span>
                       ) : null}
                     </td>
-                    <td>
+                    <td className="actions-cell">
                       <div className="actions">
                         <button type="button" className="btn small" onClick={() => void showLog(b.id)} aria-label={`Show the output of ${name}`}>
                           Output
@@ -554,15 +564,7 @@ function TemplatesTab() {
         ) : null}
       </section>
 
-      {dialog?.kind === "pull" ? (
-        <PullDialog
-          onClose={() => setDialog(null)}
-          onStarted={(op, ref) => {
-            setDialog(null);
-            void track({ id: op.id, kind: "pull", ref, sandbox: "", progress: op.progress ?? "", cancelling: false, known: [] });
-          }}
-        />
-      ) : null}
+      {dialog?.kind === "add" ? <AddDialog onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === "build" ? (
         <BuildDialog
           onClose={() => setDialog(null)}
@@ -610,6 +612,7 @@ function TemplatesTab() {
             </span>{" "}
             from this computer? You can pull or build it again later.
           </p>
+          <p data-testid="remove-space">{removeSpace(dialog.template)}</p>
         </ConfirmDialog>
       ) : null}
     </Page>
@@ -632,13 +635,30 @@ function RemoveButton({ t, offline, onRemove }: { t: api.Template; offline: bool
   );
 }
 
+// SizeCell shows the disk space of a template, and the part of it that other
+// templates also use.
+function SizeCell({ t }: { t: api.Template }) {
+  const { disk, shared } = spaceOf(t);
+  return (
+    <td className="num nowrap" data-testid="template-size">
+      {formatBytes(disk)}
+      {shared > 0 ? <div className="muted">{formatBytes(shared)} shared</div> : null}
+    </td>
+  );
+}
+
+// removeSpace tells what the removal of a template does to the disk.
+function removeSpace(t: api.Template): string {
+  const { disk, shared } = spaceOf(t);
+  const frees = `This frees ${formatBytes(disk - shared)}.`;
+  return shared > 0 ? `${frees} Other templates use the other ${formatBytes(shared)}.` : frees;
+}
+
 function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boolean; onRemove: () => void }) {
   return (
     <tr data-testid="template-row" data-ref={cleanText(t.ref, Limits.path)}>
       <td>
-        <span className="cell-clip mono">
-          <Untrusted value={t.ref} max={Limits.path} />
-        </span>
+        <RefName value={t.ref} />
       </td>
       <td>
         <Untrusted value={t.agent} max={64} empty="-" />
@@ -646,12 +666,12 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
       <td className="mono nowrap" title={cleanText(t.digest, 200)}>
         <Untrusted value={shortDigest(t.digest)} max={12} empty="-" />
       </td>
-      <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
-      <td className="nowrap" title={formatTime(t.pulled_at)}>
-        {formatAge(t.pulled_at) || <span className="muted">-</span>}
+      <SizeCell t={t} />
+      <td>
+        <Ago value={t.pulled_at} />
       </td>
       <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
-      <td>
+      <td className="actions-cell">
         <div className="actions">
           <RemoveButton t={t} offline={offline} onRemove={onRemove} />
         </div>

@@ -78,7 +78,7 @@ func TestTemplates(t *testing.T) {
 	h.goldenSub("form")
 	h.typeText("alpine:3.21")
 	h.press("enter")
-	h.waitText("Pulling alpine:3.21: step ")
+	h.waitText("Pulling alpine:3.21: downloading layer ")
 	h.waitText("1 pull runs.")
 	h.setOpPolls(0)
 	h.waitText("Pulled alpine:3.21 (sha256:abababababab, 1.0 MiB).")
@@ -91,6 +91,20 @@ func TestTemplates(t *testing.T) {
 	h.waitFor("the new template in the list", func(m *model) bool { return templatesTabOf(m).total == 2 })
 	if strings.Contains(h.frame(), "Pulling") {
 		t.Errorf("the pull still shows:\n%s", h.frame())
+	}
+}
+
+// TestTemplateSharedSize checks the texts for a template that shares disk
+// space with other templates: a removal frees only its own part.
+func TestTemplateSharedSize(t *testing.T) {
+	const mib = int64(1) << 20
+	tp := api.Template{Id: "0123456789ab", Ref: "example.com/a:1", DiskBytes: ptr(800 * mib), SharedBytes: ptr(700 * mib)}
+	tab := &templatesTab{e: &env{}}
+	if got, want := strings.Join(tab.removePrompt(tp).lines, " "), "frees 100.0 MiB. It keeps 700.0 MiB that other templates also use."; !strings.Contains(got, want) {
+		t.Errorf("the question %q, want %q", got, want)
+	}
+	if got, want := strings.Join(tab.detailLines(tp, 100), "\n"), "800.0 MiB, of which other templates share 700.0 MiB"; !strings.Contains(got, want) {
+		t.Errorf("the details %q, want %q", got, want)
 	}
 }
 
@@ -129,7 +143,7 @@ func TestTemplateOps(t *testing.T) {
 	h.waitText("Pulling alpine:3: started")
 	h.waitText("Pulling alpine:edge: started")
 	h.press("r")
-	h.waitText("Pulling alpine:3: step 1")
+	h.waitText("Pulling alpine:3: downloading layer 2/2 (32 B)")
 	h.waitFor("the lost operation goes away", func(m *model) bool {
 		ops := templatesTabOf(m).ops
 		return len(ops) == 1 && ops[0].id == "op-slow"

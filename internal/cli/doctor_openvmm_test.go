@@ -68,6 +68,10 @@ func TestDoctorWindows(t *testing.T) {
 		"appcontainer":    "off: a restricted token and a job object restrict the helper of a sandbox",
 	}, "helper-jail")}
 	h.srv.Unlock()
+	sock := h.srv.Socket
+	if name, ok := strings.CutPrefix(h.srv.Host(), "npipe:////./pipe/"); ok {
+		sock = `\\.\pipe\` + name
+	}
 	h.mustRun(0, "doctor")
 	for _, want := range []string{
 		"info  host",
@@ -76,7 +80,7 @@ func TestDoctorWindows(t *testing.T) {
 		"ok    git              /usr/bin/git (git version 2.52.0.windows.1)",
 		"ok    git helper       /usr/bin/git-remote-sandpit, a copy of /usr/bin/sandpit",
 		"ok    daemon           version 0.1.0-fake",
-		"ok    pipe             " + h.srv.Socket + "; the daemon runs as this user (SID " + sid + ")",
+		"ok    pipe             " + sock + "; the daemon runs as this user (SID " + sid + ")",
 		"warn  backend openvmm  available; these features work only partly: helper-jail",
 		"Hint: AppContainer: off: a restricted token and a job object restrict the helper of a sandbox.",
 		`ok    openvmm          C:\Program Files\Sandpit\bin\openvmm.exe (openvmm 0.5.0)`,

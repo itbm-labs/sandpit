@@ -18,11 +18,12 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 )
 
-// Defaults of Options.
-const (
-	defaultTimeout    = 30 * time.Second
-	defaultMaxPending = 5
-)
+// defaultTimeout is the default of Options.Timeout.
+const defaultTimeout = 30 * time.Second
+
+// DefaultMaxPending is the default of Options.MaxPendingPerSandbox. The
+// daemon uses it. The desktop app tells the user when a sandbox reaches it.
+const DefaultMaxPending = 5
 
 // maxProcessText limits each text field of untrusted data from the guest:
 // the process data, the signature data and the host of a browser
@@ -79,7 +80,7 @@ type entry struct {
 
 func newManager(opts Options) *Manager {
 	if opts.MaxPendingPerSandbox <= 0 {
-		opts.MaxPendingPerSandbox = defaultMaxPending
+		opts.MaxPendingPerSandbox = DefaultMaxPending
 	}
 	return &Manager{impl: &manager{
 		opts:       opts,
@@ -135,12 +136,8 @@ func (m *manager) ask(ctx context.Context, req Request) (policy.Action, string) 
 			m.mu.Unlock()
 			return policy.Deny, policy.RuleApprovalDenied
 		}
-		p := copyPending(e.p)
-		m.mu.Unlock()
-		m.publish(events.TypeApprovalRequested, p)
-	} else {
-		m.mu.Unlock()
 	}
+	m.mu.Unlock()
 
 	select {
 	case <-e.done:
@@ -181,9 +178,7 @@ func (m *manager) askAlone(ctx context.Context, req Request) (bool, string, erro
 		m.mu.Unlock()
 		return false, ScopeOnce, err
 	}
-	p := copyPending(e.p)
 	m.mu.Unlock()
-	m.publish(events.TypeApprovalRequested, p)
 
 	select {
 	case <-e.done:
@@ -193,14 +188,12 @@ func (m *manager) askAlone(ctx context.Context, req Request) (bool, string, erro
 		// joins it. So it ends with the caller.
 		m.mu.Lock()
 		ok := m.finish(e, policy.Deny, "", StateExpired)
-		p := copyPending(e.p)
 		m.mu.Unlock()
 		if !ok {
 			// An answer came first. Keep it, so that a "sandbox" answer
 			// still gives a grant.
 			return signResult(e)
 		}
-		m.publish(events.TypeApprovalResolved, p)
 		return false, ScopeOnce, ctx.Err()
 	}
 }
@@ -214,8 +207,9 @@ func signResult(e *entry) (bool, string, error) {
 	return true, e.scope, nil
 }
 
-// newEntry makes and registers an approval. The caller holds m.mu. An empty
-// key registers an approval that no request joins.
+// newEntry makes and registers an approval, and publishes its event. The
+// caller holds m.mu. An empty key registers an approval that no request
+// joins.
 func (m *manager) newEntry(req Request, key string) (*entry, error) {
 	id, err := m.newID()
 	if err != nil {
@@ -260,6 +254,7 @@ func (m *manager) newEntry(req Request, key string) (*entry, error) {
 	}
 	m.perSandbox[req.Sandbox]++
 	e.timer = time.AfterFunc(d, func() { m.expire(e) })
+	m.publish(events.TypeApprovalRequested, e.p)
 	return e, nil
 }
 
@@ -351,8 +346,9 @@ func cleanText(s string) string {
 	}, s)
 }
 
-// finish removes an approval and gives its result to all callers. The
-// caller holds m.mu. It returns false when the approval is already done.
+// finish removes an approval, publishes the event of its result, and gives
+// the result to all callers. The caller holds m.mu, and has set the scope
+// and the reject list. It returns false when the approval is already done.
 func (m *manager) finish(e *entry, action policy.Action, ruleID, st string) bool {
 	if m.byID[e.p.ID] != e {
 		return false
@@ -367,18 +363,15 @@ func (m *manager) finish(e *entry, action policy.Action, ruleID, st string) bool
 	e.timer.Stop()
 	e.p.State = st
 	e.action, e.ruleID = action, ruleID
+	m.publish(events.TypeApprovalResolved, e.p)
 	close(e.done)
 	return true
 }
 
 func (m *manager) expire(e *entry) {
 	m.mu.Lock()
-	ok := m.finish(e, policy.Deny, policy.RuleApprovalTimeout, StateExpired)
-	p := e.p
-	m.mu.Unlock()
-	if ok {
-		m.publish(events.TypeApprovalResolved, p)
-	}
+	defer m.mu.Unlock()
+	m.finish(e, policy.Deny, policy.RuleApprovalTimeout, StateExpired)
 }
 
 // denyReason is the text for a rule ID of ask. See Manager.DenyReason.
@@ -446,30 +439,18 @@ func (m *manager) answer(id string, a Answer) (Pending, error) {
 	// The lock is held while the rule is added, so that the timeout or
 	// another answer cannot finish the approval at the same time.
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	e := m.byID[id]
 	if e == nil {
-		m.mu.Unlock()
 		return Pending{}, ErrNotFound
 	}
 	if e.p.Kind == KindKit {
 		// A kit approval takes the scope once or always, and adds no rule.
 		// AnswerKit takes a reject list.
-		p, err := m.answerKitAlone(e, a.Decision, scope)
-		m.mu.Unlock()
-		if err != nil {
-			return Pending{}, err
-		}
-		m.publish(events.TypeApprovalResolved, p)
-		return p, nil
+		return m.answerKitAlone(e, a.Decision, scope)
 	}
 	if e.p.Kind == KindSSHSign || e.p.Kind == KindBrowser {
-		p, err := m.answerSignature(e, a.Decision, scope)
-		m.mu.Unlock()
-		if err != nil {
-			return Pending{}, err
-		}
-		m.publish(events.TypeApprovalResolved, p)
-		return p, nil
+		return m.answerSignature(e, a.Decision, scope)
 	}
 	action, ruleID, st := policy.Deny, policy.RuleApprovalDenied, StateDenied
 	if a.Decision == policy.Allow {
@@ -477,17 +458,13 @@ func (m *manager) answer(id string, a Answer) (Pending, error) {
 		if scope != ScopeOnce {
 			r, err := m.addRule(e.p, scope)
 			if err != nil {
-				m.mu.Unlock()
 				return Pending{}, err
 			}
 			ruleID = r.ID
 		}
 	}
 	m.finish(e, action, ruleID, st)
-	p := copyPending(e.p)
-	m.mu.Unlock()
-	m.publish(events.TypeApprovalResolved, p)
-	return p, nil
+	return copyPending(e.p), nil
 }
 
 // answerSignature answers a signature or browser approval. The caller
@@ -553,6 +530,10 @@ func hostPattern(p Pending) string {
 	return net.JoinHostPort(host, strconv.Itoa(int(p.Port)))
 }
 
+// publish publishes an event of an approval. The caller holds m.mu, so that
+// the event of a request always comes before the event of its result: an
+// answer can come as soon as the list has the approval. Publish of the bus
+// does not block and calls no other code.
 func (m *manager) publish(typ string, p Pending) {
 	if m.opts.Bus == nil {
 		return

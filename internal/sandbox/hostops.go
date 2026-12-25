@@ -4,12 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sort"
-	"strings"
-	"sync"
 
 	"github.com/itbm-labs/sandpit/internal/oauth"
-	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
@@ -24,18 +20,20 @@ import (
 // each change of state sends an operation event, and Close cancels it.
 //
 // CancelOperation cancels an operation that has not ended, when its kind
-// is in cancelKinds: all host kinds except OpRecreate, and OpCreate. The
-// context of the operation then ends with the cause errOpCancelled. When
-// the work returns an error, the operation ends in the state failed, with
-// the code CodeConflict and the message "the operation was cancelled". When
-// the work completes in spite of the cancel, for example a login that saves
-// its record at that moment, the operation succeeds.
+// is in cancelKinds: all host kinds except OpRecreate, and OpCreate,
+// OpAgentUpdate, OpTemplatePull and OpTemplatePush. The context of the operation then ends
+// with the cause errOpCancelled. When the work returns an error, the
+// operation ends in the state failed, with the code CodeConflict and the
+// message "the operation was cancelled". When the work completes in spite of
+// the cancel, for example a login that saves its record at that moment, the
+// operation succeeds.
 //
 // A cancelled create removes the new sandbox (runCreate). When the create
 // found a sandbox that exists, the cancel stops only the start (runReuse).
 //
-// After an OAuth login on the host, PushOAuthFiles sends the new agent
-// files to the sandboxes that use the login.
+// After an OAuth login on the host, PushCredential gives the login to the
+// sandboxes that use it (credpush.go), and SetOperationSandboxes puts the
+// result in the operation.
 
 // errOpCancelled is the cause of the context of a cancelled operation. Its
 // text is the error message of the operation.
@@ -65,28 +63,33 @@ var hostKinds = map[string]bool{
 
 // cancelKinds are the kinds of the operations that CancelOperation
 // cancels. A recreate cannot be cancelled: it removes the old sandbox
-// before it makes the new one.
+// before it makes the new one. The cancel of a template pull stops the
+// download, unless another operation pulls the same template.
 var cancelKinds = map[string]bool{
 	OpCreate:         true,
 	OpSecretLogin:    true,
+	OpTemplatePull:   true,
 	OpTemplateSave:   true,
+	OpTemplatePush:   true,
 	OpSandboxImport:  true,
 	OpTemplateImport: true,
 	OpKitPull:        true,
 	OpMCPLogin:       true,
+	OpAgentUpdate:    true,
 }
 
 // cancelHint is the hint of the error for an operation that cannot be
 // cancelled.
-const cancelHint = "Only a create (" + OpCreate + "), an OAuth login (secret.login or mcp.login), a template save (template.save), " +
-	"an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled."
+const cancelHint = "Only a create (" + OpCreate + "), an OAuth login (secret.login or mcp.login), a template pull, save or push " +
+	"(template.pull, template.save or template.push), an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent " +
+	"update (agent.update) can be cancelled."
 
 // loginKinds are the kinds of the operations that SetOperationLogin
 // accepts.
 var loginKinds = map[string]bool{OpSecretLogin: true, OpMCPLogin: true}
 
-// maxPushes is the largest number of sandboxes that PushOAuthFiles sends
-// the agent files to at the same time.
+// maxPushes is the largest number of sandboxes that PushCredential works on
+// at the same time.
 const maxPushes = 8
 
 // RunHostOp starts a host operation and returns its first state. kind is
@@ -111,10 +114,10 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 // CancelOperation cancels an operation that has not ended, and returns its
 // state. The operation ends soon after: see RunHostOp. Only an operation
 // of a kind of cancelKinds can be cancelled: OpCreate, OpSecretLogin,
-// OpMCPLogin, OpTemplateSave, OpSandboxImport, OpTemplateImport or
-// OpKitPull. A cancelled create removes the new sandbox. A cancelled
-// template save stops the export, and the template store removes the part
-// of the layer that it wrote.
+// OpMCPLogin, OpTemplatePull, OpTemplateSave, OpTemplatePush,
+// OpSandboxImport, OpTemplateImport, OpKitPull or OpAgentUpdate. A cancelled create removes
+// the new sandbox. A cancelled template save stops the export, and the
+// template store removes the part of the layer that it wrote.
 //
 // The error codes: CodeNotFound for an unknown operation; CodeConflict for
 // an operation that has ended, and for an operation of another kind.
@@ -134,21 +137,13 @@ func (m *Manager) SetOperationLogin(id string, l *oauth.HostLogin) error {
 	return m.impl.setOperationLogin(id, l)
 }
 
-// PushOAuthFiles sends the agent files of the OAuth adapter to the
-// sandboxes that use the OAuth login of the credential service in the
-// secret scope, for example after a login on the host:
+// SetOperationSandboxes sets the running sandboxes that got the login of an
+// operation of the kind OpSecretLogin that has not ended, with what each of
+// them needs (PushCredential). The operation keeps a copy of list.
 //
-//   - For the global scope: each sandbox whose agent adapter uses the
-//     service, except a sandbox whose own secret scope has a secret for
-//     the service, because that secret wins over the global one.
-//   - For the scope of a sandbox: only the sandbox with that name.
-//
-// It sends the files to the sandboxes that run or start: a push waits
-// while another operation of the sandbox runs (see PushAgentFiles). A
-// stopped sandbox gets the files at its next start. PushOAuthFiles returns
-// the errors of the pushes, joined. Each error names its sandbox.
-func (m *Manager) PushOAuthFiles(ctx context.Context, scope, service string) error {
-	return m.impl.pushOAuthFiles(ctx, scope, service)
+// The error codes are the codes of SetOperationLogin.
+func (m *Manager) SetOperationSandboxes(id string, list []CredentialSandbox) error {
+	return m.impl.setOperationSandboxes(id, list)
 }
 
 func (m *manager) runHostOp(kind, target string, fn func(context.Context, *Operation) error) (*Operation, error) {
@@ -192,6 +187,17 @@ func (m *manager) setOperationLogin(id string, l *oauth.HostLogin) error {
 	if l == nil {
 		return errInvalid("", "the login of operation %s is not set", quoteKey(id))
 	}
+	c := *l
+	return m.changeLogin(id, func(op *Operation) { op.Login = &c })
+}
+
+func (m *manager) setOperationSandboxes(id string, list []CredentialSandbox) error {
+	c := slices.Clone(list)
+	return m.changeLogin(id, func(op *Operation) { op.Sandboxes = c })
+}
+
+// changeLogin changes an operation of an OAuth login that has not ended.
+func (m *manager) changeLogin(id string, change func(op *Operation)) error {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	op := m.ops[id]
@@ -203,76 +209,9 @@ func (m *manager) setOperationLogin(id string, l *oauth.HostLogin) error {
 	case !op.FinishedAt.IsZero():
 		return newError(CodeConflict, "", "operation %s has ended", op.ID)
 	}
-	c := *l
-	op.Login = &c
+	change(op)
+	m.opChangedLocked(op, true)
 	return nil
-}
-
-func (m *manager) pushOAuthFiles(ctx context.Context, scope, service string) error {
-	if m.oauth == nil {
-		return nil
-	}
-	account, _ := secrets.ScopeAccount(scope)
-	m.mu.Lock()
-	var targets []*entry
-	for _, e := range m.byID {
-		switch {
-		case e.gone:
-			continue
-		case account != "" && e.sb.Accounts[service] != account:
-			continue
-		case account == "" && scope != secrets.ScopeGlobal && e.sb.Name != scope:
-			continue
-		case scope == secrets.ScopeGlobal && e.sb.Accounts[service] != "":
-			continue
-		case e.sb.State != StateRunning && e.sb.State != StateStarting:
-			continue
-		}
-		if ag, ok := oauthAdapter(e.sb); ok && ag.OAuth.Service == service {
-			targets = append(targets, e)
-		}
-	}
-	m.mu.Unlock()
-	if (scope == secrets.ScopeGlobal || account != "") && m.sec != nil {
-		targets = slices.DeleteFunc(targets, func(e *entry) bool {
-			name := m.entryName(e)
-			v, err := m.sec.Get(name, service)
-			defer clear(v)
-			return err == nil && len(v) > 0
-		})
-	}
-	sort.Slice(targets, func(i, j int) bool { return m.entryName(targets[i]) < m.entryName(targets[j]) })
-	errs := make([]error, len(targets))
-	sem := make(chan struct{}, maxPushes)
-	var wg sync.WaitGroup
-	for i, e := range targets {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			name := m.entryName(e)
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				errs[i] = pushError(name, asError(ctx.Err(), CodeUnavailable))
-				return
-			}
-			defer func() { <-sem }()
-			if err := m.pushAgentFiles(ctx, e); err != nil {
-				errs[i] = pushError(name, err)
-			}
-		}()
-	}
-	wg.Wait()
-	return errors.Join(errs...)
-}
-
-// pushError makes sure that the error of a push names its sandbox.
-func pushError(name string, err error) error {
-	if strings.Contains(err.Error(), name) {
-		return err
-	}
-	xerr := asError(err, CodeUnavailable)
-	return newError(xerr.Code, xerr.Hint, "sandbox %s did not get the agent files: %s", name, xerr.Message)
 }
 
 // entryName returns the name of the sandbox of an entry.

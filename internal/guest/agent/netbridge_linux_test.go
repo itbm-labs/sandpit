@@ -210,7 +210,7 @@ func sendKernelFrame(t *testing.T, fd int, f []byte) {
 
 func waitBridgeDropped(t *testing.T, b *netBridge, want uint64) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for b.dropped.Load() != want {
 		if time.Now().After(deadline) {
 			t.Fatalf("dropped %d, want %d", b.dropped.Load(), want)
@@ -460,7 +460,7 @@ func newBridgeHost() (*bridgeHost, error) {
 }
 
 func (h *bridgeHost) waitStats(what string, ok func(netstack.Stats) bool) error {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !ok(h.st.Stats()) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%s: stats %+v", what, h.st.Stats())

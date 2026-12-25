@@ -3,8 +3,9 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { api, ApprovalItem, doctor, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
+import type { AgentChoice, Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update, UsagePoint } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
+import { demoReview } from "./review.ts";
 import type { RFBInput } from "./rfb.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
@@ -18,6 +19,8 @@ export interface MockState {
   daemonUp: boolean;
   socket: string;
   sandboxes: api.Sandbox[];
+  /** agents are the agents of the daemon (SandboxService.Agents). */
+  agents: AgentChoice[];
   /** cpu is the CPU use in percent of each running sandbox. */
   cpu: Record<string, number>;
   operations: api.Operation[];
@@ -35,6 +38,15 @@ export interface MockState {
   templates: api.Template[];
   info: api.SystemInfo;
   settings: api.DaemonSettings;
+  /** computer is what the app knows about the computer (AppService.Computer). */
+  computer: Computer;
+  /** recentFolders are the folders of the last new sandboxes of the app. */
+  recentFolders: string[];
+  /**
+   * folders sets what AppService.CheckFolder tells about a folder. A folder
+   * with no entry is the top folder of a Git repository.
+   */
+  folders: Record<string, Partial<Folder>>;
   service: { kind: string; installed: boolean; enabled: boolean; running: boolean; path?: string; detail?: string };
   logLines: logs.Line[];
   doctor: doctor.Check[];
@@ -42,9 +54,18 @@ export interface MockState {
   prefsPath: string;
   builds: Array<{ info: BuildInfoLike; lines: string[] }>;
   diffs: Record<string, api.ReviewDiff>;
-  patches: Record<string, string>;
+  /** patches are the patches of each sandbox in review mode, by sandbox ID and then by path. */
+  patches: Record<string, Record<string, string>>;
   ports: Record<string, api.Port[]>;
-  execs: Record<string, { sandbox: string; kind: string }>;
+  /** conversation tells that the agents have an earlier conversation (TerminalService.Continue). */
+  conversation: boolean;
+  /** usage are the samples of SandboxService.Usage, by sandbox ID. */
+  usage: Record<string, UsagePoint[]>;
+  /** opened are the published ports that the user opened in the browser, as "ID host:port". */
+  opened: string[];
+  /** clipboard is the text that TerminalService.Paste gives. "" is a cancel. */
+  clipboard: string;
+  execs: Record<string, { sandbox: string; kind: string; number?: number; ended?: boolean }>;
   /** displays are the open display sessions (DisplayService.Open), by session ID. */
   displays: Record<string, { sandbox: string; claimed: boolean }>;
   /**
@@ -108,9 +129,48 @@ export interface MockState {
    * no entry cannot list its keys, as 1password.
    */
   helperKeys: Record<string, api.SecretHelperKey[]>;
+  /** jobs are the jobs of the app (JobService.List). */
+  jobs: Job[];
+  /** jobRequests are the create requests of the jobs that make a sandbox, by job ID. */
+  jobRequests: Record<string, { req: api.SandboxCreate; network: string }>;
+  /**
+   * jobError makes the next job fail in a phase, or in its last phase when
+   * it does not have the phase. The job then removes jobError.
+   */
+  jobError: { phase: "download" | "build" | "create"; code: string; message: string; hint: string } | null;
+  /** jobHold keeps each job in the middle of this phase until it changes or the user cancels the job. */
+  jobHold: "" | "download" | "build" | "create";
+  /** daemonStart is the last start of the daemon by the app (SystemService.State). */
+  daemonStart: DaemonStart;
+  /** startError makes each start of the daemon fail. */
+  startError: { code: string; message: string; hint: string } | null;
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
+}
+
+/** baseImage is the base image of the official agent templates. The shell uses it. */
+export const baseImage = "ghcr.io/itbm-labs/sandpit/base:1";
+
+/** officialNames are the names of the official agent templates, by agent. */
+export const officialNames: Readonly<Record<string, string>> = {
+  claude: "claude-code",
+  codex: "codex",
+  gemini: "gemini",
+  copilot: "copilot",
+  opencode: "opencode",
+  kiro: "kiro",
+  "docker-agent": "docker-agent",
+};
+
+/** officialRef returns the reference of an official agent template, as this version of Sandpit builds it. */
+export function officialRef(name: string): string {
+  return `sandpit.invalid/${name}:3f1c9a7be204`;
+}
+
+/** agentRef returns the reference of the template that a new sandbox of an agent uses. */
+export function agentRef(agent: string): string {
+  return Object.hasOwn(officialNames, agent) ? officialRef(officialNames[agent]) : baseImage;
 }
 
 /** mcpServer returns an MCP server definition with the defaults of the daemon. */
@@ -215,6 +275,12 @@ export interface BuildInfoLike {
 const GiB = 1024 * 1024 * 1024;
 const MiB = 1024 * 1024;
 
+// shared returns the disk space of a template that shares its base image
+// with the other templates.
+function shared(gib: number) {
+  return { disk_bytes: Math.round(gib * GiB), shared_bytes: 500 * MiB, shares: [{ id: "base", bytes: 500 * MiB }] };
+}
+
 function iso(now: number, minutesAgo: number): string {
   return new Date(now - minutesAgo * 60_000).toISOString();
 }
@@ -308,9 +374,23 @@ function sandbox(now: number, s: Partial<api.Sandbox> & Pick<api.Sandbox, "id" |
     resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB },
     started_at: iso(now, 42),
     state: "running" as api.SandboxState,
-    template: { ref: `ghcr.io/itbm-labs/sandpit-templates/${s.agent}:latest` },
+    template: { ref: agentRef(s.agent) },
     ...s,
   };
+}
+
+/** demoUsage returns 20 minutes of samples that end near the given values. */
+function demoUsage(now: number, cpu: number, memory: number): UsagePoint[] {
+  const n = 240;
+  return Array.from({ length: n }, (_, i) => {
+    const wave = Math.sin(i / 9) * 0.35 + Math.sin(i / 3.7) * 0.2;
+    return {
+      time: now - (n - 1 - i) * 5000,
+      cpu_percent: Math.max(0.4, Math.min(100, cpu * (1 + wave * (1 - i / n)))),
+      memory_bytes: Math.round(memory * (0.55 + (0.45 * i) / (n - 1) + Math.sin(i / 14) * 0.02 * (1 - i / n))),
+      disk_bytes: Math.round((3.1 + (0.4 * i) / n) * GiB),
+    };
+  });
 }
 
 /** demoState returns the state of the scenario "demo". */
@@ -334,7 +414,7 @@ export function demoState(now: number): MockState {
       backend: "libkrun",
       workspace: "/home/dev/src/webapp",
       mode: "review" as api.WorkspaceMode,
-      review: { pending: 7, checked_at: iso(now, 2) },
+      review: { pending: 6, files: 5, checked_at: iso(now, 2) },
       memory_usage_bytes: Math.round(2.1 * GiB),
       cpu_usage_ns: 1_920_000_000_000,
       started_at: iso(now, 95),
@@ -345,7 +425,19 @@ export function demoState(now: number): MockState {
       agent: "gemini",
       workspace: "/home/dev/src/docs",
       mode: "clone" as api.WorkspaceMode,
-      clone: { path: "/workspace", ready: true, remote: "sandpit-gemini-docs", source: "/home/dev/src/docs" },
+      clone: {
+        path: "/workspace",
+        ready: true,
+        remote: "sandpit-gemini-docs",
+        source: "/home/dev/src/docs",
+        origin: "https://github.com/acme/docs.git",
+        checked_at: iso(now, 12),
+        unchecked: false,
+        unfetched_commits: 0,
+        unmerged_commits: 2,
+        uncommitted_files: 1,
+        stashes: 0,
+      },
       state: "stopped" as api.SandboxState,
       started_at: null,
     }),
@@ -361,11 +453,16 @@ export function demoState(now: number): MockState {
       resources: { cpus: 2, memory_bytes: 2 * GiB },
     }),
   ];
+  const review = demoReview("codex-webapp", "/home/dev/src/webapp");
   return {
     scenario: "demo",
     daemonUp: true,
     socket: "unix:///run/user/1000/sandpit/sandpitd.sock",
     sandboxes,
+    agents: [
+      { name: "claude", description: "Claude Code", own: false, changed: false, error: "" },
+      { name: "acme", description: "The agent of the Acme team", own: true, changed: false, error: "" },
+    ],
     cpu: { "sb-7f3a9c": 23.4, "sb-2b81d0": 61.0 },
     operations: [],
     policy: {
@@ -382,8 +479,8 @@ export function demoState(now: number): MockState {
       { id: "rule-5", kind: "network" as api.RuleKind, decision: "allow" as api.RuleDecision, hosts: ["pypi.org"], sandbox: "sb-7f3a9c", source: "approval" as api.PolicyRuleSource },
     ],
     records: [
-      { time: iso(now, 1), sandbox: "sb-7f3a9c", host: "api.anthropic.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "intercepted" as api.PathType, rule_id: "rule-1", method: "POST", path: "/v1/messages", status: 200 },
-      { time: iso(now, 2), sandbox: "sb-7f3a9c", host: "github.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-2" },
+      { time: iso(now, 1), sandbox: "sb-7f3a9c", host: "api.anthropic.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "intercepted" as api.PathType, rule_id: "rule-1", method: "POST", path: "/v1/messages", status: 200, bytes_sent: 48_200, bytes_received: 212_000 },
+      { time: iso(now, 2), sandbox: "sb-7f3a9c", host: "github.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-2", bytes_sent: 9_100, bytes_received: 3_400_000 },
       { time: iso(now, 3), sandbox: "sb-2b81d0", host: "telemetry.example.com", port: 443, decision: "deny" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-4", reason: "a rule denies the host" },
       { time: iso(now, 4), sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, decision: "deny" as api.NetworkRecordDecision, path_type: "tcp" as api.PathType, rule_id: "builtin:default", reason: "no rule allows the address" },
       {
@@ -478,9 +575,9 @@ export function demoState(now: number): MockState {
       { name: "github", env: ["GH_TOKEN", "GITHUB_TOKEN"], hosts: ["api.github.com", "github.com"], available: true },
     ],
     templates: [
-      { id: "tpl-1", ref: "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest", digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },
-      { id: "tpl-2", ref: "ghcr.io/itbm-labs/sandpit-templates/codex:latest", digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB) },
-      { id: "tpl-3", ref: "ghcr.io/itbm-labs/sandpit-templates/shell:latest", digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB },
+      { id: "tpl-1", ref: agentRef("claude"), digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB), ...shared(1.6) },
+      { id: "tpl-2", ref: agentRef("codex"), digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB), ...shared(1.5) },
+      { id: "tpl-3", ref: baseImage, digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB, ...shared(0.9) },
     ],
     info: {
       version: "0.3.0",
@@ -495,6 +592,7 @@ export function demoState(now: number): MockState {
         { name: "vz", kind: "microvm" as api.BackendInfoKind, available: false, reason: "vz runs only on macOS" },
       ],
       default_backend: "gvisor",
+      features: ["official-templates", "agent-versions", "base-templates", "agent-run", "sensitive-folders", "agent-config"],
       paths: { daemon_log: "/home/dev/.local/state/sandpit/sandpitd.log", config: "/home/dev/.config/sandpit" },
       preset: "balanced" as api.Preset,
       approvals: { enabled: true, timeout_seconds: 60 },
@@ -503,7 +601,19 @@ export function demoState(now: number): MockState {
       sandboxes_running: 2,
       api_address: "unix:///run/user/1000/sandpit/sandpitd.sock",
       mcp: { gateway: true, servers: 5 },
+      ssh_agent: {
+        available: true,
+        socket: "/run/user/1000/ssh-agent.sock",
+        source: "SSH_AUTH_SOCK",
+        keys: [
+          { fingerprint: "SHA256:q2b7Xh0dT1", type: "ssh-ed25519", comment: "dev@laptop" },
+          { fingerprint: "SHA256:Zk81mNw4Rs", type: "ecdsa-sha2-nistp256", comment: "deploy" },
+        ],
+      },
     },
+    computer: { host: "", cpus: 8 },
+    recentFolders: ["/home/dev/src/new-project"],
+    folders: { "/home/dev": { home: true, repo: "" }, "/home/dev/docs": { repo: "" }, "/home/dev/src/webapp/web": { repo: "/home/dev/src/webapp" } },
     settings: { backend: "auto", file: "/home/dev/.config/sandpit/settings.yaml", resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB } },
     service: { kind: "systemd", installed: true, enabled: true, running: true, path: "/home/dev/.config/systemd/user/sandpitd.service" },
     logLines: [
@@ -518,37 +628,19 @@ export function demoState(now: number): MockState {
       { name: "kvm", status: "warn", message: "/dev/kvm is not available.", hint: "Turn on virtualisation in the firmware settings." },
       { name: "ssh-agent", status: "info", message: "The SSH agent has 1 key.", keys: [{ fingerprint: "SHA256:q2b7Xh0dT1", type: "ssh-ed25519", comment: "dev@laptop" }] },
     ],
-    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true },
+    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true, start_daemon: true, theme: "system" },
     prefsPath: "/home/dev/.config/sandpit/desktop.yaml",
     builds: [],
-    diffs: {
-      "sb-2b81d0": {
-        sandbox: "sb-2b81d0",
-        workspace: "/home/dev/src/webapp",
-        changes: [
-          { path: "src/app.ts", kind: "modified" as api.ReviewChangeKind, lines_added: 12, lines_deleted: 3, old_digest: "sha256:aa01", new_digest: "sha256:bb02" },
-          { path: "src/new-feature.ts", kind: "added" as api.ReviewChangeKind, lines_added: 40, lines_deleted: 0, new_digest: "sha256:cc03" },
-          { path: "old/legacy.js", kind: "deleted" as api.ReviewChangeKind, lines_added: 0, lines_deleted: 88, old_digest: "sha256:dd04" },
-        ],
-        totals: { files: 3, added: 1, modified: 1, deleted: 1, type_changed: 0, conflicts: 0, refused: 0, lines_added: 52, lines_deleted: 91 },
-      },
-    },
-    patches: {
-      "sb-2b81d0": [
-        "--- a/src/app.ts",
-        "+++ b/src/app.ts",
-        "@@ -1,3 +1,4 @@",
-        " import { start } from './start';",
-        "-start();",
-        "+const port = 8080;",
-        "+start(port);",
-        "",
-      ].join("\n"),
-    },
+    diffs: { "sb-2b81d0": review.diff },
+    patches: { "sb-2b81d0": review.patches },
     ports: {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
+    usage: { "sb-7f3a9c": demoUsage(now, 23.4, 1.4 * GiB), "sb-2b81d0": demoUsage(now, 61, 2.1 * GiB) },
+    opened: [],
+    clipboard: "npm test",
     execs: {},
+    conversation: false,
     displays: {},
     displayState: {},
     displayInput: { keys: [], clicks: [], cutText: 0 },
@@ -611,7 +703,7 @@ export function demoState(now: number): MockState {
       {
         id: "grant-1",
         key: "ghcr.io/acme/kits/docker:2+ghcr.io/acme/kits/node-tools:1.4",
-        identity: "ghcr.io/acme/kits/node-tools:1.4 + ghcr.io/acme/kits/docker:2",
+        identity: `ghcr.io/acme/kits/docker@sha256:${"a91f03d4c2b7".padEnd(64, "0")} + ghcr.io/acme/kits/node-tools@sha256:${"4b8e2f1c9a7d".padEnd(64, "0")}`,
         approved_at: iso(now, 60 * 19),
         rejected: [kitType("port@1")],
         surface: ["network.runtime.allow: registry.npmjs.org:443", "privileged: true", "storage: /home/agent/.npm, /var/lib/docker"],
@@ -644,7 +736,7 @@ export function demoState(now: number): MockState {
     hostMounts: [
       {
         id: "hm-1",
-        identity: "ghcr.io/acme/kits/gh-cli:1",
+        identity: "ghcr.io/acme/kits/gh-cli",
         path: "/home/agent/.config/gh",
         host_path: "/home/dev/.local/share/sandpit/host-mounts/hm-1",
         in_use: false,
@@ -703,6 +795,12 @@ export function demoState(now: number): MockState {
     sinkHeaders: { otel: ["Authorization"] },
     plugins: demoPlugins(),
     ...demoHelpers(),
+    jobs: [],
+    jobRequests: {},
+    jobError: null,
+    jobHold: "",
+    daemonStart: { running: false },
+    startError: null,
     opDelay: 400,
     nextID: 100,
   };
@@ -843,11 +941,14 @@ export function orgState(now: number): MockState {
   return s;
 }
 
-/** emptyState returns the scenario "empty": a daemon with no sandboxes. */
+/** emptyState returns the scenario "empty": a new daemon with no sandboxes and no templates. */
 export function emptyState(now: number): MockState {
   const s = demoState(now);
   s.scenario = "empty";
   s.sandboxes = [];
+  s.templates = [];
+  s.secrets = [];
+  s.agents = [];
   s.cpu = {};
   s.approvals = [];
   s.queue.items = [];
@@ -891,6 +992,10 @@ export function downState(now: number): MockState {
 export function xssState(now: number): MockState {
   const s = demoState(now);
   s.scenario = "xss";
+  s.agents = [
+    { name: "acme", description: probeText, own: true, changed: false, error: "" },
+    { name: "broken", description: "", own: true, changed: false, error: probeText },
+  ];
   const [a, b, c, d] = s.sandboxes;
   Object.assign(a, { name: probes.img, agent: probes.iframe, workspace: "/home/dev/" + probes.bidi, backend: probes.script });
   Object.assign(b, { name: probes.bidi, agent: probes.svg, workspace: "/home/dev/" + probes.iframe, warnings: [probes.script] });
@@ -955,8 +1060,12 @@ export function xssState(now: number): MockState {
     { path: probes.img, kind: "added" as api.ReviewChangeKind, lines_added: 1, lines_deleted: 0 },
     { path: probes.bidi, kind: "modified" as api.ReviewChangeKind, lines_added: 2, lines_deleted: 1 },
   ];
-  s.patches[b.id] = `+++ b/x\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
+  const patch = `@@ -1,1 +1,4 @@ ${probes.img}\n-old\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
+  s.patches[b.id] = { [probes.img]: patch, [probes.bidi]: patch };
   s.info.version = probes.img;
+  s.info.ssh_agent = { available: true, keys: [{ fingerprint: probes.img, type: probes.svg, comment: probes.bidi }, { comment: probes.iframe }] };
+  s.recentFolders = ["/home/dev/" + probes.img, "/home/dev/" + probes.isolate];
+  s.folders["/home/dev/part"] = { repo: "/home/dev/" + probes.script };
   // The kits, grants and storage of kits, with the probes.
   for (const k of s.kits) {
     k.display_name = probes.img;

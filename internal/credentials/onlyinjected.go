@@ -253,7 +253,8 @@ const wsKeyPrefix = "openai-insecure-api-key."
 
 // ownKeys removes from r each credential that is not from the gateway: the
 // headers and the query parameters that carry a credential and have no
-// placeholder of the owners, the cookies of a login, and an API key in the
+// placeholder of the owners (also a sealed session token, see session.go),
+// the cookies of a login, and an API key in the
 // WebSocket subprotocols. removed tells that it removed one other than a
 // cookie: a client gets cookies also with no login. own tells that one of
 // them has none of the placeholders in known.
@@ -279,6 +280,9 @@ func ownKeys(r *http.Request, owners []value, known []string) (removed, own bool
 				if p != "" && (strings.Contains(s, p) || strings.Contains(basicAuth(s), p)) {
 					return true
 				}
+			}
+			if header == "authorization" && o.sealed(s) {
+				return true
 			}
 		}
 		return false

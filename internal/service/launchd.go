@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,8 +25,31 @@ func (m *launchdManager) plistPath() string {
 	return filepath.Join(m.o.HomeDir, "Library", "LaunchAgents", LaunchdLabel+".plist")
 }
 
-// domain is the launchd domain of the GUI session of the user.
-func (m *launchdManager) domain() string { return "gui/" + strconv.Itoa(m.o.UID) }
+// The launchd domains of a user. The first one is there while the user has
+// a graphical session (session type Aqua). The second one is there for each
+// user with processes, for example on a Mac that the user reaches only with
+// SSH. It takes only an agent with the session type Background.
+const (
+	launchdGUI  = "gui/"
+	launchdUser = "user/"
+)
+
+// domain is the launchd domain of the agent. Its property list tells the
+// session type. An agent that is not installed belongs to the graphical
+// session.
+func (m *launchdManager) domain() string {
+	d := launchdGUI
+	if data, err := os.ReadFile(m.plistPath()); err == nil && bytes.Contains(data, []byte(launchdBackground)) {
+		d = launchdUser
+	}
+	return d + strconv.Itoa(m.o.UID)
+}
+
+// hasGUI tells if the user has a graphical session.
+func (m *launchdManager) hasGUI(ctx context.Context) bool {
+	_, err := m.o.Run.Run(ctx, "launchctl", "print", launchdGUI+strconv.Itoa(m.o.UID))
+	return err == nil
+}
 
 // target names the agent in the launchd domain.
 func (m *launchdManager) target() string { return m.domain() + "/" + LaunchdLabel }
@@ -45,17 +69,27 @@ func (m *launchdManager) print(ctx context.Context) (out string, ok bool) {
 
 // Install writes the property list and enables the agent. When launchd
 // has the agent loaded already, it keeps the old property list until Stop
-// and Start (or the next login).
+// and Start (or the next login). When the user has no graphical session,
+// the agent gets the session type Background. A later Install in a graphical
+// session changes this.
 func (m *launchdManager) Install(ctx context.Context) error {
 	if m.o.privileged() {
 		return ErrRoot
 	}
-	data, err := LaunchdPlist(LaunchdLabel, m.o.DaemonPath, m.o.LogDir)
+	background := !m.hasGUI(ctx)
+	data, err := LaunchdPlist(LaunchdLabel, m.o.DaemonPath, m.o.LogDir, background)
 	if err != nil {
 		return err
 	}
 	if err := m.prepareLog(); err != nil {
 		return err
+	}
+	// An agent that runs in the other domain must not stay: two agents
+	// would start two daemons.
+	if m.installed() && strings.HasPrefix(m.domain(), launchdUser) != background {
+		if err := m.Stop(ctx); err != nil {
+			return err
+		}
 	}
 	if _, err := writeFile(m.plistPath(), data); err != nil {
 		return fmt.Errorf("write the launchd agent: %w", err)

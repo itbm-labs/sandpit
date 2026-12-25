@@ -73,6 +73,36 @@ func armed(t testing.TB, a *App, window, id string) {
 return true;`, id, id))
 }
 
+// buttonsInView checks that the user sees each button of the approval window
+// with no scrolling. With fit it also waits until the window has the height
+// of the request, so that nothing of the request is hidden.
+func buttonsInView(t testing.TB, a *App, fit bool) {
+	t.Helper()
+	if fit {
+		a.Eval(t, "approval", `await waitFor(() => {
+  const body = $(".approval-body");
+  return body && body.scrollHeight <= body.clientHeight;
+}, 10000, "the window with the height of the request");
+return true;`)
+	}
+	var out struct {
+		Hidden []string `json:"hidden"`
+		Count  int      `json:"count"`
+	}
+	a.EvalInto(t, "approval", `const all = $$("button", document);
+const hidden = all.filter((b) => {
+  const r = b.getBoundingClientRect();
+  return r.width === 0 || r.top < 0 || r.left < 0 || r.bottom > window.innerHeight || r.right > window.innerWidth;
+});
+return {
+  hidden: hidden.map((b) => norm(b.textContent) + " " + JSON.stringify(b.getBoundingClientRect()) + " in " + window.innerWidth + "x" + window.innerHeight),
+  count: all.length,
+};`, &out)
+	if len(out.Hidden) != 0 || out.Count == 0 {
+		t.Errorf("%d of %d buttons of the approval window are not in view: %q", len(out.Hidden), out.Count, out.Hidden)
+	}
+}
+
 // TestDesktopApproval checks the approvals of the app against the fake
 // daemon: the notification with its actions, the approval window, the
 // answers from the notification, the window and the Approvals view, and
@@ -101,6 +131,7 @@ func TestDesktopApproval(t *testing.T) {
 	a.WaitPage(t, "approval")
 	armed(t, a, "approval", "ap1")
 	var card struct {
+		Title   string `json:"title"`
 		Process string `json:"process"`
 		Host    string `json:"host"`
 		Bold    int    `json:"bold"`
@@ -108,11 +139,15 @@ func TestDesktopApproval(t *testing.T) {
 	}
 	a.EvalInto(t, "approval", `const card = $('[data-testid="approval-item"]');
 return {
+  title: norm($("h1", card).textContent),
   process: norm($('[data-testid="approval-process"]', card).textContent),
   host: norm($('[data-testid="approval-host"]', card).textContent),
   bold: $$("b", card).length,
   Buttons: $$("button", card).map((b) => norm(b.textContent)),
 };`, &card)
+	if want := nameClaude + " wants to connect to " + hostOf("ap1") + ":443"; card.Title != want {
+		t.Errorf("the window shows the headline %q, want %q", card.Title, want)
+	}
 	if card.Process != approvalCommand {
 		t.Errorf("the window shows the process %q, want %q", card.Process, approvalCommand)
 	}
@@ -127,6 +162,7 @@ return {
 			t.Errorf("the window has no button %q: %q", b, card.Buttons)
 		}
 	}
+	buttonsInView(t, a, true)
 	screenshot(t, a, "approval", "approval-window")
 
 	// 2. Allow once in the notification answers the approval. The
@@ -168,6 +204,9 @@ return {
 	addApproval(f, networkApproval("ap5", hostOf("ap5"), "cargo fetch"))
 	waitNotification(t, n, "ap5")
 	a.WaitWindow(t, "approval", true, 10*time.Second)
+	armed(t, a, "approval", "ap4")
+	a.Eval(t, "approval", `await waitFor(() => $('[data-testid="approval-deny-all"]'), 10000, "the button that denies both requests"); return true;`)
+	buttonsInView(t, a, false)
 	// The approval window is on top of the main window. Hide it for the
 	// screenshot of the main window.
 	_ = a.hook.Hide("approval")
@@ -180,4 +219,12 @@ return {
 	if _, ok := answer(f, "ap5"); ok {
 		t.Errorf("the app answered ap5")
 	}
+
+	// 6. One button answers all requests of a sandbox.
+	addApproval(f, networkApproval("ap6", hostOf("ap6"), "cargo build"))
+	armed(t, a, "main", "ap6")
+	a.Eval(t, "main", `await waitFor(() => $('[data-testid="approvals-deny-all"]:not(:disabled)'), 10000, "the button that denies all requests");
+return click($('[data-testid="approvals-deny-all"]'));`)
+	waitAnswer(t, f, "ap5", api.ApprovalAnswerDecisionDeny, api.ApprovalAnswerScopeOnce)
+	waitAnswer(t, f, "ap6", api.ApprovalAnswerDecisionDeny, api.ApprovalAnswerScopeOnce)
 }

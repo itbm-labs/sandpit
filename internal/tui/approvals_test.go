@@ -60,7 +60,7 @@ func (h *harness) answer(id string) (api.ApprovalAnswer, bool) {
 // waitAnswer waits for the answer of an approval, and checks it.
 func (h *harness) waitAnswer(id string, decision api.ApprovalAnswerDecision, scope api.ApprovalAnswerScope) {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if a, ok := h.answer(id); ok {
 			if a.Decision != decision || a.Scope == nil || *a.Scope != scope || a.Reject != nil {

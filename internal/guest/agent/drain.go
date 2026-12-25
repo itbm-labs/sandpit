@@ -4,6 +4,7 @@ package agent
 
 import (
 	"cmp"
+	"io"
 	"os"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,9 @@ const defaultPipeSize = 64 << 10
 // reads, and the progress of its reader (copyTo).
 type outPipe struct {
 	f *os.File
+	// r reads the output of f. It is f, or a joinReader for a terminal,
+	// which holds output for less time than drainPoll.
+	r io.Reader
 	// moved counts the bytes that the reader gave to the client.
 	moved atomic.Int64
 	// busy is true while the reader gives a chunk to the client.
@@ -32,7 +36,7 @@ type outPipe struct {
 }
 
 func newOutPipe(f *os.File) *outPipe {
-	return &outPipe{f: f, ended: make(chan struct{})}
+	return &outPipe{f: f, r: f, ended: make(chan struct{})}
 }
 
 // copyTo reads the output until its end and gives each chunk to write,
@@ -42,7 +46,7 @@ func (p *outPipe) copyTo(write func([]byte) error) error {
 	defer close(p.ended)
 	buf := make([]byte, maxChunk)
 	for {
-		n, err := p.f.Read(buf)
+		n, err := p.r.Read(buf)
 		if n > 0 {
 			p.busy.Store(true)
 			werr := write(buf[:n])

@@ -21,6 +21,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/settings"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -325,7 +326,7 @@ not have the passwords and the tokens.`,
 			x, err := settings.Find(l.all, args[0])
 			var ke *config.KeyError
 			if errors.As(err, &ke) && ke.Group {
-				return &sandpitError{msg: ke.Error(), hint: "See the keys of the group: " + a.sandpitCmd("settings ls "+shellWord(args[0]))}
+				return &sandpitError{msg: ke.Error(), hint: "See the keys of the group: " + a.sandpitCmd("settings ls "+shellquote.Word(args[0]))}
 			}
 			if err != nil {
 				return settingsError(err)
@@ -363,8 +364,9 @@ with a password, for example the URL of a proxy, use --value-stdin: the
 command then reads the VALUE from stdin. In a terminal, it asks for the VALUE
 with no echo.
 
-An entry of a map has its name after the key: agents.claude, or
-credentials.rate_limits.anthropic.`,
+An entry of a map has its name after the key, for example
+credentials.rate_limits.anthropic. An entry of agents has the keys template
+and version: agents.claude.version. The key agents.claude is the template.`,
 		Example: `  sandpit settings set approvals.enabled true
   sandpit settings set resources.memory 8GiB
   sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
@@ -374,7 +376,7 @@ credentials.rate_limits.anthropic.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				if k, v, ok := strings.Cut(args[0], "="); ok {
-					return usagef(cmd, "put a space between the key and the value: sandpit settings set %s %s", shellWord(k), shellWord(v))
+					return usagef(cmd, "put a space between the key and the value: sandpit settings set %s %s", shellquote.Word(k), shellquote.Word(v))
 				}
 			}
 			switch {
@@ -403,7 +405,7 @@ credentials.rate_limits.anthropic.`,
 			if err != nil {
 				return err
 			}
-			if w := unknownEntry(cmd.Context(), f, args[0]); w != "" {
+			if w := a.unknownEntry(cmd.Context(), f, args[0]); w != "" {
 				a.warnf("%s", w)
 			}
 			return nil
@@ -417,22 +419,34 @@ credentials.rate_limits.anthropic.`,
 // Sandpit does not know, for example agents.claud. Such an entry has no
 // effect. It is not an error: a person can set the rate limit of a custom
 // secret first, and then make the secret.
-func unknownEntry(ctx context.Context, f *settingsFile, key string) string {
+func (a *app) unknownEntry(ctx context.Context, f *settingsFile, key string) string {
 	mean := func(key string, near []string) string {
 		if len(near) == 0 {
 			return ""
 		}
 		return clean(" Did you mean " + key + strings.Join(near, " or "+key) + "?")
 	}
-	if name, ok := strings.CutPrefix(key, "agents."); ok {
-		if _, known := agents.Lookup(name); known {
+	for _, group := range []string{"agents.", "agent_models.", "agent_ask."} {
+		name, ok := strings.CutPrefix(key, group)
+		if !ok {
+			continue
+		}
+		if group != "agent_ask." {
+			// Without the key of the entry, for example .version.
+			name, _, _ = strings.Cut(name, ".")
+		}
+		if _, known := agents.Lookup(name); known || name == config.AnyAgent && group != "agents." {
+			return ""
+		}
+		// The daemon also knows the agent files of the user.
+		if f.running && a.agentInfo(ctx, f.c, name) != nil {
 			return ""
 		}
 		var names []string
 		for _, ag := range agents.Builtin() {
 			names = append(names, ag.Name)
 		}
-		hint := mean("agents.", nearest.Matches(name, names))
+		hint := mean(group, nearest.Matches(name, names))
 		if hint == "" {
 			hint = " The agents are " + strings.Join(names, ", ") + "."
 		}
@@ -799,9 +813,16 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 		}
 		if err := config.CheckChange(old, data); err != nil {
 			fmt.Fprintf(a.errOut, "The new text has an error: %s\n", clean(err.Error()))
+			// The answer no gives the exit code 1. With no question, the
+			// wrong text is an error.
+			ask := a.canAsk()
 			if again, aerr := a.askAgain(); aerr != nil || !again {
 				keep = true
-				return &cmdError{msg: "the settings file did not change", hint: "Your text is in " + tmp}
+				msg, hint := "the settings file did not change", "Your text is in "+tmp
+				if ask && aerr == nil {
+					return &stopError{code: exitFailed, msg: msg, hint: hint}
+				}
+				return &cmdError{msg: msg, hint: hint}
 			}
 			continue
 		}

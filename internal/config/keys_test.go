@@ -15,6 +15,15 @@ import (
 	"time"
 )
 
+// absPath makes the slash path p absolute on this system: C:/w for /w on
+// Windows.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + p
+	}
+	return p
+}
+
 // writeSettings writes a settings file and returns its path.
 func writeSettings(t *testing.T, text string) string {
 	t.Helper()
@@ -72,6 +81,48 @@ func docsKeys(t *testing.T) map[string]string {
 	return out
 }
 
+// An entry of agent_models has keys that SetKey can set one at a time.
+func TestSetEntryKeys(t *testing.T) {
+	p := writeSettings(t, "")
+	set := func(name, value string) error { return SetKey(p, mustKey(t, name), []string{value}) }
+	for _, kv := range [][2]string{
+		{"agent_models.claude.provider", "ollama"}, {"agent_models.claude.name", "qwen3"}, {"agent_models.claude.context_window", "65536"},
+		{"agent_models.codex", `{"provider": "vllm", "base_url": "http://localhost:8000"}`},
+		{"agent_ask.claude", "true"},
+	} {
+		if err := set(kv[0], kv[1]); err != nil {
+			t.Fatalf("%s: %v", kv[0], err)
+		}
+	}
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.AgentModels["claude"], (AgentModel{Provider: "ollama", Name: "qwen3", ContextWindow: 65536}); got != want {
+		t.Errorf("claude: %+v, want %+v", got, want)
+	}
+	if got := s.AgentModels["codex"]; got.Provider != "vllm" || got.BaseURL != "http://localhost:8000" || !s.AgentAsk["claude"] {
+		t.Errorf("codex: %+v, agent_ask %v", got, s.AgentAsk)
+	}
+	k := mustKey(t, "agent_models.claude")
+	v, err := k.Value(s)
+	if err != nil || k.Short(v) != "provider: ollama, name: qwen3, context_window: 65536" {
+		t.Errorf("short value %q, %v", k.Short(v), err)
+	}
+	if ok, err := UnsetKey(p, "agent_models.claude.name"); err != nil || !ok || strings.Contains(readText(t, p), "qwen3") {
+		t.Errorf("unset: %v, %v: %s", ok, err, readText(t, p))
+	}
+	for _, name := range []string{"agent_models.claude.nam", "agent_models.claude.", "agent_models..provider"} {
+		var ke *KeyError
+		if _, err := FindKey(name); !errors.As(err, &ke) || len(ke.Near) != 4 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := set("agent_models.claude.provider", "nope"); err == nil {
+		t.Error("a provider that Sandpit does not know: no error")
+	}
+}
+
 // Each key has a type, a time and a description, and the docs have the same
 // keys.
 func TestKeys(t *testing.T) {
@@ -94,6 +145,11 @@ func TestKeys(t *testing.T) {
 	for name, row := range docs {
 		if strings.Contains(name, "[]") {
 			continue // A key of an entry.
+		}
+		if strings.Contains(name, "<agent>") || strings.Contains(name, "<name>") {
+			// A key of an entry of a map, for example agent_models.
+			mustKey(t, strings.NewReplacer("<agent>", "claude", "<name>", "claude").Replace(name))
+			continue
 		}
 		if !names[name] {
 			t.Errorf("docs/configuration.md has %s, but Settings does not have it", name)
@@ -133,6 +189,15 @@ func TestFindKey(t *testing.T) {
 	if k := mustKey(t, "agents.claude"); k.Type != TypeText || k.Applies != AppliesNew {
 		t.Errorf("agents.claude = %+v", k)
 	}
+	if k := mustKey(t, "agents.my.agent"); !slices.Equal(k.path, []string{"agents", "my.agent"}) {
+		t.Errorf("agents.my.agent = %+v", k)
+	}
+	if k := mustKey(t, "agents.my.agent.version"); !slices.Equal(k.path, []string{"agents", "my.agent", "version"}) {
+		t.Errorf("agents.my.agent.version = %+v", k)
+	}
+	if k := mustKey(t, "agents.claude.version"); k.Type != TypeText || !slices.Equal(k.path, []string{"agents", "claude", "version"}) {
+		t.Errorf("agents.claude.version = %+v", k)
+	}
 	if k := mustKey(t, "credentials.rate_limits.my.secret"); k.Type != TypeRate || k.path[2] != "my.secret" {
 		t.Errorf("credentials.rate_limits.my.secret = %+v", k)
 	}
@@ -146,6 +211,8 @@ func TestFindKey(t *testing.T) {
 		{"docekr", false, []string{"docker"}},
 		{"upstream-proxy", false, []string{"network.upstream_proxy", "network.upstream_proxy_resolves"}},
 		{"agents.", false, nil},
+		{"agents.claude.verson", false, []string{"agents.claude.template", "agents.claude.version"}},
+		{"agents.claude.version.x", false, []string{"agents.claude.template", "agents.claude.version"}},
 		{"", false, nil},
 		{"zzzzzzzzzzzz", false, nil},
 	} {
@@ -170,7 +237,7 @@ func TestKeyValue(t *testing.T) {
 	p := writeSettings(t, `resources: {memory: 1536MiB}
 network: {upstream_proxy: "http://me:secret@proxy.example.com:3128"}
 agents: {b: reg/b:1, a: reg/a:1}
-hooks: {start: [/bin/a, /bin/b]}
+hooks: {start: [`+absPath("/bin/a")+`, `+absPath("/bin/b")+`]}
 credentials: {rate_limits: {"*": 5/m}}
 event_sinks:
   - {name: one, type: http, endpoint: "https://x.example.com/?token=abc"}
@@ -186,7 +253,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 		{"agents", "a: reg/a:1\nb: reg/b:1", "a, b"},
 		{"agents.a", "reg/a:1", "reg/a:1"},
 		{"agents.c", "", ""},
-		{"hooks.start", "/bin/a\n/bin/b", "/bin/a, /bin/b"},
+		{"hooks.start", absPath("/bin/a") + "\n" + absPath("/bin/b"), absPath("/bin/a") + ", " + absPath("/bin/b")},
 		{"hooks.stop", "", ""},
 		{"credentials.rate_limits.*", "5/m", "5/m"},
 		{"mcp.call_timeout", "1m30s", "1m30s"},
@@ -245,18 +312,18 @@ hooks: {}
 		{"approvals.timeout", []string{"2m"}},
 		{"resources.memory", []string{"4GiB"}},
 		{"resources.cpus", []string{"2"}},
-		{"hooks.start", []string{"/bin/a b", "/bin/c"}},
+		{"hooks.start", []string{absPath("/bin/a b"), absPath("/bin/c")}},
 		{"runsc.extra_flags", []string{`["--debug", "--x=yes"]`}},
 		{"agents.claude", []string{"true"}},
 		{"credentials.rate_limits.kit:my.name", []string{"5/m"}},
-		{"event_sinks", []string{`[{"name": "local", "type": "jsonl", "path": "/var/log/x", "types": ["alert"]}]`}},
+		{"event_sinks", []string{`[{"name": "local", "type": "jsonl", "path": "` + absPath("/var/log/x") + `", "types": ["alert"]}]`}},
 		{"mcp.helper.idle_timeout", []string{"0"}},
 	} {
 		if err := SetKey(p, mustKey(t, c.key), c.values); err != nil {
 			t.Fatalf("%s: %v", c.key, err)
 		}
 	}
-	const want = `# My settings.
+	want := `# My settings.
 backend: gvisor # pinned
 # Ask me.
 approvals:
@@ -264,8 +331,8 @@ approvals:
   timeout: 2m
 hooks:
   start:
-    - /bin/a b
-    - /bin/c
+    - ` + absPath("/bin/a b") + `
+    - ` + absPath("/bin/c") + `
 resources:
   memory: 4GiB
   cpus: 2
@@ -281,7 +348,7 @@ credentials:
 event_sinks:
   - name: local
     type: jsonl
-    path: /var/log/x
+    path: ` + absPath("/var/log/x") + `
     types:
       - alert
 mcp:
@@ -295,7 +362,7 @@ mcp:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(s.Hooks.Start, []string{"/bin/a b", "/bin/c"}) || s.Agents["claude"] != "true" || s.MCPHelperIdleTimeout() != 0 {
+	if !slices.Equal(s.Hooks.Start, []string{absPath("/bin/a b"), absPath("/bin/c")}) || s.Agents["claude"].Template != "true" || s.MCPHelperIdleTimeout() != 0 {
 		t.Errorf("settings: %+v", s)
 	}
 }
@@ -422,6 +489,55 @@ agents:
 	}
 }
 
+// An entry of agents can be only the text of the template. The keys of the
+// entry work with both forms.
+func TestAgentKeys(t *testing.T) {
+	p := writeSettings(t, "agents:\n  claude: slim # Small.\n")
+	value := func(name string) string {
+		t.Helper()
+		s, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := mustKey(t, name).Value(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Text
+	}
+	if got := value("agents.claude"); got != "slim" {
+		t.Errorf("the short form is %q", got)
+	}
+	if got := value("agents.claude.template"); got != "slim" {
+		t.Errorf("the template of the short form is %q", got)
+	}
+	if err := SetKey(p, mustKey(t, "agents.claude.version"), []string{"latest"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readText(t, p), "agents:\n  claude:\n    template: slim # Small.\n    version: latest\n"; got != want {
+		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)
+	}
+	if got := value("agents.claude"); got != "template: slim\nversion: latest" {
+		t.Errorf("the long form is %q", got)
+	}
+	if err := SetKey(p, mustKey(t, "agents.claude.template"), []string{"reg/a:1"}); err == nil {
+		t.Error("SetKey accepted a template reference and a version")
+	}
+	if had, err := UnsetKey(p, "agents.claude.version"); !had || err != nil {
+		t.Errorf("unset the version: %v, %v", had, err)
+	}
+	if got := value("agents.claude"); got != "slim" {
+		t.Errorf("with no version: %q", got)
+	}
+	p = writeSettings(t, "agents:\n  claude: slim\n  codex: docker\n")
+	if had, err := UnsetKey(p, "agents.claude.template"); !had || err != nil {
+		t.Errorf("unset the template of the short form: %v, %v", had, err)
+	}
+	if got, want := readText(t, p), "agents:\n  codex: docker\n"; got != want {
+		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestInFile(t *testing.T) {
 	data := []byte("approvals:\n  enabled: true\n  timeout:\nagents: {claude: x}\n")
 	for name, want := range map[string]bool{"approvals.enabled": true, "approvals.timeout": false, "agents": true, "agents.claude": true, "agents.codex": false, "docker": false} {
@@ -462,7 +578,7 @@ func TestSetKeyAtTheSameTime(t *testing.T) {
 	if len(s.Agents) != n*rounds {
 		t.Errorf("the file has %d of %d changes", len(s.Agents), n*rounds)
 	}
-	if l, _ := filepath.Glob(p + ".*"); len(l) != 0 {
+	if l, _ := filepath.Glob(filepath.Join(filepath.Dir(p), ".*.tmp-*")); len(l) != 0 {
 		t.Errorf("temporary files stay: %v", l)
 	}
 }

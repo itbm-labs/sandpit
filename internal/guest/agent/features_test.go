@@ -27,20 +27,26 @@ var optionalOps = []optionalOp{
 	{guestproto.OpDiskBuild, guestproto.FeatureDiskBuild, guestproto.Request{Layers: []guestproto.Layer{{MediaType: "m", Size: 1}}}},
 	{guestproto.OpReviewList, guestproto.FeatureReview, guestproto.Request{}},
 	{guestproto.OpReviewGet, guestproto.FeatureReview, guestproto.Request{Paths: []string{"a"}}},
+	{guestproto.OpReviewBoot, guestproto.FeatureReviewScan, guestproto.Request{}},
+	{guestproto.OpReviewSync, guestproto.FeatureReviewSync, guestproto.Request{}},
 	{guestproto.OpBrowserAccept, guestproto.FeatureBrowser, guestproto.Request{}},
 	{guestproto.OpAgentFiles, guestproto.FeatureAgentFiles, guestproto.Request{Files: []guestproto.AgentFile{{Path: "f"}}}},
+	{guestproto.OpAgentEnv, guestproto.FeatureAgentEnv, guestproto.Request{}},
+	{guestproto.OpAgentConversation, guestproto.FeatureAgentConversation, guestproto.Request{Find: []guestproto.ConversationFind{{Glob: ".claude/*"}}}},
 	{guestproto.OpLayerExport, guestproto.FeatureLayerExport, guestproto.Request{Exclude: []string{"/w"}}},
 	{guestproto.OpKitInstall, guestproto.FeatureKit, guestproto.Request{}},
 	{guestproto.OpKitStart, guestproto.FeatureKit, guestproto.Request{}},
 	{guestproto.OpPortReverse, guestproto.FeaturePortReverse, guestproto.Request{Reverse: &guestproto.PortReverse{Proto: guestproto.ReverseTCP, GuestPort: 3000}}},
 	{guestproto.OpSSHServe, guestproto.FeatureSSHServer, guestproto.Request{SSH: &guestproto.SSHServe{Users: []string{"agent"}}}},
+	{guestproto.OpPortWatch, guestproto.FeaturePortWatch, guestproto.Request{}},
 	{guestproto.OpDisplayStatus, guestproto.FeatureDisplay, guestproto.Request{}},
 	{guestproto.OpDisplayConnect, guestproto.FeatureDisplay, guestproto.Request{}},
+	{guestproto.OpQuiesce, guestproto.FeatureQuiesce, guestproto.Request{}},
 }
 
 // flagFeatures are the features of guestproto that have no operation of
 // their own. They tell the daemon that the guest agent reads a field.
-var flagFeatures = []string{guestproto.FeatureKitConfine, guestproto.FeatureAgentFiles2, guestproto.FeatureKitDockerd, guestproto.FeatureKitContext,
+var flagFeatures = []string{guestproto.FeatureKitConfine, guestproto.FeatureAgentFiles2, guestproto.FeatureAgentFiles3, guestproto.FeatureAgentConfig, guestproto.FeatureKitDockerd, guestproto.FeatureKitContext,
 	guestproto.FeatureKitGitIdentity, guestproto.FeatureKitSSHAgent, guestproto.FeatureKitOpenURL, guestproto.FeatureKitSessions, guestproto.FeatureKitClipboard, guestproto.FeatureKitDockerAuth}
 
 // The hello and health answers list the registered features, and only

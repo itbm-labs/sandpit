@@ -29,6 +29,11 @@ import (
 //
 //   - OpReviewList: an OK Response frame, then ReviewBatch frames until a
 //     batch has Done set.
+//     With Request.NoHash, the files have no SHA-256 (FeatureReviewScan).
+//   - OpReviewBoot: the same stream for the entries that the upper layer
+//     had when the sandbox started, after the prune and before the mount of
+//     the overlay. The files have no SHA-256. The daemon then knows which
+//     entries the prune removed.
 //   - OpReviewGet: Request.Paths names the entries. An OK Response frame,
 //     then a tar stream of the named entries of the upper layer, in the
 //     sequence of the request, then EOF.
@@ -54,6 +59,13 @@ const (
 	OpReviewGet = "review.get"
 	// FeatureReview is the feature of OpReviewList and OpReviewGet.
 	FeatureReview = "review"
+	// OpReviewBoot lists the entries that the upper layer had at the start
+	// of the sandbox. Feature: FeatureReviewScan.
+	OpReviewBoot = "review.boot"
+	// FeatureReviewScan is the feature of OpReviewBoot and of
+	// Request.NoHash. An older guest agent ignores NoHash, and hashes the
+	// files.
+	FeatureReviewScan = "review-scan"
 )
 
 // Guest paths of review mode.
@@ -73,6 +85,10 @@ const (
 	// folder of the sandbox and in the boot share. It is a JSON array of
 	// ReviewPrune items.
 	ReviewPruneName = "review-prune.json"
+	// ReviewBootName is the name of the list of OpReviewBoot: a file of
+	// ReviewBatch frames. In a microVM, it is in ReviewDir. For gVisor, it
+	// is on the host, in the review folder of the sandbox data.
+	ReviewBootName = "boot.list"
 )
 
 // Limits of review mode.

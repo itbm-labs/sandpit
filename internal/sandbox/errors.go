@@ -45,6 +45,16 @@ const (
 	ReasonDisplayOff = "display_off"
 	// ReasonPortClosed: no server listens on the port in the sandbox.
 	ReasonPortClosed = "port_closed"
+	// ReasonBuilderLost: the kept builder of the build cache did not start,
+	// and the manager removed it. The next request makes a new builder.
+	ReasonBuilderLost = "builder_lost"
+	// ReasonSensitiveFolder: the workspace or a mount is the home folder
+	// of the user, holds it, or has keys or logins
+	// (CreateRequest.AllowSensitive).
+	ReasonSensitiveFolder = "sensitive_folder"
+	// ReasonAgentRunning: the agent session runs already, so a request
+	// cannot start the agent with its own arguments.
+	ReasonAgentRunning = "agent_running"
 )
 
 func newError(code, hint, format string, args ...any) *Error {

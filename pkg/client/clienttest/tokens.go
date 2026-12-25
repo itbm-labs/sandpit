@@ -12,6 +12,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api/spec"
 )
 
 // The API tokens. The fake keeps its tokens in memory only. It checks the
@@ -224,7 +225,7 @@ type fakePrincipal struct {
 // generated router registers them.
 var fakeScopes = sync.OnceValue(func() map[string]tokens.Scope {
 	out := map[string]tokens.Scope{}
-	doc, err := api.GetSpec()
+	doc, err := spec.GetSpec()
 	if err != nil || doc.Paths == nil {
 		return out
 	}

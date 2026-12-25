@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -33,6 +34,9 @@ const (
 	// TypeMap is a map with names that the user selects, for example
 	// agents. Key.Elem is the type of its values.
 	TypeMap KeyType = "map"
+	// TypeEntry is an entry of a map with keys that Sandpit knows, for
+	// example agent_models.claude, which has the key provider.
+	TypeEntry KeyType = "entry"
 )
 
 // Applies tells when a change of a key has an effect.
@@ -59,13 +63,17 @@ type Key struct {
 	Applies Applies
 	// Doc is a short description.
 	Doc string
-	// HostOnly tells that the key names a program or a file of the host, or
-	// opens the host to other computers. The API lets only a client of the
+	// HostOnly tells that the key names a program or a file of the host,
+	// opens the host to other computers, or turns off the check of the host
+	// files. The API lets only a client of the
 	// same computer change it.
 	HostOnly bool
 	// path has the names of Name. The last name of an entry of a map can
 	// have a dot.
 	path []string
+	// fields are the keys of each entry of a TypeMap with entries of the
+	// type TypeEntry.
+	fields []Key
 }
 
 // keyInfo has the text of each key. TestKeys makes sure that it has each
@@ -76,12 +84,16 @@ var keyInfo = map[string]struct {
 }{
 	"backend":                         {AppliesNew, "The backend: auto, gvisor, libkrun, vz, microvm, openvmm or a driver plug-in."},
 	"resources.cpus":                  {AppliesNew, "The CPU limit. 0 means half of the host CPUs."},
-	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory."},
+	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory. On macOS, 0 means a quarter, but at least 4 GiB."},
 	"resources.disk":                  {AppliesNew, "The disk limit."},
 	"approvals.enabled":               {AppliesNow, "Ask you about connections that no rule matches."},
 	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
 	"docker":                          {AppliesNew, "Turn on Docker Engine in the sandbox."},
 	"agent_context":                   {AppliesStart, "Tell the agent about its sandbox in its instruction file."},
+	"docker_container_ca":             {AppliesStart, "Give the CA certificate of Sandpit to the containers and the image builds in the sandbox."},
+	"host_time_zone":                  {AppliesStart, "Give the name of the time zone of the host to the sandbox, in the variable TZ."},
+	"agent_setup":                     {AppliesStart, "Answer the questions of the first start of each agent. The name * is for all other agents."},
+	"agent_config":                    {AppliesStart, "share gives the sandbox a read-only copy of your own instructions, skills and commands for its agent. off gives no copy."},
 	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
 	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
 	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
@@ -93,7 +105,9 @@ var keyInfo = map[string]struct {
 	"network.upstream_proxy":          {AppliesNow, "The HTTP, HTTPS or SOCKS5 proxy for outbound connections. Empty means the proxy variables of the daemon, then the system proxy on macOS and Windows."},
 	"network.no_proxy":                {AppliesNow, "The hosts that the daemon connects to with no proxy, for example intranet.example.com and 10.0.0.0/8."},
 	"network.upstream_proxy_resolves": {AppliesNow, "Let the upstream proxy resolve the names that the host cannot resolve."},
-	"agents":                          {AppliesNew, "The template of each agent, in place of its default template."},
+	"agents":                          {AppliesNew, "The template or the version of each agent. The text of an entry is the template."},
+	"agent_models":                    {AppliesNew, "The model server of each agent, in place of its model service."},
+	"agent_ask":                       {AppliesNew, "Keep the permission prompts of an agent."},
 	"microvm.libkrun_path":            {AppliesStart, "The libkrun library, for development builds."},
 	"microvm.kernel_path":             {AppliesStart, "The guest kernel, for development builds."},
 	"microvm.openvmm_path":            {AppliesStart, "The openvmm.exe program on Windows."},
@@ -101,7 +115,13 @@ var keyInfo = map[string]struct {
 	"ssh_agent.socket":                {AppliesNow, "The socket of the SSH agent of the host. Empty means the first good socket of a fixed list."},
 	"file_events.enabled":             {AppliesStart, "Send the file events of the host to the sandbox."},
 	"file_events.max_watches":         {AppliesStart, "The maximum number of folders to watch for each sandbox."},
+	"ports.auto_publish":              {AppliesNow, "What to do with a port that a program in a sandbox listens on: off, ask or on."},
+	"clone.auto_fetch":                {AppliesNow, "Get the commits of a sandbox in clone mode into your repository."},
+	"clone.origin":                    {AppliesNew, "Give the clone the remote origin of your repository, with no credentials in the URL."},
+	"guard.revert_git_config":         {AppliesStart, "Undo a change of the Git config that makes Git run a program on the host."},
+	"guard.host_files":                {AppliesStart, "Compare the workspace files that run programs on the host with the start of the session."},
 	"templates.base_image":            {AppliesNew, "The base image of the official templates."},
+	"templates.build_cache_size":      {AppliesNow, "The maximum size of the build cache. 0 turns the build cache off."},
 	"oauth.browser_shim":              {AppliesStart, "Open the URLs of a sandbox in the browser of the host."},
 	"oauth.open_command":              {AppliesNow, "The host command that opens a URL."},
 	"mirror.enabled":                  {AppliesStart, "Turn on the registry mirror for Docker Engine in the sandbox."},
@@ -138,9 +158,10 @@ var keyInfo = map[string]struct {
 // hostOnlyKeys are the keys, or the groups of keys, with Key.HostOnly. The
 // daemon runs the programs, reads the files and opens the listeners of
 // these keys with the rights of its user. An event sink of the type jsonl
-// writes to a file.
+// writes to a file. guard.host_files is the check of the files that run
+// programs on the host.
 var hostOnlyKeys = []string{
-	"runsc.path", "runsc.extra_flags", "hooks", "decision_hooks", "network.upstream_ca_file", "microvm",
+	"runsc.path", "runsc.extra_flags", "guard.host_files", "hooks", "decision_hooks", "network.upstream_ca_file", "microvm",
 	"ssh_agent.socket", "oauth.open_command", "remote", "event_sinks", "credential_helpers.dirs",
 	"credential_helpers.pass_env", "credential_helpers.commands", "drivers.plugins",
 }
@@ -174,9 +195,18 @@ func keysOf(t reflect.Type, parent []string) []Key {
 		}
 		full := strings.Join(path, ".")
 		info := keyInfo[full]
-		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, HostOnly: hostOnly(full), path: path})
+		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, HostOnly: hostOnly(full), path: path, fields: entryKeys(f.Type)})
 	}
 	return out
+}
+
+// entryKeys returns the keys of an entry of the map type t, or nil when the
+// values of the map are not of the type TypeEntry.
+func entryKeys(t reflect.Type) []Key {
+	if _, elem := keyType(t); elem != TypeEntry {
+		return nil
+	}
+	return keysOf(t.Elem(), nil)
 }
 
 // keyType returns the KeyType of a Go type, and the type of the values of a
@@ -192,6 +222,8 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 		return TypeDuration, ""
 	case reflect.TypeFor[RateLimit]():
 		return TypeRate, ""
+	case reflect.TypeFor[Agent]():
+		return TypeText, "" // The short form: only the template.
 	}
 	switch t.Kind() {
 	case reflect.Bool:
@@ -201,7 +233,9 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 	case reflect.String:
 		return TypeText, ""
 	case reflect.Map:
-		elem, _ = keyType(t.Elem())
+		if elem, _ = keyType(t.Elem()); elem == "" && t.Elem().Kind() == reflect.Struct {
+			elem = TypeEntry
+		}
 		return TypeMap, elem
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.String {
@@ -226,21 +260,63 @@ func KeysBelow(name string) []Key {
 
 // FindKey returns the key with the name, for example approvals.timeout. For
 // an entry of a map, for example agents.claude, it returns a key with the
-// type of the values of the map. The error of an unknown name gives the
-// keys with a like name.
+// type of the values of the map. An entry of agents has the keys template
+// and version. A key of an entry of the type TypeEntry also has a name, for
+// example agent_models.claude.provider. The error of an unknown name gives
+// the keys with a like name.
 func FindKey(name string) (Key, error) {
 	for _, k := range settingsKeys {
 		if k.Name == name {
 			return k, nil
 		}
 		if entry, ok := strings.CutPrefix(name, k.Name+"."); ok && k.Type == TypeMap && entry != "" {
-			return Key{Name: name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, HostOnly: k.HostOnly, path: append(slices.Clone(k.path), entry)}, nil
+			if k.Elem == TypeEntry {
+				return k.entryKey(name, entry)
+			}
+			if k.Name != agentsKey {
+				return k.Entry(entry), nil
+			}
+			agent, field, near := cutAgentField(entry)
+			if near != nil {
+				return Key{}, &KeyError{Name: name, Near: near}
+			}
+			key := k.Entry(agent)
+			if field != "" {
+				key.Name, key.path = name, append(key.path, field)
+			}
+			return key, nil
 		}
 	}
 	if sub := KeysBelow(name); len(sub) > 0 {
 		return Key{}, &KeyError{Name: name, Group: true, Near: keyNames(sub)}
 	}
 	return Key{}, &KeyError{Name: name, Near: nearKeys(name)}
+}
+
+// entryKey returns the key name of the map k with entries of the type
+// TypeEntry. entry is name with no k.Name: the name of an entry, and perhaps
+// one of its keys.
+func (k Key) entryKey(name, entry string) (Key, error) {
+	entry, field, deep := strings.Cut(entry, ".")
+	out := k.Entry(entry)
+	if !deep && entry != "" {
+		return out, nil
+	}
+	var near []string
+	for _, f := range k.fields {
+		if f.Name == field && entry != "" {
+			out.Name, out.Type, out.path = name, f.Type, append(out.path, f.path...)
+			return out, nil
+		}
+		near = append(near, k.Name+"."+cmp.Or(entry, "NAME")+"."+f.Name)
+	}
+	return Key{}, &KeyError{Name: name, Near: near}
+}
+
+// Entry returns the key of an entry of the map k. The name of the entry can
+// have dots.
+func (k Key) Entry(name string) Key {
+	return Key{Name: k.Name + "." + name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, HostOnly: k.HostOnly, path: append(slices.Clone(k.path), name)}
 }
 
 // KeyError is the error for a name that is not a key.
@@ -296,9 +372,15 @@ func nearKeys(name string) []string {
 // that no pointer of the result is nil.
 func (s Settings) Resolved() Settings {
 	s.Docker = ptrTo(s.DockerEnabled())
+	s.DockerContainerCA = ptrTo(s.DockerContainerCAEnabled())
 	s.AgentContext = ptrTo(s.AgentContextEnabled())
+	s.HostTimeZone = ptrTo(s.HostTimeZoneEnabled())
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
+	s.Clone.AutoFetch = ptrTo(s.CloneAutoFetch())
+	s.Clone.Origin = ptrTo(s.CloneOrigin())
+	s.Guard.RevertGitConfig = ptrTo(s.GuardRevertGitConfig())
+	s.Guard.HostFiles = ptrTo(s.GuardHostFiles())
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())
 	s.Mirror.Enabled = ptrTo(s.MirrorEnabled())
 	s.Mirror.HostCredentials = ptrTo(s.MirrorHostCredentials())
@@ -310,7 +392,10 @@ func (s Settings) Resolved() Settings {
 	s.MCP.Helper.IdleTimeout = ptrTo(Duration(s.MCPHelperIdleTimeout()))
 	s.CredentialHelpers.Timeout = Duration(s.CredentialHelperTimeout())
 	s.CredentialHelpers.CacheTTL = ptrTo(Duration(s.CredentialHelperCacheTTL()))
-	s.Templates.BaseImage = s.BaseImage()
+	s.Ports.AutoPublish = s.AutoPublishPorts()
+	if s.Templates.BaseImage == "" {
+		s.Templates.BaseImage = s.BaseImage()
+	}
 	if s.Backend == "" {
 		s.Backend = "auto"
 	}
@@ -394,7 +479,7 @@ func (k Key) nodeValue(n *yaml.Node) (Value, error) {
 		}
 		out.Any = out.Items
 		out.Text = strings.Join(out.Items, "\n")
-	case TypeEntries, TypeMap:
+	case TypeEntries, TypeMap, TypeEntry:
 		if err := n.Decode(&out.Any); err != nil {
 			return Value{}, err
 		}
@@ -414,7 +499,14 @@ func (k Key) nodeValue(n *yaml.Node) (Value, error) {
 		if err := n.Decode(&out.Any); err != nil {
 			return Value{}, err
 		}
-		out.Text = n.Value
+		if out.Text = n.Value; n.Kind != yaml.ScalarNode {
+			// An entry of agents with a version.
+			b, err := marshalYAML(n)
+			if err != nil {
+				return Value{}, err
+			}
+			out.Text = strings.TrimSuffix(string(b), "\n")
+		}
 	}
 	return out, nil
 }
@@ -442,6 +534,8 @@ func (k Key) Short(v Value) string {
 		return strings.Join(v.Items, ", ")
 	case TypeMap:
 		return strings.Join(v.Entries, ", ")
+	case TypeEntry:
+		return strings.ReplaceAll(v.Text, "\n", ", ")
 	case TypeEntries:
 		list, _ := v.Any.([]any)
 		if len(list) == 0 {
@@ -487,8 +581,11 @@ func FormatDuration(d time.Duration) string {
 
 // nodeAt returns the value at path in the map n, or nil.
 func nodeAt(n *yaml.Node, path []string) *yaml.Node {
-	for _, p := range path {
+	for i, p := range path {
 		if n.Kind != yaml.MappingNode {
+			if i == 2 && isAgentTemplate(path) && n.Kind == yaml.ScalarNode {
+				return n // The short form.
+			}
 			return nil
 		}
 		i := slices.IndexFunc(everySecond(n.Content), func(k *yaml.Node) bool { return k.Value == p })
@@ -578,6 +675,8 @@ func (k Key) setIn(root, val *yaml.Node) error {
 			}
 		case isNull(v):
 			*v = emptyMap(v)
+		case i == 1 && k.path[0] == agentsKey && v.Kind == yaml.ScalarNode:
+			expandAgent(v)
 		default:
 			return fmt.Errorf("line %d: %s is not a map of keys", v.Line, strings.Join(k.path[:i+1], "."))
 		}
@@ -615,6 +714,9 @@ func keyOrGroup(name string) (Key, error) {
 func (k Key) unsetIn(root *yaml.Node) bool {
 	if nodeAt(root, k.path) == nil {
 		return false
+	}
+	if isAgentTemplate(k.path) && nodeAt(root, k.path[:2]).Kind == yaml.ScalarNode {
+		k.path = k.path[:2] // The short form.
 	}
 	maps := []*yaml.Node{root}
 	for i := range k.path[:len(k.path)-1] {
@@ -705,6 +807,10 @@ func (k Key) parse(values []string) (*yaml.Node, error) {
 	switch {
 	case k.Type == TypeTexts:
 		example = `'["one", "two"]'`
+	case k.Type == TypeEntry:
+		want, example = yaml.MappingNode, `'{"provider": "ollama"}'`
+	case k.Type == TypeMap && k.Elem == TypeEntry:
+		want, example = yaml.MappingNode, `'{"NAME": {"provider": "ollama"}}'`
 	case k.Type == TypeMap:
 		want, example = yaml.MappingNode, `'{"NAME": "VALUE"}'`
 	case k.Name != "event_sinks":

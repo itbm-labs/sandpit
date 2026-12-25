@@ -25,19 +25,17 @@ export function SaveDialog({ sandboxes, onClose, onStarted }: SaveDialogProps) {
   const [sandboxID, setSandboxID] = useState(first?.id ?? "");
   const [ref, setRef] = useState(first ? suggestRef(first.name) : "");
   const [refEdited, setRefEdited] = useState(false);
-  const [stop, setStop] = useState(false);
   const [workspace, setWorkspace] = useState(false);
   const [exclude, setExclude] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
 
   const sb = sandboxes.find((s) => s.id === sandboxID) ?? null;
+  // The daemon saves a running sandbox only when it can stop it for the save.
   const running = isRunning(sb);
   const workspaceOK = canIncludeWorkspace(sb);
   const parsed = parseExclude(exclude);
-  const problem = !sb
-    ? "Select a sandbox."
-    : refProblem(ref) || parsed.problem || (running && !stop ? "The sandbox runs. Select “Stop the sandbox first”." : "");
+  const problem = !sb ? "Select a sandbox." : refProblem(ref) || parsed.problem;
 
   const choose = (id: string) => {
     setSandboxID(id);
@@ -59,7 +57,7 @@ export function SaveDialog({ sandboxes, onClose, onStarted }: SaveDialogProps) {
     const req: api.TemplateSave = {
       sandbox: sb.id,
       ref: r,
-      stop: running && stop,
+      stop: running,
       include_workspace: workspaceOK && workspace,
       exclude: parsed.paths,
     };
@@ -85,7 +83,7 @@ export function SaveDialog({ sandboxes, onClose, onStarted }: SaveDialogProps) {
             Cancel
           </button>
           <button type="submit" form={`${ids}-form`} className="btn primary" disabled={busy || problem !== ""}>
-            {busy ? "Starting…" : "Save"}
+            {busy ? "Starting…" : running ? "Stop and save" : "Save"}
           </button>
         </>
       }
@@ -128,11 +126,9 @@ export function SaveDialog({ sandboxes, onClose, onStarted }: SaveDialogProps) {
           />
         </div>
         {running ? (
-          <label className="tpl-check">
-            <input type="checkbox" checked={stop} onChange={(e) => setStop(e.target.checked)} data-testid="save-stop" /> Stop the sandbox
-            first
-            <span className="help"> The sandbox starts again after the save.</span>
-          </label>
+          <p className="note info" data-testid="save-stops">
+            The sandbox runs. Sandpit stops it for the save, then starts it again. The programs that run in it end.
+          </p>
         ) : null}
         <label className="tpl-check">
           <input

@@ -24,6 +24,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/overlay"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
@@ -174,7 +175,7 @@ func TestReviewSpecChecks(t *testing.T) {
 	data, run, _ := d.dirs(testID)
 	cfg := &vmmconf.Config{
 		Version: vmmconf.Version, SandboxID: testID, Hostname: "rev", RuntimeDir: run, DataDir: data,
-		LowerDir: "/templates/rootfs", InitPath: "/usr/lib/sandpit/sandpit-init",
+		LowerDirs: []string{"/templates/rootfs"}, InitPath: "/usr/lib/sandpit/sandpit-init",
 		Runsc: vmmconf.Runsc{Path: "/usr/bin/runsc", Platform: "systrap"},
 	}
 	cfg.Mounts, cfg.Review = splitReviewMount(reviewSpec(d, ws))
@@ -326,7 +327,7 @@ func checkReviewReads(t *testing.T, d *driver, plan userns.Plan, outside string)
 	t.Helper()
 	ctx := context.Background()
 	var buf bytes.Buffer
-	if err := d.reviewList(ctx, testID, &buf, plan); err != nil {
+	if err := d.reviewList(ctx, testID, &buf, true, plan); err != nil {
 		t.Fatal(err)
 	}
 	list, err := readReviewList(&buf)
@@ -430,13 +431,13 @@ func checkReviewReads(t *testing.T, d *driver, plan userns.Plan, outside string)
 	if err := d.reviewGet(ctx, testID, tooMany[1:], failWriter{stop}, plan); !errors.Is(err, stop) {
 		t.Errorf("ReviewGet to a writer that fails: %v", err)
 	}
-	if err := d.reviewList(ctx, testID, failWriter{stop}, plan); err == nil {
+	if err := d.reviewList(ctx, testID, failWriter{stop}, true, plan); err == nil {
 		t.Error("ReviewList to a writer that fails worked")
 	}
 	// A cancelled context stops the read.
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := d.reviewList(cctx, testID, io.Discard, plan); err == nil {
+	if err := d.reviewList(cctx, testID, io.Discard, true, plan); err == nil {
 		t.Error("ReviewList with a cancelled context worked")
 	}
 }
@@ -496,7 +497,7 @@ func TestReviewReadsRootlessPlan(t *testing.T) {
 	if err := os.Symlink(upper+".old", upper); err != nil {
 		t.Fatal(err)
 	}
-	err := d.reviewList(context.Background(), testID, io.Discard, plan)
+	err := d.reviewList(context.Background(), testID, io.Discard, true, plan)
 	if err == nil || !strings.Contains(err.Error(), "not a folder") {
 		t.Errorf("ReviewList of a link: %v", err)
 	}
@@ -523,7 +524,7 @@ func TestReviewReadsNoUpper(t *testing.T) {
 		t.Error("ReviewGet of a bad ID worked")
 	}
 	for _, plan := range []userns.Plan{{}, {Rootless: true}} {
-		if err := d.reviewList(ctx, testID, io.Discard, plan); err == nil || !strings.Contains(err.Error(), "no disk") {
+		if err := d.reviewList(ctx, testID, io.Discard, true, plan); err == nil || !strings.Contains(err.Error(), "no disk") {
 			t.Errorf("ReviewList with no disk: %v", err)
 		}
 	}
@@ -534,7 +535,7 @@ func TestReviewReadsNoUpper(t *testing.T) {
 	// The plan does not matter: the driver does not start sandpit-vmm.
 	for _, plan := range []userns.Plan{{}, {Rootless: true}} {
 		var buf bytes.Buffer
-		if err := d.reviewList(ctx, testID, &buf, plan); err != nil {
+		if err := d.reviewList(ctx, testID, &buf, true, plan); err != nil {
 			t.Fatal(err)
 		}
 		if list, err := readReviewList(&buf); err != nil || len(list) != 0 {
@@ -558,19 +559,87 @@ func TestReviewReadsNoUpper(t *testing.T) {
 	if err := os.Symlink("/", filepath.Join(data, vmmconf.ReviewDir, vmmconf.UpperDir)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.reviewList(ctx, testID, io.Discard, userns.Plan{}); err == nil || !strings.Contains(err.Error(), "not a folder") {
+	if err := d.reviewList(ctx, testID, io.Discard, true, userns.Plan{}); err == nil || !strings.Contains(err.Error(), "not a folder") {
 		t.Errorf("ReviewList of a link: %v", err)
 	}
 }
 
-// TestReviewReadsRefuseRunning checks that the driver does not read the
-// review overlay of a running sandbox.
-func TestReviewReadsRefuseRunning(t *testing.T) {
+// TestReviewReadsRunning checks that the driver reads the review overlay of
+// a running sandbox, with no lock of the sandbox: a long read must not hold
+// a stop. A read that starts while the sandbox starts or stops waits.
+func TestReviewReadsRunning(t *testing.T) {
 	d := testDriver(t)
 	upper := reviewUpper(t, d)
 	if err := os.WriteFile(filepath.Join(upper, "a.txt"), []byte("a"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	fakeHelper(t, d)
+	ctx := context.Background()
+	for _, hash := range []bool{true, false} {
+		var buf bytes.Buffer
+		if err := d.reviewList(ctx, testID, &buf, hash, userns.Plan{}); err != nil {
+			t.Fatalf("the list of a running sandbox: %v", err)
+		}
+		list, err := readReviewList(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if hash {
+			want = sha("a")
+		}
+		if len(list) != 1 || list[0].Path != "a.txt" || list[0].SHA256 != want || list[0].Size != 1 {
+			t.Errorf("the list with hash %v: %+v", hash, list)
+		}
+	}
+	var buf bytes.Buffer
+	if err := d.reviewGet(ctx, testID, []string{"a.txt"}, &buf, userns.Plan{}); err != nil {
+		t.Fatalf("ReviewGet of a running sandbox: %v", err)
+	}
+	if entries, err := readReviewTar(buf.Bytes()); err != nil || len(entries) != 1 || entries[0].data != "a" {
+		t.Errorf("the tar stream of a running sandbox: %+v, %v", entries, err)
+	}
+	// While the list waits for its reader, the lock is free.
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- d.reviewList(ctx, testID, pw, true, userns.Plan{}); pw.Close() }()
+	if _, err := io.ReadFull(pr, make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	locked := make(chan func(), 1)
+	go func() { locked <- d.lock(testID) }()
+	select {
+	case unlock := <-locked:
+		unlock()
+	case <-time.After(10 * time.Second):
+		t.Error("a list of a running sandbox holds the lock of the sandbox")
+	}
+	if _, err := io.Copy(io.Discard, pr); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// The read takes the lock for a moment to see the state, so it waits
+	// for a start or a stop.
+	unlock := d.lock(testID)
+	go func() { done <- d.reviewList(ctx, testID, io.Discard, true, userns.Plan{}) }()
+	select {
+	case err := <-done:
+		t.Errorf("the list did not wait for the lock: %v", err)
+		unlock()
+	case <-time.After(100 * time.Millisecond):
+		unlock()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// fakeHelper starts a process that the driver takes for the helper of the
+// sandbox testID, so the sandbox is running.
+func fakeHelper(t *testing.T, d *driver) {
+	t.Helper()
 	_, run, _ := d.dirs(testID)
 	if err := os.MkdirAll(run, 0o700); err != nil {
 		t.Fatal(err)
@@ -588,47 +657,57 @@ func TestReviewReadsRefuseRunning(t *testing.T) {
 	}
 	waited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(waited) }()
-	defer func() { _ = cmd.Process.Kill(); <-waited }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-waited })
 	if err := os.WriteFile(filepath.Join(run, vmmconf.PIDFile), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if st, _ := d.Status(context.Background(), testID); st.State == backend.StateRunning {
-			break
+			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("Status does not find the fake helper")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	for _, plan := range []userns.Plan{{}, {Rootless: true}} {
-		var buf bytes.Buffer
-		if err := d.reviewList(context.Background(), testID, &buf, plan); err == nil || !strings.Contains(err.Error(), "running") {
-			t.Errorf("ReviewList of a running sandbox: %v", err)
-		}
-		if err := d.reviewGet(context.Background(), testID, []string{"a.txt"}, &buf, plan); err == nil || !strings.Contains(err.Error(), "running") {
-			t.Errorf("ReviewGet of a running sandbox: %v", err)
-		}
-		if buf.Len() != 0 {
-			t.Error("a read of a running sandbox wrote data")
-		}
+}
+
+// TestReviewBoot reads the list that the helper made at the start.
+func TestReviewBoot(t *testing.T) {
+	d := testDriver(t)
+	ctx := context.Background()
+	if err := d.ReviewBoot(ctx, "../bad", io.Discard); err == nil {
+		t.Error("ReviewBoot of a bad ID worked")
 	}
-	// The read takes the lock of the sandbox, so it waits for a start or
-	// a stop, and gives the lock back after a refusal.
-	unlock := d.lock(testID)
-	done := make(chan error, 1)
-	go func() { done <- d.reviewList(context.Background(), testID, io.Discard, userns.Plan{}) }()
-	select {
-	case err := <-done:
-		t.Fatalf("ReviewList did not wait for the lock: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	upper := reviewUpper(t, d)
+	if err := d.ReviewBoot(ctx, testID, io.Discard); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("ReviewBoot with no list: %v", err)
 	}
-	unlock()
-	if err := <-done; err == nil {
-		t.Error("ReviewList of a running sandbox worked")
+	if err := os.WriteFile(filepath.Join(upper, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	d.lock(testID)()
+	if err := overlay.WriteBootList(ctx, upper, filepath.Dir(upper), guestproto.ReviewBootName, true); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := d.ReviewBoot(ctx, testID, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := readReviewList(&buf); err != nil || len(list) != 1 || list[0].Path != "a.txt" || list[0].SHA256 != "" {
+		t.Errorf("the boot list: %+v, %v", list, err)
+	}
+	// Never through a link.
+	list := filepath.Join(filepath.Dir(upper), guestproto.ReviewBootName)
+	if err := os.Remove(list); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", list); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReviewBoot(ctx, testID, io.Discard); err == nil {
+		t.Error("ReviewBoot follows a link")
+	}
 }
 
 func TestPathListReader(t *testing.T) {

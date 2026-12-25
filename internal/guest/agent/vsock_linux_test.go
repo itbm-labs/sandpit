@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // checkListener accepts one connection from dial, checks an echo with a
@@ -60,7 +61,7 @@ func checkListener(t *testing.T, ln net.Listener, dial func() (net.Conn, error))
 		_, err := ln.Accept()
 		acc <- result{nil, err}
 	}()
-	time.Sleep(50 * time.Millisecond)
+	waittest.Blocked(t, 1, "agent.(*fdListener).Accept")
 	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}

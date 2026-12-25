@@ -34,8 +34,8 @@ func (a *app) portForwardCmd() *cobra.Command {
 port of the sandbox NAME. It uses the connection to the daemon, so it works
 with a remote host (--host) and needs no published port. Press Ctrl-C to stop.
 
-With only PORT, the local port has the same number. The default LOCAL_IP is
-127.0.0.1. LOCAL_IP must be a loopback address, so that other computers cannot
+With only PORT, the local port has the same number. LOCAL_PORT and PORT can
+be ranges with the same number of ports. The default LOCAL_IP is 127.0.0.1. LOCAL_IP must be a loopback address, so that other computers cannot
 connect.
 
 You can start the command before the server in the sandbox. Until the server
@@ -80,21 +80,27 @@ func parseForwardSpecs(specs []string) ([]portfwd.Mapping, error) {
 				full += "/" + proto
 			}
 		}
-		p, err := parsePortSpec(full)
+		ports, err := parsePortSpec(full)
 		if err != nil {
 			return nil, err
 		}
-		m := p.spec().Mapping()
-		if !m.HostAddr().Addr().IsLoopback() {
-			return nil, &sandpitError{msg: fmt.Sprintf("bad port %q: the local address must be a loopback address, for example 127.0.0.1", clean(s)),
-				hint: "To let other computers connect, publish the port on the host of the daemon: sandpit port publish"}
-		}
-		for _, o := range out {
-			if o.Overlaps(m) {
-				return nil, &sandpitError{msg: fmt.Sprintf("two ports use the local address %s", m.HostAddr()), hint: "Give another local port, for example 8080:3000."}
+		for _, p := range ports {
+			if p.hostPort == 0 {
+				return nil, &sandpitError{msg: fmt.Sprintf("bad port %q: the local port must be from 1 to 65535", clean(s)),
+					hint: "Give the local port, for example 8080:3000."}
 			}
+			m := p.spec().Mapping()
+			if !m.HostAddr().Addr().IsLoopback() {
+				return nil, &sandpitError{msg: fmt.Sprintf("bad port %q: the local address must be a loopback address, for example 127.0.0.1", clean(s)),
+					hint: "To let other computers connect, publish the port on the host of the daemon: sandpit port publish"}
+			}
+			for _, o := range out {
+				if o.Overlaps(m) {
+					return nil, &sandpitError{msg: fmt.Sprintf("two ports use the local address %s", m.HostAddr()), hint: "Give another local port, for example 8080:3000."}
+				}
+			}
+			out = append(out, m)
 		}
-		out = append(out, m)
 	}
 	return out, nil
 }

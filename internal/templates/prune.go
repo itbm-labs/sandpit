@@ -59,6 +59,8 @@ func (s *Store) Prune(ctx context.Context, o PruneOptions) (*PruneResult, error)
 // LeftoverBytes returns the size of the blobs that no template uses. ok is
 // false while a pull runs, because the blobs can be of the pull.
 func (s *Store) LeftoverBytes() (n int64, ok bool) {
+	s.impl.leftoverMu.Lock()
+	defer s.impl.leftoverMu.Unlock()
 	if !s.impl.blobMu.TryLock() {
 		return 0, false
 	}
@@ -130,25 +132,40 @@ func (s *store) pruneDryRun(o PruneOptions) *PruneResult {
 	res.FreedBytes = res.LeftoverBytes
 	res.Templates = s.unusedTemplates(o)
 
-	// The blobs that only the removed templates use.
+	// The folders, the disks and the blobs that only the removed templates
+	// use. Each one counts one time.
 	gone := map[string]bool{}
 	for _, t := range res.Templates {
 		gone[t.Digest] = true
-		res.FreedBytes += t.SizeBytes + t.BaseDiskBytes
 	}
 	var blobs []string
 	s.mu.Lock()
 	stay := map[string]bool{}
+	files := map[string]int64{}
 	for d, r := range s.recs {
 		if gone[d] {
 			blobs = append(blobs, r.allBlobs()...)
-			continue
+		} else {
+			for _, b := range r.allBlobs() {
+				stay[b] = true
+			}
 		}
-		for _, b := range r.allBlobs() {
-			stay[b] = true
+		for _, p := range r.trees() {
+			files[p.Path] = p.Bytes
+			stay[p.Path] = stay[p.Path] || !gone[d]
+		}
+		for _, p := range r.disks() {
+			name := disksName + "/" + p.Name
+			files[name] = p.Bytes
+			stay[name] = stay[name] || !gone[d] || s.diskHolds[p.Name] > 0
 		}
 	}
 	s.mu.Unlock()
+	for name, n := range files {
+		if !stay[name] {
+			res.FreedBytes += n
+		}
+	}
 	slices.Sort(blobs)
 	for _, b := range slices.Compact(blobs) {
 		if stay[b] {
@@ -192,6 +209,11 @@ func (s *store) unusedTemplates(o PruneOptions) []*Template {
 // writing: a pull unpacks the files before it records the template.
 func (s *store) orphanTrees(inUse func(string) bool) []string {
 	entries, _ := os.ReadDir(s.rootfsPath)
+	// The folder of a base image can be the lowest one of an agent template,
+	// also when the template of the base image is gone.
+	s.mu.Lock()
+	trees := s.usedTreesLocked()
+	s.mu.Unlock()
 	var out []string
 	for _, e := range entries {
 		h := v1.Hash{Algorithm: "sha256", Hex: e.Name()}
@@ -202,7 +224,7 @@ func (s *store) orphanTrees(inUse func(string) bool) []string {
 			continue
 		}
 		s.mu.Lock()
-		known := s.recs[h.String()] != nil || s.leases[h.String()] > 0
+		known := s.recs[h.String()] != nil || s.leases[h.String()] > 0 || trees[rootfsName+"/"+e.Name()] > 0
 		s.mu.Unlock()
 		if known || inUse != nil && inUse(h.String()) {
 			continue
@@ -247,6 +269,8 @@ func (s *store) lockBlobs(ctx context.Context) error {
 // leftoverAge. It runs when the store opens and after a pull that stopped,
 // and plans the next run for the blobs that stay.
 func (s *store) sweep() {
+	s.leftoverMu.Lock()
+	defer s.leftoverMu.Unlock()
 	wait := time.Duration(0)
 	if s.blobMu.TryLock() {
 		now := time.Now()

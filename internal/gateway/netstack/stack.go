@@ -38,6 +38,25 @@ var (
 	// daemon stream at the same time. More SYNs are dropped, and the guest
 	// sends them again.
 	tcpMaxInFlight = 256
+	// tcpTimeWait is the time that a closed guest connection keeps its
+	// source port. gVisor uses 60 s, and it opens such a port again only
+	// for a listener. This stack has a forwarder and no listener, so it
+	// drops the SYN of a guest that uses the port again. That guest then
+	// waits until the time ends: up to 63 s with its retries. A gVisor
+	// guest takes its source ports at random, so this occurs often. The
+	// guest is the only peer, on a link that keeps the order of the frames,
+	// so no old segment can come later. The port is free at once.
+	tcpTimeWait time.Duration
+	// tcpSendBuffer is the largest send buffer of a guest connection, and so
+	// the largest number of its bytes on the way to the guest. The TAP
+	// device does not wait for the guest: it drops the frames that do not
+	// fit in the receive buffer of the packet socket of runsc. In rootless
+	// mode, that buffer holds two times net.core.rmem_max, by default 416
+	// KiB with the overhead of the kernel. One download thus loses nothing.
+	tcpSendBuffer = 256 << 10
+	// tcpMinRTO is the shortest retransmission timeout. The guest is on the
+	// same host, so the 200 ms of gVisor only make a wait longer.
+	tcpMinRTO = 50 * time.Millisecond
 	// maxTCPFlows is the number of open guest TCP connections. A new
 	// connection above it gets a reset.
 	maxTCPFlows int64 = 8192
@@ -74,6 +93,8 @@ type stack struct {
 
 	// dgram is the datagram link while the stack uses one. Tests use it.
 	dgram *dgramLink
+	// ts is the gVisor stack while the stack runs. Tests use it.
+	ts atomic.Pointer[tstack.Stack]
 	// stream is the stream link of LinkStream, from New on.
 	stream *streamLink
 
@@ -209,6 +230,7 @@ func (s *stack) run(ctx context.Context) error {
 		}
 		return err
 	}
+	s.ts.Store(ts)
 	s.enter()
 	go func() {
 		defer s.leave()
@@ -246,9 +268,30 @@ func (s *stack) build() (*tstack.Stack, error) {
 	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); e != nil {
 		return fail("enable SACK", e)
 	}
+	// The TAP device drops a burst of frames when a busy guest does not read
+	// them in time. After such a burst, the RACK recovery of gVisor sends
+	// about two segments for each retransmission timeout, so a download
+	// stands still for 20 s and more. The recovery of RFC 6675 sends all of
+	// them again in some round trips.
+	recovery := tcpip.TCPRecovery(0)
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); e != nil {
+		return fail("turn off RACK", e)
+	}
+	minRTO := tcpip.TCPMinRTOOption(tcpMinRTO)
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &minRTO); e != nil {
+		return fail("set the shortest retransmission timeout", e)
+	}
+	sendBuffer := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: tcpSendBuffer, Max: tcpSendBuffer}
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &sendBuffer); e != nil {
+		return fail("set the send buffer", e)
+	}
 	moderate := tcpip.TCPModerateReceiveBufferOption(true)
 	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); e != nil {
 		return fail("enable receive buffer tuning", e)
+	}
+	timeWait := tcpip.TCPTimeWaitTimeoutOption(tcpTimeWait)
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &timeWait); e != nil {
+		return fail("set the TIME_WAIT time", e)
 	}
 
 	// The handlers must be in place before packets come.
@@ -531,6 +574,12 @@ func (s *stack) handleUDP(r *udp.ForwarderRequest) bool {
 		s.leave()
 		s.udpDropped.Add(1)
 		return true
+	}
+	// A Docker network in the guest can have a smaller MTU than the guest
+	// link. Without the "don't fragment" flag, the guest splits a large
+	// answer for a container. With it, the guest drops the answer.
+	if e := ep.SetSockOptInt(tcpip.MTUDiscoverOption, int(tcpip.PMTUDiscoveryDont)); e != nil {
+		s.log.Warn("cannot turn off path MTU discovery for DNS answers", "err", e)
 	}
 	conn := gonet.NewUDPConn(&wq, ep)
 	go func() {

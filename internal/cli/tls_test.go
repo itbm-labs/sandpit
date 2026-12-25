@@ -50,7 +50,7 @@ func TestTLSClientCreate(t *testing.T) {
 	}
 
 	// The file exists: no new token on the daemon.
-	if code := rh.run("system", "tls", "client", "create", "laptop", "--scope", "run"); code != 1 || !strings.Contains(rh.errs(), "exists") {
+	if code := rh.run("system", "tls", "client", "create", "laptop", "--scope", "run"); code != 125 || !strings.Contains(rh.errs(), "exists") {
 		t.Errorf("file exists: exit %d\n%s", code, rh.errs())
 	}
 	if n := len(rh.fake.requests("POST", "/v1/system/remote/tls-clients")); n != 1 {
@@ -74,7 +74,7 @@ func TestTLSClientCreate(t *testing.T) {
 	// -o - writes the bundle to stdout, but not to a terminal. JSON gives
 	// a summary with no key.
 	rh.term.isTerm = true
-	if code := rh.run("system", "tls", "client", "create", "ci", "--scope", "read", "-o", "-"); code != 1 || !strings.Contains(rh.errs(), "does not write it to a terminal") {
+	if code := rh.run("system", "tls", "client", "create", "ci", "--scope", "read", "-o", "-"); code != 125 || !strings.Contains(rh.errs(), "does not write it to a terminal") {
 		t.Errorf("-o - in a terminal: exit %d\n%s", code, rh.errs())
 	}
 	rh.term.isTerm = false
@@ -127,7 +127,7 @@ func TestTLSHost(t *testing.T) {
 	if err := os.Chmod(file, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := rh.run("host", "add", "lab", "--bundle", file); code != 1 || !strings.Contains(rh.errs(), "mode 0644") || !strings.Contains(rh.errs(), "Hint: Run: chmod 600 "+file) {
+	if code := rh.run("host", "add", "lab", "--bundle", file); code != 125 || !strings.Contains(rh.errs(), "mode 0644") || !strings.Contains(rh.errs(), "Hint: Run: chmod 600 "+file) {
 		t.Errorf("mode 0644: exit %d\n%s", code, rh.errs())
 	}
 	if err := os.Chmod(file, 0o600); err != nil {
@@ -189,13 +189,13 @@ func TestTLSHost(t *testing.T) {
 	if err := os.WriteFile(bad, []byte(`{"format":"sandpit-tls-client/1","key_pem":"-----BEGIN PRIVATE KEY-----secret"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := rh.run("host", "add", "lab3", "--bundle", bad); code != 1 || strings.Contains(rh.errs(), "secret") {
+	if code := rh.run("host", "add", "lab3", "--bundle", bad); code != 125 || strings.Contains(rh.errs(), "secret") {
 		t.Errorf("bad bundle: exit %d\n%s", code, rh.errs())
 	}
 	if err := os.WriteFile(bad, make([]byte, client.MaxTLSBundleSize+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := rh.run("host", "add", "lab3", "--bundle", bad); code != 1 || !strings.Contains(rh.errs(), "larger than 65536 bytes") {
+	if code := rh.run("host", "add", "lab3", "--bundle", bad); code != 125 || !strings.Contains(rh.errs(), "larger than 65536 bytes") {
 		t.Errorf("big bundle: exit %d\n%s", code, rh.errs())
 	}
 }

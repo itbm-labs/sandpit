@@ -27,7 +27,9 @@ func TestTUIPrepare(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	o := a.tuiCreate(c)
+	cmd := a.tuiCmd()
+	cmd.SetContext(context.Background())
+	o := a.tuiCreate(cmd, c)
 	if o.Defaults.Agent == "" || o.Defaults.Folder != h.wd || o.Defaults.Mode != "direct" || !slices.Contains(o.Agents, "claude") {
 		t.Errorf("the defaults = %+v, the agents = %q", o.Defaults, o.Agents)
 	}

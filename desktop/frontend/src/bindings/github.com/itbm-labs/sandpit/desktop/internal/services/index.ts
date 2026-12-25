@@ -4,6 +4,7 @@
 import * as AppService from "./appservice.js";
 import * as ApprovalService from "./approvalservice.js";
 import * as DisplayService from "./displayservice.js";
+import * as JobService from "./jobservice.js";
 import * as KitService from "./kitservice.js";
 import * as McpService from "./mcpservice.js";
 import * as NetworkService from "./networkservice.js";
@@ -18,6 +19,7 @@ export {
     AppService,
     ApprovalService,
     DisplayService,
+    JobService,
     KitService,
     McpService,
     NetworkService,
@@ -30,7 +32,19 @@ export {
     UpdateService
 };
 
+export {
+    FolderState,
+    JobKind,
+    JobPhase,
+    JobState,
+    NetworkAccess,
+    TemplateState
+} from "./models.js";
+
 export type {
+    AgentChoice,
+    AgentTemplate,
+    AgentTemplates,
     AppInfo,
     ApprovalAlert,
     ApprovalItem,
@@ -39,11 +53,16 @@ export type {
     BuildInfo,
     BuildLog,
     BuildRequest,
+    Computer,
+    DaemonStart,
     DaemonState,
     DisplayInfo,
     EditorInfo,
     EditorResult,
+    Error,
+    Folder,
     HelperKeys,
+    Job,
     KitBuildRequest,
     KitGrant,
     KitInspection,
@@ -62,5 +81,6 @@ export type {
     SandboxRow,
     ServiceStatus,
     SinkHeader,
-    TerminalInfo
+    TerminalInfo,
+    UsagePoint
 } from "./models.js";

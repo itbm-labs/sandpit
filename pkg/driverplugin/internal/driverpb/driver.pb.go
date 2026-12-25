@@ -663,11 +663,14 @@ func (x *Mount) GetReview() bool {
 	return false
 }
 
-// Shadow puts a sandbox-local folder over a guest path.
+// Shadow puts a sandbox-local folder or file over a guest path.
 type Shadow struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	GuestPath     string                 `protobuf:"bytes,1,opt,name=guest_path,json=guestPath,proto3" json:"guest_path,omitempty"`
-	HostDir       string                 `protobuf:"bytes,2,opt,name=host_dir,json=hostDir,proto3" json:"host_dir,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	GuestPath string                 `protobuf:"bytes,1,opt,name=guest_path,json=guestPath,proto3" json:"guest_path,omitempty"`
+	HostDir   string                 `protobuf:"bytes,2,opt,name=host_dir,json=hostDir,proto3" json:"host_dir,omitempty"`
+	// The shadow is a file, and host_dir is the path of that file. Only a
+	// plug-in with the capability shadow_file gets it.
+	File          bool `protobuf:"varint,3,opt,name=file,proto3" json:"file,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -714,6 +717,13 @@ func (x *Shadow) GetHostDir() string {
 		return x.HostDir
 	}
 	return ""
+}
+
+func (x *Shadow) GetFile() bool {
+	if x != nil {
+		return x.File
+	}
+	return false
 }
 
 // Resources are the limits of a sandbox.
@@ -2393,11 +2403,12 @@ const file_sandpit_driver_v1_driver_proto_rawDesc = "" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12 \n" +
 	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x1b\n" +
 	"\tread_only\x18\x03 \x01(\bR\breadOnly\x12\x16\n" +
-	"\x06review\x18\x04 \x01(\bR\x06review\"B\n" +
+	"\x06review\x18\x04 \x01(\bR\x06review\"V\n" +
 	"\x06Shadow\x12\x1d\n" +
 	"\n" +
 	"guest_path\x18\x01 \x01(\tR\tguestPath\x12\x19\n" +
-	"\bhost_dir\x18\x02 \x01(\tR\ahostDir\"a\n" +
+	"\bhost_dir\x18\x02 \x01(\tR\ahostDir\x12\x12\n" +
+	"\x04file\x18\x03 \x01(\bR\x04file\"a\n" +
 	"\tResources\x12\x12\n" +
 	"\x04cpus\x18\x01 \x01(\x05R\x04cpus\x12!\n" +
 	"\fmemory_bytes\x18\x02 \x01(\x03R\vmemoryBytes\x12\x1d\n" +

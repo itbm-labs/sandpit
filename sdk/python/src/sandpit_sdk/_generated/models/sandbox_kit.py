@@ -25,8 +25,10 @@ class SandboxKit:
     Attributes:
         refs (list[KitRefArgs]):
         lock (str): The lock of the kit composition, as JSON text. A recreate keeps it when the kits did not change.
-        selection (KitSelection | Unset): The selection record of the kit library. Its text comes from the kits, so it
-            is untrusted.
+        selection (KitSelection | Unset): The selection record of the kit library. Its text comes from the
+            kits, so it is untrusted. In each record, `members` are the paths of
+            the requests in the kit descriptor, and `types` are the capability
+            types of these requests.
         surface (SandboxKitSurface | Unset): The permission surface of the kits.
         phase (KitPhase | Unset): `install`: the install hooks of the kits run. `runtime`: the install is complete.
         retained_volumes (list[KitRetainedVolume] | Unset): The kept block volumes of an earlier sandbox with the same

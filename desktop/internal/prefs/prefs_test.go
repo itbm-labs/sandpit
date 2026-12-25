@@ -22,7 +22,7 @@ func TestLoadDefault(t *testing.T) {
 func TestSaveLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "desktop.yaml")
 	s := NewStore(path)
-	want := Prefs{UpdateChannel: ChannelBeta, Editor: "zed", Notifications: false, StartAtLogin: true, CloseToTray: false}
+	want := Prefs{UpdateChannel: ChannelBeta, Editor: "zed", Notifications: false, StartAtLogin: true, CloseToTray: false, Theme: ThemeDark}
 	if err := s.Save(want); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestLoadPartialFile(t *testing.T) {
 	}
 }
 
-// The SSH preference of VS Code and Cursor is on by default. A file
+// The SSH preference of the editors is on by default. A file
 // without the key keeps it on, and a file can turn it off.
 func TestEditorRemote(t *testing.T) {
 	if !Default().EditorRemote {
@@ -108,6 +108,42 @@ func TestEditorRemote(t *testing.T) {
 	}
 	if _, err := s.Load(); err == nil {
 		t.Fatal("Load took editor_remote: maybe")
+	}
+}
+
+// The theme follows the desktop by default. A file without the key keeps
+// this, and only the three names are good.
+func TestTheme(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desktop.yaml")
+	s := NewStore(path)
+	if err := os.WriteFile(path, []byte("editor: code\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Load(); err != nil || p.Theme != ThemeSystem {
+		t.Fatalf("Load with no theme = %+v, %v", p, err)
+	}
+	for _, theme := range []string{ThemeLight, ThemeDark, ThemeSystem} {
+		p := Default()
+		p.Theme = theme
+		if err := s.Save(p); err != nil {
+			t.Fatalf("Save with the theme %q = %v", theme, err)
+		}
+		if got, err := s.Load(); err != nil || got != p {
+			t.Fatalf("Load = %+v, %v; want %+v", got, err, p)
+		}
+	}
+	for _, theme := range []string{"", "Dark", "blue", "dark; x"} {
+		p := Default()
+		p.Theme = theme
+		if err := s.Save(p); err == nil || !strings.Contains(err.Error(), "theme") {
+			t.Errorf("Save with the theme %q = %v, want an error about the theme", theme, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte("theme: blue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Load(); err == nil || p != Default() {
+		t.Fatalf("Load of a bad theme = %+v, %v; want the defaults and an error", p, err)
 	}
 }
 

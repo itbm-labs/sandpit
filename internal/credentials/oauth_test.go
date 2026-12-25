@@ -19,6 +19,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // Real OAuth tokens of the tests. They are long enough for minRealLen.
@@ -549,6 +550,59 @@ func TestOAuthMisuse(t *testing.T) {
 	}
 }
 
+// TestMisuseSameProvider: a placeholder in the URL or a header of a request
+// to another host of its own provider is blocked, but it is not a security
+// alert. A value that has another binding, a real value and a value in the
+// body always are.
+func TestMisuseSameProvider(t *testing.T) {
+	fx := newOAuthFixture(t, false)
+	const realOpenAI = "sk-real-openai-0123456789"
+	_ = fx.store.Set(secrets.ScopeGlobal, "openai", []byte(realOpenAI))
+	_ = fx.store.Set(secrets.ScopeGlobal, "anthropic", []byte(realAnthropic))
+	for _, tc := range []struct {
+		name, host string
+		header     map[string]string
+		service    string
+		same       bool
+	}{
+		{"API key to the ChatGPT host", "chatgpt.com", map[string]string{"Authorization": "Bearer " + fx.openaiPH}, "openai", true},
+		{"API key to the token host", "platform.claude.com", map[string]string{"X-Api-Key": fx.anthropicPH}, "anthropic", true},
+		{"another provider", "chatgpt.com", map[string]string{"X-Api-Key": fx.anthropicPH}, "anthropic", false},
+		{"another host", "example.com", map[string]string{"Authorization": "Bearer " + fx.openaiPH}, "openai", false},
+		{"the real value", "chatgpt.com", map[string]string{"Authorization": "Bearer " + realOpenAI}, "openai", false},
+		{"with another misuse", "chatgpt.com", map[string]string{"Authorization": "Bearer " + fx.openaiPH, "X-Other": fx.anthropicPH}, "anthropic", false},
+	} {
+		r := newRequest(t, "GET", "https://"+tc.host+"/backend-api/codex/models", "")
+		for k, v := range tc.header {
+			r.Header.Set(k, v)
+		}
+		m, err := fx.inj.Prepare(r, fx.sb, tc.host+":443", true)
+		if err != nil || m == nil || m.Service != tc.service || m.SameProvider != tc.same {
+			t.Errorf("%s: misuse %+v, error %v", tc.name, m, err)
+			continue
+		}
+		if tc.same == strings.Contains(m.Error(), "credential misuse") {
+			t.Errorf("%s: the text is %q", tc.name, m.Error())
+		}
+	}
+
+	// Plain HTTP can show the placeholder to others on the network.
+	r := newRequest(t, "GET", "http://chatgpt.com/", "")
+	r.Header.Set("Authorization", "Bearer "+fx.openaiPH)
+	if m, _ := fx.inj.Prepare(r, fx.sb, "chatgpt.com:80", false); m == nil || m.SameProvider {
+		t.Errorf("plain HTTP: misuse %+v", m)
+	}
+
+	r = newRequest(t, "POST", "https://chatgpt.com/", "x="+fx.openaiPH)
+	if m, err := fx.inj.Prepare(r, fx.sb, "chatgpt.com:443", true); m != nil || err != nil {
+		t.Fatalf("body: %v, %v", m, err)
+	}
+	var m *Misuse
+	if _, err := io.ReadAll(r.Body); !errors.As(err, &m) || m.SameProvider {
+		t.Errorf("body: %+v, %v", m, err)
+	}
+}
+
 // TestOAuthPlaceholdersAfterAPIKey: the OAuth placeholders of an earlier
 // login stay values that must not leave the sandbox, also when the secret
 // is now an API key or does not exist. They can still go to the hosts of
@@ -852,6 +906,8 @@ func TestOAuthConcurrentRefresh(t *testing.T) {
 	defer srv.Close()
 	// Free a handler that waits, so that Close does not wait when the test
 	// fails.
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 	defer func() {
 		select {
 		case <-release2:
@@ -887,11 +943,9 @@ func TestOAuthConcurrentRefresh(t *testing.T) {
 			auth[i], errs[i] = r.Header.Get("Authorization"), err
 		}()
 	}
-	for calls.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(50 * time.Millisecond)
-	close(release)
+	waittest.Until(t, "the refresh runs", func() bool { return calls.Load() != 0 })
+	waittest.Blocked(t, n, "oauth.wait")
+	unblock()
 	wg.Wait()
 	if c := calls.Load(); c != 1 {
 		t.Fatalf("upstream refreshes: %d, want 1", c)

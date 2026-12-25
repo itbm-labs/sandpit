@@ -334,40 +334,26 @@ func TestSetupHostProblems(t *testing.T) {
 	})
 }
 
-// TestSetupDenyAll checks that setup names the hosts that the first run needs
-// when the policy blocks them.
+// TestSetupDenyAll checks that setup makes the template also when the policy
+// blocks all hosts: the daemon makes it on the host.
 func TestSetupDenyAll(t *testing.T) {
-	const allow = "sandpit policy allow network auth.docker.io:443 production.cloudflare.docker.com:443 production.cloudfront.docker.com:443 registry.npmjs.org:443"
 	s := newSetupHost(t)
-	templates := s.srv.Templates
 	s.env["ANTHROPIC_API_KEY"] = "sk-ant-test-value"
 	s.daemon = func(srv *clienttest.Server) {
 		// The fake then allows only the hosts of the rules.
 		srv.CheckResult = nil
 		srv.Rules = []api.PolicyRule{{Id: "r1", Decision: api.RuleDecisionAllow, Hosts: []string{"registry-1.docker.io"}}}
 	}
-	s.answers("", "", "deny-all", "", "claude", "n")
+	s.answers("", "", "deny-all", "", "claude", "", "n")
 	s.mustRun(0, "setup")
 	s.has("2) deny-all   Allow only the hosts that a rule allows. Each agent has rules for its model", "ok    preset: deny-all", "ok    agent: claude, with the secret anthropic",
-		"todo  template: the network policy blocks the hosts that the build of the template of claude needs: auth.docker.io:443, ",
-		"Still to do:", "  template: Run: "+allow+". The first run of claude then builds the template.", "Next, run these commands")
-	s.hasNot("Prepare the template")
-	if s.out() != allow+"\nsandpit run claude\n" {
+		"Prepare the template of claude now? It downloads about 450 MB", "ok    template: the template of claude is ready")
+	s.hasNot("the network policy blocks")
+	if s.out() != "sandpit run claude\n" {
 		t.Errorf("stdout: %q", s.out())
 	}
-	// The commands do not depend on the step of the template.
-	s.answers()
-	s.mustRun(0, "setup", "--yes", "--agent", "claude", "--skip", "template,test")
-	if s.out() != allow+"\nsandpit run claude\n" {
-		t.Errorf("--skip template: stdout %q", s.out())
-	}
-	// The daemon has the template: no host is necessary.
-	s.svc.srv.Lock()
-	s.svc.srv.Templates = templates
-	s.svc.srv.Unlock()
-	s.mustRun(0, "setup", "--yes", "--agent", "claude")
-	if s.out() != "sandpit run claude\n" {
-		t.Errorf("with a template: stdout %q", s.out())
+	if got := s.svc.srv.Pulls; !slices.Equal(got, []string{"claude@"}) {
+		t.Errorf("pulls %q", got)
 	}
 
 	// With only an AWS key, the agent uses Amazon Bedrock.

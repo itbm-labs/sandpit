@@ -28,6 +28,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -66,6 +67,10 @@ type probes struct {
 	// sshDiscover finds the SSH agent socket of the host. When it is nil,
 	// doctor uses sshagent.Discover.
 	sshDiscover func(configured string) (sshagent.Socket, error)
+	// homeFolders returns the home folders of the check for sensitive
+	// folders (sensitive.go). When it is nil, the CLI has no check of its
+	// own, and only the daemon checks.
+	homeFolders func(p string) []string
 	// goos is the operating system of the host, as runtime.GOOS. When it
 	// is empty, doctor runs the checks of Linux.
 	goos string
@@ -115,6 +120,7 @@ func defaultProbes() *probes {
 			}
 			return os.Getenv("USER")
 		},
+		homeFolders: workspace.HomeFolders,
 		hasFileCaps: hasFileCaps,
 		openRW: func(p string) error {
 			f, err := os.OpenFile(p, os.O_RDWR, 0)
@@ -253,6 +259,14 @@ the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not
 available when its cache does not open. Then the daemon log tells why.
 
+The "network log" line is there only when the daemon could not write some
+records of the policy log to the disk. These records are lost.
+
+A "sandbox" line names a sandbox that cannot start before a repair, for
+example because the daemon stopped before the create finished, or because
+the daemon cannot read the state file of the sandbox. The hint tells what
+to do.
+
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
@@ -350,9 +364,9 @@ func checksError(checks []check, quiet bool) error {
 	case quiet:
 		return &exitError{code: exitFailed}
 	case failed == 0:
-		return &cmdError{msg: "new sandboxes do not work"}
+		return &stopError{code: exitFailed, msg: "new sandboxes do not work"}
 	}
-	return &cmdError{msg: plural(failed, "check") + " failed"}
+	return &stopError{code: exitFailed, msg: plural(failed, "check") + " failed"}
 }
 
 func (a *app) runChecks(ctx context.Context) []check {
@@ -1199,7 +1213,9 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	// probes the agent itself.
 	out = append(out, sc)
 	out = append(out, secretChecks(ctx, cl)...)
-	return append(out, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	out = append(out, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	out = append(out, checkNetworkLog(info)...)
+	return append(out, checkRepairs(ctx, cl)...)
 }
 
 // maxSecretChecks limits the lines of doctor for the secrets.

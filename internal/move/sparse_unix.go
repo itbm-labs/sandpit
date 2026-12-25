@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -14,7 +15,15 @@ import (
 // dataRanges calls add for each data range of the file f of size bytes. It
 // asks the file system with SEEK_DATA and SEEK_HOLE. When the file system
 // cannot tell, it reads the file and skips the blocks of zeros.
+//
+// On macOS, it always reads the file: APFS can report a hole where the file
+// has data that a program wrote a short time before (GNU coreutils bugs
+// 51857 and 61386), and the target of a move then gets a disk with zeros in
+// that place.
 func dataRanges(f *os.File, size int64, add func(off, end int64) error) error {
+	if runtime.GOOS == "darwin" {
+		return zeroRanges(f, size, add)
+	}
 	for off := int64(0); off < size; {
 		d, err := f.Seek(off, unix.SEEK_DATA)
 		switch {

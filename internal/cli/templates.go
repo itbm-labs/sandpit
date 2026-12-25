@@ -19,25 +19,33 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
-
-// defaultBaseTemplate is the default template of the builder sandbox of
-// template build: the base image of the build (see package
-// officialtemplates). It has Docker Engine with Buildx. At run time, the
-// CLI uses templates.base_image of the settings instead, when it is set.
-var defaultBaseTemplate = officialtemplates.DefaultBaseImage()
 
 func (a *app) templateCmd() *cobra.Command {
 	cmd := groupCmd("template", "Manage templates")
 	cmd.Aliases = []string{"templates"}
 	cmd.Long = `A template is an OCI image with an agent and tools. The daemon pulls
-templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1.
+templates on the host.
 
-The official agent templates are not published. The CLI builds each one
-from the files in the Sandpit binary the first time that a sandbox needs it,
-or with template build --official NAME.`
-	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templatePruneCmd(), a.templateBuildCmd(), a.templateSaveCmd())
+Sandpit has three base templates. Each one has all that the ones before it
+have:
+
+  slim    Git, GitHub CLI, Python and Node.js
+  docker  slim, and Docker Engine (the default)
+  full    docker, and more languages, databases, a browser and a display
+
+To select one for a new sandbox, use --template, for example:
+sandpit run claude --template full. To change the default for all new
+sandboxes, set templates.base_image in the settings. For a template of your
+own, start the Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1-docker.
+The other two images are base:1-slim and base:1 (full). A base template has
+no agent, so the Dockerfile must also install the agent.
+
+The official agent templates are not published. The daemon makes each one
+from the base template and the packages of the vendor, the first time that a
+sandbox needs it, or with template build --official NAME. To use another
+version of an agent, see sandpit agent update.`
+	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templatePruneCmd(), a.templateBuildCmd(), a.templateSaveCmd(), a.templateExportCmd(), a.templateLoadCmd(), a.templatePushCmd(), a.templateCacheCmd())
 	return cmd
 }
 
@@ -46,7 +54,18 @@ func (a *app) templateLsCmd() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List the templates on the host",
-		Args:    noArgs,
+		Long: `Ls lists the templates on the host. A template with more than one name has
+one row for each name, with the same ID. template rm NAME removes only that
+name when the template has another one.
+
+SIZE is all the disk space of a template: the downloaded layers and the
+unpacked files or disks. SHARED is the part of it that other templates or
+kits also use, for example the layers of the base image. A removal of the
+template frees SIZE minus SHARED.
+
+The last line is the disk space of all the templates together. It counts
+the shared layers one time, so it is less than the sum of the sizes.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -61,21 +80,71 @@ func (a *app) templateLsCmd() *cobra.Command {
 				return a.printJSON(list)
 			case a.quiet:
 				for _, t := range list {
-					fmt.Fprintln(a.out, clean(t.Ref))
+					for _, ref := range templateNames(t) {
+						fmt.Fprintln(a.out, clean(ref))
+					}
 				}
 				return nil
 			}
-			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "SIZE", "PULLED", "IN USE")
+			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "VERSION", "SIZE", "SHARED", "PULLED", "IN USE")
 			for _, tp := range list {
 				use := "no"
 				if tp.InUse {
 					use = "yes"
 				}
-				t.row(tp.Id, tp.Ref, str(tp.Agent), humanSize(tp.SizeBytes), ago(tp.PulledAt), use)
+				disk, shared := tp.Space()
+				for _, ref := range templateNames(tp) {
+					t.row(tp.Id, ref, str(tp.Agent), str(tp.AgentVersion), humanSize(disk), humanSize(shared), ago(tp.PulledAt), use)
+				}
+			}
+			if len(list) > 1 {
+				disk, shared := api.TemplatesSpace(list)
+				t.row("total", "", "", "", humanSize(disk), humanSize(shared), "", "")
 			}
 			return t.flush()
 		},
 	}
+}
+
+// templateNames returns the names of a template. The first one is the newest. A
+// daemon of an earlier version gives only the newest one.
+func templateNames(t api.Template) []string {
+	out := []string{t.Ref}
+	for _, ref := range strs(t.Refs) {
+		if ref != t.Ref {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// pullTemplate pulls the template ref on the daemon and waits for the end.
+// When ctx ends, it cancels the pull (see signalContext).
+func (a *app) pullTemplate(ctx context.Context, c *client.Client, ref string) (*api.Operation, error) {
+	return a.runPull(ctx, c, "template pull", func(ctx context.Context) (*api.Operation, error) { return c.PullTemplate(ctx, ref) })
+}
+
+// runPull is pullTemplate for the operation that start starts. what names
+// it for the user.
+func (a *app) runPull(ctx context.Context, c *client.Client, what string, start func(context.Context) (*api.Operation, error)) (*api.Operation, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sctx, cancel := startContext(ctx)
+	op, err := start(sctx)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	op, err = a.waitCancel(ctx, c, op.Id, "pull", cancelTexts{
+		what:   what,
+		goesOn: "The daemon continues to get the template. To see the templates on the host, run: sandpit template ls",
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.opWarnings(op)
+	return op, nil
 }
 
 // pullOpts are the options of template pull.
@@ -88,9 +157,9 @@ func (a *app) templatePullCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pull [--tag NAME] REF",
 		Short: "Pull a template image",
-		Long: `Pull pulls a template image on the host. REF is an image reference, an OCI
-layout (oci-layout:/path[:tag]) or a docker save archive
-(docker-archive:/path.tar).
+		Long: `Pull pulls a template image on the host. REF is an image reference, a base
+template (slim, docker or full), an OCI layout (oci-layout:/path[:tag]) or a
+docker save archive (docker-archive:/path.tar).
 
 The local daemon reads an OCI layout or an archive itself. For a remote
 host, the CLI reads the OCI layout or the archive on this computer and
@@ -100,8 +169,9 @@ must have a name: a tag in the archive, or the annotation
 io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
 layout.
 
-Press Ctrl-C to cancel a pull. The daemon then stops the download.`,
-		Example: `  sandpit template pull registry.example.com/team/codex:1
+Press Ctrl-C to cancel the pull.`,
+		Example: `  sandpit template pull docker
+  sandpit template pull registry.example.com/team/codex:1
   sandpit template pull docker-archive:/tmp/my-template.tar
   sandpit --host build template pull --tag my-template:1 oci-layout:./out:1`,
 		Args: exactArgs(1, "one image reference"),
@@ -123,12 +193,20 @@ Press Ctrl-C to cancel a pull. The daemon then stops the download.`,
 			if file && (c.Remote() || o.tag != "") {
 				return a.uploadTemplate(cmd, c, ref, o.tag)
 			}
-			a.infof("Pulling %s...", clean(args[0]))
-			op, err := a.pullTemplate(cmd.Context(), c, args[0])
+			ctx, cancel := a.signalContext(cmd.Context())
+			defer cancel()
+			if err := a.checkBaseTemplate(ctx, c, ref); err != nil {
+				return err
+			}
+			if ref, err = a.absImageRef(ref); err != nil {
+				return err
+			}
+			a.infof("Pulling %s...", clean(ref))
+			op, err := a.pullTemplate(ctx, c, ref)
 			if err != nil {
 				return err
 			}
-			return a.printPulled(op, args[0])
+			return a.printPulled(op, ref)
 		},
 	}
 	cmd.Flags().StringVar(&o.tag, "tag", "", "name of the new template, for example my-template:1; the CLI then reads the OCI layout or the archive and sends it")
@@ -140,6 +218,26 @@ Press Ctrl-C to cancel a pull. The daemon then stops the download.`,
 func isImageFile(ref string) bool {
 	ref = strings.TrimSpace(ref)
 	return strings.HasPrefix(ref, layoutPrefix) || strings.HasPrefix(ref, archivePrefix)
+}
+
+// absImageRef makes the path of an oci-layout: or a docker-archive:
+// reference absolute, because the local daemon does not know the current
+// folder of the CLI. Another reference stays as it is.
+func (a *app) absImageRef(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if p, ok := strings.CutPrefix(ref, archivePrefix); ok && p != "" {
+		p, err := a.absPath(p)
+		return archivePrefix + p, err
+	}
+	if s, ok := strings.CutPrefix(ref, layoutPrefix); ok && s != "" {
+		p, tag := splitLayoutSpec(s, a.absPath)
+		p, err := a.absPath(p)
+		if tag != "" {
+			p += ":" + tag
+		}
+		return layoutPrefix + p, err
+	}
+	return ref, nil
 }
 
 // The prefixes of the template references of an image in a file or a
@@ -427,7 +525,7 @@ func (a *app) printPulled(op *api.Operation, ref string) error {
 		return err
 	}
 	if t := op.Template; t != nil {
-		_, err := fmt.Fprintf(a.out, "Pulled %s (%s, %s).\n", clean(t.Ref), clean(t.Digest), humanSize(t.SizeBytes))
+		_, err := fmt.Fprintf(a.out, "Pulled %s (%s, %s).\n", clean(t.Ref), clean(t.Digest), templateSize(t))
 		return err
 	}
 	_, err := fmt.Fprintf(a.out, "Pulled %s.\n", clean(ref))
@@ -477,7 +575,7 @@ const (
 )
 
 // errSaveCancelled is the error of a template save that Ctrl-C cancelled.
-var errSaveCancelled = &cmdError{msg: "the template save was cancelled"}
+var errSaveCancelled = &stopError{code: exitInterrupted, msg: "the template save was cancelled"}
 
 func (a *app) templateSaveCmd() *cobra.Command {
 	var o saveOpts
@@ -616,7 +714,7 @@ func (a *app) cancelSave(ctx context.Context, c *client.Client, opID string) (*a
 		a.infof("The save completed before the cancel.")
 		return final, nil
 	case wctx.Err() != nil:
-		return final, &cmdError{msg: errSaveCancelled.msg, hint: "The daemon stops the save. When the save stopped the sandbox, the daemon starts it again."}
+		return final, &stopError{code: exitInterrupted, msg: errSaveCancelled.msg, hint: "The daemon stops the save. When the save stopped the sandbox, the daemon starts it again."}
 	case isCancelled(final):
 		return final, errSaveCancelled
 	}
@@ -663,8 +761,18 @@ func (a *app) printSaved(op *api.Operation, ref string) error {
 		_, err := fmt.Fprintf(a.out, "Saved %s.\n", clean(ref))
 		return err
 	}
-	_, err := fmt.Fprintf(a.out, "Saved %s (template %s, %s, %s).\n", clean(ref), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
+	_, err := fmt.Fprintf(a.out, "Saved %s (template %s, %s, %s).\n", clean(ref), clean(t.Id), clean(t.Digest), templateSize(t))
 	return err
+}
+
+// templateSize is the text for the disk space of a template, with the part
+// that other templates also use.
+func templateSize(t *api.Template) string {
+	disk, shared := t.Space()
+	if shared == 0 {
+		return humanSize(disk)
+	}
+	return humanSize(disk) + ", of which other templates share " + humanSize(shared)
 }
 
 // buildOpts are the options of template build.
@@ -675,7 +783,31 @@ type buildOpts struct {
 	buildArgs  []string
 	keep       bool
 	official   string
+	target     string
+	noCache    bool
+	pull       bool
+	secrets    []string
 }
+
+// dockerBuildScript is the build command of template build. The values go
+// as arguments of sh, not into the script, so that no value can change the
+// script. The arguments are the tag, the Dockerfile and then the arguments
+// of docker build.
+//
+// With the containerd image store, BuildKit writes the archive itself, so
+// the engine does not get a second copy of the layers. The classic image
+// store cannot do that: docker save writes the archive there, and the image
+// goes from the engine, so that a kept builder does not collect images.
+const dockerBuildScript = `set -e
+tag="$1"; file="$2"; shift 2
+if docker buildx version >/dev/null 2>&1 &&
+  docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter; then
+  exec docker buildx build --provenance=false --sbom=false \
+    --output "type=docker,dest=` + builderImage + `" -t "$tag" -f "$file" "$@" /work
+fi
+docker build -t "$tag" -f "$file" "$@" /work
+docker save "$tag" -o ` + builderImage + `
+docker image rm "$tag" >/dev/null 2>&1 || true`
 
 func (a *app) templateBuildCmd() *cobra.Command {
 	var o buildOpts
@@ -683,19 +815,34 @@ func (a *app) templateBuildCmd() *cobra.Command {
 		Use:   "build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME",
 		Short: "Build a template in a builder sandbox",
 		Long: `Build builds a template image from a Dockerfile, so that the host needs no
-Docker. It makes a builder sandbox (mountless, from the base template, with
-Docker), copies CONTEXT into it, runs docker build there, copies the image
-out to this computer and sends it to the daemon (a template import). At
-the end it removes the builder sandbox. The builder sandbox uses the
-network policy of the host, so the policy must allow the registries of the
-FROM images.
+Docker. It makes a builder sandbox (mountless, by default from the base
+template docker), copies CONTEXT into it, runs docker build there, copies
+the image out to this computer and sends it to the daemon (a template
+import). The builder sandbox uses the network policy of the host, so the
+policy must allow the registries of the FROM images. When a build fails,
+build names the hosts that the policy blocked.
 
 CONTEXT and the Dockerfile are on this computer, also when the daemon is
 on a remote host. The image then goes from the server to this computer
-and back.`,
+and back.
+
+The daemon keeps the builder sandbox with the build cache, and the next
+build of the same CONTEXT uses it. --no-cache runs each step again. To see
+and to remove the build cache, use sandpit template cache. A FROM image
+that is a template on the host needs no download. --pull looks for a new
+one in the registry.
+
+--secret gives a secret to a RUN step with --mount=type=secret,id=ID. The
+value comes from a file or from an environment variable of this computer,
+and it stays in the memory of the builder sandbox. Build hides the value in
+the output. It does not import an image that has the value. A build with
+--secret does not use the build cache, so each step runs again.`,
 		Example: `  sandpit template build -t my-template:1 .
   sandpit template build -t my-tools -f docker/Dockerfile.agent .
+  sandpit template build -t my-tools --target dev --pull .
+  sandpit template build -t my-tools --secret id=npm,src=$HOME/.npmrc .
   sandpit template build --official claude-code
+  sandpit template build --official claude-code --base slim
   sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if o.official != "" {
@@ -712,19 +859,35 @@ and back.`,
 	}
 	cmd.Long += `
 
-With --official NAME, build builds the official agent template NAME from
-the files in the Sandpit binary, with no CONTEXT. The image gets the name
-of the official template, for example sandpit.invalid/claude-code:<hash>,
-and an older image with that name loses it. The first use of an agent does
-the same build. --base then sets the base image of the build, and -t and
---build-arg make a custom template from the official Dockerfile.`
+With --official NAME, build makes the official agent template NAME, with
+no CONTEXT. The daemon makes this template itself, with no builder sandbox,
+as at the first use of the agent. It also looks for a new base image. The
+template has the version of the agent in the settings (see sandpit agent
+update), so a new sandbox uses it. The image gets the name of the official
+template, for example sandpit.invalid/claude-code:<hash>, and an older image
+with that name loses it.
+
+--base slim, --base docker and --base full make the template on that base
+template. A sandbox with --template slim uses the template of --base slim.
+
+With --official and -t, --build-arg, --keep or a --base image of your own,
+build builds the official Dockerfile in a builder sandbox. The image then has
+the pinned version of the agent, or the version of --build-arg. -t and
+--build-arg make a custom template, and --base sets the base image of the
+build.
+
+Press Ctrl-C to cancel the build.`
 	fs := cmd.Flags()
 	fs.StringVarP(&o.tag, "tag", "t", "", "name and tag of the image, for example my-template:1")
 	fs.StringVarP(&o.dockerfile, "file", "f", "", "path of the Dockerfile (default CONTEXT/Dockerfile)")
-	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default")
+	fs.StringVar(&o.base, "base", "", baseFlagHelp+". With --official, the base image of the new template: slim, docker, full or another image (default templates.base_image)")
 	fs.StringArrayVar(&o.buildArgs, "build-arg", nil, "build argument K=V (repeatable)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
-	fs.StringVar(&o.official, "official", "", "build the official agent template NAME ("+officialNames()+")")
+	fs.StringVar(&o.target, "target", "", "name of the build stage to build")
+	fs.BoolVar(&o.noCache, "no-cache", false, "run each step again, and do not use the build cache")
+	fs.BoolVar(&o.pull, "pull", false, "look for new FROM images in the registries, also when the host has the images")
+	fs.StringArrayVar(&o.secrets, "secret", nil, "build secret for RUN --mount=type=secret: id=ID,src=FILE or id=ID,env=NAME (repeatable)")
+	fs.StringVar(&o.official, "official", "", "make the official agent template NAME ("+officialNames()+"), or the template of the agent NAME")
 	return cmd
 }
 
@@ -767,49 +930,77 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 		return err
 	}
 
+	if o.target != "" && !buildTarget.MatchString(o.target) {
+		return usagef(cmd, "bad --target %q: use the name or the number of a build stage", o.target)
+	}
+	secrets, err := a.parseBuildSecrets(cmd, o.secrets)
+	if err != nil {
+		return err
+	}
+	secrets.warnShort(a)
+	relFile, err := filepath.Rel(ctxDir, dockerfile)
+	inContext := err == nil && filepath.IsLocal(relFile)
+	cache := projectCache(cacheDocker, ctxDir)
+	switch {
+	case len(secrets) > 0:
+		// See buildsecrets.go: the cache could keep a value.
+		cache = ""
+	case !inContext:
+		cache = projectCache(cacheDocker, ctxDir, dockerfile)
+	}
+
 	c, err := a.client()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
-	if !flagChanged(cmd.Flags(), "base") {
-		o.base = a.settingsFor(ctx, c).BaseImage()
+	setting := ""
+	if o.base == "" {
+		setting = a.settingsFor(ctx, c).BaseImage()
+	}
+	if o.base, err = builderTemplate(cmd, o.base, setting); err != nil {
+		return err
 	}
 
 	job := buildJob{
-		base: o.base,
-		tag:  tag,
-		want: wantTag,
-		keep: o.keep,
+		base:        o.base,
+		tag:         tag,
+		want:        wantTag,
+		keep:        o.keep,
+		cache:       cache,
+		localImages: !o.pull && !hasPlatform(dockerfile),
+		secrets:     secrets,
 		prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
 			// The build context, into /work.
-			if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work", "/tmp/sandpit-build"}, false); err != nil {
-				return nil, fmt.Errorf("prepare the builder: %w", err)
+			if err := a.prepareBuilder(ctx, c, name, "mkdir", "-p", "/work", "/tmp/sandpit-build"); err != nil {
+				return nil, err
 			}
 			a.infof("Copying the build context %s...", ctxDir)
 			if err := a.sendTar(ctx, c, name, ctxDir, ".", "/work"); err != nil {
 				return nil, fmt.Errorf("copy the build context: %w", err)
 			}
 			guestDockerfile := ""
-			if rel, err := filepath.Rel(ctxDir, dockerfile); err == nil && filepath.IsLocal(rel) {
-				guestDockerfile = path.Join("/work", filepath.ToSlash(rel))
+			if inContext {
+				guestDockerfile = path.Join("/work", filepath.ToSlash(relFile))
 			} else {
 				if err := a.sendTar(ctx, c, name, dockerfile, "Dockerfile", "/tmp/sandpit-build"); err != nil {
 					return nil, fmt.Errorf("copy the Dockerfile: %w", err)
 				}
 				guestDockerfile = "/tmp/sandpit-build/Dockerfile"
 			}
-			// docker build and docker save. The values go as arguments of
-			// sh, not into the script, so that no value can change the
-			// script.
-			script := `set -e
-tag="$1"; file="$2"; shift 2
-docker build -t "$tag" -f "$file" "$@" /work
-docker save "$tag" -o /tmp/image.tar`
-			shArgs := []string{"sh", "-c", script, "sh", tag, guestDockerfile}
+			shArgs := []string{"sh", "-c", dockerBuildScript, "sh", tag, guestDockerfile}
 			for _, kv := range o.buildArgs {
 				shArgs = append(shArgs, "--build-arg", kv)
+			}
+			if o.target != "" {
+				shArgs = append(shArgs, "--target", o.target)
+			}
+			if o.noCache {
+				shArgs = append(shArgs, "--no-cache")
+			}
+			if o.pull {
+				shArgs = append(shArgs, "--pull")
 			}
 			return shArgs, nil
 		},

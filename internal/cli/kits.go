@@ -358,7 +358,8 @@ var (
 // the sandbox, it shows the new permissions and asks in the terminal (see
 // answerKitApproval). names are the names of the sandbox that the caller
 // knows. waitKitOp also finds the name from the target of the operation.
-func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string, names ...string) (*api.Operation, error) {
+// asked tells that the operation asked an approval.
+func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string, names ...string) (op *api.Operation, asked bool, err error) {
 	known := map[string]bool{}
 	for _, n := range names {
 		if n != "" {
@@ -371,9 +372,8 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 	last := ""
 	delay := kitPollMin
 	for {
-		op, err := c.GetOperation(ctx, opID)
-		if err != nil {
-			return nil, err
+		if op, err = c.GetOperation(ctx, opID); err != nil {
+			return nil, asked, err
 		}
 		if p := str(op.Progress); p != "" && p != last {
 			last = p
@@ -381,7 +381,8 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 		}
 		if op.State == api.OperationStateSucceeded || op.State == api.OperationStateFailed {
 			// Wait gives the error of a failed operation.
-			return c.Wait(ctx, opID)
+			op, err = c.Wait(ctx, opID)
+			return op, asked, err
 		}
 		if listApprovals {
 			list, err := c.ListApprovals(ctx)
@@ -410,9 +411,9 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 				if !known[ap.Sandbox] {
 					continue
 				}
-				handled[ap.Id] = true
+				handled[ap.Id], asked = true, true
 				if err := a.answerKitApproval(ctx, c, ap); err != nil {
-					return nil, err
+					return nil, asked, err
 				}
 				delay = kitPollMin
 			}
@@ -421,7 +422,7 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return op, ctx.Err()
+			return op, asked, ctx.Err()
 		case <-t.C:
 		}
 		delay = min(delay*3/2, kitPollMax)
@@ -448,7 +449,12 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 	}
 	a.printKitPrompt(ap)
 	fmt.Fprint(a.errOut, "Allow the new permissions? y: yes, this time; a: always, and store a grant; N: no [y/a/N] ")
-	ans, err := a.readLine()
+	ans, err := a.readAnswer(ctx)
+	if ctx.Err() != nil {
+		// Ctrl-C: the caller cancels the operation, so it needs no answer.
+		fmt.Fprintln(a.errOut)
+		return ctx.Err()
+	}
 	if err != nil {
 		ans = ""
 	}
@@ -461,16 +467,9 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 		answer.Scope = ptr(api.ApprovalAnswerScopeAlways)
 	}
 	if answer.Decision == api.ApprovalAnswerDecisionAllow && ap.Kit != nil {
-		// The answer turns off a type, so ask one question for each
-		// type. The default is off: an optional capability gets no
-		// permission that the user did not turn on.
-		var reject []string
-		for _, o := range optionalTypes(deref(ap.Kit.Optional)) {
-			fmt.Fprintf(a.errOut, "Turn on the optional capability %s? [y/N] ", kitLine(o.text))
-			ans, err := a.readLine()
-			if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
-				reject = append(reject, o.typ)
-			}
+		reject, err := a.askOptionalTypes(ctx, deref(ap.Kit.Optional))
+		if err != nil {
+			return err
 		}
 		if len(reject) > 0 {
 			answer.Reject = &reject
@@ -814,7 +813,7 @@ func printSandboxKit(w io.Writer, name string, sk *api.SandboxKit) {
 	} else {
 		t := newTable(w, "KIT", "PATH", "NAME", "TYPES")
 		for _, rec := range selected {
-			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(recTypes(rec, "members"), ", ")))
+			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(memberTypes(rec), ", ")))
 		}
 		_ = t.flush()
 	}
@@ -825,7 +824,7 @@ func printSandboxKit(w io.Writer, name string, sk *api.SandboxKit) {
 	} else {
 		t := newTable(w, "KIT", "PATH", "NAME", "TYPES", "REASON")
 		for _, rec := range skipped {
-			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(recTypes(rec, "members"), ", ")), kitCell(skipReason(rec)))
+			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(memberTypes(rec), ", ")), kitCell(skipReason(rec)))
 		}
 		_ = t.flush()
 	}
@@ -854,6 +853,16 @@ func recTypes(rec map[string]any, key string) []string {
 		}
 	}
 	return out
+}
+
+// memberTypes returns the capability types of the members of a selection
+// record. An older daemon does not send the types: the function then
+// returns the paths of the members in the kit descriptor.
+func memberTypes(rec map[string]any) []string {
+	if t := recTypes(rec, "types"); len(t) > 0 {
+		return t
+	}
+	return recTypes(rec, "members")
 }
 
 // skipReason returns why a capability request was skipped: the types that
@@ -1195,7 +1204,7 @@ needs the admin scope.`,
 				fmt.Fprint(a.errOut, "Store a grant for these permissions? [y/N] ")
 				ans, err := a.readLine()
 				if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
-					return &cmdError{msg: "cancelled"}
+					return errDeclined
 				}
 			}
 			greq := api.KitGrantRequest{Kits: kits, Accept: ptr(acceptTypes(ins))}
@@ -1505,11 +1514,17 @@ recreate shows the new permissions and asks.`,
 			}
 			ctx := cmd.Context()
 			a.infof("Making sandbox %s again...", clean(name))
-			op, err := c.RecreateSandbox(ctx, name, req)
+			op, err := a.runKitOp(ctx, c, kitOp{
+				name: name, kits: kits, reject: &req.RejectCapabilities,
+				run: func() (*api.Operation, bool, error) {
+					op, err := c.RecreateSandbox(ctx, name, req)
+					if err != nil {
+						return nil, false, err
+					}
+					return a.waitKitOp(ctx, c, op.Id, "recreate", name)
+				},
+			})
 			if err != nil {
-				return err
-			}
-			if op, err = a.waitKitOp(ctx, c, op.Id, "recreate", name); err != nil {
 				return err
 			}
 			sb := op.Sandbox

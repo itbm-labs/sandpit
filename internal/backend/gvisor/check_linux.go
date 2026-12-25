@@ -20,6 +20,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
+	"github.com/itbm-labs/sandpit/internal/nsexec"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
@@ -216,7 +217,7 @@ func runscVersion(ctx context.Context, runsc string) (string, error) {
 	defer cancel()
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, runsc, "--version")
-	cmd.Env = childEnv
+	cmd.Env = nsexec.ChildEnv()
 	cmd.Dir = "/"
 	cmd.Stdout = &limitedBuffer{buf: &out, max: 4 << 10}
 	cmd.Stderr = cmd.Stdout

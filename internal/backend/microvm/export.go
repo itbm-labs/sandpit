@@ -45,10 +45,11 @@ import (
 // counts and the end of the stream are checked, and the text is cleaned,
 // but the caller must parse the tar stream as untrusted data.
 
-// exportCPUs and exportMemoryMiB are the size of the export VM.
+// exportCPUs and exportMemoryMiB are the size of the export VM. It writes
+// one stream that is not compressed, so it needs less than a builder VM.
 const (
-	exportCPUs      = builderCPUs
-	exportMemoryMiB = builderMemoryMiB
+	exportCPUs      = 1
+	exportMemoryMiB = 512
 )
 
 // Timeouts of an export. Variables, so that tests can change them.

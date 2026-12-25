@@ -1,23 +1,108 @@
 // Rules of the Sandboxes screen that do not need React.
 
 import { type DaemonEvent, EventTypes } from "../../lib/events.ts";
-import type { api, SandboxRow } from "../../lib/services.ts";
+import type { AgentTemplates, api, SandboxRow } from "../../lib/services.ts";
 import { plural } from "../../lib/format.ts";
+
+export { defaultName } from "../../lib/names.ts";
+
+/** Offline tells why an action is not possible while the daemon does not answer. */
+export const Offline = "The Sandpit daemon is not reachable";
 
 /** PollInterval is the time between two lists of the sandboxes. */
 export const PollInterval = 3000;
 
+/** AgentInfo is a built-in agent. */
+export interface AgentInfo {
+  name: string;
+  label: string;
+  /** about tells whose agent it is. */
+  about: string;
+  /**
+   * services are the credential services that give the agent its model, the
+   * best one first. The agent needs one of them.
+   */
+  services: readonly string[];
+}
+
+const providers = ["anthropic", "openai", "google", "openrouter", "groq", "mistral", "xai"] as const;
+
 /** Agents are the built-in agents (internal/agents), for "New sandbox". */
-export const Agents: ReadonlyArray<{ name: string; label: string }> = [
-  { name: "claude", label: "Claude Code" },
-  { name: "codex", label: "Codex CLI" },
-  { name: "gemini", label: "Gemini CLI" },
-  { name: "copilot", label: "GitHub Copilot CLI" },
-  { name: "opencode", label: "OpenCode" },
-  { name: "kiro", label: "Kiro CLI" },
-  { name: "docker-agent", label: "Docker Agent" },
-  { name: "shell", label: "Shell (no agent)" },
+export const Agents: readonly AgentInfo[] = [
+  { name: "claude", label: "Claude Code", about: "Anthropic", services: ["anthropic"] },
+  { name: "codex", label: "Codex CLI", about: "OpenAI", services: ["openai"] },
+  { name: "gemini", label: "Gemini CLI", about: "Google", services: ["google"] },
+  { name: "copilot", label: "GitHub Copilot CLI", about: "GitHub", services: ["copilot"] },
+  { name: "opencode", label: "OpenCode", about: "Any provider", services: providers },
+  { name: "kiro", label: "Kiro CLI", about: "AWS", services: ["kiro"] },
+  { name: "antigravity", label: "Antigravity CLI", about: "Google", services: ["google"] },
+  { name: "cursor", label: "Cursor CLI", about: "Cursor", services: ["cursor"] },
+  { name: "pi", label: "Pi", about: "Any provider", services: providers },
+  { name: "goose", label: "Goose", about: "Any provider", services: providers },
+  { name: "grok", label: "Grok Build", about: "xAI", services: ["xai"] },
+  { name: "droid", label: "Factory Droid", about: "Factory", services: ["factory"] },
+  { name: "docker-agent", label: "Docker Agent", about: "Any provider", services: providers },
+  { name: "shell", label: "Shell", about: "No agent", services: [] },
 ];
+
+/** AgentReadiness is how a new sandbox of an agent gets its template. */
+export interface AgentReadiness {
+  /** badge is the text on the card of the agent. */
+  badge: string;
+  style: "ok" | "info" | "bad";
+  /** help tells what happens before the first sandbox. It is "" for an agent that is ready. */
+  help: string;
+}
+
+/** baseSizes are the downloads of the base images of Sandpit (docs/templates.md). */
+const baseSizes: Readonly<Record<string, string>> = {
+  "ghcr.io/itbm-labs/sandpit/base:1-slim": "150 MB",
+  "ghcr.io/itbm-labs/sandpit/base:1-docker": "260 MB",
+  "ghcr.io/itbm-labs/sandpit/base:1": "1.5 GB",
+};
+
+/** sizeOf returns the size of the download of a base image, or "" for another image. */
+function sizeOf(ref: string): string {
+  return Object.hasOwn(baseSizes, ref) ? ` (about ${baseSizes[ref]})` : "";
+}
+
+/** agentReadiness returns the state of the template of an agent, or null when it is not known. */
+export function agentReadiness(list: AgentTemplates | null | undefined, agent: string): AgentReadiness | null {
+  const t = list?.agents?.find((a) => a.agent === agent);
+  if (!list || !t) {
+    return null;
+  }
+  switch (String(t.state)) {
+    case "ready":
+      return { badge: "Ready", style: "ok", help: "" };
+    case "build":
+      return list.base_ready
+        ? {
+            badge: "First build",
+            style: "info",
+            help: "Before the first sandbox, Sandpit builds the template of this agent. This can take some minutes. The next sandboxes start in seconds.",
+          }
+        : {
+            badge: "First download",
+            style: "info",
+            help: `Before the first sandbox, Sandpit downloads the base image${sizeOf(list.base_image)} and builds the template of this agent. This can take some minutes. The next sandboxes start in seconds.`,
+          };
+    case "download":
+      return {
+        badge: "First download",
+        style: "info",
+        help: `Before the first sandbox, Sandpit downloads the template of this agent${sizeOf(t.ref)}. The next sandboxes start in seconds.`,
+      };
+    case "unavailable":
+      return {
+        badge: "Not available",
+        style: "bad",
+        help: "The settings of the daemon select a template of another version of Sandpit, which this version cannot build. Remove the template of this agent from the settings file.",
+      };
+    default:
+      return null;
+  }
+}
 
 /** Modes are the workspace modes, for "New sandbox". */
 export const Modes: ReadonlyArray<{ mode: string; label: string; help: string }> = [
@@ -25,6 +110,16 @@ export const Modes: ReadonlyArray<{ mode: string; label: string; help: string }>
   { mode: "review", label: "Review", help: "The changes stay in the sandbox until you apply them." },
   { mode: "clone", label: "Clone", help: "The sandbox works in a private clone of the Git repository." },
   { mode: "mountless", label: "No folder", help: "The sandbox gets no folder of the host." },
+];
+
+/** BaseFull is the base template that has the programs of a display. */
+export const BaseFull = "full";
+
+/** BaseTemplates are the base templates (templates/base.go), for "New sandbox". */
+export const BaseTemplates: ReadonlyArray<{ name: string; label: string; help: string }> = [
+  { name: "slim", label: "Slim", help: "The tools that each agent needs, with no Docker Engine. The smallest download." },
+  { name: "docker", label: "Docker", help: "The tools of Slim, and Docker Engine to run containers and build images." },
+  { name: BaseFull, label: "Full", help: "The tools of Docker, more languages, database servers, a browser and the programs of a display. The largest download." },
 ];
 
 /** Action is an action of a row. */
@@ -52,8 +147,8 @@ export function isRunning(sb: api.Sandbox): boolean {
 const sshStates = new Set(["running", "stopped", "error"]);
 
 /**
- * canOpenOverSSH tells if VS Code or Cursor can open the sandbox over SSH.
- * A helper sandbox of the daemon cannot open in an editor.
+ * canOpenOverSSH tells if an editor, for example VS Code, can open the sandbox
+ * over SSH. A helper sandbox of the daemon cannot open in an editor.
  */
 export function canOpenOverSSH(sb: api.Sandbox): boolean {
   return !sb.helper && sshStates.has(String(sb.state));
@@ -61,15 +156,15 @@ export function canOpenOverSSH(sb: api.Sandbox): boolean {
 
 /**
  * editorTitle returns the reason why "Open in an editor" is not possible,
- * or undefined when it is possible. ssh tells that the preference "Open VS
- * Code and Cursor in the sandbox" is on.
+ * or undefined when it is possible. ssh tells that the preference "Open the
+ * editor in the sandbox" is on.
  */
 export function editorTitle(sb: api.Sandbox, ssh: boolean): string | undefined {
   if (hostFolder(sb) !== "" || (ssh && canOpenOverSSH(sb))) {
     return undefined;
   }
   if (!ssh) {
-    return "The sandbox has no folder on the host. To open it over SSH in VS Code or Cursor, turn on “Open VS Code and Cursor in the sandbox” in Settings > App.";
+    return "The sandbox has no folder on the host. To open it over SSH in VS Code, Cursor or a similar editor, turn on “Open the editor in the sandbox” in Settings > App.";
   }
   if (sb.helper) {
     return "A helper sandbox of the daemon cannot open in an editor";
@@ -80,7 +175,7 @@ export function editorTitle(sb: api.Sandbox, ssh: boolean): string | undefined {
 /**
  * canDo tells if an action is possible for a sandbox. busy tells that an
  * action of the app for this sandbox has not ended. ssh tells that the
- * preference "Open VS Code and Cursor in the sandbox" is on: then a sandbox
+ * preference "Open the editor in the sandbox" is on: then a sandbox
  * with no host folder can also open in an editor.
  */
 export function canDo(action: Action, sb: api.Sandbox, busy: boolean, ssh = false): boolean {
@@ -136,10 +231,4 @@ export function sortRows(rows: readonly SandboxRow[]): SandboxRow[] {
 export function summary(rows: readonly SandboxRow[]): string {
   const running = rows.filter((r) => isRunning(r.sandbox)).length;
   return `${plural(rows.length, "sandbox", "sandboxes")}, ${running} running`;
-}
-
-/** defaultName returns the name that the daemon gives: <agent>-<folder name>. */
-export function defaultName(agent: string, workspace: string): string {
-  const base = workspace.split(/[\\/]/).filter(Boolean).pop() ?? "";
-  return base ? `${agent}-${base}` : agent;
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 )
 
 // Live holds the current settings and reloads them from the file.
@@ -24,35 +23,44 @@ import (
 //
 //   - At once. The daemon reads backend each time it makes a sandbox, and
 //     ssh_agent.socket each time it connects to the host SSH agent. It
-//     reads templates.base_image each time it makes a sandbox with the
-//     default template of an agent. It reads oauth.open_command each time
-//     it opens a login URL on the host. The registry mirror reads
-//     mirror.max_size and mirror.host_credentials each time it uses them.
-//     The MCP gateway reads mcp.call_timeout and mcp.max_result for each
-//     MCP request, and mcp.helper.idle_timeout each time it examines the
-//     helper sandboxes. The daemon reads mcp.helper.resources each time it
-//     makes a helper sandbox. The event sinks apply a change of
-//     event_sinks at the reload. The gateway reads credentials.rate_limits
-//     for each request into which it writes a credential,
-//     credentials.only_injected and credentials.own_key_hosts for each
-//     request to a host that they name, and
-//     network.upstream_proxy_resolves for each connection. The daemon reads
-//     the credential_helpers keys each time it calls a credential helper.
+//     reads agents and templates.base_image each time it makes a sandbox
+//     with the default template of an agent. It reads agent_models and
+//     agent_ask each time it makes a sandbox, and the sandbox keeps the
+//     values. It reads templates.build_cache_size each time a build ends.
+//     It reads
+//     ports.auto_publish each time the listening ports of a sandbox change.
+//     It reads oauth.open_command each time it opens a login URL on the
+//     host. The registry mirror reads mirror.max_size and
+//     mirror.host_credentials each time it uses them. The MCP gateway reads
+//     mcp.call_timeout and mcp.max_result for each MCP request, and
+//     mcp.helper.idle_timeout each time it examines the helper sandboxes.
+//     The daemon reads mcp.helper.resources each time it makes a helper
+//     sandbox. The event sinks apply a change of event_sinks at the reload.
+//     The gateway reads credentials.rate_limits for each request into which
+//     it writes a credential, credentials.only_injected and
+//     credentials.own_key_hosts for each request to a host that they name,
+//     and network.upstream_proxy_resolves for each connection. The daemon
+//     reads the credential_helpers keys each time it calls a credential
+//     helper. It reads clone.auto_fetch each time it checks a clone, and
+//     clone.origin each time it makes a sandbox in clone mode.
 //     The CLI reads updates.check and detach_keys from the file for each
 //     command.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
-//     reads file_events.enabled, file_events.max_watches,
-//     oauth.browser_shim, mirror.enabled and mcp.gateway when a sandbox
-//     starts. A running sandbox keeps the values of its start.
+//     reads docker_container_ca, host_time_zone, agent_setup,
+//     agent_config, file_events.enabled, file_events.max_watches,
+//     oauth.browser_shim, mirror.enabled, mcp.gateway,
+//     guard.revert_git_config and guard.host_files when a sandbox starts.
+//     A running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
 //     remote.tls keys and drivers.plugins) only when it starts. The
 //     daemon log tells when a reload changes one of them.
 //
-// SetApprovals, SetDefaults, SetMCPGateway and Change change the file and
-// reload it. They keep the comments and the other keys of the file.
+// SetApprovals, SetDefaults, SetMCPGateway, SetAgentVersion, SetAgentConfig
+// and Change change the file and reload it. They keep the comments and the
+// other keys of the file.
 type Live struct {
 	path string
 	// wmu orders Reload and the Set methods: each holds it from
@@ -122,6 +130,21 @@ func (l *Live) SetMCPGateway(enabled bool) error {
 			*v = emptyMap(v)
 		}
 		setScalar(v, "gateway", fmt.Sprint(enabled), "!!bool")
+		return nil
+	})
+}
+
+// SetAgentConfig writes agent_config to the file and reloads it, as
+// SetMCPGateway does. A change applies at the next start of a sandbox.
+func (l *Live) SetAgentConfig(v string) error {
+	if v == "" {
+		return errors.New("agent_config needs a value")
+	}
+	if err := validateAgentConfig(v); err != nil {
+		return err
+	}
+	return l.write(func(root *yaml.Node) error {
+		setScalar(root, "agent_config", v, "!!str")
 		return nil
 	})
 }
@@ -231,11 +254,12 @@ const updateTries = 5
 // updateFile changes the YAML file at path with edit. The root that edit
 // gets is the top-level map of the file. updateFile keeps the comments and
 // the other keys of the file. It writes the new file only when Load
-// accepts its content. The daemon and the CLI can both change the file, so
-// updateFile holds the lock of the file from the read to the write. An
-// editor of the user has no lock: updateFile calls edit again when the file
-// changed since it read it. An error in the old file is a *FileError, and an
-// error in the new file is a *ValueError.
+// accepts its content, and replaces the old file in one step. When path is
+// a symbolic link, it changes the target of the link. The daemon and the CLI
+// can both change the file, so updateFile holds the lock of the file from
+// the read to the write. An editor of the user has no lock: updateFile calls
+// edit again when the file changed since it read it. An error in the old
+// file is a *FileError, and an error in the new file is a *ValueError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
 	unlock, err := lockSettings(path)
 	if err != nil {
@@ -267,11 +291,10 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 var ErrFileChanged = errors.New("another program changed the settings file at the same time")
 
 // ReplaceFile writes data to the settings file at path when its content is
-// still old. A missing file has no content. It writes a temporary file in
-// the same folder first, and then it renames that file. When path is a
-// symbolic link, for example to a folder of dotfiles, it replaces the
-// target and keeps the link, also when the target does not exist yet.
-// ReplaceFile does not check data: use CheckFile.
+// still old. A missing file has no content. It replaces the file in one
+// step. When path is a symbolic link, for example to a folder of dotfiles,
+// it replaces the target and keeps the link, also when the target does not
+// exist yet. ReplaceFile does not check data: use CheckFile.
 func ReplaceFile(path string, old, data []byte) error {
 	unlock, err := lockSettings(path)
 	if err != nil {
@@ -283,78 +306,17 @@ func ReplaceFile(path string, old, data []byte) error {
 
 // replaceFile is ReplaceFile for a caller with the lock of the file.
 func replaceFile(path string, old, data []byte) error {
-	path, err := linkTarget(path)
-	if err != nil {
-		return err
-	}
-	// The mode of the temporary file is 0600: the file can hold the
-	// password of a proxy.
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name()) // After the rename, it is not there.
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	cur, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if !bytes.Equal(cur, old) {
-		return ErrFileChanged
-	}
-	return os.Rename(f.Name(), path)
-}
-
-// maxLinks is the largest number of links that linkTarget follows.
-const maxLinks = 40
-
-// linkTarget returns the path of the file that a write to path changes: the
-// target of a symbolic link, or path itself.
-func linkTarget(path string) (string, error) {
-	for range maxLinks {
-		p, err := realpath.Eval(path)
-		if err == nil {
-			return p, nil
+	// The mode is 0600: the file can hold the password of a proxy.
+	return atomicfile.WriteIf(path, data, 0o600, func() error {
+		cur, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", err
+		if !bytes.Equal(cur, old) {
+			return ErrFileChanged
 		}
-		fi, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return path, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if !realpath.MayLink(fi.Mode()) {
-			continue // Another program made the file in this moment.
-		}
-		target, err := os.Readlink(path)
-		if err != nil {
-			return "", err
-		}
-		if !filepath.IsAbs(target) {
-			dir, err := realpath.Eval(filepath.Dir(path))
-			if err != nil {
-				return "", err
-			}
-			target = filepath.Join(dir, target)
-		}
-		if _, err := os.Stat(filepath.Dir(target)); err != nil {
-			return "", fmt.Errorf("%s is a link to %s, and the folder of that file does not exist; make the folder, or remove the link", path, target)
-		}
-		path = target
-	}
-	return "", fmt.Errorf("%s has too many links", path)
+		return nil
+	})
 }
 
 // editSettings returns data, the content of the settings file at path,

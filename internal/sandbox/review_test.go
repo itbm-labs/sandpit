@@ -14,28 +14,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
-// alertsOf returns the alerts in the events that ch has now or gets within
-// wait.
-func alertsOf(ch <-chan events.Event, wait time.Duration) []events.Alert {
+// alertsOf returns the alerts in the events that ch has now, or gets until
+// it is quiet for a short time.
+func alertsOf(ch <-chan events.Event, quiet time.Duration) []events.Alert {
 	var out []events.Alert
-	timeout := time.After(wait)
-	for {
-		select {
-		case ev := <-ch:
-			if a, ok := ev.Data.(events.Alert); ok {
-				out = append(out, a)
-			}
-		case <-timeout:
-			return out
+	for _, ev := range waittest.Drain(ch, quiet) {
+		if a, ok := ev.Data.(events.Alert); ok {
+			out = append(out, a)
 		}
 	}
+	return out
 }
 
 func hasAlert(list []events.Alert, kind, text string) bool {
@@ -696,6 +694,32 @@ func TestNoBackendOnOtherSystems(t *testing.T) {
 	var xerr *Error
 	if !errors.As(error(NoBackendError("plan9")), &xerr) {
 		t.Fatal("not an *Error")
+	}
+}
+
+// The error of a pull tells what to do next.
+func TestPullErrorHints(t *testing.T) {
+	const login = "log in to the registry on the daemon host"
+	for _, tc := range []struct {
+		ref    string
+		status int
+		code   string
+		msg    string
+		hint   string
+	}{
+		{"docker.io/library/nope:1", 401, CodeForbidden, "the repository does not exist, or it needs a login", login},
+		{"ghcr.io/acme/tools:1", 403, CodeForbidden, "the repository does not exist, or it needs a login", login},
+		{"ghcr.io/acme/tools:1", 404, CodeNotFound, "cannot pull the template ghcr.io/acme/tools:1", "Check the reference"},
+		{"docker.io/library/claude-code:latest", 401, CodeForbidden, "or it needs a login", "sandpit template build --official claude-code"},
+		{"docker.io/library/claude:latest", 401, CodeForbidden, "or it needs a login", "sandpit template build --official claude-code"},
+		{"docker.io/library/codex:latest", 404, CodeNotFound, "cannot pull the template", "sandpit template build --official codex"},
+		{"docker.io/acme/codex:latest", 404, CodeNotFound, "cannot pull the template", "Check the reference"},
+		{"ghcr.io/acme/tools:1", 500, CodeUnavailable, "cannot pull the template", "Check the reference and the network"},
+	} {
+		err := pullError(tc.ref, fmt.Errorf("get the manifest: %w", &transport.Error{StatusCode: tc.status}))
+		if err.Code != tc.code || !strings.Contains(err.Message, tc.msg) || !strings.Contains(err.Hint, tc.hint) {
+			t.Errorf("%s, status %d: %+v", tc.ref, tc.status, err)
+		}
 	}
 }
 

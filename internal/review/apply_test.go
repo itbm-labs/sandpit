@@ -44,7 +44,7 @@ func applyOpts(st *State) ApplyOptions {
 // runApply runs Compare and Apply. It fails the test on an error.
 func runApply(t *testing.T, h *host, u *upper, req ApplyRequest, st *State) (*ApplyResult, *Diff) {
 	t.Helper()
-	d := compare(t, h, u, CompareOptions{State: st})
+	d := compare(t, h, u, CompareOptions{State: st, Git: true, Fetch: &fetcher{u: u}})
 	res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, req, applyOpts(st))
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
@@ -438,6 +438,47 @@ func TestApplyExpect(t *testing.T) {
 	req.Paths = []string{"b.txt"}
 	res, _ = runApply(t, h, u, req, nil)
 	checkItems(t, res, map[string]string{"b.txt": "write applied"})
+}
+
+// TestApplyExpectFolder checks that Apply does not take a file that came into
+// a selected folder after the client read the diff.
+func TestApplyExpectFolder(t *testing.T) {
+	needUnix(t)
+	setup := func(late bool) (*host, *upper) {
+		h := newHost(t).mkdir("d", 0o755).file("d/a.txt", "host\n", 0o644)
+		u := newUpper().dir("d", 0o700).file("d/a.txt", "guest\n", 0o644)
+		if late {
+			u.file("d/late.txt", "late\n", 0o644)
+		}
+		return h, u
+	}
+	h, u := setup(false)
+	var seen []Expect
+	for _, c := range compare(t, h, u, CompareOptions{}).Changes {
+		seen = append(seen, Expect{Path: c.Path, OldDigest: c.OldDigest, NewDigest: c.NewDigest})
+	}
+	if len(seen) != 2 {
+		t.Fatalf("the client saw %+v, want the folder and the file", seen)
+	}
+	req := ApplyRequest{Paths: []string{"d"}, Expect: seen}
+	res, _ := runApply(t, h, u, req, nil)
+	checkItems(t, res, map[string]string{"d": "chmod applied", "d/a.txt": "write applied"})
+
+	for _, overwrite := range []bool{false, true} {
+		h, u = setup(true)
+		req.Overwrite = overwrite
+		res, _ = runApply(t, h, u, req, nil)
+		if it := itemOf(t, res, "d/late.txt"); it.Status != StatusConflict || it.Reason != conflictUnseen {
+			t.Errorf("overwrite %v: the late file is %+v", overwrite, it)
+		}
+		if h.exists("d/late.txt") {
+			t.Errorf("overwrite %v: apply wrote a file that the client did not see", overwrite)
+		}
+	}
+	// The path of the late file selects it.
+	h, u = setup(true)
+	res, _ = runApply(t, h, u, ApplyRequest{Paths: []string{"d/late.txt"}, Expect: seen}, nil)
+	checkItems(t, res, map[string]string{"d/late.txt": "write applied"})
 }
 
 // TestApplyExpectNoDigest checks that Apply refuses a file with no SHA-256

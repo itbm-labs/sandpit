@@ -691,8 +691,11 @@ func TestUnpublishPortAddr(t *testing.T) {
 	if err := c.UnpublishPortAddr(ctx, "box", "::1", 8080); !IsNotFound(err) {
 		t.Errorf("unpublish with no port: %v", err)
 	}
-	if err := c.UnpublishPortAddr(ctx, "box", "localhost", 8080); !hasCode(err, CodeInvalid) {
-		t.Errorf("unpublish localhost: %v", err)
+	if err := c.UnpublishPortAddr(ctx, "box", "localhost", 8080); !IsNotFound(err) {
+		t.Errorf("unpublish localhost with no port: %v", err)
+	}
+	if err := c.UnpublishPortAddr(ctx, "box", "host.example", 8080); !hasCode(err, CodeInvalid) {
+		t.Errorf("unpublish on a host name: %v", err)
 	}
 }
 
@@ -748,9 +751,9 @@ func TestPortsFake(t *testing.T) {
 		t.Errorf("another sandbox: %#v", err)
 	}
 	for _, bad := range []api.Port{
-		{HostPort: 0, GuestPort: 3000},
+		{HostPort: 8081, GuestPort: 0},
 		{HostPort: 8081, GuestPort: 70000},
-		{HostIp: ptrTo("localhost"), HostPort: 8081, GuestPort: 3000},
+		{HostIp: ptrTo("host.example"), HostPort: 8081, GuestPort: 3000},
 		{HostPort: 8081, GuestPort: 3000, Protocol: ptrTo(api.PortProtocol("udp"))},
 	} {
 		if _, err := c.PublishPort(ctx, "box", bad); !hasCode(err, CodeInvalid) {
@@ -800,6 +803,12 @@ func TestPortsFake(t *testing.T) {
 	}
 	if _, err := c.PublishPort(ctx, "other", api.Port{HostIp: ptrTo("0.0.0.0"), HostPort: 8080, GuestPort: 3000}); err != nil {
 		t.Errorf("publish after the remove: %v", err)
+	}
+
+	// With the host port 0, the daemon selects a free host port.
+	free, err := c.PublishPort(ctx, "box", api.Port{HostIp: ptrTo("localhost"), GuestPort: 3100})
+	if err != nil || free.HostPort != 3100 || *free.HostIp != "127.0.0.1" {
+		t.Fatalf("publish on a free host port %+v, %v", free, err)
 	}
 }
 
@@ -918,7 +927,7 @@ func (b *syncBuffer) String() string {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("timeout")

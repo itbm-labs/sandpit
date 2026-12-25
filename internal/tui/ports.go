@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strconv"
@@ -75,26 +76,17 @@ func (v *detailView) portsKey(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// parsePort parses the text of the publish form: a port spec of sandpit port
-// publish, or one number for the same port on both sides.
-func parsePort(s string) (portfwd.Spec, error) {
-	if _, err := strconv.ParseUint(s, 10, 32); err == nil {
-		s += ":" + s
-	}
-	return portfwd.ParseSpec(s)
-}
-
 // publishForm asks for the port to publish.
 func (v *detailView) publishForm() *form {
 	spec := &textField{
 		label: "Port",
-		hint:  "HOST_PORT:GUEST_PORT, for example 8080:3000. One number is the same port on both sides. For another host address, put it first, for example 192.168.1.5:8080:3000.",
+		hint:  "HOST_PORT:GUEST_PORT, for example 8080:3000. With only the port of the sandbox, the daemon selects a free host port. For another host address, put it first, for example 192.168.1.5:8080:3000.",
 		max:   portfwd.MaxSpec,
 		check: func(b []byte) string {
 			if len(b) == 0 {
 				return "Type a port."
 			}
-			_, err := parsePort(string(b))
+			_, err := portfwd.ParseSpec(string(b))
 			var pe *portfwd.Error
 			switch {
 			case errors.As(err, &pe):
@@ -111,48 +103,70 @@ func (v *detailView) publishForm() *form {
 		submitLabel: "publish",
 		fields:      []*textField{spec},
 		submit: func(b [][]byte) tea.Cmd {
-			p, err := parsePort(string(b[0]))
+			specs, err := portfwd.ParseSpec(string(b[0]))
 			if err != nil {
 				return func() tea.Msg { return errorMsg{what: "Cannot publish the port", err: err} }
 			}
-			if ip := p.Mapping().HostIP; !ip.IsLoopback() {
-				v.e.ask(v.exposePrompt(p, ip))
+			// The ports of a range have the same host address.
+			if ip := specs[0].Mapping().HostIP; !ip.IsLoopback() {
+				v.e.ask(v.exposePrompt(specs, ip))
 				return nil
 			}
-			return v.publish(p)
+			return v.publish(specs)
 		},
 	}
 }
 
-// exposePrompt asks before the publish of a port that other computers can
+// exposePrompt asks before the publish of ports that other computers can
 // use.
-func (v *detailView) exposePrompt(p portfwd.Spec, ip netip.Addr) prompt {
+func (v *detailView) exposePrompt(specs []portfwd.Spec, ip netip.Addr) prompt {
 	what := ip.String() + " is not a loopback address."
 	if ip.IsUnspecified() {
 		what = ip.String() + " is all the addresses of the host."
 	}
+	p := specs[0]
+	host, ports := p.Host(), "port "+strconv.Itoa(int(p.GuestPort))
+	if p.HostPort == 0 {
+		host = "a free port of " + ip.String()
+	}
+	if n := len(specs); n > 1 {
+		host = count(n, "port", "ports") + " of " + ip.String()
+		ports = fmt.Sprintf("ports %d to %d", p.GuestPort, specs[n-1].GuestPort)
+	}
 	return prompt{
-		question: "Let other computers connect to " + p.Host() + "?",
-		lines:    []string{what, "Each computer that reaches this address can connect to the port " + strconv.Itoa(int(p.GuestPort)) + " of the sandbox."},
+		question: "Let other computers connect to " + host + "?",
+		lines:    []string{what, "Each computer that reaches this address can connect to the " + ports + " of the sandbox."},
 		yesLabel: "publish",
-		yes:      v.publish(p),
+		yes:      v.publish(specs),
 	}
 }
 
-// publish returns the command that publishes a port.
-func (v *detailView) publish(p portfwd.Spec) tea.Cmd {
+// publish returns the command that publishes the ports of a spec. It stops at
+// the first error.
+func (v *detailView) publish(specs []portfwd.Spec) tea.Cmd {
 	c, ctx, name := v.e.c, v.e.ctx, v.name
-	req := api.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort)}
-	if p.HostIP.IsValid() {
-		ip := p.HostIP.String()
-		req.HostIp = &ip
-	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
-		out, err := c.PublishPort(ctx, name, req)
-		if err != nil {
-			return bothMsg(portsChangedMsg{v: v}, errorMsg{what: "Cannot publish the port", err: err})
+		var out *api.Port
+		for _, p := range specs {
+			req := api.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort)}
+			if p.HostIP.IsValid() {
+				ip := p.HostIP.String()
+				req.HostIp = &ip
+			}
+			var err error
+			if out, err = c.PublishPort(ctx, name, req); err != nil {
+				what := "Cannot publish the port"
+				if len(specs) > 1 {
+					what += " " + strconv.Itoa(req.GuestPort)
+				}
+				return bothMsg(portsChangedMsg{v: v}, errorMsg{what: what, err: err})
+			}
+		}
+		if len(specs) > 1 {
+			// The list shows the state of each port.
+			return bothMsg(portsChangedMsg{v: v}, statusMsg{text: "Published " + count(len(specs), "port", "ports") + "."})
 		}
 		host := portHost(*out)
 		switch {

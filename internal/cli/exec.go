@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -22,11 +23,11 @@ import (
 func (a *app) execCmd() *cobra.Command {
 	var (
 		interactive, tty, detachFlag, noStart bool
-		env                                   []string
+		env                                   envOptions
 		workdir, user                         string
 	)
 	cmd := &cobra.Command{
-		Use:   "exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
+		Use:   "exec [-i] [-t] [-d] [-e K[=V]] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
 		Short: "Run a command in a sandbox",
 		Long: `Exec runs a command in a sandbox and returns its exit code. Put the options
 before NAME.
@@ -58,17 +59,11 @@ to the command.`,
 				return usagef(cmd, "the input is not a terminal: remove -t, or run the command in a terminal")
 			}
 			req := api.ExecCreate{Cmd: &command}
-			if len(env) > 0 {
-				m := map[string]string{}
-				for _, kv := range env {
-					k, v, ok := strings.Cut(kv, "=")
-					if !ok || k == "" {
-						return usagef(cmd, "bad --env %q: use K=V", kv)
-					}
-					m[k] = v
-				}
-				req.Env = &m
+			vars, err := a.readEnv(cmd, env)
+			if err != nil {
+				return err
 			}
+			req.Env = vars.request()
 			if workdir != "" {
 				req.Workdir = &workdir
 			}
@@ -92,6 +87,9 @@ to the command.`,
 				return err
 			}
 			ctx := cmd.Context()
+			if err := a.checkCopiedEnv(ctx, c, vars, name); err != nil {
+				return err
+			}
 			x, err := c.CreateExec(ctx, name, req)
 			if !noStart && client.IsConflict(err) {
 				x, err = a.startAndExec(ctx, c, name, req, err)
@@ -117,7 +115,7 @@ to the command.`,
 	cmd.Flags().BoolVarP(&interactive, "interactive", "i", false, "send stdin to the command")
 	cmd.Flags().BoolVarP(&tty, "tty", "t", false, "give the command a terminal")
 	cmd.Flags().BoolVarP(&detachFlag, "detach", "d", false, "start the command and do not attach; print the exec ID")
-	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "environment variable K=V (repeatable)")
+	env.register(cmd.Flags(), "the command")
 	cmd.Flags().StringVarP(&workdir, "workdir", "w", "", "working folder in the sandbox")
 	cmd.Flags().StringVarP(&user, "user", "u", "", "user name or UID in the sandbox (default: the agent user)")
 	a.addDetachKeys(cmd)
@@ -179,10 +177,12 @@ does not run.
   - "-" as SRC reads a tar stream from stdin. "-" as DST writes a tar
     stream to stdout.
 
-A tar stream from a sandbox is untrusted. Cp refuses entries that go out of
-the target folder, links that point out of it, device files and setuid
-bits. It writes only one name in DST: the name of SRC (or the new name),
-and it does not change the mode of a folder that exists.
+A tar stream from a sandbox is untrusted. In a folder, cp skips each link
+that points out of the target folder, for example a link to an absolute
+path, and each device file. It shows a warning for them and copies the rest.
+Cp removes setuid bits. It writes only one name in DST: the name of SRC (or
+the new name), and it does not change the mode of a folder that exists. When
+a copy fails, cp removes the folder that it made.
 
 A sandbox can make symbolic links in its workspace and in the mounts that
 are not read-only. In these folders, cp does not write through a link at
@@ -372,12 +372,58 @@ func (a *app) copyOut(ctx context.Context, c *client.Client, src cpArg, dst stri
 		return err
 	}
 	defer rc.Close()
-	err = client.ExtractTarRoot(rc, into, client.ExtractOptions{Rename: rename})
+	skipped := &skippedEntries{}
+	err = client.ExtractTarRoot(rc, into, client.ExtractOptions{Rename: rename, Cleanup: true, OnRefused: skipped.add})
 	if err != nil {
 		return fmt.Errorf("copy %s:%s: %w", src.sandbox, srcPath, err)
 	}
+	skipped.warn(a)
 	a.infof("Copied %s:%s to %s", clean(src.sandbox), clean(srcPath), hostDst)
 	return nil
+}
+
+// maxSkippedShown is the largest number of skipped entries that cp names.
+const maxSkippedShown = 10
+
+// skippedEntries are the links and the special files that a copy out of a
+// sandbox leaves out.
+type skippedEntries struct {
+	shown []*client.UnsafeEntryError
+	more  int
+}
+
+// add is client.ExtractOptions.OnRefused. It skips a link and a special file
+// in the copied folder. Each other entry stops the copy: an entry with a bad
+// name is no part of a usual folder, and when SRC itself is the refused
+// entry, there is nothing to copy.
+func (s *skippedEntries) add(e *client.UnsafeEntryError) error {
+	if e.Kind == client.UnsafeName || !strings.Contains(strings.Trim(e.Name, "/"), "/") {
+		return e
+	}
+	if len(s.shown) < maxSkippedShown {
+		s.shown = append(s.shown, e)
+	} else {
+		s.more++
+	}
+	return nil
+}
+
+// warn shows the skipped entries. Their names and link targets come from the
+// sandbox.
+func (s *skippedEntries) warn(a *app) {
+	for _, e := range s.shown {
+		what := review.QuotePath(e.Name)
+		if e.Kind == client.UnsafeLink {
+			what = fmt.Sprintf("the link %s -> %s", what, review.QuotePath(truncate(e.Link, 256)))
+		}
+		a.warnf("cp skipped %s: %s", what, clean(e.Reason))
+	}
+	switch {
+	case s.more == 1:
+		a.warnf("cp skipped 1 more link or special file")
+	case s.more > 1:
+		a.warnf("cp skipped %d more links or special files", s.more)
+	}
 }
 
 // writableFolders returns the host folders that a sandbox can write: the

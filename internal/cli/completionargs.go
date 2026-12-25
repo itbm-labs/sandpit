@@ -5,12 +5,12 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/mcpserve"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -42,8 +42,10 @@ var freeArgs = map[string]string{
 func (a *app) argCompletions() map[string]cobra.CompletionFunc {
 	kits := orFolders(a.completeKits)
 	return map[string]cobra.CompletionFunc{
+		"agent add":          completeFiles,
 		"env down":           a.completeEnvKeys,
 		"env up":             a.completeEnvKeys,
+		"fix-ownership":      completeFolders,
 		"host rm":            a.completeSavedHosts,
 		"host use":           firstArg(a.completeHosts),
 		"kit build":          firstArg(completeFolders),
@@ -74,6 +76,7 @@ func (a *app) argCompletions() map[string]cobra.CompletionFunc {
 		"secret verify":           firstArg(a.completeSecrets(func(s api.Secret) bool { return s.Kind == api.SecretKindService })),
 		"system sinks credential": firstArg(a.completeSinks),
 		"template build":          firstArg(completeFolders),
+		"template load":           firstArg(completeFiles),
 		"token rm":                a.completeTokens,
 	}
 }
@@ -173,7 +176,7 @@ func (a *app) completeFlag(cmd *cobra.Command, f *pflag.Flag) {
 	}
 	switch f.Name {
 	case "agent":
-		set(completeAgents)
+		set(a.completeAgentFlag)
 	case "auth-secret":
 		set(a.completeSecrets(nil))
 	case "helper":
@@ -246,13 +249,12 @@ func completeFiles(*cobra.Command, []string, string) ([]string, cobra.ShellCompD
 	return nil, cobra.ShellCompDirectiveDefault
 }
 
-// completeAgents completes the names of the agents.
-func completeAgents(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	var names []string
-	for _, ag := range agents.Builtin() {
-		if ag.Available() {
-			names = append(names, ag.Name)
-		}
+// completeAgentFlag completes a flag with the name of an agent. When the
+// daemon does not answer, it gives the built-in agents.
+func (a *app) completeAgentFlag(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	names := a.agentWords(cmd, func(api.AgentInfo) bool { return true })
+	if len(names) == 0 {
+		names = agentNames()
 	}
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
@@ -432,6 +434,31 @@ func (a *app) completeRules(cmd *cobra.Command, args []string, word string) ([]s
 				continue
 			}
 			l.add(r.Id, ruleSummary(r)+" ("+ruleScope(r)+")")
+		}
+		return err
+	})(cmd, args, word)
+}
+
+// completePublished completes the sandbox, then its published ports: the host
+// port, or the host address too when the word has one or when the host port
+// is published on more than one address.
+func (a *app) completePublished(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+	if len(args) == 0 {
+		return a.completeSandboxes(cmd, args, word)
+	}
+	return a.completeNames(func(ctx context.Context, _ *cobra.Command, c *client.Client, l *nameList) error {
+		ports, err := c.ListPorts(ctx, args[0])
+		sortPorts(ports)
+		count := map[int]int{}
+		for _, p := range ports {
+			count[p.HostPort]++
+		}
+		for _, p := range ports {
+			name := strconv.Itoa(p.HostPort)
+			if count[p.HostPort] > 1 || strings.ContainsAny(word, ".:[") {
+				name = portHost(p)
+			}
+			l.add(name, portString(p))
 		}
 		return err
 	})(cmd, args, word)

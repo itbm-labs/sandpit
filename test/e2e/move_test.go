@@ -78,7 +78,7 @@ func moveWithTimeout() RunOptions { return RunOptions{Timeout: moveTimeout} }
 // with the problem code, so that nothing moved.
 func wantProblem(t testing.TB, r Result, name, host, code string) {
 	t.Helper()
-	wantFail(t, r, 1, "host "+host+" cannot take sandbox "+name+", so nothing moved", "("+code+")",
+	wantFail(t, r, 125, "host "+host+" cannot take sandbox "+name+", so nothing moved", "("+code+")",
 		"Correct the problems above, then run the move again.")
 }
 
@@ -200,7 +200,7 @@ func TestMove(t *testing.T) {
 	src.Sh(t, name, `echo moved > "$HOME/moved.txt"`)
 
 	// Refusals that change nothing.
-	wantFail(t, src.Run(t, "move", name, srcHost), 1, "sandbox "+name+" is on the daemon of "+srcHost+" already")
+	wantFail(t, src.Run(t, "move", name, srcHost), 125, "sandbox "+name+" is on the daemon of "+srcHost+" already")
 	if r := src.Run(t, "move", "no-such-sandbox", dstHost); r.Code != 125 || !strings.Contains(r.Stderr, "no-such-sandbox") {
 		t.Errorf("move of a sandbox that does not exist: %s", r)
 	}
@@ -247,7 +247,7 @@ func TestMove(t *testing.T) {
 		t.Fatalf("%s", r)
 	}
 	r = dst.RunWith(t, moveWithTimeout(), "move", name, srcHost)
-	wantFail(t, r, 1, "github", "this command needs a confirmation", "sandpit move "+name+" "+srcHost+" --force")
+	wantFail(t, r, 125, "github", "this command needs a confirmation", "sandpit move "+name+" "+srcHost+" --force")
 	if got := dst.Inspect(t, name); got.State != api.SandboxStateRunning || got.Id != moved.Id {
 		t.Errorf("the sandbox after the question: %s, %s", got.Id, got.State)
 	}
@@ -750,9 +750,13 @@ func TestMoveKit(t *testing.T) {
 	f := NewFakeNet(t)
 	reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
 	f.Handle("ghcr.io", reg)
-	proxy := WithEnv("HTTPS_PROXY="+f.ProxyURL, "https_proxy="+f.ProxyURL, "NO_PROXY=", "no_proxy=", "SSL_CERT_FILE="+f.CAFile)
-	src := NewDaemon(t, proxy)
-	dst := NewDaemon(t, WithoutTemplate(), proxy)
+	proxy := []string{"HTTPS_PROXY=" + f.ProxyURL, "https_proxy=" + f.ProxyURL, "NO_PROXY=", "no_proxy=", "SSL_CERT_FILE=" + f.CAFile}
+	// The source pulls the template of the tests with no proxy, because the
+	// FakeNet has no Docker Hub. Then it starts again with the proxy.
+	src := NewDaemon(t)
+	src.extraEnv = append(src.extraEnv, proxy...)
+	src.Restart(t)
+	dst := NewDaemon(t, WithoutTemplate(), WithEnv(proxy...))
 	dstHost := hostURL(dst.Paths.Socket())
 	ctx, cancel := context.WithTimeout(context.Background(), kitTestTimeout)
 	defer cancel()

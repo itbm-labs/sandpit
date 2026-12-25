@@ -4,10 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,24 +15,15 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
-// serveUnix serves the handler of h on a Unix socket and returns an SDK
-// client for it.
-func serveUnix(t *testing.T, h *harness) *client.Client {
+// serveLocal serves the handler of h where the daemon listens on this
+// system (listenLocal) and returns an SDK client for it.
+func serveLocal(t *testing.T, h *harness) *client.Client {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "sp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "api.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln, host := listenLocal(t)
 	srv := &http.Server{Handler: h.srv.handler(), ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	c, err := client.New("unix://"+sock, client.WithPollInterval(5*time.Millisecond, 20*time.Millisecond))
+	c, err := client.New(host, client.WithPollInterval(5*time.Millisecond, 20*time.Millisecond))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +32,7 @@ func serveUnix(t *testing.T, h *harness) *client.Client {
 
 func TestSDKClient(t *testing.T) {
 	h, _, execID := attachHarness(t)
-	c := serveUnix(t, h)
+	c := serveLocal(t, h)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 

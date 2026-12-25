@@ -2,6 +2,8 @@ from enum import StrEnum
 
 
 class OperationKind(StrEnum):
+    AGENT_UPDATE = "agent.update"
+    BUILDER_RELEASE = "builder.release"
     KIT_PULL = "kit.pull"
     MCP_LOGIN = "mcp.login"
     SANDBOX_CREATE = "sandbox.create"
@@ -14,6 +16,7 @@ class OperationKind(StrEnum):
     SECRET_LOGIN = "secret.login"
     TEMPLATE_IMPORT = "template.import"
     TEMPLATE_PULL = "template.pull"
+    TEMPLATE_PUSH = "template.push"
     TEMPLATE_SAVE = "template.save"
 
     def __str__(self) -> str:

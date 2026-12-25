@@ -3,10 +3,9 @@
 // output format and the terminal attach.
 //
 // Some commands compose API calls. template build runs the build in a
-// builder sandbox, and copies the image back for an import. run and create
-// first build an official agent template that the template store does not
-// have (see official.go). A lock file in the runtime folder makes a second
-// command wait while the first one builds the same template.
+// builder sandbox, and copies the image back for an import. A lock file in
+// the runtime folder makes a second command wait while the first one builds
+// the same official agent template (see official.go).
 //
 // The binary is also git-remote-sandpit, the Git remote helper of clone
 // mode (GitRemoteMain). It offers only fetch: it runs git upload-pack in

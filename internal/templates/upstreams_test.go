@@ -48,6 +48,12 @@ func TestPullUpstreams(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "docker.io/library/app:none") || !strings.Contains(err.Error(), "mirror.upstreams") {
 		t.Errorf("an image that the target does not have: %v", err)
 	}
+	// The base image of an official agent template comes from the target too.
+	push(t, strings.TrimPrefix(plain.URL, "http://")+"/hub/test/base:1", testImage(t, runtime.GOARCH, nil, map[string]string{"etc/base": "base"}))
+	o, _ := agentLayer(t, "docker.io/test/base:1", "sandpit.invalid/one:abc", "one")
+	if tpl, err := s.Derive(context.Background(), o, nil); err != nil || tpl.Ref != "sandpit.invalid/one:abc" {
+		t.Errorf("a template on a base image: %+v, %v", tpl, err)
+	}
 	// The image is no kit, so only the place of the requests matters.
 	if _, err := s.PullKit(context.Background(), "app:1", nil); err == nil || strings.Contains(err.Error(), "index.docker.io") {
 		t.Errorf("kit: %v", err)

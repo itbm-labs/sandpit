@@ -12,17 +12,24 @@ host, but it builds `sandpitd` with `CGO_ENABLED=0`. On macOS, such a
 build the programs with `go build`, as in
 [Build the vz backend from source](../install.md#build-the-vz-backend-from-source):
 
-- `sandpit` with `CGO_ENABLED=0`.
+- `sandpit` and the credential helpers with `CGO_ENABLED=0`.
 - `sandpitd` and `sandpit-vmm` with `CGO_ENABLED=1`. `sandpit-vmm` needs
   cgo for Virtualization.framework, and `sandpitd` needs it for the
   FSEvents source of the file event replay.
-- `sandpit-init` with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64`, because it
-  runs in the Linux guest.
+- `sandpit-init` with `CGO_ENABLED=0 GOOS=linux`, because it runs in the
+  Linux guest. Its architecture is the architecture of the Mac.
 
 Then sign `sandpit-vmm` with the entitlement
 `com.apple.security.virtualization` in `packaging/macos/vz.entitlements`.
 An ad hoc signature is enough. Without the entitlement,
 Virtualization.framework refuses each VM.
+
+The release uses `packaging/macos/build-tarball.sh`. It builds the programs,
+adds the guest files, signs the programs and makes the tarball. The lists of
+the programs are in `packaging/macos/common.sh`. When you add a program, add
+it to the lists of `common.sh`, `.goreleaser.yaml` and
+`packaging/homebrew/sandpit.rb`. The tests in `packaging/macos` and
+`packaging/homebrew` compare these lists. They run on Linux with `make test`.
 
 ## Run the end-to-end tests on a Mac
 

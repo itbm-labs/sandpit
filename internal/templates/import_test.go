@@ -153,7 +153,7 @@ func TestImportErrors(t *testing.T) {
 		{"no ref", nil, ImportOptions{Source: "oci-layout:" + dir}, "needs a reference"},
 		{"too many refs", nil, ImportOptions{Source: "oci-layout:" + dir, Refs: slices.Repeat([]string{"a:1"}, 17)}, "at most 16"},
 		{"digest ref", nil, ImportOptions{Source: "oci-layout:" + dir, Refs: []string{"a@sha256:" + strings.Repeat("0", 64)}}, "no digest"},
-		{"layout ref", nil, ImportOptions{Source: "oci-layout:" + dir, Refs: []string{"oci-layout:/x"}}, "registry reference"},
+		{"layout ref", nil, ImportOptions{Source: "oci-layout:" + dir, Refs: []string{"oci-layout:" + dir}}, "registry reference"},
 		{"bad ref", nil, ImportOptions{Source: "oci-layout:" + dir, Refs: []string{"Bad Ref"}}, "invalid template reference"},
 		{"registry source", nil, ImportOptions{Source: "ubuntu:24.04", Refs: []string{"a:1"}}, "needs an OCI layout or a Docker archive"},
 		{"layout tag", nil, ImportOptions{Source: "oci-layout:" + dir + ":x", Refs: []string{"a:1"}}, "no tag"},

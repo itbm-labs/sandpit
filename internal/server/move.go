@@ -191,8 +191,15 @@ func (s *server) ExportSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 		}
 		o.Disk = string(*params.Disk)
 	}
+	s.streamExport(w, r, "sandbox", s.sandboxName(r.Context(), id), func(ew io.Writer) error { return mv.Export(r.Context(), id, o, ew) })
+}
+
+// streamExport answers with the tar stream that export writes. An error
+// before the first byte gives a JSON error answer. An error after it breaks
+// the connection. what and name name the exported object for the log.
+func (s *server) streamExport(w http.ResponseWriter, r *http.Request, what, name string, export func(io.Writer) error) {
 	ew := &exportWriter{w: w, rc: http.NewResponseController(w)}
-	err := mv.Export(r.Context(), id, o, ew)
+	err := export(ew)
 	if !ew.started {
 		if err == nil {
 			err = newError(http.StatusInternalServerError, sandbox.CodeInternal, "the export wrote no data")
@@ -203,8 +210,7 @@ func (s *server) ExportSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 	if err != nil {
 		if ew.err == nil && r.Context().Err() == nil {
 			// The error comes from the export, not from the client.
-			s.log.Warn("the export of a sandbox stopped", "sandbox", s.sandboxName(r.Context(), id),
-				"error", toAPIError(err).Message)
+			s.log.Warn("the export of a "+what+" stopped", what, name, "error", toAPIError(err).Message)
 		}
 		// Break the connection, so that the client does not get the end
 		// of a complete answer.
@@ -260,7 +266,10 @@ type importCheckRequest struct {
 	Name       *string         `json:"name,omitempty"`
 	Workspace  *string         `json:"workspace,omitempty"`
 	DropMounts *bool           `json:"drop_mounts,omitempty"`
-	Backend    *string         `json:"backend,omitempty"`
+	// AllowSensitiveFolders accepts the home folder and the folders with
+	// keys.
+	AllowSensitiveFolders *bool   `json:"allow_sensitive_folders,omitempty"`
+	Backend               *string `json:"backend,omitempty"`
 }
 
 // CheckSandboxImport implements api.ServerInterface.
@@ -290,6 +299,8 @@ func (s *server) CheckSandboxImport(w http.ResponseWriter, r *http.Request, _ ap
 		Workspace:  deref(req.Workspace),
 		DropMounts: deref(req.DropMounts),
 		Backend:    deref(req.Backend),
+
+		AllowSensitive: deref(req.AllowSensitiveFolders),
 	})
 	if err != nil {
 		s.writeError(w, r, err)
@@ -353,6 +364,8 @@ func (s *server) ImportSandbox(w http.ResponseWriter, r *http.Request, params ap
 		DropMounts: deref(params.DropMounts),
 		Backend:    deref(params.Backend),
 		Start:      deref(params.Start),
+
+		AllowSensitive: deref(params.AllowSensitiveFolders),
 	})
 	if err != nil {
 		if body.tooLarge {

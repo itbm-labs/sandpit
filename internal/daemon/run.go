@@ -29,6 +29,7 @@ import (
 	registry "github.com/google/go-containerregistry/pkg/v1/remote"
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
@@ -147,6 +148,10 @@ func run(ctx context.Context, opts Options) (err error) {
 			log.Info("sandpitd stopped")
 		}
 	}()
+	if err := checkDataLayout(p, log); err != nil {
+		return err
+	}
+	removeLeftovers(p, time.Now(), log)
 
 	d, err := assemble(ctx, p, log)
 	if err != nil {
@@ -316,7 +321,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("start the event sinks: %w", err)
 	}
-	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
+	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("open the audit log: %w", err)
 	}
@@ -401,7 +406,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, err
 	}
-	tmpl.SetTransport(registryTransport(d.live.Get, proxy, roots))
+	downloads := registryTransport(d.live.Get, proxy, roots)
+	tmpl.SetTransport(downloads)
 	tmpl.SetUpstreams(mirrorUpstreams(d.live.Get))
 	// One registry of the published ports for the manager and the
 	// gateway. The manager reserves the host addresses, and the gateway
@@ -443,7 +449,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The mirror reads mirror.max_size and mirror.host_credentials each
 	// time it uses them. It uses the Docker configuration and the
 	// credential helpers of the host user, as the template pulls do.
-	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
+	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, tmpl, log.With("part", "mirror"))
 
 	// One injector for the gateway and the MCP gateway, so that both
 	// see the same credential bindings and placeholders. They also share
@@ -510,6 +516,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	go rateLimits.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
+	userAgents := agentdef.NewStore(p.AgentsDir())
+	var mcpLink atomic.Pointer[mcpgw.Service]
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -519,6 +527,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Secrets:   d.store,
 		Bus:       d.bus,
 		Gateway:   gw,
+		// The agents of the official templates come from their vendors, by
+		// the same proxy as the images.
+		Transport: downloads,
 		CACertPEM: guestCAs,
 		Logger:    log.With("part", "manager"),
 		// The same store as the gateway and the API.
@@ -539,6 +550,12 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The placeholders and agent files of the OAuth logins, and the
 		// BROWSER shim.
 		OAuth: om,
+		// Some agents get the MCP gateway entry only with a server. The
+		// daemon makes the MCP gateway after the manager.
+		MCPServers: func(sandbox, agent string) bool {
+			svc := mcpLink.Load()
+			return svc == nil || svc.Serves(sandbox, agent)
+		},
 		// A template save looks for the OAuth placeholders of all
 		// sandboxes in the files of a sandbox.
 		OAuthPlaceholders: ostate.KnownAll,
@@ -548,8 +565,15 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// Kits that ask for more than their grant are a kit approval.
 		KitGrants: kitGrants,
 		AskKit:    d.appr.AskKit,
+		// An agent update writes the version into the settings file.
+		SetAgentVersion: d.live.SetAgentVersion,
 		// The limits of the organisation policy for each create and start.
 		Org: d.org.Constraints,
+		// The agent files of the user.
+		Agents: userAgents,
+		// The check of a model server connects as the gateway does.
+		UpstreamProxy: proxy,
+		UpstreamRoots: roots,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -572,10 +596,14 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Settings: d.live.Get,
 		Audit:    d.audit,
 		Bus:      d.bus,
+		Changed:  d.manager.MCPServersChanged,
 		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
+		// A server can name the agents of the user.
+		UserAgent: userAgents.Has,
 	}, log); svc != nil {
 		d.mcp = svc
+		mcpLink.Store(svc)
 		gw.SetMCP(svc)
 		// Set the interfaces only for a service, so that they never hold
 		// a nil pointer.
@@ -846,8 +874,8 @@ func openMCP(p paths.Paths, opts mcpgw.ServiceOptions, log *slog.Logger) *mcpgw.
 // mirror, and Docker Engine in the sandboxes pulls from the registries
 // itself, through the policy. The mirror uses the registry credentials of
 // the host only when the settings and the organisation policy (org) let
-// it.
-func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, log *slog.Logger) *mirror.Mirror {
+// it. A builder sandbox gets the images of local first.
+func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, local mirror.LocalImages, log *slog.Logger) *mirror.Mirror {
 	m, err := mirror.Open(mirror.Options{
 		Dir:      p.MirrorDir(),
 		MaxBytes: func() int64 { return settings().MirrorMaxBytes() },
@@ -855,6 +883,7 @@ func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgp
 			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
 		},
 		Upstreams: mirrorUpstreams(settings),
+		Local:     local,
 		Logger:    log,
 	})
 	if err != nil {
@@ -925,10 +954,11 @@ func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *
 }
 
 // registryTransport returns the HTTP transport of the pulls of templates and
-// kits. It uses the upstream proxy and the upstream roots of the gateway, so
-// that a pull works where the gateway works. With the proxy of the settings,
-// the pulls use network.no_proxy and also NO_PROXY of the daemon. A registry
-// on the loopback address never uses a proxy.
+// kits, and of the downloads of the agents of the official templates. It
+// uses the upstream proxy and the upstream roots of the gateway, so that a
+// pull works where the gateway works. With the proxy of the settings, the
+// pulls use network.no_proxy and also NO_PROXY of the daemon. A registry on
+// the loopback address never uses a proxy.
 func registryTransport(settings func() config.Settings, proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) http.RoundTripper {
 	tr := registry.DefaultTransport.(*http.Transport).Clone()
 	noProxy := httpproxy.FromEnvironment().NoProxy

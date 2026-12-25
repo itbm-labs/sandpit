@@ -309,7 +309,7 @@ func TestCheckWorkspaceLocal(t *testing.T) {
 		{filepath.Join(rootA, "escape"), ""},
 		{filepath.Join(rootA, "missing"), ""},
 		{base, ""},
-		{"/", ""},
+		{filepath.VolumeName(base) + string(filepath.Separator), ""},
 		{filepath.Join(base, "a-other"), ""},
 	} {
 		got, err := s.checkWorkspace(tc.ws)

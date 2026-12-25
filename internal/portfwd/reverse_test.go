@@ -15,11 +15,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // revCall is one OpPortReverse call that the fake guest answered with the
@@ -553,9 +556,9 @@ func TestReverserUDP(t *testing.T) {
 	if got, err := readDatagram(t, c2.st); err != nil || string(got) != "again" {
 		t.Fatalf("second flow: %q, %v", got, err)
 	}
-	if r.Active() != 1 {
-		t.Fatalf("Active() = %d, want 1", r.Active())
-	}
+	// The Reverser gives the result of the first flow a moment before it
+	// takes the flow off the count.
+	waitFor(t, "one open flow", func() bool { return r.Active() == 1 })
 }
 
 // smallConn is a UDP connection with the limits of macOS: a datagram that
@@ -627,6 +630,20 @@ func TestReverserUDPSmallBuffer(t *testing.T) {
 	}
 }
 
+// refusedConn counts the reads that fail because no service listens.
+type refusedConn struct {
+	net.Conn
+	refused *atomic.Int32
+}
+
+func (c *refusedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if neterr.Is(err, syscall.ECONNREFUSED) {
+		c.refused.Add(1)
+	}
+	return n, err
+}
+
 // A UDP flow with no service on the host port stays open: a later
 // datagram reaches the service when it runs.
 func TestReverserUDPNoService(t *testing.T) {
@@ -639,28 +656,53 @@ func TestReverserUDPNoService(t *testing.T) {
 
 	g := newRevGuest()
 	res := newResults()
-	r := newReverser(t, reverseSession(t, g), ReverseOptions{Done: res.done})
+	var refused atomic.Int32
+	r := newReverser(t, reverseSession(t, g), ReverseOptions{
+		Done: res.done,
+		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			var d net.Dialer
+			c, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &refusedConn{Conn: c, refused: &refused}, nil
+		},
+	})
 	openReverse(t, r, ReverseMapping{Proto: guestproto.ReverseUDP, GuestPort: 53, HostPort: port})
 	c := g.nextCall(t)
 	c.accept(t)
-	if err := WriteDatagram(c.st, []byte("lost")); err != nil {
-		t.Fatal(err)
-	}
-	// The ICMP error of the first datagram does not end the flow.
-	time.Sleep(100 * time.Millisecond)
+	// The ICMP error of a datagram does not end the flow. The kernel can
+	// give the error to the next write in place of the read, so the guest
+	// sends until the read fails. On Windows, Go turns the error off.
+	waittest.Until(t, "the host refuses a datagram", func() bool {
+		if err := WriteDatagram(c.st, []byte("lost")); err != nil {
+			t.Fatal(err)
+		}
+		return refused.Load() > 0 || runtime.GOOS == "windows"
+	})
 	pc2, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
 	if err != nil {
 		t.Skipf("cannot listen on the port again: %v", err)
 	}
 	defer pc2.Close()
-	if err := WriteDatagram(c.st, []byte("found")); err != nil {
-		t.Fatal(err)
-	}
-	_ = pc2.SetReadDeadline(time.Now().Add(10 * time.Second))
+	// The kernel gives the ICMP error to the next write, which then sends
+	// nothing. So the guest sends its datagram again, as a DNS client does.
+	// The first datagram can also come late, when the service listens.
 	buf := make([]byte, 100)
-	n, src, err := pc2.ReadFromUDPAddrPort(buf)
-	if err != nil || string(buf[:n]) != "found" {
-		t.Fatalf("the service got %q, %v", buf[:n], err)
+	var src netip.AddrPort
+	for deadline := time.Now().Add(waittest.Limit); ; {
+		if err := WriteDatagram(c.st, []byte("found")); err != nil {
+			t.Fatal(err)
+		}
+		_ = pc2.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		n, from, err := pc2.ReadFromUDPAddrPort(buf)
+		if err == nil && string(buf[:n]) == "found" {
+			src = from
+			break
+		}
+		if err == nil && string(buf[:n]) != "lost" || time.Now().After(deadline) {
+			t.Fatalf("the service got %q, %v", buf[:n], err)
+		}
 	}
 	if _, err := pc2.WriteToUDPAddrPort([]byte("reply"), src); err != nil {
 		t.Fatal(err)
@@ -937,7 +979,9 @@ func TestReverserMappingLimit(t *testing.T) {
 func TestReverserOpenContext(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)
+	dials := make(chan struct{}, 2)
 	r := newReverser(t, ReverseDialerFunc(func(ctx context.Context, _ guestproto.PortReverse) (net.Conn, error) {
+		dials <- struct{}{}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}), ReverseOptions{})
@@ -946,10 +990,11 @@ func TestReverserOpenContext(t *testing.T) {
 	if err := r.Open(ctx, ReverseMapping{Proto: "tcp", GuestPort: 1, HostPort: 2}); err == nil {
 		t.Fatal("Open returned no error after the context ended")
 	}
+	<-dials
 	// CloseAll stops an Open that waits.
 	done := make(chan error, 1)
 	go func() { done <- r.Open(context.Background(), ReverseMapping{Proto: "tcp", GuestPort: 3, HostPort: 2}) }()
-	time.Sleep(20 * time.Millisecond)
+	<-dials
 	r.CloseAll()
 	select {
 	case err := <-done:

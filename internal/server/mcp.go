@@ -406,17 +406,19 @@ func mcpServerFromSpec(scope, name string, b api.McpServerSpec) (mcpdef.Server, 
 	return srv, nil
 }
 
-// createMCPOptions adds the MCP gateway settings of a create request to
-// req. CreateSandbox calls it after the kits. The value false of mcp
-// turns the MCP gateway off for the sandbox.
+// createMCPOptions adds the MCP gateway and the credential settings of a
+// create request to req. CreateSandbox calls it after the kits. The value
+// false of mcp turns the MCP gateway off for the sandbox, and the value
+// false of credentials gives it no credentials.
 func (s *server) createMCPOptions(body *api.SandboxCreate, req *sandbox.CreateRequest) {
 	traceHook("createMCPOptions")
 	req.NoMCP = body.Mcp != nil && !*body.Mcp
+	req.NoCredentials = body.Credentials != nil && !*body.Credentials
 }
 
 // filterHelpers applies the helpers parameter of a list request. The
-// helper sandboxes that run local MCP servers are in the list only with
-// helpers=true. ListSandboxes calls it.
+// helper sandboxes that run local MCP servers and the builder sandboxes are
+// in the list only with helpers=true. ListSandboxes calls it.
 func (s *server) filterHelpers(params api.ListSandboxesParams, list []*sandbox.Sandbox) []*sandbox.Sandbox {
 	traceHook("filterHelpers")
 	if deref(params.Helpers) {
@@ -424,7 +426,7 @@ func (s *server) filterHelpers(params api.ListSandboxesParams, list []*sandbox.S
 	}
 	out := make([]*sandbox.Sandbox, 0, len(list))
 	for _, sb := range list {
-		if sb != nil && sb.Helper == nil {
+		if sb != nil && sb.Helper == nil && sb.Builder == nil {
 			out = append(out, sb)
 		}
 	}
@@ -439,7 +441,7 @@ func fillSandboxHelper(out *api.Sandbox, sb *sandbox.Sandbox) {
 		return
 	}
 	out.Helper = &api.SandboxHelper{
-		Kind:   api.SandboxHelperKindMcp,
+		Kind:   api.SandboxHelperKind(sb.Helper.Kind),
 		Parent: sb.Helper.Parent,
 		Server: sb.Helper.Server,
 	}

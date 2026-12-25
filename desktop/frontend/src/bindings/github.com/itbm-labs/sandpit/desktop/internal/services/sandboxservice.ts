@@ -19,6 +19,15 @@ import * as api$0 from "../../../pkg/api/models.js";
 import * as $models from "./models.js";
 
 /**
+ * Agents returns the agents that a new sandbox can use: the built-in agents
+ * and the agent files of the user. It returns an empty list for an older
+ * daemon, which has only the built-in agents.
+ */
+export function Agents(): $CancellablePromise<$models.AgentChoice[] | null> {
+    return $Call.ByID(107388899);
+}
+
+/**
  * Apply applies or discards changes of a sandbox in review mode.
  */
 export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<api$0.ReviewApplyResult | null> {
@@ -27,6 +36,11 @@ export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<a
 
 /**
  * Create creates a sandbox. It returns the operation; give its ID to Wait.
+ * 
+ * The daemon refuses a workspace or a mount that is the home folder of the
+ * user, that holds it, or that has keys or logins. Create then asks the user
+ * in a native dialog. The front end cannot accept such a folder: Create
+ * ignores its allow_sensitive_folders.
  */
 export function Create(req: api$0.SandboxCreate): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(2938757305, req);
@@ -93,6 +107,17 @@ export function OpenInEditor(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * OpenPort opens a published port of a sandbox in the browser of the host.
+ * The front end gives the sandbox and the host port, never a URL. The app
+ * makes the URL from the port that the daemon reports: http://IP:PORT/.
+ * hostIP selects the address when the port is published on more than one
+ * address; it can be empty.
+ */
+export function OpenPort(id: string, hostIP: string, hostPort: number): $CancellablePromise<void> {
+    return $Call.ByID(2286512982, id, hostIP, hostPort);
+}
+
+/**
  * Patch returns the unified diff of the changes of a sandbox in review
  * mode. contextLines is the number of context lines, from 0 to 100; a
  * negative number gives the default of the daemon. The patch is at most
@@ -136,10 +161,28 @@ export function Remove(id: string, force: boolean): $CancellablePromise<api$0.Op
 }
 
 /**
- * Start starts a sandbox.
+ * RemoveWithWorktree removes a sandbox and the Git worktree that is its
+ * workspace. The daemon refuses it when the removal of the worktree loses
+ * work, also with force.
+ */
+export function RemoveWithWorktree(id: string, force: boolean): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2591105840, id, force);
+}
+
+/**
+ * Start starts a sandbox and its agent.
  */
 export function Start(id: string): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(3232411883, id);
+}
+
+/**
+ * StartToContinue starts a sandbox with no agent session. The front end then
+ * calls TerminalService.Continue, which starts the agent with its last
+ * conversation.
+ */
+export function StartToContinue(id: string): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2149954015, id);
 }
 
 /**
@@ -155,6 +198,15 @@ export function Stop(id: string): $CancellablePromise<api$0.Operation | null> {
  */
 export function UnpublishPort(id: string, hostIP: string, hostPort: number): $CancellablePromise<void> {
     return $Call.ByID(2776908110, id, hostIP, hostPort);
+}
+
+/**
+ * Usage takes a sample of the resources of a sandbox, and returns the
+ * samples of the last minutes, oldest first. A sandbox that does not run
+ * has no samples. The history starts again when the app starts.
+ */
+export function Usage(id: string): $CancellablePromise<$models.UsagePoint[] | null> {
+    return $Call.ByID(360854908, id);
 }
 
 /**

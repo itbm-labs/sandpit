@@ -122,7 +122,7 @@ func TestSecretImportAll(t *testing.T) {
 
 func TestSecretImportAsks(t *testing.T) {
 	h, _ := importHarness(t)
-	if code := h.run("secret", "import"); code != 1 || !strings.Contains(h.errs(), "sandpit secret import --all") {
+	if code := h.run("secret", "import"); code != 125 || !strings.Contains(h.errs(), "sandpit secret import --all") {
 		t.Errorf("no terminal: exit %d, %q", code, h.errs())
 	}
 	h.term.isTerm = true
@@ -167,7 +167,7 @@ func TestSecretImportNames(t *testing.T) {
 	if code := h.run("secret", "import", "groq", "--all"); code != 125 {
 		t.Errorf("a name with --all: exit %d", code)
 	}
-	if code := h.run("secret", "import", "groq"); code != 1 || !strings.Contains(h.errs(), "found no key for groq") || !strings.Contains(h.errs(), "sandpit secret set groq") {
+	if code := h.run("secret", "import", "groq"); code != 125 || !strings.Contains(h.errs(), "found no key for groq") || !strings.Contains(h.errs(), "sandpit secret set groq") {
 		t.Errorf("no key: exit %d, %q", code, h.errs())
 	}
 	// gh gives its token for github, and for copilot only by name.
@@ -242,7 +242,7 @@ func TestSecretImportAgentFiles(t *testing.T) {
 	}
 	h.probes = host.probes(t)
 	h.probes.goos = "darwin"
-	if code := h.run("secret", "import", "anthropic"); code != 1 || !strings.Contains(h.errs(), "anthropic: found the account login of Claude Code.") ||
+	if code := h.run("secret", "import", "anthropic"); code != 125 || !strings.Contains(h.errs(), "anthropic: found the account login of Claude Code.") ||
 		!strings.Contains(h.errs(), "only an account login") || !strings.Contains(h.errs(), "Hint: Log in for the sandboxes with: sandpit secret login anthropic") {
 		t.Errorf("keychain: exit %d, %q", code, h.errs())
 	}
@@ -292,7 +292,7 @@ func TestSecretImportErrors(t *testing.T) {
 	// The daemon refuses one value. The import of the others continues.
 	h.srv.SecretErrors = map[string]string{"global/anthropic": "the value is not a key"}
 	h.srv.Secrets["global/anthropic"] = api.Secret{Scope: "global", Name: "anthropic", Kind: api.SecretKindService}
-	if code := h.run("secret", "import", "--all", "--force"); code != 1 || !strings.Contains(h.errs(), "cannot import anthropic") || secretValue(h, "global/groq") != "gsk_test" {
+	if code := h.run("secret", "import", "--all", "--force"); code != 125 || !strings.Contains(h.errs(), "cannot import anthropic") || secretValue(h, "global/groq") != "gsk_test" {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 	noValue(t, h, "test")
@@ -337,7 +337,7 @@ func TestSecretImportEnvFile(t *testing.T) {
 	}
 	h.mustRun(125, "secret", "import", "openai", "--account", "work", "--sandbox", "box")
 	for name, want := range map[string]string{"missing.env": "missing.env", h.wd: "it is not a file"} {
-		if h.mustRun(1, "secret", "import", "--all", "--env-file", name); !strings.Contains(h.errs(), want) {
+		if h.mustRun(125, "secret", "import", "--all", "--env-file", name); !strings.Contains(h.errs(), want) {
 			t.Errorf("%s: %q", name, h.errs())
 		}
 	}

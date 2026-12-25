@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/display"
@@ -289,24 +290,37 @@ func TestDisplayClaimTimeout(t *testing.T) {
 		t.Fatal("the app did not close the connection of the session")
 	}
 
-	// A claimed session stays after the claim timeout.
-	info, err = e.set.Display.Open(ctx, "screen")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := e.set.Displays.Claim(info.SessionID); !ok {
-		t.Fatal("claim failed")
-	}
-	time.Sleep(300 * time.Millisecond)
-	if !e.set.Displays.Has(info.SessionID) {
-		t.Error("the claim timeout removed a claimed session")
-	}
-	if !e.set.Displays.Remove(info.SessionID) {
-		t.Error("Remove of a claimed session = false")
-	}
-	if e.set.Displays.Remove(info.SessionID) {
-		t.Error("second Remove = true")
-	}
+}
+
+// TestDisplayClaimStopsTimeout checks that a claimed session stays after the
+// claim timeout. The clock is a fake one, so a slow host cannot claim too
+// late.
+func TestDisplayClaimStopsTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := NewDisplays(0)
+		app, server := net.Pipe()
+		defer server.Close()
+		if err := d.reserve(); err != nil {
+			t.Fatal(err)
+		}
+		id := newDisplayID()
+		d.commit(id, "screen", app)
+		time.Sleep(DefaultDisplayClaimTimeout - time.Second)
+		if _, ok := d.Claim(id); !ok {
+			t.Fatal("claim failed")
+		}
+		time.Sleep(3 * DefaultDisplayClaimTimeout)
+		synctest.Wait()
+		if !d.Has(id) {
+			t.Error("the claim timeout removed a claimed session")
+		}
+		if !d.Remove(id) {
+			t.Error("Remove of a claimed session = false")
+		}
+		if d.Remove(id) {
+			t.Error("second Remove = true")
+		}
+	})
 }
 
 func TestNewDisplayID(t *testing.T) {

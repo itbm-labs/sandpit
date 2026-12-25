@@ -1,11 +1,11 @@
 // Package guestproto is the protocol between the daemon and sandpit-init,
 // the guest agent.
 //
-// The gVisor backend uses a Unix socket: sandpit-init listens on
-// /run/sandpit/agent.sock in the guest, and the host sees this socket in the
-// runtime folder of the sandbox. The microVM backends use vsock port
-// VsockPort with the same protocol. In a microVM, sandpit-init first reads
-// a BootConfig from BootConfigPath.
+// On the gVisor backend, the helper listens on a Unix socket in the runtime
+// folder of the sandbox, and gives each connection to sandpit-init over the
+// file descriptor of ConnsFDFlag (package connpass). The microVM backends
+// use vsock port VsockPort with the same protocol. In a microVM, sandpit-init
+// first reads a BootConfig from BootConfigPath.
 //
 // The daemon runs a yamux client on the connection, and opens one stream for
 // each call. The guest never opens a stream: the daemon ends the session
@@ -35,12 +35,22 @@
 //     disk. It does not wait for the end of the stream. After an error, the
 //     guest writes the second Response frame at once, and then reads and
 //     discards the rest of the stream.
-//   - OpReviewList and OpReviewGet: the upper layer of the review overlay
-//     (see review.go). OpReviewList writes ReviewBatch frames, and
-//     OpReviewGet writes a tar stream of the entries of Request.Paths.
+//   - OpReviewList, OpReviewBoot and OpReviewGet: the upper layer of the
+//     review overlay (see review.go). OpReviewList and OpReviewBoot write
+//     ReviewBatch frames, and OpReviewGet writes a tar stream of the
+//     entries of Request.Paths.
+//   - OpReviewSync: after an OK Response frame, the daemon writes the host
+//     versions of applied files as batches of ReviewSync frames with their
+//     content, and the guest answers each one with a ReviewSynced frame
+//     (see reviewsync.go).
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.
+//   - OpClock: the guest compares its clock with Request.Clock, and
+//     corrects a large difference (see clock.go). It answers with one
+//     Response frame.
+//   - OpStats: the guest answers with one Response frame with the CPU time
+//     and the memory that it uses (see stats.go).
 //   - OpAgentFiles: the guest writes the agent files of Request.Files and
 //     answers with one Response frame.
 //   - OpLayerExport: only an export VM serves it (see layer.go). After an
@@ -59,16 +69,25 @@
 //     bytes of one SSH connection, with the guest agent as the SSH server
 //     (see ssh.go). Request.SSH holds a private key: it never goes in a
 //     log.
+//   - OpPortWatch: after an OK Response frame, the guest writes a PortList
+//     frame, and a new one each time the listening ports of the guest
+//     change (see portwatch.go).
+//   - OpAgentConversation: the guest answers with one Response frame with
+//     Response.Found (see conversation.go).
 //   - OpDisplayStatus: the guest answers with one Response frame with
 //     Response.Display (see display.go).
 //   - OpDisplayConnect: after an OK Response frame, the stream carries the
 //     raw bytes of one RFB (VNC) connection to the VNC server of the
 //     display (see display.go).
 //
-// OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
-// OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpClock,
+// OpStats, OpReviewList, OpReviewBoot, OpReviewGet, OpReviewSync,
+// OpBrowserAccept, OpAgentFiles, OpLayerExport, OpKitInstall, OpKitStart,
+// OpPortReverse, OpSSHServe, OpDisplayStatus and OpDisplayConnect are
+// optional.
+// OpLayerExport, OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe,
+// OpPortWatch, OpDisplayStatus, OpDisplayConnect and OpAgentConversation are
+// optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -78,11 +97,18 @@
 // and health answers also list the features that work only in part in
 // Response.Limited, for example LimitedDockerNetwork.
 //
+// The guest agent answers hello, health and shutdown at once. Each other
+// request waits until the boot steps end. When its stream closes in that
+// time, the guest agent drops the request: the client has gone, and its
+// command must not run later. The daemon closes the stream of a call that
+// it does not wait for any more.
+//
 // A frame is a 4-byte big-endian length and the payload. Request and
 // Response are JSON. All data from the guest is untrusted.
 package guestproto
 
 import (
+	"context"
 	"io"
 	"net"
 	"time"
@@ -94,8 +120,15 @@ const Version = 1
 // MaxFrame is the largest frame.
 const MaxFrame = 1 << 20
 
-// ListenPath is the guest path of the agent socket.
+// ListenPath is the guest path of the agent socket when sandpit-init starts
+// with no ConnsFDFlag and not in a microVM. No backend starts it like this
+// now. Guest agents before ConnsFDFlag used it on the gVisor backend.
 const ListenPath = "/run/sandpit/agent.sock"
+
+// ConnsFDFlag is the flag of sandpit-init with the number of the file
+// descriptor that gives the connections of the daemon (package connpass).
+// The gVisor backend uses it.
+const ConnsFDFlag = "conns-fd"
 
 // GuestDir is the read-only folder in the guest with the config and the CA
 // certificate.
@@ -109,6 +142,10 @@ const CACertPath = GuestDir + "/ca.pem"
 
 // AgentExecID is the ID of the agent session.
 const AgentExecID = "agent"
+
+// ErrAgentRunning is the error text of an OpExecStart with Request.New for
+// an agent session that runs.
+const ErrAgentRunning = "the agent session is already running"
 
 // Operations.
 const (
@@ -213,6 +250,8 @@ const (
 	BootModeBuild = "build"
 	// DiskSerialBase is the serial of the read-only base disk.
 	DiskSerialBase = "sandpit-base"
+	// DiskSerialLayers is the serial of the read-only layers disk.
+	DiskSerialLayers = "sandpit-layers"
 	// DiskSerialRW is the serial of the read-write disk.
 	DiskSerialRW = "sandpit-rw"
 )
@@ -240,6 +279,14 @@ type Config struct {
 	AgentHome string `json:"agent_home"`
 	// Workdir is where the agent starts.
 	Workdir string `json:"workdir"`
+	// StartDir is the folder where the agent and the commands with no
+	// folder start, in place of Workdir. When it does not exist, they start
+	// in Workdir. Empty means Workdir.
+	StartDir string `json:"start_dir,omitempty"`
+	// MakeStartDir makes StartDir at the boot when it does not exist. The
+	// daemon does not set it for a folder in the workspace: the guest must
+	// not make a folder on the host, or in a clone that does not exist yet.
+	MakeStartDir bool `json:"make_start_dir,omitempty"`
 	// AgentCommand is the agent start command and its arguments.
 	AgentCommand []string `json:"agent_command"`
 	// AgentAutostart starts the agent session at boot.
@@ -264,6 +311,14 @@ type Config struct {
 	DockerSNAT bool `json:"docker_snat"`
 	// DockerLegacyIPTables makes dockerd use the legacy iptables programs.
 	DockerLegacyIPTables bool `json:"docker_legacy_iptables"`
+	// DockerAnnounce makes each container announce its network address to
+	// its neighbours when it starts. The netstack of gVisor needs it (see
+	// package runcwrap).
+	DockerAnnounce bool `json:"docker_announce,omitempty"`
+	// DockerContainerCA gives each container and each RUN step of a build
+	// the Sandpit CA, with a read-only mount and variables (see package
+	// runcwrap).
+	DockerContainerCA bool `json:"docker_container_ca,omitempty"`
 	// Review turns on review mode: the workspace is an overlay, and the
 	// guest agent serves OpReviewList and OpReviewGet. Nil is direct
 	// mode.
@@ -278,6 +333,18 @@ type Config struct {
 	// the section of Sandpit before the agent starts (see
 	// agentcontext.go). They have at most MaxContextFiles items.
 	Context []ContextFile `json:"context,omitempty"`
+	// Seeds are the text files that the guest agent writes into the home
+	// folder of the agent user before Files (see seed.go). A guest agent
+	// that does not know the field writes none; at a start, the guest agent
+	// is always the one of the daemon.
+	Seeds []SeedFile `json:"seeds,omitempty"`
+	// TOMLKeys are the keys that the guest agent sets in TOML files after
+	// Seeds and before Files (see tomlkeys.go). As for Seeds, the guest
+	// agent of a start always knows the field.
+	TOMLKeys []TOMLKeys `json:"toml_keys,omitempty"`
+	// AgentConfig is the configuration of the user for the agent (see
+	// agentconfig.go). Nil means that the guest agent changes nothing.
+	AgentConfig *AgentConfig `json:"agent_config,omitempty"`
 	// RegistryMirror is the URL of the registry mirror of the gateway, for
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.
@@ -288,6 +355,10 @@ type Config struct {
 	// Display turns on the virtual display of the sandbox (see
 	// display.go). Nil means no display.
 	Display *DisplayConfig `json:"display,omitempty"`
+	// Terminal are the variables of the terminal of the client that starts
+	// the sandbox, for example COLORTERM (package termenv). The agent
+	// session gets them when the Terminal of its request is nil. Env wins.
+	Terminal map[string]string `json:"terminal,omitempty"`
 }
 
 // Request is the first frame of a stream.
@@ -313,6 +384,17 @@ type Request struct {
 	// for a TTY session and for the agent session. An older guest agent
 	// ignores it, and drops a client that is too slow.
 	Foreground bool `json:"foreground,omitempty"`
+	// Terminal are the variables of the terminal of the client (package
+	// termenv), for a session with TTY. Config.Env and Env win. An empty
+	// map that is not nil tells that the terminal has no variables.
+	Terminal map[string]string `json:"terminal,omitzero"`
+	// New asks for a new agent session: the guest refuses the start with
+	// ErrAgentRunning when the session runs. Without it, the answer is the
+	// session that runs. An older guest agent ignores the field.
+	New bool `json:"new,omitempty"`
+	// Unset are the names of the variables that an OpAgentEnv request
+	// removes. Env has the variables that it sets.
+	Unset []string `json:"unset,omitempty"`
 
 	// File fields.
 	Path        string `json:"path,omitempty"`
@@ -339,8 +421,10 @@ type Request struct {
 
 	// Review fields. Paths are the entries of an OpReviewGet request,
 	// relative to the workspace. They have at most MaxReviewGetPaths
-	// items.
-	Paths []string `json:"paths,omitempty"`
+	// items. NoHash makes an OpReviewList stream with no SHA-256
+	// (FeatureReviewScan).
+	Paths  []string `json:"paths,omitempty"`
+	NoHash bool     `json:"no_hash,omitempty"`
 
 	// Agent file fields. Files are the agent files of an OpAgentFiles
 	// request. They have at most MaxAgentFiles items.
@@ -349,6 +433,14 @@ type Request struct {
 	// Layer export fields. Exclude are the guest paths that an
 	// OpLayerExport request leaves out of the layer.
 	Exclude []string `json:"exclude,omitempty"`
+
+	// Clock is the time of the host of an OpClock request, in nanoseconds
+	// since 1970.
+	Clock int64 `json:"clock,omitempty"`
+
+	// Find are the files of an OpAgentConversation request (see
+	// conversation.go).
+	Find []ConversationFind `json:"find,omitempty"`
 
 	// Reverse is the protocol and the guest port of an OpPortReverse
 	// request.
@@ -380,11 +472,24 @@ type Response struct {
 	// boot. Zero means that the guest does not know it. An older guest
 	// agent does not send it. The value is untrusted.
 	CPUNanos int64 `json:"cpu_nanos,omitempty"`
+	// Boot is the boot step that runs now, for example "install the
+	// Sandpit CA". It is empty when the boot steps ended, and an older
+	// guest agent never sends it. The text is untrusted.
+	Boot string `json:"boot,omitempty"`
+
+	// Stats is the answer of OpStats.
+	Stats *Stats `json:"stats,omitempty"`
 
 	// Exec status.
 	Running  bool `json:"running,omitempty"`
 	ExitCode *int `json:"exit_code,omitempty"`
 	PID      int  `json:"pid,omitempty"`
+
+	// Changed tells that an OpAgentEnv request changed a variable.
+	Changed bool `json:"changed,omitempty"`
+
+	// Found tells that an OpAgentConversation request found a conversation.
+	Found bool `json:"found,omitempty"`
 
 	// Process lookup.
 	Command string `json:"command,omitempty"`
@@ -485,17 +590,22 @@ type BootConfig struct {
 	// Mode is BootModeSandbox, BootModeBuild or BootModeExport.
 	Mode string `json:"mode"`
 	// BaseSerial is the serial of the read-only base disk, normally
-	// DiskSerialBase.
+	// DiskSerialBase. A builder VM has it only when it makes a layers disk.
 	BaseSerial string `json:"base_serial"`
+	// LayersSerial is the serial of the read-only layers disk, normally
+	// DiskSerialLayers. It has the changes of the layers of the template
+	// that are not on the base disk. Empty means that the base disk has all
+	// the layers. Only a sandbox can have it.
+	LayersSerial string `json:"layers_serial,omitempty"`
 	// RWSerial is the serial of the read-write disk, normally DiskSerialRW.
-	// A builder VM has one disk, the new base disk: RWSerial gives its
-	// serial, and BaseSerial is empty. An export VM also has one disk, the
+	// In a builder VM, it is the new disk: a base disk, or with BaseSerial
+	// the layers disk above that base disk. An export VM has one disk, the
 	// read-write disk of the sandbox.
 	RWSerial string `json:"rw_serial"`
 	// Shares are the virtio-fs shares that stage 0 mounts.
 	Shares []Share `json:"shares"`
-	// Shadows are the folders on the read-write disk that stage 0 mounts
-	// over guest paths.
+	// Shadows are the folders and the files on the read-write disk that
+	// stage 0 mounts over guest paths.
 	Shadows []Shadow `json:"shadows"`
 	// Net is the configuration of the network card.
 	Net NetConfig `json:"net"`
@@ -524,13 +634,24 @@ type Share struct {
 	Path string `json:"path"`
 	// ReadOnly mounts the share read-only.
 	ReadOnly bool `json:"read_only"`
+	// AgentOwner makes all files of the share belong to the agent user, or
+	// to the image user of an sbx@1 kit (KitConfig.ImageUser).
+	// The virtio-fs server of Virtualization.framework gives no useful
+	// owner: it reports the user of the process that asks. Stage 0 then
+	// mounts the share with the options uid= and gid= of the Sandpit
+	// guest kernel (packaging/guest/patches), and a change of the owner
+	// in the share has no effect.
+	AgentOwner bool `json:"agent_owner,omitempty"`
 }
 
-// Shadow is one shadow folder of a microVM. Stage 0 makes folder
-// shadow/<Index> on the read-write disk and mounts it over GuestPath.
+// Shadow is one shadow folder or shadow file of a microVM. Stage 0 makes
+// the folder or the file shadow/<Index> on the read-write disk and mounts it
+// over GuestPath.
 type Shadow struct {
 	Index     int    `json:"index"`
 	GuestPath string `json:"guest_path"`
+	// File tells that the shadow is a file.
+	File bool `json:"file,omitempty"`
 }
 
 // NetConfig is the configuration of the microVM network card.
@@ -587,12 +708,30 @@ func NewClient(conn net.Conn) (*Client, Response, error) { return newClient(conn
 
 // Call sends a request on a new stream and reads the response. For calls
 // that carry more data, use Stream.
-func (c *Client) Call(req Request) (Response, error) { return c.impl.call(req) }
+func (c *Client) Call(req Request) (Response, error) {
+	return c.impl.call(context.Background(), req)
+}
+
+// CallContext is Call with a context. When ctx ends before the response, it
+// closes the stream and returns the error of ctx. The guest agent drops a
+// request that waits for the boot steps when its stream closes, so that a
+// command of a client that has gone does not run later.
+func (c *Client) CallContext(ctx context.Context, req Request) (Response, error) {
+	return c.impl.call(ctx, req)
+}
 
 // Stream sends a request on a new stream, reads the response and returns the
 // open stream for more data. The caller closes it. If the response has
 // OK false, Stream closes the stream and returns an error.
-func (c *Client) Stream(req Request) (net.Conn, Response, error) { return c.impl.stream(req) }
+func (c *Client) Stream(req Request) (net.Conn, Response, error) {
+	return c.impl.stream(context.Background(), req)
+}
+
+// StreamContext is Stream with a context, as CallContext. The end of ctx
+// after the return does not change the stream.
+func (c *Client) StreamContext(ctx context.Context, req Request) (net.Conn, Response, error) {
+	return c.impl.stream(ctx, req)
+}
 
 // Close closes the session.
 func (c *Client) Close() error { return c.impl.close() }

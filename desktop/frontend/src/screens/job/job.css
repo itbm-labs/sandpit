@@ -1,0 +1,84 @@
+/* The page of a job of the app. */
+
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  max-width: 760px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.job p {
+  margin: 0;
+}
+
+.job-phases {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.job-phase {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.job-phase.waiting {
+  color: var(--muted);
+}
+
+.job-phase.running {
+  font-weight: 600;
+}
+
+.job-phase .muted {
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.job-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.job-phase.done .job-mark {
+  background: var(--ok-bg);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.job-phase.running .job-mark {
+  border-color: var(--accent);
+}
+
+.job-phase.failed .job-mark {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.job-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.job-detail {
+  overflow-wrap: anywhere;
+}

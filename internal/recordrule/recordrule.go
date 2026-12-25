@@ -66,6 +66,10 @@ type Record struct {
 	// MCP call and a blocked secret.
 	PathType string
 	Kind     string
+	// RuleID is the rule ID of the record. It can be empty. Rule refuses
+	// a record of a credential that is not for the host: each policy
+	// blocks that request.
+	RuleID string
 	// Decision is Allow or Deny.
 	Decision string
 	// Scope is ScopeSandbox or ScopeGlobal.
@@ -80,6 +84,7 @@ func FromNetworkRecord(r api.NetworkRecord, decision, scope string) Record {
 		Host:     r.Host,
 		Port:     r.Port,
 		PathType: string(r.PathType),
+		RuleID:   r.RuleId,
 		Decision: decision,
 		Scope:    scope,
 	}
@@ -132,6 +137,8 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 		return rule, invalid("the record is a blocked secret; a network rule does not change it")
 	case r.Host == audit.ManyHosts:
 		return rule, invalid("the record is a summary for more than one host; make the rule from the record of one connection")
+	case r.RuleID == "builtin:credential-host":
+		return rule, invalid("the credential of the sandbox is not for this host; a network rule does not change it")
 	}
 	if r.Port < 1 || r.Port > 65535 {
 		return rule, invalid("the port must be from 1 to 65535")

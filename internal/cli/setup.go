@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/agents"
-	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/service"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -132,8 +131,8 @@ type setupRun struct {
 	agent  string
 	// template is the template of the agent, when the daemon has it.
 	template string
-	// settings are the settings of the daemon, after the first use.
-	settings *config.Settings
+	// agents are the agents of the daemon, after the first use.
+	agents []api.AgentInfo
 }
 
 func (a *app) setupCmd() *cobra.Command {
@@ -168,7 +167,7 @@ answer yes. Do not run setup itself with sudo.
 In a script, use one of these flags:
 
   - --yes: take the default answer of each question. This selects the agent
-    that fits this computer, and can download its template (about 1.5 GB).
+    that fits this computer, and can download its template (about 450 MB).
     Setup does not run a command with sudo.
   - --no-input: ask nothing, and change only what a flag selects. Setup
     installs and starts the service, and keeps the preset. Setup also works
@@ -367,7 +366,7 @@ func (s *setupRun) finish(ctx context.Context, end error) error {
 			}
 		}
 	}
-	res.Next = s.next(ctx, res.Ready)
+	res.Next = s.next(res.Ready)
 	if a.jsonOut() {
 		if err := a.printJSON(res); err != nil {
 			return err
@@ -395,7 +394,7 @@ func (s *setupRun) finish(ctx context.Context, end error) error {
 		if a.jsonOut() {
 			return &exitError{code: exitFailed}
 		}
-		return &cmdError{msg: "setup is not complete: " + plural(failed, "step") + " failed"}
+		return &stopError{code: exitFailed, msg: "setup is not complete: " + plural(failed, "step") + " failed"}
 	}
 	return nil
 }
@@ -441,8 +440,8 @@ func (a *app) program() string {
 }
 
 // next returns the commands to run after setup.
-func (s *setupRun) next(ctx context.Context, ready bool) []string {
-	out := s.nextCommands(ctx, ready)
+func (s *setupRun) next(ready bool) []string {
+	out := s.nextCommands(ready)
 	p := s.a.program()
 	for i, c := range out {
 		if rest, ok := strings.CutPrefix(c, programName+" "); ok {
@@ -452,7 +451,7 @@ func (s *setupRun) next(ctx context.Context, ready bool) []string {
 	return out
 }
 
-func (s *setupRun) nextCommands(ctx context.Context, ready bool) []string {
+func (s *setupRun) nextCommands(ready bool) []string {
 	if !ready {
 		return []string{"sandpit setup"}
 	}
@@ -464,12 +463,6 @@ func (s *setupRun) nextCommands(ctx context.Context, ready bool) []string {
 	if ag, ok := agents.Lookup(name); ok && s.set != nil && !s.hasCredential(ag) {
 		if svc := s.credentialCommand(ag); svc != "" {
 			out = append(out, svc)
-		}
-	}
-	if s.agent != "" {
-		// Also when --skip has the template: the first run builds it.
-		if denied := s.deniedBuild(ctx); len(denied) > 0 {
-			out = append(out, allowCommand(denied))
 		}
 	}
 	return append(out, "sandpit run "+name)

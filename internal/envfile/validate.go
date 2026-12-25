@@ -83,7 +83,7 @@ func (v *validator) add(field, format string, args ...any) {
 	if len(v.errs) >= maxErrors {
 		return
 	}
-	v.errs = append(v.errs, &Error{File: v.f.Path, Pos: v.f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)})
+	v.errs = append(v.errs, newError(v.f.Path, v.f.posOf(field), field, format, args...))
 }
 
 // posOf returns the position of a field. For a field that the file does
@@ -260,6 +260,7 @@ func (v *validator) spec(s *Spec, field string) {
 			v.add(field+".display", "%s", err.Error())
 		}
 	}
+	v.model(s, field+".model")
 	if len(s.Setup) > MaxSetupLines {
 		v.add(field+".setup", "the entry has %d setup lines; the limit is %d", len(s.Setup), MaxSetupLines)
 	}
@@ -332,10 +333,13 @@ func (v *validator) mounts(s *Spec, field string) {
 		switch {
 		case m.Target == "":
 			v.add(sub+".target", "the mount has no target")
-		case !strings.HasPrefix(m.Target, "/"):
-			v.add(sub+".target", "the target %s must be an absolute guest path", quote(m.Target, 128))
+		case !strings.HasPrefix(m.Target, "/") && !strings.HasPrefix(m.Target, "~/"):
+			v.add(sub+".target", "the target %s must be an absolute guest path, or start with ~/ for the home folder of the sandbox", quote(m.Target, 128))
 		case v.text(sub+".target", m.Target, maxText, false):
-			t := path.Clean(m.Target)
+			t := cleanTarget(m.Target)
+			if t == "~/" {
+				v.add(sub+".target", "a mount cannot cover the home folder of the sandbox")
+			}
 			if targets[t] {
 				v.add(sub+".target", "another mount has the target %s", quote(t, 128))
 			}
@@ -362,9 +366,10 @@ func (v *validator) shadows(s *Spec, field string) {
 		if !v.text(sub, sh, maxText, false) {
 			continue
 		}
+		sh = strings.TrimSuffix(sh, ":file")
 		clean := path.Clean(filepath.ToSlash(sh))
 		if sh == "" || clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
-			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules", quote(sh, 128))
+			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules or .env", quote(sh, 128))
 		}
 	}
 }
@@ -433,13 +438,10 @@ func (v *validator) env(s *Spec, field string) {
 }
 
 func (v *validator) ports(s *Spec, field string) {
-	if len(s.Ports) > portfwd.MaxMappings {
-		v.add(field, "the entry has %d ports; the limit is %d", len(s.Ports), portfwd.MaxMappings)
-	}
-	var seen []portfwd.Mapping
+	var seen []portfwd.Spec
 	for i, p := range s.Ports {
 		sub := index(field, i)
-		spec, err := portfwd.ParseSpec(p)
+		specs, err := portfwd.ParseSpec(p)
 		if err != nil {
 			var pe *portfwd.Error
 			if errors.As(err, &pe) && pe.Hint != "" {
@@ -449,15 +451,38 @@ func (v *validator) ports(s *Spec, field string) {
 			}
 			continue
 		}
-		m := spec.Mapping()
-		for _, o := range seen {
-			if o.Overlaps(m) {
-				v.add(sub, "the port %s overlaps the port %s", m.HostAddr(), o.HostAddr())
+		for _, spec := range specs {
+			if msg := portClash(seen, spec); msg != "" {
+				v.add(sub, "%s", msg)
 				break
 			}
 		}
-		seen = append(seen, m)
+		seen = append(seen, specs...)
 	}
+	if len(seen) > portfwd.MaxMappings {
+		v.add(field, "the entry has %d ports; the limit is %d", len(seen), portfwd.MaxMappings)
+	}
+}
+
+// portClash tells why p cannot be in the same entry as the ports of seen.
+// It returns "" when it can. Two ports with a host port must not overlap.
+// A port with a free host port must be the only port of its guest port and
+// host address, because the daemon gives such a port the host port that
+// the guest port already has.
+func portClash(seen []portfwd.Spec, p portfwd.Spec) string {
+	m := p.Mapping()
+	for _, o := range seen {
+		om := o.Mapping()
+		switch {
+		case p.HostPort != 0 && o.HostPort != 0:
+			if om.Overlaps(m) {
+				return fmt.Sprintf("the port %s overlaps the port %s", m.HostAddr(), om.HostAddr())
+			}
+		case om.HostIP == m.HostIP && om.GuestPort == m.GuestPort:
+			return fmt.Sprintf("the entry has the guest port %d two times, and one of them has no host port", m.GuestPort)
+		}
+	}
+	return ""
 }
 
 func (v *validator) hosts(field string, hosts []string) {

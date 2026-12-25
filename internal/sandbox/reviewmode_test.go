@@ -3,18 +3,22 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"compress/zlib"
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +29,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeUpper is the upper layer of a fake review overlay. Its entries are
@@ -39,11 +44,22 @@ type fakeUpper struct {
 	listFail  string
 	cut       bool
 	truncated bool
-	// lists counts the lists. gets holds the paths of each get. prunes
-	// holds the prune list of each start.
+	// boot are the entries of the last start, after the prune.
+	boot []guestproto.ReviewEntry
+	// lists counts the lists with the SHA-256, and scans the other lists.
+	// gets holds the paths of each get. prunes holds the prune list of each
+	// start.
 	lists  int
+	scans  int
 	gets   [][]string
 	prunes [][]guestproto.ReviewPrune
+	// synced are the items of OpReviewSync, and batches the sizes of their
+	// batches. syncResult is the answer to each one, or empty.
+	synced     []guestproto.ReviewSync
+	batches    []int
+	syncResult string
+	// onGet, when it is not nil, runs before each get. It has the lock.
+	onGet func(u *fakeUpper)
 }
 
 func newFakeUpper() *fakeUpper {
@@ -123,9 +139,34 @@ func (u *fakeUpper) list() []guestproto.ReviewEntry {
 func (u *fakeUpper) writeList(w io.Writer) error {
 	u.mu.Lock()
 	u.lists++
+	u.mu.Unlock()
+	return u.write(w, u.list())
+}
+
+// writeScan is writeList with no SHA-256.
+func (u *fakeUpper) writeScan(w io.Writer) error {
+	u.mu.Lock()
+	u.scans++
+	u.mu.Unlock()
+	list := u.list()
+	for i := range list {
+		list[i].SHA256 = ""
+	}
+	return u.write(w, list)
+}
+
+// writeBoot writes the list of the last start.
+func (u *fakeUpper) writeBoot(w io.Writer) error {
+	u.mu.Lock()
+	boot := slices.Clone(u.boot)
+	u.mu.Unlock()
+	return u.write(w, boot)
+}
+
+func (u *fakeUpper) write(w io.Writer, rest []guestproto.ReviewEntry) error {
+	u.mu.Lock()
 	cut, truncated := u.cut, u.truncated
 	u.mu.Unlock()
-	rest := u.list()
 	if cut {
 		// One batch that is not the last one, then the end of the stream.
 		_, err := guestproto.WriteReviewBatch(w, rest[:min(1, len(rest))], false, false)
@@ -151,6 +192,9 @@ func (u *fakeUpper) writeList(w io.Writer) error {
 func (u *fakeUpper) writeTar(w io.Writer, paths []string) error {
 	u.mu.Lock()
 	u.gets = append(u.gets, slices.Clone(paths))
+	if u.onGet != nil {
+		u.onGet(u)
+	}
 	u.mu.Unlock()
 	tw := tar.NewWriter(w)
 	for _, p := range paths {
@@ -194,17 +238,80 @@ func (u *fakeUpper) serve(req guestproto.Request, st net.Conn) {
 	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
 		return
 	}
-	if req.Op == guestproto.OpReviewList {
+	switch {
+	case req.Op == guestproto.OpReviewBoot:
+		_ = u.writeBoot(st)
+	case req.Op == guestproto.OpReviewSync:
+		u.sync(st)
+	case req.Op == guestproto.OpReviewList && req.NoHash:
+		_ = u.writeScan(st)
+	case req.Op == guestproto.OpReviewList:
 		_ = u.writeList(st)
-		return
+	default:
+		_ = u.writeTar(st, req.Paths)
 	}
-	_ = u.writeTar(st, req.Paths)
+}
+
+// sync takes host versions as the guest agent does.
+func (u *fakeUpper) sync(st net.Conn) {
+	for {
+		files, err := guestproto.ReadReviewSyncBatch(st)
+		if err != nil {
+			return
+		}
+		u.set(func(u *fakeUpper) { u.batches = append(u.batches, len(files)) })
+		for _, f := range files {
+			if guestproto.WriteJSON(st, guestproto.ReviewSynced{Result: u.syncFile(f.Item, f.Data)}) != nil {
+				return
+			}
+		}
+	}
+}
+
+// syncFile takes one host version, and gives the result.
+func (u *fakeUpper) syncFile(it guestproto.ReviewSync, data []byte) string {
+	res := guestproto.SyncDone
+	u.mu.Lock()
+	u.synced = append(u.synced, it)
+	e, ok := u.entries[it.Path]
+	have := ""
+	if ok && e.Type == guestproto.ReviewFile {
+		have = e.SHA256
+	}
+	mode := e.Mode
+	switch {
+	case u.syncResult != "":
+		res = u.syncResult
+	case have != it.Have:
+		res = guestproto.SyncChanged
+	case it.Remove:
+		delete(u.entries, it.Path)
+	}
+	u.mu.Unlock()
+	if res == guestproto.SyncDone && !it.Remove {
+		if it.Mode != 0 {
+			mode = it.Mode
+		}
+		u.put(guestproto.ReviewEntry{Path: it.Path, Type: guestproto.ReviewFile, Mode: mode, Size: it.Size, SHA256: it.SHA256}, data)
+	}
+	return res
+}
+
+// text gives the content of the file p in the upper layer.
+func (u *fakeUpper) text(p string) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return string(u.data[p])
 }
 
 // prune applies a prune list as a backend does before it mounts the
 // overlay: it removes each upper entry that is still the same. It removes
 // a folder only when the folder has no entries.
 func (u *fakeUpper) prune(list []guestproto.ReviewPrune) {
+	defer func() {
+		boot := u.list()
+		u.set(func(u *fakeUpper) { u.boot = boot })
+	}()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.prunes = append(u.prunes, slices.Clone(list))
@@ -280,7 +387,11 @@ func withReviewReader(te *testEnv, o *Options) {
 	o.Drivers = map[string]backend.Driver{"gvisor": te.rr}
 }
 
-var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview}
+var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview, guestproto.FeatureReviewScan, guestproto.FeatureReviewSync, guestproto.FeatureQuiesce}
+
+// oldReviewFeatures are the features of a guest agent that cannot scan with
+// no SHA-256, and has no list of its start.
+var oldReviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview}
 
 func writeText(t *testing.T, p, s string) {
 	t.Helper()
@@ -310,6 +421,9 @@ func reviewBox(te *testEnv, name string, features ...string) (*Sandbox, string, 
 	ws := workspaceDir(te.t, name)
 	writeText(te.t, filepath.Join(ws, "a.txt"), "hello\n")
 	writeText(te.t, filepath.Join(ws, "b.txt"), "old\n")
+	// The host files are older than the sandbox, also with the slack of the
+	// base records.
+	time.Sleep(60 * time.Millisecond)
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview})
 	g := te.drv.guest(sb.ID)
 	if features == nil {
@@ -337,21 +451,16 @@ func findChange(d *review.Diff, p string) *review.Change {
 	return nil
 }
 
-// reviewEvents returns the data of the review events that ch has now or
-// gets within wait.
-func reviewEvents(ch <-chan events.Event, wait time.Duration) []events.Review {
+// reviewEvents returns the data of the review events that ch has now, or
+// gets until it is quiet for a short time.
+func reviewEvents(ch <-chan events.Event, quiet time.Duration) []events.Review {
 	var out []events.Review
-	timeout := time.After(wait)
-	for {
-		select {
-		case ev := <-ch:
-			if r, ok := ev.Data.(events.Review); ok {
-				out = append(out, r)
-			}
-		case <-timeout:
-			return out
+	for _, ev := range waittest.Drain(ch, quiet) {
+		if r, ok := ev.Data.(events.Review); ok {
+			out = append(out, r)
 		}
 	}
+	return out
 }
 
 func (te *testEnv) reviewRecords(id string) *review.State {
@@ -557,6 +666,132 @@ func TestReviewPatchExpect(t *testing.T) {
 	}
 }
 
+// TestReviewPatchBinary checks the binary content of a patch, and the
+// object IDs of a host repository with SHA-256.
+func TestReviewPatchBinary(t *testing.T) {
+	te := newTestEnv(t)
+	sb, ws, u := reviewBox(te, "proj")
+	u.file("new.bin", "a\x00b")
+	p := readPatch(t, te, sb.Name, PatchOptions{})
+	if !strings.Contains(p, "\nBinary files /dev/null and b/new.bin differ\n") || strings.Contains(p, "GIT binary patch") {
+		t.Errorf("patch:\n%s", p)
+	}
+	p = readPatch(t, te, sb.Name, PatchOptions{Binary: true})
+	if !strings.Contains(p, "\nindex "+strings.Repeat("0", 40)+"..") || !strings.Contains(p, "\nGIT binary patch\nliteral 3\n") {
+		t.Errorf("patch:\n%s", p)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(ws, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeText(t, filepath.Join(ws, ".git", "config"), "[extensions]\n\tobjectFormat = sha256\n")
+	p = readPatch(t, te, sb.Name, PatchOptions{Binary: true})
+	if !strings.Contains(p, "\nindex "+strings.Repeat("0", 64)+"..") {
+		t.Errorf("patch:\n%s", p)
+	}
+}
+
+// TestReviewGitPrivate checks that the changes in the .git folder of the
+// sandbox do not count, and that the diff tells the number of commits.
+func TestReviewGitPrivate(t *testing.T) {
+	te := newTestEnv(t)
+	sb, ws, u := reviewBox(te, "proj")
+	body := "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a> 0 +0000\ncommitter A <a> 0 +0000\n\nwork\n"
+	body = "commit " + strconv.Itoa(len(body)) + "\x00" + body
+	id := fmt.Sprintf("%x", sha1.Sum([]byte(body)))
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	_, _ = io.WriteString(zw, body)
+	_ = zw.Close()
+	u.file(".git/objects/"+id[:2]+"/"+id[2:], z.String())
+	u.file(".git/refs/heads/main", id+"\n")
+
+	// Only the Git data changed: no change waits, and apply has no work.
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Changes) != 0 || d.Git.Commits != 1 || d.Git.CommitsUnknown || d.Git.Changes == 0 {
+		t.Fatalf("changes %v, Git %+v", changePaths(d), d.Git)
+	}
+	if r := te.get(sb.Name).Review; r == nil || r.Pending != 0 {
+		t.Errorf("review summary %+v", r)
+	}
+	u.file("a.txt", "hello\nworld\n")
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || res.Refused != 0 || len(res.Items) != 1 || res.Git.Commits != 1 {
+		t.Errorf("apply %+v", res)
+	}
+	if _, err := os.Lstat(filepath.Join(ws, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("apply wrote the Git data: %v", err)
+	}
+	// With the option, the diff has the entries, and each is refused.
+	d, err = te.m.Diff(bg, sb.Name, DiffOptions{Git: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := findChange(d, ".git/refs/heads/main"); c.Refused == "" {
+		t.Errorf("change %+v", c)
+	}
+	if r := te.get(sb.Name).Review; r.Pending != 0 {
+		t.Errorf("pending %d", r.Pending)
+	}
+}
+
+// TestReviewIgnored checks that the changes of ignored paths are only a
+// count, and that a request can select them.
+func TestReviewIgnored(t *testing.T) {
+	te := newTestEnv(t)
+	sb, ws, u := reviewBox(te, "proj")
+	writeText(t, filepath.Join(ws, ".gitignore"), "node_modules/\n")
+	u.file("a.txt", "hello\nworld\n")
+	u.file("node_modules/p/index.js", "x\n")
+	u.file("node_modules/q.js", "y\n")
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{Stat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"a.txt"}) || d.Ignored.Changes == 0 ||
+		len(d.Ignored.Paths) != 1 || d.Ignored.Paths[0].Path != "node_modules" {
+		t.Fatalf("changes %v, ignored %+v", got, d.Ignored)
+	}
+	if r := te.get(sb.Name).Review; r.Pending != 1 {
+		t.Errorf("pending %d", r.Pending)
+	}
+	if p := readPatch(t, te, sb.Name, PatchOptions{}); strings.Contains(p, "node_modules") || !strings.Contains(p, "+world") {
+		t.Errorf("patch:\n%s", p)
+	}
+	if p := readPatch(t, te, sb.Name, PatchOptions{Ignored: true}); !strings.Contains(p, "node_modules/p/index.js") {
+		t.Errorf("patch:\n%s", p)
+	}
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || res.Ignored.Changes != d.Ignored.Changes {
+		t.Errorf("apply %+v", res)
+	}
+	if _, err := os.Lstat(filepath.Join(ws, "node_modules")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("apply wrote an ignored path: %v", err)
+	}
+	// A path that names an ignored file selects it.
+	if res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"node_modules/q.js"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, filepath.Join(ws, "node_modules", "q.js")); got != "y\n" {
+		t.Errorf("q.js %q, result %+v", got, res)
+	}
+	if res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Ignored: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, filepath.Join(ws, "node_modules", "p", "index.js")); got != "x\n" || res.Ignored.Changes != 0 {
+		t.Errorf("index.js %q, result %+v", got, res)
+	}
+}
+
 func TestReviewDiffPatchApply(t *testing.T) {
 	te := newTestEnv(t)
 	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeReview}})
@@ -579,7 +814,7 @@ func TestReviewDiffPatchApply(t *testing.T) {
 		}
 	}
 	got := te.get(sb.Name).Review
-	if got == nil || got.Pending != 4 || got.CheckedAt.IsZero() || got.Applied != nil {
+	if got == nil || got.Pending != 4 || got.Folders != 1 || got.CheckedAt.IsZero() || got.Applied != nil {
 		t.Fatalf("review summary %+v", got)
 	}
 	if _, err := os.Stat(filepath.Join(te.paths.SandboxDataDir(sb.ID), reviewStateFile)); err != nil {
@@ -740,6 +975,7 @@ func TestReviewStopped(t *testing.T) {
 	if guestLists != 1 {
 		t.Fatalf("%d lists before the stop", guestLists)
 	}
+	guestOps := len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList))
 
 	d, err := te.m.Diff(bg, sb.Name, DiffOptions{Stat: true})
 	if err != nil {
@@ -770,7 +1006,7 @@ func TestReviewStopped(t *testing.T) {
 		// the diff, the patch and the apply.
 		t.Fatalf("%d lists", guestLists2)
 	}
-	if len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList)) != 1 {
+	if len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList)) != guestOps {
 		t.Fatal("a guest call while the sandbox was stopped")
 	}
 	te.mustOp(te.m.Start(bg, sb.Name))
@@ -988,6 +1224,7 @@ func TestReviewStateRoundTrip(t *testing.T) {
 		{"no review mount", func(sb *Sandbox) { sb.Mounts[0].Review = false }},
 		{"review mount at another path", func(sb *Sandbox) { sb.Mounts[0].Destination = "/elsewhere" }},
 		{"negative pending", func(sb *Sandbox) { sb.Review = &review.State{Pending: -1} }},
+		{"negative folders", func(sb *Sandbox) { sb.Review = &review.State{Folders: -1} }},
 		{"direct mode with a review state", func(sb *Sandbox) { sb.Mode = ModeDirect; sb.Mounts[0].Review = false }},
 		{"direct mode with a review mount", func(sb *Sandbox) { sb.Mode = ModeDirect; sb.Review = nil }},
 	}
@@ -1421,8 +1658,8 @@ func TestReviewRemoveWaitsForStateWrite(t *testing.T) {
 	}
 }
 
-// A diff does not wait for the review lock that an apply holds, and an old
-// diff does not change the state after an apply.
+// A diff waits only a short time for the review lock that an apply holds, and an
+// old diff does not change the state after an apply.
 func TestReviewObserveSkips(t *testing.T) {
 	te := newTestEnv(t)
 	sb, _, u := reviewBox(te, "proj")
@@ -1460,11 +1697,17 @@ func TestReviewObserveSkips(t *testing.T) {
 		t.Fatalf("records %+v", after)
 	}
 	// The diff of an empty list would drop the record.
-	te.mi.observeReview(e, &review.Diff{}, base)
+	r := &reviewRun{m: te.mi, e: e, base: base}
+	if r.observeReview(bg, &review.Diff{}, true) {
+		t.Error("an old diff tells that it stored its number")
+	}
 	if te.reviewRecords(sb.ID) != after {
 		t.Fatal("an old diff changed the state after an apply")
 	}
-	te.mi.observeReview(e, &review.Diff{}, after)
+	r.base = after
+	if !r.observeReview(bg, &review.Diff{}, true) {
+		t.Error("a new diff did not store its number")
+	}
 	if st := te.reviewRecords(sb.ID); len(st.Applied) != 0 {
 		t.Fatalf("records %+v", st)
 	}

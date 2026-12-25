@@ -14,6 +14,9 @@ def _get_kwargs(
     *,
     path: list[str] | Unset = UNSET,
     context: int | Unset = 3,
+    binary: bool | Unset = False,
+    git: bool | Unset = False,
+    ignored: bool | Unset = False,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -25,6 +28,12 @@ def _get_kwargs(
     params["path"] = json_path
 
     params["context"] = context
+
+    params["binary"] = binary
+
+    params["git"] = git
+
+    params["ignored"] = ignored
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -64,8 +73,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     path: list[str] | Unset = UNSET,
     context: int | Unset = 3,
+    binary: bool | Unset = False,
+    git: bool | Unset = False,
+    ignored: bool | Unset = False,
 ) -> Response[Error | str]:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first
@@ -81,6 +93,9 @@ def sync_detailed(
         id (str):
         path (list[str] | Unset):
         context (int | Unset):  Default: 3.
+        binary (bool | Unset):  Default: False.
+        git (bool | Unset):  Default: False.
+        ignored (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -94,6 +109,9 @@ def sync_detailed(
         id=id,
         path=path,
         context=context,
+        binary=binary,
+        git=git,
+        ignored=ignored,
     )
 
     response = client.get_httpx_client().request(
@@ -109,8 +127,11 @@ def sync(
     client: AuthenticatedClient | Client,
     path: list[str] | Unset = UNSET,
     context: int | Unset = 3,
+    binary: bool | Unset = False,
+    git: bool | Unset = False,
+    ignored: bool | Unset = False,
 ) -> Error | str | None:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first
@@ -126,6 +147,9 @@ def sync(
         id (str):
         path (list[str] | Unset):
         context (int | Unset):  Default: 3.
+        binary (bool | Unset):  Default: False.
+        git (bool | Unset):  Default: False.
+        ignored (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -140,6 +164,9 @@ def sync(
         client=client,
         path=path,
         context=context,
+        binary=binary,
+        git=git,
+        ignored=ignored,
     ).parsed
 
 
@@ -149,8 +176,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     path: list[str] | Unset = UNSET,
     context: int | Unset = 3,
+    binary: bool | Unset = False,
+    git: bool | Unset = False,
+    ignored: bool | Unset = False,
 ) -> Response[Error | str]:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first
@@ -166,6 +196,9 @@ async def asyncio_detailed(
         id (str):
         path (list[str] | Unset):
         context (int | Unset):  Default: 3.
+        binary (bool | Unset):  Default: False.
+        git (bool | Unset):  Default: False.
+        ignored (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,6 +212,9 @@ async def asyncio_detailed(
         id=id,
         path=path,
         context=context,
+        binary=binary,
+        git=git,
+        ignored=ignored,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -192,8 +228,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     path: list[str] | Unset = UNSET,
     context: int | Unset = 3,
+    binary: bool | Unset = False,
+    git: bool | Unset = False,
+    ignored: bool | Unset = False,
 ) -> Error | str | None:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first
@@ -209,6 +248,9 @@ async def asyncio(
         id (str):
         path (list[str] | Unset):
         context (int | Unset):  Default: 3.
+        binary (bool | Unset):  Default: False.
+        git (bool | Unset):  Default: False.
+        ignored (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -224,5 +266,8 @@ async def asyncio(
             client=client,
             path=path,
             context=context,
+            binary=binary,
+            git=git,
+            ignored=ignored,
         )
     ).parsed

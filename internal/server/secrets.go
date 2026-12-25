@@ -273,7 +273,7 @@ func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string,
 		return
 	}
 	if dryRun {
-		s.writeSecret(w, sc, name, warnings...)
+		s.writeSecret(w, sc, name, nil, warnings...)
 		return
 	}
 	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
@@ -281,7 +281,7 @@ func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string,
 		return
 	}
 	s.log.Info("secret set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend(), "warnings", len(warnings))
-	s.writeSecret(w, sc, name, warnings...)
+	s.writeSecret(w, sc, name, s.pushCredential(r.Context(), sandbox.CredentialChange{Scope: sc, Name: name}), warnings...)
 }
 
 // checkSecret answers a PUT with dry_run and no value: it checks the scope,
@@ -319,7 +319,7 @@ func (s *server) checkSecret(w http.ResponseWriter, r *http.Request, scope, name
 			return
 		}
 	}
-	s.writeSecret(w, sc, name)
+	s.writeSecret(w, sc, name, nil)
 }
 
 // refuseNoDefinition returns the answer for the value of a custom name that
@@ -335,8 +335,21 @@ func (s *server) refuseNoDefinition(ctx context.Context, scope, name string) *ap
 		withHint(setCustomHint(scope, name))
 }
 
-// writeSecret answers with the entry of the secret name in scope.
-func (s *server) writeSecret(w http.ResponseWriter, scope, name string, warnings ...string) {
+// pushCredential gives a changed secret to the running sandboxes that use it
+// (sandbox.Manager.PushCredential). It waits for them for pushTimeout. The
+// caller must not hold customMu, because the wait can be long.
+func (s *server) pushCredential(ctx context.Context, c sandbox.CredentialChange) []sandbox.CredentialSandbox {
+	if s.mgr == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
+	defer cancel()
+	return s.mgr.PushCredential(ctx, c)
+}
+
+// writeSecret answers with the entry of the secret name in scope. sandboxes
+// are the running sandboxes that use it.
+func (s *server) writeSecret(w http.ResponseWriter, scope, name string, sandboxes []sandbox.CredentialSandbox, warnings ...string) {
 	entry := secrets.Entry{Scope: scope, Name: name}
 	if list, err := s.opts.Secrets.List(); err == nil {
 		if i := slices.IndexFunc(list, func(e secrets.Entry) bool { return e.Scope == scope && e.Name == name }); i >= 0 {
@@ -350,6 +363,7 @@ func (s *server) writeSecret(w http.ResponseWriter, scope, name string, warnings
 	if len(warnings) > 0 {
 		out.Warnings = &warnings
 	}
+	out.Sandboxes = apiCredentialSandboxes(sandboxes)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -396,29 +410,34 @@ func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, n
 		s.writeError(w, r, e)
 		return
 	}
-	s.customMu.Lock()
-	defer s.customMu.Unlock()
-	if e := s.refuseNoDefinition(r.Context(), sc, name); e != nil {
-		s.writeError(w, r, e)
-		return
-	}
-	_, defined := s.opts.CustomSecrets.Get(sc, name)
-	kitOnly := !defined
-	if err := credentials.ValidateCustomValue(value); err != nil {
-		s.writeError(w, r, invalid("%s", err.Error()))
-		return
-	}
-	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
+	kitOnly, err := s.setCustomValue(r.Context(), sc, name, value)
+	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
 	if kitOnly {
 		s.log.Info("kit secret value set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend())
-		s.writeSecret(w, sc, name)
+		s.writeSecret(w, sc, name, nil)
 		return
 	}
 	s.log.Info("custom secret value set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend())
-	s.writeSecret(w, sc, name)
+	s.writeSecret(w, sc, name, s.pushCredential(r.Context(), sandbox.CredentialChange{Scope: sc, Name: name, Custom: true}))
+}
+
+// setCustomValue is the change of putCustomValue. kitOnly is true for a
+// kit-only secret.
+func (s *server) setCustomValue(ctx context.Context, scope, name string, value []byte) (kitOnly bool, err error) {
+	s.customMu.Lock()
+	defer s.customMu.Unlock()
+	if e := s.refuseNoDefinition(ctx, scope, name); e != nil {
+		return false, e
+	}
+	_, defined := s.opts.CustomSecrets.Get(scope, name)
+	kitOnly = !defined
+	if err := credentials.ValidateCustomValue(value); err != nil {
+		return false, invalid("%s", err.Error())
+	}
+	return kitOnly, s.opts.Secrets.Set(scope, name, value)
 }
 
 // customDef checks the definition of a custom secret in a PUT, and returns
@@ -507,44 +526,49 @@ func (s *server) putCustomSecret(w http.ResponseWriter, r *http.Request, scope, 
 			return
 		}
 	}
-	store, sc := s.opts.CustomSecrets, def.Scope
-	s.customMu.Lock()
-	defer s.customMu.Unlock()
-	old, had := store.Get(sc, name)
-	if err := customConflict(store.List(), def, had); err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	moved := had && value != nil && !slices.Equal(old.Hosts, def.Hosts)
-	if moved {
-		if _, err := store.Delete(sc, name); err != nil {
-			s.writeError(w, r, err)
-			return
-		}
-	}
-	if value != nil {
-		if err := s.opts.Secrets.Set(sc, name, value); err != nil {
-			if moved {
-				if _, perr := store.Put(old); perr != nil {
-					s.log.Warn("cannot restore the definition of a custom secret", "scope", sc, "name", name, "err", perr)
-				}
-			}
-			s.writeError(w, r, err)
-			return
-		}
-	}
-	saved, err := store.Put(def)
+	sc := def.Scope
+	old, saved, err := s.setCustomSecret(def, value)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
 	s.log.Info("custom secret set", "scope", sc, "name", name, "hosts", saved.Hosts, "places", saved.Places, "env", saved.Env, "keep_value", value == nil, "store", s.opts.Secrets.Backend())
 	var warnings []string
-	if lost := slices.DeleteFunc(old.Places, func(p string) bool { return slices.Contains(saved.Places, p) }); len(lost) > 0 {
+	if lost := slices.DeleteFunc(slices.Clone(old.Places), func(p string) bool { return slices.Contains(saved.Places, p) }); len(lost) > 0 {
 		warnings = append(warnings, fmt.Sprintf("The gateway no longer writes the value in the %s of a request. If the service needs it there, add --in %s.",
 			strings.Join(lost, " and the "), strings.Join(append(slices.Clone(saved.Places), lost...), ",")))
 	}
-	s.writeSecret(w, sc, name, warnings...)
+	s.writeSecret(w, sc, name, s.pushCredential(r.Context(), sandbox.CredentialChange{Scope: sc, Name: name, Custom: true, OldVars: old.Env}), warnings...)
+}
+
+// setCustomSecret is the change of putCustomSecret. It returns the old
+// definition, which is empty for a new custom secret, and the new one.
+func (s *server) setCustomSecret(def credentials.Custom, value []byte) (old, saved credentials.Custom, err error) {
+	store := s.opts.CustomSecrets
+	s.customMu.Lock()
+	defer s.customMu.Unlock()
+	old, had := store.Get(def.Scope, def.Name)
+	if err := customConflict(store.List(), def, had); err != nil {
+		return old, saved, err
+	}
+	moved := had && value != nil && !slices.Equal(old.Hosts, def.Hosts)
+	if moved {
+		if _, err := store.Delete(def.Scope, def.Name); err != nil {
+			return old, saved, err
+		}
+	}
+	if value != nil {
+		if err := s.opts.Secrets.Set(def.Scope, def.Name, value); err != nil {
+			if moved {
+				if _, perr := store.Put(old); perr != nil {
+					s.log.Warn("cannot restore the definition of a custom secret", "scope", def.Scope, "name", def.Name, "err", perr)
+				}
+			}
+			return old, saved, err
+		}
+	}
+	saved, err = store.Put(def)
+	return old, saved, err
 }
 
 // customConflict checks a new definition against the definitions that
@@ -582,6 +606,7 @@ func (s *server) DeleteSecret(w http.ResponseWriter, r *http.Request, scope stri
 	// The definition goes first, so that the binding is not active while
 	// the value goes.
 	s.customMu.Lock()
+	old, _ := s.opts.CustomSecrets.Get(sc, name)
 	removed, err := s.opts.CustomSecrets.Delete(sc, name)
 	if err != nil {
 		s.customMu.Unlock()
@@ -607,6 +632,11 @@ func (s *server) DeleteSecret(w http.ResponseWriter, r *http.Request, scope stri
 		return
 	}
 	s.log.Info("secret removed", "scope", sc, "name", name, "custom", removed)
+	// The new sessions of the running sandboxes lose the variables. A kit
+	// secret has none.
+	if _, ok := credentials.LookupService(name); ok || removed {
+		s.pushCredential(r.Context(), sandbox.CredentialChange{Scope: sc, Name: name, Custom: !ok, OldVars: old.Env})
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

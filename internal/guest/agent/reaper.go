@@ -146,6 +146,54 @@ func (r *reaper) signalGroup(pid int, sig syscall.Signal) error {
 	return err
 }
 
+// niceGroup sets the nice value of the process group of pid, if the reaper
+// has not yet collected pid.
+func (r *reaper) niceGroup(pid, nice int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.waiters[pid]; !ok {
+		return errNotRunning
+	}
+	return syscall.Setpriority(syscall.PRIO_PGRP, pid, nice)
+}
+
+// signalSession sends sig to the process group of pid, as signalGroup does,
+// and then to the other processes of the session of pid. An interactive
+// shell puts each job in a process group of its own. When the shell ends,
+// Linux sends SIGHUP to the job in the foreground of the terminal. gVisor
+// does not, and no kernel sends it to the jobs in the background.
+//
+// The session ID is pid. While the reaper has not collected pid, no other
+// session has this ID.
+func (r *reaper) signalSession(procRoot string, pid int, sig syscall.Signal) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.waiters[pid]; !ok {
+		return errNotRunning
+	}
+	// Read the list before the shell gets the signal, while each job is in
+	// the session.
+	procs, lerr := listProcs(procRoot)
+	if lerr != nil {
+		r.log.printf("signal %v: list the processes: %v", sig, lerr)
+	}
+	err := syscall.Kill(-pid, sig)
+	if errors.Is(err, syscall.ESRCH) {
+		err = syscall.Kill(pid, sig)
+	}
+	for _, p := range procs {
+		if p.sid != pid || p.pgid == pid {
+			continue
+		}
+		_ = syscall.Kill(p.pid, sig)
+		if sig == syscall.SIGHUP {
+			// A stopped job acts on the signal only when it goes on.
+			_ = syscall.Kill(p.pid, syscall.SIGCONT)
+		}
+	}
+	return err
+}
+
 // signalPID sends sig to pid only, if the reaper has not yet collected pid.
 func (r *reaper) signalPID(pid int, sig syscall.Signal) error {
 	r.mu.Lock()

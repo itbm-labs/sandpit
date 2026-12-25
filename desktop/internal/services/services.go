@@ -15,6 +15,14 @@
 //     daemon reports for that sandbox, or, for VS Code and Cursor, a
 //     vscode-remote URI that the app makes from the sandbox. The app asks
 //     in a native dialog before it changes ~/.ssh/config.
+//   - SandboxService.Create and JobService.CreateSandbox ask in a native
+//     dialog before a sandbox gets the home folder or a folder with keys.
+//   - SandboxService.OpenPort takes a sandbox ID and a host port, not a
+//     URL. It opens http://IP:PORT/ only for a port that the daemon reports
+//     for that sandbox.
+//   - TerminalService.Paste returns the text of the clipboard only for an
+//     open terminal of this app run, and only after the user agrees in a
+//     native dialog. The dialog shows the start of the text.
 //   - SystemService.RevokeToken revokes a token only after the user agrees
 //     in a native dialog. No method returns a token value.
 //   - The editor preference is a name of a fixed list, or the absolute path
@@ -38,11 +46,13 @@ package services
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"time"
 
 	"github.com/itbm-labs/sandpit/desktop/internal/locate"
 	"github.com/itbm-labs/sandpit/desktop/internal/opener"
 	"github.com/itbm-labs/sandpit/desktop/internal/prefs"
+	"github.com/itbm-labs/sandpit/desktop/internal/recent"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/service"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -80,6 +90,13 @@ type Windows interface {
 	ShowMain(route string) error
 }
 
+// Clipboard reads the clipboard of the host.
+type Clipboard interface {
+	// Text returns the text of the clipboard. ok is false when the
+	// clipboard has no text.
+	Text() (text string, ok bool)
+}
+
 // Autostart starts the app at login.
 type Autostart interface {
 	Enable() error
@@ -99,12 +116,16 @@ type Deps struct {
 	Paths paths.Paths
 	// Prefs is the store of the preferences. Nil: the file of Paths.
 	Prefs *prefs.Store
+	// Recent is the store of the recent folders. Nil: the file of Paths.
+	Recent *recent.Store
 	// CLI runs the sandpit CLI. Nil: an ExecCLI.
 	CLI CLI
 	// Opener opens folders, editors and URLs. Nil: an opener.Opener.
 	Opener *opener.Opener
 	// Dialogs shows native dialogs. Nil: every dialog fails.
 	Dialogs Dialogs
+	// Clipboard reads the clipboard. Nil: TerminalService.Paste fails.
+	Clipboard Clipboard
 	// Windows controls the windows. Nil: ShowMain fails.
 	Windows Windows
 	// Emitter sends events. Nil: events go nowhere.
@@ -148,6 +169,7 @@ type Set struct {
 	Kit      *KitService
 	Mcp      *McpService
 	Display  *DisplayService
+	Job      *JobService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -167,7 +189,7 @@ func New(d Deps) (*Set, error) {
 	}
 	builds := newBuilds(d.CLI, d.Emitter, d.Host)
 	return &Set{
-		Sandbox:  &SandboxService{d: &d, cpu: newCPUSamples(d.Now, d.NumCPU)},
+		Sandbox:  &SandboxService{d: &d, cpu: newCPUSamples(d.Now, d.NumCPU), usage: newUsageLog(d.Now, d.NumCPU)},
 		Terminal: &TerminalService{d: &d},
 		Network:  &NetworkService{d: &d},
 		Approval: &ApprovalService{d: &d},
@@ -180,6 +202,7 @@ func New(d Deps) (*Set, error) {
 		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
 		Mcp:      &McpService{d: &d},
 		Display:  &DisplayService{d: &d},
+		Job:      &JobService{d: &d, jobs: newJobs(&d)},
 		Execs:    d.Execs,
 		Displays: d.Displays,
 	}, nil
@@ -196,6 +219,9 @@ func (d *Deps) fill() error {
 	}
 	if d.Prefs == nil {
 		d.Prefs = prefs.NewStore(d.Paths.DesktopSettingsFile())
+	}
+	if d.Recent == nil {
+		d.Recent = recent.NewStore(filepath.Join(d.Paths.StateDir, "desktop-folders.json"))
 	}
 	if d.Locate == nil {
 		d.Locate = locate.Binary

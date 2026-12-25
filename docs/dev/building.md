@@ -133,6 +133,7 @@ event of package `app`, run `make desktop-bindings` and commit
 | `make check-glibc` | Checks the newest glibc version that `GLIBC_CHECK_FILES` (default `bin/sandpit-vmm`) need. `GLIBC_MAX=off` turns the check off. |
 | `make guest-tree GUEST_DIR=<dir>` | Copies the guest artefacts of amd64 and arm64 to `bin/guest/<arch>/lib/sandpit` for GoReleaser. When an architecture folder has a `SHA256SUMS` file, the target checks the files against it. It also runs `make check-glibc` on the libraries. |
 | `make docs` | Writes `docs/cli.md` from the commands of the CLI, and `docs/api-scopes.md` from the token scopes of the API. Run it after each change of the CLI or of a scope. `TestReference` in `internal/cli` and `TestScopeDoc` in `api` fail when a file is not current. |
+| `make agent-pins` | Updates the checksums of the agent packages in `templates/*/Dockerfile`. Run it after each change of an agent version. `AGENTS="codex kiro"` selects the templates. With `AGENT_PINS_FLAGS=-check`, it changes no file, and fails when a checksum is not current. See [Upgrade an agent](ci.md#upgrade-an-agent). |
 | `make generate-proto` | Checks the protocol of the driver plug-ins (`pkg/driverplugin/proto`) with the lint rules and the format check of buf at `BUF_VERSION`. Then it generates the Go code into `pkg/driverplugin/internal/driverpb`. See [Generated code](#generated-code). |
 | `make sdk-fake` | Builds `bin/sandpit-sdk-fake`, the fake daemon of the SDK tests (`test/sdkfake`), for this computer. |
 | `make sdk-generate` | Generates the code of the TypeScript and Python SDKs from `api/openapi.yaml`. It runs `npm ci --ignore-scripts` when `node_modules` is older than `package-lock.json`. The Python tools go into the virtual environment `SDK_VENV` (default `.cache/sdk-venv`), which `PYTHON` (default `python3`) makes. `NPM` gives the npm command. |
@@ -165,12 +166,13 @@ target. Commit the source and the generated files together.
 
 ### The daemon API
 
-`api/openapi.yaml` defines the daemon API. `pkg/api/api.gen.go` is generated
-from it.
+`api/openapi.yaml` defines the daemon API. `pkg/api/api.gen.go` (the types,
+the client and the server) and `pkg/api/spec/spec.gen.go` (the document
+itself) are generated from it.
 
 1. Change `api/openapi.yaml`.
 2. Run `make generate`.
-3. Commit both files.
+3. Commit the three files.
 
 CI runs `make generate` and fails if the result is not the same as the
 committed files.

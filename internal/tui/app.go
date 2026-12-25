@@ -75,11 +75,10 @@ type Options struct {
 	// dashboard reads NO_COLOR and TERM. Run also gives these two values
 	// to Bubble Tea, which selects the colours of the terminal with them.
 	Getenv func(string) string
-	// Attach attaches the terminal to the agent session of a sandbox, or
-	// to a new shell when shell is true. The dashboard gives the terminal
-	// to Attach, and takes it back when Attach returns. Nil turns off the
-	// keys that attach.
-	Attach func(ctx context.Context, sandbox string, shell bool) error
+	// Attach attaches the terminal to a session of a sandbox. The dashboard
+	// gives the terminal to Attach, and takes it back when Attach returns.
+	// Nil turns off the keys that attach.
+	Attach func(ctx context.Context, sandbox string, s Session) error
 	// OpenEditor opens a sandbox in an editor. As for Attach, the
 	// dashboard gives the terminal to OpenEditor, and takes it back when
 	// OpenEditor returns. An error that wraps ErrQuit or ErrInterrupted
@@ -248,7 +247,7 @@ var openDetail func(e *env, sandbox string) tab
 // attachSandbox, when it is not nil, returns the command that attaches the
 // terminal to a sandbox with Options.Attach. The file of the attach sets it
 // in an init function.
-var attachSandbox func(e *env, sandbox string, shell bool) tea.Cmd
+var attachSandbox func(e *env, sandbox string, s Session) tea.Cmd
 
 // Messages of the app.
 type (

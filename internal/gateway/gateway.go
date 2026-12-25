@@ -179,7 +179,8 @@ import (
 type Sandbox struct {
 	ID   string
 	Name string
-	// Creds are the credential bindings. Nil means no bindings.
+	// Creds are the credential bindings at the start of the sandbox. Nil
+	// means no bindings. SetCreds replaces them in a running sandbox.
 	Creds *credentials.Sandbox
 	// ProcessLookup finds the guest process that owns a TCP source port, for
 	// approval prompts. It can be nil.
@@ -190,6 +191,12 @@ type Sandbox struct {
 	// manager sets it when mirror.enabled was off at the start of the
 	// sandbox.
 	NoMirror bool
+	// LocalImages tells if the registry mirror answers from the template
+	// store of the host first (mirror.Mirror.BuilderHandler). The sandbox
+	// manager gives true for a builder sandbox. The gateway calls it for
+	// each request, because a builder can become an ordinary sandbox. Nil
+	// means false.
+	LocalImages func() bool
 	// NoMCP turns the MCP gateway off for this sandbox, also when
 	// Gateway.SetMCP gave a handler. The gateway then denies connections
 	// to mcp.sandpit.internal:8811 with policy.RuleGateway. The sandbox
@@ -208,6 +215,9 @@ type Sandbox struct {
 	// Traffic counts the bytes of all connections of the sandbox. Nil
 	// means that nobody needs the count.
 	Traffic *Traffic
+
+	// creds are the bindings of SetCreds, or nil.
+	creds atomic.Pointer[credentials.Sandbox]
 }
 
 // Traffic counts the bytes between a sandbox and the gateway: the data of
@@ -225,6 +235,21 @@ func (t *Traffic) Sent() int64 { return t.sent.Load() }
 func (t *Traffic) Add(received, sent int64) {
 	t.received.Add(received)
 	t.sent.Add(sent)
+}
+
+// SetCreds gives the sandbox other credential bindings while the gateway
+// serves it, for example after a new custom secret. A connection uses the
+// bindings of its start, so the new bindings apply to the connections that
+// start later. The caller must not change c after the call.
+func (sb *Sandbox) SetCreds(c *credentials.Sandbox) { sb.creds.Store(c) }
+
+// CurrentCreds returns the bindings of SetCreds, or Creds before the first
+// SetCreds.
+func (sb *Sandbox) CurrentCreds() *credentials.Sandbox {
+	if c := sb.creds.Load(); c != nil {
+		return c
+	}
+	return sb.Creds
 }
 
 // String names the sandbox. It holds no token, so that a format verb

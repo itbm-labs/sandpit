@@ -123,59 +123,179 @@ hosts, build Sandpit from source. See [Install from source](#install-from-source
 The vz backend runs each sandbox in a microVM with Virtualization.framework.
 It is in the code, but the releases have no macOS files yet. The project
 publishes macOS files only after the end-to-end tests of the vz backend
-(`.github/workflows/e2e-vz.yml`) pass once on a Mac with Apple silicon.
-Until then, build the vz backend from source, for development and tests
-only.
+(`.github/workflows/e2e-vz.yml`) pass. Until then, build the vz backend
+from source, for development and tests only.
 
-The CI job `macos` builds the macOS programs and runs their unit tests. It
-cannot boot a microVM, because the macOS runners of GitHub have no nested
-virtualisation. Only `e2e-vz.yml` boots the vz backend, on a self-hosted
-Mac.
+The status is different for the two types of Mac:
+
+| Mac | Status |
+| --- | --- |
+| Intel | CI runs the end-to-end tests on the Intel macOS runners of GitHub, which can boot a microVM. |
+| Apple silicon | Preview. The Apple silicon runners of GitHub have no nested virtualisation, so they cannot boot a microVM. CI builds the programs and runs their unit tests there. The end-to-end tests have not passed on a Mac with Apple silicon yet. |
 
 ### Requirements on macOS
 
 | Item | Requirement |
 | --- | --- |
-| Mac | A Mac with Apple silicon. Intel Macs are not supported: use a Linux virtual machine with the libkrun or gVisor backend. |
-| macOS | macOS 13 or later. In a macOS virtual machine, the vz backend works only when the host gives nested virtualisation. |
+| Mac | A Mac with Apple silicon or an Intel processor. |
+| macOS | macOS 13 or later. macOS 26 is the last version for Intel Macs. In a macOS virtual machine, the vz backend works only when the host gives nested virtualisation. |
+
+A build from source also needs these items:
+
+| Item | Requirement |
+| --- | --- |
 | Build tools | Go (the version in `go.mod`) and the Xcode Command Line Tools, for the cgo builds of `sandpitd` and `sandpit-vmm`. |
-| Guest files | The arm64 guest kernel `Image` and the arm64 `mke2fs`. The scripts in [packaging/guest](../packaging/guest/README.md) build them on a Linux arm64 host. The CI workflow `guest.yml` also gives them in the artefact `sandpit-guest-linux-arm64`. |
+| Guest files | The guest kernel and `mke2fs` for the architecture of the Mac. The kernel is `Image` on Apple silicon and `bzImage` on an Intel Mac. The scripts in [packaging/guest](../packaging/guest/README.md) build the files on a Linux host. The CI workflow `guest.yml` also gives them in the artefacts `sandpit-guest-linux-arm64` and `sandpit-guest-linux-amd64`. |
 
 On macOS, the daemon has one backend, `vz`. The backend settings `auto`
 and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
 
+### Install with Homebrew
+
+There is no Homebrew formula yet, because the releases have no macOS files.
+A release with macOS files also has the formula `sandpit.rb`. It installs
+the tarball of the release for your Mac. The project has no Homebrew tap,
+and Homebrew installs a formula only from a tap. So make a local tap for
+the file:
+
+1. Download `sandpit.rb` from the
+   [releases page](https://github.com/itbm-labs/sandpit/releases).
+2. Make a tap on your Mac, and copy the formula into it:
+
+   ```console
+   $ brew tap-new --no-git local/sandpit
+   $ cp sandpit.rb "$(brew --repository local/sandpit)/Formula/"
+   ```
+
+3. Install Sandpit:
+
+   ```console
+   $ brew install local/sandpit/sandpit
+   ```
+
+4. Start the daemon:
+
+   ```console
+   $ sandpit daemon start
+   ```
+
+5. Check the host:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+To update Sandpit, copy the formula of the new release into the tap. Then
+upgrade the formula and start the new daemon. The sandboxes keep running:
+
+```console
+$ brew upgrade local/sandpit/sandpit
+$ sandpit daemon restart
+```
+
+Obey these rules:
+
+- After a login, the first command that needs the daemon starts it. To start
+  it at each login, run `sandpit daemon install`, or use the desktop app. See
+  [Start the daemon at login](desktop.md#start-the-daemon-at-login).
+- Do not use `brew services` for the daemon. The formula has no service.
+- Homebrew stops working on Intel Macs in September 2027 or later. See the
+  [support tiers of Homebrew](https://docs.brew.sh/Support-Tiers). Then
+  use the tarball, which does not need Homebrew.
+
+To remove Sandpit, first do steps 1 and 2 of
+[Remove Sandpit](#remove-sandpit). Then remove the formula:
+
+```console
+$ brew uninstall local/sandpit/sandpit
+```
+
+To keep your data, use `sandpit daemon stop` in place of step 2.
+
+The formula also has the Linux tarballs. On Linux, use the `.deb` or `.rpm`
+package if you can, because the formula does not install `runsc` and the
+AppArmor profile.
+
+### Install from the macOS tarball
+
+A release with macOS files has the tarball
+`sandpit_<version>_darwin_arm64.tar.gz` for Apple silicon and
+`sandpit_<version>_darwin_amd64.tar.gz` for Intel Macs. It has the same
+programs as the Linux tarball, and the guest files in `lib/sandpit`.
+
+1. Download the tarball of your Mac and verify it. See
+   [Verify a release](#verify-a-release).
+2. Extract it into a folder that stays, for example `~/.local`:
+
+   ```console
+   $ mkdir -p ~/.local
+   $ tar -xzf sandpit_<version>_darwin_arm64.tar.gz -C ~/.local
+   ```
+
+3. Add the new folder to your `PATH`. For zsh, add this line to `~/.zshrc`:
+
+   ```sh
+   export PATH="$HOME/.local/sandpit_<version>_darwin_arm64:$PATH"
+   ```
+
+4. Open a new terminal, and start the daemon:
+
+   ```console
+   $ sandpit daemon start
+   ```
+
+Keep all files of the folder together. The daemon finds its helpers next to
+its own program, and the guest files in `lib/sandpit`. The folder `share` has the
+shell completion and the man pages.
+
 ### Build the vz backend from source
+
+Do these steps on the Mac. The commands build for the architecture of the
+Mac.
 
 1. Build the programs into one folder, for example `out`:
 
    ```console
-   $ mkdir -p out/lib/sandpit/guest/arm64
-   $ CGO_ENABLED=0 go build -trimpath -o out/ ./cmd/sandpit
+   $ ARCH="$(go env GOARCH)"
+   $ mkdir -p "out/lib/sandpit/guest/$ARCH"
+   $ CGO_ENABLED=0 go build -trimpath -o out/ ./cmd/sandpit ./cmd/sandpit-credential-*
    $ CGO_ENABLED=1 go build -trimpath -o out/ ./cmd/sandpitd ./cmd/sandpit-vmm
-   $ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o out/ ./cmd/sandpit-init
+   $ CGO_ENABLED=0 GOOS=linux go build -trimpath -o out/ ./cmd/sandpit-init
    $ ln -sf sandpit out/git-remote-sandpit
    ```
 
-   `sandpit-init` runs in the Linux guest, so it is a Linux arm64 program.
-   `sandpitd` needs cgo for the host file events (FSEvents). A `sandpitd`
-   built with `CGO_ENABLED=0` gives no file events on macOS.
+   `sandpit-init` runs in the Linux guest, so it is a Linux program of the
+   same architecture as the Mac. `sandpitd` needs cgo for the host file
+   events (FSEvents). A `sandpitd` built with `CGO_ENABLED=0` gives no file
+   events on macOS.
 
-2. Copy the guest kernel and `mke2fs` into the folder. `GUEST` is the
-   folder with the guest files:
+2. Copy the guest kernel into the folder. `GUEST` is the folder with the
+   guest files. On Apple silicon, the kernel is `Image`:
 
    ```console
    $ install -m 0644 GUEST/Image out/lib/sandpit/Image
-   $ install -m 0755 GUEST/mke2fs out/lib/sandpit/guest/arm64/mke2fs
    ```
 
-3. Sign `sandpit-vmm` with the virtualisation entitlement. An ad hoc
+   On an Intel Mac, the kernel is `bzImage`:
+
+   ```console
+   $ install -m 0644 GUEST/bzImage out/lib/sandpit/bzImage
+   ```
+
+3. Copy `mke2fs` into the folder:
+
+   ```console
+   $ install -m 0755 GUEST/mke2fs "out/lib/sandpit/guest/$ARCH/mke2fs"
+   ```
+
+4. Sign `sandpit-vmm` with the virtualisation entitlement. An ad hoc
    signature is enough:
 
    ```console
    $ codesign --force --sign - --entitlements packaging/macos/vz.entitlements out/sandpit-vmm
    ```
 
-4. Install the daemon as a launchd agent of your user, and start it:
+5. Install the daemon as a launchd agent of your user, and start it:
 
    ```console
    $ out/sandpit daemon install
@@ -184,7 +304,7 @@ and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
    The daemon then also starts at each login. To start it only now, use
    `out/sandpit daemon start`.
 
-5. Check the host:
+6. Check the host:
 
    ```console
    $ out/sandpit doctor
@@ -193,10 +313,15 @@ and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
    The line `backend vz` must show `available`. Else it shows each problem
    and what to do.
 
-The daemon finds `Image` in the folder of `sandpitd`, then in
+The daemon finds the kernel in the folder of `sandpitd`, then in
 `lib/sandpit` in that folder, then in `../lib/sandpit`. It uses
-`guest/arm64/mke2fs` of the same folder. The setting `microvm.kernel_path`
-selects another kernel. The kernel must be an uncompressed arm64 kernel.
+`guest/<arch>/mke2fs` of the same folder. The setting `microvm.kernel_path`
+selects another kernel. On Apple silicon, the kernel must be an
+uncompressed arm64 kernel. On an Intel Mac, it must be an x86-64 kernel in
+the bzImage format.
+
+To make the folder and the tarball as the release does, use
+`packaging/macos/build-tarball.sh`. The top of the script tells how.
 
 On macOS, `sandpit doctor` does not do the checks of the Linux backends:
 `runsc`, `newuidmap`, `newgidmap`, `/etc/subuid`, `/etc/subgid`, the user
@@ -207,7 +332,7 @@ place. Look at the lines `daemon` and `backend vz`, and at the line
 To check the helper without the daemon, run its probe. The probe checks
 the entitlement, validates a test VM and applies the Seatbelt profile. It
 writes one JSON object. Empty `vz`, `config` and `seatbelt` fields tell
-that the checks passed:
+that the checks passed. On an Intel Mac, use `bzImage` in place of `Image`:
 
 ```console
 $ dir="$(mktemp -d /tmp/vzprobe.XXXXXX)"
@@ -218,7 +343,8 @@ $ out/sandpit-vmm vz --probe --dir "$dir" --kernel out/lib/sandpit/Image
 
 - The helper of a sandbox keeps running when the daemon stops. A builder
   VM, which makes the base disk of a template, stops with the daemon.
-- `sandpit inspect` shows no memory use for a vz sandbox.
+- The memory use that `sandpit inspect` shows comes from the guest.
+  The microVM can use more memory on the host than this value.
 - The setting `file_events.max_watches` does not apply on macOS.
 - macOS can ask for permission when a workspace is in Documents, Desktop,
   Downloads or iCloud Drive, because a process of Virtualization.framework
@@ -279,7 +405,7 @@ The installer puts the files in `%ProgramFiles%\Sandpit`:
 
 | Folder | Contents |
 | --- | --- |
-| `bin` | `sandpit.exe`, `git-remote-sandpit.exe` (a copy of `sandpit.exe`), `sandpitd.exe`, `sandpit-vmm.exe`, `openvmm.exe` and `sandpit-desktop.exe`. The installer adds this folder to the system `PATH`. |
+| `bin` | `sandpit.exe`, `git-remote-sandpit.exe` (a copy of `sandpit.exe`), `sandpitd.exe`, `sandpit-vmm.exe`, `openvmm.exe`, `sandpit-desktop.exe` and the built-in credential helpers (`sandpit-credential-1password.exe`, `-vault`, `-aws`, `-gcp` and `-azure`). The installer adds this folder to the system `PATH`. |
 | `lib\guest\<arch>` | The guest kernel (`vmlinux` on x64, `Image` on Arm64), `sandpit-init` and `mke2fs`. |
 | `licenses` | The licences, and the note about the source code of the guest files. |
 
@@ -482,11 +608,14 @@ There is no release yet, so these steps work only after the first release.
 Until then, use [Install from source](#install-from-source).
 
 The [installer script](#install-with-one-command) does these steps for you.
-To do them yourself, use this section.
+To do them yourself, there are two ways:
 
-Sandpit has no apt or dnf repository. The packages are files on the
-GitHub releases page. The packages have no package signature: verify the
-signed `checksums.txt` before you install a package.
+- From the [package repository](#install-from-the-package-repository). `apt` or
+  `dnf` then also installs each new version.
+- From a file, as in the steps below. `sandpit upgrade` then gets each new
+  version. Verify the signed `checksums.txt` before you install the file.
+
+To install a file:
 
 1. Go to the [releases page](https://github.com/itbm-labs/sandpit/releases).
 2. Download the package for your system and the files `checksums.txt` and
@@ -512,6 +641,9 @@ signed `checksums.txt` before you install a package.
 
    See [Set up Sandpit](#set-up-sandpit).
 
+The installation does not start the daemon: it runs as your user, and the
+package manager runs as root.
+
 The package installs these files:
 
 | Path | Contents |
@@ -530,13 +662,120 @@ The package installs these files:
 | `/usr/share/sandpit/apparmor/sandpit` | The AppArmor profiles. The package copies them to `/etc/apparmor.d/sandpit` when the host has AppArmor 4.0 or later. |
 | `/usr/share/doc/sandpit/` | This documentation and the licence. |
 
-The package also installs shell completion for Bash, Zsh and fish. The Tab
-key completes the commands, the flags and the names that the daemon knows,
-for example sandboxes, secrets, tokens, MCP servers and policy rules.
+The package also installs shell completion for Bash, Zsh and fish, and the man
+pages. The Tab key completes the commands, the flags and the names that the
+daemon knows, for example sandboxes, secrets, tokens, MCP servers and policy
+rules. There is one man page for each command, for example `man sandpit-run`,
+and the page `man sandpitd` for the daemon.
 
 The `.deb` package needs `libc6` 2.34 or later and `libgcc-s1`. The `.rpm`
 package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 `libgcc_s.so.1`.
+
+### Install from the package repository
+
+The repository exists when the
+[latest release](https://github.com/itbm-labs/sandpit/releases/latest) has the
+file `sandpit.sources`. GitHub serves it with the files of the release. It has
+only final releases, and also the packages of the desktop app. A key of the
+project signs the lists of the packages and the `.rpm` packages.
+
+On Debian and Ubuntu:
+
+1. Add the repository. The file also has the public key, and `apt` uses this key
+   only for Sandpit:
+
+   ```console
+   $ sudo curl -fsSL -o /etc/apt/sources.list.d/sandpit.sources \
+       https://github.com/itbm-labs/sandpit/releases/latest/download/sandpit.sources
+   ```
+
+2. Install the package:
+
+   ```console
+   $ sudo apt update
+   $ sudo apt install sandpit
+   ```
+
+On Fedora and RHEL:
+
+1. Add the repository:
+
+   ```console
+   $ sudo curl -fsSL -o /etc/yum.repos.d/sandpit.repo \
+       https://github.com/itbm-labs/sandpit/releases/latest/download/sandpit.repo
+   ```
+
+2. Install the package. `dnf` shows the fingerprint of the key and asks one
+   time if you trust it. Compare it with the fingerprint of
+   `packaging/release/packages.asc` in the Sandpit repository:
+
+   ```console
+   $ sudo dnf install sandpit
+   ```
+
+Then prepare the computer and start the daemon with `sandpit setup`. See
+[Set up Sandpit](#set-up-sandpit).
+
+### Install on Arch Linux
+
+A release can have the package `sandpit-bin` in the
+[Arch User Repository](https://aur.archlinux.org/packages/sandpit-bin) (AUR). It
+installs the files of the `.deb` package. When the page exists, install it with
+an AUR helper, or with `makepkg`:
+
+```console
+$ git clone https://aur.archlinux.org/sandpit-bin.git
+$ cd sandpit-bin
+$ makepkg -si
+```
+
+Then prepare the computer and start the daemon with `sandpit setup`. See
+[Set up Sandpit](#set-up-sandpit).
+
+## Install with Nix
+
+The repository has a Nix flake for Linux on x86-64 and Arm64. It builds
+Sandpit from source, so you can use it with no release. The package has the
+gVisor backend with `runsc`. It does not have the files of the libkrun backend.
+
+To install Sandpit into your profile, with the features `nix-command` and
+`flakes` of Nix on:
+
+```console
+$ nix profile add github:itbm-labs/sandpit
+$ sandpit daemon start
+```
+
+The host must have `newuidmap` and `newgidmap`, and subordinate IDs for your
+user. See [Add subordinate IDs](#add-subordinate-ids). On Ubuntu 23.10 and
+later, use the `.deb` package: the AppArmor profile does not know the programs
+in `/nix/store`.
+
+On NixOS, use the module of the flake. It adds the subordinate IDs, and it runs
+the daemon as a user service of each user in the list:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.sandpit.url = "github:itbm-labs/sandpit";
+
+  outputs = { nixpkgs, sandpit, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        sandpit.nixosModules.default
+        {
+          services.sandpit.enable = true;
+          services.sandpit.users = [ "alice" ];
+        }
+      ];
+    };
+  };
+}
+```
+
+After an update, run `sandpit daemon restart`. The sandboxes keep running.
 
 ## Install from the tarball
 
@@ -559,6 +798,7 @@ administrator, but the first setup can: see
 | `lib/sandpit/runsc` and `lib/sandpit/gvisor-bin/` | gVisor `runsc` and its helper binaries. |
 | `lib/sandpit/libkrun.so.1`, `lib/sandpit/libkrunfw.so.5` and `lib/sandpit/guest/<arch>/mke2fs` | The [files of the libkrun backend](#the-files-of-the-libkrun-backend). |
 | `packaging/` | The systemd user unit and the AppArmor profiles. |
+| `share/` | The shell completion and the man pages. |
 | `LICENSE`, `NOTICE` and `licenses/` | The licences. |
 | `README.md` and `docs/` | This documentation. |
 
@@ -587,6 +827,13 @@ all files of the tarball together, and put only links into your `PATH`.
 
 4. Prepare the computer and start the daemon with `sandpit setup`. See
    [Set up Sandpit](#set-up-sandpit).
+
+5. Optional: install the man pages. Do this step again after an update:
+
+   ```console
+   $ mkdir -p ~/.local/share/man
+   $ cp -r ~/.local/lib/sandpit/share/man/. ~/.local/share/man/
+   ```
 
 Keep the folder `~/.local/lib/sandpit` for each new version. The AppArmor
 profiles and the service of the daemon have the paths of the programs in it.
@@ -672,21 +919,38 @@ SDK, see [Go SDK](api.md#go-sdk).
 
 ### Change the default base template
 
-The official agent templates build on the base template
-`ghcr.io/itbm-labs/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
-A packager or a mirror can change this default at build time. Add this
-flag to the `-ldflags` of the Go build of `sandpit` and of `sandpitd`, with
-the same value for both:
+The [base templates](templates.md#base-templates) of the agents are in
+`ghcr.io/itbm-labs/sandpit/base`. A packager or a mirror can change this at
+build time. Add this flag to the `-ldflags` of the Go build of `sandpit` and
+of `sandpitd`, with the same value for both:
 
 ```text
 -X github.com/itbm-labs/sandpit/templates.defaultBaseImage=registry.example.com/mirror/sandpit-base:1
 ```
 
-- The value must be a registry reference. The image must have Docker
-  Engine with Buildx, as the base template has.
+- The value is the reference of the `full` base template. The other two have
+  the same reference with `-slim` and `-docker` at the end, for example
+  `registry.example.com/mirror/sandpit-base:1-docker`. When the registry does
+  not have one of them, the daemon uses the full one.
+- A value with a digest names one image. Sandpit then uses it for `slim`,
+  `docker` and `full`.
+- Each image must have the parts that
+  [Use another base template](templates.md#use-another-base-template) tells.
 - A binary with a value that is not valid stops at start with an error.
 - The setting `templates.base_image` changes the base template at run time
   (see [Configuration](configuration.md)).
+
+The releases of the project also pin the digests of the base templates. To do
+the same in your build, give `make` the digests of the images that the
+registry has now:
+
+```console
+$ make build BASE_DIGESTS="$(make -s base-digests)"
+```
+
+This sets the flag
+`-X github.com/itbm-labs/sandpit/templates.defaultBaseDigests=...`. A build with
+no pins uses the images that the tags name.
 
 ## Set up Sandpit
 
@@ -710,7 +974,7 @@ it again at any time.
 | `preset` | Asks which hosts the sandboxes can open. See [Presets](network-policy.md#presets). |
 | `credentials` | Finds the API keys of this computer, and offers to import each one. It shows the names of the keys, never their values. See [Import the keys of this computer](credentials.md#import-the-keys-of-this-computer). |
 | `agent` | Asks which agent you want to use. When the agent has no credential, you can log in with your account or type a key. |
-| `template` | Offers to prepare the template of the agent. If you say no, the first run of the agent does it. If the network policy blocks the hosts of the build, for example with `deny-all`, setup shows the command that allows them. See [The first run of an agent](#the-first-run-of-an-agent). |
+| `template` | Offers to prepare the template of the agent. The daemon downloads its files on the host, so the network policy of the sandboxes does not matter. If you say no, the first run of the agent does it. See [The first run of an agent](#the-first-run-of-an-agent). |
 | `completion` | Offers to complete the `sandpit` commands with the Tab key in Bash, Zsh or fish. Bash also needs the package `bash-completion`. When it is not installed, setup shows the command that installs it. |
 | `updates` | Asks if you want a hint when there is a new version. The default is no. See [Look for a new version each day](#look-for-a-new-version-each-day). |
 | `test` | Starts a small sandbox, runs a command in it, and removes it. |
@@ -1081,19 +1345,20 @@ problems that stop the sandboxes. For the lines on Windows, see
 
 ## The first run of an agent
 
-The base template `ghcr.io/itbm-labs/sandpit/base:1` is published and signed. The
-agent templates are not published. The first `sandpit run AGENT` builds
-the template of the agent on your computer, from the base template. This
-happens once for each Sandpit version.
+The [base templates](templates.md#base-templates) are published and signed.
+The agent templates are not published. At the first `sandpit run AGENT`, the
+daemon makes the template of the agent on your computer, from the base
+template `docker` and the packages of the vendor. This happens once for each
+Sandpit version.
 
-- The first build downloads the base template: 1.47 GB for `linux/amd64`,
-  and 5.72 GB on the disk when it is unpacked.
-- A build takes some minutes. The builder sandbox needs about 9 GB of free
-  disk until the build ends.
-- The network policy must allow the hosts of the build: Docker Hub, and
-  `registry.npmjs.org` or `prod.download.cli.kiro.dev`. The `balanced`
-  preset does not allow `prod.download.cli.kiro.dev`. See
-  [Network hosts of the build](templates.md#network-hosts-of-the-build).
+- The first agent downloads the base template: 256 MB for `linux/amd64`. It
+  uses 1.3 GB on the disk. Claude Code adds a download of 186 MB, and 0.6 GB
+  on the disk.
+- The next agents download only their own packages.
+- For a smaller download, see [Base templates](templates.md#base-templates).
+- The host must be able to connect to the registry of the base template
+  and to the hosts of the packages, for example `registry.npmjs.org`. See
+  [Hosts of the agent packages](templates.md#hosts-of-the-agent-packages).
 
 To change an agent template, see
 [Customise an agent template](templates.md#customise-an-agent-template).
@@ -1113,7 +1378,7 @@ project publishes them when the app is ready.
 | Debian and Ubuntu | `sandpit-desktop_<version>_<arch>.deb` | The `sandpit` package of the same version, glibc 2.34 or later, `libgtk-4-1` and `libwebkitgtk-6.0-4`. Ubuntu 24.04 and later have them. Ubuntu 22.04 does not have WebKitGTK 6.0. |
 | Fedora | The `sandpit-desktop` `.rpm` package | The `sandpit` package of the same version, GTK 4 and WebKitGTK 6.0. Fedora 40 and later have them. RHEL 9 does not have WebKitGTK 6.0. |
 | Other Linux distributions | `sandpit-desktop_<version>_linux_<arch>.tar.gz`, for your user only | The CLI and the daemon of the same release, GTK 4 and WebKitGTK 6.0. |
-| macOS | `Sandpit_<version>_darwin_arm64.dmg` with `Sandpit.app` | macOS 13 or later on Apple silicon. The app bundle holds the CLI and the daemon. |
+| macOS | `Sandpit_<version>_darwin_arm64.dmg` for Apple silicon and `Sandpit_<version>_darwin_amd64.dmg` for Intel Macs, with `Sandpit.app` | macOS 13 or later. The app bundle holds the CLI and the daemon. |
 | Windows | The feature "Sandpit app" of the MSI installer | The Microsoft Edge WebView2 Runtime. See [Install with the installer](#install-with-the-installer). |
 
 The `.deb` and `.rpm` packages install these files:
@@ -1175,6 +1440,12 @@ signatures. Verify one of them:
    $ sha256sum --ignore-missing -c checksums.txt
    ```
 
+   On macOS, use this command:
+
+   ```console
+   $ shasum -a 256 --ignore-missing -c checksums.txt
+   ```
+
 Each file in `checksums.txt` also has a build provenance attestation. It
 tells which commit and which workflow run made the file. GitHub stores the
 attestations. To check a file, you need the
@@ -1190,7 +1461,11 @@ The command fails when the release workflow of Sandpit did not make the
 file. Do not use the file then.
 
 Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
-and package.
+and package. It lists the Go modules of the programs, and gVisor, libkrun, the
+guest kernel and e2fsprogs.
+
+You can also build the files of a release again and compare them. See
+[Reproducible builds](dev/releasing.md#reproducible-builds).
 
 Each release also has `sandpit-guest-src_<version>.tar`. It has the
 complete source code of the Linux kernel, libkrunfw and e2fsprogs, the
@@ -1235,15 +1510,31 @@ newer, the next step depends on the way that you installed Sandpit:
 - For a mirror of the releases, set `SANDPIT_INSTALL_URL`, as for the
   [installer script](#install-with-one-command).
 
+With the [package repository](#install-from-the-package-repository),
+`apt upgrade` and `dnf upgrade` also install new versions. For the AUR
+package, update it as you installed it. For a Nix profile, run
+`nix profile upgrade sandpit`. These ways do not start the daemon again. The
+package names the users whose daemon is still the old one. Each of them runs
+`sandpit daemon restart`.
+
 You can also run the installer script again. It does the same update, and it
-can install a version that you select. Sandpit has no package repository yet,
-so `apt upgrade` and `dnf upgrade` do not find new versions. On Windows, see
-[Update Sandpit on Windows](#update-sandpit-on-windows).
+can install a version that you select. On Windows, see
+[Update Sandpit on Windows](#update-sandpit-on-windows). For Homebrew, see
+[Install with Homebrew](#install-with-homebrew).
 
 Only the latest release gets security fixes.
 
+An update can change the default runtime folder. On macOS, the folder moved
+from `$TMPDIR/sandpit-<uid>` to `~/.sandpit/run`, because macOS removes old
+files from the temporary folder. After such an update:
+
+- The new CLI cannot use the daemon of the earlier version. Each command
+  gives an error until you restart the daemon with `sandpit daemon restart`.
+- The sandboxes keep running. The new daemon finds them in the earlier
+  folder. A sandbox uses the new folder after its next start.
+
 A new Sandpit version can change the official agent templates. The first
-`sandpit run` or `sandpit create` of each agent after the update then builds
+`sandpit run` or `sandpit create` of each agent after the update then makes
 the new template once. Existing sandboxes keep their template. See
 [Names of the official templates](templates.md#names-of-the-official-templates).
 
@@ -1257,7 +1548,8 @@ $ sandpit upgrade --rollback
 ```
 
 To undo this, run the same command again. An update keeps only one old
-version.
+version. The old version cannot always read the data of the newer one. See
+[The daemon refuses the data folder of a newer version](troubleshooting.md#the-daemon-refuses-the-data-folder-of-a-newer-version).
 
 For a package, or for another version, use the installer script:
 
@@ -1323,24 +1615,30 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    $ sudo apt remove sandpit
    ```
 
-   On Fedora or RHEL, use `sudo dnf remove sandpit`. For a tarball install or
-   a source install, see
+   On Fedora or RHEL, use `sudo dnf remove sandpit`. For the AUR package, use
+   `sudo pacman -R sandpit-bin`. For a Nix profile, use
+   `nix profile remove sandpit`. For a tarball install or a source install, see
    [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
 
 To remove only the programs and keep your data, run
 `sandpit daemon uninstall` and `sandpit daemon stop`, and do step 3.
+
+The package stops the daemons of all users when you remove it. It names the
+users that have running sandboxes. It does not stop these sandboxes, and it
+keeps the data of all users.
 
 ### What the command removes
 
 `sandpit uninstall` removes:
 
 - the sandboxes and their disks, also the changes of review mode that you did
-  not apply, and the commits of clone mode that you did not fetch
+  not apply, and the work of clone mode that is not on the host
 - the templates, the kits and their volumes, and the cache of the registry
   mirror
 - the secrets of the daemon and the credentials of the saved hosts, also the
   ones in the keychain
-- the settings, the network policy, your hooks, the API tokens and the logs
+- the settings, your [agent files](agents.md#your-own-agents), the network
+  policy, your hooks, the API tokens and the logs
 - the user service of the daemon
 - the `Include` line of `sandpit editor` in `~/.ssh/config`
 - the [folders of Sandpit](configuration.md#files-and-folders)
@@ -1374,7 +1672,7 @@ $ sudo make uninstall
 ```
 
 `make uninstall` does not remove `runsc` and `gvisor-bin`. Remove them as
-in step 3 below. Also do step 4 if you installed the AppArmor profile.
+in step 4 below. Also do step 5 if you installed the AppArmor profile.
 
 For a tarball install, remove the folder and the links:
 
@@ -1394,7 +1692,14 @@ For a tarball install, remove the folder and the links:
    $ systemctl --user daemon-reload
    ```
 
-3. If you put files into `/usr/lib/sandpit` yourself, for example `runsc`
+3. Remove the man pages, if you installed them:
+
+   ```console
+   $ rm -f ~/.local/share/man/man1/sandpit.1.gz ~/.local/share/man/man1/sandpit-*.1.gz \
+       ~/.local/share/man/man8/sandpitd.8.gz
+   ```
+
+4. If you put files into `/usr/lib/sandpit` yourself, for example `runsc`
    and `gvisor-bin`, remove them. Do this step only when no package of
    Sandpit is installed, because the package owns this folder:
 
@@ -1402,7 +1707,7 @@ For a tarball install, remove the folder and the links:
    $ sudo rm -rf /usr/lib/sandpit
    ```
 
-4. If you installed the AppArmor profile yourself, remove it:
+5. If you installed the AppArmor profile yourself, remove it:
 
    ```console
    $ sudo apparmor_parser -R /etc/apparmor.d/sandpit

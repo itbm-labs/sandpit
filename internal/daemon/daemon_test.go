@@ -69,11 +69,12 @@ func useFileSecrets(t *testing.T) {
 	t.Cleanup(func() { openSecrets = old })
 }
 
+// unixClient is a client for the API socket of a daemon. On Windows, sock is
+// a named pipe.
 func unixClient(sock string) *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
+			return dialAPI(ctx, sock)
 		},
 	}, Timeout: 10 * time.Second}
 }

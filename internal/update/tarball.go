@@ -95,7 +95,7 @@ func (u *Updater) InstallTarball(ctx context.Context, dir string, v Version) err
 	}
 	defer os.RemoveAll(staging)
 	name := TarballName(v)
-	file, err := u.download(ctx, v, []string{name}, staging)
+	file, err := u.download(ctx, v, name, staging)
 	if err != nil {
 		return err
 	}

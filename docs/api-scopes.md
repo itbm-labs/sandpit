@@ -20,11 +20,21 @@ port on a loopback address only.
 
 | Operation | Method | Path | Scope |
 |---|---|---|---|
+| `listAgents` | GET | `/v1/agents` | `read` |
+| `addAgent` | POST | `/v1/agents` | `admin` |
+| `removeAgent` | DELETE | `/v1/agents/{name}` | `admin` |
+| `getAgent` | GET | `/v1/agents/{name}` | `read` |
+| `updateAgent` | POST | `/v1/agents/{name}/update` | `admin` |
 | `listApprovals` | GET | `/v1/approvals` | `read` |
 | `answerApproval` | POST | `/v1/approvals/{id}` | `admin` |
 | `getEvents` | GET | `/v1/events` | `read` |
 | `getExec` | GET | `/v1/execs/{id}` | `read` |
 | `attachExec` | GET | `/v1/execs/{id}/attach` | `run` |
+| `listGuardAlerts` | GET | `/v1/guard/alerts` | `read` |
+| `deleteGuardAlert` | DELETE | `/v1/guard/alerts/{id}` | `admin` |
+| `getGuardAlert` | GET | `/v1/guard/alerts/{id}` | `run` |
+| `acceptGuardAlert` | POST | `/v1/guard/alerts/{id}/accept` | `admin` |
+| `restoreGuardAlert` | POST | `/v1/guard/alerts/{id}/restore` | `admin` |
 | `listKits` | GET | `/v1/kits` | `read` |
 | `listKitGrants` | GET | `/v1/kits/grants` | `read` |
 | `putKitGrant` | PUT | `/v1/kits/grants` | `admin` |
@@ -41,6 +51,7 @@ port on a loopback address only.
 | `approveMcpServer` | POST | `/v1/mcp/servers/{scope}/{name}/approve` | `admin` |
 | `deleteMcpLogin` | DELETE | `/v1/mcp/servers/{scope}/{name}/login` | `admin` |
 | `startMcpLogin` | POST | `/v1/mcp/servers/{scope}/{name}/login` | `admin` |
+| `checkModel` | POST | `/v1/models/check` | `run` |
 | `cancelOperation` | DELETE | `/v1/operations/{id}` | `run` |
 | `getOperation` | GET | `/v1/operations/{id}` | `read` |
 | `submitOperationCode` | POST | `/v1/operations/{id}/code` | `admin` |
@@ -64,6 +75,7 @@ port on a loopback address only.
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
 | `updateSandbox` | PATCH | `/v1/sandboxes/{id}` | `run` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
+| `checkSandboxClone` | POST | `/v1/sandboxes/{id}/clone/check` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
 | `postSandboxPatch` | POST | `/v1/sandboxes/{id}/diff/patch` | `run` |
@@ -74,14 +86,17 @@ port on a loopback address only.
 | `getSandboxExportManifest` | GET | `/v1/sandboxes/{id}/export/manifest` | `admin` |
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
+| `checkSandboxGuards` | POST | `/v1/sandboxes/{id}/guard/check` | `run` |
 | `connectSandboxPort` | GET | `/v1/sandboxes/{id}/guest-ports/{port}/connect` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
+| `renewLease` | POST | `/v1/sandboxes/{id}/lease` | `run` |
 | `getSandboxLogs` | GET | `/v1/sandboxes/{id}/logs` | `run` |
 | `getSandboxMcp` | GET | `/v1/sandboxes/{id}/mcp` | `read` |
 | `unpublishPort` | DELETE | `/v1/sandboxes/{id}/ports` | `run` |
 | `listPorts` | GET | `/v1/sandboxes/{id}/ports` | `read` |
 | `publishPort` | POST | `/v1/sandboxes/{id}/ports` | `run` |
 | `recreateSandbox` | POST | `/v1/sandboxes/{id}/recreate` | `run` |
+| `releaseBuilder` | POST | `/v1/sandboxes/{id}/release` | `run` |
 | `restartSandbox` | POST | `/v1/sandboxes/{id}/restart` | `run` |
 | `getSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh` | `read` |
 | `connectSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh/connect` | `run` |
@@ -96,12 +111,14 @@ port on a loopback address only.
 | `startSecretLogin` | POST | `/v1/secrets/{scope}/{name}/login` | `admin` |
 | `verifySecret` | POST | `/v1/secrets/{scope}/{name}/verify` | `admin` |
 | `listServices` | GET | `/v1/services` | `read` |
+| `clearBuildCache` | DELETE | `/v1/system/build-cache` | `admin` |
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |
 | `getSystemInfo` | GET | `/v1/system/info` | `read` |
 | `setLogLevel` | PUT | `/v1/system/log-level` | `admin` |
 | `clearMirror` | DELETE | `/v1/system/mirror` | `admin` |
 | `listDriverPlugins` | GET | `/v1/system/plugins` | `read` |
+| `getDaemonProfile` | GET | `/v1/system/profile` | `admin` |
 | `reloadDaemon` | POST | `/v1/system/reload` | `admin` |
 | `getRemoteAccess` | GET | `/v1/system/remote` | `read` |
 | `createTLSClient` | POST | `/v1/system/remote/tls-clients` | `admin` |
@@ -116,8 +133,10 @@ port on a loopback address only.
 | `importTemplate` | POST | `/v1/templates/import` | `run` |
 | `pruneTemplates` | POST | `/v1/templates/prune` | `run` |
 | `pullTemplate` | POST | `/v1/templates/pull` | `run` |
+| `pushTemplate` | POST | `/v1/templates/push` | `admin` |
 | `saveTemplate` | POST | `/v1/templates/save` | `run` |
 | `deleteTemplate` | DELETE | `/v1/templates/{id}` | `run` |
+| `exportTemplate` | GET | `/v1/templates/{id}/archive` | `admin` |
 | `listTokens` | GET | `/v1/tokens` | `admin` |
 | `createToken` | POST | `/v1/tokens` | `admin` |
 | `deleteToken` | DELETE | `/v1/tokens/{id}` | `admin` |

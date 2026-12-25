@@ -22,6 +22,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -41,8 +42,9 @@ const (
 type fakeHostOps struct {
 	cancels map[string]context.CancelCauseFunc
 	wg      sync.WaitGroup
-	pushes  []string
-	pushErr error
+	pushes  []sandbox.CredentialChange
+	// pushed are the sandboxes of each PushCredential.
+	pushed []sandbox.CredentialSandbox
 }
 
 // errFakeCancelled is the cause of a cancel of the fake manager.
@@ -128,17 +130,47 @@ func (m *fakeManager) SetOperationLogin(id string, l *oauth.HostLogin) error {
 	return nil
 }
 
-func (m *fakeManager) PushOAuthFiles(_ context.Context, scope, service string) error {
+func (m *fakeManager) SetOperationSandboxes(id string, list []sandbox.CredentialSandbox) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.host.pushes = append(m.host.pushes, scope+"/"+service)
-	return m.host.pushErr
+	op := m.ops[id]
+	if op == nil {
+		return notFoundErr("operation", id)
+	}
+	op.Sandboxes = slices.Clone(list)
+	return nil
 }
 
+func (m *fakeManager) PushCredential(_ context.Context, c sandbox.CredentialChange) []sandbox.CredentialSandbox {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.host.pushes = append(m.host.pushes, c)
+	return slices.Clone(m.host.pushed)
+}
+
+// pushes returns the credentials that the server gave to the sandboxes, as
+// "scope/name", with "custom:" before a custom secret and the old variables
+// after it.
 func (m *fakeManager) pushes() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.host.pushes)
+	var out []string
+	for _, c := range m.host.pushes {
+		s := c.Scope + "/" + c.Name
+		if c.Custom {
+			s = "custom:" + s
+		}
+		out = append(out, strings.Join(append([]string{s}, c.OldVars...), " "))
+	}
+	return out
+}
+
+// setPushed sets the sandboxes that use each credential, and forgets the
+// pushes of before.
+func (m *fakeManager) setPushed(list ...sandbox.CredentialSandbox) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.host.pushed, m.host.pushes = list, nil
 }
 
 // stopHostOps cancels the host operations and waits for their ends.
@@ -430,7 +462,7 @@ func TestSecretLoginManual(t *testing.T) {
 	if ev := h.event(); ev.ID != op.Id || ev.State != events.OAuthLoginSucceeded || ev.AccountEmail != "user@example.com" || ev.Origin != events.OAuthOriginHost {
 		t.Errorf("event %+v", ev)
 	}
-	// The sandboxes of the scope get the agent files.
+	// The sandboxes of the scope get the login.
 	if got := h.mgr.pushes(); !slices.Equal(got, []string{"global/anthropic"}) {
 		t.Errorf("pushes %q", got)
 	}
@@ -462,6 +494,14 @@ func TestSecretLoginClientGone(t *testing.T) {
 		req.Header.Set("Idempotency-Key", "gone-1")
 		return h.ts.Client().Do(req)
 	}
+	// gone closes when the server sees that the first client went away.
+	gone := make(chan struct{})
+	var once sync.Once
+	handler := h.ts.Config.Handler
+	h.ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { context.AfterFunc(r.Context(), func() { close(gone) }) })
+		handler.ServeHTTP(w, r)
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	first := make(chan error, 1)
 	go func() {
@@ -493,8 +533,12 @@ func TestSecretLoginClientGone(t *testing.T) {
 		}
 		again <- resp
 	}()
-	// Give the server the time to see that the first client went away.
-	time.Sleep(100 * time.Millisecond)
+	waittest.Blocked(t, 1, "server.(*idemEntry).wait")
+	select {
+	case <-gone:
+	case <-time.After(waittest.Limit):
+		t.Error("the server did not see that the first client went away")
+	}
 	close(gate)
 	resp := <-again
 	if resp == nil {
@@ -580,18 +624,17 @@ func TestSecretLoginBrowserAndDevice(t *testing.T) {
 		t.Errorf("event %+v", ev)
 	}
 
-	// A push that fails goes to the log, and the login succeeds.
-	h.mgr.mu.Lock()
-	h.mgr.host.pushErr = errors.New("sandbox box did not get the agent files")
-	h.mgr.mu.Unlock()
+	// The login shows what the running sandboxes need.
+	h.mgr.setPushed(sandbox.CredentialSandbox{Name: "box", Restart: sandbox.CredentialRestartAgent})
 	op = h.start("box", "anthropic", "manual")
 	h.event()
 	h.expect(http.StatusOK, http.MethodPost, "/v1/operations/"+op.Id+"/code", map[string]string{"code": fakeCode}, nil)
-	if end := h.waitEnd(op.Id); end.State != api.OperationStateSucceeded {
+	end = h.waitEnd(op.Id)
+	if end.State != api.OperationStateSucceeded {
 		t.Errorf("end %+v, error %+v", end, end.Error)
 	}
-	if !strings.Contains(h.logs.String(), "did not get the agent files") {
-		t.Error("the log does not tell the failed push")
+	if end.Login == nil || end.Login.Sandboxes == nil || !slices.Equal(*end.Login.Sandboxes, []api.CredentialSandbox{{Name: "box", Restart: api.CredentialRestartAgent}}) {
+		t.Errorf("the login %+v", end.Login)
 	}
 	if got := h.mgr.pushes(); !slices.Equal(got, []string{"box/anthropic"}) {
 		t.Errorf("pushes %q", got)
@@ -948,7 +991,7 @@ func newRealLoginEnv(t *testing.T) (*realEnv, *syncBuffer) {
 			Paths: o.Paths,
 			Settings: func() config.Settings {
 				s := live.Get()
-				s.Agents = map[string]string{"claude": "oci-layout:" + lay + ":claude"}
+				s.Agents = map[string]config.Agent{"claude": {Template: "oci-layout:" + lay + ":claude"}}
 				s.Resources = config.Resources{CPUs: 1, Memory: 512 << 20, Disk: 1 << 30}
 				return s
 			},
@@ -1108,7 +1151,7 @@ func TestSecretLoginSDK(t *testing.T) {
 		c     *client.Client
 		state func(id string) string
 	}{
-		{serveUnix(t, h.harness), func(string) string { return fakeState }},
+		{serveLocal(t, h.harness), func(string) string { return fakeState }},
 		{fc, clienttest.LoginState},
 	} {
 		c := tc.c

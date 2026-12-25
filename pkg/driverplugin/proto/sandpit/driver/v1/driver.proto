@@ -169,10 +169,13 @@ message Mount {
   bool review = 4;
 }
 
-// Shadow puts a sandbox-local folder over a guest path.
+// Shadow puts a sandbox-local folder or file over a guest path.
 message Shadow {
   string guest_path = 1;
   string host_dir = 2;
+  // The shadow is a file, and host_dir is the path of that file. Only a
+  // plug-in with the capability shadow_file gets it.
+  bool file = 3;
 }
 
 // Resources are the limits of a sandbox.

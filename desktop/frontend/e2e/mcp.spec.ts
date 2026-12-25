@@ -1,4 +1,4 @@
-// The MCP servers tab of the Secrets screen, the MCP part of the sandbox
+// The MCP servers screen, the MCP part of the sandbox
 // Settings tab and the MCP rows of the Network tab in the mock build: the
 // lists, an add, an approval, a sign-in, the tools of a sandbox and the
 // XSS probes. The screenshots go to test-results/screens/.
@@ -38,11 +38,11 @@ async function expectNoInjection(page: Page): Promise<void> {
   }
 }
 
-test("the MCP servers tab lists the definitions and adds a remote server", async ({ page }) => {
+test("the MCP servers screen lists the definitions and adds a remote server", async ({ page }) => {
   await page.goto("/#/secrets");
   await expect(page.getByTestId("service-row")).toHaveCount(3);
-  await page.getByTestId("tab-mcp").click();
-  await expect(page).toHaveURL(/#\/secrets\/mcp$/);
+  await page.getByTestId("nav-mcp").click();
+  await expect(page).toHaveURL(/#\/mcp$/);
   await expect(page.getByTestId("mcp-row")).toHaveCount(5);
   await expect(page.getByText("5 MCP servers, 1 waits for approval")).toBeVisible();
   await page.screenshot({ path: "test-results/screens/mcp-servers.png", fullPage: true });
@@ -61,7 +61,7 @@ test("the MCP servers tab lists the definitions and adds a remote server", async
 });
 
 test("a definition of an environment file is checked and approved", async ({ page }) => {
-  await page.goto("/#/secrets/mcp");
+  await page.goto("/#/mcp");
   const row = mcpRow(page, "files", "claude-sandpit");
   await expect(row.getByTestId("mcp-state")).toHaveText("Waits for approval");
   await row.getByRole("button", { name: "Check and approve files" }).click();
@@ -76,7 +76,7 @@ test("a definition of an environment file is checked and approved", async ({ pag
 });
 
 test("a sign-in with the browser goes through AppService.OpenURL", async ({ page }) => {
-  await page.goto("/#/secrets/mcp");
+  await page.goto("/#/mcp");
   await mcpRow(page, "linear").getByRole("button", { name: "Sign in to linear" }).click();
   const dialog = page.getByTestId("mcp-login-dialog");
   await dialog.getByRole("button", { name: "Sign in" }).click();
@@ -107,17 +107,18 @@ test("the Network tab shows the server and the tool of an MCP call", async ({ pa
   const mcp = page.locator('[data-testid="network-row"][data-kind="mcp"]');
   await expect(mcp).toHaveCount(2);
   await expect(mcp.first().getByTestId("network-mcp")).toHaveText("MCP global/github tool delete_repository");
-  await expect(mcp.first().getByRole("button", { name: /^Allow/ })).toBeDisabled();
+  // A rule of the network policy does not change the policy of a tool.
+  await expect(mcp.first().getByRole("button", { name: /^(Allow|Deny)/ })).toHaveCount(0);
   await page.getByTestId("network-filter").selectOption("mcp");
   await expect(page.getByTestId("network-row")).toHaveCount(2);
   await page.screenshot({ path: "test-results/screens/network-mcp.png", fullPage: true });
 });
 
 test("the MCP texts of the xss scenario show as text", async ({ page }) => {
-  await page.goto("/?mock=xss#/secrets/mcp");
+  await page.goto("/?mock=xss#/mcp");
   await expect(page.getByTestId("mcp-row")).toHaveCount(5);
   await expectNoInjection(page);
-  await page.getByTestId("mcp-row").first().getByRole("button", { name: /^Show the definition of / }).click();
+  await page.getByTestId("mcp-row").first().getByRole("button", { name: /^Details of / }).click();
   await expect(page.getByTestId("mcp-definition-fields")).toBeVisible();
   await expectNoInjection(page);
   await page.goto("/?mock=xss#/sandboxes/sb-7f3a9c/settings");

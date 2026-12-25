@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -109,15 +108,23 @@ func (k *KitInfo) clone() *KitInfo {
 	return &c
 }
 
-// allBlobs returns the blobs of r and the image indexes of a kit. A
-// template pull of the same image replaces r.Blobs, but each index stays a
-// blob of the kit until the record goes.
+// allBlobs returns the blobs of r, the image indexes of a kit, and the
+// manifest and the config of the base of a derived template. A template
+// pull of the same image replaces r.Blobs, but the other blobs stay until
+// the record goes.
 func (r *record) allBlobs() []string {
-	if r.Kit == nil || len(r.Kit.Indexes) == 0 {
+	var more []string
+	if r.Kit != nil {
+		more = slices.Collect(maps.Values(r.Kit.Indexes))
+	}
+	if r.Derived != nil {
+		more = append(more, r.Derived.BaseDigest, r.Derived.BaseConfig)
+	}
+	if len(more) == 0 {
 		return r.Blobs
 	}
 	out := slices.Clone(r.Blobs)
-	for _, d := range r.Kit.Indexes {
+	for _, d := range more {
 		if !slices.Contains(out, d) {
 			out = append(out, d)
 		}
@@ -393,8 +400,8 @@ func (s *store) runKit(ctx context.Context, r kits.Ref, key string, c *call) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		// Before the waiters go on: during the sweep, the store looks busy
-		// (LeftoverBytes).
+		// Before the waiters go on, so that a pull that failed has no work
+		// left in the background.
 		s.sweep()
 	}
 	c.tmpl, c.err = t, err
@@ -1162,44 +1169,11 @@ func (s *store) commitAssembled(ctx context.Context, o AssembledOptions, progres
 	}
 	s.mu.Unlock()
 
-	var rootfs, disk string
-	var size, diskBytes int64
-	if !o.Artefacts.NoRootfs {
-		rootfs = filepath.Join(s.rootfsPath, h.Hex)
-		if !isDir(rootfs) {
-			if err := s.unpack(ctx, vmf.Layers, rootfs, emit); err != nil {
-				return nil, err
-			}
-		}
-		size = diskUsage(rootfs)
-	} else {
-		disk, diskBytes, err = s.buildDisk(ctx, h, vmf.Layers, o.Artefacts.Disk, emit)
-		if err != nil {
-			return nil, err
-		}
+	rec, err := s.newRecord(ctx, h, vmf, cfg, o.Artefacts, emit)
+	if err != nil {
+		return nil, err
 	}
-	blobs := []string{d, cfgHash.String()}
-	for _, l := range vmf.Layers {
-		if !slices.Contains(blobs, l.Digest.String()) {
-			blobs = append(blobs, l.Digest.String())
-		}
-	}
-	rec := &record{
-		Template: Template{
-			ID:            h.Hex[:12],
-			Digest:        d,
-			SizeBytes:     size,
-			PulledAt:      time.Now().UTC(),
-			Config:        imageConfig(cfg),
-			RootfsDir:     rootfs,
-			BaseDisk:      disk,
-			BaseDiskBytes: diskBytes,
-			Kit:           info,
-		},
-		MediaType:    string(types.OCIManifestSchema1),
-		ManifestSize: int64(len(rawMf)),
-		Blobs:        blobs,
-	}
+	rec.Kit, rec.ManifestSize = info, int64(len(rawMf))
 	s.mu.Lock()
 	r := s.putLocked(rec)
 	r.Kit = info
@@ -1211,8 +1185,8 @@ func (s *store) commitAssembled(ctx context.Context, o AssembledOptions, progres
 	s.blobMu.RUnlock()
 	locked = false
 	s.dropDangling(dangling)
-	if err == nil && o.Artefacts.Disk != nil && !isDiskFile(t.BaseDisk) {
-		t, err = s.ensureDisk(ctx, d, o.Artefacts.Disk, emit)
+	if err == nil && o.Artefacts.Disk != nil && !t.hasDisk(o.Artefacts.OneDisk) {
+		t, err = s.ensureDisk(ctx, d, o.Artefacts.Disk, o.Artefacts.OneDisk, emit)
 	}
 	if err != nil {
 		return nil, err

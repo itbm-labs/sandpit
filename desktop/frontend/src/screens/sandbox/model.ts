@@ -1,11 +1,11 @@
-// Rules of the Sandbox detail screen that do not need React: the tabs,
-// the network rows from the log and from events, and the review diff.
-// Every text of a sandbox, a record, a change or a patch comes from the
-// daemon or a guest. The functions here never make HTML of it.
+// Rules of the Sandbox detail screen that do not need React: the tabs, and
+// the network rows from the log and from events. review.ts has the rules of
+// the Changes tab. Every text of a sandbox or a record comes from the daemon
+// or a guest. The functions here never make HTML of it.
 
 import type { DaemonEvent } from "../../lib/events.ts";
+import { type HostPattern, matchesHost, parseHostPattern, type Target } from "../../lib/hostPattern.ts";
 import type { api } from "../../lib/services.ts";
-import { cleanText } from "../../lib/text.ts";
 import { type SandboxTab, sandboxTabs } from "../../routes.tsx";
 
 /** PollInterval is the time between two loads of the sandbox. */
@@ -17,21 +17,15 @@ export const LogLimit = 200;
 /** MaxRows is the most rows that the Network tab keeps. */
 export const MaxRows = 500;
 
-/** MaxPatchLines is the most lines of a patch that the Diff tab shows. */
-export const MaxPatchLines = 5000;
-
-/** MaxPatchLine is the most characters of one patch line that the Diff tab shows. */
-export const MaxPatchLine = 2000;
-
-/** TerminalKinds are the kinds of terminal session. */
-export const TerminalKinds: ReadonlyArray<{ kind: "agent" | "shell"; label: string }> = [
-  { kind: "agent", label: "Agent session" },
-  { kind: "shell", label: "Shell" },
-];
+/** hasConversations tells that the agent of a sandbox can have a conversation to continue: a shell has none. */
+export function hasConversations(sb: api.Sandbox): boolean {
+  return sb.agent !== "shell";
+}
 
 /** tabLabels are the labels of the tabs. */
 export const tabLabels: Record<SandboxTab, string> = {
   terminal: "Terminal",
+  overview: "Overview",
   display: "Display",
   network: "Network",
   diff: "Changes",
@@ -206,6 +200,82 @@ export function ruleTarget(r: Pick<api.NetworkRecord, "host" | "ip" | "port">): 
   return host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
+/**
+ * ruleProblem tells why a network rule does not change a record, or
+ * returns "" when a rule can. The Go side checks it again
+ * (internal/recordrule).
+ */
+export function ruleProblem(r: Pick<api.NetworkRecord, "host" | "ip" | "port" | "path_type" | "kind" | "mcp_server">): string {
+  if (isMcpCall(r)) {
+    return "A network rule does not change an MCP call. Manage the server on the MCP servers screen.";
+  }
+  if (r.path_type === ("dns" as api.PathType)) {
+    return "This is a lookup of a name. Make the rule from the row of the connection, or on the Network policy screen.";
+  }
+  if (r.path_type === ("host-port" as api.PathType)) {
+    return "This is a connection to a host port of a kit. A network rule does not change it.";
+  }
+  if (r.path_type === ("udp" as api.PathType) || r.path_type === ("icmp" as api.PathType)) {
+    return "Sandpit dropped a UDP or ICMP packet. A network rule opens only TCP.";
+  }
+  if (r.kind === "credential-misuse") {
+    return "Sandpit blocked a secret in this request. A network rule does not change it.";
+  }
+  if (r.host === ManyHosts) {
+    return "The row is a summary for more than one host. Make the rule from the row of one connection.";
+  }
+  return ruleTarget(r) === "" ? "The row has no host and no address." : "";
+}
+
+/** denyPatterns keeps the patterns of the rules of a list, so that each row does not read them again. */
+const denyPatterns = new WeakMap<api.PolicyRule, HostPattern[]>();
+
+function denies(rule: api.PolicyRule, t: Target): boolean {
+  let patterns = denyPatterns.get(rule);
+  if (!patterns) {
+    patterns = (rule.hosts ?? []).map(parseHostPattern).filter((p) => p !== null);
+    denyPatterns.set(rule, patterns);
+  }
+  return patterns.some((p) => matchesHost(p, t));
+}
+
+/**
+ * ruleNow returns what the rules do now with one host and port, or "" when
+ * the app cannot tell. A deny rule wins, as in the daemon, also when its
+ * host is a pattern: "**" of the choice "Block all hosts", "*.example.com"
+ * or a range of addresses. For an allow, the rule must have the exact host,
+ * as the buttons of a row make it, because a wider allow does not open each
+ * host. A rule for some requests only gives no answer.
+ */
+export function ruleNow(
+  rules: readonly api.PolicyRule[],
+  sb: Pick<api.Sandbox, "id" | "name">,
+  r: Pick<api.NetworkRecord, "host" | "ip" | "port">,
+): "allow" | "deny" | "" {
+  const target = ruleTarget(r).toLowerCase();
+  if (target === "") {
+    return "";
+  }
+  const host = target.slice(0, target.lastIndexOf(":"));
+  let found: "allow" | "deny" | "" = "";
+  for (const rule of rules) {
+    if (rule.kind !== ("network" as api.RuleKind) || (rule.sandbox && rule.sandbox !== sb.id && rule.sandbox !== sb.name)) {
+      continue;
+    }
+    if ((rule.methods ?? []).length > 0 || (rule.paths ?? []).length > 0) {
+      continue;
+    }
+    if (rule.decision === ("deny" as api.RuleDecision)) {
+      if (denies(rule, { host: r.host, ip: r.ip ?? undefined, port: r.port })) {
+        return "deny";
+      }
+    } else if ((rule.hosts ?? []).some((h) => h.toLowerCase() === target || h.toLowerCase() === host)) {
+      found = "allow";
+    }
+  }
+  return found;
+}
+
 /** RuleScope is the scope of a rule from a row: this sandbox or all sandboxes. */
 export type RuleScope = "sandbox" | "global";
 
@@ -216,145 +286,6 @@ export type RuleScope = "sandbox" | "global";
  */
 export function recordRule(sb: Pick<api.Sandbox, "id">, r: api.NetworkRecord, decision: "allow" | "deny", scope: RuleScope) {
   return { sandbox: sb.id, host: r.host ?? "", ip: r.ip ?? "", port: r.port, path_type: r.path_type ?? "", kind: r.kind ?? "", decision, scope };
-}
-
-/** kindLabels are the labels of the kinds of change. */
-export const kindLabels: Record<string, string> = {
-  added: "Added",
-  modified: "Modified",
-  deleted: "Deleted",
-  type_changed: "Type changed",
-};
-
-/** kindStyles are the badge styles of the kinds of change. */
-export const kindStyles: Record<string, string> = {
-  added: "ok",
-  modified: "info",
-  deleted: "bad",
-  type_changed: "warn",
-};
-
-/** noteLabels are the labels of the notes of a change. */
-export const noteLabels: Record<string, string> = {
-  mode: "Mode changed",
-  executable: "Executable",
-  "setuid-dropped": "Set-ID bit dropped",
-  "host-code": "Host code",
-  large: "Large",
-};
-
-/** kindLabel returns the label of a kind of change. An unknown kind shows cleaned. */
-export function kindLabel(kind: unknown): string {
-  const k = str(kind);
-  return Object.hasOwn(kindLabels, k) ? kindLabels[k] : cleanText(k, 20) || "Changed";
-}
-
-/** noteLabel returns the label of a note of a change. An unknown note shows cleaned. */
-export function noteLabel(note: unknown): string {
-  const n = str(note);
-  return Object.hasOwn(noteLabels, n) ? noteLabels[n] : cleanText(n, 30);
-}
-
-/**
- * expectFor returns the expect items of ReviewApply and of PatchSeen for
- * the selected changes: the digests that the app showed. A selected
- * folder selects the changes in it too, so they get items as well. The
- * daemon refuses a change whose digests are not the same any more.
- */
-export function expectFor(changes: readonly api.ReviewChange[], paths: readonly string[]): api.ReviewExpect[] {
-  return changes
-    .filter((c) => paths.some((p) => c.path === p || c.path.startsWith(`${p}/`)))
-    .map((c) => {
-      const e: api.ReviewExpect = { path: c.path };
-      if (c.old_digest) {
-        e.old_digest = c.old_digest;
-      }
-      if (c.new_digest) {
-        e.new_digest = c.new_digest;
-      }
-      return e;
-    });
-}
-
-/** applyRequest returns the ReviewApply of the selected changes. */
-export function applyRequest(changes: readonly api.ReviewChange[], paths: readonly string[], opts: { discard?: boolean; overwrite?: boolean } = {}): api.ReviewApply {
-  const req: api.ReviewApply = { paths: [...paths], expect: expectFor(changes, paths) };
-  if (opts.discard) {
-    req.discard = true;
-  }
-  if (opts.overwrite) {
-    req.overwrite = true;
-  }
-  return req;
-}
-
-/** PatchLine is one line of a patch, as text, with its style. */
-export interface PatchLine {
-  cls: "meta" | "hunk" | "add" | "del" | "ctx";
-  text: string;
-}
-
-/** classify returns the style of a patch line. */
-export function classify(line: string): PatchLine["cls"] {
-  if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("diff ") || line.startsWith("index ") || line.startsWith("Binary files ")) {
-    return "meta";
-  }
-  if (line.startsWith("@@")) {
-    return "hunk";
-  }
-  if (line.startsWith("+")) {
-    return "add";
-  }
-  if (line.startsWith("-")) {
-    return "del";
-  }
-  return "ctx";
-}
-
-/**
- * patchLines splits a patch into lines for the screen. Each line is
- * cleaned text: control and bidi characters become U+FFFD, tabs stay, and
- * a long line is cut. At most maxLines lines come back; more tells how
- * many lines the screen does not show.
- */
-export function patchLines(text: string, maxLines = MaxPatchLines): { lines: PatchLine[]; more: number } {
-  if (typeof text !== "string" || text === "") {
-    return { lines: [], more: 0 };
-  }
-  const raw = text.split("\n");
-  if (raw.length > 0 && raw[raw.length - 1] === "") {
-    raw.pop();
-  }
-  const lines: PatchLine[] = [];
-  for (const r of raw.slice(0, maxLines)) {
-    const line = r.endsWith("\r") ? r.slice(0, -1) : r;
-    lines.push({ cls: classify(line), text: cleanText(line, { max: MaxPatchLine, multiline: true }) });
-  }
-  return { lines, more: Math.max(0, raw.length - maxLines) };
-}
-
-/** applySummary returns the line that tells the result of an apply or a discard. */
-export function applySummary(res: api.ReviewApplyResult, discard: boolean): string {
-  const parts: string[] = [];
-  // For a discard, applied is the number of discarded changes.
-  const done = res.applied;
-  parts.push(discard ? `Discarded ${done} ${done === 1 ? "change" : "changes"}` : `Applied ${done} ${done === 1 ? "change" : "changes"}`);
-  if (res.refused > 0) {
-    parts.push(`${res.refused} refused`);
-  }
-  if (res.conflicts > 0) {
-    parts.push(`${res.conflicts} in conflict`);
-  }
-  const skipped = (res.items ?? []).filter((i) => i.status === ("skipped" as api.ReviewApplyItemStatus)).length;
-  if (skipped > 0) {
-    parts.push(`${skipped} skipped`);
-  }
-  return parts.join(", ") + ".";
-}
-
-/** problemItems returns the items of an apply that the daemon did not apply. */
-export function problemItems(res: api.ReviewApplyResult): api.ReviewApplyItem[] {
-  return (res.items ?? []).filter((i) => i.status !== ("applied" as api.ReviewApplyItemStatus) && i.status !== ("planned" as api.ReviewApplyItemStatus));
 }
 
 /** sandboxRules returns the rules of one sandbox from a list of rules. */

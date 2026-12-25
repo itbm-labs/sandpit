@@ -71,6 +71,39 @@ func TestAccounts(t *testing.T) {
 	}
 }
 
+// TestCreateRepairAccounts checks that a create that completes a sandbox
+// changes its accounts to the accounts of the new request.
+func TestCreateRepairAccounts(t *testing.T) {
+	te := newTestEnv(t)
+	for _, a := range []string{"work", "home"} {
+		if err := te.sec.Set(secrets.AccountScope(a), "github", []byte("ghp_"+a)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts := secrets.NewAccounts()
+	half := func(now map[string]string) {
+		t.Helper()
+		if err := te.m.Close(); err != nil {
+			t.Fatal(err)
+		}
+		te.editState(te.get("box").ID, func(sb *Sandbox, ag *agentState) {
+			sb.State, sb.Repair, sb.Template.Digest, *ag = StateCreating, RepairCreate, "", agentState{}
+		})
+		o := te.options()
+		o.Accounts = accounts
+		te.open(o)
+		if got := te.create(CreateRequest{Agent: "shell", Name: "box", Accounts: now}); !maps.Equal(got.Accounts, now) || got.Repair != "" {
+			t.Errorf("accounts %v, repair %q", got.Accounts, got.Repair)
+		}
+		if got := accounts.Get("box", "github"); got != now["github"] {
+			t.Errorf("the registry has the account %q, want %q", got, now["github"])
+		}
+	}
+	te.create(CreateRequest{Agent: "shell", Name: "box", Accounts: map[string]string{"github": "work"}})
+	half(map[string]string{"github": "home"})
+	half(nil)
+}
+
 // TestMoveAccounts checks that a moved sandbox keeps its accounts, and that
 // the plan warns when the target host has no secret for one.
 func TestMoveAccounts(t *testing.T) {

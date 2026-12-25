@@ -124,11 +124,15 @@ func (a *app) completeHosts(*cobra.Command, []string, string) ([]string, cobra.S
 
 // completeCreate completes the arguments of run and create: the agent, then
 // the folders of the workspace.
-func (a *app) completeCreate(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+func (a *app) completeCreate(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 || looksLikePath(toComplete) {
 		return nil, cobra.ShellCompDirectiveFilterDirs
 	}
-	var names []string
+	// The daemon also knows the agents of the user.
+	names := a.agentWords(cmd, func(api.AgentInfo) bool { return true })
+	if len(names) > 0 {
+		return names, cobra.ShellCompDirectiveNoFileComp
+	}
 	for _, ag := range agents.Builtin() {
 		if ag.Available() {
 			names = append(names, ag.Name)

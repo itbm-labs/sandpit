@@ -76,3 +76,30 @@ func TestPsxAfterLandlock(t *testing.T) {
 		t.Fatalf("child output %q", s)
 	}
 }
+
+// TestHoldPsxTaskDir checks that the jail keeps the folder that libpsx lists
+// open. Else the kernel can drop it from its cache, and the Landlock rule
+// does not hold for the folder that the next lookup makes.
+func TestHoldPsxTaskDir(t *testing.T) {
+	open := func() (n int) {
+		ents, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ents {
+			if l, _ := os.Readlink("/proc/self/fd/" + e.Name()); l == psxTaskDir() {
+				n++
+			}
+		}
+		return n
+	}
+	before := open()
+	release := holdPsxTaskDir()
+	if n := open(); n != before+1 {
+		t.Errorf("%d descriptors of %s, want %d", n, psxTaskDir(), before+1)
+	}
+	release()
+	if n := open(); n != before {
+		t.Errorf("%d descriptors of %s after the release, want %d", n, psxTaskDir(), before)
+	}
+}

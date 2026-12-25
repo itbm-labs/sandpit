@@ -28,7 +28,8 @@
 #   kernel-<arch>.config    The final kernel configuration of each
 #                           architecture.
 #   packaging/guest/        VERSIONS, sandpit.config (the Sandpit kernel
-#                           configuration fragment) and the build scripts.
+#                           configuration fragment), the Sandpit kernel
+#                           patches (GPL-2.0) and the build scripts.
 #   README                  How to build the files again.
 #   SHA256SUMS              The SHA-256 of each file.
 #
@@ -121,6 +122,8 @@ done
 # The scripts and the configuration fragment that built the artefacts.
 cp "$GUEST_DIR/VERSIONS" "$GUEST_DIR/sandpit.config" "$GUEST_DIR/README.md" \
 	"$GUEST_DIR/common.sh" "$GUEST_DIR"/build-*.sh "$TOP/packaging/guest/"
+mkdir "$TOP/packaging/guest/patches"
+cp "$GUEST_DIR"/patches/*.patch "$TOP/packaging/guest/patches/"
 
 cat >"$TOP/README" <<EOF
 Source code of the Sandpit guest artefacts
@@ -129,8 +132,9 @@ Source code of the Sandpit guest artefacts
 This archive has the source code of the GPL and LGPL parts of a Sandpit
 release:
 
-- libkrunfw.so.5 and the guest kernel (Image). They come from
-  $KERNEL_TOP.tar.gz (Linux $KERNEL_VERSION with the libkrunfw
+- libkrunfw.so.5 and the guest kernel (Image, vmlinux and bzImage). They
+  come from $KERNEL_TOP.tar.gz (Linux $KERNEL_VERSION with the
+  libkrunfw patches, GPL-2.0), packaging/guest/patches (the Sandpit
   patches, GPL-2.0) and $FW_TOP.tar.gz (the library code,
   LGPL-2.1).
 - The static mke2fs of the guest tools. It comes from
@@ -139,8 +143,8 @@ release:
 
 kernel-<arch>.config is the final kernel configuration of each
 architecture. The folder packaging/guest has the build scripts, the
-pinned versions (VERSIONS) and the Sandpit kernel configuration fragment
-(sandpit.config).
+pinned versions (VERSIONS), the Sandpit kernel configuration fragment
+(sandpit.config) and the Sandpit kernel patches (patches).
 
 To build the files again on Linux, for the architecture of the host:
 

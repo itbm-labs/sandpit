@@ -141,7 +141,7 @@ func (m *manager) sshEndpoint(ctx context.Context, key string) (SSHEndpoint, *Er
 		Sandbox:     sb.Name,
 		User:        users[0],
 		Users:       users,
-		Workdir:     sb.Workdir,
+		Workdir:     sb.WorkFolder(),
 		HostKey:     string(bytes.TrimSpace(ssh.MarshalAuthorizedKey(pub))),
 		Fingerprint: ssh.FingerprintSHA256(pub),
 		Running:     sb.State == StateRunning,
@@ -163,7 +163,7 @@ func (m *manager) dialSSH(ctx context.Context, key string) (net.Conn, *Error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return nil, xerr
 	}

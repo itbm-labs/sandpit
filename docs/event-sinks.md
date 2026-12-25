@@ -220,6 +220,7 @@ The `types` key selects the event types that a sink gets. With no
 | `alert` | The daemon found a problem, for example a credential that went to the wrong host. |
 | `operation` | A long operation, such as a create, started or ended. |
 | `port.state` | A published port changed its state. |
+| `port.listen` | A program in a sandbox started or stopped to listen on a TCP port. |
 | `ssh.signature` | A sandbox asked the SSH agent for a signature. |
 | `ssh.session` | An SSH session to a sandbox opened or closed. |
 | `display.connected`, `display.disconnected` | A viewer connected to the display of a sandbox, or disconnected. |

@@ -28,11 +28,15 @@ class SandboxUpdate:
         remove_env (list[str] | Unset): Names of environment variables to remove.
         add_mounts (list[Mount] | Unset): Mounts to add. A mount with the guest path of an extra mount replaces that
             mount.
+        allow_sensitive_folders (bool | Unset): See `SandboxCreate`. It is for the folders in `add_mounts`. The
+            default is false.
         remove_mounts (list[str] | Unset): Guest paths of the extra mounts to remove.
-        add_shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder.
-        remove_shadows (list[str] | Unset): Shadow folders to remove, as workspace-relative or guest paths. The
-            guest then sees the folder of the host. The data of the shadow
-            folder stays, and comes back when you add the folder again.
+        add_shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder or file, as `shadows`
+            of a create. A pattern gives a shadow to each path that matches at the update.
+        remove_shadows (list[str] | Unset): Shadow folders and files to remove, as workspace-relative or guest
+            paths, not patterns. The guest then sees the folder or the file of
+            the host. The data of the shadow stays, and comes back when you add
+            the shadow again.
         restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
             example after a restart of the computer. `no`: the sandbox stays
             stopped. `unless-stopped`: the daemon starts the sandbox when it ran
@@ -45,6 +49,7 @@ class SandboxUpdate:
     env: SandboxUpdateEnv | Unset = UNSET
     remove_env: list[str] | Unset = UNSET
     add_mounts: list[Mount] | Unset = UNSET
+    allow_sensitive_folders: bool | Unset = UNSET
     remove_mounts: list[str] | Unset = UNSET
     add_shadows: list[str] | Unset = UNSET
     remove_shadows: list[str] | Unset = UNSET
@@ -72,6 +77,8 @@ class SandboxUpdate:
             for add_mounts_item_data in self.add_mounts:
                 add_mounts_item = add_mounts_item_data.to_dict()
                 add_mounts.append(add_mounts_item)
+
+        allow_sensitive_folders = self.allow_sensitive_folders
 
         remove_mounts: list[str] | Unset = UNSET
         if not isinstance(self.remove_mounts, Unset):
@@ -104,6 +111,8 @@ class SandboxUpdate:
             field_dict["remove_env"] = remove_env
         if add_mounts is not UNSET:
             field_dict["add_mounts"] = add_mounts
+        if allow_sensitive_folders is not UNSET:
+            field_dict["allow_sensitive_folders"] = allow_sensitive_folders
         if remove_mounts is not UNSET:
             field_dict["remove_mounts"] = remove_mounts
         if add_shadows is not UNSET:
@@ -151,6 +160,8 @@ class SandboxUpdate:
 
                 add_mounts.append(add_mounts_item)
 
+        allow_sensitive_folders = d.pop("allow_sensitive_folders", UNSET)
+
         remove_mounts = cast(list[str], d.pop("remove_mounts", UNSET))
 
         add_shadows = cast(list[str], d.pop("add_shadows", UNSET))
@@ -173,6 +184,7 @@ class SandboxUpdate:
             env=env,
             remove_env=remove_env,
             add_mounts=add_mounts,
+            allow_sensitive_folders=allow_sensitive_folders,
             remove_mounts=remove_mounts,
             add_shadows=add_shadows,
             remove_shadows=remove_shadows,

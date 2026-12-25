@@ -13,6 +13,8 @@
 //     editor.FolderURI makes, as one argument after --folder-uri.
 //   - URL opens only an https URL with a host, with no user information and
 //     no control or non-ASCII characters.
+//   - Port opens http://IP:PORT/ of a published port. The caller gives an
+//     address and a port, not a URL.
 //
 // The package never runs a shell. Each program gets its arguments as
 // separate items, so no character of a path or a URL has a special meaning.
@@ -26,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -69,6 +72,8 @@ var (
 	ErrEditor = errors.New("the editor must be one of " + strings.Join(Editors, ", ") + ", or the absolute path of one of these programs, with no arguments")
 	// ErrURL tells that a URL is not an https URL that the app can open.
 	ErrURL = errors.New("the app opens only https URLs with a host, with no user name, no password and no spaces, of at most 8192 bytes")
+	// ErrPort tells that a browser cannot open the address of a port.
+	ErrPort = errors.New("a browser cannot open the host address of the port")
 	// ErrNoProgram tells that no program could open the folder.
 	ErrNoProgram = errors.New("no program on this computer could open the folder")
 	// ErrEditorURI tells that a folder URI is not a URI of package editor.
@@ -479,6 +484,40 @@ func (o *Opener) URL(ctx context.Context, raw string) error {
 		return o.OpenURL(ctx, u)
 	}
 	return hostopen.Open(ctx, u, nil)
+}
+
+// PortURL returns the URL of a port that a sandbox publishes on the host:
+// http://IP:PORT/. The URL never has a host name, a path or a query. An
+// address for all interfaces (0.0.0.0 or ::) gives the loopback address,
+// because not every browser can connect to it.
+func PortURL(addr netip.AddrPort) (*url.URL, error) {
+	ip := addr.Addr().Unmap()
+	if !ip.IsValid() || ip.Zone() != "" || ip.IsMulticast() || addr.Port() == 0 {
+		return nil, ErrPort
+	}
+	if ip.IsUnspecified() {
+		if ip.Is4() {
+			ip = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+		} else {
+			ip = netip.IPv6Loopback()
+		}
+	}
+	return &url.URL{Scheme: "http", Host: netip.AddrPortFrom(ip, addr.Port()).String(), Path: "/"}, nil
+}
+
+// Port opens a port that a sandbox publishes on the host in the browser of
+// the host. See PortURL.
+func (o *Opener) Port(ctx context.Context, addr netip.AddrPort) error {
+	u, err := PortURL(addr)
+	if err != nil {
+		return err
+	}
+	if o.OpenURL != nil {
+		return o.OpenURL(ctx, u)
+	}
+	// Open takes only https URLs. OpenKit takes also http URLs, and checks
+	// the URL again.
+	return hostopen.Opener{}.OpenKit(ctx, u)
 }
 
 // checkPath checks that p is an absolute, clean path with no control

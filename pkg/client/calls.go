@@ -3,6 +3,7 @@ package client
 import (
 	"cmp"
 	"context"
+	"io"
 	"net/http"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -39,7 +40,7 @@ func (c *Client) GetSandbox(ctx context.Context, id string) (*api.Sandbox, error
 // wait for the sandbox.
 func (c *Client) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.CreateSandboxWithResponse(ctx, &api.CreateSandboxParams{IdempotencyKey: &key}, req)
+		resp, err := c.api.CreateSandboxWithResponse(ctx, &api.CreateSandboxParams{IdempotencyKey: &key, SandpitTerminal: c.terminal}, req)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -52,8 +53,21 @@ func (c *Client) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*api
 
 // StartSandbox starts the operation that starts a stopped sandbox.
 func (c *Client) StartSandbox(ctx context.Context, id string) (*api.Operation, error) {
+	return c.startSandbox(ctx, id, nil)
+}
+
+// StartSandboxNoAgent is StartSandbox, but the sandbox starts with no agent
+// session. CreateExec with Agent then starts the agent, for example with the
+// arguments of one run. A daemon with no api.FeatureAgentRun starts the agent
+// too.
+func (c *Client) StartSandboxNoAgent(ctx context.Context, id string) (*api.Operation, error) {
+	no := false
+	return c.startSandbox(ctx, id, &no)
+}
+
+func (c *Client) startSandbox(ctx context.Context, id string, agent *bool) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.StartSandboxWithResponse(ctx, id, &api.StartSandboxParams{IdempotencyKey: &key})
+		resp, err := c.api.StartSandboxWithResponse(ctx, id, &api.StartSandboxParams{IdempotencyKey: &key, SandpitTerminal: c.terminal, StartAgent: agent})
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -78,6 +92,110 @@ func (c *Client) StopSandbox(ctx context.Context, id string, timeout *int) (*api
 		}
 		return resp.JSON202, nil
 	})
+}
+
+// CheckClone counts the commits and the changes that only the clone of a
+// sandbox in clone mode has, and returns the sandbox. With the setting
+// clone.auto_fetch, the daemon first gets the commits into the host
+// repository. The check of a large clone can take some minutes, so give a
+// context with a deadline when the caller must not wait. A sandbox in
+// another mode gives an *Error with the code invalid_argument, and an older
+// daemon gives one with the HTTP status 404.
+func (c *Client) CheckClone(ctx context.Context, id string) (*api.Sandbox, error) {
+	resp, err := c.api.CheckSandboxCloneWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// CheckGuards compares the files of the workspace of a sandbox that run
+// programs on the host with the start of the session. It returns the open
+// alerts of the workspace guards that no earlier call returned. An older daemon
+// gives an *Error with the HTTP status 404.
+func (c *Client) CheckGuards(ctx context.Context, id string) ([]api.GuardAlert, error) {
+	resp, err := c.api.CheckSandboxGuardsWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardAlerts lists the alerts of the workspace guards, the newest first.
+// sandbox is an ID or a name, or empty for all. With closed, it also lists the
+// alerts that the user accepted or restored.
+func (c *Client) GuardAlerts(ctx context.Context, sandbox string, closed bool) ([]api.GuardAlert, error) {
+	p := &api.ListGuardAlertsParams{}
+	if sandbox != "" {
+		p.Sandbox = &sandbox
+	}
+	if closed {
+		p.Closed = &closed
+	}
+	resp, err := c.api.ListGuardAlertsWithResponse(ctx, p)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardChange returns an alert of the workspace guards with its change. The
+// change is untrusted text.
+func (c *Client) GuardChange(ctx context.Context, id string) (*api.GuardChange, error) {
+	resp, err := c.api.GetGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// RestoreGuardAlert puts the copy of an alert back: a Git hook, a Git config
+// value, or the earlier content of a file.
+func (c *Client) RestoreGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.RestoreGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// AcceptGuardAlert closes an alert. The files stay as they are.
+func (c *Client) AcceptGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.AcceptGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// DeleteGuardAlert deletes an alert and its copy.
+func (c *Client) DeleteGuardAlert(ctx context.Context, id string) error {
+	resp, err := c.api.DeleteGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return c.transportErr(err)
+	}
+	if resp.StatusCode() != http.StatusNoContent {
+		return responseError(resp.HTTPResponse, resp.Body)
+	}
+	return nil
 }
 
 // RestartSandbox starts the operation that stops a sandbox and starts it
@@ -128,7 +246,7 @@ func AfterStart(sb api.Sandbox) api.Sandbox {
 		sb.Mounts = *p.Mounts
 	}
 	if p.Shadows != nil {
-		sb.Shadows = p.Shadows
+		sb.Shadows, sb.ShadowFiles = p.Shadows, p.ShadowFiles
 	}
 	sb.Pending = nil
 	return sb
@@ -137,7 +255,21 @@ func AfterStart(sb api.Sandbox) api.Sandbox {
 // RemoveSandbox starts the operation that removes a sandbox and its disk.
 // With force, the daemon also removes a sandbox that runs.
 func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api.Operation, error) {
-	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, &api.DeleteSandboxParams{Force: &force})
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force})
+}
+
+// RemoveSandboxAndWorktree starts the operation that removes a sandbox and
+// the Git worktree that is its workspace. The daemon refuses it when the
+// removal of the worktree loses work, also with force: force is only for a
+// sandbox that runs. An older daemon ignores the option and removes only the
+// sandbox.
+func (c *Client) RemoveSandboxAndWorktree(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	worktree := true
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force, Worktree: &worktree})
+}
+
+func (c *Client) removeSandbox(ctx context.Context, id string, params *api.DeleteSandboxParams) (*api.Operation, error) {
+	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -149,7 +281,11 @@ func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api
 
 // GetOperation gets a long operation.
 func (c *Client) GetOperation(ctx context.Context, id string) (*api.Operation, error) {
-	resp, err := c.api.GetOperationWithResponse(ctx, id)
+	return c.getOperation(ctx, id, nil)
+}
+
+func (c *Client) getOperation(ctx context.Context, id string, params *api.GetOperationParams) (*api.Operation, error) {
+	resp, err := c.api.GetOperationWithResponse(ctx, id, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -163,7 +299,7 @@ func (c *Client) GetOperation(ctx context.Context, id string) (*api.Operation, e
 // to it.
 func (c *Client) CreateExec(ctx context.Context, sandbox string, req api.ExecCreate) (*api.Exec, error) {
 	return withRetry(ctx, func(key string) (*api.Exec, error) {
-		resp, err := c.api.CreateExecWithResponse(ctx, sandbox, &api.CreateExecParams{IdempotencyKey: &key}, req)
+		resp, err := c.api.CreateExecWithResponse(ctx, sandbox, &api.CreateExecParams{IdempotencyKey: &key, SandpitTerminal: c.terminal}, req)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -515,8 +651,64 @@ func (c *Client) ListTemplates(ctx context.Context) ([]api.Template, error) {
 // PullTemplate starts the operation that pulls a template. ref is an image
 // reference, "oci-layout:/path[:tag]" or "docker-archive:/path.tar".
 func (c *Client) PullTemplate(ctx context.Context, ref string) (*api.Operation, error) {
+	return c.pullTemplate(ctx, api.TemplatePull{Ref: ref})
+}
+
+// MakeAgentTemplate starts the operation that makes the official template of
+// an agent again, on the newest base image. The template has the version of
+// the agent that the settings of the daemon select. base is slim, docker,
+// full or the base image of the settings. When it is empty, the template has
+// the base image of a new sandbox. A daemon without the feature
+// api.FeatureOfficialTemplates refuses the request.
+func (c *Client) MakeAgentTemplate(ctx context.Context, agent, base string) (*api.Operation, error) {
+	return c.pullTemplate(ctx, api.TemplatePull{Ref: base, Agent: &agent})
+}
+
+func (c *Client) pullTemplate(ctx context.Context, body api.TemplatePull) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.PullTemplateWithResponse(ctx, &api.PullTemplateParams{IdempotencyKey: &key}, api.TemplatePull{Ref: ref})
+		resp, err := c.api.PullTemplateWithResponse(ctx, &api.PullTemplateParams{IdempotencyKey: &key}, body)
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// ListAgents lists the agents that a create can name, sorted by name: the
+// built-in agents and the agents of the agent files. An agent with an
+// official template has the version that a new sandbox gets.
+// With check, the daemon first asks the vendor of each agent for the newest
+// version, which can take up to one minute. A daemon without the feature
+// api.FeatureAgentVersions gives a 404 error.
+func (c *Client) ListAgents(ctx context.Context, check bool) ([]api.AgentInfo, error) {
+	var params api.ListAgentsParams
+	if check {
+		params.Check = &check
+	}
+	resp, err := c.api.ListAgentsWithResponse(ctx, &params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// UpdateAgent starts the operation that gives new sandboxes another
+// version of an agent. version is "pinned", "latest" or a version number:
+// the new value of the setting agents.<name>.version. An empty version is
+// the newest version.
+func (c *Client) UpdateAgent(ctx context.Context, name, version string) (*api.Operation, error) {
+	var body api.AgentUpdate
+	if version != "" {
+		body.Version = &version
+	}
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.UpdateAgentWithResponse(ctx, name, &api.UpdateAgentParams{IdempotencyKey: &key}, body)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -586,6 +778,31 @@ func (c *Client) DiskUsage(ctx context.Context) (*api.DiskUsage, error) {
 		return nil, responseError(resp.HTTPResponse, resp.Body)
 	}
 	return resp.JSON200, nil
+}
+
+// DaemonProfile records a performance profile of the daemon, and returns it
+// in the format of the Go tool pprof. The caller must close the stream.
+// seconds is the time of a CPU profile, 1 to 120, and the call takes that
+// time; 0 is the default of the daemon (30). The other kinds ignore it. Only
+// a client of the local socket can get a profile: else the call gives an
+// *Error with the code forbidden.
+func (c *Client) DaemonProfile(ctx context.Context, kind api.GetDaemonProfileParamsKind, seconds int) (io.ReadCloser, error) {
+	params := &api.GetDaemonProfileParams{}
+	if kind != "" {
+		params.Kind = &kind
+	}
+	if seconds != 0 {
+		params.Seconds = &seconds
+	}
+	resp, err := c.api.GetDaemonProfile(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		return nil, readError(resp)
+	}
+	return resp.Body, nil
 }
 
 // SaveTemplate starts the operation that saves a sandbox as a template.

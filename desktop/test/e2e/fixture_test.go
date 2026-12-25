@@ -9,6 +9,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The IDs and names of the demo sandboxes.
@@ -32,6 +33,16 @@ func newFake(t testing.TB) *clienttest.Server {
 	return f
 }
 
+// agentTemplate returns the reference of an official agent template of this
+// version, so that the app shows the agent as ready.
+func agentTemplate(name string) string {
+	ref, err := officialtemplates.RefFor(name, officialtemplates.DefaultBaseImage())
+	if err != nil {
+		panic(err)
+	}
+	return ref
+}
+
 // loadDemo adds the demo sandboxes, templates, rules, network records,
 // secrets and review changes to a fake daemon.
 func loadDemo(f *clienttest.Server, now time.Time) {
@@ -45,8 +56,9 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 		Mounts:           []api.Mount{{Source: "/home/demo/src/my-app", Destination: "/home/demo/src/my-app"}},
 		Resources:        api.Resources{Cpus: ptr(4), MemoryBytes: ptr(8 * gib), DiskBytes: ptr(20 * gib)},
 		MemoryUsageBytes: ptr(int64(1536) << 20),
+		DiskUsageBytes:   ptr(int64(2300) << 20),
 		Services:         &[]string{"anthropic", "github"},
-		Template:         api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1"},
+		Template:         api.TemplateRef{Ref: agentTemplate("claude-code")},
 		Ports: &[]api.Port{{
 			GuestPort: 3000, HostPort: 3000, HostIp: ptr("127.0.0.1"),
 			Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateListening), Sandbox: ptr(nameClaude),
@@ -60,13 +72,13 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 		Resources:        api.Resources{Cpus: ptr(2), MemoryBytes: ptr(4 * gib)},
 		MemoryUsageBytes: ptr(int64(812) << 20),
 		Services:         &[]string{"openai"},
-		Template:         api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/codex:1"},
+		Template:         api.TemplateRef{Ref: agentTemplate("codex")},
 	})
 	f.AddSandbox(api.Sandbox{
 		Id: idGemini, Name: "gemini-docs", Agent: "gemini", Backend: "gvisor",
 		State: api.SandboxStateStopped, Mode: api.Clone, CreatedAt: now.Add(-72 * time.Hour),
 		Workspace: ptr("/home/demo/src/docs"),
-		Template:  api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/gemini:1"},
+		Template:  api.TemplateRef{Ref: agentTemplate("gemini")},
 	})
 	f.AddSandbox(api.Sandbox{
 		Id: idShell, Name: "shell-scratch", Agent: "shell", Backend: "gvisor",
@@ -102,9 +114,9 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 	f.CPUUsage[idClaude] = int64(95 * time.Second)
 	f.CPUUsage[idCodex] = int64(12 * time.Second)
 	f.Templates = []api.Template{
-		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: now.Add(-48 * time.Hour), InUse: true},
-		{Id: "sha256-c0de20", Ref: "ghcr.io/itbm-labs/sandpit/codex:1", Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: now.Add(-30 * time.Hour), InUse: true},
-		{Id: "sha256-6e1111", Ref: "ghcr.io/itbm-labs/sandpit/gemini:1", Digest: "sha256:6e11110000000000000000000000000000000000000000000000000000000003", Agent: ptr("gemini"), SizeBytes: 901 << 20, PulledAt: now.Add(-80 * time.Hour), InUse: true},
+		{Id: "sha256-c1a0de", Ref: agentTemplate("claude-code"), Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: now.Add(-48 * time.Hour), InUse: true},
+		{Id: "sha256-c0de20", Ref: agentTemplate("codex"), Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: now.Add(-30 * time.Hour), InUse: true},
+		{Id: "sha256-6e1111", Ref: agentTemplate("gemini"), Digest: "sha256:6e11110000000000000000000000000000000000000000000000000000000003", Agent: ptr("gemini"), SizeBytes: 901 << 20, PulledAt: now.Add(-80 * time.Hour), InUse: true},
 		{Id: "sha256-ba5e00", Ref: "ghcr.io/itbm-labs/sandpit/base:1", Digest: "sha256:ba5e000000000000000000000000000000000000000000000000000000000004", SizeBytes: 402 << 20, PulledAt: now.Add(-80 * time.Hour), InUse: true},
 	}
 	f.Rules = []api.PolicyRule{
@@ -128,15 +140,39 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 			Sandbox: nameClaude, Host: h.host, Port: 443, Decision: h.decision, RuleId: h.rule,
 			PathType: api.PathTypeIntercepted, Time: now.Add(time.Duration(i-6) * time.Minute),
 		}
+		if h.decision == api.NetworkRecordDecisionAllow {
+			r.BytesSent, r.BytesReceived = ptr(int64(i+1)*48<<10), ptr(int64(i+2)*310<<10)
+		}
 		if h.decision == api.NetworkRecordDecisionDeny {
 			r.Reason = ptr("No rule allows this host.")
 		}
 		f.LogRecords = append(f.LogRecords, r)
 	}
-	f.Secrets["user/anthropic"] = api.Secret{Scope: "user", Name: "anthropic", Kind: api.SecretKindService, Env: &[]string{"ANTHROPIC_API_KEY"}, Hosts: &[]string{"api.anthropic.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
-	f.Secrets["user/github"] = api.Secret{Scope: "user", Name: "github", Kind: api.SecretKindService, Env: &[]string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: &[]string{"api.github.com", "github.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
+	f.Secrets["global/anthropic"] = api.Secret{Scope: "global", Name: "anthropic", Kind: api.SecretKindService, Env: &[]string{"ANTHROPIC_API_KEY"}, Hosts: &[]string{"api.anthropic.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
+	f.Secrets["global/github"] = api.Secret{Scope: "global", Name: "github", Kind: api.SecretKindService, Env: &[]string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: &[]string{"api.github.com", "github.com"}, Store: ptr("file"), UpdatedAt: ptr(now.Add(-24 * time.Hour))}
 	f.Policy.Approvals = api.ApprovalSettings{Enabled: true, TimeoutSeconds: 60}
 	f.Info.Approvals = f.Policy.Approvals
+}
+
+// addDemoMCP adds MCP servers to a fake daemon: one with a secret, one that
+// needs a login, and one of an environment file that waits for approval.
+func addDemoMCP(f *clienttest.Server) {
+	f.AddMCPServer(api.McpServer{
+		Name: ptr("github"), Scope: ptr("global"), Transport: api.McpTransportHTTP,
+		Url:  ptr("https://api.githubcopilot.com/mcp/"),
+		Auth: &api.McpAuth{Secret: ptr("github"), Kind: ptr(api.McpAuthKindBearer)},
+	})
+	f.AddMCPServer(api.McpServer{
+		Name: ptr("linear"), Scope: ptr("global"), Transport: api.McpTransportHTTP,
+		Url:  ptr("https://mcp.linear.app/mcp"),
+		Auth: &api.McpAuth{Oauth: ptr(true)},
+	})
+	f.AddMCPServer(api.McpServer{
+		Name: ptr("files"), Scope: ptr(nameClaude), Source: ptr(api.McpServerSourceEnv), Approved: ptr(false),
+		Transport: api.McpTransportStdio,
+		Command:   &[]string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/home/demo/src/my-app"},
+		Secrets:   &map[string]string{"API_TOKEN": "files-token"},
+	})
 }
 
 // demoPatch is the patch of the review changes of the demo.

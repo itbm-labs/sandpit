@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,6 +119,45 @@ func TestStoppedPull(t *testing.T) {
 	}
 	if _, err := s.Get("oci-layout:" + src + ":keep"); err != nil {
 		t.Errorf("the template is gone: %v", err)
+	}
+}
+
+// TestLeftoverBytesTogether checks that calls of LeftoverBytes and sweeps at
+// the same time do not make the size unknown: only a pull does.
+func TestLeftoverBytesTogether(t *testing.T) {
+	s, _, _ := openStore(t)
+	const calls = 500
+	var unknown atomic.Int64
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range calls {
+				if _, ok := s.LeftoverBytes(); !ok {
+					unknown.Add(1)
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for range calls {
+			s.impl.sweep()
+		}
+	})
+	wg.Wait()
+	if n := unknown.Load(); n > 0 {
+		t.Errorf("the size of the leftovers was not known in %d of %d calls with no pull", n, 4*calls)
+	}
+	s.impl.mu.Lock()
+	planned := s.impl.sweeper != nil
+	s.impl.mu.Unlock()
+	if planned {
+		t.Error("a sweep did not run: it took a call of LeftoverBytes for a pull")
+	}
+
+	s.impl.blobMu.RLock()
+	defer s.impl.blobMu.RUnlock()
+	if _, ok := s.LeftoverBytes(); ok {
+		t.Error("the size of the leftovers is known during a pull")
 	}
 }
 

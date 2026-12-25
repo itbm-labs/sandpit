@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -64,7 +65,7 @@ type selectMsg struct{ sandbox string }
 // sandboxKeys are the keys of the Sandboxes tab.
 type sandboxKeys struct {
 	up, down, pageUp, pageDown, home, end key.Binding
-	open, attach, shell, editor           key.Binding
+	open, attach, resume, shell, editor   key.Binding
 	start, stop, rm                       key.Binding
 }
 
@@ -95,6 +96,7 @@ func newSandboxesTab(e *env) tab {
 		end:      key.NewBinding(key.WithKeys("end", "G"), key.WithHelp("G", "last")),
 		open:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
 		attach:   key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "attach")),
+		resume:   key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "continue")),
 		shell:    key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "shell")),
 		editor:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "editor")),
 		start:    key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
@@ -104,6 +106,7 @@ func newSandboxesTab(e *env) tab {
 	t.keyMap.open.SetEnabled(openDetail != nil)
 	attach := attachSandbox != nil && e.o.Attach != nil
 	t.keyMap.attach.SetEnabled(attach)
+	t.keyMap.resume.SetEnabled(attach)
 	t.keyMap.shell.SetEnabled(attach)
 	t.keyMap.editor.SetEnabled(e.o.OpenEditor != nil)
 	t.create = newCreator(e, t)
@@ -122,14 +125,14 @@ func (t *sandboxesTab) keys() []key.Binding {
 		return t.create.form.keys()
 	}
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, t.create.add, t.create.cancel, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, t.create.add, t.create.cancel, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 // fullKeys returns all keys of the tab for the full help, also the
 // movement keys that the short help leaves out.
 func (t *sandboxesTab) fullKeys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, t.create.add, t.create.cancel, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, t.create.add, t.create.cancel, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 func (t *sandboxesTab) setFilter(text string) {
@@ -258,9 +261,11 @@ func (t *sandboxesTab) key(k tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(k, km.open) && km.open.Enabled():
 		return openView(openDetail(t.e, name))
 	case key.Matches(k, km.attach) && km.attach.Enabled():
-		return attachSandbox(t.e, name, false)
+		return attachSandbox(t.e, name, SessionAgent)
+	case key.Matches(k, km.resume) && km.resume.Enabled():
+		return attachSandbox(t.e, name, SessionContinue)
 	case key.Matches(k, km.shell) && km.shell.Enabled():
-		return attachSandbox(t.e, name, true)
+		return attachSandbox(t.e, name, SessionShell)
 	case key.Matches(k, km.editor) && km.editor.Enabled():
 		return editorCmd(t.e, name)
 	case key.Matches(k, km.start):
@@ -289,11 +294,20 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 	if sb.State == api.SandboxStateRunning {
 		lines = append(lines, "The sandbox is running. Sandpit stops it first.")
 	}
-	if sb.Review != nil && sb.Review.Pending > 0 {
-		lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(sb.Review.Pending, "change", "changes")))
+	if r := sb.Review; r != nil {
+		unchecked := r.Unchecked != nil && *r.Unchecked
+		switch {
+		case r.Pending > 0 && unchecked:
+			lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s, or more).", count(r.Pending, "change", "changes")))
+		case r.Pending > 0:
+			lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(r.Pending, "change", "changes")))
+		case unchecked:
+			lines = append(lines, "Changes that you did not apply are lost.")
+		}
 	}
-	if sb.Mode == api.Clone {
-		lines = append(lines, "Commits that you did not fetch from the clone are lost.")
+	lines = append(lines, cloneRemoveLines(sb)...)
+	if sb.Worktree != nil {
+		lines = append(lines, "The Git worktree and its branch stay on the host. To remove them too, use sandpit rm --worktree "+name+".")
 	}
 	return prompt{
 		question: "Remove the sandbox " + name + "?",
@@ -301,6 +315,36 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 		yesLabel: "remove",
 		yes:      t.run(actRemove, sb.Name),
 	}
+}
+
+// cloneRemoveLines tells what the remove of a sandbox in clone mode deletes.
+// The numbers are from the last check of the daemon. An older daemon gives no
+// numbers.
+func cloneRemoveLines(sb api.Sandbox) []string {
+	cl := sb.Clone
+	if sb.Mode != api.Clone || cl == nil || !cl.Ready {
+		return nil
+	}
+	lost := cloneinfo.Lost(derefInt(cl.UnfetchedCommits), derefInt(cl.UncommittedFiles), derefInt(cl.Stashes))
+	unchecked := cl.Unchecked == nil || *cl.Unchecked
+	var lines []string
+	switch {
+	case lost != "" && unchecked:
+		lines = append(lines, "At the last check, the clone had "+lost+". This work is lost.")
+	case lost != "":
+		lines = append(lines, "The clone has "+lost+". This work is lost.")
+	}
+	if unchecked {
+		lines = append(lines, "Commits that are not on the host are lost.")
+	}
+	return lines
+}
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 // run returns the command of an action on a sandbox. The command waits for
@@ -515,7 +559,7 @@ func problem(sb *api.Sandbox) string {
 }
 
 // info tells the number of sandboxes, or why the selected sandbox does not
-// run.
+// run, or its open alerts.
 func (t *sandboxesTab) info() string {
 	if !t.e.loaded {
 		return ""
@@ -524,6 +568,10 @@ func (t *sandboxesTab) info() string {
 		if why := problem(&r.sb); why != "" {
 			return termtext.OneLine(r.sb.Name, maxText) + ": " + why
 		}
+	}
+	if r := t.selected(); r != nil && r.sb.Guard != nil && r.sb.Guard.Open > 0 {
+		return fmt.Sprintf("%s: %s of the workspace guards. Press Enter to see them.", termtext.OneLine(r.sb.Name, maxText),
+			count(r.sb.Guard.Open, "open alert", "open alerts"))
 	}
 	running := 0
 	for _, r := range t.e.rows {

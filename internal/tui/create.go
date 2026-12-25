@@ -461,7 +461,7 @@ func (c *creator) end(s createState) tea.Cmd {
 		question: "Attach to " + name + "?",
 		lines:    lines,
 		yesLabel: "attach",
-		yes:      attachSandbox(c.e, s.sandbox, false),
+		yes:      attachSandbox(c.e, s.sandbox, SessionAgent),
 	})
 	return c.e.list()
 }

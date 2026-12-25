@@ -56,7 +56,7 @@ test("the Secrets screen lists the services and sets a key", async ({ page }) =>
   await expect(page.getByTestId("custom-row")).toHaveCount(1);
   await page.screenshot({ path: "test-results/screens/secrets.png", fullPage: true });
 
-  await page.getByRole("button", { name: "Set the API key of github" }).click();
+  await page.getByRole("button", { name: "Set key of github" }).click();
   const dialog = page.getByTestId("set-secret");
   const field = dialog.getByTestId("secret-value");
   await expect(field).toHaveAttribute("type", "password");
@@ -124,7 +124,7 @@ test("the Secrets screen shows the probes as text", async ({ page }) => {
 test("a service gets its value from a credential helper", async ({ page }) => {
   await page.goto("/#/secrets");
   await expect(page.getByTestId("service-row")).toHaveCount(3);
-  await page.getByRole("button", { name: "Use a credential helper for github" }).click();
+  await page.getByRole("button", { name: "Use a helper for github" }).click();
   const dialog = page.getByTestId("helper-dialog");
   await expect(dialog.getByTestId("helper-name").locator("option")).toHaveCount(3);
   await dialog.getByTestId("helper-name").selectOption("vault");
@@ -142,7 +142,7 @@ test("a service gets its value from a credential helper", async ({ page }) => {
   ]);
   const row = page.locator('[data-testid="service-row"][data-name="github"]');
   await expect(row.getByTestId("helper-badge")).toContainText("vault");
-  await expect(row.getByRole("button", { name: "Set the API key of github" })).toBeDisabled();
+  await expect(row.getByRole("button", { name: "Set key of github" })).toBeDisabled();
 });
 
 test("a helper that cannot list its keys shows a note", async ({ page }) => {

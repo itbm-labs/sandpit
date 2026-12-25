@@ -47,7 +47,8 @@ var shared struct {
 
 // Shared returns the daemon that the tests share, and starts it at the
 // first call. The test template is on it. When the test fails, the cleanup
-// writes the daemon log of the test time to the test log. Tests that use
+// writes the daemon log of the test time to the test log, and the logs to
+// the folder of SANDPIT_E2E_LOGS. Tests that use
 // the shared daemon must not stop or restart it; make a daemon with
 // NewDaemon for that. Use UniqueName for the sandbox names, so that tests
 // can run in parallel.
@@ -64,10 +65,14 @@ func Shared(t testing.TB) *Daemon {
 		}
 		shared.d, shared.err = d, err
 	})
+	d := shared.d
+	if d != nil {
+		// Also when the daemon did not start.
+		t.Cleanup(func() { d.keepLogs(t) })
+	}
 	if shared.err != nil {
 		t.Fatalf("the shared daemon: %v", shared.err)
 	}
-	d := shared.d
 	if !d.Running() {
 		t.Logf("the shared daemon does not run (an earlier test stopped it); it starts again")
 		d.Start(t)
@@ -82,12 +87,13 @@ func Shared(t testing.TB) *Daemon {
 }
 
 // stopShared removes the sandboxes of the shared daemon and stops it.
+// failed tells if a test of the run failed.
 func stopShared(failed bool) error {
 	d := shared.d
 	if d == nil {
 		return nil
 	}
-	err := d.shutdown()
+	err := d.stopAndKeepLogs(os.Getenv(logsEnv), failed || shared.err != nil, d.shutdown)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e: end of the log of the shared daemon (%s):\n%s\n", d.LogPath, d.logTail(d.logSize()-64<<10))
 	}
@@ -319,7 +325,7 @@ func requireIPv6(t testing.TB) {
 }
 
 // simpleName is the form of a program name for staticProgram and of an
-// agent name in SANDPIT_E2E_AGENT_TEMPLATES.
+// agent or a base template in the lists of parseTemplateRefs.
 var simpleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // The programs that staticProgram built in this run.
@@ -386,6 +392,47 @@ func staticProgram(t testing.TB, name string) string {
 	return bin
 }
 
+// The programs that hostProgram built in this run.
+var hostPrograms struct {
+	mu    sync.Mutex
+	built map[string]string
+}
+
+// hostProgram returns a build of the program in testdata/NAME that runs on
+// the host. On Linux, the static build of staticProgram runs on the host
+// too. On another system, hostProgram builds the program with the go
+// command, one time for each run. It skips the test when there is no go
+// command.
+func hostProgram(t testing.TB, name string) string {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		return staticProgram(t, name)
+	}
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skipf("the test builds the program testdata/%s for the host and needs the go command", name)
+	}
+	hostPrograms.mu.Lock()
+	defer hostPrograms.mu.Unlock()
+	if bin, ok := hostPrograms.built[name]; ok {
+		return bin
+	}
+	dir := filepath.Join(suite.tmp, "programs-host")
+	mkdir(t, dir)
+	bin := filepath.Join(dir, name)
+	build := exec.Command(goTool, "build", "-trimpath", "-o", bin, ".")
+	build.Dir = filepath.Join(packageDir(), "testdata", name)
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the test program testdata/%s for the host: %v\n%s", name, err, out)
+	}
+	if hostPrograms.built == nil {
+		hostPrograms.built = map[string]string{}
+	}
+	hostPrograms.built[name] = bin
+	return bin
+}
+
 // packageDir returns the folder of the source files of this package. The
 // go command runs the tests in that folder. A test binary that runs in
 // another folder finds it from the path of this file.
@@ -400,17 +447,20 @@ func packageDir() string {
 // one is pinned by digest, so that a run does not depend on a tag.
 const (
 	// defaultDockerTemplate has the Docker Engine, BuildKit and Compose.
-	// The digest is the one of the linux/amd64 image manifest, not of the
-	// image index: a template pull compares the digest of a reference
-	// with the digest of the image manifest. On another platform, set
-	// SANDPIT_E2E_DOCKER_TEMPLATE.
-	defaultDockerTemplate = "docker:29.10.1-dind@sha256:d367ae4192b30dd0559d1d21cfe7a9465c5b03344960eb51cdfcb5479e765d79"
+	// The digest is the one of the image index, with an image for each
+	// platform.
+	defaultDockerTemplate = "docker:29.10.1-dind@sha256:637dfe00c0d4978768f4037864ecf8cb35f7a7ca6125f588fda21846f324141f"
 	// defaultGitTemplate is Alpine Linux with Git, OpenSSH and BusyBox.
-	// As for defaultDockerTemplate, the digest is the one of the
-	// linux/amd64 image manifest. On another platform, set
-	// SANDPIT_E2E_GIT_TEMPLATE.
-	defaultGitTemplate = "alpine/git:v2.54.1@sha256:d2f64ba8dff777a6b8fcc313c3efa06e7a06dfe8a161c7032f93af1de3dc3124"
+	// As for defaultDockerTemplate, the digest is the one of the index.
+	defaultGitTemplate = "alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7"
 )
+
+// defaultBaseTemplate is the base template that a new installation uses.
+const defaultBaseTemplate = "ghcr.io/itbm-labs/sandpit/base:1"
+
+// BaseTemplate returns the template of BenchmarkStart/base: the value of
+// SANDPIT_E2E_BASE_TEMPLATE, else defaultBaseTemplate.
+func BaseTemplate() string { return envOr("SANDPIT_E2E_BASE_TEMPLATE", defaultBaseTemplate) }
 
 // DockerTemplate returns the template of the Docker Engine tests:
 // SANDPIT_E2E_DOCKER_TEMPLATE, else defaultDockerTemplate.
@@ -434,7 +484,7 @@ func envOr(key, def string) string {
 // name the agent. It fails the test when the variable is not valid.
 func AgentTemplate(t testing.TB, agent string) string {
 	t.Helper()
-	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
+	m, err := parseTemplateRefs(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
 	if err != nil {
 		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
 	}
@@ -445,28 +495,29 @@ func AgentTemplate(t testing.TB, agent string) string {
 	return ref
 }
 
-// parseAgentTemplates parses the value of SANDPIT_E2E_AGENT_TEMPLATES:
-// AGENT=REF items with commas between them, for example
+// parseTemplateRefs parses the value of SANDPIT_E2E_AGENT_TEMPLATES or
+// SANDPIT_E2E_BASE_TEMPLATES: NAME=REF items with commas between them, for
+// example
 // "copilot=docker-archive:/tmp/copilot.tar,kiro=registry.example.com/team/kiro:1".
-// It returns the template reference of each agent.
-func parseAgentTemplates(v string) (map[string]string, error) {
+// It returns the template reference of each name.
+func parseTemplateRefs(v string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, item := range strings.Split(v, ",") {
 		item = strings.TrimSpace(item)
 		if item == "" {
 			continue
 		}
-		agent, ref, ok := strings.Cut(item, "=")
-		agent, ref = strings.TrimSpace(agent), strings.TrimSpace(ref)
+		name, ref, ok := strings.Cut(item, "=")
+		name, ref = strings.TrimSpace(name), strings.TrimSpace(ref)
 		switch {
 		case !ok || ref == "":
-			return nil, fmt.Errorf("the item %q is not AGENT=REF", item)
-		case !simpleName.MatchString(agent):
-			return nil, fmt.Errorf("%q is not an agent name", agent)
-		case out[agent] != "":
-			return nil, fmt.Errorf("the agent %s has two templates", agent)
+			return nil, fmt.Errorf("the item %q is not NAME=REF", item)
+		case !simpleName.MatchString(name):
+			return nil, fmt.Errorf("%q is not the name of an agent or a base template", name)
+		case out[name] != "":
+			return nil, fmt.Errorf("%s has two templates", name)
 		}
-		out[agent] = ref
+		out[name] = ref
 	}
 	return out, nil
 }
@@ -545,6 +596,14 @@ func NewWorkspace(t testing.TB) string {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// On macOS, a new file gets the group of its folder, and the temporary
+	// folder belongs to the group wheel. A usual project folder has the
+	// group of the user.
+	if runtime.GOOS == "darwin" {
+		if err := os.Chown(dir, -1, suite.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(func() {
 		if err := removeTree(dir); err != nil {
 			t.Logf("cannot remove the workspace %s: %v", dir, err)
@@ -555,6 +614,18 @@ func NewWorkspace(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return real
+}
+
+// realTempDir returns a new temporary folder of the test, as a path with no
+// symbolic link: /tmp is a link on macOS, and the daemon refuses some paths
+// with a link.
+func realTempDir(t testing.TB) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // Create runs "sandpit create AGENT ARGS..." with --template (unless ARGS
@@ -598,9 +669,16 @@ func (d *Daemon) CreateShell(t testing.TB, ws string, extra ...string) api.Sandb
 // CleanupSandbox removes the sandbox (an ID or a name) at the end of the
 // test, and checks that no process of the sandbox is left. Create calls it.
 // When the daemon does not run then, the cleanup of the daemon removes the
-// sandbox.
+// sandbox. When the test fails, the end of the VM log goes to the test log:
+// it has the console of the guest, which tells more than the daemon log
+// when a guest stops to answer.
 func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 	t.Cleanup(func() {
+		if t.Failed() {
+			if tail := d.vmLogTail(id); tail != "" {
+				t.Logf("end of the VM log of sandbox %s:\n%s", id, tail)
+			}
+		}
 		if !d.Running() {
 			return
 		}
@@ -608,6 +686,7 @@ func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 		if err != nil {
 			return // the test removed it
 		}
+		d.keepLogs(t)
 		if r := d.run(RunOptions{}, "rm", "-f", sb.Id); r.Code != 0 && !strings.Contains(r.Stderr, "no sandbox") {
 			t.Errorf("remove sandbox %s: %s", sb.Name, r)
 		}
@@ -616,6 +695,20 @@ func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 			t.Errorf("processes of sandbox %s were left after sandpit rm -f (now killed):\n%s", sb.Name, formatProcs(left))
 		}
 	})
+}
+
+// vmLogTail returns the end of the VM log of the sandbox with the ID id, or
+// an empty string when there is no log. Only the microVM backends have one.
+func (d *Daemon) vmLogTail(id string) string {
+	data, err := os.ReadFile(filepath.Join(d.Paths.SandboxRuntimeDir(id), "vmm.log"))
+	if err != nil {
+		return ""
+	}
+	const limit = 8 << 10
+	if len(data) > limit {
+		data = append([]byte("...\n"), data[len(data)-limit:]...)
+	}
+	return strings.ToValidUTF8(strings.TrimSpace(string(data)), "?")
 }
 
 func (d *Daemon) get(name string) (*api.Sandbox, error) {
@@ -943,6 +1036,21 @@ func TestHarness(t *testing.T) {
 			t.Errorf("programFile(sandpitd) = %q, want %q", got, want)
 		}
 	})
+	t.Run("processes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows has no sleep program")
+		}
+		cmd := exec.Command("sleep", "61.5")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+		if !slices.ContainsFunc(allProcesses(), func(p proc) bool {
+			return p.pid == cmd.Process.Pid && strings.HasSuffix(p.cmdline, "sleep 61.5")
+		}) {
+			t.Errorf("allProcesses does not have the process %d", cmd.Process.Pid)
+		}
+	})
 	t.Run("host URL", func(t *testing.T) {
 		for in, want := range map[string]string{
 			`\\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd`: "npipe:////./pipe/sandpitd-S-1-5-21-1-2-3-1001-0123abcd",
@@ -973,17 +1081,17 @@ func TestHarness(t *testing.T) {
 		}
 	})
 	t.Run("agent templates", func(t *testing.T) {
-		got, err := parseAgentTemplates(" copilot=docker-archive:/tmp/a=b.tar, kiro = registry.example.com/team/kiro:1 ,")
+		got, err := parseTemplateRefs(" copilot=docker-archive:/tmp/a=b.tar, kiro = registry.example.com/team/kiro:1 ,")
 		want := map[string]string{"copilot": "docker-archive:/tmp/a=b.tar", "kiro": "registry.example.com/team/kiro:1"}
 		if err != nil || !maps.Equal(got, want) {
-			t.Errorf("parseAgentTemplates = %v, %v; want %v", got, err, want)
+			t.Errorf("parseTemplateRefs = %v, %v; want %v", got, err, want)
 		}
-		if got, err := parseAgentTemplates(""); err != nil || len(got) != 0 {
-			t.Errorf("parseAgentTemplates of an empty value = %v, %v", got, err)
+		if got, err := parseTemplateRefs(""); err != nil || len(got) != 0 {
+			t.Errorf("parseTemplateRefs of an empty value = %v, %v", got, err)
 		}
 		for _, in := range []string{"copilot", "copilot=", "=ref", "Copilot=ref", "a=x,a=y"} {
-			if got, err := parseAgentTemplates(in); err == nil {
-				t.Errorf("parseAgentTemplates(%q) = %v, want an error", in, got)
+			if got, err := parseTemplateRefs(in); err == nil {
+				t.Errorf("parseTemplateRefs(%q) = %v, want an error", in, got)
 			}
 		}
 	})
@@ -994,6 +1102,8 @@ func TestHarness(t *testing.T) {
 			}
 		}
 	})
+	t.Run("save logs", testSaveLogs)
+	t.Run("stop and keep logs", testStopAndKeepLogs)
 	t.Run("fakenet records", testFakeNetRecords)
 }
 

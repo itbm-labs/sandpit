@@ -23,10 +23,10 @@ import (
 func TestForwarderDefaults(t *testing.T) {
 	f := NewForwarder(DialerFunc(func(context.Context, uint16) (GuestConn, error) { return nil, io.EOF }), Options{})
 	defer f.CloseAll()
-	if f.maxMappings != 32 || f.maxConns != 256 || f.dialTimeout != 10*time.Second {
-		t.Errorf("limits = %d mappings, %d connections, %v dial; want 32, 256, 10s", f.maxMappings, f.maxConns, f.dialTimeout)
+	if f.maxMappings != 32 || f.maxConns != 256 || f.dialTimeout != 30*time.Second {
+		t.Errorf("limits = %d mappings, %d connections, %v dial; want 32, 256, 30s", f.maxMappings, f.maxConns, f.dialTimeout)
 	}
-	if MaxMappings != 32 || MaxConns != 256 || DialTimeout != 10*time.Second {
+	if MaxMappings != 32 || MaxConns != 256 || DialTimeout != 30*time.Second {
 		t.Error("the exported limits changed")
 	}
 }

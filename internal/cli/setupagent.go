@@ -11,7 +11,6 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/pkg/api"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // This file has the steps of sandpit setup for the credentials, the agent
@@ -168,9 +167,9 @@ func (s *setupRun) credentialCommand(ag agents.Agent) string {
 		return ""
 	}
 	if def, ok := credentials.LookupService(svcs[0]); ok && def.OAuth != "" && ag.OAuth != nil {
-		return "sandpit secret login " + svcs[0]
+		return loginCommand(svcs[0])
 	}
-	return "sandpit secret set " + svcs[0]
+	return setSecretCommand(svcs[0])
 }
 
 // selectAgent selects the agent, and gives it a credential.
@@ -308,9 +307,7 @@ func (s *setupRun) askCredential(ctx context.Context, ag agents.Agent) error {
 			text = "Log in with your account, as in " + strings.TrimPrefix(from, "the ") + "."
 		}
 		list = append(list, choice{option{"login", text}, func() error {
-			cmd := a.secretLoginCmd()
-			cmd.SetContext(ctx)
-			return a.oauthLogin(cmd, svc, loginOpts{timeout: defaultLoginTimeout})
+			return a.oauthLogin(ctx, loginCommand(svc), svc, loginOpts{timeout: defaultLoginTimeout})
 		}})
 	}
 	if svc == "copilot" {
@@ -369,49 +366,20 @@ func (s *setupRun) askKey(ctx context.Context, svc string) error {
 
 // ---- The template ----
 
-// templateOf returns the reference of the template of an agent, and tells
-// if the daemon has it.
-func (s *setupRun) templateOf(ctx context.Context, agent string) (ref string, ready bool) {
-	if s.settings == nil {
-		v := s.a.settingsFor(ctx, s.c)
-		s.settings = &v
+// templateOf returns the data of an agent with its template, and tells if the
+// daemon has the template.
+func (s *setupRun) templateOf(ctx context.Context, agent string) (info api.AgentInfo, ready bool) {
+	if s.agents == nil {
+		// A daemon that does not answer gives no template. The next step
+		// then tells the error.
+		s.agents, _ = s.c.ListAgents(ctx, false)
 	}
-	ref = strings.TrimSpace(s.settings.Agents[agent])
-	if ref == "" {
-		tp, ok := officialtemplates.ForAgent(agent)
-		if !ok {
-			return "", false
+	for _, ag := range s.agents {
+		if ag.Name == agent {
+			return ag, ag.TemplateReady && ag.Template != nil
 		}
-		r, err := tp.Ref(s.settings.BaseImage())
-		if err != nil {
-			return "", false
-		}
-		ref = r
 	}
-	ready, err := s.a.hasTemplate(ctx, s.c, ref)
-	return ref, err == nil && ready
-}
-
-// deniedBuild returns the hosts that the first run of the agent needs for the
-// build of its template and that the network policy denies, for example with
-// the preset deny-all. The hosts of the model are not a problem: each agent
-// has rules for them. It returns none when the daemon has the template, or
-// pulls it itself.
-func (s *setupRun) deniedBuild(ctx context.Context) []string {
-	ref, ready := s.templateOf(ctx, s.agent)
-	name, _, official := officialtemplates.ParseRef(ref)
-	if ready || !official {
-		return nil
-	}
-	tp, ok := officialtemplates.Lookup(name)
-	if !ok {
-		return nil
-	}
-	denied, _, err := policyHosts(ctx, s.c, "", buildHosts(tp))
-	if err != nil {
-		return nil // The build makes the same check, and tells the error.
-	}
-	return denied
+	return api.AgentInfo{}, false
 }
 
 // bedrockHost is the host of Amazon Bedrock for the region of the user. An
@@ -436,14 +404,15 @@ func (s *setupRun) prepareTemplate(ctx context.Context) error {
 	if s.agent == "" {
 		return nil
 	}
-	ref, ready := s.templateOf(ctx, s.agent)
+	info, ready := s.templateOf(ctx, s.agent)
+	if !ready && info.CustomTemplate {
+		// The settings give another template, which the daemon pulls at
+		// the first run.
+		s.say(stepSkip, stepTemplate, "the first run of "+s.agent+" gets its template "+clean(str(info.Template)), "")
+		return nil
+	}
 	if !ready {
-		if denied := s.deniedBuild(ctx); len(denied) > 0 {
-			s.say(stepTodo, stepTemplate, "the network policy blocks the hosts that the build of the template of "+s.agent+" needs: "+strings.Join(denied, ", "),
-				"Run: "+allowCommand(denied)+". The first run of "+s.agent+" then builds the template. After that, you can remove the rule: sandpit policy ls, then sandpit policy rm ID")
-			return nil
-		}
-		yes, err := s.choose(ctx, "Prepare the template of "+s.agent+" now? It downloads about 1.5 GB and takes some minutes. If not, the first run does it.", true, true)
+		yes, err := s.choose(ctx, "Prepare the template of "+s.agent+" now? It downloads about 450 MB and can take some minutes. If not, the first run does it.", true, true)
 		if err != nil {
 			return err
 		}
@@ -451,17 +420,19 @@ func (s *setupRun) prepareTemplate(ctx context.Context) error {
 			s.say(stepSkip, stepTemplate, "the first run of "+s.agent+" prepares its template", "")
 			return nil
 		}
-		if err := s.a.ensureOfficial(ctx, s.c, api.SandboxCreate{Agent: s.agent}); err != nil {
+		// The daemon makes the template on the host, so the network policy
+		// of the sandboxes does not matter.
+		op, err := s.a.runPull(ctx, s.c, "template build", func(ctx context.Context) (*api.Operation, error) {
+			return s.c.MakeAgentTemplate(ctx, s.agent, "")
+		})
+		if err != nil {
 			return err
 		}
-		if ref, ready = s.templateOf(ctx, s.agent); !ready {
-			// The settings give another template, which the daemon pulls at
-			// the first run.
-			s.say(stepSkip, stepTemplate, "the first run of "+s.agent+" gets its template "+ref, "")
-			return nil
+		if s.agents = nil; op.Template != nil {
+			info.Template = &op.Template.Ref
 		}
 	}
-	s.template = ref
+	s.template = str(info.Template)
 	s.say(stepOK, stepTemplate, "the template of "+s.agent+" is ready", "")
 	return nil
 }

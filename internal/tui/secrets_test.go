@@ -213,6 +213,7 @@ func TestSecretDetails(t *testing.T) {
 	h.start()
 	h.waitReady()
 	h.press("4")
+	h.waitText("account_work")
 	h.selectSecret("account_work", "github")
 	h.waitText("the account work")
 	h.waitText("Problem")

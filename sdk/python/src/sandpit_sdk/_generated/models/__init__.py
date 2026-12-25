@@ -1,6 +1,14 @@
 """Contains all the data models used in inputs/outputs"""
 
+from .agent_add import AgentAdd
+from .agent_build import AgentBuild
+from .agent_info import AgentInfo
+from .agent_info_env import AgentInfoEnv
+from .agent_info_source import AgentInfoSource
+from .agent_install import AgentInstall
+from .agent_install_user import AgentInstallUser
 from .agent_session import AgentSession
+from .agent_update import AgentUpdate
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
 from .approval_answer_decision import ApprovalAnswerDecision
@@ -12,6 +20,12 @@ from .backend_info import BackendInfo
 from .backend_info_details import BackendInfoDetails
 from .backend_info_kind import BackendInfoKind
 from .browser_approval import BrowserApproval
+from .build_cache_clear import BuildCacheClear
+from .builder_create import BuilderCreate
+from .builder_lease import BuilderLease
+from .builder_release import BuilderRelease
+from .bundle_access_extension import BundleAccessExtension
+from .bundle_agent_extension import BundleAgentExtension
 from .bundle_disk import BundleDisk
 from .bundle_extensions import BundleExtensions
 from .bundle_kit_extension import BundleKitExtension
@@ -21,13 +35,21 @@ from .bundle_sandbox_labels import BundleSandboxLabels
 from .bundle_source import BundleSource
 from .client_access import ClientAccess
 from .client_access_transport import ClientAccessTransport
+from .clone_branch import CloneBranch
+from .clone_diff import CloneDiff
 from .clone_info import CloneInfo
+from .copied_files import CopiedFiles
+from .credential_sandbox import CredentialSandbox
+from .credential_sandbox_restart import CredentialSandboxRestart
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
+from .daemon_settings_ports_auto_publish import DaemonSettingsPortsAutoPublish
 from .daemon_settings_update import DaemonSettingsUpdate
+from .daemon_settings_update_agent_config import DaemonSettingsUpdateAgentConfig
 from .disk_usage import DiskUsage
 from .display_size import DisplaySize
+from .download import Download
 from .driver_plugin import DriverPlugin
 from .driver_plugin_list import DriverPluginList
 from .driver_plugin_state import DriverPluginState
@@ -46,9 +68,13 @@ from .exec_ import Exec
 from .exec_create import ExecCreate
 from .exec_create_env import ExecCreateEnv
 from .export_sandbox_disk import ExportSandboxDisk
+from .get_daemon_profile_kind import GetDaemonProfileKind
 from .get_events_format import GetEventsFormat
 from .get_policy_log_decision import GetPolicyLogDecision
 from .get_policy_log_ocsf_decision import GetPolicyLogOcsfDecision
+from .guard_alert import GuardAlert
+from .guard_change import GuardChange
+from .guard_info import GuardInfo
 from .health import Health
 from .health_status import HealthStatus
 from .host_mount import HostMount
@@ -79,6 +105,7 @@ from .kit_selection import KitSelection
 from .kit_selection_selected_item import KitSelectionSelectedItem
 from .kit_selection_skipped_item import KitSelectionSkippedItem
 from .kit_widening import KitWidening
+from .listening_port import ListeningPort
 from .log_level import LogLevel
 from .log_level_settings import LogLevelSettings
 from .login_code import LoginCode
@@ -104,8 +131,13 @@ from .mcp_transport import McpTransport
 from .memory_kill import MemoryKill
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
+from .model_check import ModelCheck
+from .model_check_result import ModelCheckResult
+from .model_info import ModelInfo
+from .model_server import ModelServer
 from .mount import Mount
 from .network_connection import NetworkConnection
+from .network_log_info import NetworkLogInfo
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
 from .operation import Operation
@@ -150,6 +182,9 @@ from .review_change import ReviewChange
 from .review_change_kind import ReviewChangeKind
 from .review_diff import ReviewDiff
 from .review_expect import ReviewExpect
+from .review_git_changes import ReviewGitChanges
+from .review_ignored_changes import ReviewIgnoredChanges
+from .review_ignored_path import ReviewIgnoredPath
 from .review_info import ReviewInfo
 from .review_patch import ReviewPatch
 from .review_side import ReviewSide
@@ -159,12 +194,14 @@ from .rule_decision import RuleDecision
 from .rule_kind import RuleKind
 from .sandbox import Sandbox
 from .sandbox_accounts import SandboxAccounts
+from .sandbox_builder import SandboxBuilder
 from .sandbox_bundle_manifest import SandboxBundleManifest
 from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
 from .sandbox_create import SandboxCreate
 from .sandbox_create_accounts import SandboxCreateAccounts
 from .sandbox_create_env import SandboxCreateEnv
 from .sandbox_create_labels import SandboxCreateLabels
+from .sandbox_create_pull import SandboxCreatePull
 from .sandbox_display import SandboxDisplay
 from .sandbox_display_state import SandboxDisplayState
 from .sandbox_helper import SandboxHelper
@@ -180,6 +217,7 @@ from .sandbox_log_source import SandboxLogSource
 from .sandbox_mcp import SandboxMcp
 from .sandbox_pending import SandboxPending
 from .sandbox_recreate import SandboxRecreate
+from .sandbox_repair import SandboxRepair
 from .sandbox_state import SandboxState
 from .sandbox_update import SandboxUpdate
 from .sandbox_update_env import SandboxUpdateEnv
@@ -225,8 +263,10 @@ from .template_labels import TemplateLabels
 from .template_prune import TemplatePrune
 from .template_prune_result import TemplatePruneResult
 from .template_pull import TemplatePull
+from .template_push import TemplatePush
 from .template_ref import TemplateRef
 from .template_save import TemplateSave
+from .template_share import TemplateShare
 from .tls_client_bundle import TLSClientBundle
 from .tls_client_bundle_format import TLSClientBundleFormat
 from .tls_client_create import TLSClientCreate
@@ -240,9 +280,18 @@ from .volume_list import VolumeList
 from .volume_storage import VolumeStorage
 from .volume_usage import VolumeUsage
 from .workspace_mode import WorkspaceMode
+from .worktree_info import WorktreeInfo
 
 __all__ = (
+    "AgentAdd",
+    "AgentBuild",
+    "AgentInfo",
+    "AgentInfoEnv",
+    "AgentInfoSource",
+    "AgentInstall",
+    "AgentInstallUser",
     "AgentSession",
+    "AgentUpdate",
     "Approval",
     "ApprovalAnswer",
     "ApprovalAnswerDecision",
@@ -254,6 +303,12 @@ __all__ = (
     "BackendInfoDetails",
     "BackendInfoKind",
     "BrowserApproval",
+    "BuildCacheClear",
+    "BuilderCreate",
+    "BuilderLease",
+    "BuilderRelease",
+    "BundleAccessExtension",
+    "BundleAgentExtension",
     "BundleDisk",
     "BundleExtensions",
     "BundleKitExtension",
@@ -263,13 +318,21 @@ __all__ = (
     "BundleSource",
     "ClientAccess",
     "ClientAccessTransport",
+    "CloneBranch",
+    "CloneDiff",
     "CloneInfo",
+    "CopiedFiles",
+    "CredentialSandbox",
+    "CredentialSandboxRestart",
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
+    "DaemonSettingsPortsAutoPublish",
     "DaemonSettingsUpdate",
+    "DaemonSettingsUpdateAgentConfig",
     "DiskUsage",
     "DisplaySize",
+    "Download",
     "DriverPlugin",
     "DriverPluginList",
     "DriverPluginState",
@@ -288,9 +351,13 @@ __all__ = (
     "ExecCreate",
     "ExecCreateEnv",
     "ExportSandboxDisk",
+    "GetDaemonProfileKind",
     "GetEventsFormat",
     "GetPolicyLogDecision",
     "GetPolicyLogOcsfDecision",
+    "GuardAlert",
+    "GuardChange",
+    "GuardInfo",
     "Health",
     "HealthStatus",
     "HostMount",
@@ -321,6 +388,7 @@ __all__ = (
     "KitSelectionSelectedItem",
     "KitSelectionSkippedItem",
     "KitWidening",
+    "ListeningPort",
     "LoginCode",
     "LogLevel",
     "LogLevelSettings",
@@ -346,8 +414,13 @@ __all__ = (
     "MemoryKill",
     "MirrorClear",
     "MirrorInfo",
+    "ModelCheck",
+    "ModelCheckResult",
+    "ModelInfo",
+    "ModelServer",
     "Mount",
     "NetworkConnection",
+    "NetworkLogInfo",
     "NetworkRecord",
     "NetworkRecordDecision",
     "Operation",
@@ -392,6 +465,9 @@ __all__ = (
     "ReviewChangeKind",
     "ReviewDiff",
     "ReviewExpect",
+    "ReviewGitChanges",
+    "ReviewIgnoredChanges",
+    "ReviewIgnoredPath",
     "ReviewInfo",
     "ReviewPatch",
     "ReviewSide",
@@ -401,12 +477,14 @@ __all__ = (
     "RuleKind",
     "Sandbox",
     "SandboxAccounts",
+    "SandboxBuilder",
     "SandboxBundleManifest",
     "SandboxBundleManifestFormat",
     "SandboxCreate",
     "SandboxCreateAccounts",
     "SandboxCreateEnv",
     "SandboxCreateLabels",
+    "SandboxCreatePull",
     "SandboxDisplay",
     "SandboxDisplayState",
     "SandboxHelper",
@@ -422,6 +500,7 @@ __all__ = (
     "SandboxMcp",
     "SandboxPending",
     "SandboxRecreate",
+    "SandboxRepair",
     "SandboxState",
     "SandboxUpdate",
     "SandboxUpdateEnv",
@@ -467,8 +546,10 @@ __all__ = (
     "TemplatePrune",
     "TemplatePruneResult",
     "TemplatePull",
+    "TemplatePush",
     "TemplateRef",
     "TemplateSave",
+    "TemplateShare",
     "TLSClientBundle",
     "TLSClientBundleFormat",
     "TLSClientCreate",
@@ -482,4 +563,5 @@ __all__ = (
     "VolumeStorage",
     "VolumeUsage",
     "WorkspaceMode",
+    "WorktreeInfo",
 )

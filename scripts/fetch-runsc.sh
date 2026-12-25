@@ -9,7 +9,8 @@
 # architecture, the script writes:
 #
 #   OUTDIR/<arch>/runsc          the runsc binary
-#   OUTDIR/<arch>/gvisor-bin/    the helper binaries that runsc needs
+#   OUTDIR/<arch>/gvisor-bin/    the helper binaries that runsc needs, but not
+#                                the ones that Sandpit never uses (UNUSED)
 #   OUTDIR/<arch>/RELEASE        the release name and the archive SHA-512
 #
 # The script downloads gvisor.tar.zstd (or gvisor.tar.bz2 when zstd is not
@@ -34,6 +35,13 @@ PIN_ZSTD_AMD64=a34261504066142b6c1cc4d1813bb2d092761675416e350edc98c4cc66469b63b
 PIN_ZSTD_ARM64=4f95f25e09e856dd868e05a1ea5ee394bbe0ad0843ece141d161ac592385ee61eb654575c3b71fc6eab974eaa51028ed1a736f4821b4d462c3470b1e6616d5f3
 PIN_BZ2_AMD64=c87d792d5842efb70c38ee822124cfe0821a547715e7abcf3f2b14997cd02784edaa0b91e238ec5c27a25a1b9e00bf98113398eb62a0778d8d20d4e222f8b0e0
 PIN_BZ2_ARM64=a64ce2d5ba6825a0a6459ee6a9ce40164749c2d276a945b885673988c4e545e66b2f4ef3a08e068a26cca676061c8c5e8ba982156feb786f0eab995f5b8b854d
+
+# The helper binaries that Sandpit never uses. They are more than half of the
+# folder gvisor-bin (89 MB): the packages and the end-to-end tests do without
+# them. checkpointgofer saves a checkpoint of runsc to a remote storage,
+# runsc-metric-server is for "runsc metric-server", and runsc-netgofer is for
+# the flag --netgofer of runsc.
+UNUSED="checkpointgofer runsc-metric-server runsc-netgofer"
 
 BUCKET=https://storage.googleapis.com/gvisor/releases/release
 
@@ -111,6 +119,15 @@ pinned_sha512() {
 	fi
 }
 
+# has_unused tells if the folder $1 has a binary of UNUSED, from an earlier
+# version of this script.
+has_unused() {
+	for f in $UNUSED; do
+		[ ! -e "$1/gvisor-bin/$f" ] || return 0
+	done
+	return 1
+}
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
@@ -129,7 +146,7 @@ for arch in $ARCHES; do
 	fi
 
 	if [ -n "$want" ] && [ -x "$dest/runsc" ] && [ -f "$dest/RELEASE" ] &&
-		[ "$(cat "$dest/RELEASE")" = "$RELEASE $want" ]; then
+		[ "$(cat "$dest/RELEASE")" = "$RELEASE $want" ] && ! has_unused "$dest"; then
 		echo "fetch-runsc: $dest has release $RELEASE"
 		continue
 	fi
@@ -157,6 +174,9 @@ for arch in $ARCHES; do
 		-f "$work/$archive" -C "$work/extract" runsc gvisor-bin
 	[ -f "$work/extract/runsc" ] || die "$archive ($arch) has no runsc binary"
 	[ -d "$work/extract/gvisor-bin" ] || die "$archive ($arch) has no gvisor-bin folder"
+	for f in $UNUSED; do
+		rm -f "$work/extract/gvisor-bin/$f"
+	done
 
 	rm -rf "$dest"
 	mkdir -p "$dest"

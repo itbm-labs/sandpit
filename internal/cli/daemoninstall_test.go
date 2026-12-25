@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,7 +130,7 @@ func TestDaemonInstall(t *testing.T) {
 	}
 
 	f.on, f.lingerErr = false, errors.New("turn on lingering: Interactive authentication required.")
-	if code := h.run("daemon", "install", "--linger"); code != 1 || !strings.Contains(h.errs(), "authentication required") || !strings.Contains(h.errs(), "Hint: Run: sudo loginctl enable-linger user") {
+	if code := h.run("daemon", "install", "--linger"); code != 125 || !strings.Contains(h.errs(), "authentication required") || !strings.Contains(h.errs(), "Hint: Run: sudo loginctl enable-linger user") {
 		t.Errorf("--linger with no rights: exit %d, %q", code, h.errs())
 	}
 }
@@ -205,5 +207,43 @@ func TestDaemonUninstall(t *testing.T) {
 	h.mustRun(0, "daemon", "uninstall")
 	if !strings.Contains(h.errs(), "is not installed") {
 		t.Errorf("second uninstall: %q", h.errs())
+	}
+}
+
+// TestBrewOptPath checks that the service of the daemon gets a path that
+// stays after an upgrade with Homebrew.
+func TestBrewOptPath(t *testing.T) {
+	for p, want := range map[string]string{
+		"/opt/homebrew/Cellar/sandpit/0.1.0/bin/sandpitd":            "/opt/homebrew/opt/sandpit/bin/sandpitd",
+		"/home/linuxbrew/.linuxbrew/Cellar/sandpit/1.0/bin/sandpitd": "/home/linuxbrew/.linuxbrew/opt/sandpit/bin/sandpitd",
+		"/usr/local/bin/sandpitd":                                    "",
+		"/opt/homebrew/Cellar/sandpit":                               "",
+	} {
+		if got := brewOptPath(filepath.FromSlash(p)); got != filepath.FromSlash(want) {
+			t.Errorf("brewOptPath(%s) = %q, want %q", p, got, want)
+		}
+	}
+
+	prefix := t.TempDir()
+	bin := filepath.Join(prefix, "Cellar", "sandpit", "0.1.0", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, daemonExe()), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{probes: &probes{stat: os.Stat, executable: func() (string, error) { return filepath.Join(bin, "sandpit"), nil }}}
+	// With no opt folder, the path of the version is the only one.
+	if got, err := a.daemonBinary(); err != nil || got != filepath.Join(bin, daemonExe()) {
+		t.Errorf("daemonBinary = %q, %v", got, err)
+	}
+	if err := os.Mkdir(filepath.Join(prefix, "opt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(prefix, "Cellar", "sandpit", "0.1.0"), filepath.Join(prefix, "opt", "sandpit")); err != nil {
+		t.Skip("cannot make a symbolic link: ", err)
+	}
+	if got, err := a.daemonBinary(); err != nil || got != filepath.Join(prefix, "opt", "sandpit", "bin", daemonExe()) {
+		t.Errorf("daemonBinary = %q, %v", got, err)
 	}
 }

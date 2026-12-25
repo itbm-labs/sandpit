@@ -166,8 +166,17 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 		return
 	}
 	ref := strings.TrimSpace(body.Ref)
+	if agent := strings.TrimSpace(deref(body.Agent)); agent != "" {
+		op, err := m.MakeAgentTemplate(background(r), agent, ref)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		s.writeOperation(w, op)
+		return
+	}
 	if ref == "" {
-		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1"}.`))
+		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1-docker"}.`))
 		return
 	}
 	if _, err := templates.NormaliseRef(ref); err != nil {
@@ -475,6 +484,10 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	} else {
 		info.Uid = ptr(os.Getuid())
 	}
+	info.Features = ptr([]string{
+		api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
+		api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
+	})
 	info.ApiAddress = ptr(apiAddress(p.Socket()))
 	// The backend auto uses the checks above, which the manager keeps.
 	if s.opts.DefaultBackend != nil {
@@ -485,6 +498,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	info.SshAgent = apiSSHAgentInfo(<-sshInfo)
 	info.Mirror = s.mirrorInfo()
+	info.NetworkLog = apiNetworkLogInfo(s.opts.Audit.Status())
 	s.fillSystemInfoRemote(&info, r)
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)
@@ -538,6 +552,10 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 	if mb := s.mirrorBytes(); mb != nil {
 		out.MirrorBytes = mb
 		out.TotalBytes += *mb
+	}
+	if bb := s.buildCacheBytes(r.Context()); bb != nil {
+		out.BuildCacheBytes = bb
+		out.TotalBytes += *bb
 	}
 	writeJSON(w, http.StatusOK, out)
 }
