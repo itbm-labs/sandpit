@@ -463,8 +463,8 @@ export interface paths {
          *     In `direct` and `review` mode, the fork uses the same host folder as
          *     this sandbox. To give the fork its own files, set `worktree` or
          *     `workspace`. The fork does not get the published ports, the kit
-         *     volumes, and the secrets of the scope of this sandbox. The
-         *     `warnings` of the new sandbox name them.
+         *     volumes, and the secrets and the MCP servers of the scope of this
+         *     sandbox. The `warnings` of the new sandbox name them.
          *
          *     The operation has the kind `sandbox.fork`, and it can be cancelled.
          */
@@ -3440,6 +3440,8 @@ export interface components {
             repository: string;
             /** @description The commit that the attempts start from. */
             base: string;
+            /** @description The folder of the repository where the agent and the check run. Not set for the top folder. */
+            folder?: string;
             mode: components["schemas"]["WorkspaceMode"];
             /** @description The check command. */
             check?: string;
@@ -3637,6 +3639,12 @@ export interface components {
              *     of it undoes the apply.
              */
             checkpoint?: string;
+            /**
+             * @description Tells which changes a restore of the checkpoint does not undo, or
+             *     why the daemon could not make the checkpoint. Not set when a
+             *     restore undoes the complete apply.
+             */
+            checkpoint_warning?: string;
         };
         /** @description The state of a sandbox in review mode. Set only in `review` mode. */
         ReviewInfo: {

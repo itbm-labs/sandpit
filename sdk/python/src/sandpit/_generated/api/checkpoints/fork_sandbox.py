@@ -73,8 +73,8 @@ def sync_detailed(
     In `direct` and `review` mode, the fork uses the same host folder as
     this sandbox. To give the fork its own files, set `worktree` or
     `workspace`. The fork does not get the published ports, the kit
-    volumes, and the secrets of the scope of this sandbox. The
-    `warnings` of the new sandbox name them.
+    volumes, and the secrets and the MCP servers of the scope of this
+    sandbox. The `warnings` of the new sandbox name them.
 
     The operation has the kind `sandbox.fork`, and it can be cancelled.
 
@@ -121,8 +121,8 @@ def sync(
     In `direct` and `review` mode, the fork uses the same host folder as
     this sandbox. To give the fork its own files, set `worktree` or
     `workspace`. The fork does not get the published ports, the kit
-    volumes, and the secrets of the scope of this sandbox. The
-    `warnings` of the new sandbox name them.
+    volumes, and the secrets and the MCP servers of the scope of this
+    sandbox. The `warnings` of the new sandbox name them.
 
     The operation has the kind `sandbox.fork`, and it can be cancelled.
 
@@ -164,8 +164,8 @@ async def asyncio_detailed(
     In `direct` and `review` mode, the fork uses the same host folder as
     this sandbox. To give the fork its own files, set `worktree` or
     `workspace`. The fork does not get the published ports, the kit
-    volumes, and the secrets of the scope of this sandbox. The
-    `warnings` of the new sandbox name them.
+    volumes, and the secrets and the MCP servers of the scope of this
+    sandbox. The `warnings` of the new sandbox name them.
 
     The operation has the kind `sandbox.fork`, and it can be cancelled.
 
@@ -210,8 +210,8 @@ async def asyncio(
     In `direct` and `review` mode, the fork uses the same host folder as
     this sandbox. To give the fork its own files, set `worktree` or
     `workspace`. The fork does not get the published ports, the kit
-    volumes, and the secrets of the scope of this sandbox. The
-    `warnings` of the new sandbox name them.
+    volumes, and the secrets and the MCP servers of the scope of this
+    sandbox. The `warnings` of the new sandbox name them.
 
     The operation has the kind `sandbox.fork`, and it can be cancelled.
 

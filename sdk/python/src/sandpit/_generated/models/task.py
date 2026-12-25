@@ -51,6 +51,8 @@ class Task:
         active (bool): True while an attempt did not end.
         created_at (datetime.datetime):
         attempts (list[TaskAttempt]):
+        folder (str | Unset): The folder of the repository where the agent and the check run. Not set for the top
+            folder.
         check (str | Unset): The check command.
         parallel (int | Unset):
         timeout_s (int | Unset):
@@ -65,6 +67,7 @@ class Task:
     active: bool
     created_at: datetime.datetime
     attempts: list[TaskAttempt]
+    folder: str | Unset = UNSET
     check: str | Unset = UNSET
     parallel: int | Unset = UNSET
     timeout_s: int | Unset = UNSET
@@ -92,6 +95,8 @@ class Task:
             attempts_item = attempts_item_data.to_dict()
             attempts.append(attempts_item)
 
+        folder = self.folder
+
         check = self.check
 
         parallel = self.parallel
@@ -113,6 +118,8 @@ class Task:
                 "attempts": attempts,
             }
         )
+        if folder is not UNSET:
+            field_dict["folder"] = folder
         if check is not UNSET:
             field_dict["check"] = check
         if parallel is not UNSET:
@@ -150,6 +157,8 @@ class Task:
 
             attempts.append(attempts_item)
 
+        folder = d.pop("folder", UNSET)
+
         check = d.pop("check", UNSET)
 
         parallel = d.pop("parallel", UNSET)
@@ -166,6 +175,7 @@ class Task:
             active=active,
             created_at=created_at,
             attempts=attempts,
+            folder=folder,
             check=check,
             parallel=parallel,
             timeout_s=timeout_s,

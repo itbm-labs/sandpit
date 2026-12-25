@@ -27,6 +27,9 @@ class ReviewApplyResult:
         checkpoint (str | Unset): The ID of the checkpoint of the workspace that the daemon made
             before the apply (setting `checkpoints.before_apply`). A restore
             of it undoes the apply.
+        checkpoint_warning (str | Unset): Tells which changes a restore of the checkpoint does not undo, or
+            why the daemon could not make the checkpoint. Not set when a
+            restore undoes the complete apply.
     """
 
     items: list[ReviewApplyItem]
@@ -35,6 +38,7 @@ class ReviewApplyResult:
     refused: int
     conflicts: int
     checkpoint: str | Unset = UNSET
+    checkpoint_warning: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +57,8 @@ class ReviewApplyResult:
 
         checkpoint = self.checkpoint
 
+        checkpoint_warning = self.checkpoint_warning
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -66,6 +72,8 @@ class ReviewApplyResult:
         )
         if checkpoint is not UNSET:
             field_dict["checkpoint"] = checkpoint
+        if checkpoint_warning is not UNSET:
+            field_dict["checkpoint_warning"] = checkpoint_warning
 
         return field_dict
 
@@ -91,6 +99,8 @@ class ReviewApplyResult:
 
         checkpoint = d.pop("checkpoint", UNSET)
 
+        checkpoint_warning = d.pop("checkpoint_warning", UNSET)
+
         review_apply_result = cls(
             items=items,
             dry_run=dry_run,
@@ -98,6 +108,7 @@ class ReviewApplyResult:
             refused=refused,
             conflicts=conflicts,
             checkpoint=checkpoint,
+            checkpoint_warning=checkpoint_warning,
         )
 
         review_apply_result.additional_properties = d
