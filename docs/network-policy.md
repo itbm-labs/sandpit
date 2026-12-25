@@ -250,7 +250,8 @@ allow the tool with one command, and you do not have to find its hosts.
 - The policy file stores the name of the group. When a new version of
   Sandpit corrects the hosts of a group, your rule has the new hosts.
 - A group can only allow. To block one host of a group, add a deny rule for
-  the host. A deny rule always wins.
+  the host. A deny rule always wins. When you allow a group and a deny rule
+  blocks some of its hosts, the command shows these hosts.
 - A group does not permit uploads to a shared storage host. For example, the
   group `go` allows only downloads from its bucket on
   `storage.googleapis.com`.
@@ -309,7 +310,12 @@ port of the URL. An HTTP rule also uses its path:
 
 ```console
 $ sandpit policy allow http https://api.github.com/repos/ --method GET
+Added rule r-1a2b3c4d: allow http api.github.com:443 methods GET paths /repos/** (global).
+Only requests with the method GET and the path /repos/** can now go to api.github.com:443. The gateway blocks other requests, if no other http rule allows them. To allow more requests, add one more http rule.
 ```
+
+A path of a URL that ends with a slash is for all paths below it. A path with
+no slash at the end is for this path only.
 
 A new rule has an effect at once, also for connections that start later in
 a running sandbox. The daemon refuses a rule with the opposite decision for
@@ -433,7 +439,8 @@ rules:
 
 - When an `allow: http` rule applies to a host, each request to that host
   must match one `allow: http` rule. The gateway blocks other requests with
-  the rule ID `builtin:http-not-allowed`.
+  the rule ID `builtin:http-not-allowed`. This is also so when a network rule
+  or the preset allows the host.
 - A `deny: http` rule blocks the requests that it matches. Other requests to
   the host follow the other rules.
 - In `paths`, `*` matches one path segment and `**` matches all depths.

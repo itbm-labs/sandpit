@@ -105,7 +105,8 @@ func TestRuleWarnings(t *testing.T) {
 		{"the same port", network("", "part.example:22"), []string{"always wins"}},
 		{"a deny rule of another sandbox", network("sb", "other.example"), nil},
 		{"a deny rule of the template", network("sb", "tpl.example"), []string{"comes from the template"}},
-		{"a wildcard", network("", "*.blocked.example"), nil},
+		{"a wildcard", network("", "*.blocked.example"), []string{"denies *.blocked.example, and"}},
+		{"a wildcard that is only denied in part", network("", "**.blocked.example"), nil},
 		{"a loopback address", network("", "127.0.0.1:8080"), []string{"address of the sandbox itself", "host.sandpit.internal:8080"}},
 		{"http with no connection", http("", "api.unknown.example"),
 			[]string{"No rule allows connections to api.unknown.example", "sandpit policy allow network api.unknown.example"}},
@@ -160,6 +161,74 @@ func TestRuleWarningsOtherScope(t *testing.T) {
 	r = mustAdd(t, e, Rule{Action: Allow, Kind: KindHTTP, Hosts: []string{"api.scoped.example"}, Methods: []string{"GET"}, Sandbox: "sb2"})
 	if got := e.RuleWarnings(r); len(got) != 1 {
 		t.Errorf("warnings %q, want one", got)
+	}
+}
+
+// A group rule has a warning for each deny rule that blocks hosts of it. The
+// hosts are also the ones of which a group allows only downloads.
+func TestRuleWarningsGroup(t *testing.T) {
+	e := adviceEngine(t, Options{})
+	pw := mustAdd(t, e, Rule{Action: Deny, Kind: KindNetwork, Hosts: []string{"cdn.playwright.dev"}})
+	google := mustAdd(t, e, Rule{Action: Deny, Kind: KindNetwork, Hosts: []string{"**.googleapis.com"}, Sandbox: "sb"})
+	mustAdd(t, e, Rule{Action: Deny, Kind: KindHTTP, Hosts: []string{"playwright.download.prss.microsoft.com"}, Methods: []string{"POST"}})
+	mustAdd(t, e, Rule{Action: Deny, Kind: KindNetwork, Hosts: []string{"cdn.playwright.dev:22"}})
+	warnings := func(sandbox string, groups ...string) []string {
+		r := mustAdd(t, e, Rule{Action: Allow, Kind: KindGroup, Groups: groups, Sandbox: sandbox})
+		defer func() { _ = e.RemoveRule(r.ID) }()
+		return e.RuleWarnings(r)
+	}
+	got := warnings("", "playwright")
+	want := "Rule " + pw.ID + " denies these hosts of the group playwright, and a deny rule always wins: cdn.playwright.dev:443. To remove that rule, run: sandpit policy rm " + pw.ID
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("warnings %q, want %q", got, want)
+	}
+	if got := warnings("", "go"); len(got) != 0 {
+		t.Errorf("a deny rule of another scope: %q", got)
+	}
+	got = warnings("sb", "go", "playwright")
+	if all := strings.Join(got, "\n"); len(got) != 2 || !strings.Contains(all, "storage.googleapis.com:443") || !strings.Contains(all, "hosts of the groups,") || !strings.Contains(all, google.ID) {
+		t.Errorf("warnings of two groups: %q", got)
+	}
+	// A long list of hosts is cut.
+	all := mustAdd(t, e, Rule{Action: Deny, Kind: KindNetwork, Hosts: []string{"**"}, Sandbox: "all"})
+	got = warnings("all", "docs")
+	if len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), all.ID) || !strings.Contains(got[0], " more. ") || strings.Count(got[0], ":443") > maxWarningHosts {
+		t.Errorf("warnings with many hosts: %q", got)
+	}
+}
+
+func TestCoversAll(t *testing.T) {
+	for _, c := range []struct {
+		q, p string
+		want bool
+	}{
+		{"**", "**", true},
+		{"**", "*.a.example", true},
+		{"**:443", "*.a.example", false},
+		{"**.example.com", "**", false},
+		{"**.example.com", "**.example.com", true},
+		{"**.example.com", "*.example.com:443", true},
+		{"**.example.com", "**.a.example.com", true},
+		{"**.example.com", "**.badexample.com", false},
+		{"**.a.example.com", "**.example.com", false},
+		{"*.example.com", "*.example.com", true},
+		{"*.example.com", "**.example.com", false},
+		{"*.example.com", "*.a.example.com", false},
+		{"a.example.com", "*.example.com", false},
+		{"a.example.com", "a.example.com:443", true},
+		{"10.0.0.0/8", "**.example.com", false},
+	} {
+		q, err := ParsePattern(c.q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := ParsePattern(c.p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := coversAll(&q, &p); got != c.want {
+			t.Errorf("coversAll(%s, %s) = %v", c.q, c.p, got)
+		}
 	}
 }
 

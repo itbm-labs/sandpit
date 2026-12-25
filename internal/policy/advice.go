@@ -56,10 +56,10 @@ func CheckLoopbackHost(pattern string) error {
 
 // RuleWarnings returns the reasons why the allow rule r has no effect now,
 // or not the effect that the user expects. Each text is complete: it has the
-// command that corrects the problem. A deny rule and a group rule have no
-// warnings. r is a rule that AddRule returned.
+// command that corrects the problem. A deny rule has no warnings. r is a rule
+// that AddRule returned.
 func (e *Engine) RuleWarnings(r Rule) []string {
-	if r.Action != Allow || r.Kind == KindGroup {
+	if r.Action != Allow {
 		return nil
 	}
 	c, err := compileRule(r, "r-")
@@ -67,6 +67,9 @@ func (e *Engine) RuleWarnings(r Rule) []string {
 		return nil
 	}
 	st := e.impl.snapshot()
+	if c.Kind == KindGroup {
+		return st.groupWarnings(c)
+	}
 	var out []string
 	add := func(format string, args ...any) {
 		if len(out) < maxRuleWarnings {
@@ -93,6 +96,39 @@ func (e *Engine) RuleWarnings(r Rule) []string {
 	return out
 }
 
+// maxWarningHosts limits the hosts that the warning for a group rule names.
+const maxWarningHosts = 5
+
+// groupWarnings returns a warning for each deny rule that blocks hosts of the
+// group rule c, with these hosts.
+func (st *state) groupWarnings(c *cRule) []string {
+	var denies []*cRule
+	hosts := map[*cRule][]string{}
+	for i := range c.pats {
+		d := st.coveringDeny(c.Sandbox, &c.pats[i])
+		if d == nil {
+			continue
+		}
+		if hosts[d] == nil {
+			denies = append(denies, d)
+		}
+		hosts[d] = append(hosts[d], c.pats[i].Raw)
+	}
+	var out []string
+	for _, d := range denies[:min(len(denies), maxRuleWarnings)] {
+		h, more := hosts[d], ""
+		if n := len(h) - maxWarningHosts; n > 0 {
+			h, more = h[:maxWarningHosts], fmt.Sprintf(" and %d more", n)
+		}
+		of := "the group " + c.Groups[0]
+		if len(c.Groups) > 1 {
+			of = "the groups"
+		}
+		out = append(out, fmt.Sprintf("Rule %s denies these hosts of %s, and a deny rule always wins: %s%s. %s", d.ID, of, strings.Join(h, ", "), more, removeDeny(d)))
+	}
+	return out
+}
+
 // removeDeny tells how to remove the deny rule r.
 func removeDeny(r *cRule) string {
 	switch r.Source {
@@ -107,18 +143,15 @@ func removeDeny(r *cRule) string {
 }
 
 // coveringDeny returns a network deny rule that matches each destination of
-// the exact pattern p in the scope of the sandbox, or nil.
+// the pattern p in the scope of the sandbox, or nil.
 func (st *state) coveringDeny(sandbox string, p *Pattern) *cRule {
-	if p.Wildcard != "" {
-		return nil
-	}
 	var found *cRule
 	check := func(r *cRule) bool {
 		if r.Action != Deny || r.Kind != KindNetwork {
 			return true
 		}
 		for i := range r.pats {
-			if covers(&r.pats[i], p) {
+			if coversAll(&r.pats[i], p) {
 				found = r
 				return false
 			}
@@ -134,6 +167,26 @@ func (st *state) coveringDeny(sandbox string, p *Pattern) *cRule {
 		}
 	}
 	return found
+}
+
+// coversAll tells if the pattern q matches each destination that the pattern
+// p matches. p can have a wildcard.
+func coversAll(q, p *Pattern) bool {
+	if p.Wildcard == "" {
+		return covers(q, p)
+	}
+	if q.Port != 0 && q.Port != p.Port {
+		return false
+	}
+	switch q.Wildcard {
+	case wildAll:
+		return true
+	case wildDeep:
+		return p.Wildcard != wildAll && strings.HasSuffix(strings.TrimLeft(p.Host, "*"), q.Host[2:])
+	case wildOne:
+		return p.Wildcard == wildOne && p.Host == q.Host
+	}
+	return false
 }
 
 // mayReach tells if a network allow rule can match a destination of the

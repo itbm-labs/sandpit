@@ -784,7 +784,8 @@ allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
 with spaces or commas.
 
 You can give a URL in place of a host. The rule then has the host and the
-port of the URL. The path of the URL is the path of an http rule.
+port of the URL. The path of the URL is the path of an http rule. A path that
+ends with / is for all paths below it.
 
 A group rule allows the hosts of common tools, for example playwright or
 rust. "sandpit policy groups" lists the groups and their hosts.
@@ -913,7 +914,8 @@ allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
 with spaces or commas.
 
 You can give a URL in place of a host. The rule then has the host and the
-port of the URL. The path of the URL is the path of an http rule.
+port of the URL. The path of the URL is the path of an http rule. A path that
+ends with / is for all paths below it.
 
 Options:
 

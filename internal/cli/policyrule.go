@@ -31,7 +31,8 @@ allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
 with spaces or commas.
 
 You can give a URL in place of a host. The rule then has the host and the
-port of the URL. The path of the URL is the path of an http rule.`,
+port of the URL. The path of the URL is the path of an http rule. A path that
+ends with / is for all paths below it.`,
 		Example: fmt.Sprintf(`  sandpit policy %[1]s network api.stripe.com --sandbox claude-my-app
   sandpit policy %[1]s network 10.1.2.3:22,192.168.50.0/24:5432
   sandpit policy %[1]s http api.github.com --method GET --path '/repos/**'`, verb),
@@ -134,8 +135,11 @@ rust. "sandpit policy groups" lists the groups and their hosts.`
 		if err != nil {
 			return err
 		}
-		if kind == api.Group {
+		switch {
+		case kind == api.Group:
 			a.groupNotes(cmd, c, names)
+		case kind == api.Http && allow && (r.Existed == nil || !*r.Existed) && len(strs(r.Warnings)) == 0:
+			a.narrowNote(*r)
 		}
 		for _, w := range strs(r.Warnings) {
 			a.warnf("%s", oneLine(w))
@@ -147,6 +151,24 @@ rust. "sandpit policy groups" lists the groups and their hosts.`
 	cmd.Flags().StringArrayVar(&methods, "method", nil, "HTTP method, for http rules (repeatable)")
 	cmd.Flags().StringArrayVar(&paths, "path", nil, "HTTP path pattern, for http rules; * is one segment, ** is any depth (repeatable)")
 	return cmd
+}
+
+// narrowNote tells what a new http allow rule stops: a request to its hosts
+// that no http rule allows, also when a network rule or the preset allows the
+// host.
+func (a *app) narrowNote(r api.PolicyRule) {
+	var only []string
+	if m := strs(r.Methods); len(m) > 0 {
+		only = append(only, "the method "+strings.Join(m, " or "))
+	}
+	if p := strs(r.Paths); len(p) > 0 {
+		only = append(only, "the path "+strings.Join(p, " or "))
+	}
+	if len(only) == 0 {
+		return // The rule allows all requests.
+	}
+	a.infof("%s", clean(fmt.Sprintf("Only requests with %s can now go to %s. The gateway blocks other requests, if no other http rule allows them. To allow more requests, add one more http rule.",
+		strings.Join(only, " and "), strings.Join(r.Hosts, ", "))))
 }
 
 // ruleHosts returns what the rule names: the hosts, or the names of the
@@ -245,7 +267,7 @@ func urlTarget(s string) (host, path string, err error) {
 }
 
 // ruleTargets returns the hosts of a new rule, and the path of a URL for an
-// http rule. A rule has each of its paths on each of its hosts, so a URL
+// http rule. A path that ends with a slash is for all paths below it. A rule has each of its paths on each of its hosts, so a URL
 // with a path must be the only target of an http rule.
 func (a *app) ruleTargets(kind api.RuleKind, verb string, args []string) (hosts, paths []string, err error) {
 	for _, s := range args {
@@ -260,6 +282,10 @@ func (a *app) ruleTargets(kind api.RuleKind, verb string, args []string) (hosts,
 		hosts = append(hosts, host)
 		if path == "" || path == "/" {
 			continue
+		}
+		if strings.HasSuffix(path, "/") {
+			// A path rule for /repos/ matches this path only.
+			path += "**"
 		}
 		if kind == api.Http {
 			if !slices.Contains(paths, path) {

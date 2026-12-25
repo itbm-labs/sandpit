@@ -23,9 +23,13 @@ func TestPolicyRuleURL(t *testing.T) {
 		{[]string{"allow", "network", "postgres://me:hunter2@db.example.com/app"}, "db.example.com:5432", "", "sandpit policy allow http db.example.com:5432 --path /app"},
 		{[]string{"allow", "network", "https://[2001:db8::1]/"}, "[2001:db8::1]:443", "", ""},
 		{[]string{"deny", "network", "HTTPS://api.example.com/x"}, "api.example.com:443", "", "use in its place an http rule: sandpit policy deny http api.example.com:443 --path /x"},
-		{[]string{"allow", "http", "https://api.example.com/v1/x?token=hunter2#a", "--method", "get"}, "api.example.com:443", "/v1/x", ""},
-		{[]string{"allow", "http", "https://api.example.com/v1/x", "--path", "/v1/**"}, "api.example.com:443", "/v1/**", ""},
+		{[]string{"allow", "http", "https://api.example.com/v1/x?token=hunter2#a", "--method", "get"}, "api.example.com:443", "/v1/x", "Only requests with the method GET and the path /v1/x can now go to api.example.com:443. "},
+		{[]string{"allow", "http", "https://api.example.com/v1/x", "--path", "/v1/**"}, "api.example.com:443", "/v1/**", "the path /v1/** can now go to"},
 		{[]string{"allow", "http", "https://a.example/", "https://b.example"}, "a.example:443 b.example:443", "", ""},
+		// A path that ends with a slash is for all paths below it.
+		{[]string{"allow", "http", "https://api.example.com/repos/", "--method", "GET"}, "api.example.com:443", "/repos/**", "the method GET and the path /repos/** can now go to"},
+		{[]string{"deny", "http", "https://api.example.com/admin/"}, "api.example.com:443", "/admin/**", ""},
+		{[]string{"allow", "network", "https://api.example.com/v1/"}, "api.example.com:443", "", "sandpit policy allow http api.example.com:443 --path '/v1/**'"},
 	} {
 		h.mustRun(0, append([]string{"policy"}, tt.args...)...)
 		var got api.PolicyRuleCreate
@@ -98,6 +102,12 @@ func TestPolicyRuleExistedAndWarnings(t *testing.T) {
 	h.mustRun(0, "policy", "ls", "-q")
 	if h.out() != "r-0001\n" {
 		t.Errorf("rules %q", h.out())
+	}
+	// A warning tells that the rule has no effect. The note about the requests
+	// that it blocks would tell the opposite.
+	h.mustRun(0, "policy", "allow", "http", "b.example", "--method", "GET")
+	if strings.Contains(h.errs(), "Only requests") {
+		t.Errorf("stderr %q", h.errs())
 	}
 }
 
