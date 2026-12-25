@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
@@ -654,10 +655,47 @@ func TestHelperLocked(t *testing.T) {
 	}
 	out := &syncBuffer{}
 	h := newHelper(te.cfg, slog.New(slog.NewTextHandler(out, nil)), out, te.hv, func(string) error { return nil }, runOptions{})
-	if code := h.run(); code != 1 || !strings.Contains(out.String(), vmmconf.ErrLocked.Error()) {
+	if code := h.run(); code != 1 || !strings.Contains(out.String(), (&vmmconf.LockedError{PID: os.Getpid()}).Error()) {
 		t.Errorf("a second helper: code %d, log:\n%s", code, out.String())
 	}
 	if after, err := os.ReadFile(pid); err != nil || string(after) != string(before) {
 		t.Errorf("helper.pid after the second helper: %q, %v; want %q", after, err, before)
+	}
+}
+
+// TestHelperPowerOff checks that a guest that powers off never looks like
+// a helper that lost its runtime files: the driver sees a running helper, or
+// no helper, also while the process of the helper still needs time to end.
+func TestHelperPowerOff(t *testing.T) {
+	te := newTestEnv(t)
+	te.start()
+	te.session()
+	// The process of the helper is the test process, so it never ends.
+	search := helperproc.Search{RuntimeDir: te.cfg.RuntimeDir, DataDir: te.cfg.DataDir, RunOf: func(pid int) string {
+		if pid != os.Getpid() {
+			return ""
+		}
+		return te.cfg.RuntimeDir
+	}}
+	if h, err := search.Find(); err != nil || h.PID != os.Getpid() || h.Lost {
+		t.Fatalf("the helper that runs: %+v, %v", h, err)
+	}
+	te.hv.machine().finish(nil)
+	var code int
+	for ended := false; !ended; {
+		select {
+		case code = <-te.code:
+			ended = true
+		default:
+		}
+		if h, _ := search.Find(); h.Lost {
+			t.Fatalf("the helper looks lost: %+v\n%s", h, te.out.String())
+		}
+	}
+	if h, err := search.Find(); h.PID != 0 || err == nil {
+		t.Errorf("the helper that ended: %+v, %v", h, err)
+	}
+	if code != 0 {
+		t.Errorf("code %d:\n%s", code, te.out.String())
 	}
 }

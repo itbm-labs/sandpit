@@ -21,6 +21,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // Guest values.
@@ -353,11 +354,24 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	if ctx.Err() != nil {
 		return asError(ctx.Err(), CodeUnavailable)
 	}
+	if xerr := lockedError(sb.Name, err); xerr != nil {
+		return xerr
+	}
 	hint := "See the helper log: " + filepath.Join(m.paths.SandboxRuntimeDir(sb.ID), "vmm.log")
 	if errors.Is(err, context.DeadlineExceeded) {
 		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
 	}
 	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
+}
+
+// lockedError returns the error for a disk that another process still uses
+// (vmmconf.LockedError), or nil when err is another error.
+func lockedError(name string, err error) *Error {
+	var locked *vmmconf.LockedError
+	if !errors.As(err, &locked) {
+		return nil
+	}
+	return newError(CodeConflict, locked.Hint(), "sandbox %s: %s", name, locked.Error())
 }
 
 // checkDisk refuses a start when the disk of the sandbox uses more than its
@@ -892,6 +906,10 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	m.kitRemoved(e)
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
+			if xerr := lockedError(sb.Name, err); xerr != nil {
+				m.setState(e, StateError, xerr.Message)
+				return nil, xerr
+			}
 			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 		}
 	}

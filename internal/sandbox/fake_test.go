@@ -58,6 +58,10 @@ type fakeDriver struct {
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
 	// running.
 	stopErrs int
+	// removeErr is the error of Remove, when it is not nil.
+	removeErr error
+	// stopBlock makes Stop wait until it is closed.
+	stopBlock chan struct{}
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
@@ -73,6 +77,7 @@ type fakeDriver struct {
 type fakeBox struct {
 	running   bool
 	lost      bool // the runtime files are gone
+	ending    bool // the next Status finds no files, and the one after it no process
 	startedAt time.Time
 	guest     *fakeGuest
 	sessions  []*helperproto.Session
@@ -156,6 +161,12 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 
 func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) error {
 	d.mu.Lock()
+	block := d.stopBlock
+	d.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.stops = append(d.stops, id)
 	d.stopTimeouts = append(d.stopTimeouts, timeout)
@@ -217,6 +228,9 @@ func (d *fakeDriver) Remove(_ context.Context, id string) error {
 	if b := d.boxes[id]; b != nil && b.running {
 		return errors.New("still runs")
 	}
+	if d.removeErr != nil {
+		return d.removeErr
+	}
 	d.removes = append(d.removes, id)
 	delete(d.boxes, id)
 	return nil
@@ -229,7 +243,11 @@ func (d *fakeDriver) Status(_ context.Context, id string) (backend.Status, error
 	if b == nil || !b.running {
 		return backend.Status{State: backend.StateStopped}, nil
 	}
-	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt, Unreachable: b.lost}, nil
+	st := backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt, Unreachable: b.lost || b.ending}
+	if b.ending {
+		b.running = false
+	}
+	return st, nil
 }
 
 func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) {
@@ -237,7 +255,7 @@ func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	b := d.boxes[id]
-	if b == nil || !b.running {
+	if b == nil || !b.running || b.lost {
 		return nil, backend.ErrNotRunning
 	}
 	c1, c2 := net.Pipe()
@@ -301,7 +319,7 @@ func (d *fakeDriver) DialGuest(_ context.Context, id string) (net.Conn, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	b := d.boxes[id]
-	if b == nil || !b.running {
+	if b == nil || !b.running || b.lost {
 		return nil, backend.ErrNotRunning
 	}
 	c1, c2 := net.Pipe()

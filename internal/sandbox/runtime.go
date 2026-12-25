@@ -394,6 +394,7 @@ func (rt *runtime) stop(grace time.Duration) {
 func (rt *runtime) helperLoop() {
 	m := rt.m
 	backoff := m.backoffMin
+	lost := false // the helper was unreachable at the last look
 	for {
 		if rt.ctx.Err() != nil {
 			return
@@ -403,13 +404,18 @@ func (rt *runtime) helperLoop() {
 			return
 		}
 		if served {
-			backoff = m.backoffMin
+			backoff, lost = m.backoffMin, false
 		}
 		st, err := rt.drv.Status(rt.ctx, rt.id)
 		if rt.ctx.Err() != nil {
 			return
 		}
-		if err == nil && (st.State != backend.StateRunning || st.Unreachable) {
+		// A helper that ends removes its files shortly before its process
+		// ends. If its lock file still names it (DataLock.Clear failed), it
+		// looks unreachable then. So an unreachable helper gets a second
+		// look after the wait.
+		unreachable := err == nil && st.State == backend.StateRunning && st.Unreachable
+		if err == nil && st.State != backend.StateRunning || unreachable && lost {
 			msg := "the sandbox stopped"
 			switch {
 			case st.Unreachable:
@@ -421,6 +427,7 @@ func (rt *runtime) helperLoop() {
 			m.goBackground(func() { m.runtimeEnded(rt.e, rt, msg) })
 			return
 		}
+		lost = unreachable
 		select {
 		case <-rt.ctx.Done():
 			return

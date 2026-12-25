@@ -316,7 +316,13 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	} else {
 		m.gw = dropGateway{}
 	}
-	for _, d := range []string{opts.Paths.ConfigDir, opts.Paths.DataDir, opts.Paths.StateDir, opts.Paths.RuntimeDir} {
+	folders := []string{opts.Paths.ConfigDir, opts.Paths.DataDir, opts.Paths.StateDir, opts.Paths.RuntimeDir}
+	for _, d := range opts.Paths.Earlier {
+		if _, err := os.Lstat(d); err == nil {
+			folders = append(folders, d)
+		}
+	}
+	for _, d := range folders {
 		if d == "" {
 			continue
 		}
@@ -478,8 +484,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 		return
 	}
-	if m.stopUnreachable(ctx, drv, sb, st) {
-		st = backend.Status{State: backend.StateStopped}
+	if st.State == backend.StateRunning && st.Unreachable && sb.State != StateCreating {
+		m.recoverUnreachable(e, drv, sb)
+		return
 	}
 	state, msg, startedAt := sb.State, sb.Error, sb.StartedAt
 	reconnect, unguarded := false, false
@@ -552,6 +559,50 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// A clone that the last daemon did not finish.
 		m.resumeClone(e)
 	}
+}
+
+// recoverUnreachable stops the helper of a loaded sandbox that runs with no
+// runtime files. A stop can take some seconds, so it runs in the
+// background: the API of the daemon must answer soon after the start, also
+// when many sandboxes are in this state. The sandbox has the state stopping
+// until then. The state file keeps the state sb, so that the next daemon
+// does the same if this one stops first.
+func (m *manager) recoverUnreachable(e *entry, drv backend.Driver, sb *Sandbox) {
+	m.mu.Lock()
+	e.sb.State, e.sb.Error = StateStopping, ""
+	m.mu.Unlock()
+	m.goBackground(func() {
+		if err := lockEntry(m.ctx, e); err != nil {
+			return
+		}
+		defer unlockEntry(e)
+		// Another operation, for example a start, can have the sandbox now.
+		m.mu.Lock()
+		done := e.gone || e.rt != nil || e.sb.State != StateStopping
+		m.mu.Unlock()
+		if done {
+			return
+		}
+		state, msg, startedAt := StateStopped, "", time.Time{}
+		ran := sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping
+		if !ran {
+			state, msg, startedAt = sb.State, sb.Error, sb.StartedAt
+		}
+		if st, err := drv.Status(m.ctx, sb.ID); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(m.ctx, drv, sb, st) {
+			if m.ctx.Err() != nil {
+				return
+			}
+			state, startedAt = StateError, time.Time{}
+			msg = "another program removed the runtime files of the sandbox, and its helper did not stop; try again: sandpit stop " + sb.Name
+		}
+		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = state, msg, startedAt })
+		if ran && state == StateStopped {
+			// As in recover: no daemon watched the Git directories.
+			m.kitAutoRestart(e, sb.Name, sb.State)
+			sb, _ := m.snapshot(e)
+			m.restoreAfterOutage(sb)
+		}
+	})
 }
 
 // stopUnreachable stops a helper that runs with no runtime files (see

@@ -5,7 +5,6 @@ package helperproc
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -260,34 +259,4 @@ func FuzzCleanLogTail(f *testing.F) {
 			}
 		}
 	})
-}
-
-func TestFindHelper(t *testing.T) {
-	dir := t.TempDir()
-	run, lock := filepath.Join(dir, "helper.pid"), filepath.Join(dir, "helper.lock")
-	alive := func(pids ...int) func(int) bool {
-		return func(pid int) bool { return slices.Contains(pids, pid) }
-	}
-	if pid, _, err := FindHelper(alive(10), run, lock); pid != 0 || err == nil {
-		t.Errorf("no files: %d, %v", pid, err)
-	}
-	if err := os.WriteFile(lock, []byte("10\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The system removed the runtime folder.
-	if pid, at, err := FindHelper(alive(10), run, lock); pid != 10 || at.IsZero() || err != nil {
-		t.Errorf("only the lock: %d, %v, %v", pid, at, err)
-	}
-	if pid, _, err := FindHelper(alive(), run, lock); pid != 0 || err != nil {
-		t.Errorf("a helper that stopped: %d, %v", pid, err)
-	}
-	if err := os.WriteFile(run, []byte("20\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if pid, _, err := FindHelper(alive(10, 20), run, lock); pid != 20 || err != nil {
-		t.Errorf("the PID file: %d, %v", pid, err)
-	}
-	if pid, _, err := FindHelper(alive(10), run, lock); pid != 10 || err != nil {
-		t.Errorf("an old PID file: %d, %v", pid, err)
-	}
 }

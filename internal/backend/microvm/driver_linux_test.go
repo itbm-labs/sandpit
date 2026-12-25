@@ -67,10 +67,10 @@ func testDriver(t *testing.T) *driver {
 // shortTimeouts makes the timeouts of the driver short for a test.
 func shortTimeouts(t *testing.T) {
 	t.Helper()
-	old := []time.Duration{startTimeout, powerOffTimeout, killTimeout, buildStopTimeout}
-	startTimeout, powerOffTimeout, killTimeout, buildStopTimeout = 10*time.Second, 2*time.Second, 5*time.Second, 2*time.Second
+	old := []time.Duration{startTimeout, powerOffTimeout, killTimeout, buildStopTimeout, unlockTimeout}
+	startTimeout, powerOffTimeout, killTimeout, buildStopTimeout, unlockTimeout = 10*time.Second, 2*time.Second, 5*time.Second, 2*time.Second, 100*time.Millisecond
 	t.Cleanup(func() {
-		startTimeout, powerOffTimeout, killTimeout, buildStopTimeout = old[0], old[1], old[2], old[3]
+		startTimeout, powerOffTimeout, killTimeout, buildStopTimeout, unlockTimeout = old[0], old[1], old[2], old[3], old[4]
 	})
 }
 
@@ -799,6 +799,144 @@ func TestLostRuntimeFolder(t *testing.T) {
 	}
 	if got, _ := d.Status(ctx, testID); got.State != backend.StateStopped {
 		t.Errorf("Status after Stop = %+v", got)
+	}
+}
+
+// TestOtherRuntimeFolder checks a daemon that has another runtime folder
+// than the daemon that started the helper: the default folder of macOS
+// changed, or XDG_RUNTIME_DIR did. The new daemon uses the helper that runs,
+// and it never starts a second one on the same disk.
+func TestOtherRuntimeFolder(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		env  []string
+		// earlier tells that the old folder is the default folder of an
+		// earlier version. A helper of that version has no lock.
+		earlier bool
+		// open lets other users write to the old folder.
+		open bool
+	}{
+		{name: "another XDG_RUNTIME_DIR"},
+		{name: "earlier version", env: []string{envFakeNoLock + "=1"}, earlier: true},
+		{name: "folder that is not safe", open: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			shortTimeouts(t)
+			setMode(t, modeSandbox, tt.env...)
+			d := testDriver(t)
+			killLeftover(t, d)
+			spec := testSpec(t, d)
+			ctx := t.Context()
+			if err := d.Start(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+			st, _ := d.Status(ctx, testID)
+
+			opts := d.opts
+			opts.Paths.RuntimeDir = filepath.Join(filepath.Dir(opts.Paths.RuntimeDir), "run2")
+			if tt.earlier {
+				opts.Paths.Earlier = []string{d.opts.Paths.RuntimeDir}
+			}
+			if tt.open {
+				if err := os.Chmod(d.opts.Paths.RuntimeDir, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d2, err := newDriver(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := d2.Status(ctx, testID)
+			if err != nil || got.State != backend.StateRunning || got.HelperPID != st.HelperPID || got.Unreachable != tt.open {
+				t.Fatalf("Status = %+v, %v; want the helper %d", got, err, st.HelperPID)
+			}
+			spec2 := *spec
+			_, spec2.RuntimeDir, _ = d2.dirs(testID)
+			if err := d2.Start(ctx, &spec2); err == nil {
+				t.Error("a second helper started for the same disk")
+			}
+			if err := d2.Remove(ctx, testID); err == nil {
+				t.Error("Remove deleted the disk of a running VM")
+			}
+			if _, err := os.Stat(filepath.Join(spec.DataDir, diskFile)); err != nil {
+				t.Fatal(err)
+			}
+			for name, dial := range map[string]func(context.Context, string) (net.Conn, error){"DialHelper": d2.DialHelper, "DialGuest": d2.DialGuest} {
+				conn, err := dial(ctx, testID)
+				if err == nil {
+					conn.Close()
+				}
+				if (err != nil) != tt.open {
+					t.Errorf("%s: %v", name, err)
+				}
+			}
+			if err := d2.Stop(ctx, testID, time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if isHelper(st.HelperPID, filepath.Join(spec.RuntimeDir, vmmconf.ConfigFile)) {
+				t.Errorf("the helper %d still runs after Stop", st.HelperPID)
+			}
+			if got, _ := d2.Status(ctx, testID); got.State != backend.StateStopped {
+				t.Errorf("Status after Stop = %+v", got)
+			}
+			// The next start uses the new folder.
+			if err := d2.Start(ctx, &spec2); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := d2.Status(ctx, testID); got.State != backend.StateRunning || got.Unreachable {
+				t.Errorf("Status after the next start = %+v", got)
+			}
+			if err := d2.Stop(ctx, testID, time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if err := d2.Remove(ctx, testID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(spec.RuntimeDir); tt.earlier && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("Remove leaves the earlier runtime folder: %v", err)
+			}
+		})
+	}
+}
+
+// TestLockedDisk checks that the driver does not touch the files of a
+// sandbox while a process that it does not know has the lock.
+func TestLockedDisk(t *testing.T) {
+	shortTimeouts(t)
+	setMode(t, modeSandbox)
+	d := testDriver(t)
+	killLeftover(t, d)
+	spec := testSpec(t, d)
+	ctx := t.Context()
+	if err := d.Prepare(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := vmmconf.LockData(spec.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	var locked *vmmconf.LockedError
+	if err := d.Start(ctx, spec); !errors.As(err, &locked) || locked.PID != os.Getpid() {
+		t.Errorf("Start = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.DataDir, vmmconf.GuestFilesDir, "vm.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Start changed the boot share: %v", err)
+	}
+	if err := d.Remove(ctx, testID); !errors.As(err, &locked) {
+		t.Errorf("Remove = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(spec.DataDir, diskFile)); err != nil {
+		t.Errorf("Remove deleted the disk: %v", err)
+	}
+	// The other process ends while Start waits.
+	unlockTimeout = 10 * time.Second
+	time.AfterFunc(100*time.Millisecond, func() { lock.Close() })
+	if err := d.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Stop(ctx, testID, time.Second); err != nil {
+		t.Fatal(err)
 	}
 }
 

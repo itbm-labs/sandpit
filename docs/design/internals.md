@@ -355,12 +355,28 @@ the runsc state in the same way.
 One helper owns the disk of a sandbox. At start, the helper takes a `flock`
 on `helper.lock` in the data folder and writes its process ID to it
 (`vmmconf.LockData`); a second helper waits for 3 seconds, and then it
-stops. The runtime folder can go away while a sandbox runs, for example when
-the system cleans `/tmp`. The driver then finds the process ID in
-`helper.lock` (`helperproc.FindHelper`) and sets `Status.Unreachable`. The
-sockets are gone too, so no new daemon can connect to that helper. The
-manager stops it, and the next start works
-(`stopUnreachable`).
+stops. When a helper ends by itself, it clears the process ID first and then
+removes `helper.pid`. On a file system with no `flock`, the helper logs a
+warning and runs with the process ID only. Before a start or a removal, the
+driver waits until no process has the lock (`vmmconf.WaitUnlocked`). When
+the lock stays, the error `vmmconf.LockedError` names the process.
+
+The driver finds the running helper with `helperproc.Search`. It reads
+`helper.pid`, `helper.lock` and the PID files in the runtime folders of
+earlier versions (`paths.Paths.Earlier`), and compares each process ID with
+the command line of the process. There are two special cases:
+
+- The helper has another runtime folder than the daemon, because
+  `XDG_RUNTIME_DIR` changed or because an update changed the default
+  folder. The driver reads the folder from the command line of the helper
+  and uses the sockets there. The sandbox keeps running. The driver does not
+  use a folder that another user can change.
+- The runtime files are gone, for example because the system cleaned
+  `/tmp`. The driver sets `Status.Unreachable`. The sockets are gone too, so
+  no new daemon can connect to that helper. The manager stops it, and the
+  next start works (`stopUnreachable`). At the start of the daemon, this
+  occurs in the background (`recoverUnreachable`): the API does not wait for
+  it.
 
 ## Names and scopes
 

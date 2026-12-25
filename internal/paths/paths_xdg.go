@@ -31,13 +31,28 @@ func defaultPaths() (Paths, error) {
 			// folder that systemd-logind makes for the user is the one
 			// that the systemd user service of the daemon uses.
 			p.RuntimeDir = filepath.Join(d, "sandpit")
-		} else if d := macRuntimeDir(home); runtime.GOOS == "darwin" && d != "" {
-			p.RuntimeDir = d
+		} else if d := macRuntimeDir(home); isMac && d != "" {
+			p.RuntimeDir, p.Earlier = d, tempRuntimeDirs()
 		} else {
-			p.RuntimeDir = filepath.Join(os.TempDir(), fmt.Sprintf("sandpit-%d", os.Getuid()))
+			p.RuntimeDir = tempRuntimeDirs()[0]
 		}
 	}
 	return p, nil
+}
+
+// isMac tells that macRuntimeDir is the default. Tests change it.
+var isMac = runtime.GOOS == "darwin"
+
+// tempRuntimeDirs returns the runtime folders in the temporary folder: in
+// $TMPDIR, and in /tmp, which a login with no TMPDIR uses. They were the
+// default on macOS before macRuntimeDir.
+func tempRuntimeDirs() []string {
+	name := fmt.Sprintf("sandpit-%d", os.Getuid())
+	dirs := []string{filepath.Join(os.TempDir(), name)}
+	if d := filepath.Join("/tmp", name); d != dirs[0] {
+		dirs = append(dirs, d)
+	}
+	return dirs
 }
 
 // userRuntimeBase is the folder of the per-user runtime folders of

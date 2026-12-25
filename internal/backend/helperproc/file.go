@@ -5,8 +5,6 @@ package helperproc
 import (
 	"errors"
 	"io"
-	"io/fs"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -39,42 +37,6 @@ func ReadPIDFile(p string) (int, time.Time, error) {
 	}
 	pid, err := parsePID(data)
 	return pid, fi.ModTime(), err
-}
-
-// FindHelper finds the running helper of a sandbox from the PID files of
-// it: helper.pid in the runtime folder, then the lock in the data folder
-// (vmmconf.LockData). The system can remove the runtime folder while the
-// helper runs. alive tells if a PID is the helper of the sandbox: a PID
-// file can be old, and another program can have the PID now. FindHelper
-// returns the PID and the time of the file, or 0 when no helper runs. It
-// returns an error when it can read none of the files.
-func FindHelper(alive func(pid int) bool, files ...string) (int, time.Time, error) {
-	var first error
-	read := false
-	for _, p := range files {
-		pid, at, err := ReadPIDFile(p)
-		if err != nil {
-			if first == nil {
-				first = err
-			}
-			continue
-		}
-		read = true
-		if alive(pid) {
-			return pid, at, nil
-		}
-	}
-	if !read {
-		return 0, time.Time{}, first
-	}
-	return 0, time.Time{}, nil
-}
-
-// Lost tells if the runtime files of a running helper are gone: its PID
-// file pidFile is not in the runtime folder.
-func Lost(pidFile string) bool {
-	_, err := os.Lstat(pidFile)
-	return errors.Is(err, fs.ErrNotExist)
 }
 
 // parsePID reads a PID file: a decimal number and an optional new line.

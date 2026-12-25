@@ -60,6 +60,10 @@ type Paths struct {
 	DataDir    string `json:"data"`
 	StateDir   string `json:"state"`
 	RuntimeDir string `json:"runtime"`
+	// Earlier are the default runtime folders of earlier versions of
+	// Sandpit, when the default changed. A daemon or a sandbox that
+	// started before an update still uses them.
+	Earlier []string `json:"-"`
 }
 
 // Default returns the folders for the current user. It does not make them.
@@ -180,6 +184,16 @@ func (p Paths) SandboxDataDir(id string) string { return filepath.Join(p.Sandbox
 // SandboxRuntimeDir holds the sockets and the runtime files of one sandbox.
 func (p Paths) SandboxRuntimeDir(id string) string {
 	return filepath.Join(p.RuntimeDir, "sb", id)
+}
+
+// EarlierSandboxRuntimeDirs are the folders of SandboxRuntimeDir in the
+// runtime folders of earlier versions (Earlier).
+func (p Paths) EarlierSandboxRuntimeDirs(id string) []string {
+	var out []string
+	for _, d := range p.Earlier {
+		out = append(out, Paths{RuntimeDir: d}.SandboxRuntimeDir(id))
+	}
+	return out
 }
 
 // AuditLog is the network decision log, one JSON record on each line.

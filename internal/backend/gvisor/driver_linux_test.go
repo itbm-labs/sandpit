@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -176,6 +177,109 @@ func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	}
 	if _, err := os.Lstat(run); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Remove left the runtime folder: %v", err)
+	}
+}
+
+// TestHelperOfOtherRuntimeFolder checks that the driver finds a helper that
+// a daemon with another runtime folder started, connects to it and stops it.
+func TestHelperOfOtherRuntimeFolder(t *testing.T) {
+	d := testDriver(t)
+	base, err := os.MkdirTemp("", "gv") // a short path, for the socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	data, _, err := d.dirs(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := paths.Paths{RuntimeDir: base}.SandboxRuntimeDir(testID)
+	for _, p := range []string{data, old} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Args = []string{"sandpit-vmm", "gvisor", "--config", filepath.Join(old, vmmconf.ConfigFile)}
+	cmd.Env = append(os.Environ(), "GVISOR_TEST_SLEEP=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waited) }()
+	defer func() { _ = cmd.Process.Kill(); <-waited }()
+	pid := cmd.Process.Pid
+	for _, p := range []string{filepath.Join(old, vmmconf.PIDFile), filepath.Join(data, vmmconf.LockFile)} {
+		if err := os.WriteFile(p, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(old, vmmconf.GuestPIDs), []byte("77\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(old, vmmconf.SocketFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	ctx := t.Context()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := d.Status(ctx, testID)
+		if st.State == backend.StateRunning {
+			if st.HelperPID != pid || st.GuestPID != 77 || st.Unreachable {
+				t.Fatalf("Status = %+v", st)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Status does not find the helper: %+v, %v", st, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	conn, err := d.DialHelper(ctx, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if err := d.Remove(ctx, testID); err == nil {
+		t.Error("Remove of a running sandbox worked")
+	}
+	ln.Close() // Stop then kills the helper at once.
+	if err := d.Stop(ctx, testID, 100*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the helper still runs after Stop")
+	}
+	if _, err := os.Lstat(filepath.Join(old, vmmconf.PIDFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Stop left the PID file: %v", err)
+	}
+	if st, _ := d.Status(ctx, testID); st.State != backend.StateStopped {
+		t.Errorf("Status after Stop = %+v", st)
+	}
+	// A process that holds the lock keeps the disk.
+	lock, err := vmmconf.LockData(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWait := unlockTimeout
+	unlockTimeout = 0
+	t.Cleanup(func() { unlockTimeout = oldWait })
+	if err := d.Remove(ctx, testID); !errors.Is(err, vmmconf.ErrLocked) {
+		t.Errorf("Remove of a locked sandbox = %v", err)
+	}
+	lock.Close()
+	if err := d.Remove(ctx, testID); err != nil {
+		t.Fatal(err)
 	}
 }
 
