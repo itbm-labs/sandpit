@@ -399,7 +399,7 @@ func (s *store) runKit(ctx context.Context, r kits.Ref, key string, c *call) {
 
 func (s *store) doPullKit(ctx context.Context, r kits.Ref, emit func(string)) (*Template, error) {
 	emit("pulling kit " + r.Image)
-	st, err := fetchKit(ctx, r)
+	st, err := s.fetchKit(ctx, r)
 	if err != nil {
 		return nil, kitPullError(r, err)
 	}
@@ -660,40 +660,44 @@ func (o oneKit) Stored(context.Context, string) (*kits.Stored, error) {
 // fetchKit reads the image index or the manifest of the kit r, for this
 // host, from its registry or its OCI layout. The Blob function of the
 // result reads the other blobs from the same place. It reads no layer.
-func fetchKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
+func (s *store) fetchKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 	switch r.Kind {
 	case kits.RefLayout:
 		return kits.NewLayoutSource().Stored(ctx, r.Image)
 	case kits.RefRegistry:
-		return fetchRegistryKit(ctx, r)
+		return s.fetchRegistryKit(ctx, r)
 	}
 	return nil, &kits.Error{Reason: kits.ReasonInvalid, Message: fmt.Sprintf("the kit %q is not a registry or OCI layout reference", r.Raw)}
 }
 
-// remoteOptions are the options of each registry call of a kit pull. The
-// host Docker credential helpers give the credentials, as for a template.
-func remoteOptions(ctx context.Context) []remote.Option {
-	return []remote.Option{
+// remoteOptions are the options of each registry call of a pull. The host
+// Docker credential helpers give the credentials.
+func (s *store) remoteOptions(ctx context.Context) []remote.Option {
+	opts := []remote.Option{
 		remote.WithContext(ctx),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
 		remote.WithUserAgent("sandpit"),
 	}
+	if s.transport != nil {
+		opts = append(opts, remote.WithTransport(s.transport))
+	}
+	return opts
 }
 
 // fetchRegistryKit reads the image index or the manifest of a registry
 // kit. For an image index, it also reads the manifest for linux and the
 // architecture of this host.
-func fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
+func (s *store) fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 	nref, err := name.ParseReference(r.Image)
 	if err != nil {
 		return nil, &kits.Error{Reason: kits.ReasonInvalid, Message: fmt.Sprintf("the kit reference %q is not valid", r.Raw)}
 	}
 	// A HEAD gives the size first, so that a large manifest is refused
 	// before it is read. Some registries do not answer HEAD.
-	if hd, err := remote.Head(nref, remoteOptions(ctx)...); err == nil && hd.Size > kits.MaxManifestBytes {
+	if hd, err := remote.Head(nref, s.remoteOptions(ctx)...); err == nil && hd.Size > kits.MaxManifestBytes {
 		return nil, &kits.Error{Reason: kits.ReasonTooLarge, Message: fmt.Sprintf("the manifest is %d bytes; the limit is %d", hd.Size, kits.MaxManifestBytes)}
 	}
-	desc, err := remote.Get(nref, remoteOptions(ctx)...)
+	desc, err := remote.Get(nref, s.remoteOptions(ctx)...)
 	if err != nil {
 		return nil, err
 	}
@@ -703,7 +707,7 @@ func fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 	repo := nref.Context()
 	st := &kits.Stored{Digest: digest.Digest(desc.Digest.String()), Image: r.Image}
 	st.Blob = func(ctx context.Context, d digest.Digest) (io.ReadCloser, error) {
-		l, err := remote.Layer(repo.Digest(d.String()), remoteOptions(ctx)...)
+		l, err := remote.Layer(repo.Digest(d.String()), s.remoteOptions(ctx)...)
 		if err != nil {
 			return nil, err
 		}
@@ -724,7 +728,7 @@ func fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 		if child.Size < 0 || child.Size > kits.MaxManifestBytes {
 			return nil, &kits.Error{Reason: kits.ReasonTooLarge, Message: fmt.Sprintf("the manifest is %d bytes; the limit is %d", child.Size, kits.MaxManifestBytes)}
 		}
-		cdesc, err := remote.Get(repo.Digest(child.Digest.String()), remoteOptions(ctx)...)
+		cdesc, err := remote.Get(repo.Digest(child.Digest.String()), s.remoteOptions(ctx)...)
 		if err != nil {
 			return nil, err
 		}
@@ -919,7 +923,7 @@ func (k *KitSource) Stored(ctx context.Context, ref string) (*kits.Stored, error
 		if !k.o.Remote {
 			return nil, fmt.Errorf("%w: the kit %s is not on the host", ErrNotFound, r.Image)
 		}
-		st, err := fetchKit(ctx, r)
+		st, err := k.s.fetchKit(ctx, r)
 		if err != nil {
 			return nil, kitPullError(r, err)
 		}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,6 +62,9 @@ type store struct {
 	rootfsPath string
 	disksPath  string
 	u          Unpacker
+	// transport is the HTTP transport of the registry pulls, or nil. Only
+	// SetTransport writes it, before the first pull.
+	transport http.RoundTripper
 
 	// blobMu protects the blobs and root file systems: a pull and
 	// EnsureRootfs hold it for reading while they write, Remove and GC

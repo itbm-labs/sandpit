@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/x509"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -102,4 +104,45 @@ func TestBadProxySettingsStopStart(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "upstream_proxy") {
 		t.Errorf("err %v", err)
 	}
+}
+
+// TestRegistryTransport checks the proxy of the pulls of templates: the proxy
+// of the settings, but not for a loopback registry and the hosts of NO_PROXY.
+func TestRegistryTransport(t *testing.T) {
+	setProxyEnv(t, "http://env-proxy:8080", "")
+	t.Setenv("NO_PROXY", "registry.corp")
+	var s config.Settings
+	settings := func() config.Settings { return s }
+	proxy, err := upstreamProxy(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	tr := registryTransport(settings, proxy, roots).(*http.Transport)
+	if tr.TLSClientConfig.RootCAs != roots {
+		t.Error("the transport does not use the roots of the gateway")
+	}
+	check := func(want string, urls ...string) {
+		t.Helper()
+		for _, x := range urls {
+			r, err := http.NewRequest(http.MethodGet, x, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if u, err := tr.Proxy(r); err != nil {
+				t.Errorf("%s: %v", x, err)
+			} else if u != nil {
+				got = u.String()
+			}
+			if got != want {
+				t.Errorf("%s: proxy %q, want %q", x, got, want)
+			}
+		}
+	}
+	check("http://env-proxy:8080", "https://index.docker.io/v2/")
+	// A change of the settings applies to the next request.
+	s.Network.UpstreamProxy = "http://user:pw@proxy.corp:3128"
+	check("http://user:pw@proxy.corp:3128", "https://index.docker.io/v2/", "http://registry.example.com/v2/")
+	check("", "http://localhost:5000/v2/", "http://127.0.0.1:5000/v2/", "https://registry.corp/v2/")
 }

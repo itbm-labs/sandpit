@@ -42,6 +42,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -182,6 +183,11 @@ func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
 // old template stays, with no reference, until GC or PruneDangling. inUse
 // must not call the Store.
 func (s *Store) SetInUse(inUse func(digest string) bool) { s.impl.setInUse(inUse) }
+
+// SetTransport sets the HTTP transport of the pulls of templates and kits
+// from a registry. With none, a pull uses the proxy of the environment and
+// the certificates of the system. Call it before the first pull.
+func (s *Store) SetTransport(rt http.RoundTripper) { s.impl.transport = rt }
 
 // NormaliseRef returns the normalised form of a template reference, for
 // example "docker.io/library/ubuntu:latest" for "ubuntu", and

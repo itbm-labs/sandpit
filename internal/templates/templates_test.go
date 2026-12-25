@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -381,6 +382,46 @@ func push(t *testing.T, ref string, img v1.Image) {
 	}
 	if err := remote.Write(r, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// rewriteHost sends each request to the host of a test registry, as a proxy
+// does. It keeps the hosts of the requests.
+type rewriteHost struct {
+	to string
+
+	mu    sync.Mutex
+	hosts map[string]int
+}
+
+func (h *rewriteHost) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.mu.Lock()
+	h.hosts[r.URL.Host]++
+	h.mu.Unlock()
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = "http", h.to
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestTransport checks that each registry call of a pull uses the transport
+// of the store.
+func TestTransport(t *testing.T) {
+	s, _, _ := openStore(t)
+	host := testRegistry(t)
+	push(t, host+"/test/img:1", testImage(t, runtime.GOARCH, nil, nil))
+	tr := &rewriteHost{to: host, hosts: map[string]int{}}
+	s.SetTransport(tr)
+	if _, err := s.Pull(context.Background(), "registry.example.com/test/img:1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := tr.hosts["registry.example.com"]; n < 3 || len(tr.hosts) != 1 {
+		t.Errorf("requests: %v", tr.hosts)
+	}
+	// The image is no kit, so only the requests matter here.
+	tr.hosts = map[string]int{}
+	_, _ = s.PullKit(context.Background(), "registry.example.com/test/img:1", nil)
+	if n := tr.hosts["registry.example.com"]; n < 2 || len(tr.hosts) != 1 {
+		t.Errorf("requests of a kit: %v", tr.hosts)
 	}
 }
 

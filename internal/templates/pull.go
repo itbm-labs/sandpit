@@ -136,7 +136,7 @@ func (s *store) run(ctx context.Context, src source, key string, opts PullOption
 
 func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit func(string)) (*Template, error) {
 	emit("pulling " + src.norm)
-	img, err := src.image(ctx)
+	img, err := src.image(s.remoteOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
 	}

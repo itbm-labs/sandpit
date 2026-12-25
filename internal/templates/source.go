@@ -1,7 +1,6 @@
 package templates
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
@@ -162,8 +160,8 @@ func cleanAbs(p string) (string, error) {
 }
 
 // image resolves the source to one image for linux and the host
-// architecture.
-func (src source) image(ctx context.Context) (v1.Image, error) {
+// architecture. opts are the options of the registry calls.
+func (src source) image(opts ...remote.Option) (v1.Image, error) {
 	switch src.kind {
 	case kindLayout:
 		return layoutImage(src.path, src.tag)
@@ -174,11 +172,7 @@ func (src source) image(ctx context.Context) (v1.Image, error) {
 		}
 		return img, nil
 	default:
-		return remote.Image(src.ref,
-			remote.WithContext(ctx),
-			remote.WithAuthFromKeychain(authn.DefaultKeychain),
-			remote.WithPlatform(platform()),
-			remote.WithUserAgent("sandpit"))
+		return remote.Image(src.ref, append(opts, remote.WithPlatform(platform()))...)
 	}
 }
 

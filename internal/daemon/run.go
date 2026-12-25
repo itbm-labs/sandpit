@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	registry "github.com/google/go-containerregistry/pkg/v1/remote"
 	"golang.org/x/net/http/httpproxy"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
@@ -395,6 +396,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, err
 	}
+	tmpl.SetTransport(registryTransport(d.live.Get, proxy, roots))
 	// One registry of the published ports for the manager and the
 	// gateway. The manager reserves the host addresses, and the gateway
 	// refuses guest connections to them, so that there is no route
@@ -875,6 +877,26 @@ func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *
 	tr.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
 	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 	return &http.Client{Transport: tr}
+}
+
+// registryTransport returns the HTTP transport of the pulls of templates and
+// kits. It uses the upstream proxy and the upstream roots of the gateway, so
+// that a pull works where the gateway works. The proxy of the settings has
+// no list of exceptions, so the pulls use NO_PROXY of the daemon with it. A
+// registry on the loopback address never uses a proxy.
+func registryTransport(settings func() config.Settings, proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) http.RoundTripper {
+	tr := registry.DefaultTransport.(*http.Transport).Clone()
+	noProxy := httpproxy.FromEnvironment().NoProxy
+	tr.Proxy = func(r *http.Request) (*url.URL, error) {
+		s := settings().Network.UpstreamProxy
+		if s == "" {
+			return proxy(r.URL)
+		}
+		c := httpproxy.Config{HTTPProxy: s, HTTPSProxy: s, NoProxy: noProxy}
+		return c.ProxyFunc()(r.URL)
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return tr
 }
 
 // errNoSandboxManager tells that the OAuth manager needs the sandbox

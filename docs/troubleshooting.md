@@ -506,11 +506,20 @@ log then has a warning, and `sandpit inspect` shows `resource-limits` in
 2. For a private registry, log in with your usual tool, for example
    `docker login registry.example.com`. The daemon uses the Docker
    credential helpers and `~/.docker/config.json` of the host.
-3. Behind a company proxy, set `HTTPS_PROXY` and `NO_PROXY` for the
-   daemon. See
+3. Behind a company proxy, make sure that the daemon knows the proxy. A
+   service of your user does not get `HTTPS_PROXY` of your shell. Run
+   `sandpit setup` in a shell that has this variable, or set the proxy
+   yourself:
+
+   ```console
+   $ sandpit settings set network.upstream_proxy http://proxy.example.com:3128
+   ```
+
+   The pulls and the traffic of the sandboxes then use this proxy. If the
+   proxy signs the TLS connections with its own CA, also set
+   `network.upstream_ca_file` and restart the daemon. For a list of hosts
+   that need no proxy, see
    [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment).
-   The sandbox traffic also uses this proxy, or the proxy in
-   `network.upstream_proxy` of `settings.yaml`.
 4. The host must resolve each name that a sandbox sends to the proxy.
    The daemon refuses a name that the host cannot resolve, because it must
    check the addresses of the name first.
