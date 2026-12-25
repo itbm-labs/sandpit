@@ -152,10 +152,10 @@ func (b block) hint() string {
 		return "See \"sandpit policy log\" for the details.\n"
 	case ruleID == policy.RuleApprovalTimeout || ruleID == policy.RuleApprovalLimit:
 		return "To answer an approval, run \"sandpit approvals\" on the host, then send the request\n" +
-			"again. To allow this host with no question, run on the host:\n\n" + b.allowNetwork()
+			"again. To allow this host with no question, run on the host:\n\n" + b.allowNetwork() + b.allowGroup()
 	case ruleID == "" || ruleID == policy.RulePresetDefault || ruleID == policy.RuleApprovalDenied ||
 		ruleID == policy.RuleKitDefaultDeny || strings.HasPrefix(ruleID, policy.RuleHookPrefix):
-		return "To allow this host, run on the host:\n\n" + b.allowNetwork()
+		return "To allow this host, run on the host:\n\n" + b.allowNetwork() + b.allowGroup()
 	case ruleID == policy.RuleKitHTTPOnly:
 		return "The kits of the sandbox allow only some HTTP requests to this host. See \"sandpit\n" +
 			"policy log\" for the details.\n"
@@ -190,6 +190,18 @@ func (b block) privateHint() string {
 // allowNetwork is the command that allows the host and the port.
 func (b block) allowNetwork() string {
 	return "  sandpit policy allow network " + b.hostArg() + b.scope() + "\n"
+}
+
+// allowGroup names the group with the host, and gives the command that
+// allows the group. It is empty when no group has the host.
+func (b block) allowGroup() string {
+	names := policy.GroupsFor(b.host, b.port, b.path)
+	if len(names) == 0 {
+		return ""
+	}
+	g, _ := policy.GroupByName(names[0])
+	return "\nThe group " + g.Name + " has this host (" + g.Description + "). To allow all\n" +
+		"hosts of the group, run on the host:\n\n  sandpit policy allow group " + g.Name + b.scope() + "\n"
 }
 
 // allowHTTP is the command that allows the method and the path.

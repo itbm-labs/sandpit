@@ -316,7 +316,7 @@ func TestEngineTemplateRules(t *testing.T) {
 func TestEnginePresetAndReload(t *testing.T) {
 	e := newTestEngine(t, "default: balanced\nrules:\n  - {allow: network, hosts: [a.example], id: a}\n", Options{})
 	path := e.impl.opts.Path
-	if e.Preset() != PresetBalanced || e.PresetVersion() != "4" {
+	if e.Preset() != PresetBalanced || e.PresetVersion() != "5" {
 		t.Fatalf("preset %s %s", e.Preset(), e.PresetVersion())
 	}
 	if err := e.SetPreset("strict"); !errors.Is(err, ErrInvalid) {

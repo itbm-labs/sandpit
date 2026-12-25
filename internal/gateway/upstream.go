@@ -332,14 +332,15 @@ func (t *UpstreamTransport) decide(ctx context.Context, req policy.Request) poli
 
 // implicitDefault tells if an ImplicitAllow can replace the decision: no
 // rule matched the destination, so the decision is the default of the
-// preset (a deny or an "ask") or the default deny of the kits of the
-// sandbox. Each other decision stays: an explicit rule, a decision hook,
-// the organisation policy, or a built-in block.
+// preset (a deny or an "ask"), the default deny of the kits of the sandbox,
+// or the deny of a request that a group or the preset does not have among
+// the downloads of a host. Each other decision stays: an explicit rule, a
+// decision hook, the organisation policy, or a built-in block.
 func implicitDefault(d policy.Decision) bool {
 	if d.Action == policy.Allow || d.Explicit {
 		return false
 	}
-	return d.RuleID == policy.RulePresetDefault || d.RuleID == policy.RuleKitDefaultDeny
+	return d.RuleID == policy.RulePresetDefault || d.RuleID == policy.RuleKitDefaultDeny || d.RuleID == policy.RuleHTTPNarrowed
 }
 
 // implicitDecision is the decision for a request that the ImplicitAllow of
@@ -357,7 +358,7 @@ func (t *UpstreamTransport) implicitDecision(req policy.Request, ruleID string) 
 	if lit := literal(req.Host); lit.IsValid() {
 		req.IP = lit
 	}
-	return narrowImplicit(t.g.opts.Policy.Rules(t.sb.Name, true), req, d)
+	return narrowImplicit(t.g.opts.Policy.HostRules(t.sb.Name), req, d)
 }
 
 // narrowImplicit applies the HTTP allow rules of the host to an implicit
@@ -401,7 +402,7 @@ func (t *UpstreamTransport) onceDecision(req policy.Request, ask policy.Decision
 	} else {
 		req.IP = netip.Addr{}
 	}
-	return narrowOnce(t.g.opts.Policy.Rules(t.sb.Name, true), req, d)
+	return narrowOnce(t.g.opts.Policy.HostRules(t.sb.Name), req, d)
 }
 
 func (t *UpstreamTransport) onceAllowed(key string) bool {

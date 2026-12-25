@@ -148,7 +148,7 @@ func (f *flow) onceDecision(req policy.Request, ask policy.Decision) policy.Deci
 		// name apply when the gateway resolves it (see decideAddrs).
 		req.IP = netip.Addr{}
 	}
-	return narrowOnce(f.g.opts.Policy.Rules(f.sb.Name, true), req, d)
+	return narrowOnce(f.g.opts.Policy.HostRules(f.sb.Name), req, d)
 }
 
 // audit writes a record of the flow, with the rate limit of the sandbox.

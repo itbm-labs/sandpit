@@ -363,7 +363,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		}
 		if policy.IsPrivate(a) {
 			if rules == nil {
-				rules = g.opts.Policy.Rules(sb.Name, true)
+				rules = g.opts.Policy.HostRules(sb.Name)
 			}
 			if !ipRuleAllows(rules, a) {
 				blocked = a
@@ -522,7 +522,7 @@ func (g *gw) dnsRuleID(sandbox, name string, allowed bool) string {
 			}
 		}
 	}
-	for _, r := range g.opts.Policy.Rules(sandbox, true) {
+	for _, r := range g.opts.Policy.HostRules(sandbox) {
 		if r.Kind != policy.KindNetwork {
 			continue
 		}

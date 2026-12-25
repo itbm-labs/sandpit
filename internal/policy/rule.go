@@ -63,6 +63,13 @@ type cRule struct {
 	paths []pathGlob
 	// explicitID tells if the ID is not the computed ID.
 	explicitID bool
+	// parts are the rules of a group rule (see groups.go). The engine
+	// decides with them.
+	parts []*cRule
+	// parent is the group rule of a part, and group is the name of its
+	// group.
+	parent *cRule
+	group  string
 }
 
 // invalidf returns an error that wraps ErrInvalid.
@@ -87,9 +94,9 @@ func compile(r Rule, idPrefix string, org bool) (*cRule, error) {
 		return nil, fmt.Errorf(`the decision must be "allow" or "deny", not %q`, c.Action)
 	}
 	switch c.Kind {
-	case KindNetwork, KindHTTP:
+	case KindNetwork, KindHTTP, KindGroup:
 	default:
-		return nil, fmt.Errorf(`the kind must be "network" or "http", not %q`, c.Kind)
+		return nil, fmt.Errorf(`the kind must be "network", "http" or "group", not %q`, c.Kind)
 	}
 	if c.Source == "" {
 		c.Source = SourceUser
@@ -133,6 +140,12 @@ func compile(r Rule, idPrefix string, org bool) (*cRule, error) {
 		}
 	}
 
+	if c.Kind == KindGroup {
+		return compileGroups(c, idPrefix)
+	}
+	if len(c.Groups) > 0 {
+		return nil, fmt.Errorf("groups are only for group rules, for example allow: group")
+	}
 	if len(c.Hosts) == 0 {
 		return nil, fmt.Errorf("a rule needs at least one host")
 	}
@@ -225,18 +238,26 @@ func compile(r Rule, idPrefix string, org bool) (*cRule, error) {
 		b.WriteString(c.KitPhase.String())
 	}
 	c.canon = b.String()
+	if err := c.setID(idPrefix); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// setID gives the rule its computed ID when it has none, and checks the ID
+// that it has. The caller set canon.
+func (c *cRule) setID(idPrefix string) error {
 	sum := sha256.Sum256([]byte(c.canon))
 	computed := idPrefix + hex.EncodeToString(sum[:4])
-
 	if c.ID == "" {
 		c.ID = computed
 	} else if c.Source != SourcePreset {
 		if err := validateRuleID(c.ID); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	c.explicitID = c.ID != computed
-	return c, nil
+	return nil
 }
 
 // validateRuleID checks an ID that a user gives.
@@ -287,6 +308,7 @@ func validateSandboxName(s string) error {
 // cloneRule returns a deep copy of r.
 func cloneRule(r Rule) Rule {
 	r.Hosts = slices.Clone(r.Hosts)
+	r.Groups = slices.Clone(r.Groups)
 	r.Methods = slices.Clone(r.Methods)
 	r.Paths = slices.Clone(r.Paths)
 	return r

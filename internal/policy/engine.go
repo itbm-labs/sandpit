@@ -223,7 +223,7 @@ func (e *engine) addRule(r Rule) (Rule, error) {
 	if err != nil {
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if c.Action == Allow {
+	if c.Action == Allow && c.Kind != KindGroup {
 		for i := range c.pats {
 			if p := &c.pats[i]; p.aliasNoPort() {
 				return Rule{}, fmt.Errorf("%w: %s is another name of %s and needs a port, for example %s:8080", ErrInvalid, p.Host, netconf.HostName, p.Host)

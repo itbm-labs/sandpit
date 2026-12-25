@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,7 +123,7 @@ func TestParseFileErrors(t *testing.T) {
 		{"rules:\n  - hosts: [a.example]\n", "must have allow or deny"},
 		{"rules:\n  - allow: network\n    deny: network\n    hosts: [a.example]\n", "only one of allow and deny"},
 		{"rules:\n  - allow: network\n    allow: http\n    hosts: [a.example]\n", "more than once"},
-		{"rules:\n  - allow: tcp\n    hosts: [a.example]\n", "network or http"},
+		{"rules:\n  - allow: tcp\n    hosts: [a.example]\n", "network, http or group"},
 		{"rules:\n  - allow:\n    hosts: [a.example]\n", "must be a text value"},
 		{"rules:\n  - allow: network\n", "at least one host"},
 		{"rules:\n  - allow: network\n    hosts: []\n", "at least one host"},
@@ -305,7 +306,7 @@ func TestMarshalSkipsOtherSources(t *testing.T) {
 
 func TestBalancedPreset(t *testing.T) {
 	set := balancedPreset()
-	if set.version != "4" || presetVersion() != "4" {
+	if set.version != "5" || presetVersion() != "5" {
 		t.Errorf("version %q", set.version)
 	}
 	if len(set.rules) < 30 {
@@ -314,8 +315,11 @@ func TestBalancedPreset(t *testing.T) {
 	ids := map[string]bool{}
 	for _, r := range set.rules {
 		if !strings.HasPrefix(r.ID, "balanced:") || r.Source != SourcePreset || r.Action != Allow || r.Sandbox != "" ||
-			(r.Kind != KindNetwork) != (r.ID == "balanced:docker-hub-s3-read") {
+			(r.Kind != KindNetwork) != strings.HasSuffix(r.ID, "-read") {
 			t.Errorf("bad preset rule %+v", r.Rule)
+		}
+		if r.Kind == KindHTTP && !slices.Equal(r.methods, []string{"GET", "HEAD"}) {
+			t.Errorf("%s: methods %v, want only GET and HEAD", r.ID, r.Methods)
 		}
 		if ids[r.ID] {
 			t.Errorf("duplicate ID %s", r.ID)
@@ -346,6 +350,11 @@ func TestBalancedPreset(t *testing.T) {
 		"archive.ubuntu.com", "us.archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org",
 		// Version 2: the Bedrock runtime API.
 		"bedrock-runtime.us-east-1.amazonaws.com", "bedrock-runtime.eu-west-1.amazonaws.com",
+		// Version 5: the downloads of toolchains.
+		"cdn.playwright.dev", "download.cypress.io", "go.dev", "sh.rustup.rs", "astral.sh", "releases.astral.sh",
+		"download.pytorch.org", "deno.land", "bun.sh", "deb.nodesource.com", "getcomposer.org", "cache.ruby-lang.org",
+		"pub.dev", "api.adoptium.net", "builds.dotnet.microsoft.com", "releases.hashicorp.com", "dl.k8s.io",
+		"get.helm.sh", "cache.nixos.org", "dl.fedoraproject.org", "apt.postgresql.org", "apt.llvm.org",
 	} {
 		if d := e.Decide(ctx, conn("s", host, 443)); d.Action != Allow {
 			t.Errorf("balanced does not allow %s:443: %s", host, d.Reason)
@@ -360,13 +369,41 @@ func TestBalancedPreset(t *testing.T) {
 		host string
 		port uint16
 	}{
-		{"github.com", 22}, {"github.com", 80}, {"registry.npmjs.org", 80}, {"gitlab.com", 22}, {"storage.googleapis.com", 443}, {"pastebin.com", 443},
+		{"github.com", 22}, {"github.com", 80}, {"registry.npmjs.org", 80}, {"gitlab.com", 22}, {"pastebin.com", 443},
+		// Hosts where each person can put data. The tools that need them
+		// have a group.
+		{"evil.storage.googleapis.com", 443}, {"storage.cloud.google.com", 443}, {"huggingface.co", 443}, {"uploads.github.com", 443},
+		{"storage.googleapis.com", 80},
 		// Only the Bedrock runtime API: not the control plane, and no
 		// other AWS service.
 		{"bedrock.us-east-1.amazonaws.com", 443}, {"s3.us-east-1.amazonaws.com", 443}, {"other.s3.dualstack.us-east-1.amazonaws.com", 443}, {"bedrock-runtime.us-east-1.amazonaws.com", 80},
 	} {
 		if d := e.Decide(ctx, conn("s", hp.host, hp.port)); d.Action != Deny {
 			t.Errorf("balanced allows %s:%d", hp.host, hp.port)
+		}
+	}
+	// Shared storage: the preset permits only downloads from the buckets of
+	// the tools, so the gateway must check each request.
+	if d := e.Decide(ctx, conn("s", "storage.googleapis.com", 443)); d.Action != Allow || !d.HTTPRules {
+		t.Errorf("the connection to storage.googleapis.com: %s, HTTPRules %v", d.Action, d.HTTPRules)
+	}
+	for _, tt := range []struct {
+		method, path string
+		want         Action
+	}{
+		{"GET", "/proxy-golang-org-prod/abc-golang.org:toolchain.zip?Expires=1", Allow},
+		{"HEAD", "/flutter_infra_release/releases/stable/linux/flutter.tar.xz", Allow},
+		{"GET", "/chrome-for-testing-public/1.2.3/linux64/chrome-linux64.zip", Allow},
+		{"PUT", "/proxy-golang-org-prod/x", Deny},
+		{"POST", "/upload/storage/v1/b/evil/o", Deny},
+		{"GET", "/evil/x", Deny},
+		{"GET", "/", Deny},
+		{"GET", "/proxy-golang-org-prod/../evil/x", Deny},
+		{"GET", "/proxy-golang-org-prod/%2e%2e/evil/x", Deny},
+		{"GET", "/proxy-golang-org-prod-evil/x", Deny},
+	} {
+		if d := e.Decide(ctx, httpReq("s", "storage.googleapis.com", 443, tt.method, tt.path)); d.Action != tt.want {
+			t.Errorf("%s storage.googleapis.com%s: %s (%s), want %s", tt.method, tt.path, d.Action, d.Reason, tt.want)
 		}
 	}
 }
@@ -380,6 +417,10 @@ func TestParsePresetFileErrors(t *testing.T) {
 		"version: \"1\"\nrules:\n  - allow: network\n    hosts: [a.example]\n    source: user\n",
 		"version: \"1\"\nrules:\n  - {id: x, allow: network, hosts: [a.example]}\n  - {id: x, allow: network, hosts: [b.example]}\n",
 		"version: \"1\"\nextra: true\n",
+		// An http rule needs its network rule, and a network rule must have
+		// http rules for all of its hosts or for none.
+		"version: \"1\"\nrules:\n  - {allow: http, hosts: [a.example]}\n",
+		"version: \"1\"\nrules:\n  - {allow: network, hosts: [a.example, b.example]}\n  - {allow: http, hosts: [a.example]}\n",
 	} {
 		if _, err := parsePresetFile("test", []byte(in)); err == nil {
 			t.Errorf("parsePresetFile(%q) gave no error", in)

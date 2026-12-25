@@ -99,7 +99,7 @@ func (g *gw) proxyMayResolve(sb *Sandbox, host string, port uint16, approved boo
 		return false, "If only the proxy can resolve names in your network, set network.upstream_proxy_resolves to true in settings.yaml."
 	}
 	named := approved
-	for _, r := range g.opts.Policy.Rules(sb.Name, true) {
+	for _, r := range g.opts.Policy.HostRules(sb.Name) {
 		if r.Kind != policy.KindNetwork {
 			continue
 		}

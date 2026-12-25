@@ -15,6 +15,8 @@
 //	    hosts: ["api.github.com"]
 //	    methods: [GET]
 //	    sandbox: my-sandbox
+//	  - allow: group               # the hosts of common tools
+//	    groups: [playwright, rust]
 //
 // The engine evaluates rules in this sequence:
 //
@@ -29,6 +31,9 @@
 //  3. The private address block, unless an IP or CIDR rule allows the address.
 //  4. Network allow rules. HTTP rules can then narrow an allowed host to some
 //     methods and paths. They cannot open a host that no network rule allows.
+//     A group and the preset can allow only some downloads from a shared
+//     storage host; such a bounded rule never narrows the access that
+//     another network rule gives (see groups.go).
 //     For an allow that the gateway dials by name (not ByAddress), only the
 //     HTTP rules of the name apply here: the gateway applies the rules of
 //     the addresses that it dials with DecideAddrs.
@@ -66,6 +71,9 @@ type Kind string
 const (
 	KindNetwork Kind = "network"
 	KindHTTP    Kind = "http"
+	// KindGroup is a rule that allows the hosts of named groups. See
+	// groups.go.
+	KindGroup Kind = "group"
 )
 
 // Action is a decision.
@@ -226,8 +234,11 @@ type Rule struct {
 	ID     string `json:"id"`
 	Action Action `json:"decision"`
 	Kind   Kind   `json:"kind"`
-	// Hosts are host patterns. See ParsePattern.
+	// Hosts are host patterns. See ParsePattern. For KindGroup, the engine
+	// sets them to the hosts of the groups.
 	Hosts []string `json:"hosts"`
+	// Groups are the names of groups, for KindGroup only. See Groups.
+	Groups []string `json:"groups,omitempty"`
 	// Methods are HTTP methods, for KindHTTP only. Empty or "ANY" means all.
 	Methods []string `json:"methods,omitempty"`
 	// Paths are HTTP path patterns that start with "/", for KindHTTP only.
@@ -241,6 +252,11 @@ type Rule struct {
 	// KitPhase is the kit phase of a rule with SourceKit, and
 	// KitPhaseNone for each other rule.
 	KitPhase KitPhase `json:"kit_phase,omitempty"`
+	// Bounded marks an allow rule of a group or of a preset for a host of
+	// which only some HTTP requests are allowed. Such a rule never narrows
+	// the access that another rule gives (see groups.go). Only the engine
+	// sets it.
+	Bounded bool `json:"-"`
 }
 
 // File is the policy file. Its YAML form is the format in the package
@@ -308,6 +324,9 @@ type Decision struct {
 	// name. The proxy must then dial that address, and not the addresses of
 	// the host name.
 	ByAddress bool
+	// bounded is true for an allow that a bounded network rule made. The
+	// HTTP rules for the host name then already allowed the request.
+	bounded bool
 }
 
 // DecisionHook is called when no explicit rule matches, before approvals
