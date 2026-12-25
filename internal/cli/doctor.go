@@ -937,6 +937,11 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			d.Hint = "Stop that process. Then start the daemon with: sandpit daemon start"
 			return []check{d, a.checkSSHAgent(ctx, nil)}
 		}
+		var long *sandpitError
+		if a.isLocal(cl) && errors.As(a.checkRuntimeDir(), &long) {
+			d.Status, d.Message, d.Hint = checkFail, clean(long.msg), long.hint
+			return []check{d, a.checkSSHAgent(ctx, nil)}
+		}
 		switch state {
 		case daemonMissing:
 			d.Status, d.Message, d.Hint = checkWarn, "does not run: no process listens at "+cl.Socket(), "Start the daemon with: sandpit daemon start"

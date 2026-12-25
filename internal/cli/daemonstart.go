@@ -128,6 +128,21 @@ func (a *app) isLocal(c *client.Client) bool {
 	return err == nil && sameSocket(c.Socket(), p.Socket())
 }
 
+// checkRuntimeDir returns an error when the path of the runtime folder is too
+// long for the socket of the daemon and for the sockets of the sandboxes. The
+// system tells only "invalid argument" for such a socket.
+func (a *app) checkRuntimeDir() error {
+	p, err := a.d.Paths()
+	if err != nil {
+		return err
+	}
+	var long *paths.LongDirError
+	if errors.As(p.CheckRuntimeDirLength(), &long) {
+		return &sandpitError{msg: long.Error(), hint: long.Hint()}
+	}
+	return nil
+}
+
 // readyLocal prepares the local daemon for a command that needs it: it
 // starts a daemon that does not run, it returns an error for a daemon that
 // does not answer, and it tells if the daemon has another version. It does
@@ -137,6 +152,11 @@ func (a *app) readyLocal(ctx context.Context, c *client.Client) error {
 		return nil
 	}
 	st, _ := probeDaemon(ctx, c, answerWait)
+	if st != daemonRuns {
+		if err := a.checkRuntimeDir(); err != nil {
+			return err
+		}
+	}
 	switch st {
 	case daemonRuns:
 		a.checkVersion(ctx, c)
@@ -197,9 +217,8 @@ func (a *app) startDaemon(ctx context.Context, c *client.Client, wait time.Durat
 	if err != nil {
 		return err
 	}
-	var long *paths.LongDirError
-	if err := p.CheckRuntimeDirLength(); errors.As(err, &long) {
-		return &sandpitError{msg: long.Error(), hint: long.Hint()}
+	if err := a.checkRuntimeDir(); err != nil {
+		return err
 	}
 	if err := paths.MakeDir(p.StateDir); err != nil {
 		return &sandpitError{msg: err.Error()}

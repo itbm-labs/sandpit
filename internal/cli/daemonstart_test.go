@@ -350,9 +350,17 @@ func TestDaemonStartLongRuntimeDir(t *testing.T) {
 	h.paths.RuntimeDir = "/tmp/" + strings.Repeat("r", 100)
 	h.env["SANDPIT_HOST"] = "unix://" + h.paths.Socket()
 	h.probes = newFakeHost(t).probes(t)
-	h.mustRun(125, "daemon", "start")
-	if !strings.Contains(h.errs(), "is too long") || !strings.Contains(h.errs(), "Hint: Set SANDPIT_RUNTIME_DIR") {
-		t.Errorf("stderr %q", h.errs())
+	const hint = "Set SANDPIT_RUNTIME_DIR to a folder with a shorter path"
+	// The start of the daemon and the commands that need it.
+	for _, args := range [][]string{{"daemon", "start"}, {"ls"}, {"stop", "box"}} {
+		h.mustRun(125, args...)
+		if !strings.Contains(h.errs(), "is too long") || !strings.Contains(h.errs(), "Hint: "+hint) || strings.Contains(h.errs(), "invalid argument") {
+			t.Errorf("%q: stderr %q", args, h.errs())
+		}
+	}
+	h.run("doctor")
+	if out := h.out(); !strings.Contains(out, "is too long") || !strings.Contains(out, hint) || strings.Contains(out, "invalid argument") {
+		t.Errorf("doctor: %q", out)
 	}
 }
 
