@@ -87,6 +87,8 @@ type Options struct {
 	Remote RemoteAccess
 	// KitGrants holds the kit grants.
 	KitGrants KitGrantStore
+	// Skills holds the skills of the user.
+	Skills SkillStore
 	// MCP is the MCP gateway.
 	MCP MCPService
 	// MCPLogins runs the OAuth logins of MCP servers.

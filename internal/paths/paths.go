@@ -297,6 +297,9 @@ func (p Paths) SecretHelpersFile() string {
 // (the setting credential_helpers.dirs).
 func (p Paths) CredentialHelpersDir() string { return filepath.Join(p.ConfigDir, "helpers") }
 
+// SkillsDir keeps the skills that the user adds (package skills).
+func (p Paths) SkillsDir() string { return filepath.Join(p.DataDir, "skills") }
+
 // PluginsDir holds the sockets and the logs of the driver plug-ins.
 func (p Paths) PluginsDir() string { return filepath.Join(p.DataDir, "plugins") }
 

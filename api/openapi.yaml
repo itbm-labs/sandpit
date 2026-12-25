@@ -89,6 +89,7 @@ tags:
   - name: events
   - name: system
   - name: kits
+  - name: skills
   - name: remote
   - name: mcp
   - name: org
@@ -1281,6 +1282,107 @@ paths:
       responses:
         "204":
           description: The template is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/skills:
+    get:
+      tags: [skills]
+      operationId: listSkills
+      x-sandpit-scope: read
+      summary: List the skills on the host.
+      description: |
+        The name, the description and the license of a skill come from its
+        author, so they are untrusted. Show them only as escaped text.
+      responses:
+        "200":
+          description: The skills, sorted by name.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SkillList"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [skills]
+      operationId: addSkill
+      x-sandpit-scope: admin
+      summary: Add a skill, or replace one.
+      description: |
+        The body is a tar stream with the files of one skill. `SKILL.md` is
+        in the top folder. The stream has only files and folders, at most
+        2000 files and 64 MiB. A sandbox gets the skill read-only at its next
+        start.
+      parameters:
+        - name: source
+          in: query
+          required: true
+          description: The folder or the Git URL that the skill comes from. A URL must not hold a password.
+          schema: {type: string}
+        - name: name
+          in: query
+          description: The name of the skill. The default is the name in `SKILL.md`.
+          schema: {type: string}
+        - name: commit
+          in: query
+          description: The full commit of a Git source.
+          schema: {type: string}
+        - name: ref
+          in: query
+          description: The branch, the tag or the commit that the user gave for a Git source.
+          schema: {type: string}
+        - name: path
+          in: query
+          description: The folder of the skill in the repository.
+          schema: {type: string}
+        - name: scope
+          in: query
+          description: "`user` gives the skill to each sandbox. `project` gives it to the sandboxes of `workspace`."
+          schema: {$ref: "#/components/schemas/SkillScope"}
+        - name: workspace
+          in: query
+          description: The absolute path of the project folder on the daemon host, for the scope `project`.
+          schema: {type: string}
+        - name: agents
+          in: query
+          description: The agents that get the skill, with commas. The default is all agents.
+          schema: {type: string}
+        - name: replace
+          in: query
+          description: Replace the skill with the same name in the same scope. Without it, such a skill gives `conflict`.
+          schema: {type: boolean, default: false}
+      requestBody:
+        required: true
+        content:
+          application/x-tar:
+            schema: {type: string, format: binary}
+      responses:
+        "200":
+          description: The skill.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Skill"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/skills/{skill}:
+    parameters:
+      - name: skill
+        in: path
+        required: true
+        description: The name of the skill.
+        schema: {type: string}
+    delete:
+      tags: [skills]
+      operationId: deleteSkill
+      x-sandpit-scope: admin
+      summary: Remove a skill.
+      parameters:
+        - name: scope
+          in: query
+          description: The scope of the skill. The default is `user`.
+          schema: {$ref: "#/components/schemas/SkillScope"}
+        - name: workspace
+          in: query
+          description: The project folder, for the scope `project`.
+          schema: {type: string}
+      responses:
+        "204":
+          description: The skill is removed.
         default: {$ref: "#/components/responses/Error"}
   /v1/agents:
     get:
@@ -4654,6 +4756,50 @@ components:
       description: "`install`: the install hooks of the kits run. `runtime`: the install is complete."
       enum: [install, runtime]
       x-enum-varnames: [KitPhaseInstall, KitPhaseRuntime]
+    SkillScope:
+      type: string
+      enum: [user, project]
+      x-enum-varnames: [SkillScopeUser, SkillScopeProject]
+    Skill:
+      type: object
+      description: |
+        A skill of the store. `name`, `description` and `license` come from
+        the author of the skill, so they are untrusted text.
+      required: [name, source, digest, scope, files, bytes, added_at, updated_at]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        license:
+          type: string
+          description: The license of `SKILL.md`, or the name and the first line of the license file.
+        source:
+          type: string
+          description: The folder or the Git URL. A folder is a path on the computer that added the skill.
+        commit:
+          type: string
+          description: The full commit of a Git source.
+        ref: {type: string}
+        path: {type: string}
+        digest:
+          type: string
+          description: The digest of the names, the modes and the content of the files.
+        scope: {$ref: "#/components/schemas/SkillScope"}
+        workspace: {type: string}
+        agents:
+          type: array
+          description: The agents that get the skill. It is absent when all agents get it.
+          items: {type: string}
+        files: {type: integer}
+        bytes: {type: integer, format: int64}
+        added_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SkillList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Skill"}
     SandboxKitSummary:
       type: object
       readOnly: true

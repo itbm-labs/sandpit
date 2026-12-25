@@ -673,7 +673,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/`, `skills/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `cli-shown.json` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
@@ -753,6 +753,7 @@ read the XDG variables there.
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
 | `<data>/host-mounts/` | The host mounts of kits. |
+| `<data>/skills/` | The [skills](skills.md) that you added, with the source, the commit and the license of each one. |
 | `<data>/plugins/` | The sockets and the logs of the driver plug-ins (`drivers.plugins`). |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. At 10 MiB, the daemon copies it to `sandpitd.log.1` and empties it. It keeps two old files, `sandpitd.log.1` and `sandpitd.log.2`. |

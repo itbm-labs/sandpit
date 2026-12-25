@@ -409,6 +409,27 @@ such a workspace:
 On your host, do not trust such a workspace. The hooks of the workspace then
 run with your rights.
 
+## Skills
+
+A [skill](skills.md) is text that an agent follows, and scripts that it can
+run in its sandbox.
+
+- Only you can add a skill: a change of the skill store needs the `admin`
+  scope. A workspace, a kit or `sandpit.yaml` cannot add one.
+- The daemon keeps a copy of the files. A later change of the source has no
+  effect until you run `sandpit skill update`. For a Git source, the daemon
+  records the full commit.
+- The daemon runs nothing from a skill. It refuses links, paths that leave the
+  skill, and streams over the limits.
+- The `sandpit` command gets a Git source with `git` on your computer. It uses
+  only `https://` and `ssh://`, and turns off the hooks, the file system
+  monitor, submodules and LFS filters.
+- The sandbox sees the copy read-only.
+
+Risk that stays: a skill can tell an agent to do harm with all rights of its
+sandbox. Sandpit does not examine the text of a skill. Read a skill before you
+add it, and look at the changes before an update.
+
 ## Your configuration of an agent
 
 With `agent_config: share` or `--agent-config`, a sandbox gets your own

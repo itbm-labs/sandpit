@@ -48,6 +48,7 @@ Change what is in a sandbox:
 - [Templates](templates.md): the images of the sandboxes, your own images
   and the registry mirror.
 - [Kits](kits.md): add tools, rules and credentials to a sandbox.
+- [Skills](skills.md): give skills to the agents.
 
 Run Sandpit for a team:
 

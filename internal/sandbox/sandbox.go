@@ -938,6 +938,9 @@ type Options struct {
 	// to a kit approval write it. Give the same store to the API server.
 	// Nil means no grants: the kits of each sandbox need an approval.
 	KitGrants *kits.GrantStore
+	// Skills gives the skills of the store (skills.Store). Nil means no
+	// skills.
+	Skills SkillSource
 	// AskKit asks the user to approve kits that ask for more than their
 	// grant. The daemon gives approvals.Manager.AskKit. The manager uses
 	// it only when approvals are on. With nil, such kits need a grant

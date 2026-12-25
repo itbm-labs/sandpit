@@ -309,14 +309,11 @@ func (m *manager) recreateBase(sb *Sandbox) *kitBaseRequest {
 // other kit sandboxes. The mode off keeps the skill store of the host out,
 // because no kit asked for it.
 func (m *manager) agentSkillFolder(sb *Sandbox) []spec.AgentSkillsCapability {
-	ag, ok := agents.Lookup(sb.Agent)
-	if !ok || ag.UserConfig == nil {
-		return nil
-	}
-	i := slices.IndexFunc(ag.UserConfig.Folders, func(d agents.UserFolder) bool { return d.Skills })
+	ag, _ := agents.Lookup(sb.Agent)
+	d, ok := agents.SkillFolder(ag)
 	_, home, _, _ := m.agentIdentity(sb)
-	if i < 0 || home == "" {
+	if !ok || home == "" {
 		return nil
 	}
-	return []spec.AgentSkillsCapability{{AgentSkills: spec.AgentSkills{Path: path.Join(home, ag.UserConfig.Folders[i].Path), Mode: spec.SkillsOff}}}
+	return []spec.AgentSkillsCapability{{AgentSkills: spec.AgentSkills{Path: path.Join(home, d.Path), Mode: spec.SkillsOff}}}
 }

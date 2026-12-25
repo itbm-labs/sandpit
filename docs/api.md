@@ -1586,6 +1586,31 @@ the commands.
   its kit volumes. See
   [Make a sandbox again](kits.md#make-a-sandbox-again-recreate).
 
+## Skills
+
+The daemon keeps the skills that `sandpit skill add` sends, and gives them to
+the sandboxes. See [Skills](skills.md).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| List the skills | `GET /v1/skills` | `read` |
+| Add or replace a skill | `POST /v1/skills?source=SOURCE` with a tar stream | `admin` |
+| Remove a skill | `DELETE /v1/skills/{skill}?scope=user` | `admin` |
+
+- The body of `POST /v1/skills` is a tar stream (`application/x-tar`) with
+  the files of one skill. `SKILL.md` is in its top folder. The daemon reads
+  the name, the description and the license from the files. It refuses a link
+  and a path that leaves the skill.
+- `source` names the folder or the Git URL. `commit`, `ref` and `path` are the
+  other fields of a Git source. The daemon does not get the source itself.
+- `scope` is `user` (the default) or `project`. The scope `project` needs
+  `workspace`, an absolute path on the daemon host.
+- `agents` lists the agents with commas. The default is all agents.
+- A skill with the same name in the same scope gives `409 conflict`. With
+  `replace=true`, the new skill replaces it.
+- The name, the description and the license come from the author of the skill.
+  Show them only as escaped text.
+
 ## MCP servers
 
 The MCP gateway gives the agents in a sandbox the tools of MCP servers.
@@ -1953,6 +1978,7 @@ endpoints:
 | List, give and remove kit grants | `ListKitGrants(ctx)`, `PutKitGrant(ctx, api.KitGrantRequest{...})`, `DeleteKitGrant(ctx, id)` |
 | List and remove the volumes and host folders of kits | `ListVolumes(ctx, params)`, `RemoveVolume(ctx, name, params)`, `ListHostMounts(ctx, params)`, `RemoveHostMount(ctx, id)` |
 | Get the kit state of a sandbox, or make it again | `SandboxKit(ctx, id)`, `RecreateSandbox(ctx, id, api.SandboxRecreate{...})` |
+| List, add and remove skills | `ListSkills(ctx)`, `AddSkill(ctx, api.AddSkillParams{Source: ...}, files)`, `DeleteSkill(ctx, name, scope, workspace)` |
 | Manage MCP servers | `ListMCPServers(ctx, params)`, `MCPServer(ctx, scope, name)`, `PutMCPServer(ctx, scope, name, api.McpServerSpec{...})`, `DeleteMCPServer(ctx, scope, name)`, `ApproveMCPServer(ctx, scope, name)` |
 | Start or remove the OAuth login of an MCP server | `StartMCPLogin(ctx, scope, name, api.McpLoginRequest{...})`, `DeleteMCPLogin(ctx, scope, name)` |
 | Get the MCP state of a sandbox | `SandboxMCP(ctx, id, tools)` |

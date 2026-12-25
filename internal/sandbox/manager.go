@@ -229,6 +229,8 @@ type manager struct {
 	// (kitgrants.go). Both can be nil.
 	kitGrants *kits.GrantStore
 	askKit    KitAsker
+	// skills is Options.Skills (skills.go), or nil.
+	skills SkillSource
 	// org is Options.Org (create.go), or nil.
 	org func() *orgpolicy.Constraints
 
@@ -339,6 +341,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
+	m.skills = opts.Skills
 	m.org = opts.Org
 	if m.settings == nil {
 		m.settings = config.Defaults

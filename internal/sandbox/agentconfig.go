@@ -31,8 +31,9 @@ import (
 //     never writes these files to the host.
 //   - The copy follows no link that a program in a sandbox can make
 //     (writableFolders, and links.go of package agentconfig).
-//   - A sandbox with a workload kit has no agent of an adapter that Sandpit can rely on, and
-//     a helper sandbox has no agent: they get no configuration.
+//   - A sandbox with a workload kit has no agent of an adapter that Sandpit
+//     can rely on, and a helper sandbox has no agent: they get no
+//     configuration.
 //   - An error does not stop the start. The sandbox gets a warning.
 
 // agentConfigPrefix starts each warning about the configuration of the user.
@@ -138,13 +139,18 @@ func (m *manager) addAgentConfig(e *entry, spec *backend.Spec) {
 		}
 	}
 	spec.Guest.AgentConfig = cfg
-	if !m.sharesAgentConfig(sb) {
-		return
+	var res agentconfig.Result
+	if m.sharesAgentConfig(sb) {
+		var err error
+		if res, err = m.stageAgentConfig(uc, dir); err != nil {
+			m.log.Warn("cannot copy the configuration of the user for the agent", "sandbox", sb.Name, "err", err)
+			m.setAgentConfigWarnings(e, []string{"the sandbox does not get it, because the copy failed: " + err.Error()})
+			res = agentconfig.Result{}
+			_ = os.RemoveAll(dir) // No half copy under the skills.
+		}
 	}
-	res, err := m.stageAgentConfig(uc, dir)
-	if err != nil {
-		m.log.Warn("cannot copy the configuration of the user for the agent", "sandbox", sb.Name, "err", err)
-		m.setAgentConfigWarnings(e, []string{"the sandbox does not get it, because the copy failed: " + err.Error()})
+	m.addSkills(e, sb, dir, &res)
+	if res.Text == "" && len(res.Links) == 0 && len(res.Notes) == 0 {
 		return
 	}
 	notes := res.Notes

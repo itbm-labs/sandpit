@@ -278,6 +278,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Display](docs/display.md) | Give a sandbox a virtual screen and see it in a VNC viewer. |
 | [Templates](docs/templates.md) | The base templates, the agent templates, custom templates, saved templates, the registry mirror and the labels. |
 | [Kits](docs/kits.md) | Make a sandbox from kits, build a kit, grants and approvals, capability types and the conformance suites. |
+| [Skills](docs/skills.md) | Give skills to the agents from a folder or a Git repository, for all sandboxes or for one project. |
 | [MCP servers](docs/mcp.md) | The MCP gateway, remote and local MCP servers, OAuth logins and `sandpit mcp serve`. |
 | [Remote daemons](docs/remote.md) | Use a daemon on another computer over SSH or TLS, tokens and scopes, and move a sandbox. |
 | [Organisation policy](docs/org-policy.md) | A signed policy that an administrator puts on each computer: locked rules and limits. |

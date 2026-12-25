@@ -174,7 +174,7 @@ func TestMixinOnAgentRefusals(t *testing.T) {
 // use on a built-in agent.
 func TestAgentSkillFolder(t *testing.T) {
 	te := newTestEnv(t)
-	for agent, want := range map[string]string{"claude": "/home/agent/.claude/skills", "codex": "/home/agent/.codex/skills", "shell": ""} {
+	for agent, want := range map[string]string{"claude": "/home/agent/.claude/skills", "codex": "/home/agent/.agents/skills", "shell": ""} {
 		got := te.mi.agentSkillFolder(&Sandbox{Name: "s", Agent: agent})
 		if want == "" {
 			if len(got) != 0 {
