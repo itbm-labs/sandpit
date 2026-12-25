@@ -578,7 +578,8 @@ func TestTaskEndedInStop(t *testing.T) {
 		}
 	}
 	news := make(chan *Task, 10)
-	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t }})
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t },
+		Settings: func() config.Settings { return config.Settings{Tasks: config.Tasks{Parallel: 2}} }})
 	if err != nil {
 		t.Fatal(err)
 	}
