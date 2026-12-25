@@ -123,6 +123,8 @@ func TestRunReusesSandbox(t *testing.T) {
 
 func TestRunAttachExitCode(t *testing.T) {
 	h := newHarness(t)
+	h.setSecret("anthropic", nil)
+	h.setSecret("openai", nil)
 	ws := h.workspace("app")
 	h.srv.Lock()
 	h.srv.ExecFunc = func(x *clienttest.ExecIO) int {

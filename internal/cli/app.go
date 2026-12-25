@@ -99,6 +99,9 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// noCredential is the service whose missing credential ensureCredential
+	// told, or "".
+	noCredential string
 }
 
 // clientOptions returns the options of each client of the CLI. getenv reads
