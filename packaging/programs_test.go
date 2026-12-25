@@ -105,7 +105,8 @@ func TestProgramLists(t *testing.T) {
 	t.Run("macOS tarball", func(t *testing.T) {
 		const file = "packaging/macos/common.sh"
 		if _, err := os.Stat("macos/common.sh"); errors.Is(err, fs.ErrNotExist) {
-			t.Skipf("there is no %s", file)
+			testMacOSBuilds(t, all)
+			return
 		}
 		text := read(t, file)
 		var got []string
@@ -118,6 +119,45 @@ func TestProgramLists(t *testing.T) {
 		}
 		check(t, file, got, append(slices.Clone(all), gitRemote))
 	})
+}
+
+// testMacOSBuilds checks the macOS programs that release.yml builds without
+// packaging/macos/common.sh. The macOS files are not in a release yet (see
+// SANDPIT_RELEASE_DARWIN in release.yml), and they do not have the
+// credential helpers. The test skips for this known gap only.
+func testMacOSBuilds(t *testing.T, all []string) {
+	isHelper := func(p string) bool { return strings.HasPrefix(p, "sandpit-credential-") }
+	jobs := map[string][]string{}
+	gap := true
+	for name, j := range workflowJobs(t, ".github/workflows/release.yml") {
+		var got []string
+		darwin := false
+		for _, s := range j.Steps {
+			for l := range strings.Lines(s.Run) {
+				if strings.Contains(l, "go build ") {
+					got = append(got, buildPrograms(l, all)...)
+					darwin = darwin || strings.Contains(l, "GOOS=darwin")
+				}
+			}
+		}
+		if darwin {
+			jobs[name] = got
+			gap = gap && !slices.ContainsFunc(got, isHelper)
+		}
+	}
+	if len(jobs) == 0 {
+		t.Fatal("release.yml has no job that builds the macOS programs")
+	}
+	want := slices.Clone(all)
+	if gap {
+		want = slices.DeleteFunc(want, isHelper)
+	}
+	for name, got := range jobs {
+		check(t, "release.yml (job "+name+")", got, want)
+	}
+	if gap && !t.Failed() {
+		t.Skip("known gap: the macOS builds of release.yml have no credential helpers; add them before a release has macOS files")
+	}
 }
 
 // testGoreleaser checks the builds, the tarball and the Linux packages of
@@ -236,21 +276,28 @@ func buildPrograms(line string, all []string) []string {
 	return got
 }
 
+// workflowJob is a job of a GitHub workflow.
+type workflowJob struct {
+	Defaults struct{ Run struct{ Shell string } }
+	Steps    []struct{ Shell, Run string }
+}
+
+// workflowJobs returns the jobs of a workflow by their IDs.
+func workflowJobs(t *testing.T, file string) map[string]workflowJob {
+	t.Helper()
+	var w struct{ Jobs map[string]workflowJob }
+	if err := yaml.Unmarshal([]byte(read(t, file)), &w); err != nil {
+		t.Fatal(err)
+	}
+	return w.Jobs
+}
+
 // windowsBuilds returns the go build lines with the daemon in the Windows
 // jobs of a workflow.
 func windowsBuilds(t *testing.T, file string) []string {
 	t.Helper()
-	var w struct {
-		Jobs map[string]struct {
-			Defaults struct{ Run struct{ Shell string } }
-			Steps    []struct{ Shell, Run string }
-		}
-	}
-	if err := yaml.Unmarshal([]byte(read(t, file)), &w); err != nil {
-		t.Fatal(err)
-	}
 	var lines []string
-	for _, j := range w.Jobs {
+	for _, j := range workflowJobs(t, file) {
 		for _, s := range j.Steps {
 			if s.Shell != "pwsh" && (s.Shell != "" || j.Defaults.Run.Shell != "pwsh") {
 				continue
