@@ -59,7 +59,12 @@ func (e *sandpitError) Error() string { return e.msg }
 
 // exitError carries the exit code of an agent or a command. The CLI prints
 // nothing for it.
-type exitError struct{ code int }
+type exitError struct {
+	code int
+	// signal tells that a signal to the CLI ended the command. Then the
+	// terminal can be gone.
+	signal bool
+}
 
 func (e *exitError) Error() string { return fmt.Sprintf("exit code %d", e.code) }
 

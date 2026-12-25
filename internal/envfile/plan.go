@@ -1250,18 +1250,24 @@ func apiMapping(p api.Port) portfwd.Mapping {
 // diffPorts returns the ports of want that are not published, and the
 // published ports that overlap a port of want with another mapping. A port
 // of want with a free host port is published when its guest port has a host
-// port on the same host address.
+// port on the same host address. A port that the daemon published itself
+// (ports.auto_publish) goes away with its program, so it is in add: the
+// publish of the same port keeps it.
 func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
 	removed := make([]bool, len(have))
 	for _, w := range want {
 		m := w.Mapping()
-		if slices.ContainsFunc(have, func(h api.Port) bool {
+		i := slices.IndexFunc(have, func(h api.Port) bool {
 			hm := apiMapping(h)
 			if w.HostPort == 0 {
 				return hm.SameGuest(m)
 			}
 			return hm.SameAs(m)
-		}) {
+		})
+		if i >= 0 {
+			if have[i].Auto != nil && *have[i].Auto {
+				add = append(add, portRequest(w))
+			}
 			continue
 		}
 		add = append(add, portRequest(w))

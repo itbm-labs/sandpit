@@ -1106,7 +1106,7 @@ them again.
 
 ### sandpit port ls
 
-List the published ports.
+List the published ports and the ports that programs listen on.
 
 ```text
 sandpit port ls [NAME]
@@ -1119,8 +1119,17 @@ published ports of all sandboxes.
 
 The state is listening when the host port is open, and stopped when the
 sandbox does not run. The state is failed when the daemon cannot open the
-host port. The error column then tells why. Use -q to show only the host
-addresses.
+host port. The error column then tells why.
+
+Ls also shows the TCP ports that programs in a running sandbox listen on and
+that are not published. They have no host address, and their state is
+"listening, not published". To publish such a port, use sandpit port publish
+NAME GUEST_PORT. When the setting ports.auto_publish is on, the daemon
+publishes these ports itself, and their state is "listening,
+auto-published". The program column shows the name that the sandbox gives.
+
+Use -q to show only the host addresses of the published ports. The JSON
+output also has only the published ports.
 
 Examples:
 
@@ -3659,9 +3668,9 @@ Use --type to show only some event types. You can give --type more than one
 time, or give a list with commas. The event types are:
 
   sandbox.state, network.decision, approval.requested, approval.resolved,
-  alert, operation, port.state, ssh.signature, review, oauth.browser,
-  oauth.login, oauth.refresh, token, kit.phase, ssh.session, mcp.server,
-  org.policy, display.connected, display.disconnected.
+  alert, operation, port.state, port.listen, ssh.signature, review,
+  oauth.browser, oauth.login, oauth.refresh, token, kit.phase, ssh.session,
+  mcp.server, org.policy, display.connected, display.disconnected.
 
 Options:
 

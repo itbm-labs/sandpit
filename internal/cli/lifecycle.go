@@ -822,11 +822,20 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
 	}
+	release := func() {}
+	if a.canAsk() {
+		// portHint can ask a question after the session.
+		release = a.relayStdin()
+	}
 	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
+	release()
 	var ex *exitError
-	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
+	if err == nil || errors.As(err, &ex) && !ex.signal {
 		// The attach ended: the agent exited, or the user detached.
-		a.reviewHint(ctx, c, sb.Name)
+		if sb.Mode == api.Review {
+			a.reviewHint(ctx, c, sb.Name)
+		}
+		a.portHint(ctx, c, sb.Name)
 	}
 	return err
 }

@@ -474,6 +474,8 @@ $ sandpit port publish claude-my-app 8080:3000
 
 - The daemon listens on the host port, by default on `127.0.0.1`. With a
   guest port alone (`3000`), the daemon selects a free host port.
+- `sandpit port ls` also shows the ports that programs in the sandbox listen
+  on and that are not published.
 - For each connection, the daemon opens a stream to the guest agent. The
   guest agent connects to the guest port on `127.0.0.1`, or on `::1`.
 - The connections do not go through the gateway, so they need no network

@@ -127,6 +127,24 @@ sandboxes:
 	if len(it.AddPorts) != 1 || portText(it.AddPorts[0]) != "0.0.0.0:(free port) -> 4000/tcp" || len(it.RemovePorts) != 0 {
 		t.Fatalf("ports add %+v remove %+v", it.AddPorts, it.RemovePorts)
 	}
+
+	// A port that the daemon published itself goes away with its program,
+	// so up publishes it. It does not remove the port first.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		ports := *sb.Ports
+		ports[0].Auto, ports[1].Auto = ptr(true), ptr(true)
+	}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	got = nil
+	for _, p := range it.AddPorts {
+		got = append(got, portText(p))
+	}
+	want = []string{"127.0.0.1:8000 -> 9000/tcp", "127.0.0.1:(free port) -> 3000/tcp", "0.0.0.0:(free port) -> 4000/tcp"}
+	if !slices.Equal(got, want) || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports add %q remove %+v", got, it.RemovePorts)
+	}
 }
 
 func TestPlanNew(t *testing.T) {

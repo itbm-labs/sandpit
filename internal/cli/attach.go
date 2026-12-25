@@ -115,7 +115,7 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 			if sig != sigHup {
 				a.detached(x, o)
 			}
-			return &exitError{code: signalExit(sig)}
+			return &exitError{code: signalExit(sig), signal: true}
 		}
 		a.detached(x, o)
 		return nil

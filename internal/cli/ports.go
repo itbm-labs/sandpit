@@ -175,11 +175,21 @@ func portState(p api.Port) string {
 	return string(*p.State)
 }
 
+// portStateText returns the state of a published port for port ls and
+// inspect. An open port that the daemon published itself has the state
+// autoPublished.
+func portStateText(p api.Port) string {
+	if s := portState(p); s != string(api.PortStateListening) || p.Auto == nil || !*p.Auto {
+		return s
+	}
+	return autoPublished
+}
+
 // portDetail returns the row of a published port in inspect, for example
 // 127.0.0.1:8080 -> 3000/tcp (listening).
 func portDetail(p api.Port) string {
 	s := portString(p)
-	state := portState(p)
+	state := portStateText(p)
 	if e := str(p.Error); e != "" {
 		state += ": " + oneLine(e)
 	}
@@ -206,15 +216,16 @@ func sortPorts(ports []api.Port) {
 	})
 }
 
-// portRows adds a Port row to t for each published port of sb (inspect).
+// portRows adds a Port row to t for each published port of sb, and for each
+// port that a program listens on and that is not published (inspect).
 func portRows(t *table, sb *api.Sandbox) {
-	if sb.Ports == nil {
-		return
-	}
-	ports := slices.Clone(*sb.Ports)
+	ports := slices.Clone(sandboxPorts(sb))
 	sortPorts(ports)
 	for _, p := range ports {
 		t.row("Port:", portDetail(p))
+	}
+	for _, p := range unpublishedPorts(sb) {
+		t.row("Port:", listeningText(p)+" ("+notPublished+")")
 	}
 }
 
@@ -396,14 +407,23 @@ func (a *app) portLsCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "ls [NAME]",
 		Aliases: []string{"list"},
-		Short:   "List the published ports",
+		Short:   "List the published ports and the ports that programs listen on",
 		Long: `Ls shows the published ports of the sandbox NAME. With no NAME, ls shows the
 published ports of all sandboxes.
 
 The state is listening when the host port is open, and stopped when the
 sandbox does not run. The state is failed when the daemon cannot open the
-host port. The error column then tells why. Use -q to show only the host
-addresses.`,
+host port. The error column then tells why.
+
+Ls also shows the TCP ports that programs in a running sandbox listen on and
+that are not published. They have no host address, and their state is
+"listening, not published". To publish such a port, use sandpit port publish
+NAME GUEST_PORT. When the setting ports.auto_publish is on, the daemon
+publishes these ports itself, and their state is "listening,
+auto-published". The program column shows the name that the sandbox gives.
+
+Use -q to show only the host addresses of the published ports. The JSON
+output also has only the published ports.`,
 		Example: `  sandpit port ls claude-my-app
   sandpit port ls --format json`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -418,35 +438,30 @@ addresses.`,
 			if err != nil {
 				return err
 			}
-			var ports []api.Port
-			if len(args) == 1 {
-				if ports, err = c.ListPorts(cmd.Context(), args[0]); err != nil {
-					return err
-				}
-				for i := range ports {
-					if str(ports[i].Sandbox) == "" {
-						ports[i].Sandbox = ptr(args[0])
-					}
-				}
-			} else {
-				list, err := c.ListSandboxes(cmd.Context(), nil)
+			ports := []api.Port{}
+			var sbs []api.Sandbox
+			if len(args) == 1 && (a.jsonOut() || a.quiet) {
+				list, err := c.ListPorts(cmd.Context(), args[0])
 				if err != nil {
 					return err
 				}
-				for _, sb := range list {
-					if sb.Ports == nil {
-						continue
-					}
-					for _, p := range *sb.Ports {
-						if str(p.Sandbox) == "" {
-							p.Sandbox = ptr(sb.Name)
-						}
-						ports = append(ports, p)
-					}
+				sbs = []api.Sandbox{{Name: args[0], Ports: &list}}
+			} else if len(args) == 1 {
+				sb, err := c.GetSandbox(cmd.Context(), args[0])
+				if err != nil {
+					return err
 				}
+				sbs = []api.Sandbox{*sb}
+			} else if sbs, err = c.ListSandboxes(cmd.Context(), nil); err != nil {
+				return err
 			}
-			if ports == nil {
-				ports = []api.Port{}
+			for _, sb := range sbs {
+				for _, p := range sandboxPorts(&sb) {
+					if str(p.Sandbox) == "" {
+						p.Sandbox = ptr(sb.Name)
+					}
+					ports = append(ports, p)
+				}
 			}
 			sortPorts(ports)
 			switch {
@@ -458,25 +473,51 @@ addresses.`,
 				}
 				return nil
 			}
-			headers := []string{"HOST", "GUEST", "STATE", "CONNECTIONS", "ERROR"}
-			if len(args) == 0 {
-				headers = append([]string{"SANDBOX"}, headers...)
-			}
-			t := newTable(a.out, headers...)
-			for _, p := range ports {
-				conns := ""
-				if p.Connections != nil {
-					conns = strconv.Itoa(*p.Connections)
-				}
-				row := []string{portHost(p), portGuest(p), portState(p), conns, oneLine(str(p.Error))}
-				if len(args) == 0 {
-					row = append([]string{str(p.Sandbox)}, row...)
-				}
-				t.row(row...)
-			}
-			return t.flush()
+			return a.portTable(sbs, len(args) == 0)
 		},
 	}
+}
+
+// portTable prints the table of port ls: the published ports of the
+// sandboxes sbs, and the ports that programs in them listen on and that are
+// not published. all adds the column of the sandbox. The column of the
+// programs is there only when a sandbox reports listening ports.
+func (a *app) portTable(sbs []api.Sandbox, all bool) error {
+	sbs = slices.Clone(sbs)
+	slices.SortFunc(sbs, func(x, y api.Sandbox) int { return strings.Compare(x.Name, y.Name) })
+	programs := slices.ContainsFunc(sbs, func(sb api.Sandbox) bool { return sb.ListeningPorts != nil && len(*sb.ListeningPorts) > 0 })
+	headers := []string{"HOST", "GUEST", "STATE", "CONNECTIONS", "ERROR"}
+	if programs {
+		headers = slices.Insert(headers, 3, "PROGRAM")
+	}
+	if all {
+		headers = slices.Insert(headers, 0, "SANDBOX")
+	}
+	t := newTable(a.out, headers...)
+	row := func(sandbox, program string, cells ...string) {
+		if programs {
+			cells = slices.Insert(cells, 3, program)
+		}
+		if all {
+			cells = slices.Insert(cells, 0, sandbox)
+		}
+		t.row(cells...)
+	}
+	for _, sb := range sbs {
+		ports := slices.Clone(sandboxPorts(&sb))
+		sortPorts(ports)
+		for _, p := range ports {
+			conns := ""
+			if p.Connections != nil {
+				conns = strconv.Itoa(*p.Connections)
+			}
+			row(sb.Name, listeningProgram(&sb, p.GuestPort), portHost(p), portGuest(p), portStateText(p), conns, oneLine(str(p.Error)))
+		}
+		for _, p := range unpublishedPorts(&sb) {
+			row(sb.Name, oneLine(str(p.Process)), "", fmt.Sprintf("%d/%s", p.GuestPort, portfwd.ProtocolTCP), notPublished, "", "")
+		}
+	}
+	return t.flush()
 }
 
 func (a *app) portRmCmd() *cobra.Command {

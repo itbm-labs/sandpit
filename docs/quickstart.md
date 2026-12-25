@@ -264,7 +264,10 @@ make the sandbox, use `-p`:
 $ sandpit run claude -p 8080:3000
 ```
 
-See [Published ports](ports.md).
+When a program in the sandbox listens on a port that is not published,
+`sandpit run` and `sandpit attach` show the port and the command that
+publishes it when they end. See
+[Ports that programs listen on](ports.md#ports-that-programs-listen-on).
 
 ## Review the changes before they reach your files
 
