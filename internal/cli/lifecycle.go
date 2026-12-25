@@ -679,8 +679,8 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // the host does not have it (see ensureOfficial).
 //
 // The image of a sandbox with kits comes from its workload kit, so it
-// needs no official template. When its kits need a kit approval, the wait
-// shows the new permissions and asks (see waitKitOp).
+// needs no official template. When its kits need a kit approval, the CLI
+// shows the new permissions and asks (see runKitOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	hasKits := req.Kits != nil && len(*req.Kits) > 0
 	if !hasKits {
@@ -697,13 +697,16 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
-	op, err := c.CreateSandbox(ctx, req)
-	if err != nil {
-		return nil, err
-	}
+	var (
+		op  *api.Operation
+		err error
+	)
 	if hasKits {
-		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
-	} else {
+		op, err = a.runKitOp(ctx, c, kitOp{
+			what: "create", name: str(req.Name), kits: *req.Kits, reject: &req.RejectCapabilities,
+			start: func() (*api.Operation, error) { return c.CreateSandbox(ctx, req) },
+		})
+	} else if op, err = c.CreateSandbox(ctx, req); err == nil {
 		op, err = a.waitOp(ctx, c, op.Id, "create")
 	}
 	if err != nil {

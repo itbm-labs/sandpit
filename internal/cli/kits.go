@@ -358,7 +358,8 @@ var (
 // the sandbox, it shows the new permissions and asks in the terminal (see
 // answerKitApproval). names are the names of the sandbox that the caller
 // knows. waitKitOp also finds the name from the target of the operation.
-func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string, names ...string) (*api.Operation, error) {
+// asked tells that the operation asked an approval.
+func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string, names ...string) (op *api.Operation, asked bool, err error) {
 	known := map[string]bool{}
 	for _, n := range names {
 		if n != "" {
@@ -371,9 +372,8 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 	last := ""
 	delay := kitPollMin
 	for {
-		op, err := c.GetOperation(ctx, opID)
-		if err != nil {
-			return nil, err
+		if op, err = c.GetOperation(ctx, opID); err != nil {
+			return nil, asked, err
 		}
 		if p := str(op.Progress); p != "" && p != last {
 			last = p
@@ -381,7 +381,8 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 		}
 		if op.State == api.OperationStateSucceeded || op.State == api.OperationStateFailed {
 			// Wait gives the error of a failed operation.
-			return c.Wait(ctx, opID)
+			op, err = c.Wait(ctx, opID)
+			return op, asked, err
 		}
 		if listApprovals {
 			list, err := c.ListApprovals(ctx)
@@ -410,9 +411,9 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 				if !known[ap.Sandbox] {
 					continue
 				}
-				handled[ap.Id] = true
+				handled[ap.Id], asked = true, true
 				if err := a.answerKitApproval(ctx, c, ap); err != nil {
-					return nil, err
+					return nil, asked, err
 				}
 				delay = kitPollMin
 			}
@@ -421,7 +422,7 @@ func (a *app) waitKitOp(ctx context.Context, c *client.Client, opID, what string
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return op, ctx.Err()
+			return op, asked, ctx.Err()
 		case <-t.C:
 		}
 		delay = min(delay*3/2, kitPollMax)
@@ -461,18 +462,7 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 		answer.Scope = ptr(api.ApprovalAnswerScopeAlways)
 	}
 	if answer.Decision == api.ApprovalAnswerDecisionAllow && ap.Kit != nil {
-		// The answer turns off a type, so ask one question for each
-		// type. The default is off: an optional capability gets no
-		// permission that the user did not turn on.
-		var reject []string
-		for _, o := range optionalTypes(deref(ap.Kit.Optional)) {
-			fmt.Fprintf(a.errOut, "Turn on the optional capability %s? [y/N] ", kitLine(o.text))
-			ans, err := a.readLine()
-			if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
-				reject = append(reject, o.typ)
-			}
-		}
-		if len(reject) > 0 {
+		if reject := a.askOptionalTypes(deref(ap.Kit.Optional)); len(reject) > 0 {
 			answer.Reject = &reject
 		}
 	}
@@ -1528,11 +1518,11 @@ recreate shows the new permissions and asks.`,
 			}
 			ctx := cmd.Context()
 			a.infof("Making sandbox %s again...", clean(name))
-			op, err := c.RecreateSandbox(ctx, name, req)
+			op, err := a.runKitOp(ctx, c, kitOp{
+				what: "recreate", name: name, kits: kits, reject: &req.RejectCapabilities,
+				start: func() (*api.Operation, error) { return c.RecreateSandbox(ctx, name, req) },
+			})
 			if err != nil {
-				return err
-			}
-			if op, err = a.waitKitOp(ctx, c, op.Id, "recreate", name); err != nil {
 				return err
 			}
 			sb := op.Sandbox

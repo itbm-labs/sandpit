@@ -78,6 +78,10 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// KitsNeedGrant makes a create and a recreate with kits fail with the
+	// reason kit_approval_required when no stored grant covers the kits,
+	// as in a daemon with the approvals off.
+	KitsNeedGrant bool
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -720,6 +724,16 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
+	if e := s.kitGrantError(deref(req.Kits)); e != nil {
+		// The daemon removes the sandbox of a create that fails.
+		delete(s.Sandboxes, created.Id)
+		op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
+			op.State = api.OperationStateFailed
+			op.Error = e
+		})
+		writeJSON(w, http.StatusAccepted, op)
+		return
+	}
 	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
 		if fail != nil {
 			op.State = api.OperationStateFailed

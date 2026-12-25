@@ -247,8 +247,14 @@ When the kits of a create have widenings:
   approval. The approval shows the widenings. The answer `once` applies to
   this create only. The answer `always` also stores a grant. An answer can
   turn off optional capabilities. A deny stops the create.
-- With approvals off, the create fails with the code `forbidden` and the
-  reason `kit_approval_required`. The hint gives the kits to approve.
+- With approvals off, which is the default, the daemon refuses the create
+  with the code `forbidden` and the reason `kit_approval_required`. In a
+  terminal, `sandpit create`, `sandpit run` and `sandpit recreate --kit`
+  then show the widenings and ask one time. After `y`, the command stores a
+  grant, as `sandpit kit grant` does, and makes the sandbox. Next, it asks
+  about each optional type. An optional type stays off when you do not
+  answer `y`. With no terminal, or with `--no-input`, the command fails.
+  The hint gives the kits to approve.
 
 When `sandpit create`, `sandpit run` or `sandpit recreate` waits for a
 kit approval of its sandbox:
