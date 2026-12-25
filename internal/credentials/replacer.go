@@ -256,7 +256,7 @@ func replaceAllBytes(b []byte, m *matcher, repl [][]byte) []byte {
 			continue
 		}
 		if out == nil {
-			out = make([]byte, 0, len(b)+len(repl[idx])-len(m.pats[idx]))
+			out = make([]byte, 0, len(b))
 		}
 		out = append(out, b[start:i]...)
 		out = append(out, repl[idx]...)

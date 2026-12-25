@@ -88,7 +88,7 @@ func (f *Filter) Write(p []byte) (out []byte, texts []string) {
 	if f.state == ground && bytes.IndexByte(p, esc) < 0 && bytes.IndexByte(p, 0xc2) < 0 {
 		return p, nil // the usual case
 	}
-	out = make([]byte, 0, len(p)+len(f.held))
+	out = make([]byte, 0, len(p))
 	for i := 0; i < len(p); i++ {
 		b := p[i]
 		switch f.state {
