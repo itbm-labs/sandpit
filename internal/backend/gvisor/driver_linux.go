@@ -32,7 +32,7 @@ import (
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
 	startTimeout       = 60 * time.Second
-	readyPollInterval  = 100 * time.Millisecond
+	exitPollInterval   = 10 * time.Millisecond
 	helperStopExtra    = 2 * time.Second
 	killTimeout        = 10 * time.Second
 	defaultStopTimeout = 10 * time.Second
@@ -581,9 +581,11 @@ func (d *driver) waitReady(ctx context.Context, id string, c *child) error {
 	defer cancel()
 	helperOK := false
 	var lastErr error
-	tick := time.NewTicker(readyPollInterval)
-	defer tick.Stop()
+	start := time.Now()
+	next := time.NewTimer(0)
+	defer next.Stop()
 	for {
+		next.Reset(helperproc.ReadyDelay(time.Since(start)))
 		if !helperOK {
 			if lastErr = d.pingHelper(ctx, id); lastErr == nil {
 				helperOK = true
@@ -606,7 +608,7 @@ func (d *driver) waitReady(ctx context.Context, id string, c *child) error {
 				return fmt.Errorf("%s did not answer in time (%v)", what, lastErr)
 			}
 			return fmt.Errorf("%s did not answer in time", what)
-		case <-tick.C:
+		case <-next.C:
 		}
 	}
 }
@@ -745,7 +747,7 @@ func (d *driver) shutdownHelper(ctx context.Context, id string, timeout time.Dur
 func (d *driver) waitExit(ctx context.Context, id string, pid int, timeout time.Duration) bool {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(exitPollInterval)
 	defer tick.Stop()
 	for {
 		if !d.alive(id, pid) {

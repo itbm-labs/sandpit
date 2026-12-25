@@ -529,7 +529,7 @@ func (h *helper) waitRunsc(d time.Duration) {
 func (h *helper) waitSandbox() error {
 	c := h.cfg
 	deadline := time.Now().Add(sandboxStartTimeout)
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		pids, err := readRunscState(c.Path(vmmconf.RunscDir), c.SandboxID)
