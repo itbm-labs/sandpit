@@ -362,14 +362,16 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	return req, a.buildKitFolders(cmd, deref(req.Kits))
 }
 
-// workspaceHint returns the hint for a PATH that is not a folder. Many
-// users give the task for the agent as an argument.
+// workspaceHint returns the hint for a workspace that is not a folder. The
+// folder can also come from task run --workspace or from the form of the
+// dashboard, so only the hint of run tells about the arguments: many users
+// give the task for the agent as an argument there.
 func workspaceHint(cmd *cobra.Command) string {
-	hint := "The argument after the agent is the folder for the sandbox. Give a folder that exists."
-	if cmd.Flags().Lookup("prompt") != nil {
-		hint += " To give the agent a task, use --prompt."
+	const hint = "Give a folder that exists."
+	if cmd.Flags().Lookup("prompt") == nil {
+		return hint
 	}
-	return hint
+	return "The argument after the agent is the folder for the sandbox. " + hint + " To give the agent a task, use --prompt."
 }
 
 // parseCreate is buildCreate without the build of the kit folders: the kits

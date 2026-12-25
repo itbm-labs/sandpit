@@ -93,9 +93,11 @@ func TestRunNoFolder(t *testing.T) {
 	if e := h.errs(); !strings.Contains(e, folder) || !strings.Contains(e, prompt) {
 		t.Errorf("run: stderr = %q", e)
 	}
-	h.mustRun(125, "create", "claude", "no-folder")
-	if e := h.errs(); !strings.Contains(e, folder) || strings.Contains(e, prompt) {
-		t.Errorf("create: stderr = %q", e)
+	for _, args := range [][]string{{"create", "claude", "no-folder"}, {"task", "run", "-C", "no-folder", "Fix it"}} {
+		h.mustRun(125, args...)
+		if e := h.errs(); !strings.Contains(e, folder) || strings.Contains(e, prompt) || strings.Contains(e, "argument") {
+			t.Errorf("%s: stderr = %q", args[0], e)
+		}
 	}
 }
 
