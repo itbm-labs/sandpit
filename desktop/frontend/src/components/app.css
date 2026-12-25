@@ -848,6 +848,10 @@ textarea.input.mono {
   align-items: center;
 }
 
+.banner > .toolbar {
+  flex: none;
+}
+
 /* Tables */
 
 /* The columns of a table depend on the width of the table, not of the
