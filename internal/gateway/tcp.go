@@ -186,6 +186,7 @@ func (f *flow) dialFailed(pt audit.PathType, u *upstream, err error) {
 // splice copies bytes between the guest and a dialled upstream, and writes
 // the audit record.
 func (f *flow) splice(guest, up net.Conn, u *upstream, pt audit.PathType) {
+	f.countUnread(u)
 	r := f.record(pt, u.label(), u.ip, u.port, u.dec)
 	if ip, ok := remoteIP(up); ok && !u.isHostService() {
 		r.IP = addrString(ip)

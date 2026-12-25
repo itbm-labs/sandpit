@@ -112,6 +112,9 @@ const (
 	// AlertCredentialRate tells that a credential binding of a sandbox is
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
+	// AlertUsageBudget tells that a sandbox used most or all of its budget
+	// for the model APIs, or that its budget cannot count a model.
+	AlertUsageBudget = "usage-budget"
 )
 
 // AgentStateEvent is the data of a TypeAgentState event.

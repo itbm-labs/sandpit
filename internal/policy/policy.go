@@ -208,6 +208,10 @@ const (
 	// RuleCredentialRateLimit denies a request after a credential binding
 	// of the sandbox is over its rate limit.
 	RuleCredentialRateLimit = "builtin:credential-rate-limit"
+	// RuleUsageBudget denies a request to a model API of a sandbox that
+	// used its budget (usage.budget in the settings, or the budget of the
+	// sandbox).
+	RuleUsageBudget = "builtin:usage-budget"
 )
 
 // Rule is one policy rule.

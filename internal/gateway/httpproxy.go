@@ -24,6 +24,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/usage"
 )
 
 // maxHeaderBytes limits the request head from the guest: the request line
@@ -106,6 +107,9 @@ type reqInfo struct {
 	upgraded atomic.Bool
 	// oauth tells that the OAuth endpoints handled the request.
 	oauth atomic.Bool
+	// model is the model API of the request when the gateway counts its
+	// tokens, or nil.
+	model *usage.Endpoint
 }
 
 func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
@@ -298,8 +302,12 @@ func (p *httpProxy) rewrite(pr *httputil.ProxyRequest) {
 			pr.Out.Header[k] = v
 		}
 	}
-	if ri.strip {
+	if ri.strip || ri.model != nil {
 		pr.Out.Header.Del("Accept-Encoding")
+	}
+	if ri.model != nil {
+		// With no compression, the gateway can read the messages.
+		pr.Out.Header.Del("Sec-Websocket-Extensions")
 	}
 	// A protocol upgrade turns the connection into a stream with no
 	// checks of each request. The gateway allows only WebSocket when HTTP
@@ -401,6 +409,7 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, err
 	}
+	p.countUsage(ri, req.Header, resp)
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
 			// The reverse proxy writes the 101 answer to the hijacked
@@ -942,7 +951,17 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.pt != nil {
 		u.dec = d
 	}
+	model := f.modelAPI(u, r, path)
+	if err := f.checkBudget(model); err != nil {
+		writeOverBudget(w, model.Format, err)
+		rec.Decision, rec.RuleID, rec.Reason = string(policy.Deny), policy.RuleUsageBudget, cleanText(err.Error(), 1000)
+		rec.Status = overBudgetStatus
+		rec.DurationMS = time.Since(start).Milliseconds()
+		f.audit(rec)
+		return
+	}
 	ri := &reqInfo{
+		model:   model,
 		u:       u,
 		scheme:  "http",
 		urlHost: u.hostPort(),

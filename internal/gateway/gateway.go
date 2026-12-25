@@ -60,6 +60,12 @@
 // registry.sandpit.internal and mcp.sandpit.internal resolve to
 // netconf.GatewayIP.
 //
+// Usage: with Options.Usage, the gateway counts the tokens of the requests
+// to model APIs that it can read (see package usage and usage.go). The bytes
+// of an answer go to the guest at once and with no change. A sandbox that
+// used its budget gets an error in the format of the API, with an audit
+// record of the rule policy.RuleUsageBudget.
+//
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
 // host.sandpit.internal:PORT.
@@ -290,6 +296,9 @@ type Options struct {
 	// netconf.MirrorName:netconf.MirrorPort. Nil turns the mirror off: the
 	// gateway then denies connections to it with policy.RuleGateway.
 	Mirror *mirror.Mirror
+	// Usage counts the tokens of the model APIs, and refuses requests of a
+	// sandbox that used its budget. Nil counts nothing.
+	Usage  UsageMeter
 	Logger *slog.Logger
 }
 

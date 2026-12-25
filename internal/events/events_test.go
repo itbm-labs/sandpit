@@ -147,6 +147,7 @@ func TestNewEventData(t *testing.T) {
 		{AlertDriverPlugin, "driver-plugin"},
 		{AlertAuthBlocked, "auth-blocked"},
 		{AlertCredentialRate, "credential-rate"},
+		{AlertUsageBudget, "usage-budget"},
 		{TokenCreated, "created"},
 		{TokenRevoked, "revoked"},
 		{TokenRefused, "refused"},
