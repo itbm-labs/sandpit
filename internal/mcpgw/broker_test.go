@@ -913,3 +913,52 @@ func TestSessionUpstreamCloseWhileConnecting(t *testing.T) {
 		t.Errorf("request after Close = %v", err)
 	}
 }
+
+// After a logout, a status request must not use the tool list that the
+// broker read with the old login.
+func TestForgetServer(t *testing.T) {
+	a := &fakeUpstream{tools: []*mcp.Tool{{Name: "one", InputSchema: map[string]any{"type": "object"}}}}
+	b := &fakeUpstream{tools: []*mcp.Tool{{Name: "two", InputSchema: map[string]any{"type": "object"}}}}
+	h := newHarness(t, map[string]*fakeUpstream{"a": a, "b": b}, def("a"), def("b"))
+	cs := h.connect("/mcp", "")
+	ctx := context.Background()
+	if st := h.broker.Status(ctx, h.sb, true); st.Servers[0].State != StateReady || len(st.Tools) != 2 {
+		t.Fatalf("status %+v", st)
+	}
+	a.mu.Lock()
+	a.listErr = &gatewayError{state: StateNeedsLogin, msg: "log in"}
+	a.mu.Unlock()
+	b.mu.Lock()
+	lists := b.lists
+	b.mu.Unlock()
+
+	// A sandbox server with the same name is another server.
+	h.broker.ForgetServer("box", "a")
+	if st := h.broker.Status(ctx, h.sb, true); st.Servers[0].State != StateReady {
+		t.Errorf("after another server %+v", st.Servers[0])
+	}
+	h.broker.ForgetServer(mcpdef.ScopeGlobal, "a")
+	a.mu.Lock()
+	if !a.closed {
+		t.Error("the upstream is open")
+	}
+	a.mu.Unlock()
+	st := h.broker.Status(ctx, h.sb, true)
+	if st.Servers[0].State != StateNeedsLogin || st.Servers[1].State != StateReady || len(st.Tools) != 1 {
+		t.Errorf("status %+v", st)
+	}
+	b.mu.Lock()
+	if b.lists != lists {
+		t.Error("the other server was asked again")
+	}
+	b.mu.Unlock()
+
+	// The agent still knows the tool: tell it the cause, not that the tool
+	// is unknown.
+	for _, name := range []string{"one", "a__one"} {
+		_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name})
+		assertRPCError(t, err, CodeUnavailable, "The MCP server a is not available (needs_login)")
+	}
+	_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "other"})
+	assertRPCError(t, err, jsonrpc.CodeInvalidParams, "Unknown tool")
+}

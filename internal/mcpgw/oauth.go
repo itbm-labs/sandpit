@@ -2392,5 +2392,9 @@ func (s *Service) DeleteLogin(ctx context.Context, scope, name string) error {
 	if !ok || l == nil {
 		return nil
 	}
-	return l.RemoveLogin(ctx, srv.Clone())
+	if err := l.RemoveLogin(ctx, srv.Clone()); err != nil {
+		return err
+	}
+	s.broker.ForgetServer(srv.Scope, srv.Name)
+	return nil
 }
