@@ -211,6 +211,11 @@ func (g *isolationGuest) exec(x *clienttest.ExecIO) int {
 func (g *isolationGuest) serve(text string) {
 	g.mu.Lock()
 	g.text = text
+	if g.neighbour != nil {
+		// The server of an earlier run. ready must wait for the new one.
+		_ = g.neighbour.Close()
+		g.neighbour = nil
+	}
 	g.mu.Unlock()
 	go func() {
 		for range 400 {
@@ -320,7 +325,7 @@ func TestIsolationPass(t *testing.T) {
 
 	// The table.
 	if code := g.run("doctor", "--isolation"); code != 0 {
-		t.Fatalf("exit %d: %s", code, g.errs())
+		t.Fatalf("exit %d: %s\n%s", code, g.errs(), g.out())
 	}
 	has(t, g.out(), "CHECK", "RESULT", "DETAIL", "host-files", "builtin:published-port", "capabilities", "10 of 10 checks passed on the backend ")
 	g.clean()
