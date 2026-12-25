@@ -46,7 +46,8 @@ class CloneInfo:
             under a name that Sandpit makes: `tags/<tag>` for a new tag, and
             `detached-HEAD` for a detached HEAD. Not set when the clone has
             more than 200 branches.
-        note (str | Unset): Why the last check of the clone, or the last automatic fetch of its commits, did not work.
+        note (str | Unset): Why the last check of the clone, or the last automatic fetch of its commits, did not work,
+            or why there was no fetch.
     """
 
     source: str
