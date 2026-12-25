@@ -233,6 +233,9 @@ type manager struct {
 	gitIdentity    func(context.Context) (string, string)
 	timeZone       func() string
 	createWorktree func(ctx context.Context, repo, branch string) (string, error)
+	// homeFolders returns the home folders of the check for sensitive
+	// folders (sensitive.go).
+	homeFolders func(p string) []string
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
 	protected []string
@@ -294,6 +297,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		gitIdentity:    workspace.GitIdentity,
 		timeZone:       hosttz.Name,
 		createWorktree: workspace.CreateWorktree,
+		homeFolders:    workspace.HomeFolders,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskFree,
 		helperLocks:    map[string]*keyLock{},

@@ -100,7 +100,9 @@ type SandboxImport struct {
 	Workspace  string
 	Backend    string
 	DropMounts bool
-	Start      bool
+	// AllowSensitive is allow_sensitive_folders of the import.
+	AllowSensitive bool
+	Start          bool
 	// Manifest is the manifest of the bundle.
 	Manifest api.SandboxBundleManifest
 	// Plan is the import plan of the bundle.
@@ -471,6 +473,7 @@ func (zeroReader) Read(p []byte) (int, error) {
 type importOptions struct {
 	name, workspace, backend string
 	dropMounts               bool
+	allowSensitive           bool
 }
 
 // planImportLocked makes the import plan of a manifest. Its rules are
@@ -722,6 +725,7 @@ func (s *Server) CheckSandboxImport(w http.ResponseWriter, r *http.Request, _ ap
 		Name       *string         `json:"name"`
 		Workspace  *string         `json:"workspace"`
 		DropMounts *bool           `json:"drop_mounts"`
+		Allow      *bool           `json:"allow_sensitive_folders"`
 		Backend    *string         `json:"backend"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, move.MaxManifest+64<<10))
@@ -749,7 +753,7 @@ func (s *Server) CheckSandboxImport(w http.ResponseWriter, r *http.Request, _ ap
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	plan, e := s.planImportLocked(man, importOptions{
-		name: deref(req.Name), workspace: deref(req.Workspace), backend: deref(req.Backend), dropMounts: deref(req.DropMounts),
+		name: deref(req.Name), workspace: deref(req.Workspace), backend: deref(req.Backend), dropMounts: deref(req.DropMounts), allowSensitive: deref(req.Allow),
 	})
 	if e != nil {
 		writeAPIError(w, e)
@@ -773,7 +777,7 @@ func (s *Server) ImportSandbox(w http.ResponseWriter, r *http.Request, params ap
 		return
 	}
 	o := importOptions{
-		name: deref(params.Name), workspace: deref(params.Workspace), backend: deref(params.Backend), dropMounts: deref(params.DropMounts),
+		name: deref(params.Name), workspace: deref(params.Workspace), backend: deref(params.Backend), dropMounts: deref(params.DropMounts), allowSensitive: deref(params.AllowSensitiveFolders),
 	}
 	s.mu.Lock()
 	limit := s.moveStateLocked().limit
@@ -859,7 +863,7 @@ func (s *Server) ImportSandbox(w http.ResponseWriter, r *http.Request, params ap
 	st := s.moveStateLocked()
 	start := deref(params.Start)
 	st.imports = append(st.imports, SandboxImport{
-		Name: o.name, Workspace: o.workspace, Backend: o.backend, DropMounts: o.dropMounts, Start: start,
+		Name: o.name, Workspace: o.workspace, Backend: o.backend, DropMounts: o.dropMounts, AllowSensitive: o.allowSensitive, Start: start,
 		Manifest: apiMan, Plan: *plan, DiskFormat: format, Template: template, Bytes: body.n,
 	})
 	sb := s.importedSandbox(first.Manifest, plan, o)

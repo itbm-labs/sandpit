@@ -232,6 +232,7 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_approval_required` | The kits ask for more than their grant, and the daemon cannot ask for an approval. The hint gives the kits to approve. |
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
 | `display_off` | The sandbox has no display. The code is `conflict`. |
+| `sensitive_folder` | The workspace or a mount is the home folder of the user, holds it, or has keys or logins. The code is `forbidden`. The message names what an agent can read there. Ask the user, then send the request again with `allow_sensitive_folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
 
 ### The terminal of the client
 
@@ -1480,7 +1481,7 @@ its rules and its settings. Secrets do not move. `sandpit move` and
 - The problem codes are `name_taken`, `workspace_missing`,
   `workspace_in_use`, `mount_missing`, `agent_unknown`,
   `backend_unavailable`, `review_changes`, `format_unknown`, `no_space`,
-  `kit_missing` and `kit_approval_required`.
+  `kit_missing`, `kit_approval_required` and `sensitive_folder`.
 
 ## Events
 

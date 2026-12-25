@@ -1077,7 +1077,9 @@ Risks that stay:
 
 - The agent deletes or changes files outside the workspace and the mounts.
 - The agent reads your SSH keys, your cloud credentials or other files in
-  your home folder.
+  your home folder. Sandpit asks before it gives a sandbox your home folder
+  or a folder with keys. See
+  [Sensitive folders](workspaces.md#sensitive-folders).
 - The agent reads the real value of an API key or a token that Sandpit
   injects.
 - The agent sends an injected secret, or its placeholder, to another host.

@@ -229,6 +229,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			return nil, xerr
 		}
 		if req.Worktree != "" {
+			// A refused create leaves no worktree.
+			if sensitive := m.checkSensitive(req, "", extra); sensitive != nil {
+				return nil, sensitive
+			}
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
 			} else if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
@@ -268,6 +272,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if kitReq == nil && mv == nil {
 		missing = m.checkOfficial(tplRef, s.BaseImage())
 	}
+	// A sensitive folder also stops only a new sandbox: the user accepted
+	// the folder of a sandbox that exists.
+	sensitive := m.checkSensitive(req, ws.RealPath, extra)
 	// A mount over the Docker folder of a microVM guest also stops only a
 	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
 	// that exists.
@@ -334,6 +341,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return m.runOp(OpCreate, id, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runReuse(ctx, reuse, start, opID)
 		}))
+	}
+	if sensitive != nil {
+		m.mu.Unlock()
+		return nil, sensitive
 	}
 	if missing != nil {
 		m.mu.Unlock()
@@ -1507,8 +1518,7 @@ func (m *manager) checkProtected(real string) *Error {
 				"the folder %s is in the Sandpit folder %s, which a sandbox must not see", real, d)
 		}
 		if within(d, real) {
-			return newError(CodeForbidden, "Use a folder that does not hold "+d+".",
-				"the folder %s holds the Sandpit folder %s, which a sandbox must not see", real, d)
+			return m.holdsProtected(real, d)
 		}
 	}
 	return nil

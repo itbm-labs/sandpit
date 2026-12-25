@@ -89,6 +89,9 @@ type harness struct {
 	wd     string
 	paths  paths.Paths
 	probes *probes
+	// homeFolders are the home folders for the check of sensitive
+	// folders. Nil: no check in the CLI.
+	homeFolders func(string) []string
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
@@ -160,6 +163,8 @@ func (h *harness) run(args ...string) int {
 	if h.probes != nil {
 		a.probes = h.probes
 	}
+	// The home folder of most tests is also the current folder.
+	a.probes.homeFolders = h.homeFolders
 	root := a.rootCmd()
 	root.SetArgs(args)
 	return a.report(root.Execute())

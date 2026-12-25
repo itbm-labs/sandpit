@@ -26,6 +26,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -58,6 +59,10 @@ type probes struct {
 	// sshDiscover finds the SSH agent socket of the host. When it is nil,
 	// doctor uses sshagent.Discover.
 	sshDiscover func(configured string) (sshagent.Socket, error)
+	// homeFolders returns the home folders of the check for sensitive
+	// folders (sensitive.go). When it is nil, the CLI has no check of its
+	// own, and only the daemon checks.
+	homeFolders func(p string) []string
 	// goos is the operating system of the host, as runtime.GOOS. When it
 	// is empty, doctor runs the checks of Linux.
 	goos string
@@ -89,6 +94,7 @@ func defaultProbes() *probes {
 			}
 			return os.Getenv("USER")
 		},
+		homeFolders: workspace.HomeFolders,
 		hasFileCaps: hasFileCaps,
 		openRW: func(p string) error {
 			f, err := os.OpenFile(p, os.O_RDWR, 0)

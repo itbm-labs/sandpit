@@ -1179,6 +1179,7 @@ A request on the remote socket or on the TLS listener needs a token. See
 | --- | --- |
 | HTTP 401 (`unauthenticated`) | Give a valid token. Save the host with `sandpit host add`, or set `SANDPIT_TOKEN`. A token that expired or that was revoked does not work: make a new token on the server with `sandpit token create`, and save the host again. |
 | HTTP 403 with the reason `insufficient_scope`, for example "this request needs the admin scope; the token has the run scope" | Use a token with the scope that the message names. |
+| HTTP 403 with the reason `sensitive_folder` | The workspace or a mount is your home folder, or has keys or logins. Use a project folder. See [Sensitive folders](workspaces.md#sensitive-folders). |
 | HTTP 403 with the reason `org_locked` | The organisation policy does not allow the change. Run `sandpit policy org show`, and ask your administrator. |
 | HTTP 403 with the reason `org_policy_invalid` | The organisation policy is not valid or expired. See [The organisation policy is not valid](#the-organisation-policy-is-not-valid). |
 | HTTP 403 with the reason `kit_approval_required` | See [A kit sandbox cannot be made](#a-kit-sandbox-cannot-be-made). |

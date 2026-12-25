@@ -575,6 +575,10 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// AllowSensitive accepts a workspace or a mount that is the home folder
+	// of the user, that holds it, or that has keys or logins
+	// (sensitive.go).
+	AllowSensitive bool
 
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).

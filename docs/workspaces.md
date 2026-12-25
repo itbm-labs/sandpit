@@ -482,6 +482,54 @@ changes that the stopped sandboxes lose.
 The first workspace folder is the primary one. The agent starts there.
 `SRC` is a host path and `DST` is an absolute path in the sandbox.
 
+## Sensitive folders
+
+An agent can read all files of its workspace and of its mounts. So Sandpit
+does not use these host folders without your answer:
+
+- Your home folder, and each folder that holds it.
+- A folder with keys or logins, for example `~/.ssh`, `~/.aws`,
+  `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config`, `~/.claude` and
+  `~/.codex`. On macOS, also `~/Library`. On Windows, also `AppData`.
+- A file with a login, for example `~/.netrc` or `~/.docker/config.json`.
+
+A project in one of these folders is not sensitive, for example
+`~/src/my-app`, `~/.config/nvim` or `~/.claude/skills`. But each folder
+below `~/.ssh`, `~/.aws` and the other folders that have only keys is.
+Sandpit follows symbolic links before it checks a folder.
+
+In a terminal, Sandpit tells what the agent can read, and asks:
+
+```console
+$ cd ~
+$ sandpit run claude
+Warning: the workspace /home/sam is your home folder. An agent in the sandbox can read all your files, also ~/.ssh (SSH keys), ~/.aws (AWS credentials).
+Give the sandbox this folder all the same? [y/N]
+```
+
+The default answer is no. Use a project folder, or run the agent with no
+host folder:
+
+```console
+$ sandpit run claude --mode mountless
+```
+
+With no terminal, or with `--no-input`, the command stops. To accept the
+folder with no question, add `--allow-sensitive-folders` to `sandpit run`,
+`sandpit create`, `sandpit env up` or `sandpit move`.
+
+The home folder usually also holds the data folder of Sandpit, which a
+sandbox must never see. Then you cannot use the home folder at all.
+
+The daemon does the same check for each client. The desktop app asks in
+the dialog **New sandbox**. A request to the API gets `403 forbidden` with
+the reason `sensitive_folder`, and `allow_sensitive_folders` accepts the
+folder. The check is only for a new sandbox. A sandbox that you made with
+an earlier version keeps its folders.
+
+The check knows only the usual places. Look at the files of a folder
+before you give it to an agent.
+
 ## Folders in a microVM
 
 On the microVM backends (`libkrun`, `vz` and `openvmm`), each sandbox is a

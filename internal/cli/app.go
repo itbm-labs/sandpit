@@ -99,6 +99,9 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// features are the names of api.SystemInfo.Features, or nil before
+	// hasFeature read them.
+	features *[]string
 	// noCredential is the service whose missing credential ensureCredential
 	// told, or "".
 	noCredential string

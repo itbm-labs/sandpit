@@ -106,6 +106,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -349,6 +350,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
@@ -2450,6 +2452,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh. |
 | `--dry-run` | Show the plan and change nothing. |
 | `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
 | `--recreate` | Remove each sandbox with drift and create it again, after a question. |
@@ -3021,6 +3024,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount on the target that is the home folder of the user, that holds it, or that has keys or logins. |
 | `--backend STRING` | Backend of the sandbox on the target (default: the backend of the sandbox). |
 | `--drop-mounts` | Leave out the extra mounts of the sandbox. |
 | `--force` | Do not ask before move removes the secrets of the sandbox on the source. |

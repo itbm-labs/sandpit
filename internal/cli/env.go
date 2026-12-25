@@ -29,6 +29,8 @@ type envUpFlags struct {
 	yes      bool
 	dryRun   bool
 	recreate bool
+	// allowSensitive accepts the home folder and the folders with keys.
+	allowSensitive bool
 }
 
 // envDownFlags are the flags of "sandpit env down".
@@ -107,6 +109,7 @@ The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return a.envUp(cmd, args, o) },
 	}
 	fs := cmd.Flags()
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh")
 	fs.StringVarP(&o.file, "file", "f", "", "path of the environment file (default: sandpit.yaml in this folder or in a parent folder)")
 	fs.BoolVar(&o.yes, "yes", false, "accept the plan and answer yes to each question; up still asks for secret values")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "show the plan and change nothing")
@@ -220,6 +223,15 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 		}
 		if err := store.Trust(f.Path, plan.Digest); err != nil {
 			return &sandpitError{msg: "cannot write the trust store: " + err.Error()}
+		}
+	}
+	// Before the first change, so that a refused folder changes nothing.
+	for _, it := range plan.Creates(o.recreate) {
+		if o.allowSensitive {
+			it.Request.AllowSensitiveFolders = ptr(true)
+		}
+		if err := a.allowSensitive(ctx, c, &it.Request); err != nil {
+			return err
 		}
 	}
 	out := &envOutput{a: a}

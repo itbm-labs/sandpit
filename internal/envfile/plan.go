@@ -212,6 +212,18 @@ func (it *Item) Name() string {
 	return str(it.Request.Name)
 }
 
+// Creates returns the items whose sandbox Apply creates. With recreate,
+// these are also the sandboxes with drift.
+func (p *Plan) Creates(recreate bool) []*Item {
+	var out []*Item
+	for _, it := range p.Items {
+		if it.Action() == ActionCreate || recreate && len(it.Drift) > 0 {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // Action returns what Apply does to the sandbox, with no recreate.
 func (it *Item) Action() Action {
 	switch {

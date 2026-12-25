@@ -327,6 +327,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			return nil, nil, xerr
 		}
 	}
+	if xerr := m.checkSensitive(CreateRequest{AllowSensitive: o.AllowSensitive}, ws.RealPath, extra); xerr != nil {
+		pl.problem(ProblemSensitiveFolder, moveSensitiveHint, "%s", xerr.Message)
+	}
 
 	// The shadow folders: paths in the workspace of the source become
 	// paths in the workspace of this host.
@@ -533,6 +536,8 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			SSHAgent:  sshCfg,
 			Display:   disp,
 			Labels:    labels,
+
+			AllowSensitive: o.AllowSensitive,
 		},
 		workdir:       workdir,
 		format:        p.DiskFormat,
@@ -664,7 +669,7 @@ func planError(p *ImportPlan) *Error {
 		code = CodeUnavailable
 	case ProblemKitMissing:
 		code = CodeConflict
-	case ProblemKitApprovalRequired:
+	case ProblemKitApprovalRequired, ProblemSensitiveFolder:
 		code = CodeForbidden
 	}
 	msg := pr.Message
@@ -674,8 +679,11 @@ func planError(p *ImportPlan) *Error {
 		msg += fmt.Sprintf(" (and %d more problems)", n)
 	}
 	out := &Error{Code: code, Message: msg, Hint: pr.Hint}
-	if pr.Code == ProblemKitApprovalRequired {
+	switch pr.Code {
+	case ProblemKitApprovalRequired:
 		out.Reason = ReasonKitApprovalRequired
+	case ProblemSensitiveFolder:
+		out.Reason = ReasonSensitiveFolder
 	}
 	return out
 }

@@ -135,6 +135,9 @@ type Server struct {
 	// FailSave, if set, makes the template save operations fail with this
 	// error at their end.
 	FailSave *api.Error
+	// SensitiveFolders are the host folders that a create request must
+	// accept with allow_sensitive_folders, with the text of the error.
+	SensitiveFolders map[string]string
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
 	// MirrorBytes is the size of the cache of the registry mirror (see
@@ -250,6 +253,7 @@ func StartAt(socket string) (*Server, error) {
 			Preset:         api.Balanced,
 			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
 			SecretStore:    "file",
+			Features:       &[]string{api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig},
 		},
 		Settings: defaultSettings(),
 		CPUUsage: map[string]int64{},
@@ -685,6 +689,14 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if e := s.createDisplayOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)
 		return
+	}
+	if req.AllowSensitiveFolders == nil || !*req.AllowSensitiveFolders {
+		for _, mt := range sb.Mounts {
+			if text, ok := s.SensitiveFolders[mt.Source]; ok {
+				writeAPIError(w, &api.Error{Code: "forbidden", Message: text, Reason: ptr("sensitive_folder"), Hint: ptr("Use a project folder.")})
+				return
+			}
+		}
 	}
 	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start

@@ -48,12 +48,15 @@ type createFlags struct {
 	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
 	// display (SandboxCreate.display).
 	display string
+	// allowSensitive accepts the home folder and the folders with keys (see
+	// allowSensitive).
+	allowSensitive bool
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "allow-sensitive-folders"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -74,6 +77,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
+	fs.BoolVar(&f.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh")
 	f.kit.register(fs, false)
 }
 
@@ -474,6 +478,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		}
 		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
 	}
+	if f.allowSensitive {
+		req.AllowSensitiveFolders = ptr(true)
+	}
 	if f.noStart {
 		req.Start = ptr(false)
 	} else {
@@ -652,6 +659,11 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // shows the new permissions and asks (see waitKitOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	hasKits := req.Kits != nil && len(*req.Kits) > 0
+	// The question for a sensitive folder comes before a login and before
+	// the build of a template.
+	if err := a.allowSensitive(ctx, c, &req); err != nil {
+		return nil, err
+	}
 	if !hasKits {
 		if err := a.ensureCredential(ctx, c, req); err != nil {
 			return nil, err
@@ -671,7 +683,12 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	}
 	op, err := c.CreateSandbox(ctx, req)
 	if err != nil {
-		return nil, err
+		if err = a.retrySensitive(&req, err); err != nil {
+			return nil, err
+		}
+		if op, err = c.CreateSandbox(ctx, req); err != nil {
+			return nil, err
+		}
 	}
 	if hasKits {
 		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))

@@ -84,7 +84,7 @@ func TestMove(t *testing.T) {
 func TestMoveOptions(t *testing.T) {
 	h := newHarness(t)
 	dst, _ := moveFakes(t, h, api.SandboxStateRunning)
-	h.mustRun(0, "--format", "json", "move", "box", dst.Host(), "--name", "box2", "--keep", "--no-start", "--drop-mounts")
+	h.mustRun(0, "--format", "json", "move", "box", dst.Host(), "--name", "box2", "--keep", "--no-start", "--drop-mounts", "--allow-sensitive-folders")
 	var out movedJSON
 	if err := json.Unmarshal([]byte(h.out()), &out); err != nil {
 		t.Fatalf("stdout %q: %v", h.out(), err)
@@ -99,7 +99,7 @@ func TestMoveOptions(t *testing.T) {
 		t.Errorf("target state %q", got)
 	}
 	imports := dst.SandboxImports()
-	if len(imports) != 1 || imports[0].Name != "box2" || imports[0].Start || !imports[0].DropMounts {
+	if len(imports) != 1 || imports[0].Name != "box2" || imports[0].Start || !imports[0].DropMounts || !imports[0].AllowSensitive {
 		t.Errorf("imports %+v", imports)
 	}
 
@@ -388,8 +388,8 @@ func TestMoveCredentials(t *testing.T) {
 func TestMoveCommandLine(t *testing.T) {
 	a := newApp(newHarness(t).deps())
 	a.host = "build"
-	got := a.moveCommand("box", "ssh://me@x", moveOpts{name: "new name", workspace: "/srv/a", backend: "microvm", dropMounts: true, keep: true, noStart: true})
-	want := "sandpit --host build move box ssh://me@x --name 'new name' --workspace /srv/a --backend microvm --drop-mounts --keep --no-start"
+	got := a.moveCommand("box", "ssh://me@x", moveOpts{name: "new name", workspace: "/srv/a", backend: "microvm", dropMounts: true, allowSensitive: true, keep: true, noStart: true})
+	want := "sandpit --host build move box ssh://me@x --name 'new name' --workspace /srv/a --backend microvm --drop-mounts --allow-sensitive-folders --keep --no-start"
 	if got != want {
 		t.Errorf("command\n%s\nwant\n%s", got, want)
 	}

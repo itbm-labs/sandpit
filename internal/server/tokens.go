@@ -396,8 +396,9 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 // calls it before the kits. It returns nil when the request can go on.
 //
 // Below the admin scope, a request cannot forward the SSH agent of the
-// host, use a template or a kit from host files, or give the host paths
-// of the kit options. Each host folder (the workspace, the mount sources
+// host, accept a sensitive folder, share the agent configuration of the
+// user, use a template or a kit from host files, or give the host paths of
+// the kit options. Each host folder (the workspace, the mount sources
 // and the folder of a new worktree) must be in the roots of the token.
 func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiError {
 	traceHook("authorizeCreate")
@@ -408,6 +409,14 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	if a := body.SshAgent; a != nil && deref(a.Enabled) {
 		return insufficientScope(tokens.ScopeAdmin, have).
 			withHint("SSH agent forwarding uses the SSH agent of the daemon host. Leave ssh_agent out, or use a token with the admin scope.")
+	}
+	if deref(body.AllowSensitiveFolders) {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("allow_sensitive_folders gives a sandbox the home folder of the user, or a folder with keys. Use a project folder, or a token with the admin scope.")
+	}
+	if deref(body.AgentConfig) {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("agent_config gives a sandbox files of the home folder of the user. Leave it out, or use a token with the admin scope.")
 	}
 	if isHostTemplate(deref(body.Template)) {
 		return insufficientScope(tokens.ScopeAdmin, have).
