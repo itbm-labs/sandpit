@@ -103,7 +103,7 @@ func entryIn(all []api.Setting, name string) (api.Setting, bool) {
 		v := e.Value
 		if m, ok := v.(map[string]any); ok {
 			v = m[field]
-		} else if field != "template" {
+		} else if *e.Parent != "agents" || field != "template" {
 			continue // Only an entry of agents has a short form: its template.
 		}
 		if v == nil {

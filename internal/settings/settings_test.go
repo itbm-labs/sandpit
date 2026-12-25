@@ -141,6 +141,7 @@ func TestSelectAndFind(t *testing.T) {
 func TestFindEntryKeys(t *testing.T) {
 	all := list(t, `agents: {claude: {version: 2.0.1}, codex: "reg.example.com/x:1"}
 agent_models: {claude: {provider: ollama, name: qwen3, context_window: 1000000}}
+agent_ask: {claude: true}
 usage: {prices: {my.model-1: {input: 1.5}}}
 `)
 	b, err := json.Marshal(all)
@@ -167,7 +168,7 @@ usage: {prices: {my.model-1: {input: 1.5}}}
 				t.Errorf("select %s: %+v, %v", name, got, err)
 			}
 		}
-		for _, name := range []string{"agents.codex.version", "agents.claude.template", "agent_models.claude.base_url", "agent_models.codex.name"} {
+		for _, name := range []string{"agents.codex.version", "agents.claude.template", "agent_models.claude.base_url", "agent_models.codex.name", "agent_ask.claude.template"} {
 			if x, err := Find(all, name); err != nil || x.Value != nil || x.Source != api.SettingSourceDefault {
 				t.Errorf("%s: %+v, %v", name, x, err)
 			}
