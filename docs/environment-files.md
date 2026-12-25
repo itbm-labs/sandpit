@@ -155,6 +155,8 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `secrets` | Secrets of the sandbox. See [Secrets](#secrets). | None. |
 | `ssh_agent` | SSH agent forwarding: `{enabled, keys, confirm}`. | No forwarding. |
 | `display` | A virtual screen: `true` for 1280x800, or a size such as `1920x1080`. See [The display of a sandbox](display.md). | No display. |
+| `model` | The model server of the agent: `{provider, name, base_url, context_window}`. See [Model server](#model-server). | Your setting `agent_models`. |
+| `ask` | `true` keeps the permission prompts of the agent. See [Permission prompts](agents.md#permission-prompts). | Your setting `agent_ask`. |
 | `setup` | Shell lines that run one time in the guest, after the create. See [Setup lines](#setup-lines). | None. |
 | `mcp` | The names of the MCP servers of the file that the sandbox gets, for example `[github]`. `[]` gives none. See [MCP servers](#mcp-servers). | All MCP servers of the file. |
 
@@ -245,6 +247,29 @@ real value in the file would reach the guest.
 
 `env up` never removes a secret. The daemon removes the secrets of the
 scope of a sandbox when it removes the sandbox.
+
+### Model server
+
+```yaml
+model:
+  provider: ollama
+  name: MODEL
+```
+
+The agent uses this model server in the place of its own model service.
+`provider` is `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+`openai-compatible`, `anthropic-compatible` or `openrouter`. `none` means
+the model service of the agent, also when your settings have a model
+server for the agent.
+
+`name` is the name of the model. Without it, the sandbox uses the only
+model of the server. `base_url` is the URL of the server, and
+`context_window` is the context window of the model in tokens. For these
+keys, see [Local models](local-models.md).
+
+The file goes to all persons of the project, but `localhost` is the
+computer of each person. Before the create, `env up` checks that the
+server runs and has the model.
 
 ### SSH agent forwarding
 
@@ -415,6 +440,8 @@ These are the sensitive items:
 - a published port on an address that is not a loopback address;
 - `backend: gvisor`, which isolates the sandbox less strongly than a
   microVM;
+- a model server, because it gets the prompts and the code;
+- `ask: false`, because your setting `agent_ask` can be `true`;
 - each MCP server of the entry: the host of a remote server, or the
   command and the template of a local server, with the secrets, the hosts
   and the forwarded requests.
@@ -480,9 +507,10 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 These fields can drift: `name` (for a sandbox found by its labels),
 `agent`, `mode`, `workspace`, `template`, `backend`, `resources.cpus`,
 `resources.memory`, `resources.disk`, `mounts`, `shadows`,
-`ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm` and `display`. The
-backend `microvm` matches each microVM backend, and `auto` matches all
-backends. Extra mounts of the sandbox are not drift.
+`ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm`, `display`, `model`
+and `ask`. The backend `microvm` matches each microVM backend, and `auto`
+matches all backends. Extra mounts of the sandbox are not drift. `model` and
+`ask` drift only when the file has the key.
 
 The API does not show `env` and `agent_args`, so `env up` does not find a
 change of them. The prefix of a custom secret is not compared either.

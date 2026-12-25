@@ -805,7 +805,7 @@ func checkReuseModel(sb *Sandbox, req *ModelRequest) *Error {
 			return errInvalid("", "%v", err)
 		}
 		old, err := have.endpoint()
-		same = err == nil && e.OpenAIURL() == old.OpenAIURL() && e.AnthropicURL() == old.AnthropicURL()
+		same = err == nil && e.Same(old)
 	}
 	if same && (req.Context == 0 || req.Context == have.Context) {
 		return nil

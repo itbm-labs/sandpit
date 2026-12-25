@@ -238,6 +238,12 @@ type Spec struct {
 	// WIDTHxHEIGHT. Empty means no display. "display: true" in the file
 	// gives the default size.
 	Display string `json:"display,omitempty"`
+	// Model is the model server of the agent. Nil means the setting
+	// agent_models of the user.
+	Model *ModelServer `json:"model,omitempty"`
+	// Ask keeps the permission prompts of the agent. Nil means the setting
+	// agent_ask of the user.
+	Ask *bool `json:"ask,omitempty"`
 }
 
 // Resources are the resource limits of an entry. Zero values mean the

@@ -188,3 +188,29 @@ func TestCheckName(t *testing.T) {
 		}
 	}
 }
+
+func TestSame(t *testing.T) {
+	parse := func(provider, u string) Endpoint {
+		t.Helper()
+		e, err := Parse(provider, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	a := parse(Ollama, "http://localhost:11434")
+	for u, want := range map[string]bool{
+		"http://127.0.0.1:11434/v1": true,
+		"http://localhost:11434/":   true,
+		"http://localhost:11435":    false,
+		"http://192.0.2.1:11434":    false,
+	} {
+		if got := a.Same(parse(Ollama, u)); got != want {
+			t.Errorf("Same(%s) = %v", u, got)
+		}
+	}
+	// The same URL with other APIs is another endpoint.
+	if u := "http://192.0.2.1:8000"; parse(OpenAICompatible, u).Same(parse(AnthropicCompatible, u)) {
+		t.Error("two APIs are the same endpoint")
+	}
+}

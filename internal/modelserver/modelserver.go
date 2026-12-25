@@ -325,6 +325,13 @@ func (e Endpoint) AnthropicURL() string {
 	return e.origin(e.Host) + e.anthropicPath()
 }
 
+// Same tells if both Endpoints are the same server and the same APIs. Two
+// texts of a base URL can be the same Endpoint, for example with and without
+// /v1.
+func (e Endpoint) Same(o Endpoint) bool {
+	return e.OpenAIURL() == o.OpenAIURL() && e.AnthropicURL() == o.AnthropicURL()
+}
+
 // String returns the base URL for a message and for the settings: the URL
 // as a program on this computer uses it.
 func (e Endpoint) String() string {

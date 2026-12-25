@@ -249,7 +249,8 @@ func (it *Item) Changes() []Change {
 		add(false, "%s", what)
 		for _, x := range it.Sensitive {
 			if strings.HasPrefix(x, "the workspace") || strings.HasPrefix(x, "the mount") ||
-				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") {
+				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") ||
+				strings.HasPrefix(x, sensitiveModel) || strings.HasPrefix(x, sensitiveAsk) {
 				add(true, "%s", x)
 			}
 		}
@@ -562,6 +563,8 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	if size, ok := s.displaySize(); ok {
 		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
 	}
+	req.Model = s.Model.request()
+	req.Ask = s.Ask
 	return req, nil
 }
 
@@ -753,6 +756,7 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 	if s.Backend == "gvisor" {
 		out = append(out, "uses the gvisor backend, which isolates the sandbox less strongly than a microVM")
 	}
+	out = append(out, s.modelSensitive()...)
 	for _, d := range f.mcpDefs(s) {
 		out = append(out, mcpSensitive(d))
 	}
@@ -1018,6 +1022,7 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	if want != have {
 		add("display", want, have)
 	}
+	s.modelDrift(sb, add)
 	return out
 }
 
