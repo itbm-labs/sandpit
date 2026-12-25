@@ -75,8 +75,14 @@ tag.
 
 GoReleaser uploads the files to a draft of the release, and publishes the
 draft at the end. So users never see a release with missing files. When the
-job **GoReleaser** fails before the end, use **Re-run failed jobs**. The new
-run makes a new draft. Then delete the old draft on the releases page.
+job **GoReleaser** fails, look at the releases page first:
+
+- The release is a draft, or it does not exist: use **Re-run failed jobs**. The
+  new run makes a new draft and publishes it. Then delete the old draft.
+- Users can see the release: a later step of the job failed. Do not run the job
+  again, because GoReleaser cannot upload the same files two times. The jobs
+  after it, for example the build provenance, did not run. Correct the cause,
+  and publish a new version.
 
 ## The jobs of the release workflow
 
