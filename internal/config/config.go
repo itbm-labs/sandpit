@@ -44,6 +44,14 @@
 //	  keep: true
 //	  max_size: 1GiB          # 0 or at least 16MiB; 0: no limit
 //	  max_age: 720h           # 0: no limit
+//	usage:                    # the tokens and the cost of the agents
+//	  prices:                 # US dollars for one million tokens
+//	    example-large: {input: 4, output: 20, cache_read: 0.4}
+//	  budget:                 # for each sandbox
+//	    tokens: 20M
+//	    cost_usd: 10
+//	    period: day           # day | month | total
+//	    action: block         # alert | block
 //	remote:
 //	  ssh: true               # the remote socket for clients over SSH
 //	  tls:
@@ -156,6 +164,8 @@ type Settings struct {
 	// History configures the conversations of the agents that the daemon
 	// keeps on the host.
 	History History `yaml:"history" json:"history"`
+	// Usage configures the count of the tokens of the agents.
+	Usage Usage `yaml:"usage,omitempty" json:"usage"`
 	// Remote configures the access to the daemon from other hosts: the
 	// remote socket for SSH and the TLS listener.
 	Remote Remote `yaml:"remote" json:"remote"`
@@ -984,6 +994,9 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("mirror.max_size must be 0 or at least 1GiB, not %s", formatSize(int64(m)))
 	}
 	if err := s.History.validate(); err != nil {
+		return err
+	}
+	if err := s.Usage.validate(); err != nil {
 		return err
 	}
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
