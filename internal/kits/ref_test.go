@@ -4,11 +4,14 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 const testDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func TestParseRef(t *testing.T) {
+	one, file := hosttest.Path("/srv/kits/one"), hosttest.Path("/home/me/kit/kit.yaml")
 	for _, tc := range []struct {
 		in   string
 		want Ref
@@ -19,10 +22,10 @@ func TestParseRef(t *testing.T) {
 		{"localhost:5000/a/b:v1", Ref{Kind: RefRegistry, Raw: "localhost:5000/a/b:v1", Image: "localhost:5000/a/b:v1", Repository: "localhost:5000/a/b", Tag: "v1"}},
 		{"ghcr.io/a/b@" + testDigest, Ref{Kind: RefRegistry, Raw: "ghcr.io/a/b@" + testDigest, Image: "ghcr.io/a/b@" + testDigest, Repository: "ghcr.io/a/b", Digest: testDigest}},
 		{"ghcr.io/a/b:2@" + testDigest, Ref{Kind: RefRegistry, Raw: "ghcr.io/a/b:2@" + testDigest, Image: "ghcr.io/a/b@" + testDigest, Repository: "ghcr.io/a/b", Tag: "2", Digest: testDigest}},
-		{"oci-layout:/srv/kits/one", Ref{Kind: RefLayout, Raw: "oci-layout:/srv/kits/one", Image: "oci-layout:/srv/kits/one", Dir: "/srv/kits/one"}},
-		{"oci-layout:/srv/kits/../kits/one:v2", Ref{Kind: RefLayout, Raw: "oci-layout:/srv/kits/../kits/one:v2", Image: "oci-layout:/srv/kits/one:v2", Dir: "/srv/kits/one", Tag: "v2"}},
+		{"oci-layout:" + one, Ref{Kind: RefLayout, Raw: "oci-layout:" + one, Image: "oci-layout:" + one, Dir: one}},
+		{"oci-layout:" + one + "/../one:v2", Ref{Kind: RefLayout, Raw: "oci-layout:" + one + "/../one:v2", Image: "oci-layout:" + one + ":v2", Dir: one, Tag: "v2"}},
 		{"./my-kit", Ref{Kind: RefDir, Raw: "./my-kit", Dir: "my-kit"}},
-		{"/home/me/kit/kit.yaml", Ref{Kind: RefDir, Raw: "/home/me/kit/kit.yaml", Dir: "/home/me/kit/kit.yaml"}},
+		{file, Ref{Kind: RefDir, Raw: file, Dir: file}},
 	} {
 		got, err := ParseRef(tc.in)
 		if err != nil {
@@ -142,12 +145,12 @@ func TestValidateRefArgs(t *testing.T) {
 }
 
 func TestNormaliseRefArgs(t *testing.T) {
-	in := []RefArgs{{Ref: "acme/agent:1", Args: map[string]string{"a": "1"}}, {Ref: "oci-layout:/srv/x/../tool:v1"}}
+	in := []RefArgs{{Ref: "acme/agent:1", Args: map[string]string{"a": "1"}}, {Ref: "oci-layout:" + hosttest.Path("/srv/x") + "/../tool:v1"}}
 	got, err := NormaliseRefArgs(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].Ref != "docker.io/acme/agent:1" || got[1].Ref != "oci-layout:/srv/tool:v1" || got[0].Args["a"] != "1" || got[1].Args != nil {
+	if got[0].Ref != "docker.io/acme/agent:1" || got[1].Ref != "oci-layout:"+hosttest.Path("/srv/tool")+":v1" || got[0].Args["a"] != "1" || got[1].Args != nil {
 		t.Fatalf("NormaliseRefArgs = %+v", got)
 	}
 	got[0].Args["a"] = "changed"

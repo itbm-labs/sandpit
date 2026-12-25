@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 const testID = "0123456789ab"
@@ -403,7 +404,7 @@ func dialRetry(t *testing.T, p string) net.Conn {
 }
 
 func TestAttachConn(t *testing.T) {
-	h, err := New(Options{Socket: "/x/helper.sock", SandboxID: testID, Backend: "x", Link: LinkStream})
+	h, err := New(Options{Socket: hosttest.Path("/x/helper.sock"), SandboxID: testID, Backend: "x", Link: LinkStream})
 	if err != nil {
 		t.Fatal(err)
 	}

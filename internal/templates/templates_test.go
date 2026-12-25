@@ -28,6 +28,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 	"github.com/itbm-labs/sandpit/internal/waittest"
 )
@@ -166,6 +167,7 @@ func readFile(t *testing.T, p string) string {
 }
 
 func TestParseSource(t *testing.T) {
+	tmp := hosttest.Path("/tmp")
 	dig := "sha256:" + strings.Repeat("a", 64)
 	tests := []struct{ in, want string }{
 		{"ubuntu", "docker.io/library/ubuntu:latest"},
@@ -178,9 +180,9 @@ func TestParseSource(t *testing.T) {
 		{"localhost:5000/x", "localhost:5000/x:latest"},
 		{"ubuntu@" + dig, "docker.io/library/ubuntu@" + dig},
 		{"ubuntu:22.04@" + dig, "docker.io/library/ubuntu@" + dig},
-		{"oci-layout:/tmp/x", "oci-layout:/tmp/x"},
-		{"oci-layout:/tmp/x/../y:v1", "oci-layout:/tmp/y:v1"},
-		{"docker-archive:/tmp/a.tar", "docker-archive:/tmp/a.tar"},
+		{"oci-layout:" + tmp + "/x", "oci-layout:" + hosttest.Path("/tmp/x")},
+		{"oci-layout:" + tmp + "/x/../y:v1", "oci-layout:" + hosttest.Path("/tmp/y") + ":v1"},
+		{"docker-archive:" + tmp + "/a.tar", "docker-archive:" + hosttest.Path("/tmp/a.tar")},
 	}
 	for _, tc := range tests {
 		got, err := NormaliseRef(tc.in)

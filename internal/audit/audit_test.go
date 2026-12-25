@@ -1,14 +1,12 @@
 package audit
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 func openTest(t *testing.T, opts Options) *Log {
@@ -31,20 +30,6 @@ func openTest(t *testing.T, opts Options) *Log {
 	return l
 }
 
-// checkPrivate checks that only the user can read and write the log. Windows
-// has no such file mode: Go gives 0666 there for each file that is not
-// read-only.
-func checkPrivate(t *testing.T, fi os.FileInfo) {
-	t.Helper()
-	want := os.FileMode(0o600)
-	if runtime.GOOS == "windows" {
-		want = 0o666
-	}
-	if got := fi.Mode().Perm(); got != want {
-		t.Errorf("mode of %s: %v, want %v", fi.Name(), got, want)
-	}
-}
-
 func TestWriteAndQuery(t *testing.T) {
 	bus := events.NewBus(0)
 	evs, cancel := bus.Subscribe(events.Filter{Types: []string{events.TypeNetworkDecision}})
@@ -58,11 +43,7 @@ func TestWriteAndQuery(t *testing.T) {
 		Path: "/repos/x?access_token=secret#frag", Status: 200, BytesSent: 10, BytesReceived: 20, DurationMS: 5})
 	l.Write(Record{Sandbox: "other", Host: "evil.example", Port: 443, PathType: PathTransparent, Decision: "deny", RuleID: "preset:default-deny"})
 
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkPrivate(t, fi)
+	hosttest.CheckMode(t, path, 0o600)
 	data, _ := os.ReadFile(path)
 	if strings.Contains(string(data), "secret") || strings.Contains(string(data), "frag") {
 		t.Errorf("the log has the query string:\n%s", data)
@@ -178,8 +159,8 @@ func TestRotation(t *testing.T) {
 	if cur.Size() > 2000 || old.Size() > 2000 {
 		t.Errorf("sizes %d and %d, limit 2000", cur.Size(), old.Size())
 	}
-	checkPrivate(t, old)
-	checkPrivate(t, cur)
+	hosttest.CheckMode(t, path+".1", 0o600)
+	hosttest.CheckMode(t, path, 0o600)
 	got, err := l.Query(Query{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
@@ -287,11 +268,7 @@ func TestReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	l2 := openTest(t, Options{Path: path})
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkPrivate(t, fi)
+	hosttest.CheckMode(t, path, 0o600)
 	l2.Write(Record{Sandbox: "box", Host: "b.example", Decision: "deny"})
 	got, err := l2.Query(Query{})
 	if err != nil {
@@ -519,13 +496,9 @@ func TestLostRecords(t *testing.T) {
 	rec := Record{Sandbox: "box", Host: "a.example", Decision: "allow"}
 	l.Write(rec)
 
-	// The write to the open file fails, and the file does not open again.
-	ro, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The write to the file fails, and the file does not open again. The
+	// file is closed, because Windows does not remove an open file.
 	l.impl.f.Close()
-	l.impl.f, l.impl.w = ro, bufio.NewWriter(ro)
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}

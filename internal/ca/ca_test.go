@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
@@ -56,17 +57,8 @@ func parseCert(t *testing.T, pemBytes []byte) *x509.Certificate {
 func TestLoadOrCreate(t *testing.T) {
 	c, store, certPath := newTestCA(t)
 
-	fi, err := os.Stat(certPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o644 {
-		t.Errorf("certificate mode = %o", fi.Mode().Perm())
-	}
-	di, _ := os.Stat(filepath.Dir(certPath))
-	if di.Mode().Perm() != 0o700 {
-		t.Errorf("folder mode = %o", di.Mode().Perm())
-	}
+	hosttest.CheckMode(t, certPath, 0o644)
+	hosttest.CheckMode(t, filepath.Dir(certPath), 0o700)
 	file, _ := os.ReadFile(certPath)
 	if !bytes.Equal(file, c.CertPEM()) {
 		t.Error("the file differs from CertPEM")
