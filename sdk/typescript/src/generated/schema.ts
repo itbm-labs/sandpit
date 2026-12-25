@@ -7637,6 +7637,12 @@ export interface components {
              *     made with no terminal.
              */
             can_continue: boolean;
+            /**
+             * @description True when the agent can open this conversation as its last one
+             *     in a run with a task and no terminal (`prompt` and `resume` of
+             *     `ExecCreate`). An earlier daemon does not give it.
+             */
+            can_continue_prompt?: boolean;
             /** @description True when `getHistoryTranscript` can show the conversation. */
             transcript: boolean;
         };

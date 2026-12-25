@@ -612,13 +612,24 @@ func (m *manager) restoreGit(a *guardstore.Alert, c guardstore.Contents) error {
 	return err
 }
 
-// checkSandboxGuards checks the host files of a sandbox now, and returns the
-// open alerts that no client showed yet. The next call does not return them
-// again.
+// checkSandboxGuards checks the hooks, the Git config and the host files of a
+// sandbox now, and returns the open alerts that no client showed yet. The next
+// call does not return them again. After it, the user can run Git on the host:
+// for example, "sandpit run --prompt TASK && git commit" must not run a hook
+// that the agent added at its end.
 func (m *manager) checkSandboxGuards(ctx context.Context, key string) ([]GuardAlert, error) {
 	e, xerr := m.lookup(key)
 	if xerr != nil {
 		return nil, xerr
+	}
+	m.mu.Lock()
+	var git *workspace.GitGuard
+	if e.rt != nil && e.rt.guard != nil {
+		git = e.rt.guard.g
+	}
+	m.mu.Unlock()
+	if git != nil {
+		git.CheckNow(ctx)
 	}
 	m.checkHostFiles(ctx, e)
 	sb, _ := m.snapshot(e)

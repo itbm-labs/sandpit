@@ -30,6 +30,8 @@ the history. The agent opens it and continues.
 
 - When the history has no conversation for the folder, the agent starts a
   new one, and a line tells you so.
+- To continue the conversation of a `--prompt` task of Claude Code, also use
+  `--prompt`: `sandpit run claude --prompt "Now add a test" --continue`.
 - When a sandbox of the folder exists, `--continue` does not use the
   history: the agent goes on with its last conversation in this sandbox. See
   [Continue the last conversation](agents.md#continue-the-last-conversation).
@@ -52,7 +54,9 @@ $ sandpit history show 3f9a2c41d0be | less
 
 - `ls` shows the last conversation first. Select conversations with
   `--workspace`, `--agent` and `--sandbox`.
-- `CONTINUE` is `yes` when `--continue` can open the conversation.
+- `CONTINUE` is `yes` when `--continue` can open the conversation. It is
+  `with --prompt` when only `--prompt TASK --continue` can open it: Claude
+  Code does not open the conversation of a `--prompt` task in a terminal.
 - `show` writes the conversation as Markdown: the messages, the calls of
   the tools and the start of their results. It does not show the thoughts
   of the model. It works for Claude Code and Codex.

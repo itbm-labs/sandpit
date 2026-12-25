@@ -66,7 +66,7 @@ func TestPruneFilter(t *testing.T) {
 		t.Errorf("prune = %q", h.out())
 	}
 	h.mustRun(0, "prune", "-f", "--filter", "until=7d")
-	if !strings.Contains(h.errs(), "No stopped sandboxes that agree with the filter.") {
+	if !strings.Contains(h.errs(), "No stopped sandbox matches the filter.") {
 		t.Errorf("nothing left: %q", h.errs())
 	}
 	for _, bad := range []string{"until", "until=", "until=soon", "until=-1h", "until=-3d", "name=x", "label="} {

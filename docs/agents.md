@@ -439,7 +439,7 @@ Only `version` and `name` are necessary. An agent also needs a base:
 | `command` | The start command, as a list. The item `{permission_flags}` is the place of the permission flags. Without it, the flags go to the end. |
 | `permission_flags` | The flags that let the agent work with no question. With `--ask`, the start command does not have them. |
 | `prompt` | The command that runs the agent for one task and ends, as a list. The item `{prompt}` is the task. The tool `agent_run` of [`sandpit mcp serve`](mcp.md#serve-sandbox-tools-to-an-mcp-client) uses this command. |
-| `resume` | The arguments after the start command that open the last conversation. `sandpit run --continue` uses them. |
+| `resume` | The arguments after the start command that open the last conversation. `sandpit run --continue` uses them. An agent file cannot tell how to continue a conversation with `--prompt`, so `--continue` does not work with `--prompt`. |
 | `env` | Environment variables of the sandbox. |
 | `services` | The [credential services](credentials.md#built-in-services) of the agent. |
 | `hosts` | The hosts that the sandbox can reach in all policy presets. See [Host patterns](network-policy.md#host-patterns). |

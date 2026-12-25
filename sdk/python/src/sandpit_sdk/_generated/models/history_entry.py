@@ -38,6 +38,9 @@ class HistoryEntry:
                 control characters.
             messages (int | Unset): The number of the messages of the user and of the agent.
             started_at (datetime.datetime | Unset):
+            can_continue_prompt (bool | Unset): True when the agent can open this conversation as its last one
+                in a run with a task and no terminal (`prompt` and `resume` of
+                `ExecCreate`). An earlier daemon does not give it.
     """
 
     id: str
@@ -54,6 +57,7 @@ class HistoryEntry:
     title: str | Unset = UNSET
     messages: int | Unset = UNSET
     started_at: datetime.datetime | Unset = UNSET
+    can_continue_prompt: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -87,6 +91,8 @@ class HistoryEntry:
         if not isinstance(self.started_at, Unset):
             started_at = self.started_at.isoformat()
 
+        can_continue_prompt = self.can_continue_prompt
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -111,6 +117,8 @@ class HistoryEntry:
             field_dict["messages"] = messages
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
+        if can_continue_prompt is not UNSET:
+            field_dict["can_continue_prompt"] = can_continue_prompt
 
         return field_dict
 
@@ -150,6 +158,8 @@ class HistoryEntry:
         else:
             started_at = datetime.datetime.fromisoformat(_started_at)
 
+        can_continue_prompt = d.pop("can_continue_prompt", UNSET)
+
         history_entry = cls(
             id=id,
             agent=agent,
@@ -165,6 +175,7 @@ class HistoryEntry:
             title=title,
             messages=messages,
             started_at=started_at,
+            can_continue_prompt=can_continue_prompt,
         )
 
         history_entry.additional_properties = d

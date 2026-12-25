@@ -1405,7 +1405,7 @@ func (a *app) applySummary(res *api.ReviewApplyResult, name, workspace string, o
 	case res.DryRun:
 		a.infof("Dry run: apply would write %s to %s%s. It wrote nothing.", n, where, countApply(res).mergedText())
 	case o.discard:
-		a.infof("Discarded %s. The next start of sandbox %s removes them from the sandbox.", n, clean(name))
+		a.infof("Discarded %s. The next start of sandbox %s removes %s from the sandbox.", n, clean(name), itThem(res.Applied))
 	default:
 		a.infof("Applied %s to %s%s.", n, where, countApply(res).mergedText())
 	}

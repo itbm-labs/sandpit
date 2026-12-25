@@ -1275,7 +1275,9 @@ says that the sandbox wrote it.
   (50,000 folders, 256 Git directories). When it reaches a limit, a
   `git-config` alert with the change `incomplete` names the folders.
 - A Git command on the host can run a hook or a config value in the short time
-  before the daemon removes it.
+  before the daemon removes it. `sandpit run`, `sandpit attach` and
+  `sandpit stop` end only after a check. Thus a Git command after one of these
+  commands, for example in a script, does not run a hook of that session.
 - When the daemon was not running while the sandbox stopped, for example after
   a crash, the daemon restores the snapshot when it starts again. A sandbox
   that stopped while the daemon watched it gets a new snapshot at its next

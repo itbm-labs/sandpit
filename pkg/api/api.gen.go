@@ -3354,8 +3354,13 @@ type HistoryEntry struct {
 	// conversation can open this one. It is false for a conversation
 	// of another folder of the sandbox, and for one that Claude Code
 	// made with no terminal.
-	CanContinue bool   `json:"can_continue"`
-	Id          string `json:"id"`
+	CanContinue bool `json:"can_continue"`
+
+	// CanContinuePrompt True when the agent can open this conversation as its last one
+	// in a run with a task and no terminal (`prompt` and `resume` of
+	// `ExecCreate`). An earlier daemon does not give it.
+	CanContinuePrompt *bool  `json:"can_continue_prompt,omitempty"`
+	Id                string `json:"id"`
 
 	// Messages The number of the messages of the user and of the agent.
 	Messages *int `json:"messages,omitempty"`

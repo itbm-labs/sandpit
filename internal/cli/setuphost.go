@@ -72,6 +72,7 @@ func (a *app) hostProblems(info *api.SystemInfo) []hostProblem {
 	if a.needsGVisor(info) {
 		// The AppArmor profile has the path of runsc, so runsc comes first.
 		out = append(out, a.runscProblems()...)
+		out = append(out, a.tunProblems()...)
 	}
 	if a.probes.uid() == 0 {
 		// A daemon of root needs no user namespaces.
@@ -115,6 +116,26 @@ func (a *app) kvmUsable() bool {
 		return false
 	}
 	return a.probes.openRW("/dev/kvm") == nil
+}
+
+// tunDevice is the device with which gVisor makes the network of a sandbox.
+const tunDevice = "/dev/net/tun"
+
+// tunProblems checks the network device of gVisor. Almost all distributions
+// give all users access to it.
+func (a *app) tunProblems() []hostProblem {
+	const why = " gVisor needs it for the network of each sandbox."
+	if _, err := a.probes.stat(tunDevice); errors.Is(err, os.ErrNotExist) {
+		return []hostProblem{{name: "tun", root: true, text: "this computer has no " + tunDevice + "." + why,
+			cmds: [][]string{{"modprobe", "tun"}},
+			hint: "In a container, give it the device: --device " + tunDevice}}
+	} else if err != nil || a.probes.openRW(tunDevice) == nil {
+		return nil // The check of the backend tells the other problems.
+	}
+	return []hostProblem{{name: "tun", root: true, text: "your user cannot open " + tunDevice + "." + why +
+		" The command gives all users access to it, which is the usual setting.",
+		cmds: [][]string{{"chmod", "0666", tunDevice}},
+		hint: "Ask your administrator for read and write access to " + tunDevice + "."}}
 }
 
 // idMapProblems checks newuidmap and newgidmap.

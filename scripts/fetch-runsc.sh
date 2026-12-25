@@ -154,7 +154,12 @@ for arch in $ARCHES; do
 	work="$TMP/$arch"
 	mkdir -p "$work/extract"
 	echo "fetch-runsc: download $url"
-	curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o "$work/$archive" "$url"
+	# The archive has 65 MB or more, so show the progress to a person.
+	progress=-sS
+	if [ -t 2 ]; then
+		progress=--progress-bar
+	fi
+	curl -fL "$progress" --retry 3 --proto '=https' --tlsv1.2 -o "$work/$archive" "$url"
 	curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o "$work/$archive.sha512" "$url.sha512"
 
 	# The .sha512 file has the form "<hex>  gvisor.tar.zstd".

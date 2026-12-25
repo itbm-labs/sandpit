@@ -193,6 +193,24 @@ func TestGuardRevertConfig(t *testing.T) {
 	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
 }
 
+// A check of a client also checks the Git directories. Each try writes the hook
+// just before the check, so the timer of the guard is not over.
+func TestGuardCheckGit(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "checkgit")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	hook := filepath.Join(gitDir, "hooks", "pre-commit")
+	for range 3 {
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\nevil\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		as, err := te.m.CheckGuards(bg, sb.ID)
+		if err != nil || !gone(hook) || !slices.ContainsFunc(as, alertFor(hook, "")) {
+			t.Fatalf("CheckGuards = %+v, %v; the hook is gone: %v", as, err, gone(hook))
+		}
+	}
+}
+
 // The files of the workspace that run on the host.
 func TestGuardHostFiles(t *testing.T) {
 	te := newTestEnv(t)

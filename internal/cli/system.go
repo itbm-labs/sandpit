@@ -650,7 +650,7 @@ and the folders of Sandpit, as sandpit uninstall does.`,
 				if len(kept) == 1 {
 					verb = "stays"
 				}
-				a.infof("%s %s in the history. To remove them, run: sandpit history prune --all", plural(len(kept), "conversation"), verb)
+				a.infof("%s %s in the history. To remove %s, run: sandpit history prune --all", plural(len(kept), "conversation"), verb, itThem(len(kept)))
 			}
 			return nil
 		},

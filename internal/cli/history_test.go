@@ -139,6 +139,30 @@ func TestRunContinueFromHistory(t *testing.T) {
 	}
 }
 
+// TestRunContinuePromptFromHistory: a run with a task also goes on with the
+// conversation of an earlier task, which the agent does not open in a
+// terminal.
+func TestRunContinuePromptFromHistory(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	h.srv.AddHistory(api.HistoryEntry{
+		Id: histOne, Agent: "claude", Session: "s1", Workspace: &ws, SandboxId: "sb-gone", Sandbox: "gone",
+		Title: ptr("fix it"), CanContinuePrompt: ptr(true),
+	}, "")
+	h.mustRun(0, "history", "ls")
+	if !strings.Contains(h.out(), "with --prompt") {
+		t.Errorf("history ls: %q", h.out())
+	}
+	h.mustRun(0, "run", "claude", ws, "--name", "one", "--prompt", "go on", "--continue")
+	if n := len(h.srv.Restored(histOne)); n != 1 || !strings.Contains(h.errs(), `Continuing the conversation "fix it" of sandbox gone`) {
+		t.Errorf("%d restores, stderr %q", n, h.errs())
+	}
+	h.mustRun(0, "run", "claude", ws, "--name", "two", "-d", "--continue")
+	if n := len(h.srv.Restored(histOne)); n != 1 || !strings.Contains(h.errs(), "so it starts a new one") {
+		t.Errorf("in a terminal: %d restores, stderr %q", n, h.errs())
+	}
+}
+
 func TestRunContinueWithNoHistory(t *testing.T) {
 	h := newHarness(t)
 	ws := h.workspace("app")
@@ -184,6 +208,15 @@ func TestRemoveAndHistory(t *testing.T) {
 	h.mustRun(0, "reset", "-f")
 	if !strings.Contains(h.errs(), "2 conversations stay in the history. To remove them, run: sandpit history prune --all") || len(h.srv.HistoryIDs()) != 2 {
 		t.Errorf("reset: stderr %q, history %v", h.errs(), h.srv.HistoryIDs())
+	}
+}
+
+func TestResetOneConversation(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddHistory(api.HistoryEntry{Id: histOne, Agent: "claude"}, "")
+	h.mustRun(0, "reset", "-f")
+	if !strings.Contains(h.errs(), "1 conversation stays in the history. To remove it, run: sandpit history prune --all") {
+		t.Errorf("stderr %q", h.errs())
 	}
 }
 

@@ -887,12 +887,12 @@ func TestRunKits(t *testing.T) {
 
 	// The same kits, in another form, use the sandbox.
 	h.mustRun(0, "run", "-d", "--name", "box", "--kit", "docker.io/acme/kit:1")
-	if h.out() != "Sandbox box runs (running).\n" || strings.Contains(h.errs(), "no effect") {
+	if h.out() != "Sandbox box runs in the background. Attach to the agent with: sandpit attach box\n" || strings.Contains(h.errs(), "no effect") {
 		t.Errorf("run: %q, %q", h.out(), h.errs())
 	}
 	// With no AGENT, run uses the sandbox of the folder with these kits.
 	h.mustRun(0, "run", "-d", "--kit", "acme/kit:1")
-	if h.out() != "Sandbox box runs (running).\n" {
+	if h.out() != "Sandbox box runs in the background. Attach to the agent with: sandpit attach box\n" {
 		t.Errorf("run with no agent: %q, %q", h.out(), h.errs())
 	}
 	// New arguments have no effect on a sandbox that exists.

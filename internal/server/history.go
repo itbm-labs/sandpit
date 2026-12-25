@@ -142,19 +142,21 @@ func (s *server) RestoreHistory(w http.ResponseWriter, r *http.Request, id api.H
 }
 
 func apiHistoryEntry(e history.Entry) api.HistoryEntry {
+	prompt := e.CanContinuePrompt()
 	out := api.HistoryEntry{
-		Id:          e.ID,
-		Agent:       e.Agent,
-		Session:     e.Session,
-		Workspace:   ptrIf(e.Workspace),
-		SandboxId:   e.SandboxID,
-		Sandbox:     e.Sandbox,
-		Title:       ptrIf(e.Info.Title),
-		UpdatedAt:   e.Updated,
-		SavedAt:     e.Saved,
-		SizeBytes:   e.Size(),
-		CanContinue: e.CanContinue(),
-		Transcript:  e.HasTranscript(),
+		Id:                e.ID,
+		Agent:             e.Agent,
+		Session:           e.Session,
+		Workspace:         ptrIf(e.Workspace),
+		SandboxId:         e.SandboxID,
+		Sandbox:           e.Sandbox,
+		Title:             ptrIf(e.Info.Title),
+		UpdatedAt:         e.Updated,
+		SavedAt:           e.Saved,
+		SizeBytes:         e.Size(),
+		CanContinue:       e.CanContinue(),
+		CanContinuePrompt: &prompt,
+		Transcript:        e.HasTranscript(),
 	}
 	if e.HasTranscript() {
 		n := e.Info.Messages
