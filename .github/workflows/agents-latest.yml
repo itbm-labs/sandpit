@@ -28,7 +28,8 @@
 #     no MCP adapter: the build of its template in the smoke job checks the
 #     MCP gateway entry of its agent file.
 # The workflow does not push or sign an image, and it does not change the
-# pinned versions.
+# pinned versions. To upgrade an agent, change its version in
+# templates/<name>/Dockerfile, and run "make agent-pins" for the checksums.
 #
 # Set-up:
 #   - The jobs run only when the repository variable SANDPIT_AGENTS_LATEST

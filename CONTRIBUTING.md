@@ -223,6 +223,7 @@ because a socket path has at most 107 bytes.
 | `make check-glibc` | Checks the newest glibc version that `GLIBC_CHECK_FILES` (default `bin/sandpit-vmm`) need. `GLIBC_MAX=off` turns the check off. |
 | `make guest-tree GUEST_DIR=<dir>` | Copies the guest artefacts of amd64 and arm64 to `bin/guest/<arch>/lib/sandpit` for GoReleaser. When an architecture folder has a `SHA256SUMS` file, the target checks the files against it. It also runs `make check-glibc` on the libraries. |
 | `make docs` | Writes `docs/cli.md` from the commands of the CLI, and `docs/api-scopes.md` from the token scopes of the API. Run it after each change of the CLI or of a scope. `TestReference` in `internal/cli` and `TestScopeDoc` in `api` fail when a file is not current. |
+| `make agent-pins` | Updates the checksums of the agent packages in `templates/*/Dockerfile`. Run it after each change of an agent version. `AGENTS="codex kiro"` selects the templates. With `AGENT_PINS_FLAGS=-check`, it changes no file, and fails when a checksum is not current. See [Upgrade an agent](#upgrade-an-agent). |
 | `make generate-proto` | Checks the protocol of the driver plug-ins (`pkg/driverplugin/proto`) with the lint rules and the format check of buf at `BUF_VERSION`. Then it generates the Go code into `pkg/driverplugin/internal/driverpb`. See [Generated code](#generated-code). |
 | `make sdk-fake` | Builds `bin/sandpit-sdk-fake`, the fake daemon of the SDK tests (`test/sdkfake`), for this computer. |
 | `make sdk-generate` | Generates the code of the TypeScript and Python SDKs from `api/openapi.yaml`. It runs `npm ci --ignore-scripts` when `node_modules` is older than `package-lock.json`. The Python tools go into the virtual environment `SDK_VENV` (default `.cache/sdk-venv`), which `PYTHON` (default `python3`) makes. `NPM` gives the npm command. |
@@ -859,7 +860,8 @@ commit SHAs.
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the template and shows a warning. |
 | `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image, or on a base template that it builds itself when the base job pushed no image. It pushes no image. |
-| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` and `TestAgentOAuth` on it. |
+| `templates.yml` | Check the pinned checksums | Pull requests only: `make agent-pins AGENT_PINS_FLAGS=-check`. |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive. It compares the image with the layer that the daemon makes (`TestDockerfileImage`), and runs `TestAgentSmoke` and `TestAgentOAuth` on the image. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
 | `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
@@ -931,6 +933,35 @@ These repository variables and secrets turn on jobs or give them keys:
 | `SANDPIT_UPDATE_KEY` | Secret | The ed25519 private release key in the PKCS#8 PEM form. Only the job `desktop-update-manifest` gets it. |
 | `SANDPIT_WINDOWS_CERT_PFX`, `SANDPIT_WINDOWS_CERT_PASSWORD` | Secrets | The Authenticode certificate (a PFX file in base64) and its password. Without them, the Windows files have no signature. |
 | `SANDPIT_WINDOWS_TIMESTAMP_URL` | Variable | Another time-stamp service for the Authenticode signature. The default is `http://timestamp.digicert.com`. |
+
+### Upgrade an agent
+
+The daemon makes the official agent templates from files of the vendors,
+with no Docker and no Dockerfile (see
+[Official agent templates](docs/design/internals.md#official-agent-templates)).
+`templates/<name>/Dockerfile` has the version and the checksums of these
+files. To upgrade an agent:
+
+1. Run the OAuth drift check and the MCP configuration check below with the
+   new version, when they cover the agent.
+2. Change the version of the agent in its Dockerfile.
+3. Run `make agent-pins AGENTS=<name>`. It writes the new checksums. It
+   stops when the agent needs another version of a dependency, for example
+   `GEMINI_NODE_PTY`. Then change that version too, and run it again.
+4. When the new version has other packages, change the recipe of the
+   template in `templates/layer.go`.
+5. Compare the image of the Dockerfile with the layer of the daemon. This
+   needs Docker, some gigabytes of free disk space and the network:
+
+   ```console
+   $ PLATFORMS=linux/amd64 docker buildx bake --allow fs.write=/var/tmp \
+       --provenance=false --file templates/docker-bake.hcl \
+       --set codex.output=type=docker,name=check/codex:1,dest=/var/tmp/codex.tar codex
+   $ SANDPIT_AGENT_IMAGES=codex=/var/tmp/codex.tar \
+       go test -count=1 -run TestDockerfileImage ./internal/templates/agentlayer
+   ```
+
+CI does steps 3 and 5 as a check in `templates.yml`.
 
 ### The OAuth drift check
 

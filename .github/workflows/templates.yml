@@ -2,10 +2,12 @@
 #
 # Only the base template is published. The workflow pushes it to
 # ghcr.io/itbm-labs/sandpit and signs it with cosign (keyless, Sigstore). The agent
-# templates are not published: each user builds them from the Dockerfiles
-# in templates/, FROM the published base image. This workflow builds the
-# agent templates only to check the Dockerfiles. It does not push or sign
-# them.
+# templates are not published: the daemon of each user makes them from the
+# published base image and the pinned files of the agents, with no Docker
+# (templates/layer.go). The Dockerfiles in templates/ define what the agent
+# templates have. This workflow builds them to check them, and compares the
+# image of each Dockerfile with the layer that the daemon makes. It does not
+# push or sign the agent templates.
 #
 # The workflow runs each week, so that the base template gets security
 # fixes and the agents job checks the agent Dockerfiles on the new base
@@ -16,7 +18,7 @@
 #   - On main, on the schedule and on a manual run, the base job builds,
 #     pushes and signs the base image. The agents job then builds each agent
 #     template with templates/docker-bake.hcl on the exact digest of the new
-#     base image, as a first use of Sandpit does.
+#     base image.
 #     When this repository cannot push to the registry (see Set-up), the
 #     base job only builds the base image and shows a warning. The agents
 #     job then builds each agent template on the base target of the bake
@@ -24,7 +26,9 @@
 #     is ready.
 #   - On all events, the smoke job builds the base template and each agent
 #     template for linux/amd64 with templates/docker-bake.hcl. It writes the
-#     agent image to a Docker archive and runs the agent smoke test
+#     agent image to a Docker archive. It compares the files and the config
+#     of the image with the layer of the daemon (TestDockerfileImage in
+#     internal/templates/agentlayer), and runs the agent smoke test
 #     (TestAgentSmoke in test/e2e) on it: the agent starts, shows its
 #     version and sends a prompt with a fake secret to a fake API host.
 #     For claude-code and codex, the job also runs the agent OAuth test
@@ -33,6 +37,9 @@
 #     agent gets to the fake API host with the token of the login. The job
 #     does not push or sign an image, and the tests do not connect to the
 #     real API hosts or OAuth providers.
+#   - A pull request also checks the pinned checksums of the agents for all
+#     platforms against the npm registry and the files of the vendors
+#     (make agent-pins).
 #
 # Set-up:
 #   - The push to ghcr.io/<owner of this repository> uses the token of the
@@ -56,10 +63,14 @@ on:
     branches: [main]
     paths:
       - "templates/**"
+      - "internal/templates/agentlayer/**"
+      - "internal/templates/agentpins/**"
       - ".github/workflows/templates.yml"
   pull_request:
     paths:
       - "templates/**"
+      - "internal/templates/agentlayer/**"
+      - "internal/templates/agentpins/**"
       - ".github/workflows/templates.yml"
   workflow_dispatch:
 
@@ -92,6 +103,21 @@ jobs:
       # Bake reads PLATFORMS from the environment.
       - name: Build
         run: docker buildx bake --progress plain --file templates/docker-bake.hcl
+
+  pins:
+    name: Check the pinned checksums
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check the pinned checksums
+        run: make agent-pins AGENT_PINS_FLAGS=-check
 
   base:
     name: Build base
@@ -223,8 +249,9 @@ jobs:
           fi
           docker buildx bake --progress plain --pull --file templates/docker-bake.hcl "$@" "${TEMPLATE}"
 
-  # Builds the base template and one agent template, and runs the agent
-  # smoke test and the agent OAuth test on the agent image. The OAuth test
+  # Builds the base template and one agent template, compares the image with
+  # the layer that the daemon makes, and runs the agent smoke test and the
+  # agent OAuth test on the agent image. The OAuth test
   # skips for an agent that has no OAuth login in Sandpit. The matrix lists
   # all the agent templates in templates/docker-bake.hcl (a test in
   # internal/agents checks this).
@@ -274,6 +301,15 @@ jobs:
           ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
           docker buildx prune --all --force
           df -h /
+      # The daemon makes the agent template with no Dockerfile, so the layer
+      # must have the same files as the image. The test downloads the pinned
+      # files of the agent.
+      - name: Compare the image with the layer of the daemon
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          SANDPIT_AGENT_IMAGES="${TEMPLATE}=${RUNNER_TEMP}/${TEMPLATE}.tar" \
+            go test -count=1 -v -run '^TestDockerfileImage$' ./internal/templates/agentlayer
       # The next steps prepare the host for rootless sandboxes, as the e2e
       # job in ci.yml does.
       - name: Install newuidmap and newgidmap

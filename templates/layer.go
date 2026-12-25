@@ -3,6 +3,7 @@ package officialtemplates
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -250,6 +251,11 @@ func makeLayer(t Template, p Platform, fl map[string][]byte) (*Layer, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
+	for _, pin := range b.pins {
+		if pin.err != nil {
+			return nil, fmt.Errorf("ARG %s: %w", pin.Arg, pin.err)
+		}
+	}
 	for _, c := range df.files {
 		data, ok := fl[path.Join(path.Dir(t.Dockerfile()), c.source)]
 		if !ok {
@@ -267,6 +273,7 @@ type layerBuilder struct {
 	df    *dockerfile
 	hosts []string
 	l     Layer
+	pins  []Pin
 	err   error
 }
 
@@ -312,14 +319,9 @@ type npmPackage struct {
 }
 
 func (b *layerBuilder) npm(n npmPackage) {
-	digest := ""
-	if v := b.arg(n.pin); v != "" {
-		d, err := decodeIntegrity(v)
-		if err != nil {
-			b.fail("ARG %s: %w", n.pin, err)
-		}
-		digest = d
-	}
+	pin := Pin{Arg: n.pin, Value: b.arg(n.pin), URL: NPMTarball(n.name, n.version), Package: n.name, Version: n.version}
+	digest, err := decodeIntegrity(pin.Value)
+	pin.err = err
 	folder := n.folder
 	if folder == "" {
 		folder = n.name
@@ -327,12 +329,14 @@ func (b *layerBuilder) npm(n npmPackage) {
 	dir := path.Join(globalDir, folder)
 	if n.parent != "" {
 		dir = path.Join(globalDir, n.parent, "node_modules", folder)
+		pin.Parent, pin.Dependency = n.parent, folder
 	}
+	b.pins = append(b.pins, pin)
 	if len(n.pick) > 0 {
 		dir = ""
 	}
 	b.add(Download{
-		Name: n.name + " " + n.version, URL: NPMTarball(n.name, n.version),
+		Name: n.name + " " + n.version, URL: pin.URL,
 		Hosts:     []string{npmHost},
 		Algorithm: "sha512", Digest: digest, Format: FormatTarGzip,
 		Dir: dir, Skip: n.skip, Exec: n.exec, Need: n.need, Pick: n.pick,
@@ -342,9 +346,11 @@ func (b *layerBuilder) npm(n npmPackage) {
 // sha256 adds a download with a SHA-256 value in the build argument pin.
 func (b *layerBuilder) sha256(name, url, pin string, f Format, pick ...Pick) {
 	d := b.arg(pin)
+	bp := Pin{Arg: pin, Value: d, URL: url}
 	if raw, err := hex.DecodeString(d); err != nil || len(raw) != 32 || d != strings.ToLower(d) {
-		b.fail("ARG %s is not a SHA-256 value", pin)
+		bp.err = errors.New("not a SHA-256 value")
 	}
+	b.pins = append(b.pins, bp)
 	b.add(Download{Name: name, URL: url, Hosts: b.hosts, Algorithm: "sha256", Digest: d, Format: f, Pick: pick})
 }
 
