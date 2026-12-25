@@ -450,6 +450,17 @@ type Credentials struct {
 	// binding. Above the limit, the gateway refuses the request. Empty
 	// means no limit. Use CredentialRateLimit to read it.
 	RateLimits map[string]RateLimit `yaml:"rate_limits,omitempty" json:"rate_limits,omitempty"`
+	// OnlyInjected lets the sandboxes use the hosts of the model APIs and
+	// the code hosts, such as GitHub, only with the credential that the
+	// gateway writes. A code host also takes requests with no credential.
+	// The gateway blocks a request with another credential, and a login in
+	// a sandbox, because a program in the sandbox can use the key of
+	// another person to send data to the account of that person.
+	OnlyInjected bool `yaml:"only_injected" json:"only_injected"`
+	// OwnKeyHosts are the hosts to which OnlyInjected does not apply: host
+	// names, "*.example.com" for one label, or "**.example.com" for one or
+	// more labels.
+	OwnKeyHosts []string `yaml:"own_key_hosts,omitempty" json:"own_key_hosts,omitempty"`
 }
 
 // Limits of the credentials keys.
@@ -458,6 +469,8 @@ const (
 	MaxRateLimits = 256
 	// MaxBindingName is the largest length of a binding name.
 	MaxBindingName = 64
+	// MaxOwnKeyHosts is the largest number of credentials.own_key_hosts.
+	MaxOwnKeyHosts = 64
 	// AnyBinding is the binding name of the rate limit for each binding
 	// that has no rate limit of its own.
 	AnyBinding = "*"
@@ -1334,7 +1347,58 @@ func (c Credentials) validate() error {
 			return fmt.Errorf("credentials.rate_limits[%q] must be N/s, N/m or N/h with N from 1 to %d", b, MaxRateLimitCount)
 		}
 	}
+	if len(c.OwnKeyHosts) > MaxOwnKeyHosts {
+		return fmt.Errorf("credentials.own_key_hosts has %d hosts; the limit is %d", len(c.OwnKeyHosts), MaxOwnKeyHosts)
+	}
+	for i, h := range c.OwnKeyHosts {
+		if !validHostPattern(h) {
+			return fmt.Errorf("credentials.own_key_hosts[%d] must be a host name such as api.example.com, or *. or **. and a domain, not %q", i, shortText(h))
+		}
+	}
 	return nil
+}
+
+// OwnKeys tells if a sandbox can use credentials of its own for host, which
+// has no port: when OnlyInjected is off, or when OwnKeyHosts has the host.
+func (c Credentials) OwnKeys(host string) bool {
+	if !c.OnlyInjected {
+		return true
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	return slices.ContainsFunc(c.OwnKeyHosts, func(p string) bool {
+		p = strings.ToLower(p)
+		if d, ok := strings.CutPrefix(p, "**."); ok {
+			return strings.HasSuffix(host, "."+d) && len(host) > len(d)+1
+		}
+		if d, ok := strings.CutPrefix(p, "*."); ok {
+			l, rest, _ := strings.Cut(host, ".")
+			return l != "" && rest == d
+		}
+		return host == p
+	})
+}
+
+// validHostPattern tells if s is a host name, or "*." or "**." and a domain
+// of two or more labels. It has no scheme, no port and no path.
+func validHostPattern(s string) bool {
+	name := s
+	for _, p := range []string{"**.", "*."} {
+		if rest, ok := strings.CutPrefix(s, p); ok {
+			if name = rest; !strings.Contains(name, ".") {
+				return false
+			}
+			break
+		}
+	}
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	for _, l := range strings.Split(name, ".") {
+		if l == "" || len(l) > 63 || strings.Trim(strings.ToLower(l), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // validBinding tells if s is a binding name of credentials.rate_limits:

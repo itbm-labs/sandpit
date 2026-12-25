@@ -21,9 +21,9 @@ func (i *Injector) values(ctx context.Context, sb *Sandbox, refresh bool) (*Valu
 	loaded := time.Now()
 	vals, err := i.load(ctx, sb, refresh)
 	if err != nil {
-		return &Values{err: err}, err
+		return &Values{err: err, inj: i}, err
 	}
-	out := &Values{vals: vals, budget: &i.budget, replace: &i.replace, limits: i.limits, rejections: i.rejections, loaded: loaded}
+	out := &Values{vals: vals, budget: &i.budget, replace: &i.replace, limits: i.limits, rejections: i.rejections, loaded: loaded, inj: i}
 	if sb != nil {
 		out.sandbox = sb.Name
 	}

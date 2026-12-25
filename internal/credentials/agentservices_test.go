@@ -370,7 +370,8 @@ func TestTwoOwnersQuery(t *testing.T) {
 		svc, query, want, wantQuery string
 	}{
 		{"twin", "alt=sse&key=@T", realTwin, "alt=sse&key=" + realTwin},
-		{"twin", "key=%40T", realGoogle, "key=%40T"},
+		// A value with no placeholder is another key, and goes.
+		{"twin", "key=%40T", realGoogle, ""},
 		{"google", "key=@G", realGoogle, "key=" + realGoogle},
 		{"none", "alt=sse", realGoogle, "alt=sse"},
 		// A placeholder in another parameter does not select.

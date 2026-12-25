@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
@@ -62,6 +63,10 @@ type InjectorOptions struct {
 	// Rejections keeps the secrets that a server refused (see
 	// Values.Answered). Nil means that the injector keeps none.
 	Rejections *Rejections
+	// Settings returns the settings in force. The injector reads
+	// credentials.only_injected and credentials.own_key_hosts from them for
+	// each request. Nil means that a guest can use keys of its own.
+	Settings func() config.Settings
 }
 
 // NewInjectorOptions returns an injector with the options. It reads the
@@ -73,6 +78,7 @@ func NewInjectorOptions(o InjectorOptions) *Injector {
 	i.oauth = o.OAuth
 	i.limits = o.RateLimits
 	i.rejections = o.Rejections
+	i.settings = o.Settings
 	if o.Providers != nil {
 		i.providers = compileProviders(o.Providers)
 	}

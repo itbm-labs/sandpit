@@ -131,6 +131,9 @@ type sbState struct {
 	limiter auditLimiter
 	// misuse limits the reports of credential misuse.
 	misuse credentials.MisuseLimiter
+	// ownKeys has the time of the last own-credential alert for each host.
+	ownKeyMu sync.Mutex
+	ownKeys  map[string]time.Time
 	// records limits the lookups of DNS records other than addresses.
 	records tokenBucket
 	// open holds the open connections.

@@ -465,6 +465,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		OAuth:      om.InjectorHooks(),
 		RateLimits: rateLimits,
 		Rejections: rejections,
+		Settings:   d.live.Get,
 	})
 	gw, err := newGateway(gateway.Options{
 		Policy:        d.policy,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -289,8 +290,9 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 }
 
 // needsIntercept tells if the gateway must decrypt TLS for the host: for a
-// credential binding, for a registry login of docker-auth@1 or for HTTP
-// rules.
+// credential binding, for a registry login of docker-auth@1, for HTTP rules
+// or for a host that takes only the credentials of the gateway
+// (credentials.only_injected).
 func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool {
 	if d.HTTPRules {
 		return true
@@ -305,8 +307,8 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 	if credentials.DockerAuthFor(f.sb.ID).Intercepts(host, port) {
 		return true
 	}
-	return f.g.opts.Injector != nil && f.sb.Creds != nil &&
-		f.g.opts.Injector.Bound(f.sb.Creds, net.JoinHostPort(host, strconv.Itoa(int(port))))
+	inj, hp := f.g.opts.Injector, net.JoinHostPort(host, strconv.Itoa(int(port)))
+	return inj != nil && (inj.HostKeys(hp) != credentials.KeysAny || f.sb.Creds != nil && inj.Bound(f.sb.Creds, hp))
 }
 
 // oauthSandbox returns the sandbox for the OAuth endpoints: its name and
@@ -387,5 +389,41 @@ func (f *flow) misuseAlert(r audit.Record, m *credentials.Misuse, message string
 			"service": m.Service,
 			"where":   m.Where,
 		},
+	})
+}
+
+// Limits of the own-credential alerts of one sandbox. The guest chooses the
+// host, and a wildcard host has many names.
+const (
+	ownKeyAlertEvery = 10 * time.Minute
+	maxOwnKeyHosts   = 32
+)
+
+// ownKeyAlert sends the alert of a request that the gateway blocked because
+// it has a credential that is not from the gateway. For each host, it sends
+// one alert in ownKeyAlertEvery. host is a host of credentials.HostKeys.
+func (f *flow) ownKeyAlert(host, reason string) {
+	if f.g.opts.Bus == nil {
+		return
+	}
+	now := time.Now()
+	st := f.st
+	st.ownKeyMu.Lock()
+	maps.DeleteFunc(st.ownKeys, func(_ string, at time.Time) bool { return now.Sub(at) >= ownKeyAlertEvery })
+	_, had := st.ownKeys[host]
+	if had || len(st.ownKeys) >= maxOwnKeyHosts {
+		st.ownKeyMu.Unlock()
+		return
+	}
+	if st.ownKeys == nil {
+		st.ownKeys = map[string]time.Time{}
+	}
+	st.ownKeys[host] = now
+	st.ownKeyMu.Unlock()
+	f.log.Warn("gateway: blocked a request with a credential that is not from the gateway", "host", host)
+	f.g.opts.Bus.Alert(f.sb.Name, events.Alert{
+		Kind:    events.AlertOwnCredential,
+		Message: "The sandbox used a credential that is not from Sandpit for " + host + ". The gateway blocked the request. A program in the sandbox can use the key of another person to send data to the account of that person.",
+		Details: map[string]string{"sandbox": f.sb.Name, "host": host, "reason": reason},
 	})
 }

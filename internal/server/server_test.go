@@ -281,6 +281,37 @@ func TestPolicyCheck(t *testing.T) {
 	}
 }
 
+// TestPolicyCheckOnlyInjected checks that a check tells about
+// credentials.only_injected.
+func TestPolicyCheckOnlyInjected(t *testing.T) {
+	h := newHarness(t)
+	check := func(host string) (out api.PolicyCheckResult) {
+		t.Helper()
+		h.expect(http.StatusOK, "POST", "/v1/policy/check", map[string]any{"host": host}, &out)
+		return out
+	}
+	if res := check("api.deepseek.com"); res.Decision != "allow" || res.Intercept || strings.Contains(res.Reason, "only_injected") {
+		t.Errorf("the setting is off: %+v", res)
+	}
+	if err := os.WriteFile(h.paths.SettingsFile(), []byte("credentials:\n  only_injected: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.live.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{
+		"api.deepseek.com": "only with a credential that it writes.",
+		"github.com":       "blocks a request to this host with a credential that it does not write.",
+	} {
+		if res := check(host); res.Decision != "allow" || !res.Intercept || !strings.HasSuffix(res.Reason, want) {
+			t.Errorf("%s: %+v", host, res)
+		}
+	}
+	if res := check("registry.npmjs.org"); res.Intercept || strings.Contains(res.Reason, "only_injected") {
+		t.Errorf("another host: %+v", res)
+	}
+}
+
 func TestPolicyLog(t *testing.T) {
 	h := newHarness(t)
 	h.withFakeManager().add(&sandbox.Sandbox{ID: "0123456789ab", Name: "sb1"})

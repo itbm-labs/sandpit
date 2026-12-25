@@ -719,6 +719,29 @@ func TestMisuse(t *testing.T) {
 	}
 }
 
+// TestGoogleOtherKey checks that a request with the google secret loses each
+// other key of the sandbox: the API takes a key also in the query and an
+// OAuth token in the Authorization header.
+func TestGoogleOtherKey(t *testing.T) {
+	sb := newTestSandbox(t)
+	inj := NewInjector(newTestStore(t, allSecrets()))
+	r := newRequest(t, "POST", "https://generativelanguage.googleapis.com/upload/v1beta/files?alt=json&key=AIzaOTHER&k%65y=AIzaOTHER&x=1", "data")
+	r.Header.Set("Authorization", "Bearer ya29.OTHER")
+	r.Header.Set("X-Goog-Api-Key", "AIzaOTHER")
+	if m, err := inj.Prepare(r, sb, "generativelanguage.googleapis.com:443", true); m != nil || err != nil {
+		t.Fatal(m, err)
+	}
+	if got := r.Header.Get("X-Goog-Api-Key"); got != realGoogle {
+		t.Errorf("x-goog-api-key %q", got)
+	}
+	if got := r.Header.Get("Authorization"); got != "" {
+		t.Errorf("authorization %q", got)
+	}
+	if r.URL.RawQuery != "alt=json&x=1" {
+		t.Errorf("query %q", r.URL.RawQuery)
+	}
+}
+
 func hex2(c byte) string {
 	const h = "0123456789abcdef"
 	return string([]byte{h[c>>4], h[c&15]})

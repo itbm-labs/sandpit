@@ -68,6 +68,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
@@ -308,6 +309,8 @@ type Injector struct {
 	limits *RateLimiter
 	// rejections keeps the secrets that a server refused, or is nil.
 	rejections *Rejections
+	// settings gives the settings in force, or is nil (see HostKeys).
+	settings func() config.Settings
 }
 
 // NewInjector returns an injector that reads values from store. Its
@@ -432,6 +435,11 @@ type Values struct {
 	loaded     time.Time
 	// used are the secrets that prepare wrote into the request.
 	used []Use
+	// inj is the injector of the values. guest is true for a request of a
+	// guest, and ownRemoved tells that the request lost a credential of the
+	// sandbox (see PrepareGuest).
+	inj               *Injector
+	guest, ownRemoved bool
 }
 
 // Prepare is Injector.Prepare with these values.

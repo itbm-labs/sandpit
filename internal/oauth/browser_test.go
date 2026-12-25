@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -376,6 +377,29 @@ func TestDecide(t *testing.T) {
 				t.Errorf("authorize %+v", d.Authorize)
 			}
 		})
+	}
+}
+
+// TestDecideOnlyInjected checks a login URL while credentials.only_injected
+// is on: the login cannot end, so the browser does not open.
+func TestDecideOnlyInjected(t *testing.T) {
+	login := loginURL(t, mustProvider(t, ProviderAnthropic), "http://localhost:45678/callback")
+	in := BrowserInput{
+		Request:   BrowserRequest{Sandbox: "box", Services: []string{"anthropic"}, URL: login},
+		Policy:    &fakePolicy{d: allowAll},
+		Approvals: true,
+		Keys:      config.Credentials{OnlyInjected: true},
+	}
+	if d := Decide(context.Background(), in); d.Action != BrowserActionDeny || !strings.Contains(d.Reason, "sandpit secret login anthropic") {
+		t.Errorf("Decide = %s (%s)", d.Action, d.Reason)
+	}
+	in.Request.URL = "https://example.com/docs"
+	if d := Decide(context.Background(), in); d.Action != BrowserActionAsk {
+		t.Errorf("another URL: %s (%s)", d.Action, d.Reason)
+	}
+	in.Request.URL, in.Keys.OwnKeyHosts = login, []string{"platform.claude.com"}
+	if d := Decide(context.Background(), in); d.Action != BrowserActionOpen {
+		t.Errorf("with own_key_hosts: %s (%s)", d.Action, d.Reason)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
@@ -118,6 +119,12 @@ type ProxyOptions struct {
 	// in a goroutine of its own, so that it does not delay the answer to
 	// the guest. Nil means no call.
 	OnGuestLogin func(GuestLogin)
+	// Settings returns the settings in force. With
+	// credentials.only_injected, the proxy refuses a login of a guest,
+	// except at a host of credentials.own_key_hosts: the guest chooses the
+	// account of the login, and the gateway then writes its token into the
+	// requests of the sandbox. Nil means that a guest can log in.
+	Settings func() config.Settings
 	// Now gives the time, for tests. Nil means time.Now.
 	Now func() time.Time
 }
@@ -167,6 +174,7 @@ type Proxy struct {
 	bus       *events.Bus
 	log       *slog.Logger
 	onLogin   func(GuestLogin)
+	settings  func() config.Settings
 	now       func() time.Time
 
 	mintMu sync.Mutex
@@ -209,6 +217,7 @@ func NewProxy(o ProxyOptions) (*Proxy, error) {
 		bus:       o.Bus,
 		log:       o.Logger,
 		onLogin:   o.OnGuestLogin,
+		settings:  o.Settings,
 		now:       o.Now,
 		minted:    make(map[recordKey]mintMark),
 	}
@@ -348,6 +357,22 @@ func (p *Proxy) token(r *http.Request, sb *Sandbox, prov Provider, next func(*ht
 		"The gateway refused an OAuth grant type that it does not handle.")
 }
 
+// noLoginText tells that credentials.only_injected does not let a sandbox log
+// in to a service.
+func noLoginText(service string) string {
+	return "The setting credentials.only_injected does not let a sandbox log in. Log in on the host: run \"sandpit secret login " + service + "\" there."
+}
+
+// noLogin returns the refusal of a login of a guest at the token endpoint of
+// r, or nil when the guest can log in.
+func (p *Proxy) noLogin(r *http.Request, service string) error {
+	if p.settings == nil || p.settings().Credentials.OwnKeys(r.URL.Hostname()) {
+		return nil
+	}
+	return blocked(http.StatusBadRequest, "access_denied", noLoginText(service),
+		"The gateway refused an OAuth login of the guest, because the setting credentials.only_injected is on.")
+}
+
 // errForeignClient is the answer to a token request of a client that is
 // not the client of the agent.
 func errForeignClient() *BlockedError {
@@ -362,6 +387,9 @@ func errForeignClient() *BlockedError {
 func (p *Proxy) exchange(r *http.Request, sb *Sandbox, prov Provider, req TokenRequest, body []byte, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	if req.ClientID != prov.ClientID {
 		return nil, errForeignClient()
+	}
+	if err := p.noLogin(r, prov.Service); err != nil {
+		return nil, err
 	}
 	// A value of the sandbox scope that is not an OAuth record is an API
 	// key of the user. A login of the guest must not replace it. Check

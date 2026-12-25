@@ -137,10 +137,12 @@ sandbox. See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
 Each preset rule has the ID `balanced:<name>`, for example
 `balanced:github`.
 
-The preset also does not open hosts where each person can upload data, or
-read data with a key of their own. Through such a host, an agent that
-follows a hostile instruction can send your files to another person.
-Examples are paste sites, Amazon S3, Google Cloud Storage and Hugging Face.
+The preset also does not open hosts that exist to take uploads from each
+person. Through such a host, an agent that follows a hostile instruction can
+send your files to another person. Examples are paste sites, Amazon S3,
+Google Cloud Storage and Hugging Face. The model APIs, the code hosts and the
+registries of the preset also take uploads, but only with a key. See
+[Keys that are not yours](#keys-that-are-not-yours).
 Some tools have their files on such a host. The preset then has one of these
 rules:
 
@@ -454,6 +456,89 @@ For a host with an HTTP rule, the gateway decrypts TLS with the Sandpit CA.
 The guest trusts this CA. A program that pins its certificates, or that has
 its own trust store, can fail on such a host. See
 [Troubleshooting](troubleshooting.md#tls-errors-on-intercepted-hosts).
+
+## Keys that are not yours
+
+The `balanced` preset allows the hosts of many model APIs and code hosts.
+A host does not know which program sends a request. It only sees the key of
+the request. So a hostile instruction, for example in a web page or in an
+issue, can give the agent the key of an attacker. The agent can then send
+your files to the account of the attacker, through a host that the policy
+allows.
+
+Sandpit writes your key into the requests to a host when you set a secret
+for its service. It then also removes the other keys that the service uses.
+But for a service with no secret, the request goes out as the sandbox made
+it.
+
+To stop this, set `credentials.only_injected`:
+
+```console
+$ sandpit settings set credentials.only_injected true
+```
+
+The setting works with each preset. It applies at once, but a connection
+that is already open and that the gateway does not decrypt keeps its old
+rules until it closes. The gateway then decrypts the connections to these
+hosts and checks each request:
+
+| Hosts | A request passes when |
+| --- | --- |
+| The model APIs of the preset, for example `api.anthropic.com`, `api.openai.com`, `api.deepseek.com` and Vertex AI. Also the hosts of GitHub Copilot, Kiro, Hugging Face inference and Azure OpenAI. | The gateway writes your credential into it. |
+| The code hosts: `github.com`, `api.github.com`, `uploads.github.com`, `gist.github.com`, `gitlab.com`, `bitbucket.org`, `api.bitbucket.org` and `codeberg.org`. | The gateway writes your credential into it, or it has no credential. So the agent can clone public repositories. |
+| The hosts of OAuth logins: `platform.claude.com`, `console.anthropic.com`, `auth.openai.com` and `oauth2.googleapis.com`. | It has no credential, or it renews your login. |
+
+- For a request that passes, the gateway removes each other credential: the
+  headers and query parameters of API keys and tokens, presigned URLs, and
+  the cookies of a login. The record in the policy log tells you when it
+  removed a key.
+- It blocks other requests with the rule ID `builtin:only-injected`. The
+  page of the block has the command that sets the secret. When the sandbox
+  used a key of its own, you also get an alert of the kind
+  `own-credential`.
+- An agent cannot log in from a sandbox, because the page of a login can be
+  for the account of an attacker. Log in on the host with
+  `sandpit secret login SERVICE`.
+- For a host with no built-in service, use a
+  [custom secret](credentials.md#custom-secrets).
+
+To let the sandboxes use their own keys with one of these hosts, add the
+host to `credentials.own_key_hosts`:
+
+```console
+$ sandpit settings set credentials.own_key_hosts api.deepseek.com
+```
+
+### What this does not stop
+
+The setting makes one way out much smaller. It does not make an allowed host
+safe for secret data:
+
+- **Your own credential.** The agent can still do all that your credential
+  allows. With a GitHub token, it can push your code to a public repository
+  or make a public gist. Use a token for one repository, and
+  [HTTP rules](#http-method-and-path-rules).
+- **Hosts that are not in the table.** Package registries and container
+  registries also take uploads with a key, for example `npm publish`. For
+  these hosts, allow only downloads:
+
+  ```console
+  $ sandpit policy allow http registry.npmjs.org --method GET --method HEAD
+  ```
+
+  Some tools then lose a function. `npm audit`, for example, sends a `POST`
+  request.
+- **Requests with no key.** The agent can put data in a path, a query or a
+  host name. The owner of an allowed host can read it.
+- **Hosts on the same network of servers.** The gateway sees only the TLS
+  server name of a connection that it does not decrypt. Some content
+  delivery networks let a client name one host in TLS and another one in the
+  request.
+- **Rules of your own.** A rule for an IP address, or the `allow-all` preset,
+  opens ways to these services that have other names.
+
+For work with secret data, use the `deny-all` preset, and allow only the
+hosts that the task needs.
 
 ## DNS filtering
 
@@ -1156,6 +1241,8 @@ Built-in rule IDs:
 | `builtin:oauth-blocked` | The request went to an OAuth endpoint that the gateway blocks, for example an endpoint that makes an API key. See [Credentials](credentials.md). |
 | `builtin:daemon-api` | The destination is the TLS listener of the Sandpit daemon. No rule can allow it. See [Remote access](remote.md). |
 | `builtin:credential-rate-limit` | A credential binding of the sandbox is over its rate limit (`credentials.rate_limits`). The gateway did not send the request. It answers with HTTP 429 and a `Retry-After` header. An MCP call gets the MCP error `-32003`. See [Credentials](credentials.md). |
+| `builtin:credential-place` | The request has the placeholder of a custom secret only in a place where the gateway does not write the value, for example in the body. See [Places of a custom secret](credentials.md#places-of-a-custom-secret). |
+| `builtin:only-injected` | The setting `credentials.only_injected` is on, and the request does not have the credential of the gateway. See [Keys that are not yours](#keys-that-are-not-yours). |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |

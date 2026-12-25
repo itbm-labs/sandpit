@@ -30,6 +30,8 @@ type block struct {
 	ruleID, reason string
 	// place is set for a block with the rule policy.RuleCredentialPlace.
 	place *credentials.PlaceError
+	// ownKey is set for a block with the rule policy.RuleOnlyInjected.
+	ownKey *credentials.OwnKeyError
 }
 
 // blocked returns the block of a decision for the upstream u.
@@ -145,6 +147,8 @@ func (b block) hint() string {
 	case b.place != nil:
 		return "The server can store a value in the " + b.place.Place + ", and show it to other users. If the\n" +
 			"service needs the value there, run on the host:\n\n  " + b.place.Command() + "\n"
+	case b.ownKey != nil:
+		return b.ownKey.Hint()
 	case ruleID == policy.RulePrivateAddress:
 		return b.privateHint()
 	case ruleID == policy.RuleHTTPNarrowed && strings.HasPrefix(reason, "The HTTP rules of the kits "):

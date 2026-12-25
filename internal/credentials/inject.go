@@ -303,6 +303,9 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	}
 	vals := v.vals
 	if len(vals) == 0 {
+		if err := v.onlyInjected(r, host, tls, nil); err != nil {
+			return nil, err
+		}
 		return nil, v.takeRate(host, extra)
 	}
 	h, port := splitRequestHost(host)
@@ -344,6 +347,9 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	// When more than one built-in service owns the host, only one of them
 	// writes its value.
 	owners = selectOwner(r, owners, h, port)
+	if err := v.onlyInjected(r, host, tls, owners); err != nil {
+		return nil, err
+	}
 
 	// signer is the owner that signs the request with SigV4. It signs
 	// last, because the signature covers the final body. replace are the
@@ -714,7 +720,7 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 	default:
 		return fmt.Errorf("credential service %s has an unknown injection kind %q", v.b.Service, rule.Kind)
 	}
-	if rule.QueryParam != "" && v.b.Placeholder != "" && r.URL.RawQuery != "" {
+	if rule.QueryParam != "" && r.URL.RawQuery != "" {
 		r.URL.RawQuery = replaceQueryParam(r.URL.RawQuery, rule.QueryParam, v.b.Placeholder, real)
 		r.URL.ForceQuery = false
 	}
@@ -722,27 +728,28 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 }
 
 // replaceQueryParam replaces old with new in the values of the query
-// parameter name. It keeps all other parts of the query as they are.
+// parameter name. It removes the parameter when its value does not have old:
+// it is then another key, as in an owned header. It keeps all other parts of
+// the query as they are.
 func replaceQueryParam(raw, name, old, new string) string {
 	parts := strings.Split(raw, "&")
 	changed := false
-	for i, part := range parts {
+	out := parts[:0]
+	for _, part := range parts {
 		k, v, _ := strings.Cut(part, "=")
-		dk, err := url.QueryUnescape(k)
-		if err != nil || dk != name {
+		if dk, err := url.QueryUnescape(k); err != nil || dk != name {
+			out = append(out, part)
 			continue
 		}
-		dv, err := url.QueryUnescape(v)
-		if err != nil || !strings.Contains(dv, old) {
-			continue
-		}
-		parts[i] = k + "=" + url.QueryEscape(strings.ReplaceAll(dv, old, new))
 		changed = true
+		if dv, err := url.QueryUnescape(v); err == nil && old != "" && strings.Contains(dv, old) {
+			out = append(out, k+"="+url.QueryEscape(strings.ReplaceAll(dv, old, new)))
+		}
 	}
 	if !changed {
 		return raw
 	}
-	return strings.Join(parts, "&")
+	return strings.Join(out, "&")
 }
 
 // wrapRequestBody makes the body of r fail with a *Misuse when it carries

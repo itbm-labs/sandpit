@@ -116,6 +116,8 @@ var keyInfo = map[string]struct {
 	"mcp.helper.idle_timeout":         {AppliesNow, "Stop an MCP helper sandbox after this time with no request. 0 means never."},
 	"event_sinks":                     {AppliesNow, "The places that get a copy of the daemon events."},
 	"credentials.rate_limits":         {AppliesNow, "The largest number of requests with each credential, for each sandbox."},
+	"credentials.only_injected":       {AppliesNow, "Let sandboxes use model APIs and code hosts only with the credentials that Sandpit writes."},
+	"credentials.own_key_hosts":       {AppliesNow, "The hosts to which credentials.only_injected does not apply."},
 	"credential_helpers.dirs":         {AppliesNow, "The folders of the credential helpers. Empty means the helpers folder of the config folder."},
 	"credential_helpers.timeout":      {AppliesNow, "The longest time of one call to a credential helper."},
 	"credential_helpers.cache_ttl":    {AppliesNow, "The time to keep a value from a credential helper in memory. 0 means no cache."},

@@ -35,7 +35,7 @@ The table shows the controls of the current release.
 | Read of host files | Only the workspace and the mounts that you give are visible. | The agent can read all workspace files, `.env` files included. |
 | Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode: the changes stay on the sandbox disk until you apply them, and the apply refuses `.git` paths, links out of the workspace and special files (see [Review mode](#review-mode)). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. In review mode, the changes that you apply can contain such changes. |
 | Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its one host. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. OAuth tokens stay on the host: the guest gets placeholders, and only the host refreshes a token (see [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim)). The registry mirror keeps the registry credentials of the host in the daemon (see [Registry mirror](#registry-mirror)). A credential helper gives a value from a password manager on the host, and the value stays in the memory of the daemon (see [Credential helpers](#credential-helpers)). A rate limit for each binding stops a sandbox that uses a credential too often (see [Rate limits of credentials](#rate-limits-of-credentials)). | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules and rate limits reduce this risk. Sandpit sets no rate limit by default. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. The agent can pull the private images that your registry credentials allow through the mirror. |
-| Data exfiltration | Deny-by-default egress, DNS filtering, and an audit record for each connection. | Data can leave through an allowed host. HTTP rules, for example a deny for `POST` to a paste API, reduce this risk. |
+| Data exfiltration | Deny-by-default egress, DNS filtering, and an audit record for each connection. With `credentials.only_injected`, the model APIs and the code hosts take only the credentials that the gateway writes. | Data can leave through an allowed host. With the default settings, the agent can also use the key of an attacker with a model API or a code host for which you set no secret. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). HTTP rules, for example a deny for `POST` to a paste API, reduce this risk. |
 | Access to the host network | Loopback, private, link-local and metadata ranges are blocked. Host ports need a rule. | Hosts on your intranet that a rule allows. |
 | Traffic of containers in the sandbox | Containers use the gateway of the sandbox. On gVisor, a source NAT rule in the guest gives their traffic the address of the guest. | The policy log cannot tell which container made a connection. |
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. The gateway refuses the host address of each published port (`builtin:published-port`), also for a stopped sandbox. | None known in the design. |
@@ -1089,6 +1089,13 @@ Risks that stay:
   token can write to. Use a fine-grained token with access to one
   repository, and HTTP rules. See
   [HTTP method and path rules](network-policy.md#http-method-and-path-rules).
+- **Uploads with the key of an attacker.** The `balanced` preset allows many
+  model APIs, code hosts and registries. A hostile instruction can give the
+  agent a key for one of them, and the agent can upload your files to the
+  account of that key. A secret for the service stops this for its hosts. The
+  setting `credentials.only_injected` stops it for all model APIs and code
+  hosts of the preset, but not for the registries. See
+  [Keys that are not yours](network-policy.md#keys-that-are-not-yours).
 - **Use of a credential with its own host.** The agent can use your API key
   as much as it wants. Set spending limits with your provider.
 - **A server that sends a secret back in another encoding.** The gateway
@@ -1231,5 +1238,7 @@ Risks that stay:
 20. Set `credentials.rate_limits` for the credentials that cost money.
 21. Install only credential helpers and driver plug-ins that you trust.
     Give each plug-in its SHA-256 digest.
-22. In an editor over SSH, keep Workspace Trust on and set
+22. Set `credentials.only_injected: true` when the agents need no key of
+    their own for a model API or a code host.
+23. In an editor over SSH, keep Workspace Trust on and set
     `"remote.autoForwardPorts": false`.

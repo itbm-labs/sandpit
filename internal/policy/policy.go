@@ -229,6 +229,10 @@ const (
 	// custom secret only in a place where the gateway does not write the
 	// value, for example in the body.
 	RuleCredentialPlace = "builtin:credential-place"
+	// RuleOnlyInjected denies a request to a model API or a code host that
+	// does not have the credential of the gateway, while the setting
+	// credentials.only_injected is on.
+	RuleOnlyInjected = "builtin:only-injected"
 )
 
 // Rule is one policy rule.

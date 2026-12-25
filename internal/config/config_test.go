@@ -930,6 +930,55 @@ func TestRateLimitKeys(t *testing.T) {
 	}
 }
 
+func TestOwnKeyHosts(t *testing.T) {
+	list := func(h ...string) string {
+		return "credentials:\n  only_injected: true\n  own_key_hosts: [\"" + strings.Join(h, `", "`) + "\"]\n"
+	}
+	const bad = "must be a host name such as api.example.com, or *. or **. and a domain, not "
+	runKeyCases(t, []keyCase{
+		{"default", "{}", func(s Settings) bool {
+			return !s.Credentials.OnlyInjected && len(s.Credentials.OwnKeyHosts) == 0
+		}, ""},
+		{"hosts", list("api.deepseek.com", "*.example.com", "**.openai.azure.com"), func(s Settings) bool {
+			return s.Credentials.OnlyInjected && len(s.Credentials.OwnKeyHosts) == 3
+		}, ""},
+		{"URL", list("https://api.deepseek.com"), nil, "credentials.own_key_hosts[0] " + bad + `"https://api.deepseek.com"`},
+		{"port", list("a.example", "b.example:443"), nil, "credentials.own_key_hosts[1] " + bad},
+		{"empty", list(""), nil, bad},
+		{"all hosts", list("**"), nil, bad},
+		{"all hosts of a top domain", list("*.com"), nil, bad},
+		{"wildcard in the middle", list("a.*.example.com"), nil, bad},
+		{"too many", list(strings.Split(strings.Repeat("a.example,", MaxOwnKeyHosts)+"a.example", ",")...), nil, "credentials.own_key_hosts has 65 hosts; the limit is 64"},
+	})
+}
+
+func TestOwnKeys(t *testing.T) {
+	c := Credentials{OwnKeyHosts: []string{"API.example.com", "*.one.example", "**.many.example"}}
+	if !c.OwnKeys("api.anthropic.com") {
+		t.Error("the setting is off, but a sandbox cannot use its own keys")
+	}
+	c.OnlyInjected = true
+	for host, want := range map[string]bool{
+		"api.example.com":   true,
+		"Api.Example.com.":  true,
+		"x.api.example.com": false,
+		"api.example.co":    false,
+		"a.one.example":     true,
+		"a.b.one.example":   false,
+		"one.example":       false,
+		".one.example":      false,
+		"a.many.example":    true,
+		"a.b.many.example":  true,
+		"many.example":      false,
+		"notmany.example":   false,
+		"":                  false,
+	} {
+		if got := c.OwnKeys(host); got != want {
+			t.Errorf("%q: %v, want %v", host, got, want)
+		}
+	}
+}
+
 func TestCredentialRateLimit(t *testing.T) {
 	s, err := loadText(t, "credentials:\n  rate_limits:\n    anthropic: 600/m\n    \"*\": 100/m\n")
 	if err != nil {
@@ -995,7 +1044,7 @@ func TestRateLimitJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != `{"rate_limits":{"*":"1/s","anthropic":"600/m"}}` {
+	if string(b) != `{"rate_limits":{"*":"1/s","anthropic":"600/m"},"only_injected":false}` {
 		t.Fatalf("JSON %s", b)
 	}
 	var out Credentials

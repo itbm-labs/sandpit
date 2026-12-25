@@ -143,8 +143,10 @@ func (ri *reqInfo) getPlace() *credentials.PlaceError {
 }
 
 // placeReason is the reason of a block for e.
-func placeReason(e *credentials.PlaceError) string {
-	t := e.Error()
+func placeReason(e *credentials.PlaceError) string { return sentence(e.Error()) }
+
+// sentence makes a sentence for a record of the text of an error.
+func sentence(t string) string {
 	return cleanText(strings.ToUpper(t[:1])+t[1:]+".", 600)
 }
 
@@ -407,13 +409,13 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	// of the same values, so that a store failure or a new value in
 	// between cannot let an injected value through.
 	var vals *credentials.Values
-	if inj != nil && creds != nil {
+	if inj != nil && (creds != nil || inj.HostKeys(ri.credHost) != credentials.KeysAny) {
 		var err error
 		if vals, err = inj.LoadContext(req.Context(), creds); err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
 		before := req.Header.Clone()
-		m, err := vals.Prepare(req, ri.credHost, ri.tls)
+		m, err := vals.PrepareGuest(req, ri.credHost, ri.tls)
 		if err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
@@ -422,6 +424,9 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if names := changedHeaders(before, req.Header); len(names) > 0 {
 			p.f.log.Debug("gateway: credentials written", "host", ri.u.label(), "headers", names)
+		}
+		if vals.OwnKeyRemoved() {
+			ri.addCredNote(ownKeyNote)
 		}
 		if req.Body != nil && req.Body != http.NoBody {
 			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
@@ -499,6 +504,10 @@ const (
 	gitRetryNote = "The gateway sent the Git request again with no secret, because the repository can be public."
 	gitDropNote  = "The gateway sent the Git request with no secret, because the server refused the github secret before."
 )
+
+// ownKeyNote is the note of a request that lost a credential that is not from
+// the gateway (credentials.Values.OwnKeyRemoved).
+const ownKeyNote = "The request also had a credential that is not from the gateway. The gateway removed it, because the setting credentials.only_injected is on."
 
 // sendWithCreds is send. It also looks for an answer that refuses a
 // credential of the request (credentials.Values.Answered). A Git read whose
@@ -717,6 +726,22 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		b := p.blockOf(ri, policy.RuleCredentialPlace, placeReason(pe))
 		b.place = pe
 		writeBlocked(w, b, false)
+		return
+	}
+	var ok *credentials.OwnKeyError
+	if errors.As(err, &ok) {
+		reason := sentence(ok.Error())
+		if ri != nil {
+			ri.mu.Lock()
+			ri.denied = &dialDenied{ruleID: policy.RuleOnlyInjected, reason: reason}
+			ri.mu.Unlock()
+		}
+		b := p.blockOf(ri, policy.RuleOnlyInjected, reason)
+		b.ownKey = ok
+		writeBlocked(w, b, false)
+		if ok.Own {
+			p.f.ownKeyAlert(ok.Host, reason)
+		}
 		return
 	}
 	if dd := asDialDenied(err); dd != nil {

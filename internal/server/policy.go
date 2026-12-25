@@ -394,7 +394,8 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, invalid("%q is not a valid host name or IP address", t.host))
 		return
 	}
-	intercept := s.opts.Policy.Intercept(sbName, t.host, t.port) || s.bound(r.Context(), sbName, t.host)
+	keys := s.injector.HostKeys(t.host)
+	intercept := s.opts.Policy.Intercept(sbName, t.host, t.port) || s.bound(r.Context(), sbName, t.host) || keys != credentials.KeysAny
 	if t.http && d.Action == policy.Allow && (d.HTTPRules || intercept) {
 		preq.Phase, preq.Method, preq.Path = policy.PhaseHTTP, t.method, t.path
 		d = s.opts.Policy.Decide(ctx, preq)
@@ -406,6 +407,14 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 		Host:      t.host,
 		Port:      int(t.port),
 		Intercept: intercept || d.HTTPRules,
+	}
+	if d.Action != policy.Deny {
+		switch keys {
+		case credentials.KeysInjected:
+			out.Reason += " The setting credentials.only_injected is on, so the gateway sends a request to this host only with a credential that it writes."
+		case credentials.KeysNotOwn:
+			out.Reason += " The setting credentials.only_injected is on, so the gateway blocks a request to this host with a credential that it does not write."
+		}
 	}
 	if d.Rule != nil {
 		rl := apiRule(*d.Rule)

@@ -174,6 +174,8 @@ event_sinks:
 credentials:
   rate_limits:
     anthropic: 100/m
+  only_injected: false
+  own_key_hosts: []
 credential_helpers:
   timeout: 10s
   cache_ttl: 5m
@@ -240,6 +242,8 @@ drivers:
 | `event_sinks[].protocol` | `http/protobuf` | For `otlp` only: `http/protobuf`, `http/json` or `grpc`. |
 | `event_sinks[].tls_ca_file` | empty | For `otlp`, `http` and `syslog` with `tls` only: a PEM file of CA certificates that the sink trusts in addition to the system certificates. Give an absolute path. |
 | `credentials.rate_limits` | empty | A map from a binding name to a rate limit: `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999, for example `100/m`. A binding name is a service such as `anthropic`, a custom secret, `kit:<credential name>` or `mcp:<server>`, with at most 64 characters. The name `"*"` sets the limit of each other binding; put it in quotes in YAML. The limit counts, for each sandbox, the requests into which the gateway writes the credential of the binding. Above the limit, the gateway refuses the request. At most 256 entries. Empty means no limit. A change has an effect at once. See [Rate limits](credentials.md#rate-limits). |
+| `credentials.only_injected` | `false` | With `true`, a sandbox can use the hosts of the model APIs only with the credential that the gateway writes, and the code hosts (GitHub, GitLab, Bitbucket and Codeberg) only with that credential or with none. The gateway blocks a request with another credential, and a login in a sandbox. So a program in the sandbox cannot send data to the account of an attacker through these hosts. The gateway reads the value for each request. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). |
+| `credentials.own_key_hosts` | empty | The hosts to which `credentials.only_injected` does not apply, at most 64: a host name, `*.example.com` for one label, or `**.example.com` for one or more labels, with no port. A change has an effect at once. |
 | `credential_helpers.dirs` | `<config>/helpers` | The folders in which the daemon finds credential helpers (programs named `sandpit-credential-<name>`), at most 16. After them, the daemon also looks in the folder of the daemon program (`sandpitd`), which has the built-in helpers. Give absolute paths. A change has an effect at once. See [Credential helpers](credentials.md#credential-helpers). |
 | `credential_helpers.timeout` | `10s` | The longest time of one call to a credential helper, from 1 second to 2 minutes. A change has an effect at once. |
 | `credential_helpers.cache_ttl` | `5m` | The time for which the daemon keeps a value from a credential helper in memory: `0`, or from 10 seconds to 24 hours. `0` means no cache. A change has an effect at once. |

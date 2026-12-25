@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
@@ -698,6 +699,30 @@ func TestProxyRefusesRequests(t *testing.T) {
 		if resp.StatusCode != c.status || decodeAnswer(t, out)["error"] != "invalid_request" {
 			t.Errorf("%s: %d %s", c.name, resp.StatusCode, out)
 		}
+	}
+}
+
+// TestProxyOnlyInjected checks that credentials.only_injected refuses a login
+// of the guest, and that credentials.own_key_hosts lets it pass.
+func TestProxyOnlyInjected(t *testing.T) {
+	fx := newProxyFixture(t, false)
+	keys := config.Credentials{OnlyInjected: true}
+	fx.px.settings = func() config.Settings { return config.Settings{Credentials: keys} }
+	ct, body := fx.codeExchange(fx.prov.ClientID)
+	_, _, err := fx.do(t, fx.sb, "POST", fx.tokenPath(), ct, body)
+	var be *BlockedError
+	if !isBlocked(err, 400, "access_denied") || !errors.As(err, &be) || !strings.Contains(string(be.Body), `sandpit secret login anthropic`) {
+		t.Errorf("login: %v", err)
+	}
+	fx.up.mu.Lock()
+	n := len(fx.up.codes)
+	fx.up.mu.Unlock()
+	if _, err := fx.store.Get(pxSandbox, "anthropic"); n != 0 || !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("the provider got %d code exchanges, and the record gives %v", n, err)
+	}
+	keys.OwnKeyHosts = []string{"127.0.0.1", "localhost"}
+	if resp, out, err := fx.do(t, fx.sb, "POST", fx.tokenPath(), ct, body); err != nil || resp.StatusCode != 200 {
+		t.Errorf("login at a host of own_key_hosts: %v %s", err, out)
 	}
 }
 
