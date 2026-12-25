@@ -87,7 +87,7 @@ func newUpgradeHost(t *testing.T) *upgradeHost {
 	sock := noSocket(t, u.harness)
 	u.probes = u.host.probes(t)
 	u.probes.goos = "linux"
-	u.probes.executable = func() (string, error) { return filepath.Join(u.dir, "sandpit"), nil }
+	u.probes.executable = u.executable
 	u.probes.stat = osStatFirst(u.probes.stat)
 	u.probes.evalSymlinks = filepath.EvalSymlinks
 	u.probes.terminal = func(_ context.Context, argv []string, _ io.Reader, _ io.Writer) error {
@@ -103,6 +103,18 @@ func newUpgradeHost(t *testing.T) *upgradeHost {
 	}
 	t.Cleanup(func() { newUpdater = old })
 	return u
+}
+
+// executable is os.Executable of Linux: it follows the program of this
+// process to the folder of the old version.
+func (u *upgradeHost) executable() (string, error) {
+	for _, dir := range []string{u.dir, update.OldDir(u.dir)} {
+		p := filepath.Join(dir, "sandpit")
+		if out, err := exec.Command(p, "--version").Output(); err == nil && strings.Contains(string(out), " "+version.Version+" ") {
+			return p, nil
+		}
+	}
+	return "", errors.New("no program")
 }
 
 func (u *upgradeHost) startDaemon() {
@@ -178,6 +190,9 @@ func TestUpgradeTarball(t *testing.T) {
 	}
 	if got := strings.Join(u.svc.calls, ","); got != "stop,start" {
 		t.Errorf("service calls %q", got)
+	}
+	if want := filepath.Join(u.dir, "sandpitd"); u.svc.opts.DaemonPath != want {
+		t.Errorf("the daemon that starts is %s, want %s", u.svc.opts.DaemonPath, want)
 	}
 
 	// Nothing more to do.

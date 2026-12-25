@@ -152,6 +152,9 @@ func (r *upgradeRun) run(ctx context.Context) error {
 		return &sandpitError{msg: "cannot find the path of the sandpit program: " + err.Error()}
 	}
 	r.in = update.Detect(update.Host{GOOS: a.probes.goos, Run: a.probes.run, LookPath: a.probes.lookPath}, a.realPath(exe), version.Version)
+	// On Linux, os.Executable follows this process to the folder of the old
+	// version after the update. The new daemon is at the path from before.
+	a.probes.executable = func() (string, error) { return r.in.Program, nil }
 	r.res = upgradeResult{Current: version.Version, Version: version.Version, Install: r.in.Kind}
 	if r.o.rollback {
 		err = r.rollback(ctx)
