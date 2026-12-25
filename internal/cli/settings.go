@@ -287,7 +287,7 @@ passwords and the tokens.`,
 		},
 	}
 	cmd.Flags().BoolVar(&wide, "wide", false, "also show the default, when a change applies, and a description")
-	cmd.Flags().BoolVar(&changed, "changed", false, "show only the keys with a value that is not the default")
+	cmd.Flags().BoolVar(&changed, "changed", false, "leave out the keys with the source default")
 	return cmd
 }
 

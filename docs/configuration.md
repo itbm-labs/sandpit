@@ -45,7 +45,7 @@ for example `agents.claud`.
 
 | Command | Effect |
 | --- | --- |
-| `sandpit settings ls` | Lists the keys, their values and the source of each value. `--changed` lists only the keys with a value that is not the default. `--wide` also shows the default and when a change applies. |
+| `sandpit settings ls` | Lists the keys, their values and the source of each value. `--changed` leaves out the keys with the source `default`. `--wide` also shows the default and when a change applies. |
 | `sandpit settings get KEY` | Prints one value, for example for a script. |
 | `sandpit settings set KEY VALUE...` | Changes one key. Give the items of a list as more than one `VALUE`. |
 | `sandpit settings set KEY --value-stdin` | Changes one key to the value on stdin. In a terminal, the command asks for the value with no echo. |

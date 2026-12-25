@@ -1370,6 +1370,7 @@ func TestDefaultMemory(t *testing.T) {
 		{"linux", 512 << 20, 512 << 20},
 		{"linux", 16 * gib, 8 * gib},
 		{"linux", 128 * gib, 32 * gib},
+		{"linux", 16473148 << 10, 8043 << 20},
 		{"windows", 8 * gib, 4 * gib},
 		{"darwin", 4 * gib, 2 * gib},
 		{"darwin", 8 * gib, 4 * gib},

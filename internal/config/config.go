@@ -1198,7 +1198,8 @@ func defaultMemory(goos string, host int64) int64 {
 	if goos == "darwin" {
 		mem = min(mem, max(host/4, 4<<30))
 	}
-	return min(max(mem, 512<<20), 32<<30)
+	// Whole MiB: the user reads this value, for example in the settings.
+	return min(max(mem>>20<<20, 512<<20), 32<<30)
 }
 
 // Defaults returns the default settings for this host.
