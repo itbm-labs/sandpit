@@ -30,6 +30,10 @@ class Exec:
         conversation (bool | Unset): In the answer of `createExec` with `agent`: true when the agent
             started and an earlier conversation of the agent is in the
             sandbox. `resume` continues it at the next start.
+        prompt_conversation (bool | Unset): In the answer of `createExec` with `resume` and no `prompt`: true
+            when the sandbox has only a conversation that the agent cannot
+            open in a terminal, because it comes from a `prompt`. A request
+            with `prompt` and `resume` continues it.
     """
 
     id: str
@@ -42,6 +46,7 @@ class Exec:
     started: bool | Unset = UNSET
     resumed: bool | Unset = UNSET
     conversation: bool | Unset = UNSET
+    prompt_conversation: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +74,8 @@ class Exec:
 
         conversation = self.conversation
 
+        prompt_conversation = self.prompt_conversation
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -89,6 +96,8 @@ class Exec:
             field_dict["resumed"] = resumed
         if conversation is not UNSET:
             field_dict["conversation"] = conversation
+        if prompt_conversation is not UNSET:
+            field_dict["prompt_conversation"] = prompt_conversation
 
         return field_dict
 
@@ -122,6 +131,8 @@ class Exec:
 
         conversation = d.pop("conversation", UNSET)
 
+        prompt_conversation = d.pop("prompt_conversation", UNSET)
+
         exec_ = cls(
             id=id,
             sandbox_id=sandbox_id,
@@ -133,6 +144,7 @@ class Exec:
             started=started,
             resumed=resumed,
             conversation=conversation,
+            prompt_conversation=prompt_conversation,
         )
 
         exec_.additional_properties = d

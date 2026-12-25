@@ -2317,6 +2317,13 @@ export interface components {
              *     sandbox. `resume` continues it at the next start.
              */
             conversation?: boolean;
+            /**
+             * @description In the answer of `createExec` with `resume` and no `prompt`: true
+             *     when the sandbox has only a conversation that the agent cannot
+             *     open in a terminal, because it comes from a `prompt`. A request
+             *     with `prompt` and `resume` continues it.
+             */
+            prompt_conversation?: boolean;
         };
         /**
          * @description The live state of a published port. `listening`: the host port is
@@ -4031,7 +4038,9 @@ export interface components {
          *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
          *     The daemon ignores other names and values. The agent session and
          *     each session with `tty` get the variables. A variable in the `env`
-         *     of the sandbox or of the session wins.
+         *     of the sandbox or of the session wins. With no header, the agent
+         *     session keeps the variables of the last client. The value `none`
+         *     tells that the terminal has no variables, and removes them.
          */
         ClientTerminal: string;
         /** @description `global`, or the name of a sandbox. */
@@ -4104,7 +4113,9 @@ export interface operations {
                  *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
                  *     The daemon ignores other names and values. The agent session and
                  *     each session with `tty` get the variables. A variable in the `env`
-                 *     of the sandbox or of the session wins.
+                 *     of the sandbox or of the session wins. With no header, the agent
+                 *     session keeps the variables of the last client. The value `none`
+                 *     tells that the terminal has no variables, and removes them.
                  */
                 "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
@@ -4204,7 +4215,9 @@ export interface operations {
                  *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
                  *     The daemon ignores other names and values. The agent session and
                  *     each session with `tty` get the variables. A variable in the `env`
-                 *     of the sandbox or of the session wins.
+                 *     of the sandbox or of the session wins. With no header, the agent
+                 *     session keeps the variables of the last client. The value `none`
+                 *     tells that the terminal has no variables, and removes them.
                  */
                 "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
@@ -4279,7 +4292,9 @@ export interface operations {
                  *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
                  *     The daemon ignores other names and values. The agent session and
                  *     each session with `tty` get the variables. A variable in the `env`
-                 *     of the sandbox or of the session wins.
+                 *     of the sandbox or of the session wins. With no header, the agent
+                 *     session keeps the variables of the last client. The value `none`
+                 *     tells that the terminal has no variables, and removes them.
                  */
                 "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
@@ -5454,7 +5469,9 @@ export interface operations {
                  *     has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
                  *     The daemon ignores other names and values. The agent session and
                  *     each session with `tty` get the variables. A variable in the `env`
-                 *     of the sandbox or of the session wins.
+                 *     of the sandbox or of the session wins. With no header, the agent
+                 *     session keeps the variables of the last client. The value `none`
+                 *     tells that the terminal has no variables, and removes them.
                  */
                 "Sandpit-Terminal"?: components["parameters"]["ClientTerminal"];
             };
