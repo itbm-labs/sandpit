@@ -216,9 +216,15 @@ ignored paths](#git-data-and-ignored-paths)).
    $ sandpit diff claude-my-app src/ README.md
    ```
 
-A PATH is relative to the workspace, not to the current folder. You can
-also give an absolute path in the workspace. A folder selects all the
-changes in it.
+A folder selects all the changes in it. Sandpit finds a PATH in this way:
+
+- When the current folder is in the workspace, a relative PATH starts at the
+  current folder, as with `git diff`.
+- In another folder, and with a remote host (`--host`), a relative PATH
+  starts at the workspace.
+- An absolute PATH must be in the workspace.
+
+The paths in the output always start at the workspace.
 
 | Option | Output |
 | --- | --- |

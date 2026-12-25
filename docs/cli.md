@@ -420,9 +420,13 @@ sandpit apply NAME [PATH...] [flags]
 ```
 
 Apply copies the changes of a sandbox in review mode to the host workspace.
-A PATH selects a change, or all the changes in a folder. A PATH is relative
-to the workspace, or an absolute path in the workspace. With no PATH, apply
-copies all changes. It then shows the number of changes and asks first.
+With no PATH, apply copies all changes. It then shows the number of changes
+and asks first.
+
+A PATH selects a change, or all the changes in a folder. A relative PATH
+starts at the current folder when that is in the workspace. In another
+folder, it starts at the workspace. An absolute PATH must be in the
+workspace.
 
 Apply writes nothing when a change is in conflict with the host, for
 example when the host file changed after the sandbox read it. Examine the
@@ -538,9 +542,11 @@ Diff shows the changes of a sandbox in review mode. In review mode, the
 writes of the sandbox go to an overlay, and the host workspace does not
 change. Diff compares the overlay with the host workspace as it is now.
 
-With no PATH, diff shows all changes. A PATH is relative to the workspace,
-or an absolute path in the workspace. A folder selects all the changes in
-it.
+With no PATH, diff shows all changes. A folder selects all the changes in it.
+A relative PATH starts at the current folder when that is in the workspace,
+as with git diff. In another folder, it starts at the workspace. An absolute
+PATH must be in the workspace. The output always has paths that start at the
+workspace.
 
 The default output is a patch in the format of git diff. You can give the
 patch to git apply. For a binary file, the patch has only a line that tells

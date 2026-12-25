@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -105,9 +104,11 @@ func (a *app) diffCmd() *cobra.Command {
 writes of the sandbox go to an overlay, and the host workspace does not
 change. Diff compares the overlay with the host workspace as it is now.
 
-With no PATH, diff shows all changes. A PATH is relative to the workspace,
-or an absolute path in the workspace. A folder selects all the changes in
-it.
+With no PATH, diff shows all changes. A folder selects all the changes in it.
+A relative PATH starts at the current folder when that is in the workspace,
+as with git diff. In another folder, it starts at the workspace. An absolute
+PATH must be in the workspace. The output always has paths that start at the
+workspace.
 
 The default output is a patch in the format of git diff. You can give the
 patch to git apply. For a binary file, the patch has only a line that tells
@@ -172,9 +173,13 @@ func (a *app) applyCmd() *cobra.Command {
 		Use:   "apply NAME [PATH...]",
 		Short: "Copy the changes of a sandbox in review mode to the host",
 		Long: `Apply copies the changes of a sandbox in review mode to the host workspace.
-A PATH selects a change, or all the changes in a folder. A PATH is relative
-to the workspace, or an absolute path in the workspace. With no PATH, apply
-copies all changes. It then shows the number of changes and asks first.
+With no PATH, apply copies all changes. It then shows the number of changes
+and asks first.
+
+A PATH selects a change, or all the changes in a folder. A relative PATH
+starts at the current folder when that is in the workspace. In another
+folder, it starts at the workspace. An absolute PATH must be in the
+workspace.
 
 Apply writes nothing when a change is in conflict with the host, for
 example when the host file changed after the sandbox read it. Examine the
@@ -233,36 +238,6 @@ writes conflict markers.`,
 	fs.BoolVar(&o.ignored, "ignored", false, "select also the changes of the paths that .gitignore ignores")
 	fs.BoolVarP(&o.interactive, "interactive", "i", false, "ask about each change")
 	return cmd
-}
-
-// reviewPaths converts the PATH arguments of diff and apply for the API. A
-// relative path stays relative to the workspace, with "/" separators and
-// no "." element. An absolute path, or a path that starts with "~", becomes
-// a clean absolute path, which the daemon finds in the workspace. For the
-// local daemon on Windows, C:\src\app\x becomes /c/src/app/x (guestPath).
-func (a *app) reviewPaths(cmd *cobra.Command, args []string) ([]string, error) {
-	var out []string
-	for _, p := range args {
-		if p == "" {
-			return nil, usagef(cmd, "a PATH must not be empty")
-		}
-		if filepath.IsAbs(p) || p == "~" || strings.HasPrefix(p, "~/") {
-			abs, err := a.absPath(p)
-			if err != nil {
-				return nil, err
-			}
-			if !a.remote() {
-				// The daemon looks for the path that the sandbox sees.
-				if abs, err = guestPath(abs); err != nil {
-					return nil, &cmdError{msg: err.Error()}
-				}
-			}
-			out = append(out, abs)
-			continue
-		}
-		out = append(out, path.Clean(filepath.ToSlash(p)))
-	}
-	return out, nil
 }
 
 // useColor tells if the output gets colour. auto gives colour when stdout
@@ -328,16 +303,16 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 	if err != nil {
 		return err
 	}
-	paths, err := a.reviewPaths(cmd, args)
-	if err != nil {
-		return err
-	}
 	c, err := a.client()
 	if err != nil {
 		return err
 	}
+	sel, err := a.reviewPaths(cmd, c, name, args)
+	if err != nil {
+		return err
+	}
 	ctx := cmd.Context()
-	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths, Stat: o.stat, Git: o.git, Ignored: o.ignored})
+	d, err := a.getDiff(ctx, c, name, &client.DiffOptions{Paths: sel.paths, Stat: o.stat, Git: o.git, Ignored: o.ignored})
 	if err != nil {
 		return err
 	}
@@ -360,25 +335,38 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		return nil
 	case formStat:
 		if len(d.Changes) == 0 {
-			a.infof("Sandbox %s has no changes.", clean(name))
+			a.noChanges(name, sel)
 			return nil
 		}
 		return a.printStat(d, color)
 	}
 	if len(d.Changes) == 0 {
-		a.infof("Sandbox %s has no changes.", clean(name))
+		a.noChanges(name, sel)
 		return nil
 	}
-	po := &client.PatchOptions{Paths: paths, Binary: o.binary, Ignored: o.ignored}
+	po := &client.PatchOptions{Paths: sel.paths, Binary: o.binary, Ignored: o.ignored}
 	if flagChanged(cmd.Flags(), "unified") {
 		po.Context = &o.unified
 	}
 	return a.showPatch(ctx, c, name, po, color)
 }
 
+// getDiff gets the changes of the sandbox name.
+func (a *app) getDiff(ctx context.Context, c *client.Client, name string, o *client.DiffOptions) (d *api.ReviewDiff, err error) {
+	err = a.slow(reading(name), func() error {
+		d, err = c.SandboxDiff(ctx, name, o)
+		return err
+	})
+	return d, err
+}
+
 // showPatch gets a patch and writes it to stdout.
 func (a *app) showPatch(ctx context.Context, c *client.Client, name string, po *client.PatchOptions, color bool) error {
-	body, err := c.SandboxPatch(ctx, name, po)
+	var body io.ReadCloser
+	err := a.slow(reading(name), func() (err error) {
+		body, err = c.SandboxPatch(ctx, name, po)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -829,10 +817,6 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	case o.overwrite && (o.merge || o.skip):
 		return usagef(cmd, "--overwrite does not work with --merge, --conflict-markers or --skip-conflicts")
 	}
-	paths, err := a.reviewPaths(cmd, args)
-	if err != nil {
-		return err
-	}
 	if o.interactive && !a.canAsk() {
 		return &cmdError{
 			msg:  "--interactive needs a terminal to ask questions",
@@ -843,6 +827,11 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	if err != nil {
 		return err
 	}
+	sel, err := a.reviewPaths(cmd, c, name, args)
+	if err != nil {
+		return err
+	}
+	paths := sel.paths
 	ctx := cmd.Context()
 	req := api.ReviewApply{}
 	if o.dryRun {
@@ -878,7 +867,7 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	// changes that the user accepted, with their digests: apply then
 	// writes no other change, and the daemon gives a conflict when the
 	// sandbox or the host entry changed after the question.
-	d, err := c.SandboxDiff(ctx, name, &client.DiffOptions{Paths: paths, Ignored: o.ignored})
+	d, err := a.getDiff(ctx, c, name, &client.DiffOptions{Paths: paths, Ignored: o.ignored})
 	if err != nil {
 		return err
 	}
@@ -891,7 +880,7 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 		a.warnf("%s", oneLine(w))
 	}
 	if len(d.Changes) == 0 {
-		a.infof("Sandbox %s has no changes.", clean(name))
+		a.noChanges(name, sel)
 		if a.jsonOut() {
 			return a.printJSON(api.ReviewApplyResult{Items: []api.ReviewApplyItem{}, DryRun: o.dryRun, Git: d.Git, Ignored: d.Ignored})
 		}
@@ -941,7 +930,7 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 		// after the diff.
 		dry := req
 		dry.DryRun = ptr(true)
-		res, err := c.ApplySandboxChanges(ctx, name, dry)
+		res, err := a.sendApply(ctx, c, name, dry)
 		if err != nil {
 			return oldDaemonError(err)
 		}
@@ -1214,11 +1203,27 @@ func (a *app) chooseChanges(ctx context.Context, c *client.Client, name string, 
 // doApply sends an apply request and shows the result. workspace is the
 // host workspace for the summary, or empty when the CLI does not know it.
 func (a *app) doApply(ctx context.Context, c *client.Client, name, workspace string, req api.ReviewApply, o *applyFlags) error {
-	res, err := c.ApplySandboxChanges(ctx, name, req)
+	res, err := a.sendApply(ctx, c, name, req)
 	if err != nil {
 		return oldDaemonError(err)
 	}
 	return a.applyResult(res, name, workspace, o)
+}
+
+// sendApply sends an apply request.
+func (a *app) sendApply(ctx context.Context, c *client.Client, name string, req api.ReviewApply) (res *api.ReviewApplyResult, err error) {
+	what := "Applying the changes of sandbox " + clean(name)
+	switch {
+	case req.DryRun != nil && *req.DryRun:
+		what = "Checking the changes of sandbox " + clean(name)
+	case req.Discard != nil && *req.Discard:
+		what = "Discarding the changes of sandbox " + clean(name)
+	}
+	err = a.slow(what, func() error {
+		res, err = c.ApplySandboxChanges(ctx, name, req)
+		return err
+	})
+	return res, err
 }
 
 // oldDaemonError gives a clear error when the daemon does not know a field of

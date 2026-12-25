@@ -466,7 +466,8 @@ mkfifo pipe
 	wantFail(t, r, 1, "this command needs a confirmation", "Run: sandpit apply "+name+" -f")
 	unchangedTree(t, ws, before, "after an apply with no confirmation")
 
-	// Apply of some paths. A PATH is relative to the workspace.
+	// Apply of some paths. The current folder is not in the workspace, so a
+	// PATH starts at the workspace.
 	r = d.MustRun(t, "apply", name, "edit.txt", "added.txt", "rootfile")
 	if !regexp.MustCompile(`(?m)^applied +write +edit\.txt$`).MatchString(r.Stdout) || !strings.Contains(r.Stderr, "Applied 3 changes to the workspace of sandbox "+name) {
 		t.Errorf("the output of apply: %s", r)

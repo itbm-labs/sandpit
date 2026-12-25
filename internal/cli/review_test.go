@@ -337,8 +337,12 @@ func TestDiffPathsAndContext(t *testing.T) {
 	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch"); q.Get("context") != "0" {
 		t.Errorf("-U 0 query = %v", q)
 	}
-	// A path that the daemon refuses.
+	// A path that is not in the workspace, and a path that the daemon refuses.
 	h.mustRun(125, "diff", "box", "../x")
+	if !strings.Contains(h.errs(), "Error: the PATH ../x is not in the workspace "+ws) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(125, "diff", "box", "a\\b")
 	if !strings.Contains(h.errs(), "Error: path 1:") {
 		t.Errorf("stderr = %q", h.errs())
 	}
