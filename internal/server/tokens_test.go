@@ -385,6 +385,17 @@ func TestWorktreeInRoots(t *testing.T) {
 	linkedGitdir("vialink", filepath.Join(lbase, "repo.worktrees", "vialink"))
 	linkedGitdir("escape", filepath.Join(link("escape", far), "tree"))
 	linkedGitdir("dangling", filepath.Join(broken, "tree"))
+	// Two linked worktrees whose .git files have a path with a link. With a
+	// link to the root, the new worktree is in the root. With a link to the
+	// repository, it is next to the link.
+	recorded := func(name, repo string) string {
+		tree := filepath.Join(base, name)
+		linkedGitdir(name, tree)
+		writeTestFile(t, filepath.Join(common, "worktrees", name, "commondir"), "../..\n")
+		writeTestFile(t, filepath.Join(tree, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", name)+"\n")
+		return tree
+	}
+	inRoot, nextToLink := recorded("inroot", filepath.Join(lbase, "repo")), recorded("nexttolink", lrepo)
 	// The folder of the worktrees is a link out of the root.
 	base2 := t.TempDir()
 	repo2 := filepath.Join(base2, "repo")
@@ -412,6 +423,8 @@ func TestWorktreeInRoots(t *testing.T) {
 		{"workspace not in the root as given", []string{lbase}, repo, "new", false},
 		{"link to the workspace not in a root", []string{base}, lrepo, "new", false},
 		{"Git records a path with a link", []string{base}, repo, "vialink", true},
+		{"Git records the main work tree in a link to the root", []string{base}, inRoot, "new", true},
+		{"Git records a link to the main work tree", []string{base}, nextToLink, "new", false},
 		{"Git records a link out of the root", []string{base, links}, repo, "escape", false},
 		{"Git records a broken link", []string{base, links}, repo, "dangling", false},
 		{"worktrees folder is a link out of the root", []string{lbase2}, filepath.Join(lbase2, "repo"), "new", false},
