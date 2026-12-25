@@ -1,6 +1,7 @@
 package vmmconf
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -117,6 +118,55 @@ func TestLoadBad(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("missing file accepted")
+	}
+}
+
+// TestLoadOldDaemon reads the vmm.json of a daemon that knows only one folder
+// for the root file system. After an update, such a daemon runs until the
+// user starts it again, and it starts the new helper.
+func TestLoadOldDaemon(t *testing.T) {
+	const old = `{
+  "version": 1,
+  "sandbox_id": "0123456789ab",
+  "hostname": "claude-app",
+  "runtime_dir": "/run/user/1000/sandpit/sb/0123456789ab",
+  "data_dir": "/home/me/.local/share/sandpit/sandboxes/0123456789ab",
+  "lower_dir": %q,
+  "init_path": "/usr/lib/sandpit/sandpit-init",
+  "runsc": {"path": "/usr/local/bin/runsc", "platform": "systrap"},
+  "plan": {"rootless": false, "host_uid": 0, "host_gid": 0, "subuid": {"start": 0, "count": 0}, "subgid": {"start": 0, "count": 0}},
+  "docker": false,
+  "resources": {"cpus": 2, "memory_bytes": 4294967296, "disk_bytes": 0},
+  "agent_uid": 1000,
+  "agent_gid": 1000%s
+}`
+	const dir = "/home/me/.local/share/sandpit/templates/rootfs/abc"
+	p := filepath.Join(t.TempDir(), ConfigFile)
+	for _, c := range []struct {
+		name, dir, more string
+		want            []string
+		err             string
+	}{
+		{"one folder", dir, "", []string{dir}, ""},
+		{"no folder", "", "", nil, "lower_dirs has 0 folders"},
+		{"bad folder", "/a/../b", "", nil, "lower_dirs[0]"},
+		{"both keys", dir, `, "lower_dirs": ["/new"]`, []string{"/new"}, ""},
+	} {
+		if err := os.WriteFile(p, fmt.Appendf(nil, old, c.dir, c.more), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(p)
+		if c.err != "" {
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("%s: %v, want %q", c.name, err, c.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if !slices.Equal(got.LowerDirs, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got.LowerDirs, c.want)
+		}
 	}
 }
 

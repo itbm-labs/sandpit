@@ -1330,6 +1330,10 @@ The folders, for the gVisor backend:
   namespace, the store unpacks all layers into `rootfs/<digest hex>/`, as
   the earlier versions did. A driver that is no `backend.RootfsStacker`, for
   example a plug-in, also gets this folder (`EnsureRootfsDir`).
+- `vmm.json` gives the folders to the helper as `lower_dirs`. The helper
+  also reads `lower_dir`, the one folder of an earlier version: after an
+  update, the old daemon starts the new helper until the user starts the
+  daemon again.
 - `rootfs/<digest hex>/` of a base image is also the lowest folder of new
   templates. So a data folder of an earlier version needs no new download
   and no new unpack of the base image.
