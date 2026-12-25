@@ -97,6 +97,8 @@ type Server struct {
 	Policy api.Policy
 	// Rules are the policy rules.
 	Rules []api.PolicyRule
+	// ReloadResult, if set, is the answer of POST /v1/system/reload.
+	ReloadResult *api.ReloadResult
 	// CheckResult, if set, is the answer of POST /v1/policy/check.
 	CheckResult *api.PolicyCheckResult
 	// LogRecords are the network decision records.
@@ -144,6 +146,12 @@ type Server struct {
 	// daemon. For example, the daemon answers conflict when the settings
 	// file has an error.
 	FailSettings *api.Error
+	// EditSettings, if set, changes the answer of GET
+	// /v1/system/settings/keys, for example the source of a setting.
+	EditSettings func(*api.SettingsList)
+	// RemoteClient makes PATCH /v1/system/settings/keys answer as for a
+	// client on another computer (host_only).
+	RemoteClient bool
 	// CPUUsage holds the CPU time in nanoseconds of running sandboxes, by
 	// sandbox ID or name. The fake sets cpu_usage_ns from it in GET
 	// /v1/sandboxes/{id}, and in GET /v1/sandboxes with usage=true, as the
@@ -172,6 +180,9 @@ type Server struct {
 	// host is the result of Host.
 	host string
 	dir  string
+	// settingsDir has the settings file of ChangeSettings when Settings.File
+	// is not a real file (settingskeys.go).
+	settingsDir string
 }
 
 // New starts a fake daemon on a Unix socket in a new temporary folder. It
@@ -288,6 +299,12 @@ func (s *Server) Close() {
 	_ = os.Remove(s.Socket)
 	if s.dir != "" {
 		_ = os.RemoveAll(s.dir)
+	}
+	s.mu.Lock()
+	dir := s.settingsDir
+	s.mu.Unlock()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
 	}
 }
 

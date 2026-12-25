@@ -92,12 +92,16 @@ port on a loopback address only.
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |
 | `getSystemInfo` | GET | `/v1/system/info` | `read` |
+| `setLogLevel` | PUT | `/v1/system/log-level` | `admin` |
 | `clearMirror` | DELETE | `/v1/system/mirror` | `admin` |
 | `listDriverPlugins` | GET | `/v1/system/plugins` | `read` |
+| `reloadDaemon` | POST | `/v1/system/reload` | `admin` |
 | `getRemoteAccess` | GET | `/v1/system/remote` | `read` |
 | `createTLSClient` | POST | `/v1/system/remote/tls-clients` | `admin` |
 | `getDaemonSettings` | GET | `/v1/system/settings` | `read` |
 | `updateDaemonSettings` | PUT | `/v1/system/settings` | `admin` |
+| `listSettings` | GET | `/v1/system/settings/keys` | `admin` |
+| `changeSettings` | PATCH | `/v1/system/settings/keys` | `admin` |
 | `shutdownDaemon` | POST | `/v1/system/shutdown` | `admin` |
 | `listEventSinks` | GET | `/v1/system/sinks` | `read` |
 | `putEventSinkCredential` | PUT | `/v1/system/sinks/{name}/credential` | `admin` |

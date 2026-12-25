@@ -493,6 +493,53 @@ func (c *Client) UpdateDaemonSettings(ctx context.Context, u api.DaemonSettingsU
 	return resp.JSON200, nil
 }
 
+// Settings gets the keys of the settings file of the daemon with their
+// values. It needs the scope admin. No value has a password or a token.
+func (c *Client) Settings(ctx context.Context) (*api.SettingsList, error) {
+	resp, err := c.api.ListSettingsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+}
+
+// ChangeSettings sets or removes keys of the settings file of the daemon in
+// one step. The daemon then reads its files again: an error of that is in
+// the result. The error for a key that only a client on the computer of the
+// daemon can change has the reason ReasonHostOnly.
+func (c *Client) ChangeSettings(ctx context.Context, ch api.SettingsChange) (*api.SettingsChangeResult, error) {
+	resp, err := c.api.ChangeSettingsWithResponse(ctx, ch)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+}
+
+// SetLogLevel changes the level of the daemon log until the daemon stops.
+// SystemInfo has the present level.
+func (c *Client) SetLogLevel(ctx context.Context, level api.LogLevel) error {
+	resp, err := c.api.SetLogLevelWithResponse(ctx, api.LogLevelSettings{Level: level})
+	if err != nil {
+		return c.transportErr(err)
+	}
+	_, err = answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+	return err
+}
+
+// ReloadDaemon tells the daemon to read its settings, the policy and the
+// other files again, as SIGHUP does. An error of one part is in the result,
+// and not an error of the call. A daemon that does not have this call gives
+// an *Error with the code not_found: send it the signal SIGHUP.
+func (c *Client) ReloadDaemon(ctx context.Context) (*api.ReloadResult, error) {
+	return withRetry(ctx, func(key string) (*api.ReloadResult, error) {
+		resp, err := c.api.ReloadDaemonWithResponse(ctx, &api.ReloadDaemonParams{IdempotencyKey: &key})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+	})
+}
+
 // ShutdownDaemon tells the daemon to stop, as SIGTERM does. The sandboxes
 // keep running. The daemon answers first, then stops. A daemon that does
 // not have this call gives an *Error with the code not_found or

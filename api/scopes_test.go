@@ -48,7 +48,8 @@ var wantScopes = map[string][]string{
 	"admin": {
 		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret",
 		"startSecretLogin", "submitOperationCode", "answerApproval", "clearMirror",
-		"updateDaemonSettings", "shutdownDaemon",
+		"updateDaemonSettings", "shutdownDaemon", "reloadDaemon",
+		"listSettings", "changeSettings", "setLogLevel",
 		"putKitGrant", "deleteKitGrant", "listTokens", "createToken", "deleteToken", "createTLSClient",
 		"getSandboxExportManifest", "exportSandbox", "checkSandboxImport", "importSandbox",
 		"putMcpServer", "deleteMcpServer", "approveMcpServer", "startMcpLogin", "deleteMcpLogin",

@@ -467,6 +467,9 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)
 	s.fillSystemInfoOrg(&info)
+	info.LogLevel = ptrIf(s.logLevel())
+	info.SettingsError = ptrIf(s.settingsFileError())
+	info.SettingsRestartKeys = slicePtr(s.restartKeys())
 	writeJSON(w, http.StatusOK, info)
 }
 

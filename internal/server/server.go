@@ -67,6 +67,17 @@ type Options struct {
 	// /v1/system/shutdown calls it after it writes the answer. It must
 	// not block. With nil, the endpoint answers 503 unavailable.
 	Shutdown func()
+	// Reload reads the settings and the policy again, as SIGHUP does. POST
+	// /v1/system/reload calls it. With nil, the endpoint answers 503
+	// unavailable.
+	Reload func() ReloadReport
+	// RestartKeys returns the settings with a new value that applies only
+	// after a restart of the daemon. Nil means none.
+	RestartKeys func() []string
+	// LogLevel returns the level of the daemon log. PUT
+	// /v1/system/log-level changes it. With nil, or a nil result, the
+	// endpoint answers 503 unavailable.
+	LogLevel func() *slog.LevelVar
 	// OAuth runs the OAuth logins on the host (POST
 	// /v1/secrets/{scope}/{name}/login), and revokes an OAuth record that
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login

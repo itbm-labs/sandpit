@@ -145,6 +145,9 @@ const (
 	// ReasonDisplayOff comes with the code conflict: the sandbox has no
 	// display. The display is fixed at create.
 	ReasonDisplayOff = "display_off"
+	// ReasonHostOnly comes with the code forbidden: only a client on the
+	// computer of the daemon can change the setting.
+	ReasonHostOnly = "host_only"
 )
 
 // ErrUnreachable is the error that an UnreachableError matches with

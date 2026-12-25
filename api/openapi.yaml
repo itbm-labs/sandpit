@@ -1307,6 +1307,98 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/DaemonSettings"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/system/settings/keys:
+    get:
+      tags: [system]
+      operationId: listSettings
+      x-sandpit-scope: admin
+      summary: List the keys of the settings file with their values.
+      description: |
+        Lists each key of the settings file with its value, its default, the
+        source of the value, and the time at which a change applies. The
+        answer has no password and no token: it hides them in URLs and in
+        keys with a name such as `token`.
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsList"}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [system]
+      operationId: changeSettings
+      x-sandpit-scope: admin
+      summary: Set or remove keys of the settings file.
+      description: |
+        Writes all changes to the settings file in one step, and keeps the
+        comments and the order of the file. Then the daemon reads its files
+        again, as with `reloadDaemon`.
+
+        The daemon checks the new file first. A name that is not a key, or a
+        value that the daemon cannot read, gives `invalid_argument`, and the
+        file does not change. A change can correct the bad value of a key in
+        the file. When the file is not valid YAML, the answer is `conflict`.
+
+        Some keys name a program or a file of the computer of the daemon, or
+        open it to other computers (`host_only`). Only a client of that
+        computer can change them, through the local socket. Another client
+        gets `forbidden` with the reason `host_only`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SettingsChange"}
+      responses:
+        "200":
+          description: The keys of the request with their new values, and the result of the reload.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SettingsChangeResult"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/log-level:
+    put:
+      tags: [system]
+      operationId: setLogLevel
+      x-sandpit-scope: admin
+      summary: Change the level of the daemon log.
+      description: |
+        The level applies at once, until the daemon stops. The next start uses
+        the level of the `-log-level` flag of sandpitd again. The system
+        information has the present level.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LogLevelSettings"}
+      responses:
+        "200":
+          description: The new level.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LogLevelSettings"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/reload:
+    post:
+      tags: [system]
+      operationId: reloadDaemon
+      x-sandpit-scope: admin
+      summary: Read the settings and the policy again.
+      description: |
+        Reads the settings file, the policy file, the organisation policy and
+        the MCP server definitions again, and applies the event sinks. The
+        signal `SIGHUP` does the same. A part with an error keeps its old
+        state, and does not stop the other parts: the answer is then also
+        200, and `ok` is false.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The result of each part.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReloadResult"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/system/shutdown:
     post:
       tags: [system]
@@ -2380,6 +2472,8 @@ components:
               the operation needs.
             - `display_off`: the sandbox has no display. The display is
               fixed at create.
+            - `host_only`: only a client on the computer of the daemon can
+              change the setting.
     SandboxState:
       type: string
       enum: [creating, stopped, starting, running, stopping, removing, error]
@@ -3161,6 +3255,18 @@ components:
           description: The version of the Kit Specification that the daemon uses, for example `3.0.0-m.14`.
         mcp: {$ref: "#/components/schemas/SystemMcpInfo"}
         org_policy: {$ref: "#/components/schemas/SystemOrgPolicyInfo"}
+        log_level:
+          $ref: "#/components/schemas/LogLevel"
+          description: The present level of the daemon log (see `setLogLevel`).
+        settings_error:
+          type: string
+          description: |
+            The error in the settings file. The daemon then uses the settings
+            from before the error. Not set when the file is good.
+        settings_restart_keys:
+          type: array
+          description: The settings with a new value that applies only after a restart of the daemon.
+          items: {type: string}
     SSHKey:
       type: object
       description: A public key in the SSH agent of the host. No field holds private data.
@@ -3529,6 +3635,149 @@ components:
         mcp_gateway:
           type: boolean
           description: "Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`)."
+    Setting:
+      type: object
+      description: One key of the settings file, or one entry of a map such as `agents.claude`.
+      required: [key, type, value, text, summary, default, default_summary, source, applies, description, host_only]
+      properties:
+        key: {type: string, description: "The name with its parents, for example `approvals.timeout`."}
+        type:
+          type: string
+          description: "The type of the value: `true or false`, `number`, `size`, `duration`, `text`, `rate limit`, `list`, `list of entries` or `map`. A later version can add types."
+        value:
+          description: The value in use, as JSON. Null for an entry that a map does not have.
+        text:
+          type: string
+          description: |
+            The value as text. A list has one item on each line. A map and a
+            list of entries are YAML.
+        summary:
+          type: string
+          description: The value on one line. For a list of entries, only the names.
+        default:
+          description: The default value, as JSON. Null for an entry of a map.
+        default_summary: {type: string, description: The default value on one line.}
+        source:
+          type: string
+          description: |
+            Where the value comes from. `organisation`: the organisation
+            policy does not permit the value of the file or the default.
+            `environment`: a variable of the daemon, for example
+            `HTTPS_PROXY`.
+          enum: [default, file, environment, organisation]
+          x-enum-varnames: [SettingSourceDefault, SettingSourceFile, SettingSourceEnvironment, SettingSourceOrganisation]
+        applies:
+          type: string
+          description: "When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after a restart of the daemon`."
+        description: {type: string}
+        host_only:
+          type: boolean
+          description: True when only a client on the computer of the daemon can change the key.
+        parent:
+          type: string
+          description: "The key of the map, for an entry of a map. The list has the map and its entries."
+        note:
+          type: string
+          description: More about the value, for example what the organisation policy permits.
+    SettingsList:
+      type: object
+      required: [file, settings]
+      properties:
+        file: {type: string, description: The path of the settings file on the computer of the daemon.}
+        error:
+          type: string
+          description: |
+            The error in the settings file. The daemon then uses the settings
+            from before the error, and `settings` has them.
+        restart_keys:
+          type: array
+          description: The keys with a new value that applies only after a restart of the daemon.
+          items: {type: string}
+        settings:
+          type: array
+          items: {$ref: "#/components/schemas/Setting"}
+    SettingValue:
+      type: object
+      required: [key, values]
+      properties:
+        key: {type: string}
+        values:
+          type: array
+          description: |
+            One value as text, for example `8GiB`, or the items of a list. A
+            list or a map can also be one value in YAML or JSON.
+          minItems: 1
+          maxItems: 1024
+          items: {type: string}
+    SettingsChange:
+      type: object
+      properties:
+        set:
+          type: array
+          description: The new values.
+          maxItems: 256
+          items: {$ref: "#/components/schemas/SettingValue"}
+        unset:
+          type: array
+          description: |
+            Keys to remove from the file, so that their defaults apply. A
+            name can also be a group of keys, for example `approvals`. A key
+            that the file does not have is not an error.
+          maxItems: 256
+          items: {type: string}
+    SettingsChangeResult:
+      type: object
+      required: [file, settings, not_set, reload]
+      properties:
+        file: {type: string, description: The path of the settings file on the computer of the daemon.}
+        settings:
+          type: array
+          description: The keys of the request with their new values.
+          items: {$ref: "#/components/schemas/Setting"}
+        not_set:
+          type: array
+          description: The names of `unset` that the file did not have.
+          items: {type: string}
+        reload: {$ref: "#/components/schemas/ReloadResult"}
+    LogLevel:
+      type: string
+      enum: [debug, info, warn, error]
+      x-enum-varnames: [LogLevelDebug, LogLevelInfo, LogLevelWarn, LogLevelError]
+    LogLevelSettings:
+      type: object
+      required: [level]
+      properties:
+        level: {$ref: "#/components/schemas/LogLevel"}
+    ReloadResult:
+      type: object
+      description: The result of a reload of the daemon.
+      required: [ok, parts, restart_keys, warnings]
+      properties:
+        ok: {type: boolean, description: True when no part has an error.}
+        parts:
+          type: array
+          items: {$ref: "#/components/schemas/ReloadPart"}
+        restart_keys:
+          type: array
+          description: |
+            The settings that differ from the settings of the start of the
+            daemon, and that apply only after a restart of the daemon.
+          items: {type: string}
+        warnings:
+          type: array
+          description: Problems that did not stop the reload.
+          items: {type: string}
+    ReloadPart:
+      type: object
+      description: The result of one part of a reload.
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          description: "The part: `settings`, `policy`, `org_policy`, `event_sinks` or `mcp`. A later version can add parts."
+        ok: {type: boolean}
+        error: {type: string, description: "Why the reload of the part failed. The old state of the part stays."}
+        detail: {type: string, description: "The new state of the part, for example the number of rules."}
     ShutdownResult:
       type: object
       required: [status]
