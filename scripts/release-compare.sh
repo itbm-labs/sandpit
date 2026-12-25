@@ -12,6 +12,9 @@
 # the script names the files in it that differ. For that, both folders must
 # have the file, and bsdtar (libarchive-tools) must be installed.
 #
+# A published .rpm package can have a signature, and your build has no key to
+# make it. The script compares the packages without their signature header.
+#
 # Files that only PUBLISHED has are not an error: your build has no files for
 # macOS and Windows and no desktop app.
 #
@@ -69,6 +72,23 @@ content() {
 	chmod -R u+w "$work/x"
 }
 
+# unsigned_rpm prints the SHA-256 of the .rpm package $1 without its lead and
+# its signature header. The signature header starts after the 96 bytes of the
+# lead. It has 16 bytes with the number of its entries (16 bytes for each) and
+# the size of its data, and it ends at a multiple of 8 bytes.
+unsigned_rpm() {
+	numbers=$(od -An -v -tu1 -j 96 -N 16 "$1" | tr -s ' \n' ' ')
+	# shellcheck disable=SC2086 # 16 numbers.
+	set -- "$1" $numbers
+	if [ "$#" -ne 17 ] || [ "$2 $3 $4" != "142 173 232" ]; then
+		echo "$1 is not an .rpm package"
+		return
+	fi
+	entries=$((${10} * 16777216 + ${11} * 65536 + ${12} * 256 + ${13}))
+	size=$((${14} * 16777216 + ${15} * 65536 + ${16} * 256 + ${17}))
+	tail -c "+$((96 + (16 + entries * 16 + size + 7) / 8 * 8 + 1))" "$1" | sha256sum
+}
+
 same=0 different=0
 while read -r sum name; do
 	name=${name#\*}
@@ -78,6 +98,16 @@ while read -r sum name; do
 		echo "same       $name"
 		continue
 	fi
+	case "$name" in
+	*.rpm)
+		if [ -f "$published/$name" ] && [ -f "$built/$name" ] &&
+			[ "$(unsigned_rpm "$published/$name")" = "$(unsigned_rpm "$built/$name")" ]; then
+			same=$((same + 1))
+			echo "same       $name (without the signature)"
+			continue
+		fi
+		;;
+	esac
 	different=$((different + 1))
 	if [ -z "$other" ]; then
 		echo "NEW        $name is only in $built"

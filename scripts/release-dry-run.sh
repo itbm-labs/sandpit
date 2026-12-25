@@ -4,7 +4,7 @@
 # signs nothing. The workflow release-dry-run.yml runs it too.
 #
 # Usage:
-#   scripts/release-dry-run.sh [-g FOLDER | -r FOLDER] [-c] [-i IMAGE]...
+#   scripts/release-dry-run.sh [-g FOLDER | -r FOLDER] [-V VERSION] [-c] [-i IMAGE]...
 #
 #   -g FOLDER  the guest artefacts, in the layout that the start of
 #              .goreleaser.yaml tells. Without -g and -r, the script uses
@@ -14,6 +14,8 @@
 #              release, and HEAD must be the commit of its tag. The script takes
 #              the guest artefacts from the tarballs. Compare the result with
 #              scripts/release-compare.sh FOLDER dist.
+#   -V VERSION the version of the snapshot, for example 0.0.1-earlier. With two
+#              builds, scripts/test-packages.sh tests an upgrade.
 #   -c         build in the container of the release workflow. The result is
 #              then the same as on GitHub, because sandpit-vmm depends on the C
 #              compiler. The host must be Linux with Docker or Podman and Go.
@@ -44,15 +46,16 @@ die() {
 }
 
 usage() {
-	echo "usage: scripts/release-dry-run.sh [-g FOLDER | -r FOLDER] [-c] [-i IMAGE]..." >&2
+	echo "usage: scripts/release-dry-run.sh [-g FOLDER | -r FOLDER] [-V VERSION] [-c] [-i IMAGE]..." >&2
 	exit 2
 }
 
 guest="" release="" container="" images=""
-while getopts "g:r:ci:h" opt; do
+while getopts "g:r:V:ci:h" opt; do
 	case "$opt" in
 	g) guest=$OPTARG ;;
 	r) release=$OPTARG ;;
+	V) SANDPIT_SNAPSHOT_VERSION=$OPTARG && export SANDPIT_SNAPSHOT_VERSION ;;
 	c) container=1 ;;
 	i) images="$images $OPTARG" ;;
 	*) usage ;;
@@ -75,7 +78,7 @@ in_container() {
 	mkdir -p .cache/release
 	set -- run --rm -v "$PWD:/src" -w /src -v "$(go env GOROOT):/usr/local/go:ro" \
 		-e GOPATH=/src/.cache/release/go -e GOCACHE=/src/.cache/release/build \
-		-e GLIBC_MAX -e "OWNER=$(id -u):$(id -g)"
+		-e GLIBC_MAX -e SANDPIT_SNAPSHOT_VERSION -e "OWNER=$(id -u):$(id -g)"
 	args=""
 	# A worktree of Git has its data in another folder.
 	git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd)
@@ -181,6 +184,12 @@ check_files() (
 		[ -f "$file.sbom.json" ] || die "$file has no SBOM"
 		for part in github.com/spf13/cobra libkrun libkrunfw Linux e2fsprogs; do
 			grep -q "\"name\": \"$part\"" "$file.sbom.json" || die "the SBOM of $file does not name $part"
+		done
+	done
+	for file in *.deb *.tar.gz; do
+		list=$(tar -tzf "$file" 2>/dev/null || dpkg-deb -c "$file" 2>/dev/null) || continue
+		for path in share/man/man1/sandpit-run.1.gz share/man/man8/sandpitd.8.gz share/bash-completion/completions/sandpit; do
+			case "$list" in *"$path"*) ;; *) die "$file does not have $path" ;; esac
 		done
 	done
 	for file in *.deb *.rpm; do

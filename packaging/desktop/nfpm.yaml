@@ -133,6 +133,12 @@ contents:
     file_info:
       mode: 0644
 
+# The same compression as in .goreleaser.yaml. The release job signs the .rpm
+# package later (scripts/package-repository.sh sign).
+deb:
+  compression: zstd:19
+
 rpm:
   summary: Desktop app of Sandpit
   group: Development/Tools
+  compression: zstd:19

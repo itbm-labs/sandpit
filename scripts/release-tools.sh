@@ -11,10 +11,13 @@
 #   - scripts/fetch-runsc.sh uses curl and zstd.
 #   - packaging/sbom uses bsdtar (libarchive-tools).
 #   - openssh-client has ssh-keygen, for signatures.
+#   - scripts/package-repository.sh uses gpg, createrepo_c and
+#     rpmsign (rpm).
 
 set -eu
 
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-	binutils ca-certificates curl gcc gcc-aarch64-linux-gnu git gzip libarchive-tools \
-	libc6-dev libc6-dev-arm64-cross make openssh-client tar xz-utils zstd
+	binutils ca-certificates createrepo-c curl gcc gcc-aarch64-linux-gnu git gpg gpg-agent \
+	gzip libarchive-tools libc6-dev libc6-dev-arm64-cross make openssh-client rpm \
+	tar xz-utils zstd

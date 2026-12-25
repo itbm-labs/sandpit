@@ -5,6 +5,7 @@
 #
 #   /release    the files of the release: the packages and checksums.txt
 #   /image.tar  the image of the container (docker save), for the sandbox
+#   /earlier    optional: the files of an earlier version, as in /release
 #
 # The script:
 #   1. installs the package with the package manager of the distribution,
@@ -12,7 +13,9 @@
 #      programs,
 #   3. starts the daemon as the user "tester" and reads sandpit doctor --json,
 #   4. runs one gVisor sandbox that reads and writes the folder of the user,
-#   5. removes the package.
+#   5. with /earlier: goes back to the earlier version and upgrades again. The
+#      sandbox runs all the time, and the data of the user stays,
+#   6. removes the package.
 
 set -eu
 
@@ -51,19 +54,29 @@ aarch64) deb_arch=arm64 rpm_arch=aarch64 ;;
 *) die "no package for $(uname -m)" ;;
 esac
 
-say "Install the package on ${PRETTY_NAME:-this distribution} ($rpm_arch)"
+# package_of prints the package for this computer in the folder $1, and checks it
+# against checksums.txt.
+package_of() {
+	if [ "$kind" = deb ]; then
+		set -- "$1"/sandpit_[0-9]*_"$deb_arch".deb
+	else
+		set -- "$1"/sandpit-[0-9]*."$rpm_arch".rpm
+	fi
+	if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+		die "there must be one $kind package for $rpm_arch, not: $*"
+	fi
+	(cd "${1%/*}" && grep " ${1##*/}\$" checksums.txt | sha256sum -c - >&2) || die "$1 does not agree with checksums.txt"
+	echo "$1"
+}
+
 if command -v apt-get >/dev/null 2>&1; then
-	set -- /release/sandpit_[0-9]*_"$deb_arch".deb
 	kind=deb
 else
-	set -- /release/sandpit-[0-9]*."$rpm_arch".rpm
 	kind=rpm
 fi
-if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
-	die "/release must have one $kind package for $rpm_arch, not: $*"
-fi
-package=$1
-(cd /release && grep " ${package##*/}\$" checksums.txt | sha256sum -c -) || die "$package does not agree with checksums.txt"
+
+say "Install the package on ${PRETTY_NAME:-this distribution} ($rpm_arch)"
+package=$(package_of /release)
 if [ "$kind" = deb ]; then
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -q
@@ -131,6 +144,44 @@ as_user "sandpit exec package-test -- sh -c 'cat in.txt && . /etc/os-release && 
 grep -q '^from-the-host$' /tmp/exec.out || die "the sandbox does not see the files of the user"
 [ "$(cat /home/tester/project/out.txt)" = "$ID" ] || die "the sandbox did not write out.txt into the folder of the user"
 as_user "sandpit ls"
+
+# helper prints the process ID of the helper of the sandbox.
+helper() {
+	for p in /proc/[0-9]*; do
+		[ "$(cat "$p/comm" 2>/dev/null || :)" != sandpit-vmm ] || echo "${p##*/}"
+	done
+}
+
+# change_version installs the package $1 over the present one, and checks that
+# the sandbox and the data of the user stay.
+change_version() {
+	if [ "$kind" = deb ]; then
+		apt-get install -q -y --no-install-recommends --allow-downgrades "$1" >/tmp/change.out 2>&1 || die "$(cat /tmp/change.out)"
+		want=$(dpkg-deb -f "$1" Version | tr '~' '-')
+	else
+		rpm -U --oldpackage "$1" >/tmp/change.out 2>&1 || die "$(cat /tmp/change.out)"
+		want=$(rpm -qp --qf '%{VERSION}' "$1" | tr '~' '-')
+	fi
+	cat /tmp/change.out
+	if ! grep -q '^ *tester$' /tmp/change.out || ! grep -q 'sandpit daemon restart' /tmp/change.out; then
+		die "the package does not tell that the user tester must restart the daemon"
+	fi
+	[ "$(helper)" = "$before" ] || die "the change of the version stopped the sandbox"
+	as_user "sandpit daemon restart"
+	as_user "sandpit version" | tee /tmp/version.out
+	[ "$(grep -c -- "$want" /tmp/version.out)" -ge 2 ] || die "the CLI and the daemon do not both have the version $want"
+	[ "$(helper)" = "$before" ] || die "the restart of the daemon stopped the sandbox"
+	as_user "sandpit exec package-test -- cat out.txt" | grep -qx "$ID" || die "the sandbox does not work after the change of the version"
+}
+
+if [ -d /earlier ]; then
+	before=$(helper)
+	[ -n "$before" ] || die "the sandbox has no helper process"
+	say "Go back to the earlier version, while the sandbox runs"
+	change_version "$(package_of /earlier)"
+	say "Upgrade again"
+	change_version "$package"
+fi
 as_user "sandpit rm --force package-test"
 as_user "sandpit daemon stop"
 

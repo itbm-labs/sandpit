@@ -9,13 +9,18 @@
 #   2. build: scripts/release-dry-run.sh runs GoReleaser in the same container
 #      and with the same tools as the release job of release.yml, but for a
 #      snapshot. It checks the names, the checksums and the SBOMs of the files.
-#      The job runs two times on two runners.
+#      The job runs two times on two runners. A third build has an earlier
+#      version, for the test of an upgrade.
 #   3. compare: scripts/release-compare.sh checks that the two builds have the
 #      same files. The builds must be reproducible.
 #   4. packages: for amd64 and arm64, scripts/test-packages.sh installs the
 #      .deb or .rpm package in a container of each supported distribution. It
 #      starts the daemon as a normal user, reads sandpit doctor --json and runs
-#      one gVisor sandbox.
+#      one gVisor sandbox. While the sandbox runs, it goes back to the earlier
+#      version and upgrades again.
+#   5. repositories: the tests make an apt repository and a dnf repository with
+#      a new key, and install from them. A local server sends the redirects of
+#      GitHub.
 #
 # On your computer, scripts/release-dry-run.sh does the same (see
 # docs/dev/releasing.md).
@@ -37,16 +42,22 @@ on:
       - ".github/workflows/release.yml"
       - ".github/workflows/release-dry-run.yml"
       - "packaging/apparmor/**"
+      - "packaging/aur/**"
+      - "packaging/man/**"
       - "packaging/sbom/**"
       - "packaging/scripts/**"
       - "packaging/systemd/**"
+      - "scripts/aur-package.sh"
       - "scripts/completions.sh"
       - "scripts/fetch-runsc.sh"
+      - "scripts/package-repository.sh"
       - "scripts/release-compare.sh"
       - "scripts/release-dry-run.sh"
       - "scripts/release-tools.sh"
+      - "scripts/sign-checksums.sh"
       - "scripts/test-packages.sh"
       - "test/packages/**"
+      - "test/repofiles/packagerepo_test.go"
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -73,7 +84,11 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        build: [first, second]
+        include:
+          - build: first
+          - build: second
+          - build: earlier
+            options: -V 0.0.1-earlier
     container:
       image: ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     steps:
@@ -128,7 +143,7 @@ jobs:
             -c "arm64=$GUEST/arm64/kernel.config" \
             "$GUEST/sandpit-guest-src.tar"
       - name: Build and check the files
-        run: sh scripts/release-dry-run.sh -g "$GUEST"
+        run: sh scripts/release-dry-run.sh -g "$GUEST" ${{ matrix.options }}
       - name: Keep the files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -191,6 +206,10 @@ jobs:
         with:
           name: sandpit-release-first
           path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-release-earlier
+          path: ${{ runner.temp }}/earlier
       # A container uses the kernel settings of the runner.
       - name: Permit unprivileged user namespaces
         run: |
@@ -205,7 +224,7 @@ jobs:
           for image in $IMAGES; do
             echo "::group::$image"
             result=works
-            sh scripts/test-packages.sh "$image" "$RUNNER_TEMP/release" || result=fails
+            sh scripts/test-packages.sh "$image" "$RUNNER_TEMP/release" "$RUNNER_TEMP/earlier" || result=fails
             echo "::endgroup::"
             echo "$image: $result"
             echo "- $image: $result" >> "$GITHUB_STEP_SUMMARY"
@@ -218,3 +237,21 @@ jobs:
             echo "::error::The package does not work on:$failed"
             exit 1
           fi
+
+  repositories:
+    name: Package repositories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install dnf and the tools of the repositories
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends createrepo-c dnf gpg gpg-agent rpm
+      - name: Make the repositories and install from them
+        run: SANDPIT_REPOSITORY_TESTS=1 go test ./test/repofiles -v -run 'TestPackageKey|TestAptRepository|TestDNFRepository|TestCompareSignedPackage|TestAURPackage'
