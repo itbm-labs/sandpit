@@ -389,8 +389,16 @@ When a sandbox does not work, the screen shows the reason above the tabs.
 The tab has one terminal for the session of the agent. Select
 **New shell** to open a shell beside it. A sandbox can have 8 shells in the
 app. A shell keeps running when you open another screen. When you come
-back, the tab connects to the shell again. To end a shell, select the
-cross on its tab.
+back, the tab connects to the shell again.
+
+When a terminal loses its connection, the tab shows **(not connected)**. The
+shell can still run. Select **Connect again** to go back to the same shell.
+When the shell ended, the tab shows **(ended)**. Select **Start again** to
+open a new one.
+
+To end a shell, select the cross on its tab. The programs that run in the
+shell end too. A program that you started with `nohup` or `setsid` keeps
+running.
 
 A right click in a terminal opens a menu. These keys also work in a
 terminal:
@@ -459,14 +467,20 @@ To apply or discard more files at the same time:
 2. Select **Apply selected** or **Discard selected**.
 
 You can apply a file only as a whole, not a part of it. The number on the
-tab is the number of the changed files. It does not count the folders. The
-app does not show the content of a binary file. It shows the first lines of
-a long patch, and a button for more.
+tab is the number of the changed files. It does not count a folder that
+only holds other changes.
+
+The app does not show the content of a binary file. For a long patch or a
+long line, it shows the first part and a button for more. The app asks you
+before it applies such a file, unless you made it show all of the lines. The
+question names the files that you must look at, with the reason: for
+example, a file that programs on your computer can run.
 
 The apply sends the digests of the files in the list, so it writes only the
 content that the app showed. When the sandbox changed a file after the
-list, the apply does not write the file. Select **Refresh** to load the list
-again.
+list, the apply does not write the file. It also does not write a file that
+the sandbox added to a selected folder after the list. Select **Refresh** to
+load the list again.
 
 ![The Changes tab of a sandbox in review mode](images/desktop/changes.png)
 

@@ -5,8 +5,8 @@
 // the line again.
 //
 // The code comes from a guest. The tokens are text for React text nodes,
-// and never HTML. Each expression below reads a line one time, so that no
-// line can make the tokenizer slow.
+// and never HTML. No part below reads the rest of a line more than one time
+// for the same mark, so that no line can make the tokenizer slow.
 
 export type TokenKind = "text" | "comment" | "string" | "keyword" | "number" | "type" | "name";
 
@@ -136,7 +136,7 @@ const shell: Lang = {
   spaced: true,
   quotes: [{ ...double, multi: true }, { ...single, multi: true, raw: true }],
   name: /^(?:[A-Za-z_]\w*(?==)|[\w./%$(){}-]+(?=\s*:(?:\s|$)))/,
-  variable: /\$(?:\w+|\{[^}]*\}|\([\w.-]+\)|[@*#?$!<^])/y,
+  variable: /\$(?:\w+|\{[^{}]*\}|\([\w.-]+\)|[@*#?$!<^])/y,
   keywords: words(
     "break case continue do done elif else endif esac exit export fi for function if ifdef ifeq ifndef ifneq in include local return set shift then trap unset until while FROM RUN CMD LABEL MAINTAINER EXPOSE ENV ADD COPY ENTRYPOINT VOLUME USER WORKDIR ARG ONBUILD STOPSIGNAL HEALTHCHECK SHELL AS",
   ),
@@ -248,6 +248,13 @@ export function langOf(path: string): Lang | null {
   return byName.get(name) ?? (dot > 0 ? byExtension.get(name.slice(dot + 1)) : undefined) ?? (name.startsWith("dockerfile.") ? shell : null);
 }
 
+/**
+ * MaxLine is the most characters of a line that gets colours. A longer line
+ * is usually not written by a person, and each colour costs an element of
+ * the page.
+ */
+export const MaxLine = 20_000;
+
 /** Open is what a line leaves open for the next line. */
 type Open = { kind: "string" | "comment"; close: string; raw: boolean } | { kind: "tag" } | null;
 
@@ -296,8 +303,12 @@ function scan(line: string, lang: Lang, open: Open): { tokens: Token[]; open: Op
     out.push(kind, line.slice(i, i + n));
     i += n;
   };
+  // endless are the closing marks that do not come again in this line. When
+  // one text has no end, a later one with the same mark also has none: its
+  // opening mark is the second character of an escape of the first text.
+  const endless = new Set<string>();
   const quoted = (kind: "string" | "comment", from: number, close: string, raw: boolean, multi: boolean): boolean => {
-    const end = endOf(line, from, close, raw);
+    const end = endless.has(close) ? -1 : endOf(line, from, close, raw);
     if (end >= 0) {
       take(kind, end - i);
       return true;
@@ -307,6 +318,7 @@ function scan(line: string, lang: Lang, open: Open): { tokens: Token[]; open: Op
       open = { kind, close, raw };
       return true;
     }
+    endless.add(close);
     return false;
   };
   if (!open && lang.heading && /^#{1,6}\s/.test(line)) {
@@ -390,12 +402,14 @@ function scan(line: string, lang: Lang, open: Open): { tokens: Token[]; open: Op
 
 /**
  * highlight returns the tokens of each line. A comment or a text can go
- * over more than one line. With no language, each line is one token.
+ * over more than one line. With no language, and for a line over MaxLine,
+ * the line is one token.
  */
 export function highlight(lines: readonly string[], lang: Lang | null): Token[][] {
   let open: Open = null;
   return lines.map((line) => {
-    if (!lang) {
+    if (!lang || line.length > MaxLine) {
+      open = null;
       return line === "" ? [] : [{ kind: "text", text: line }];
     }
     const r = scan(line, lang, open);

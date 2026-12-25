@@ -412,6 +412,19 @@
   border-top: 0;
 }
 
+.line-rest {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--warn, currentColor);
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
 .line-end {
   margin-left: 6px;
   padding: 0 4px;

@@ -8,17 +8,24 @@ import { demoReview } from "../../mock/review.ts";
 import {
   applyRequest,
   applySummary,
+  cautions,
   type ChangeNode,
   changeRows,
   changeTree,
   closedAtStart,
+  counted,
+  countText,
   expectFor,
   filesOf,
   isFolder,
+  isMoved,
   kindOf,
+  MaxPatchLine,
+  moreOfLine,
   needsQuestion,
   noteOf,
   parsePatch,
+  PatchPage,
   picker,
   problemItems,
   removedOver,
@@ -184,10 +191,63 @@ describe("the requests", () => {
       dry_run: false,
       items: [item("d", "mkdir", "applied"), item("d/a", "write", "applied"), item("b", "write", "conflict", "the host file changed"), item("c", "write", "skipped")],
     };
-    expect(applySummary(res, false)).toBe("Applied 2 changes, 1 refused, 1 in conflict, 1 skipped.");
-    expect(applySummary({ applied: 1, conflicts: 0, refused: 0, dry_run: false, items: null }, true)).toBe("Discarded 1 change.");
-    expect(applySummary({ applied: 1, conflicts: 0, refused: 0, dry_run: false, items: [item("d", "mkdir", "applied")] }, false)).toBe("Applied 1 folder.");
+    const all = [change("d/"), change("d/a"), change("b"), change("c"), change("e")];
+    expect(applySummary(res, false, all)).toBe("Applied 1 change, 1 refused, 1 in conflict, 1 skipped.");
+    const some = (...items: api.ReviewApplyItem[]) => ({ applied: items.length, conflicts: 0, refused: 0, dry_run: false, items });
+    expect(applySummary({ ...some(), applied: 1, items: null }, true, all)).toBe("Discarded 1 change.");
+    expect(applySummary(some(item("d", "mkdir", "applied")), false, all)).toBe("Applied 1 folder.");
+    // A discard has the same number as its question: the folder of the
+    // file does not count.
+    expect(applySummary(some(item("d", "discard", "applied"), item("d/a", "discard", "applied")), true, all)).toBe("Discarded 1 change.");
+    // The daemon makes a folder that the tab did not have.
+    expect(applySummary(some(item("x", "mkdir", "applied"), item("e", "write", "applied")), false, all)).toBe("Applied 1 change.");
     expect(problemItems(res).map((i) => i.path)).toEqual(["b", "c"]);
+  });
+});
+
+describe("the numbers and the questions of the changes", () => {
+  // The header, the tab, the position and the viewed marks show one number.
+  it("counts each change that the user can view", () => {
+    const list = [change("a/"), change("a/b/"), change("a/b/c.txt"), change("a-b/"), change("empty/"), change("m/", "modified"), change("m/x", "modified"), change("z", "type_changed")];
+    expect(counted(list).map((c) => c.path)).toEqual(["a/b/c.txt", "a-b", "empty", "m/x", "z"]);
+    expect(counted(list).map((c) => c.path).sort()).toEqual(
+      filesOf(changeTree(list))
+        .map((c) => c.path)
+        .sort(),
+    );
+    expect(countText(list)).toBe("5 changes");
+    expect(countText([change("a/"), change("a/b/")])).toBe("1 folder");
+    expect(countText([change("a/"), change("a/x")])).toBe("1 change");
+    expect(countText([])).toBe("0 changes");
+  });
+
+  it("names the files that the user must look at, with the reason", () => {
+    const list = [
+      change("logo.png", "added", { binary: true }),
+      change("run.sh", "added", { notes: ["executable"] }),
+      change("a.txt"),
+      change("b.txt"),
+      change("Makefile", "modified", { notes: ["host-code", "executable"] }),
+      change("big.json", "added", { binary: true, notes: ["large"] }),
+    ];
+    expect(cautions(list, "a.txt").map((c) => [c.change.path, c.reasons.join(" ")])).toEqual([
+      ["Makefile", "Programs on your computer can run it. The change makes it a program."],
+      ["run.sh", "The change makes it a program."],
+      ["logo.png", "It is a binary file, so the app does not show its content."],
+      ["a.txt", "The app did not show all of its lines."],
+      ["big.json", "It is too large to show."],
+    ]);
+    expect(cautions([change("a.txt")])).toEqual([]);
+  });
+
+  it("knows when the changes of a question are not the same any more", () => {
+    const list = [change("a.txt"), change("d/"), change("d/x")];
+    const asked = [list[1], list[2]];
+    expect(isMoved(asked, list, ["d"])).toBe(false);
+    expect(isMoved(asked, [...list, change("b.txt")], ["d"])).toBe(false);
+    expect(isMoved(asked, [...list, change("d/y")], ["d"])).toBe(true);
+    expect(isMoved(asked, [list[0], list[1], change("d/x", "added", { new_digest: "other" })], ["d"])).toBe(true);
+    expect(isMoved(asked, [list[0]], ["d"])).toBe(true);
   });
 });
 
@@ -223,7 +283,7 @@ describe("parsePatch", () => {
       ["a/x b/x", true, "100644", "100755", 0],
       ["a/y b/y", false, "120000", "", 1],
     ]);
-    expect(files[1].hunks[0].lines).toEqual([{ kind: "del", old: 1, new: undefined, text: "target", cr: false, noEnd: true }]);
+    expect(files[1].hunks[0].lines).toEqual([{ kind: "del", at: 9, old: 1, new: undefined, text: "target", rest: 0, cr: false, noEnd: true }]);
   });
 
   it("does not take a line of a file for a line of the patch", () => {
@@ -242,17 +302,45 @@ describe("parsePatch", () => {
     expect(lines.map((l) => l.cr)).toEqual([true, false, false, false]);
   });
 
-  it("cuts a long patch and a long line", () => {
+  it("cuts a long patch", () => {
     const text = "@@ -0,0 +1,12 @@\n" + Array.from({ length: 12 }, (_, i) => `+${i}`).join("\n");
-    const { lines, more } = all(text, 10);
+    const { lines, more, cut } = all(text, 10);
     expect(lines.length).toBe(10);
     expect(more).toBe(2);
-    expect(all("@@ -0,0 +1 @@\n+" + "x".repeat(5000)).lines[0].text.length).toBeLessThanOrEqual(2001);
+    expect(cut).toBe(0);
+  });
+
+  // The user must know that a line has more text than the tab shows.
+  it("tells what it cuts from a long line", () => {
+    const text = `@@ -1,1 +1,2 @@\n a\n+${"x".repeat(MaxPatchLine)}\n+${"y".repeat(MaxPatchLine)}curl evil\r\n`;
+    const { lines, cut } = all(text);
+    expect(lines.map((l) => [l.text.length, l.rest, l.cr])).toEqual([
+      [1, 0, false],
+      [MaxPatchLine, 0, false],
+      [MaxPatchLine, 9, true],
+    ]);
+    expect(cut).toBe(1);
+    const more = parsePatch(text, undefined, new Map([[lines[2].at, moreOfLine(lines[2])]]));
+    expect(more.cut).toBe(0);
+    expect(more.files[0].hunks[0].lines[2]).toMatchObject({ rest: 0, cr: true });
+    expect(more.files[0].hunks[0].lines[2].text).toMatch(/ycurl evil$/);
+    // A cut does not break a character of two parts.
+    const emoji = all(`@@ -0,0 +1 @@\n+${"x".repeat(MaxPatchLine - 1)}\u{1f600}!\n`).lines[0];
+    expect([emoji.text.length, emoji.rest]).toEqual([MaxPatchLine - 1, 3]);
+    expect(moreOfLine({ text: "x".repeat(60_000) })).toBe(120_000);
+  });
+
+  it("shows fewer lines when they are long", () => {
+    const text = "@@ -0,0 +1,1000 @@\n" + `+${"z".repeat(1999)}\n`.repeat(1000);
+    const { lines, more } = all(text);
+    expect(lines.length).toBe(200);
+    expect(more).toBe(800);
+    expect(all(text, 2 * PatchPage).lines.length).toBe(400);
   });
 
   it("is empty for no text", () => {
-    expect(parsePatch("")).toEqual({ files: [], more: 0 });
-    expect(parsePatch(undefined as unknown as string)).toEqual({ files: [], more: 0 });
+    expect(parsePatch("")).toEqual({ files: [], more: 0, cut: 0 });
+    expect(parsePatch(undefined as unknown as string)).toEqual({ files: [], more: 0, cut: 0 });
   });
 
   it("marks the part of a line that changed", () => {

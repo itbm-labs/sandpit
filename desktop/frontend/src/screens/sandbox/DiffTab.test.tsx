@@ -2,7 +2,7 @@
 // from the guest: the tests check that they stay text.
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Toasts } from "../../components/Toasts.tsx";
 import { startEvents } from "../../lib/events.ts";
 import type { api } from "../../lib/services.ts";
@@ -200,7 +200,7 @@ describe("Changes tab", () => {
     const dialog = screen.getByTestId("confirm-dialog");
     expect(dialog.textContent).toContain("2 changes");
     expect(dialog.textContent).toContain("/home/dev/src/webapp");
-    expect(within(dialog).queryByTestId("ask-host-code")).toBeNull();
+    expect(within(dialog).queryByTestId("ask-look")).toBeNull();
     expect(applied()).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(screen.getByTestId("apply-result").textContent).toContain("Applied 2 changes."));
@@ -234,12 +234,90 @@ describe("Changes tab", () => {
     await rows(demoRows);
     fireEvent.click(button("Apply"));
     expect(screen.getByTestId("confirm-dialog").textContent).toContain("1 change");
+    expect(screen.getByTestId("ask-look").textContent).toContain("assets/logo.png: It is a binary file");
     fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name: "Cancel" }));
     fireEvent.click(row("Makefile"));
     await screen.findAllByTestId("diff-line");
     fireEvent.click(button("Apply"));
-    expect(screen.getByTestId("ask-host-code").textContent).toContain("Makefile");
+    expect(screen.getByTestId("ask-look").textContent).toContain("Makefile: Programs on your computer can run it.");
     expect(applied()).toEqual([]);
+  });
+
+  // An apply must write only what the user saw. The list can load again
+  // while the question is open, for example after an apply in a terminal.
+  it("sends the digests of the question when the list changes under it", async () => {
+    startEvents();
+    show();
+    await rows(demoRows);
+    tick("src/app.ts");
+    fireEvent.click(button("Apply selected"));
+    expect(screen.queryByTestId("ask-moved")).toBeNull();
+    const d = mockState().diffs[review];
+    mockState().diffs[review] = { ...d, changes: (d.changes ?? []).map((c) => (c.path === "src/app.ts" ? { ...c, new_digest: "sha256:bad" } : c)) };
+    act(() => sendEvents([{ type: "review", sandbox: "codex-webapp", data: { action: "apply" } }]));
+    expect((await screen.findByTestId("ask-moved")).textContent).toContain("Sandpit does not apply a change that you did not see.");
+    fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(applied()).toEqual([{ paths: ["src/app.ts"], expect: [{ path: "src/app.ts", old_digest: "sha256:aa01", new_digest: "sha256:bb02" }] }]));
+  });
+
+  // The list still has the applied changes until the daemon gives the new
+  // one, so a second click would ask for a change that is not there.
+  it("keeps the buttons off until the new list is there", async () => {
+    show();
+    await rows(demoRows);
+    let answer = () => {};
+    const gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const restore = registerMethod(`${servicesPkg}.SandboxService.Diff`, async () => {
+      await gate;
+      return mockState().diffs[review];
+    });
+    onTestFinished(restore);
+    fireEvent.click(row("src/app.ts"));
+    await screen.findAllByTestId("diff-line");
+    fireEvent.click(button("Apply"));
+    await screen.findByTestId("apply-result");
+    expect(shown()).toBe("src/app.ts");
+    expect(button("Apply").disabled).toBe(true);
+    expect(button("Discard").disabled).toBe(true);
+    answer();
+    await waitFor(() => expect(shown()).toBe("src/new-feature.ts"));
+    await waitFor(() => expect(button("Apply").disabled).toBe(false));
+  });
+
+  it("asks before it applies a file with a line that it cut", async () => {
+    mockState().patches[review]["src/app.ts"] = `@@ -1,1 +1,2 @@\n const a = 1;\n+${"/* */ ".repeat(500)}run();\n`;
+    show();
+    await rows(demoRows);
+    fireEvent.click(row("src/app.ts"));
+    const rest = await screen.findByTestId("line-rest");
+    expect(rest.textContent).toContain("1006 characters not shown");
+    expect(screen.getByTestId("patch").textContent).not.toContain("run();");
+    expect(screen.getByTestId("patch-cut-lines").textContent).toContain("The end of 1 long line is not shown.");
+    fireEvent.click(button("Apply"));
+    expect(screen.getByTestId("ask-look").textContent).toContain("src/app.ts: The app did not show all of its lines.");
+    fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByTestId("line-rest"));
+    expect(screen.getByTestId("patch").textContent).toContain("run();");
+    expect(screen.queryByTestId("line-rest")).toBeNull();
+    fireEvent.click(button("Apply"));
+    expect(screen.queryByTestId("confirm-dialog")).toBeNull();
+    await waitFor(() => expect(applied().length).toBe(1));
+  });
+
+  // An empty new folder is a change that the user can view: each number of
+  // the tab counts it.
+  it("shows one number for the changes with an empty new folder", async () => {
+    const d = mockState().diffs[review];
+    d.changes!.push({ path: "tmp", kind: "added" as api.ReviewChangeKind, new: { type: "dir" as api.ReviewSideType }, new_digest: "sha256:0d" });
+    show();
+    await rows(demoRows + 1);
+    expect(screen.getByTestId("diff-totals").textContent).toContain("6 changes");
+    expect(screen.getByTestId("viewed-count").textContent).toMatch(/^\d of 6 viewed$/);
+    expect(screen.getByTestId("change-view").textContent).toContain("1 of 6");
+    fireEvent.click(row("tmp"));
+    expect(screen.getByTestId("patch-panel").textContent).toContain("The sandbox made this folder.");
   });
 
   it("asks before it applies a file while its lines are not there", async () => {
@@ -283,9 +361,10 @@ describe("Changes tab", () => {
     fireEvent.click(button("Discard selected"));
     const dialog = screen.getByTestId("confirm-dialog");
     expect(dialog.textContent).toContain("Sandpit removes 1 change from the sandbox.");
+    expect(within(dialog).queryByTestId("ask-look")).toBeNull();
     expect(dialog.textContent).toContain("You cannot undo this");
     fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
-    await waitFor(() => expect(screen.getByTestId("apply-result").textContent).toContain("Discarded"));
+    await waitFor(() => expect(screen.getByTestId("apply-result").textContent).toContain("Discarded 1 change."));
     expect(applied()).toEqual([
       {
         paths: ["assets"],
@@ -319,7 +398,7 @@ describe("Changes tab", () => {
     fireEvent.click(all);
     expect(screen.getAllByTestId("change-row").every((r) => r.getAttribute("aria-checked") === "true")).toBe(true);
     fireEvent.click(button("Apply selected"));
-    expect(screen.getByTestId("ask-host-code").textContent).toContain("Makefile");
+    expect(screen.getByTestId("ask-look").textContent).toContain("Makefile");
     fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name: "Cancel" }));
     expect(applied()).toEqual([]);
     fireEvent.click(all);

@@ -6,7 +6,7 @@
 // The lines come from the guest. They show as text nodes, with colours from
 // lib/highlight.ts.
 
-import { type CSSProperties, memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
@@ -15,7 +15,7 @@ import { formatBytes, plural } from "../../lib/format.ts";
 import { highlight, langOf, type Token } from "../../lib/highlight.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { changesAt, type DiffLine, expectFor, type FilePatch, type Hunk, isFolder, parsePatch, PatchPage, splitRows, versionOf } from "./review.ts";
+import { changesAt, type DiffLine, expectFor, type FilePatch, type Hunk, isFolder, moreOfLine, parsePatch, PatchPage, splitRows, versionOf } from "./review.ts";
 
 /** View is how the tab shows the lines: one column, or the host beside the sandbox. */
 export type View = "unified" | "split";
@@ -46,7 +46,10 @@ export interface FileDiffProps {
   patches: Patches;
   view: View;
   onReload: () => void;
-  /** onPatch gives the text of the patch when it is there, for a copy. */
+  /**
+   * onPatch gives the text of the patch when it is there, for a copy. whole
+   * tells that the tab shows each character of it.
+   */
   onPatch: (p: { version: string; text: string; whole: boolean }) => void;
 }
 
@@ -93,6 +96,8 @@ export function FileDiff({ sandboxID, change, changes, patches, view, onReload, 
   const [patch, setPatch] = useState(() => patches.get(version) ?? null);
   const [error, setError] = useState<AppError | null>(null);
   const [limit, setLimit] = useState(PatchPage);
+  // lengths has the lines of which the user wants to see more.
+  const [lengths, setLengths] = useState<ReadonlyMap<number, number>>(new Map());
   const now = useRef({ changes, onPatch });
   useEffect(() => {
     now.current = { changes, onPatch };
@@ -123,8 +128,9 @@ export function FileDiff({ sandboxID, change, changes, patches, view, onReload, 
     };
   }, [sandboxID, path, version, wanted, patches]);
 
-  const parsed = useMemo(() => parsePatch(patch?.text ?? "", limit), [patch, limit]);
-  const whole = !!patch && !patch.truncated && parsed.more === 0;
+  const parsed = useMemo(() => parsePatch(patch?.text ?? "", limit, lengths), [patch, limit, lengths]);
+  const whole = !!patch && !patch.truncated && parsed.more === 0 && parsed.cut === 0;
+  const onRest = useCallback((l: DiffLine) => setLengths((m) => new Map(m).set(l.at, moreOfLine(l))), []);
   useEffect(() => {
     if (patch) {
       now.current.onPatch({ version, text: patch.text, whole });
@@ -157,7 +163,7 @@ export function FileDiff({ sandboxID, change, changes, patches, view, onReload, 
           Loading the lines…
         </p>
       ) : lines ? (
-        <Lines files={parsed.files} path={path} view={view} />
+        <Lines files={parsed.files} path={path} view={view} onRest={onRest} />
       ) : (
         <Panel change={change} binary={parsed.files.some((f) => f.binary)} />
       )}
@@ -168,6 +174,11 @@ export function FileDiff({ sandboxID, change, changes, patches, view, onReload, 
           </button>
           <span className="muted">{plural(parsed.more, "line", "lines")} not shown.</span>
         </div>
+      ) : null}
+      {!error && parsed.cut > 0 ? (
+        <p className="muted" data-testid="patch-cut-lines">
+          {parsed.cut === 1 ? "The end of 1 long line is" : `The ends of ${parsed.cut} long lines are`} not shown. To see it, select the button at the end of the line.
+        </p>
       ) : null}
       {patch?.truncated && parsed.more === 0 ? (
         <p className="muted" data-testid="patch-cut">
@@ -236,7 +247,14 @@ function pieces(tokens: readonly Token[], mark: DiffLine["mark"]): Piece[] {
   return out;
 }
 
-const Code = memo(function Code({ line, tokens, showCR }: { line: DiffLine; tokens: readonly Token[]; showCR: boolean }) {
+interface CodeProps {
+  line: DiffLine;
+  tokens: readonly Token[];
+  showCR: boolean;
+  onRest: (l: DiffLine) => void;
+}
+
+const Code = memo(function Code({ line, tokens, showCR, onRest }: CodeProps) {
   return (
     <>
       {pieces(tokens, line.mark).map((p, i) =>
@@ -248,6 +266,11 @@ const Code = memo(function Code({ line, tokens, showCR }: { line: DiffLine; toke
           </span>
         ),
       )}
+      {line.rest > 0 ? (
+        <button type="button" className="line-rest" onClick={() => onRest(line)} data-testid="line-rest">
+          Show more: {plural(line.rest, "character", "characters")} not shown
+        </button>
+      ) : null}
       {showCR && line.cr ? (
         <span className="line-end" title="The line ends with a carriage return (CR)">
           CR
@@ -265,7 +288,7 @@ function hunkText(h: Hunk): string {
   return last === undefined ? `From line ${h.old} of the host` : last === h.new ? `Line ${h.new}` : `Lines ${h.new} to ${last}`;
 }
 
-const Lines = memo(function Lines({ files, path, view }: { files: readonly FilePatch[]; path: string; view: View }) {
+const Lines = memo(function Lines({ files, path, view, onRest }: { files: readonly FilePatch[]; path: string; view: View; onRest: (l: DiffLine) => void }) {
   const lang = useMemo(() => langOf(path), [path]);
   // The two sides are two texts: a comment that starts on one side does
   // not change the colours of the other one.
@@ -287,7 +310,7 @@ const Lines = memo(function Lines({ files, path, view }: { files: readonly FileP
   const all = files.flatMap((f) => f.hunks.flatMap((h) => h.lines));
   const showCR = all.some((l) => l.cr) && all.some((l) => !l.cr);
   const digits = String(all.reduce((n, l) => Math.max(n, l.old ?? 0, l.new ?? 0), 0)).length;
-  const code = (l: DiffLine) => <Code line={l} tokens={tokens.get(l) ?? []} showCR={showCR} />;
+  const code = (l: DiffLine) => <Code line={l} tokens={tokens.get(l) ?? []} showCR={showCR} onRest={onRest} />;
   const cell = (l: DiffLine | null, n: number | undefined) => (
     <div className={`dc ${l?.kind ?? "none"}`}>
       <span className="dn" data-n={n} />

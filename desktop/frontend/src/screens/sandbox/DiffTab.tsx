@@ -31,12 +31,15 @@ import { isOfSandbox } from "./model.ts";
 import {
   applyRequest,
   applySummary,
+  cautions,
   changesAt,
   changeTree,
   type ChangeTree,
   closedAtStart,
+  countText,
   filesOf,
   isFolder,
+  isMoved,
   kindOf,
   needsQuestion,
   noteOf,
@@ -57,15 +60,27 @@ export interface DiffTabProps {
 interface Result {
   discard: boolean;
   res: api.ReviewApplyResult;
+  /** changes are the changes of the request. */
+  changes: api.ReviewChange[];
 }
 
+/**
+ * Question is one request to apply or to discard. The list can load again
+ * while the question is open, so the question keeps the changes that the
+ * user saw: the request sends the digests of these.
+ */
 interface Question {
   discard: boolean;
   /** paths are the paths of the request. */
   paths: string[];
   /** changes are all changes that the request selects. */
   changes: api.ReviewChange[];
+  /** partial is the path of the file of which the tab did not show all lines, or "". */
+  partial: string;
 }
+
+/** MaxCautions is the most files that the question of an apply names. */
+const MaxCautions = 10;
 
 /** ViewKey is the key of the choice of the view in the local storage. */
 const ViewKey = "sandpit.diffView";
@@ -83,12 +98,6 @@ function storedView(): View {
 const viewedOf = new Map<string, ReadonlySet<string>>();
 
 const emptyTree: ChangeTree = { roots: [], leaves: [] };
-
-/** countText counts the changes as the user sees them: a folder is not a change, unless there is nothing else. */
-function countText(changes: readonly api.ReviewChange[]): string {
-  const files = changes.filter((c) => !isFolder(c)).length;
-  return files === 0 && changes.length > 0 ? plural(changes.length, "folder", "folders") : plural(files, "change", "changes");
-}
 
 export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   const [diff, setDiff] = useState<api.ReviewDiff | null>(null);
@@ -129,13 +138,14 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   // file away, the next file takes its place.
   const place = useRef(0);
   const first = useRef(true);
-  const gen = useRef(0);
-  const load = useCallback(async () => {
-    const g = ++gen.current;
+  // newest is the last load. load ends when the newest list is there, also
+  // when an event starts another load before the first one has its answer.
+  const newest = useRef<Promise<void> | null>(null);
+  const loadOnce = useCallback(async (isNewest: () => boolean): Promise<void> => {
     setLoading(true);
     const r = await attempt(SandboxService.Diff(sandboxID, null, true));
-    if (g !== gen.current) {
-      return;
+    if (!isNewest()) {
+      return newest.current ?? undefined;
     }
     setLoading(false);
     if (r.error) {
@@ -167,6 +177,11 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
       return list[Math.min(place.current, list.length - 1)]?.path ?? "";
     });
   }, [sandboxID]);
+  const load = useCallback((): Promise<void> => {
+    const p: Promise<void> = loadOnce(() => newest.current === p);
+    newest.current = p;
+    return p;
+  }, [loadOnce]);
 
   useEffect(() => {
     void load();
@@ -271,22 +286,24 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
     setBusy(true);
     setFailure(null);
     setResult(null);
-    const r = await attempt(SandboxService.Apply(sandboxID, applyRequest(changes, q.paths, { discard: q.discard, overwrite: !q.discard && overwrite })));
-    setBusy(false);
+    const r = await attempt(SandboxService.Apply(sandboxID, applyRequest(q.changes, q.paths, { discard: q.discard, overwrite: !q.discard && overwrite })));
     setOverwrite(false);
     if (r.error) {
       setFailure(r.error);
     } else if (r.value) {
-      setResult({ discard: q.discard, res: r.value });
+      setResult({ discard: q.discard, res: r.value, changes: q.changes });
     }
+    // The buttons wait for the new list: until then, the tab shows changes
+    // that are not there any more.
     await load();
+    setBusy(false);
   };
-  const question = (paths: string[], discard: boolean): Question => ({ discard, paths, changes: changesAt(changes, paths) });
+  const question = (paths: string[], discard: boolean, partial = ""): Question => ({ discard, paths, changes: changesAt(changes, paths), partial });
   const selection = (discard: boolean) => question(requestPaths(tree, selected, discard), discard);
   const applyOne = (c: api.ReviewChange) => {
-    const q = question([c.path], false);
     // The user sees all lines of the file: the click is the answer.
     const seen = isFolder(c) || (patch?.version === versionOf(c) && patch.whole);
+    const q = question([c.path], false, seen ? "" : c.path);
     if (seen && q.changes.length === 1 && !needsQuestion(c)) {
       void run(q);
     } else {
@@ -309,7 +326,8 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
 
   const problems = result ? problemItems(result.res) : [];
   const conflicts = asking?.changes.filter((c) => !!c.conflict).length ?? 0;
-  const code = asking?.changes.filter((c) => (c.notes ?? []).includes("host-code")) ?? [];
+  const look = asking && !asking.discard ? cautions(asking.changes, asking.partial) : [];
+  const moved = !!asking && isMoved(asking.changes, changes, asking.paths);
   const totals = diff?.totals;
   const seenFiles = files.filter((c) => viewed.has(versionOf(c))).length;
   const picked = tree.leaves.filter((p) => selected.has(p)).length;
@@ -327,7 +345,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
       {result ? (
         <div className={`note ${problems.length > 0 ? "warn" : "info"}`} role="status" data-testid="apply-result">
           <div>
-            <p>{applySummary(result.res, result.discard)}</p>
+            <p>{applySummary(result.res, result.discard, result.changes)}</p>
             {problems.length > 0 ? (
               <ul className="plain-list">
                 {problems.map((it, i) => (
@@ -528,17 +546,17 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
                 Sandpit copies {countText(asking.changes)} to the workspace{" "}
                 <Untrusted value={diff?.workspace || sandbox.workspace || ""} max={Limits.path} className="mono" /> on the host.
               </p>
-              {code.length > 0 ? (
-                <div className="note warn" data-testid="ask-host-code">
+              {look.length > 0 ? (
+                <div className="note warn" data-testid="ask-look">
                   <div>
-                    <p>Programs on your computer can run {code.length === 1 ? "this file" : "these files"}. Read {code.length === 1 ? "it" : "them"} before you apply the changes.</p>
+                    <p>Look at {look.length === 1 ? "this file" : "these files"} before you apply the changes:</p>
                     <ul className="plain-list">
-                      {code.slice(0, 5).map((c) => (
+                      {look.slice(0, MaxCautions).map(({ change: c, reasons }) => (
                         <li key={c.path}>
-                          <Untrusted value={c.path} max={Limits.path} className="mono" />
+                          <Untrusted value={c.path} max={Limits.path} className="mono" />: {reasons.join(" ")}
                         </li>
                       ))}
-                      {code.length > 5 ? <li>{code.length - 5} more</li> : null}
+                      {look.length > MaxCautions ? <li>{look.length - MaxCautions} more</li> : null}
                     </ul>
                   </div>
                 </div>
@@ -551,6 +569,14 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
               ) : null}
             </>
           )}
+          {moved ? (
+            <div className="note warn" role="status" data-testid="ask-moved">
+              <p>
+                The changes in the sandbox are not the same any more. Sandpit does not {asking.discard ? "discard" : "apply"} a change that you did not see. Select
+                Cancel, and look at the new changes.
+              </p>
+            </div>
+          ) : null}
         </ConfirmDialog>
       ) : null}
     </div>

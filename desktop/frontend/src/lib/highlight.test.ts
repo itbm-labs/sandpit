@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { highlight, langOf, type Token } from "./highlight.ts";
+import { highlight, langOf, MaxLine, type Token } from "./highlight.ts";
 
 /** code returns the tokens of a file as "kind:text", with no plain text. */
 function code(path: string, ...lines: string[]): string[][] {
@@ -84,5 +84,41 @@ describe("highlight", () => {
       expect(highlight(long, langOf(name)).map(text)).toEqual(long);
     }
     expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  // Each of these marks opens a text or a variable that has no end. A
+  // tokenizer that looks for the end again at each mark needs minutes for
+  // these lines.
+  it("looks for the end of a text one time", () => {
+    const start = performance.now();
+    for (const [name, mark] of [
+      ["a.ts", '\\"'],
+      ["a.ts", "\\'"],
+      ["a.go", '\\"'],
+      ["a.json", '\\"'],
+      ["a.sql", "\\'"],
+      ["a.sh", "${"],
+      ["Dockerfile", "a${$"],
+    ]) {
+      const long = Array.from({ length: 4 }, () => mark.repeat(Math.floor(MaxLine / mark.length)));
+      expect(highlight(long, langOf(name)).map(text), name).toEqual(long);
+    }
+    expect(performance.now() - start).toBeLessThan(5000);
+  }, 120_000);
+
+  it("knows a text and a variable after one with no end", () => {
+    expect(code("a.ts", `\\"a\\" 'b'`)).toEqual([["string:'b'"]]);
+    expect(code("a.sh", "echo ${A ${B}")).toEqual([["name:${B}"]]);
+  });
+
+  it("gives no colours to a very long line", () => {
+    const long = "/* " + "x ".repeat(MaxLine);
+    expect(highlight([long, "const a"], langOf("a.ts"))).toEqual([
+      [{ kind: "text", text: long }],
+      [
+        { kind: "keyword", text: "const" },
+        { kind: "text", text: " a" },
+      ],
+    ]);
   });
 });

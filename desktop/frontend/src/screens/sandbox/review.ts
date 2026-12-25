@@ -3,14 +3,20 @@
 // the lines of a patch. The paths and the patches come from a guest. The
 // functions here give text only, and never make HTML of it.
 
+import { plural } from "../../lib/format.ts";
 import type { api } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
 
 /** PatchPage is the number of lines of a patch that the tab shows first, and adds with each "Show more lines". */
 export const PatchPage = 2000;
 
-/** MaxPatchLine is the most characters of one patch line that the tab shows. */
+/** MaxPatchLine is the most characters of one patch line that the tab shows first. The line then has a button that shows more of it (moreOfLine). */
 export const MaxPatchLine = 2000;
+
+// PageChars is the most characters of a patch that come with PatchPage
+// lines. A file of long lines, for example a minified script, shows fewer
+// lines at a time, so that the page does not stop.
+const PageChars = 400_000;
 
 /** isFolder tells if a change is only a folder: the host and the sandbox have a folder or nothing at the path. */
 export function isFolder(c: api.ReviewChange): boolean {
@@ -157,6 +163,36 @@ export function filesOf(tree: ChangeTree): api.ReviewChange[] {
   return out;
 }
 
+/**
+ * counted returns the changes that count for the user: all but the folders
+ * that only hold other changes. A new folder with nothing in it counts. The
+ * number of filesOf and the number of the daemon (ReviewInfo.files) follow
+ * the same rule.
+ */
+export function counted(changes: readonly api.ReviewChange[]): api.ReviewChange[] {
+  const folders = new Set(changes.filter(isFolder).map((c) => c.path));
+  const holds = new Set<string>();
+  if (folders.size > 0) {
+    for (const c of changes) {
+      for (let i = c.path.lastIndexOf("/"); i > 0; i = c.path.lastIndexOf("/", i - 1)) {
+        const over = c.path.slice(0, i);
+        if (folders.has(over)) {
+          // The folders over this one hold it.
+          holds.add(over);
+          break;
+        }
+      }
+    }
+  }
+  return changes.filter((c) => !holds.has(c.path));
+}
+
+/** countText returns "2 changes", or "1 folder" when there are only folders. */
+export function countText(changes: readonly api.ReviewChange[]): string {
+  const list = counted(changes);
+  return list.length > 0 && list.every(isFolder) ? plural(list.length, "folder", "folders") : plural(list.length, "change", "changes");
+}
+
 /** foldersOver returns the paths of the folders over a path, the outermost first. */
 export function foldersOver(path: string): string[] {
   const out: string[] = [];
@@ -280,6 +316,50 @@ export function needsQuestion(c: api.ReviewChange): boolean {
   return !!c.conflict || !!c.binary || (c.notes ?? []).some((n) => codeNotes.includes(n));
 }
 
+/** Caution is a change that the user must look at before an apply. */
+export interface Caution {
+  change: api.ReviewChange;
+  /** reasons are sentences. */
+  reasons: string[];
+}
+
+/**
+ * cautions returns the changes that the question of an apply names, with the
+ * reasons: the files that a program on the host can run come first. partial
+ * is the path of a file of which the tab did not show all lines, or "".
+ */
+export function cautions(changes: readonly api.ReviewChange[], partial = ""): Caution[] {
+  const out: { rank: number; caution: Caution }[] = [];
+  for (const change of changes) {
+    const notes = change.notes ?? [];
+    const reasons: string[] = [];
+    if (notes.includes("host-code")) {
+      reasons.push("Programs on your computer can run it.");
+    }
+    if (notes.includes("executable")) {
+      reasons.push("The change makes it a program.");
+    }
+    if (notes.includes("large")) {
+      reasons.push("It is too large to show.");
+    } else if (change.binary) {
+      reasons.push("It is a binary file, so the app does not show its content.");
+    } else if (partial !== "" && change.path === partial) {
+      reasons.push("The app did not show all of its lines.");
+    }
+    if (reasons.length > 0) {
+      out.push({ rank: notes.includes("host-code") ? 0 : notes.includes("executable") ? 1 : 2, caution: { change, reasons } });
+    }
+  }
+  return out.sort((a, b) => a.rank - b.rank).map((c) => c.caution);
+}
+
+/** isMoved tells if the changes that some paths select are not the same any more as the changes of a question. */
+export function isMoved(asked: readonly api.ReviewChange[], changes: readonly api.ReviewChange[], paths: readonly string[]): boolean {
+  const now = changesAt(changes, paths);
+  const versions = new Set(asked.map(versionOf));
+  return now.length !== asked.length || now.some((c) => !versions.has(versionOf(c)));
+}
+
 function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
@@ -336,10 +416,14 @@ export function noteOf(note: unknown): { label: string; help: string } {
 /** DiffLine is one line of a patch, as cleaned text. */
 export interface DiffLine {
   kind: "same" | "add" | "del";
+  /** at is the place of the line in the patch. */
+  at: number;
   /** old and new are the line numbers on the host and in the sandbox. */
   old?: number;
   new?: number;
   text: string;
+  /** rest is the number of the characters after text that the tab does not show. */
+  rest: number;
   /** cr tells that the line ends with a carriage return. */
   cr: boolean;
   /** noEnd tells that the file has no line feed after the line. */
@@ -366,17 +450,49 @@ export interface FilePatch {
   binary: boolean;
 }
 
-/** clipped cleans one line and cuts it. Control and bidi characters become U+FFFD, and tabs stay. */
-function clipped(s: string): string {
-  return cleanText(s, { max: MaxPatchLine, multiline: true });
+/**
+ * clipped cleans one line and cuts it after max characters. Control and
+ * bidi characters become U+FFFD, and tabs stay. rest is the number of the
+ * characters after the cut.
+ */
+function clipped(s: string, max = MaxPatchLine): { text: string; rest: number } {
+  let end = Math.min(s.length, max);
+  const last = s.charCodeAt(end - 1);
+  if (end < s.length && last >= 0xd800 && last < 0xdc00) {
+    // The two parts of a character stay together.
+    end--;
+  }
+  return { text: cleanText(s.slice(0, end), { max: Math.max(1, end), multiline: true }), rest: s.length - end };
+}
+
+/**
+ * moreOfLine returns the most characters of a line after the user selects
+ * its button. Each step shows more than the last one, because one line of
+ * a guest can have all characters of a large file.
+ */
+export function moreOfLine(l: Pick<DiffLine, "text">): number {
+  return Math.max(50_000, 2 * l.text.length);
+}
+
+/** Patch is what the tab shows of a patch. */
+export interface Patch {
+  files: FilePatch[];
+  /** more is the number of the lines that the tab does not show. */
+  more: number;
+  /** cut is the number of the lines that the tab shows only in part. */
+  cut: number;
 }
 
 /**
  * parsePatch reads the patch of the daemon (internal/review/patch.go). At
- * most maxLines lines of the files come back. more is the number of the
- * lines after them.
+ * most maxLines lines of the files come back, and fewer when the lines are
+ * long. lengths has the most characters of the lines of which the user
+ * wants to see more, by DiffLine.at.
  */
-export function parsePatch(text: string, maxLines = PatchPage): { files: FilePatch[]; more: number } {
+export function parsePatch(text: string, maxLines = PatchPage, lengths: ReadonlyMap<number, number> = new Map()): Patch {
+  const maxChars = (maxLines / PatchPage) * PageChars;
+  let chars = 0;
+  let cut = 0;
   const files: FilePatch[] = [];
   let file: FilePatch | null = null;
   let hunk: Hunk | null = null;
@@ -394,33 +510,38 @@ export function parsePatch(text: string, maxLines = PatchPage): { files: FilePat
   if (raw.at(-1) === "") {
     raw.pop();
   }
-  for (const line of raw) {
+  for (const [at, line] of raw.entries()) {
     const h = /^@@ -(\d{1,9})(?:,\d{1,9})? \+(\d{1,9})(?:,\d{1,9})? @@/.exec(line);
     if (h) {
       const f: FilePatch = file ?? start("");
       oldLine = Number(h[1]);
       newLine = Number(h[2]);
       hunk = { old: oldLine, new: newLine, lines: [] };
-      if (shown < maxLines) {
+      if (more === 0 && shown < maxLines && chars < maxChars) {
         f.hunks.push(hunk);
       }
       continue;
     }
     if (line.startsWith("diff --git ")) {
-      start(clipped(line.slice(11)));
+      start(clipped(line.slice(11)).text);
       continue;
     }
     const sign = line[0];
     if (hunk && (sign === " " || sign === "+" || sign === "-" || line === "")) {
       const kind = sign === "+" ? "add" : sign === "-" ? "del" : "same";
       const n = { old: kind === "add" ? undefined : oldLine++, new: kind === "del" ? undefined : newLine++ };
-      if (shown >= maxLines) {
+      if (shown >= maxLines || chars >= maxChars) {
         more++;
         continue;
       }
       shown++;
+      chars += Math.min(line.length, MaxPatchLine);
       const cr = line.endsWith("\r");
-      hunk.lines.push({ kind, ...n, text: clipped(line.slice(1, cr ? -1 : undefined)), cr });
+      const part = clipped(line.slice(1, cr ? -1 : undefined), lengths.get(at));
+      if (part.rest > 0) {
+        cut++;
+      }
+      hunk.lines.push({ kind, at, ...n, ...part, cr });
       continue;
     }
     if (hunk && sign === "\\") {
@@ -444,7 +565,7 @@ export function parsePatch(text: string, maxLines = PatchPage): { files: FilePat
   for (const f of files) {
     f.hunks.forEach(markLines);
   }
-  return { files, more };
+  return { files, more, cut };
 }
 
 /** runs calls fn with each run of removed lines and the run of added lines after it. */
@@ -530,15 +651,20 @@ export function splitRows(lines: readonly DiffLine[]): SplitRow[] {
   return rows;
 }
 
-const changesText = (n: number) => `${n} ${n === 1 ? "change" : "changes"}`;
-
-/** applySummary returns the line that tells the result of an apply or a discard. */
-export function applySummary(res: api.ReviewApplyResult, discard: boolean): string {
+/**
+ * applySummary returns the line that tells the result of an apply or a
+ * discard. all are the changes of the tab at the request: the summary counts
+ * them in the same way as the question (countText).
+ */
+export function applySummary(res: api.ReviewApplyResult, discard: boolean, all: readonly api.ReviewChange[]): string {
   const items = res.items ?? [];
-  const made = items.filter((i) => i.action === ("mkdir" as api.ReviewApplyItemAction) && i.status === ("applied" as api.ReviewApplyItemStatus)).length;
-  // A new folder is not a change for the user, unless there is nothing else.
-  const done = Math.max(0, res.applied - made);
-  const what = done === 0 && made > 0 ? `${made} ${made === 1 ? "folder" : "folders"}` : changesText(done);
+  const byPath = new Map(all.map((c) => [c.path, c]));
+  const done = items.filter((i) => i.status === ("applied" as api.ReviewApplyItemStatus));
+  const known = done.flatMap((i) => byPath.get(i.path) ?? []);
+  // The daemon can apply a change that the tab did not have, for example a
+  // new folder over a file.
+  const other = done.filter((i) => !byPath.has(i.path) && i.action !== ("mkdir" as api.ReviewApplyItemAction)).length;
+  const what = items.length === 0 ? plural(res.applied, "change", "changes") : other > 0 ? plural(counted(known).length + other, "change", "changes") : countText(known);
   const parts = [`${discard ? "Discarded" : "Applied"} ${what}`];
   if (res.refused > 0) {
     parts.push(`${res.refused} refused`);
