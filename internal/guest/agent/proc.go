@@ -248,7 +248,8 @@ type procInfo struct {
 }
 
 // listProcs returns the processes of the proc file system at root, but not
-// PID 1, which is sandpit-init, and not zombies, which have exited.
+// PID 1, which is sandpit-init, not zombies, which have exited, and not the
+// threads of the kernel of a microVM, which no signal can end.
 func listProcs(root string) ([]procInfo, error) {
 	ents, err := os.ReadDir(root)
 	if err != nil {
@@ -265,12 +266,32 @@ func listProcs(root string) ([]procInfo, error) {
 			continue // the process exited
 		}
 		state, pgid, sid, tty, ok := parseProcStat(data)
-		if !ok || state == 'Z' || state == 'X' {
+		if !ok || state == 'Z' || state == 'X' || isKernelThread(data) {
 			continue
 		}
 		out = append(out, procInfo{pid: pid, pgid: pgid, sid: sid, tty: tty})
 	}
 	return out, nil
+}
+
+// kernelThreadFlag is PF_KTHREAD of Linux, a bit of the field flags of
+// /proc/PID/stat.
+const kernelThreadFlag = 0x00200000
+
+// isKernelThread tells if a /proc/PID/stat file is the one of a thread of the
+// kernel, for example kthreadd or kworker/0:1.
+func isKernelThread(data []byte) bool {
+	i := bytes.LastIndexByte(data, ')')
+	if i < 0 {
+		return false
+	}
+	// state ppid pgrp session tty_nr tpgid flags ...
+	f := bytes.Fields(data[i+1:])
+	if len(f) < 7 {
+		return false
+	}
+	flags, err := strconv.ParseUint(string(f[6]), 10, 32)
+	return err == nil && flags&kernelThreadFlag != 0
 }
 
 // parseProcStat reads the state, the process group ID and the session ID of
