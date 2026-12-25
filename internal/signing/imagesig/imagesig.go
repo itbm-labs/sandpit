@@ -27,10 +27,10 @@ import (
 	"github.com/itbm-labs/sandpit/internal/signing"
 )
 
-const (
-	simpleType          types.MediaType = "application/vnd.dev.cosign.simplesigning.v1+json"
-	signatureAnnotation                 = "dev.cosignproject.cosign/signature"
-)
+// simpleType is the media type of the payload of a cosign signature.
+const simpleType types.MediaType = "application/vnd.dev.cosign.simplesigning.v1+json"
+
+const signatureAnnotation = "dev.cosignproject.cosign/signature"
 
 // ErrUnsigned means that the image has no signature that the rules need.
 var ErrUnsigned = errors.New("the image has no signature of an allowed key")

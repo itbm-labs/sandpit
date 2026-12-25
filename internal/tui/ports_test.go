@@ -83,6 +83,7 @@ func TestPublishPortExposed(t *testing.T) {
 	h.addThree()
 	h.start()
 	h.openPorts()
+	h.waitText("No published ports.")
 	h.press("p")
 	h.typeText("0.0.0.0:8080:3000")
 	h.press("enter")
