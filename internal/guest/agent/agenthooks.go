@@ -40,8 +40,9 @@ import (
 //
 // A file of Sandpit is written again when its content is not the content
 // of this version. In a file that the image can have too, Sandpit changes
-// only its own entries: an entry with the path of the command. A file that Sandpit cannot read as JSON stays as it is. When
-// Config.AgentHooks is off, the entries and the files go away.
+// only its own entries: an entry with the path of the command. A file that
+// Sandpit cannot read as JSON stays as it is. When Config.AgentHooks is
+// off, the entries and the files go away.
 //
 // An image can go to a place with no Sandpit, for example with "sandpit
 // template save". Each hook thus first checks that the command exists.
@@ -226,7 +227,8 @@ func hookJSON(v any) []byte {
 }
 
 // writeAgentHooks writes or removes the hook files for a run of the agent
-// session, and adds the variables of the hooks to its environment. An error goes to the log: the agent starts also with no hooks.
+// session, and adds the variables of the hooks to its environment. An error
+// goes to the log: the agent starts also with no hooks.
 func (a *agent) writeAgentHooks(spec *execSpec) {
 	defer recoverLog(a.log, "write the hooks of the agent")
 	on := a.cfg.AgentHooks
