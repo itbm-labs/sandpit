@@ -5,7 +5,9 @@
 # The workflow runs once a week and when a maintainer starts it. It does not
 # run for pull requests or pushes, so it never blocks a merge. The numbers
 # of a hosted runner change from run to run, because other jobs share the
-# hardware. Compare the results of one run, or of many runs.
+# hardware. Compare the results of one run, or of many runs. The step
+# "Check the hard limits" fails only when a result is far above the noise
+# (test/benchlimits).
 #
 # Both jobs use ubuntu-26.04, because the KVM smoke test of guest.yml uses
 # it for libkrun. Both run the benchmarks as root: as root, the daemon puts
@@ -74,6 +76,13 @@ jobs:
         run: |
           sudo -E env "PATH=$PATH" make bench BENCH_BACKEND=gvisor \
             BENCH_COUNT="$BENCH_COUNT" BENCH_HOST="$BENCH_HOST" BENCH_FLAGS='-timeout 170m'
+
+      # The limits are far above the noise of a shared runner. A failure tells
+      # that an operation became slower by an order of magnitude, for example
+      # a stop that waits for a timeout. sudo is for the Go caches of root.
+      - name: Check the hard limits
+        run: |
+          sudo -E env "PATH=$PATH" make bench-check BENCH_BACKEND=gvisor BENCH_HOST="$BENCH_HOST"
 
       - name: Show the results in the job summary
         if: ${{ !cancelled() }}
@@ -148,6 +157,10 @@ jobs:
         run: |
           sudo -E env "PATH=$PATH" make bench BENCH_BACKEND=libkrun \
             BENCH_COUNT="$BENCH_COUNT" BENCH_HOST="$BENCH_HOST" BENCH_FLAGS='-timeout 170m'
+
+      - name: Check the hard limits
+        run: |
+          sudo -E env "PATH=$PATH" make bench-check BENCH_BACKEND=libkrun BENCH_HOST="$BENCH_HOST"
 
       - name: Show the results in the job summary
         if: ${{ !cancelled() }}

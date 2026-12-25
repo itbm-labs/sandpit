@@ -372,6 +372,7 @@ each run. When there is no `go` command, the test skips.
 | `test/e2e/testdata/portsrv` | `SANDPIT_E2E_PORTSRV` | The port publishing tests |
 | `test/e2e/testdata/sshagent` | `SANDPIT_E2E_SSHAGENT` | The SSH agent tests |
 | `test/e2e/testdata/fsbench` | `SANDPIT_E2E_FSBENCH` | The benchmarks |
+| `test/e2e/testdata/netbench` | `SANDPIT_E2E_NETBENCH` | The network benchmarks |
 | `test/e2e/testdata/fakebrowser` | `SANDPIT_E2E_FAKEBROWSER` | The OAuth tests. The test daemon runs it as `oauth.open_command`, in place of the web browser of the host. |
 | `test/e2e/testdata/oauthclient` | `SANDPIT_E2E_OAUTHCLIENT` | The OAuth tests. It is a small OAuth client in the guest, in place of an agent. |
 | `test/e2e/testdata/hostport` | `SANDPIT_E2E_HOSTPORT` | `TestKitHostPort` |
@@ -757,9 +758,11 @@ targets.
 ### Benchmarks
 
 The benchmarks are in `test/e2e/bench_test.go`, with the build tags `e2e`
-and `bench`. They measure the start of a sandbox, exec, file operations,
-the time until the guest sees a change of the host, the replay of host file
-events, and memory, on one backend. They use the end-to-end harness, so
+and `bench`. They measure the start, the stop and the removal of a sandbox,
+exec and its output, file operations, the time until the guest sees a
+change of the host, the replay of host file events, new connections,
+downloads and uploads, the import of an image, and memory, on one backend.
+They use the end-to-end harness, so
 they need the same tools and variables as the end-to-end tests.
 [docs/design/benchmark.md](docs/design/benchmark.md) gives the method and
 the results.
@@ -786,6 +789,11 @@ The results go to `bench/<backend>-<host>.txt`. Git ignores the `bench`
 folder. The output goes to a `.part` file first. Only a run that passes and
 gives at least one benchmark result replaces the result file. A run in
 which all benchmarks skip, for example with no `runsc`, fails.
+
+To check a result file against hard limits, run `make bench-check` with the
+same variables. The limits are far above the noise. They find a change of
+the order of magnitude, for example a stop that waits for a timeout. See
+[Hard limits](docs/design/benchmark.md#hard-limits).
 
 The file workload is `test/e2e/testdata/fsbench`. The benchmarks also run
 it on the host, for the host baseline. On a host that is not Linux, they
