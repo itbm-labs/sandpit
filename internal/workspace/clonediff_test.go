@@ -29,10 +29,11 @@ func TestObjectStoreDiff(t *testing.T) {
 
 	// No program of the configuration runs, and it does not change the form.
 	marker := filepath.Join(t.TempDir(), "ran")
-	conf := "[diff]\n\texternal = touch " + marker + "\n\tnoprefix = true\n\trenames = true\n[color]\n\tui = always\n[diff \"x\"]\n\ttextconv = touch " + marker + "\n"
+	command := "touch " + filepath.ToSlash(marker)
+	conf := "[diff]\n\texternal = " + command + "\n\tnoprefix = true\n\trenames = true\n[color]\n\tui = always\n[diff \"x\"]\n\ttextconv = " + command + "\n"
 	write(t, filepath.Join(home, ".gitconfig"), conf)
 	write(t, filepath.Join(repo, ".gitattributes"), "* diff=x\n")
-	git(t, repo, "config", "diff.x.command", "touch "+marker)
+	git(t, repo, "config", "diff.x.command", command)
 
 	s, err := OpenObjects(ctx, repo)
 	if err != nil {

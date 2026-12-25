@@ -4,12 +4,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 func TestKitFile(t *testing.T) {
 	list := []Kit{
 		{Ref: "ghcr.io/acme/agent:1", Args: map[string]string{"region": "eu", "flag": "true", "n": "012"}},
-		{Ref: "oci-layout:/srv/kits/tools:2"},
+		{Ref: "oci-layout:" + hosttest.Path("/srv/kits/tools") + ":2"},
 	}
 	text, err := KitFile("acme", "Acme: an agent # 1", list)
 	if err != nil {
@@ -37,6 +39,7 @@ func TestKitName(t *testing.T) {
 		"localhost:5000/kit":                       "kit",
 		"oci-layout:/srv/kits/my.kit:2":            "my-kit",
 		"oci-layout:/srv/kits/tools/":              "tools",
+		`oci-layout:C:\srv\kits\my.kit:2`:          "my-kit",
 		"kit":                                      "kit",
 		"acme/--__":                                "",
 		"acme/9lives":                              "",

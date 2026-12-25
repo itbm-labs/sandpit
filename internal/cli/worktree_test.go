@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -125,8 +126,8 @@ func TestRmWorktreeNote(t *testing.T) {
 		t.Errorf("another sandbox uses the worktree: stderr %q", h.errs())
 	}
 	h.mustRun(0, "rm", "-f", "b")
-	want := "The worktree " + dir + " and the branch feat/x stay. When you do not need them, run: git -C " + repo + " worktree remove " + dir +
-		" && git -C " + repo + " branch -d feat/x"
+	want := "The worktree " + dir + " and the branch feat/x stay. When you do not need them, run: git -C " + shellquote.Word(repo) + " worktree remove " + shellquote.Word(dir) +
+		" && git -C " + shellquote.Word(repo) + " branch -d feat/x"
 	if !strings.Contains(h.errs(), want) || h.out() != "b\n" {
 		t.Errorf("stderr %q, want %q", h.errs(), want)
 	}

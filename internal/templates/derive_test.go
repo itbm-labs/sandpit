@@ -737,7 +737,7 @@ func TestPullDigest(t *testing.T) {
 	if tp, err = s.Pull(t.Context(), ref, nil); err != nil || readFile(t, filepath.Join(tp.RootfsDir, "etc/base")) != "two" {
 		t.Errorf("template %+v, %v", tp, err)
 	}
-	for _, r := range []string{"oci-layout:/nowhere", ref + "@" + tp.Digest} {
+	for _, r := range []string{"oci-layout:" + filepath.Join(t.TempDir(), "nowhere"), ref + "@" + tp.Digest} {
 		if _, err := s.PullWith(t.Context(), r, PullOptions{Digest: tp.Digest}, nil); err == nil || !strings.Contains(err.Error(), "with no digest") {
 			t.Errorf("pull %s: %v", r, err)
 		}

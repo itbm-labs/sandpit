@@ -236,14 +236,17 @@ func TestReviewScanTook(t *testing.T) {
 	if err := lockReview(bg, e); err != nil {
 		t.Fatal(err)
 	}
-	const hold = 2 * time.Second
+	// The clock of Windows can stand still for 16 ms, so the scan itself takes
+	// longer.
+	const hold, scan = 2 * time.Second, 100 * time.Millisecond
+	u.set(func(u *fakeUpper) { u.scanTime = scan })
 	time.AfterFunc(hold, func() { unlockReview(e) })
 	from := time.Now()
 	res, err := rt.reviewScan(bg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all := time.Since(from); all < hold || res.took <= 0 || res.took >= hold {
+	if all := time.Since(from); all < hold || res.took < scan/2 || res.took >= hold {
 		t.Errorf("a scan of %v tells that it took %v", all, res.took)
 	}
 }

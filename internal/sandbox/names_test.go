@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"encoding/json"
+	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -201,15 +203,25 @@ func TestCheckGuestPath(t *testing.T) {
 	}
 }
 
+// absPath makes the slash path p a clean absolute path of this host:
+// C:\w for /w on Windows.
+func absPath(p string) string {
+	if goruntime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
+
 // validStateSandbox returns a sandbox that parseState accepts.
 func validStateSandbox() *Sandbox {
+	ws := absPath("/home/me/proj")
 	return &Sandbox{
-		ID: "0123456789ab", Name: "claude-proj", Agent: "claude", Workspace: "/home/me/proj",
+		ID: "0123456789ab", Name: "claude-proj", Agent: "claude", Workspace: ws,
 		Mode: ModeDirect, Backend: "gvisor", State: StateStopped,
 		Resources: backend.Resources{CPUs: 1, MemoryBytes: 1 << 30, DiskBytes: 1 << 30},
-		Mounts:    []backend.Mount{{Source: "/home/me/proj", Destination: "/home/me/proj"}},
-		Shadows:   []string{"/home/me/proj/node_modules"},
-		Workdir:   "/home/me/proj",
+		Mounts:    []backend.Mount{{Source: ws, Destination: guestPath(ws)}},
+		Shadows:   []string{guestPath(ws) + "/node_modules"},
+		Workdir:   guestPath(ws),
 		CreatedAt: time.Unix(1700000000, 0).UTC(),
 	}
 }

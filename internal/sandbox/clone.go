@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -382,7 +383,7 @@ func cloneCommand(dst string) []string {
 // cloneCheckCommand returns the argv that tells if dst has a complete
 // clone with a commit. It looks for no repository in the parent folders.
 func cloneCheckCommand(dst string) []string {
-	return []string{"git", "--git-dir=" + filepath.Join(dst, ".git"), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"}
+	return []string{"git", "--git-dir=" + path.Join(dst, ".git"), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"}
 }
 
 // cloneEnv is the environment of the git commands of the clone.

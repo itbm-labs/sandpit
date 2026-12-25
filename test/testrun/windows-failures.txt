@@ -9,8 +9,6 @@
 # you can correct the code or the test (see "Unit tests on Windows and macOS" in
 # docs/dev/testing.md).
 
-internal/backend/gvisor/runscpath TestFind # runsc is a Linux program: the test looks for its execute bit.
-
 internal/backend/plugin TestCheckAddr TestCheckEndpoint TestCheckPlugin TestMemCalls # Unix paths, which are not absolute on Windows.
 internal/backend/plugin TestSpecToPlugin # Unix paths, which are not absolute on Windows.
 
@@ -21,9 +19,9 @@ internal/cli TestAutostart TestAutostartLine TestAutostartService TestDaemonRest
 internal/cli TestDaemonStartRootWarning TestUninstall TestUninstallCustomFolders # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
 internal/cli TestUninstallProblems TestUninstallSandboxStays TestUninstallStartsDaemon # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
 internal/cli TestVersionWarning # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestAttachInput TestTUIAttach TestTUIShell # The terminal of the test is a file or a pipe, and not a Windows console.
+internal/cli TestAttachInput # Windows cannot stop a read of a pipe that waits.
 internal/cli TestCpOutDestinationLinks TestCpOutOneTopEntry TestKitBuild TestSplitLayoutSpec # File modes, file names or link errors of Unix.
-internal/cli TestDiffPathsAndContext TestDoctorSSHAgent TestEnvUpAsksForNewFile # Unix paths, or error texts of Unix.
+internal/cli TestDoctorSSHAgent TestEnvUpAsksForNewFile # Unix paths, or error texts of Unix.
 internal/cli TestImportImageNotFile TestKitBuildErrors TestMoveCredentials # Unix paths, or error texts of Unix.
 
 internal/config TestCredentialHelperKeys TestDriverPluginKeys TestEventSinkKeys TestHookKeys # Unix paths, which are not absolute on Windows.
@@ -50,7 +48,7 @@ internal/sandbox TestCloneModeChecks TestFileEventsCap TestFileEventsReplay Test
 internal/sandbox TestForgedCommonDirIsNotMounted TestGuestConfig TestGuestPathUnix # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestKitContextLabel TestKitContextStart TestLinkedExtraMount # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestMountsLinkedWorktree TestMoveKitPlanChecks TestMoveShadowDirs TestOfficialTemplateWorktree # Paths of a Unix host: the guest path is the same as the host path.
-internal/sandbox TestParseState TestParseStateLabels TestParseStatePorts TestReviewCreateRules # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestReviewCreateRules # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestReviewLinkedWorktree TestReviewPaths TestShadows TestUpdateMounts # Paths of a Unix host: the guest path is the same as the host path.
 internal/sandbox TestWorktreeChecksBeforeGit TestWorktreeOption TestWorktreeRefusesCommandKeys # Paths of a Unix host: the guest path is the same as the host path.
 

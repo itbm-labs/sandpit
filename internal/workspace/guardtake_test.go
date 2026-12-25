@@ -98,9 +98,10 @@ func TestGitGuardKeepsHooks(t *testing.T) {
 	}
 
 	// A symbolic link gives its target.
-	os.Symlink("/some/hook", filepath.Join(hooks, "post-merge"))
+	target := filepath.FromSlash("/some/hook")
+	os.Symlink(target, filepath.Join(hooks, "post-merge"))
 	log.wait(t, hookAlert("post-merge", "removed"))
-	if got := k.last(t); got.Target != "/some/hook" || got.Mode&fs.ModeSymlink == 0 {
+	if got := k.last(t); got.Target != target || got.Mode&fs.ModeSymlink == 0 {
 		t.Errorf("copy of the link = %+v", got)
 	}
 
@@ -209,6 +210,7 @@ func TestGitGuardConfigLock(t *testing.T) {
 	base := mustRead(t, cfg)
 	log, k := &alertLog{}, &keepLog{dir: t.TempDir()}
 	g := NewGuard(GuardConfig{Dirs: []string{gd}, Alert: log.add, Keep: k.keep, RevertConfig: true})
+	t.Cleanup(g.impl.close)
 	d := g.impl.dirs[0]
 	evil := strings.Replace(base, "[core]\n", "[core]\n\tfsmonitor = evil\n", 1)
 	os.WriteFile(cfg, []byte(evil), 0o644)

@@ -70,7 +70,7 @@ func TestSetupProxy(t *testing.T) {
 		s.answers("", "n")
 		s.mustRun(0, "setup", "--skip", skip)
 		s.has("todo  proxy: your shell uses the proxy http://proxy.corp:3128 (http_proxy) and the certificates in ",
-			"proxy: Run: sandpit settings set network.upstream_proxy http://proxy.corp:3128 && sandpit settings set network.upstream_ca_file '"+certs+"' && sandpit daemon restart")
+			"proxy: Run: sandpit settings set network.upstream_proxy http://proxy.corp:3128 && sandpit settings set network.upstream_ca_file "+shellQuoted(certs)+" && sandpit daemon restart")
 		if n := s.network(); !reflect.DeepEqual(n, config.Network{}) {
 			t.Errorf("settings: %+v", n)
 		}

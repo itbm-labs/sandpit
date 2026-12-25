@@ -38,7 +38,7 @@ func TestWorktreeName(t *testing.T) {
 		"/src/app.worktrees":             "app.worktrees",
 		"/src/.worktrees/x":              "x",
 		"/a.worktrees/b/c.worktrees/d/e": "d/e",
-		"/":                              "/",
+		"/":                              string(filepath.Separator),
 	} {
 		if got := WorktreeName(p); got != want {
 			t.Errorf("%s: %q, want %q", p, got, want)

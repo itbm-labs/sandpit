@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -220,6 +221,15 @@ func (h *harness) signal(sig os.Signal) bool {
 		}
 	}
 	return sent
+}
+
+// shellQuoted returns s in the quotes of the shell of this system, as a message
+// has it in a command.
+func shellQuoted(s string) string {
+	if runtime.GOOS == "windows" {
+		return `"` + s + `"`
+	}
+	return "'" + s + "'"
 }
 
 func (h *harness) out() string  { return h.stdout.String() }

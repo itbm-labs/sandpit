@@ -68,7 +68,7 @@ func TestAgentFlagHint(t *testing.T) {
 		{[]string{"run", "claude", "--effort", "high"}, "If --effort is a flag of the agent, put it after --: sandpit run claude -- --effort high. Run 'sandpit run --help'."},
 		{[]string{"run", "claude", "--effort=high", "--name", "x"}, "put it after --: sandpit run claude -- --effort=high."},
 		{[]string{"--no-input", "run", "--verbose", "--name", "x"}, "put it after --: sandpit run -- --verbose."},
-		{[]string{"create", "Codex", "-m", "o 3"}, "If -m is a flag of the agent, put it after --: sandpit create codex -- -m 'o 3'."},
+		{[]string{"create", "Codex", "-m", "o 3"}, "If -m is a flag of the agent, put it after --: sandpit create codex -- -m " + shellQuoted("o 3") + "."},
 		// The other words of the command line, and a value that can be a
 		// secret, do not go to the log.
 		{[]string{"run", "claude", "-e", "A=hush1", "--api-key", "hush2"}, "sandpit run claude -- --api-key ...."},

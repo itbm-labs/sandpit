@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 func askApp(input string) (*app, *lockedBuffer) {
@@ -99,9 +101,11 @@ func testDaemon(t *testing.T) string {
 // osStatFirst returns a stat that finds the files of this computer in the
 // temporary folder, and the files of stat.
 func osStatFirst(stat func(string) (os.FileInfo, error)) func(string) (os.FileInfo, error) {
+	// On Windows, the temporary folder can have a short name (RUNNER~1), and
+	// its real path has the long one.
 	tmp := os.TempDir()
 	// On macOS, the temporary folder is a link.
-	real, err := filepath.EvalSymlinks(tmp)
+	real, err := realpath.Eval(tmp)
 	if err != nil {
 		real = tmp
 	}

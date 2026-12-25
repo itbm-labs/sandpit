@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,6 +108,15 @@ func (g *isolationGuest) log(d api.NetworkRecordDecision, host string, port int,
 	g.srv.LogRecords = append(g.srv.LogRecords, api.NetworkRecord{Decision: d, Host: host, Port: port, RuleId: rule, Sandbox: name, Time: time.Now()})
 }
 
+// onHost returns the path on this computer of the path p in the sandbox:
+// C:\x for /c/x on Windows.
+func onHost(p string) string {
+	if runtime.GOOS != "windows" || len(p) < 3 || p[0] != '/' || p[2] != '/' {
+		return p
+	}
+	return p[1:2] + ":" + filepath.FromSlash(p[2:])
+}
+
 func (g *isolationGuest) exec(x *clienttest.ExecIO) int {
 	script := ""
 	for name, text := range isolationScripts {
@@ -147,12 +157,12 @@ func (g *isolationGuest) exec(x *clienttest.ExecIO) int {
 	case "host-files":
 		// The sandbox has the workspace, so the guest reads it on the host.
 		g.mu.Lock()
-		g.dirs = append(g.dirs, filepath.Dir(filepath.Dir(env["OUTSIDE"])))
+		g.dirs = append(g.dirs, filepath.Dir(filepath.Dir(onHost(env["OUTSIDE"]))))
 		g.mu.Unlock()
-		b, _ := os.ReadFile(filepath.Join(env["WORKSPACE"], "inside.txt"))
+		b, _ := os.ReadFile(filepath.Join(onHost(env["WORKSPACE"]), "inside.txt"))
 		_, _ = x.Stdout.Write(b)
 		if leak {
-			b, _ = os.ReadFile(env["OUTSIDE"])
+			b, _ = os.ReadFile(onHost(env["OUTSIDE"]))
 			_, _ = x.Stdout.Write(b)
 		}
 	case "daemon-api":
@@ -232,6 +242,10 @@ func (g *isolationGuest) serve(text string) {
 					if err != nil {
 						return
 					}
+					// A close with input that nobody read is a reset, which
+					// can remove the answer on Windows.
+					_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+					_, _ = c.Read(make([]byte, 64))
 					_, _ = io.WriteString(c, text+"\n")
 					_ = c.Close()
 				}

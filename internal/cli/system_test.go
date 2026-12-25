@@ -120,7 +120,7 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.stats[p] {
-				if b := filepath.Base(p); b == "runsc" || b == "sandpitd" || filepath.Ext(b) == ".sh" {
+				if b := filepath.Base(p); b == "runsc" || b == "sandpitd" || b == daemonExe() || filepath.Ext(b) == ".sh" {
 					return exeInfo{exeFi}, nil
 				}
 				return fi, nil
@@ -385,7 +385,7 @@ func TestDoctorRunscTarball(t *testing.T) {
 	delete(host.stats, "/usr/bin/runsc")
 	delete(host.stats, "/usr/bin/gvisor-bin")
 	const dir = "/home/user/.local/lib/sandpit"
-	host.stats[dir+"/sandpitd"] = true
+	host.stats[dir+"/"+daemonExe()] = true
 	host.stats[dir+"/lib/sandpit/runsc"] = true
 	host.stats[dir+"/lib/sandpit/gvisor-bin"] = true
 	host.mu.Unlock()

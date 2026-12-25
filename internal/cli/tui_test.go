@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -124,18 +125,25 @@ func (h *harness) shows(text string) bool {
 
 // tuiAttachHarness starts sandpit tui --sandbox box with a pipe as stdin.
 // The input is a pipe file, as a terminal is, so that the attach can stop
-// its read. It returns the write end of the pipe and the channel of the
-// exit code.
-func tuiAttachHarness(t *testing.T, state api.SandboxState) (*harness, *os.File, <-chan int) {
+// its read. On Windows, only the read of a console can stop, so the input is
+// a pipe in memory there: see typeNext. It returns the write end of the pipe
+// and the channel of the exit code.
+func tuiAttachHarness(t *testing.T, state api.SandboxState) (*harness, io.Writer, <-chan int) {
 	t.Helper()
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Id: "0123456789ab", Name: "box", Agent: "claude", State: state})
 	h.term.isTerm = true
 	h.term.cols, h.term.rows = 100, 30
 	h.env["NO_COLOR"] = "1"
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
+	var r io.ReadCloser
+	var w io.WriteCloser
+	if stopsPipeRead {
+		var err error
+		if r, w, err = os.Pipe(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		r, w = io.Pipe()
 	}
 	t.Cleanup(func() {
 		w.Close()
@@ -162,11 +170,28 @@ func waitExit(t *testing.T, h *harness, done <-chan int, want int) {
 	}
 }
 
-func typeKeys(t *testing.T, w *os.File, keys string) {
+func typeKeys(t *testing.T, w io.Writer, keys string) {
 	t.Helper()
-	if _, err := w.WriteString(keys); err != nil {
+	if _, err := io.WriteString(w, keys); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// stopsPipeRead tells if this system can stop a read of a pipe that waits.
+// Windows can stop only the read of a console.
+var stopsPipeRead = runtime.GOOS != "windows"
+
+// typeNext types the first keys after the terminal went from the dashboard
+// to a session, or back. Where the read of a pipe cannot stop, the reader
+// before still waits for one input. A NUL character ends that read, and the
+// write returns only when a reader has it. The dashboard and the sessions of
+// the tests ignore the character.
+func typeNext(t *testing.T, w io.Writer, keys string) {
+	t.Helper()
+	if !stopsPipeRead {
+		typeKeys(t, w, "\x00")
+	}
+	typeKeys(t, w, keys)
 }
 
 // TestTUIAttach checks the a key: the dashboard gives the terminal to the
@@ -178,7 +203,7 @@ func TestTUIAttach(t *testing.T) {
 	waitUntil(t, "the attach starts", func() bool {
 		return strings.Contains(h.errs(), "Attached to box. Press Ctrl-P Ctrl-Q to go back to the dashboard.")
 	})
-	typeKeys(t, w, "hello-agent")
+	typeNext(t, w, "hello-agent")
 	waitUntil(t, "the agent session gets the input", func() bool {
 		return strings.Contains(h.out(), "hello-agent")
 	})
@@ -187,7 +212,7 @@ func TestTUIAttach(t *testing.T) {
 		return h.shows("Back from the agent session of box.")
 	})
 	// q goes to the dashboard, not to a read of the attach that waits.
-	typeKeys(t, w, "q")
+	typeNext(t, w, "q")
 	waitExit(t, h, done, 0)
 
 	h.srv.Lock()
@@ -230,7 +255,7 @@ func TestTUIContinue(t *testing.T) {
 		waitUntil(t, "the attach starts", func() bool {
 			return strings.Count(h.errs(), "Attached to box.") == n
 		})
-		typeKeys(t, w, "\x10\x11")
+		typeNext(t, w, "\x10\x11")
 		waitUntil(t, "the dashboard comes back", func() bool {
 			h.term.mu.Lock()
 			defer h.term.mu.Unlock()
@@ -246,12 +271,12 @@ func TestTUIContinue(t *testing.T) {
 	if strings.Contains(h.errs(), "runs already") {
 		t.Errorf("stderr = %q", h.errs())
 	}
-	typeKeys(t, w, "c")
+	typeNext(t, w, "c")
 	back(2)
 	if !strings.Contains(h.errs(), "The agent of sandbox box runs already, so it goes on with its current conversation.") {
 		t.Errorf("stderr = %q, want that the agent runs", h.errs())
 	}
-	typeKeys(t, w, "q")
+	typeNext(t, w, "q")
 	waitExit(t, h, done, 0)
 
 	h.srv.Lock()
@@ -294,12 +319,12 @@ func TestTUIShell(t *testing.T) {
 	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")); n != 1 {
 		t.Errorf("%d start requests, want 1", n)
 	}
-	typeKeys(t, w, "exit")
+	typeNext(t, w, "exit")
 	// The exit code 3 of the shell is not an error of the dashboard.
 	waitUntil(t, "the dashboard comes back", func() bool {
 		return h.shows("Back from the shell in box.")
 	})
-	typeKeys(t, w, "q")
+	typeNext(t, w, "q")
 	waitExit(t, h, done, 0)
 
 	h.srv.Lock()

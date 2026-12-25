@@ -28,20 +28,43 @@ func claude(t *testing.T) *agents.UserConfig {
 // a link.
 func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
+	links := map[string]string{}
 	for rel, text := range files {
 		p := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		var err error
 		if target, ok := strings.CutPrefix(text, "-> "); ok {
-			err = os.Symlink(strings.ReplaceAll(target, "ROOT", root), p)
-		} else {
-			err = os.WriteFile(p, []byte(text), 0o644)
-		}
-		if err != nil {
+			links[p] = strings.ReplaceAll(target, "ROOT", root)
+		} else if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	makeLinks(t, links)
+}
+
+// makeLinks makes the links with their targets. A link to a folder comes
+// after the folder: Windows has another type of link for a folder, and
+// os.Symlink takes it only when the folder exists.
+func makeLinks(t *testing.T, links map[string]string) {
+	t.Helper()
+	for broken := false; len(links) > 0; {
+		n := len(links)
+		for p, target := range links {
+			abs := target
+			if !filepath.IsAbs(abs) {
+				abs = filepath.Join(filepath.Dir(p), target)
+			}
+			if _, err := os.Stat(abs); err != nil && !broken {
+				continue
+			}
+			if err := os.Symlink(target, p); err != nil {
+				t.Fatal(err)
+			}
+			delete(links, p)
+		}
+		// The targets of the other links do not exist.
+		broken = len(links) == n
 	}
 }
 
@@ -225,7 +248,7 @@ func TestStageLinks(t *testing.T) {
 	})
 	equal(t, "notes", res.Notes, []string{
 		"these items are links to another folder, and the sandbox gets a copy of their targets: " +
-			"~/.claude/CLAUDE.md -> ~/dotfiles/CLAUDE.md, ~/.claude/skills/pdf -> " + root + "/shared/pdf, ~/.claude/commands/r.md -> ~/dotfiles/review.md",
+			"~/.claude/CLAUDE.md -> ~/dotfiles/CLAUDE.md, ~/.claude/skills/pdf -> " + filepath.Join(root, "shared", "pdf") + ", ~/.claude/commands/r.md -> ~/dotfiles/review.md",
 		"the sandbox does not get these links, because they leave their folder: ~/.claude/skills/pdf/broken, ~/.claude/skills/pdf/id, ~/.claude/skills/pdf/keys",
 		"the sandbox does not get these items: ~/.claude/skills/pdf/loop (a link to a folder), ~/.claude/skills/ssh (a link to private data), " +
 			"~/.claude/commands/d.md (a link to a file of another type), ~/.claude/commands/k.md (a link to private data), ~/.claude/agents (a link to private data)",

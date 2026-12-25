@@ -44,7 +44,7 @@ func Places(exe string) []string {
 	if exe != "" {
 		dir := filepath.Dir(exe)
 		for _, d := range []string{dir, filepath.Join(dir, "lib", "sandpit"), filepath.Join(dir, "..", "lib", "sandpit")} {
-			if p := filepath.Join(d, "runsc"); !slices.Contains(Fallbacks, p) {
+			if p := filepath.Join(d, "runsc"); !slices.Contains(Fallbacks, filepath.ToSlash(p)) {
 				out = append(out, p)
 			}
 		}

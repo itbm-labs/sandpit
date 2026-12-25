@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -163,7 +164,8 @@ func TestSharedLayers(t *testing.T) {
 		t.Fatalf("the base has the folders %v after %d layers", base.Rootfs(), u.calls.Load())
 	}
 	for _, d := range base.Rootfs() {
-		if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o755 || filepath.Dir(d) != filepath.Join(dir, "layers") {
+		// A folder of Windows has no mode.
+		if fi, err := os.Stat(d); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755 || !fi.IsDir() || filepath.Dir(d) != filepath.Join(dir, "layers") {
 			t.Errorf("folder %s: %v, %v", d, fi, err)
 		}
 	}

@@ -472,7 +472,7 @@ func (a *app) sendBase(ctx context.Context, c *client.Client, v daemonView, name
 			return "", ctx.Err()
 		}
 	}
-	a.infof("The build downloads the base image %s again: %s.", clean(base), oneLine(err.Error()))
+	a.infof("The build downloads the base image %s again: %s.", clean(base), strings.TrimSuffix(oneLine(err.Error()), "."))
 	hosts, herr := officialtemplates.BaseHosts(base)
 	if herr != nil {
 		return "", herr

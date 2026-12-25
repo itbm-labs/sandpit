@@ -202,11 +202,11 @@ func reviewPaths(w http.ResponseWriter, sb *api.Sandbox, in []string) ([]string,
 	}
 	var bases []string
 	if sb.Workspace != nil && *sb.Workspace != "" {
-		bases = append(bases, path.Clean(*sb.Workspace))
+		bases = append(bases, guestPath(*sb.Workspace))
 	}
 	for _, m := range sb.Mounts {
 		if m.Review != nil && *m.Review {
-			bases = append(bases, path.Clean(m.Destination), path.Clean(m.Source))
+			bases = append(bases, path.Clean(m.Destination), guestPath(m.Source))
 		}
 	}
 	var out []string

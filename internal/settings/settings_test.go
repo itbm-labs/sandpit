@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -135,12 +136,16 @@ func TestSelectAndFind(t *testing.T) {
 	}
 }
 
+// absPath makes the slash path p absolute on this system: C:/bin for /bin on
+// Windows.
+func absPath(p string) string { return filepath.ToSlash(hosttest.Path(p)) }
+
 // TestHide checks that no part of an answer has a secret of the file.
 func TestHide(t *testing.T) {
 	all := list(t, `network: {upstream_proxy: "http://me:hunter2pass@proxy.example.com:3128"}
 event_sinks: [{name: one, type: http, endpoint: "https://x.example.com/in?token=abcdef123456"}]
 decision_hooks: [{url: "https://bot:hunter2pass@hook.example.com/abcdef123456"}]
-hooks: {start: ["/bin/x --token=abcdef123456"]}
+hooks: {start: ["`+absPath("/bin/x")+` --token=abcdef123456"]}
 agents: {claude: "reg.example.com/x:1"}
 `)
 	for i := range all {
@@ -172,7 +177,7 @@ agents: {claude: "reg.example.com/x:1"}
 func TestHideURL(t *testing.T) {
 	for _, pw := range []string{"Pr0xyPw'Tail99", "Pr0xyPw!$&'()*+,;=Tail99", "Pr0xyPw@Tail99", "Pr0xyPw%2FTail99", "'Tail99", "Tail99'"} {
 		all := list(t, `network: {upstream_proxy: "http://bob:`+pw+`@proxy.example.com:3128"}
-decision_hooks: [{url: "https://bob:`+pw+`@hook.example.com/x"}, {exec: /bin/hook}]
+decision_hooks: [{url: "https://bob:`+pw+`@hook.example.com/x"}, {exec: "`+absPath("/bin/hook")+`"}]
 event_sinks: [{name: one, type: http, endpoint: "https://x.example.com/in'?token=`+pw+`"}]
 `)
 		for i := range all {
@@ -200,8 +205,8 @@ event_sinks: [{name: one, type: http, endpoint: "https://x.example.com/in'?token
 
 // TestHideArgs checks the arguments of programs.
 func TestHideArgs(t *testing.T) {
-	all := list(t, `drivers: {plugins: [{name: one, path: /opt/one, sha256: `+strings.Repeat("a", 64)+`, args: ["--api-token", "PLUGINSECRET1", "--token=PLUGINSECRET2", "PLUGINSECRET3"]}, {name: two, path: /opt/two, sha256: `+strings.Repeat("b", 64)+`}]}
-oauth: {open_command: ["/bin/open", "--token", "OPENSECRET", "--new"]}
+	all := list(t, `drivers: {plugins: [{name: one, path: "`+absPath("/opt/one")+`", sha256: `+strings.Repeat("a", 64)+`, args: ["--api-token", "PLUGINSECRET1", "--token=PLUGINSECRET2", "PLUGINSECRET3"]}, {name: two, path: "`+absPath("/opt/two")+`", sha256: `+strings.Repeat("b", 64)+`}]}
+oauth: {open_command: ["`+absPath("/bin/open")+`", "--token", "OPENSECRET", "--new"]}
 `)
 	for i := range all {
 		if err := Hide(&all[i]); err != nil {
@@ -220,7 +225,7 @@ oauth: {open_command: ["/bin/open", "--token", "OPENSECRET", "--new"]}
 	if x := find(t, all, "drivers.plugins"); !strings.Contains(x.Text, "/opt/one") || strings.Count(x.Text, "[hidden]") != 4 || x.Summary != "2 entries: one, two" {
 		t.Errorf("%+v", x)
 	}
-	if x := find(t, all, "oauth.open_command"); x.Text != "/bin/open\n--token\n[hidden]\n--new" || x.Summary != "/bin/open, --token, [hidden], --new" {
+	if x := find(t, all, "oauth.open_command"); x.Text != absPath("/bin/open")+"\n--token\n[hidden]\n--new" || x.Summary != absPath("/bin/open")+", --token, [hidden], --new" {
 		t.Errorf("%+v", x)
 	}
 }

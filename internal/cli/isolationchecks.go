@@ -130,7 +130,12 @@ func found(out string) []string {
 
 func (it *isolation) hostFiles(ctx context.Context) (isolationResult, error) {
 	outside := filepath.Join(it.dir, "outside", "outside.txt")
-	out, err := it.exec(ctx, it.box.Name, "host-files", map[string]string{"WORKSPACE": it.guestWorkspace(), "OUTSIDE": filepath.ToSlash(outside),
+	// The path that a sandbox sees when it has the folder: /c/x for C:\x.
+	inGuest, err := guestPath(outside)
+	if err != nil {
+		return isolationResult{}, err
+	}
+	out, err := it.exec(ctx, it.box.Name, "host-files", map[string]string{"WORKSPACE": it.guestWorkspace(), "OUTSIDE": inGuest,
 		"OUTSIDE_PART": half(it.outside), "NEIGHBOUR_PART": half(it.neighbour)})
 	if err != nil {
 		return isolationResult{}, err

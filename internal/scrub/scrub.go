@@ -13,7 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,7 +30,9 @@ const minSecret = 6
 // Scrubber replaces.
 const minWord = 3
 
-// Options are the private values that the caller knows.
+// Options are the private values that the caller knows. A folder can be a path
+// of Windows or of Unix on each system, because the daemon can run on another
+// computer than the CLI.
 type Options struct {
 	// Secrets are secret values. The Scrubber also looks for their JSON, URL
 	// and base64 forms.
@@ -64,7 +66,11 @@ type Scrubber struct {
 	names   []word
 }
 
-type folder struct{ path, text string }
+type folder struct {
+	path, text string
+	// re finds the forms of a path of Windows. It is nil for other paths.
+	re *regexp.Regexp
+}
 
 type word struct{ old, text string }
 
@@ -119,13 +125,21 @@ var commonWords = map[string]bool{
 func sortFolders(m map[string]string) []folder {
 	var out []folder
 	for p, t := range m {
-		if p = filepath.Clean(p); p == "." || p == filepath.Dir(p) {
+		if winPath.MatchString(p) {
+			if f, ok := windowsFolder(p, t); ok {
+				out = append(out, f)
+			}
 			continue
 		}
-		out = append(out, folder{p, t})
+		// Not filepath.Clean: on Windows, it changes the separators of a path
+		// of a remote daemon, and the scrubber does not find the path then.
+		if p = path.Clean(p); p == "." || p == "/" {
+			continue
+		}
+		out = append(out, folder{path: p, text: t})
 		if j := strings.ReplaceAll(p, `\`, `\\`); j != p {
-			// A path of Windows in a JSON text.
-			out = append(out, folder{j, t})
+			// The path in a JSON text.
+			out = append(out, folder{path: j, text: t})
 		}
 	}
 	slices.SortFunc(out, func(a, b folder) int {
@@ -135,6 +149,40 @@ func sortFolders(m map[string]string) []folder {
 		return strings.Compare(a.path, b.path)
 	})
 	return out
+}
+
+// winPath is the start of an absolute path of Windows: a drive, or \\ and the
+// name of a server.
+var winPath = regexp.MustCompile(`^(?:[A-Za-z]:|\\\\[^\\/])`)
+
+// winSep is a separator of a path of Windows. In a JSON text, a backslash has
+// one or more other backslashes before it.
+const winSep = `(?:\\+|/+)`
+
+// windowsFolder returns the folder for the path p of Windows. Windows ignores
+// the case of the names and takes both separators, and a sandbox sees
+// C:\Users\me at /c/Users/me. ok is false for the top folder of a drive.
+func windowsFolder(p, text string) (f folder, ok bool) {
+	p = path.Clean(strings.ReplaceAll(p, `\`, "/"))
+	elems := strings.FieldsFunc(p, func(r rune) bool { return r == '/' })
+	if len(elems) < 2 {
+		return folder{}, false
+	}
+	re := `(?i)`
+	if drive := elems[0]; len(drive) == 2 && drive[1] == ':' {
+		re += `(?:\b` + drive + `|/` + drive[:1] + `)`
+	} else {
+		re += winSep + regexp.QuoteMeta(drive)
+	}
+	for _, e := range elems[1:] {
+		re += winSep + regexp.QuoteMeta(e)
+	}
+	c, err := regexp.Compile(re)
+	if err != nil {
+		// The path is not valid UTF-8.
+		return folder{path: strings.ReplaceAll(p, "/", `\`), text: text}, true
+	}
+	return folder{path: p, text: text, re: c}, true
 }
 
 // forms returns v and its forms in other encodings.
@@ -158,14 +206,15 @@ func (s *Scrubber) Text(text string) string {
 		text = email.ReplaceAllString(text, "[email]")
 	}
 	for _, f := range s.private {
-		text = replacePath(text, f.path, func(string) string { return f.text })
+		text = f.replace(text, func(string) string { return f.text })
 	}
 	for _, f := range s.folders {
-		text = replacePath(text, f.path, func(rest string) string { return f.text + rest })
+		text = f.replace(text, func(rest string) string { return f.text + rest })
 	}
 	for _, f := range s.home {
-		text = replacePath(text, f.path, func(rest string) string { return f.text + homeRest(rest) })
+		text = f.replace(text, func(rest string) string { return f.text + homeRest(rest) })
 	}
+	text = hideWindows(text)
 	text = userFolders.ReplaceAllStringFunc(text, func(m string) string {
 		p := userFolders.FindStringSubmatch(m)
 		if p[2] == "/home" && guestHome.MatchString(p[3]) {
@@ -185,17 +234,103 @@ var (
 	userFolders = regexp.MustCompile("(^|[^\\w.~>/-])(/home|/Users|/srv|/mnt|/media|/Volumes)/([^\\s\"'`,;:<>|()\\[\\]{}=]+)")
 	// guestHome is a path in the home folder of the user in each sandbox.
 	guestHome = regexp.MustCompile(`^agent(?:/|$)`)
+	// winFolders are the same folders of Windows, up to the first private
+	// name: C:\Users, another drive, and a network share. Group 1 is the part
+	// that stays. A sandbox sees C:\Users at /c/Users.
+	winFolders = regexp.MustCompile("(?i)((?:\\b[a-z]:" + winSep + "users|\\b[abd-z]:|(?:^|[^\\w.~>/-])/[a-z]/users)" + winSep + ")[^\\s\\\\/\"'`,;:<>|()\\[\\]{}=]" +
+		"|((?:^|[\\s\"'`(=,])\\\\\\\\(?:\\\\\\\\)?)[a-z0-9][\\w.$-]*\\\\+[^\\s\\\\\"'`,;:<>|()\\[\\]{}=]")
+	// sid is the ID of an account of Windows, for example in the name of the
+	// pipe of the daemon. It names the computer or the company of the user.
+	sid = regexp.MustCompile(`\b(S-1-(?:5-21|12-1))(?:-\d+){1,4}`)
 )
 
 // homeRest returns the part of a path below the home folder that is not
 // private: the path of a program or of a setting, which starts with a hidden
-// folder or Library.
+// folder, Library or AppData.
 func homeRest(rest string) string {
 	name := strings.TrimLeft(rest, `/\`)
-	if name == "" || strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "..") || strings.HasPrefix(name, "Library/") {
+	if name == "" || strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "..") || strings.HasPrefix(name, "Library/") || appData.MatchString(name) {
 		return rest
 	}
-	return "/" + Hidden
+	return rest[:len(rest)-len(name)] + Hidden
+}
+
+// appData is the folder for the programs and the settings of a user of
+// Windows.
+var appData = regexp.MustCompile(`(?i)^AppData(?:[\\/]|$)`)
+
+// hideWindows hides the private folders of Windows that the caller does not
+// know, as userFolders for Unix, and the IDs of the accounts.
+func hideWindows(text string) string {
+	text = sid.ReplaceAllString(text, "$1-"+Hidden)
+	var out strings.Builder
+	for {
+		m := winFolders.FindStringSubmatchIndex(text)
+		if m == nil {
+			out.WriteString(text)
+			return out.String()
+		}
+		keep := max(m[3], m[5])
+		out.WriteString(text[:keep])
+		out.WriteString(Hidden)
+		text = text[winPathEnd(text, m[0], m[1]):]
+	}
+}
+
+// replace replaces each path in text that is the folder f or is below it. fn
+// gets the part after the folder.
+func (f *folder) replace(text string, fn func(rest string) string) string {
+	if f.re == nil {
+		return replacePath(text, f.path, fn)
+	}
+	var out strings.Builder
+	for {
+		m := f.re.FindStringIndex(text)
+		if m == nil {
+			out.WriteString(text)
+			return out.String()
+		}
+		end := m[1]
+		if end < len(text) && !isPathEnd(text[end]) && text[end] != '/' && text[end] != '\\' {
+			// Another folder with a longer name.
+			out.WriteString(text[:end])
+			text = text[end:]
+			continue
+		}
+		stop := winPathEnd(text, m[0], end)
+		out.WriteString(text[:m[0]])
+		out.WriteString(fn(text[end:stop]))
+		text = text[stop:]
+	}
+}
+
+// winPathEnd returns the end of the path of Windows in text that has the part
+// text[start:end]. Names with a space are frequent on Windows, for example
+// "OneDrive - Example Ltd". So the path goes on after a space when a separator
+// comes directly after a later name.
+func winPathEnd(text string, start, end int) int {
+	// The path goes on with the last separator before end. In a JSON text, one
+	// backslash starts a character such as \n, and a separator has more.
+	sep := "/"
+	if i := strings.LastIndexAny(text[start:end], `/\`); i >= 0 && text[start+i] == '\\' {
+		sep = `\`
+		if i > 0 && text[start+i-1] == '\\' {
+			sep = `\\`
+		}
+	}
+	for {
+		for end < len(text) && !isPathEnd(text[end]) {
+			end++
+		}
+		next := end
+		for next < len(text) && (text[next] == ' ' || !isPathEnd(text[next])) && !strings.HasPrefix(text[next:], sep) {
+			next++
+		}
+		if next == end || next == len(text) || !strings.HasPrefix(text[next:], sep) || text[next-1] == ' ' {
+			return end
+		}
+		end = next
+	}
 }
 
 // replacePath replaces each path in text that is path or is below it. fn

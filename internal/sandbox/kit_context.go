@@ -768,7 +768,7 @@ func validKitSkillName(s string) bool {
 // a Sandpit folder or that holds one, give an error: the backend must not
 // mount another folder than the one that the user gave, and a guest with
 // a writable mount of a parent folder could change the store into a link.
-// A short name of Windows (RUNNER~1) is not a link: longHostPath expands
+// A short name of Windows (RUNNER~1) is not a link: realpath.Long expands
 // it before the check.
 // The log and the error never give the path.
 func (m *manager) readSkillStore(sandbox, dir string) (map[string]bool, error) {
@@ -781,7 +781,7 @@ func (m *manager) readSkillStore(sandbox, dir string) (map[string]bool, error) {
 	case err != nil:
 		m.log.Warn("cannot examine the host skill store; the kit skills folders get no host skills", "sandbox", sandbox, "err", pathErrText(err))
 		return nil, nil
-	case !sameHostPath(real, longHostPath(dir)):
+	case !sameHostPath(real, realpath.Long(dir)):
 		m.log.Warn("the path of the host skill store has a symbolic link; the start or the create is refused", "sandbox", sandbox)
 		return nil, &Error{Code: CodeForbidden, Reason: ReasonKitInvalid, Hint: hint,
 			Message: "kit_options.skills_host_store of sandbox " + sandbox + " has a symbolic link in its path"}

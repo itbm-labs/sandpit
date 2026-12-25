@@ -37,7 +37,7 @@ backend: gvisor
 	missing, err := ChangeFile(p, []KeyValues{
 		{mustKey(t, "docker"), []string{"on"}},
 		{mustKey(t, "approvals.timeout"), []string{"2m"}},
-		{mustKey(t, "hooks.start"), []string{"/bin/a", "/bin/b"}},
+		{mustKey(t, "hooks.start"), []string{absPath("/bin/a"), absPath("/bin/b")}},
 	}, []string{"approvals", "backend", "remote.ssh", "agents.claude"})
 	if err != nil || !slices.Equal(missing, []string{"remote.ssh", "agents.claude"}) {
 		t.Fatalf("missing %v, %v", missing, err)
@@ -49,8 +49,8 @@ approvals:
   timeout: 2m
 hooks:
   start:
-    - /bin/a
-    - /bin/b
+    - ` + absPath("/bin/a") + `
+    - ` + absPath("/bin/b") + `
 `
 	if got := read(); !strings.Contains(got, "ask me") || strings.Replace(got, "# ask me\n", "", 1) != want {
 		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)

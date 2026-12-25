@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -97,6 +98,15 @@ event_sinks:
 	}
 }
 
+// absPath makes the slash path p absolute on this system: C:/w for /w on
+// Windows.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + p
+	}
+	return p
+}
+
 func TestChangeSettings(t *testing.T) {
 	h := newHarness(t)
 	reloads := 0
@@ -104,9 +114,10 @@ func TestChangeSettings(t *testing.T) {
 		reloads++
 		return ReloadReport{Parts: []ReloadPart{{Name: ReloadSettings}}, RestartKeys: []string{"remote.ssh"}}
 	}
-	writeSettings(t, h, "# mine\nbackend: gvisor # pinned\nhooks: {stop: [/bin/z]}\n")
+	progA, progB, progZ := absPath("/bin/a"), absPath("/bin/b"), absPath("/bin/z")
+	writeSettings(t, h, "# mine\nbackend: gvisor # pinned\nhooks: {stop: ['"+progZ+"']}\n")
 	ch := setKeys("approvals.enabled", "true", "network.upstream_proxy", "http://me:hunter2pass@p.example.com:3128", "remote.ssh", "false")
-	*ch.Set = append(*ch.Set, api.SettingValue{Key: "hooks.start", Values: []string{"/bin/a", "/bin/b"}})
+	*ch.Set = append(*ch.Set, api.SettingValue{Key: "hooks.start", Values: []string{progA, progB}})
 	ch.Unset = &[]string{"backend", "mcp.gateway"}
 	var res api.SettingsChangeResult
 	h.expect(http.StatusOK, "PATCH", settingsKeysPath, ch, &res)
@@ -114,8 +125,10 @@ func TestChangeSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# mine", "enabled: true", "hunter2pass", "stop: [/bin/z], start: [/bin/a, /bin/b]"} {
-		if !strings.Contains(string(b), want) {
+	// A path of Windows has a colon, so it can have quotes in the file.
+	text := strings.ReplaceAll(string(b), "'", "")
+	for _, want := range []string{"# mine", "enabled: true", "hunter2pass", "stop: [" + progZ + "], start: [" + progA + ", " + progB + "]"} {
+		if !strings.Contains(text, want) {
 			t.Errorf("no %q in the file:\n%s", want, b)
 		}
 	}
@@ -188,7 +201,7 @@ func TestChangeSettingsRemote(t *testing.T) {
 	th := newTokenHarness(t)
 	h := th.harness
 	_, admin := th.token("laptop", tokens.ScopeAdmin)
-	const text = "hooks: {start: [/bin/a]}\n"
+	text := "hooks: {start: ['" + absPath("/bin/a") + "']}\n"
 	writeSettings(t, h, text)
 	for _, tr := range []string{TransportSSH, TransportTLS} {
 		for _, body := range []api.SettingsChange{

@@ -205,7 +205,7 @@ func TestCloneOrigin(t *testing.T) {
 		{[]string{"rev-parse", "origin/dev"}, head},
 		{[]string{"symbolic-ref", "refs/remotes/origin/HEAD"}, "refs/remotes/origin/trunk"},
 		{[]string{"rev-parse", "--abbrev-ref", branch + "@{upstream}"}, "origin/trunk"},
-		{[]string{"config", "remote.source.url"}, repo},
+		{[]string{"config", "remote.source.url"}, filepath.ToSlash(repo)},
 	} {
 		if got := line(tc.args...); got != tc.want {
 			t.Errorf("git %q: %q, want %q", tc.args, got, tc.want)

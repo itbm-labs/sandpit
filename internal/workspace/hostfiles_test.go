@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +36,15 @@ func openTree(t *testing.T, repo string) *HostTree {
 	return h
 }
 
+// quotedFile is a file with a name that Git writes with quotes when it does
+// not end the names with a NUL byte. Windows has no names with a double quote.
+var quotedFile = func() string {
+	if runtime.GOOS == "windows" {
+		return "new dir/a\u00fcb"
+	}
+	return "new dir/a\"b"
+}()
+
 // filesRepo makes a repository with changes of each kind.
 func filesRepo(t *testing.T) string {
 	t.Helper()
@@ -48,7 +59,7 @@ func filesRepo(t *testing.T) string {
 	putFile(t, repo, "staged", "staged change\n")
 	putFile(t, repo, "added", "added\n")
 	git(t, repo, "add", "staged", "added")
-	putFile(t, repo, "new dir/a\"b", "new\n")
+	putFile(t, repo, quotedFile, "new\n")
 	git(t, repo, "rm", "-q", "--cached", "sub/x")
 	if err := os.Remove(filepath.Join(repo, "gone")); err != nil {
 		t.Fatal(err)
@@ -84,7 +95,7 @@ func TestHostTreeUncommitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{".env.example", "added", "change", "new dir/a\"b", "staged", "sub/x"}; !slices.Equal(u.Changed, want) {
+	if want := []string{".env.example", "added", "change", quotedFile, "staged", "sub/x"}; !slices.Equal(u.Changed, want) {
 		t.Errorf("changed %q, want %q", u.Changed, want)
 	}
 	if want := []string{"gone"}; !slices.Equal(u.Deleted, want) {
@@ -112,7 +123,7 @@ func TestHostTreeUncommitted(t *testing.T) {
 // monitor of the repository configuration do not run.
 func TestHostTreeRunsNoCommand(t *testing.T) {
 	repo := filesRepo(t)
-	mark := filepath.Join(t.TempDir(), "ran")
+	mark := filepath.ToSlash(filepath.Join(t.TempDir(), "ran"))
 	putFile(t, repo, ".gitattributes", "* filter=evil\n")
 	git(t, repo, "config", "filter.evil.clean", "touch "+mark+"; cat")
 	git(t, repo, "config", "filter.evil.process", "touch "+mark)
@@ -141,7 +152,7 @@ func TestHostTreeMatch(t *testing.T) {
 		{[]string{"/.env"}, []string{".env"}},
 		{[]string{".env*", "!node_modules/**"}, []string{".env", ".env.example", "app/.env.local"}},
 		{[]string{"dist/"}, []string{"dist/out"}},
-		{[]string{"new dir/"}, []string{"new dir/a\"b"}},
+		{[]string{"new dir/"}, []string{quotedFile}},
 		// Tracked files never match.
 		{[]string{"keep", "change"}, nil},
 		{[]string{"#x", "nothing"}, nil},
@@ -196,6 +207,11 @@ func TestFileSet(t *testing.T) {
 	if err := os.Chmod(filepath.Join(src, "d/e/run.sh"), 0o750); err != nil {
 		t.Fatal(err)
 	}
+	perm := fs.FileMode(0o750)
+	if runtime.GOOS == "windows" {
+		// Windows keeps only the write permission.
+		perm = 0o666
+	}
 	outside := filepath.Join(t.TempDir(), "secret")
 	putFile(t, filepath.Dir(outside), "secret", "secret")
 	for name, target := range map[string]string{"good": "d/e/run.sh", "abs": outside, "up": "../x", "d/e/up": "../../../x", "git": ".git/config"} {
@@ -232,7 +248,7 @@ func TestFileSet(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, h.Name)
-		if h.Name == "d/e/run.sh" && (h.Mode != 0o750 || h.Size != 9) || h.Name == "good" && h.Linkname != "d/e/run.sh" {
+		if h.Name == "d/e/run.sh" && (h.Mode != int64(perm) || h.Size != 9) || h.Name == "good" && h.Linkname != "d/e/run.sh" {
 			t.Errorf("header %+v", h)
 		}
 	}
@@ -254,7 +270,7 @@ func TestFileSet(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dst, "good")); string(b) != "#!/bin/sh" {
 		t.Errorf("good: %q", b)
 	}
-	if fi, err := os.Stat(filepath.Join(dst, "d/e/run.sh")); err != nil || fi.Mode().Perm() != 0o750 {
+	if fi, err := os.Stat(filepath.Join(dst, "d/e/run.sh")); err != nil || fi.Mode().Perm() != perm {
 		t.Errorf("run.sh: %v %v", fi, err)
 	}
 	// A parent folder that is a link out of the folder.

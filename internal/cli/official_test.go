@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -296,7 +297,7 @@ func TestOfficialBuilderBaseFallback(t *testing.T) {
 	h.srv.Unlock()
 	h.mustRun(125, build...)
 	for _, want := range []string{
-		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-docker again: the CLI cannot read the template store: no such file or directory.\n",
+		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-docker again: the CLI cannot read the template store: " + strings.TrimSuffix(syscall.ENOENT.Error(), ".") + ".\n",
 		"Error: the network policy does not allow ghcr.io:443, pkg-containers.githubusercontent.com:443, which the download of the base image needs\n",
 	} {
 		if !strings.Contains(h.errs(), want) {

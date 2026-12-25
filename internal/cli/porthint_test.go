@@ -5,7 +5,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -227,9 +226,9 @@ func TestPortHintSignal(t *testing.T) {
 	go func() { done <- h.run("attach", "box") }()
 	waitUntil(t, "attach subscribes to the signal", func() bool {
 		x, ok := h.srv.Exec(sb.Id + ".agent")
-		return ok && x.Attaches > 0 && h.signal(syscall.SIGHUP)
+		return ok && x.Attaches > 0 && h.signal(sigHup)
 	})
-	if code := <-done; code != 129 {
+	if code := <-done; code != signalExit(sigHup) {
 		t.Fatalf("exit %d, stderr %q", code, h.errs())
 	}
 	if strings.Contains(h.errs(), "5173") {

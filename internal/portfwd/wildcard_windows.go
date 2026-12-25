@@ -11,16 +11,22 @@ import (
 // listen, so the Windows firewall asks the user nothing. Another error than
 // "address already in use" gives false: the bind of the caller then tells
 // more.
+//
+// Many programs, for example with Go or Node.js, listen on :: for IPv6 and
+// IPv4. Windows permits the bind of 0.0.0.0 then. So for IPv4, wildcardInUse
+// also looks at ::. It cannot tell if a listener there takes only IPv6.
 func wildcardInUse(ip4 bool, port uint16) bool {
 	var data windows.WSAData
 	if windows.WSAStartup(0x202, &data) != nil {
 		return false
 	}
 	defer windows.WSACleanup()
-	domain, sa := windows.AF_INET6, windows.Sockaddr(&windows.SockaddrInet6{Port: int(port)})
-	if ip4 {
-		domain, sa = windows.AF_INET, &windows.SockaddrInet4{Port: int(port)}
-	}
+	return ip4 && bindInUse(windows.AF_INET, &windows.SockaddrInet4{Port: int(port)}) ||
+		bindInUse(windows.AF_INET6, &windows.SockaddrInet6{Port: int(port)})
+}
+
+// bindInUse tells if the bind of sa fails because a program has the address.
+func bindInUse(domain int, sa windows.Sockaddr) bool {
 	fd, err := windows.Socket(domain, windows.SOCK_STREAM, windows.IPPROTO_TCP)
 	if err != nil {
 		return false

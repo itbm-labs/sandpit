@@ -216,7 +216,7 @@ func TestCreateRepairWorktree(t *testing.T) {
 	req := CreateRequest{Agent: "shell", Workspace: repo, Worktree: "feat/y", Include: []string{"u.txt"}}
 	sb := te.halfCreate(req)
 	got := te.create(req)
-	if got.ID != sb.ID || got.Repair != "" || got.Workspace != repo+".worktrees/feat/y" {
+	if got.ID != sb.ID || got.Repair != "" || got.Workspace != filepath.FromSlash(repo+".worktrees/feat/y") {
 		t.Fatalf("after the create: %s %q %s, want sandbox %s", got.ID, got.Repair, got.Workspace, sb.ID)
 	}
 	if got.Worktree == nil || !got.Worktree.NewBranch {

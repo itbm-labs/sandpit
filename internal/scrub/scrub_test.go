@@ -182,7 +182,52 @@ func TestText(t *testing.T) {
 	}
 }
 
-// TestTextWindows checks the paths of Windows, also in a JSON text.
+// TestTextWindowsFolders checks the paths of Windows. A daemon on Windows has a
+// CLI on another system, so the result is the same on each system.
+func TestTextWindowsFolders(t *testing.T) {
+	s := New(Options{
+		User:    "zoe",
+		Home:    `C:\Users\Zoe`,
+		Folders: map[string]string{`C:\Users\Zoe\AppData\Local\sandpit`: "<data>"},
+		Private: map[string]string{`C:\Users\Zoe\work\secret client`: "<workspace 1>", `D:\acme`: "<workspace 2>",
+			`\\nas\team\acme`: "<workspace 3>", "/home/zoe/acme": "<workspace 4>", `C:\`: "<drive>"},
+	})
+	for in, want := range map[string]string{
+		`open C:\Users\Zoe\AppData\Local\sandpit\x.json: no`: `open <data>\x.json: no`,
+		`{"p":"C:\\Users\\Zoe\\AppData\\Local\\sandpit\\x"}`: `{"p":"<data>\\x"}`,
+		`open C:\Users\Zoe\work\secret client\a b\c.go: no`:  `open <workspace 1>: no`,
+		`{"p":"C:\\Users\\Zoe\\work\\secret client\\a.go"}`:  `{"p":"<workspace 1>"}`,
+		// Windows ignores the case, and takes both separators.
+		`open c:/users/zoe/work/Secret Client/a.go: no`: `open <workspace 1>: no`,
+		// The path in the sandbox.
+		`cd /c/Users/Zoe/work/secret client/src`: `cd <workspace 1>`,
+		`{"p":"/d/acme/x"} D:\acme D:\acme2`:     `{"p":"<workspace 2>"} <workspace 2> D:\[hidden]`,
+		`open \\NAS\team\acme\x: no`:             `open <workspace 3>: no`,
+		// A remote daemon has paths of Unix.
+		"open /home/zoe/acme/x: no":                   "open <workspace 4>: no",
+		`cwd C:\Users\Zoe`:                            `cwd ~`,
+		`open C:\Users\Zoe\.config\gh\hosts.yml`:      `open ~\.config\gh\hosts.yml`,
+		`C:\Users\Zoe\AppData\Local\Programs\x.exe`:   `~\AppData\Local\Programs\x.exe`,
+		`C:\Users\Zoe\OneDrive - Acme Ltd\a b.go: no`: `~\[hidden] b.go: no`,
+		`{"p":"C:\\Users\\Zoe\\One Two\\x","n":1}`:    `{"p":"~\\[hidden]","n":1}`,
+		`{"m":"open C:\\Users\\Zoe\\x failed\nnext"}`: `{"m":"open ~\\[hidden] failed\nnext"}`,
+		`copy C:\Users\Zoe\x to C:\Program Files\y`:   `copy ~\[hidden] to C:\Program Files\y`,
+		// The folders that the caller does not know.
+		`C:\Users\Zoe2\x and C:\Users\Bob Ray\x: no`:        `C:\Users\[hidden] and C:\Users\[hidden]: no`,
+		`"C:\Users\BOBRAY~1\x" /c/Users/bob/x "E:\acme\x"`:  `"C:\Users\[hidden]" /c/Users/[hidden] "E:\[hidden]"`,
+		`open \\srv1\acme docs\x: no`:                       `open \\[hidden]: no`,
+		`{"p":"\\\\srv1\\acme\\x"}`:                         `{"p":"\\\\[hidden]"}`,
+		`\\.\pipe\sandpitd-S-1-5-21-111-222-333-1001-5371d`: `\\.\pipe\sandpitd-S-1-5-21-[hidden]-5371d`,
+		`C:\Program Files\Sandpit\sandpitd.exe`:             `C:\Program Files\Sandpit\sandpitd.exe`,
+		`{"p":"C:\\Windows\\Users\\x"}`:                     `{"p":"C:\\Windows\\Users\\x"}`,
+	} {
+		if got := s.Text(in); got != want {
+			t.Errorf("Text(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}
+
+// TestTextWindows checks a path of Unix with backslashes, also in a JSON text.
 func TestTextWindows(t *testing.T) {
 	s := New(Options{Private: map[string]string{`/x/C:\Users\Alice\work`: "<workspace 1>"}})
 	for in, want := range map[string]string{

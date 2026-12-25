@@ -422,7 +422,7 @@ func TestMoveCommandLine(t *testing.T) {
 	a := newApp(newHarness(t).deps())
 	a.host = "build"
 	got := a.moveCommand("box", "ssh://me@x", moveOpts{name: "new name", workspace: "/srv/a", backend: "microvm", dropMounts: true, allowSensitive: true, keep: true, noStart: true})
-	want := "sandpit --host build move box ssh://me@x --name 'new name' --workspace /srv/a --backend microvm --drop-mounts --allow-sensitive-folders --keep --no-start"
+	want := "sandpit --host build move box ssh://me@x --name " + shellQuoted("new name") + " --workspace /srv/a --backend microvm --drop-mounts --allow-sensitive-folders --keep --no-start"
 	if got != want {
 		t.Errorf("command\n%s\nwant\n%s", got, want)
 	}
