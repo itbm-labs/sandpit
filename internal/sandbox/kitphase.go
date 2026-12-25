@@ -466,8 +466,10 @@ func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op
 			if xerr := kitSkillFailure(sb, op, resp.Error); xerr != nil {
 				return xerr
 			}
-			// The error text of the guest can hold a hook output.
-			return newError(CodeInternal, "", "sandbox %s: the guest could not run %s", sb.Name, op)
+			// The error text of the guest can hold a hook output. The log of
+			// the sandbox tells the cause.
+			return newError(CodeInternal, "Look for the cause in the log of the sandbox: sandpit logs "+sb.Name+". Then make it again from its kits: sandpit recreate "+sb.Name,
+				"sandbox %s: the guest could not run %s", sb.Name, op)
 		}
 		return guestError(sb.Name, err)
 	}

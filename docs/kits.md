@@ -700,6 +700,8 @@ host:
   0700. A file with `overwrite: false` stays when it exists.
 - Sandpit refuses a kit file with the setuid, setgid or sticky bit, and a
   file in a system path.
+- A kit file cannot go into a folder of another user than the user of the
+  agent or root. When the agent runs as root, all folders are permitted.
 
 The agent session runs the `Entrypoint` and the interactive tail of
 `lifecycle@1`. Without a tail, it runs the `Entrypoint` and the `Cmd` of
