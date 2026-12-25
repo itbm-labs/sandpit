@@ -34,7 +34,12 @@ func TestDraft(t *testing.T) {
 		{"bun", map[string]string{"package.json": `{}`, "bun.lock": ""},
 			[]string{"- npm install -g bun\n      - bun install --frozen-lockfile"}, []string{"Node.js (bun)"}},
 		{"poetry", map[string]string{"pyproject.toml": "", "poetry.lock": ""},
-			[]string{"shadows: [.venv]", "- uv tool install poetry\n      - uv tool run poetry install"}, []string{"Python (Poetry)"}},
+			[]string{"- uv tool install poetry\n      - uv tool run poetry install"}, []string{"Python (Poetry)"}},
+		{"poetry with the environment in the project", map[string]string{"poetry.lock": "", "poetry.toml": "[virtualenvs]\nin-project = true\n"},
+			[]string{"shadows: [.venv]"}, []string{"Python (Poetry)"}},
+		{"poetry with a .venv folder", map[string]string{"poetry.lock": "", ".venv/pyvenv.cfg": ""},
+			[]string{"shadows: [.venv]"}, []string{"Python (Poetry)"}},
+		{"pip", map[string]string{"requirements.txt": ""}, []string{"shadows: [.venv]"}, []string{"Python (pip)"}},
 		{"languages of the full template", map[string]string{"Cargo.toml": "", "Gemfile": ""},
 			[]string{"tools for Rust, Ruby.", "template: full", "- cargo fetch", "- bundle install"}, []string{"Rust (Cargo)", "Ruby (Bundler)"}},
 		{"java", map[string]string{"pom.xml": ""}, []string{"template: full"}, []string{"Java (Maven)"}},
@@ -103,6 +108,31 @@ func TestDraftUserAgent(t *testing.T) {
 	}
 	if text := string(Look(dir).Draft("my-agent")); strings.Contains(text, "template:") {
 		t.Errorf("a template for an agent of the user:\n%s", text)
+	}
+}
+
+// A shadow makes an empty .venv on the host, and Poetry and Pipenv on the host
+// then use it in place of their environment in the home folder. A shadow of a
+// symbolic link fails.
+func TestDraftNoVenvShadow(t *testing.T) {
+	for _, name := range []string{"poetry.lock", "pyproject.toml", "Pipfile"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if text := string(Look(dir).Draft("claude")); strings.Contains(text, "shadows:") {
+			t.Errorf("%s: a shadow with no .venv on the host:\n%s", name, text)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "uv.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, ".venv")); err != nil {
+		t.Skipf("no symbolic link: %v", err)
+	}
+	if text := string(Look(dir).Draft("claude")); strings.Contains(text, "shadows:") {
+		t.Errorf("a shadow for a symbolic link:\n%s", text)
 	}
 }
 

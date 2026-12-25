@@ -3,8 +3,10 @@ package envfile
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -104,19 +106,29 @@ func Look(dir string) *Found {
 		f.fullTool("Go", "Go", []string{"proxy.golang.org", "sum.golang.org"}, "go mod download")
 	}
 	pypi := []string{"pypi.org", "files.pythonhosted.org"}
+	// A shadow makes an empty .venv on the host when there is none. Poetry and
+	// Pipenv on the host then no longer use their environment, which is in the
+	// home folder. So .venv gets a shadow only when it is there, or when the
+	// project keeps its environment in it.
+	fi, err := os.Lstat(filepath.Join(dir, ".venv"))
+	noVenv := errors.Is(err, fs.ErrNotExist)
+	venv := err == nil && fi.IsDir()
 	switch {
 	case firstFile(dir, "uv.lock") != "":
 		f.tool("Python (uv)", pypi, "uv sync")
+		venv = venv || noVenv
 	case firstFile(dir, "poetry.lock") != "":
 		// The templates have no Poetry. "uv tool run" finds the program also
 		// when the folder of the uv tools is not in the PATH.
 		f.tool("Python (Poetry)", pypi, "uv tool install poetry", "uv tool run poetry install")
+		venv = venv || noVenv && strings.Contains(string(projectFile(dir, "poetry.toml")), "in-project")
 	case firstFile(dir, "requirements.txt") != "":
 		f.tool("Python (pip)", pypi, "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
+		venv = venv || noVenv
 	case firstFile(dir, "pyproject.toml", "setup.py", "Pipfile") != "":
 		f.tool("Python", pypi)
 	}
-	if firstFile(dir, "uv.lock", "poetry.lock", "requirements.txt", "pyproject.toml", "setup.py", "Pipfile") != "" {
+	if venv && firstFile(dir, "uv.lock", "poetry.lock", "requirements.txt", "pyproject.toml", "setup.py", "Pipfile") != "" {
 		// The programs in the virtual environment of the host do not run in the
 		// sandbox, and a setup line can replace them.
 		f.shadows = append(f.shadows, ".venv")
@@ -293,7 +305,7 @@ func (f *Found) Draft(agent string) []byte {
 		line("    # The template full has the tools for %s. The default template", strings.Join(f.full, ", "))
 		line("    # does not have them, and is smaller.")
 		if f.compose != "" {
-			line("    # It also has a Docker Engine in the sandbox, for")
+			line("    # The template full also has a Docker Engine in the sandbox, for")
 			services()
 		}
 		line("    template: full")
