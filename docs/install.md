@@ -979,6 +979,20 @@ the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/
    $ sha256sum --ignore-missing -c checksums.txt
    ```
 
+Each file in `checksums.txt` also has a build provenance attestation. It
+tells which commit and which workflow run made the file. GitHub stores the
+attestations. To check a file, you need the
+[GitHub CLI](https://cli.github.com/) with a login. Give the name of the
+file that you downloaded:
+
+```console
+$ gh attestation verify sandpit_0.1.0_amd64.deb --repo itbm-labs/sandpit \
+    --signer-workflow itbm-labs/sandpit/.github/workflows/release.yml
+```
+
+The command fails when the release workflow of Sandpit did not make the
+file. Do not use the file then.
+
 Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
 and package.
 

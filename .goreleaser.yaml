@@ -505,6 +505,13 @@ release:
     sha256sum --ignore-missing -c checksums.txt
     ```
 
+    Or check the build provenance of one file with the GitHub CLI:
+
+    ```sh
+    gh attestation verify FILE --repo itbm-labs/sandpit \
+      --signer-workflow itbm-labs/sandpit/.github/workflows/release.yml
+    ```
+
     ## Source code of the guest kernel and mke2fs
 
     `sandpit-guest-src_{{ .Version }}.tar` has the source code of the GPL

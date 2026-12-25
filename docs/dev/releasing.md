@@ -18,7 +18,7 @@ release workflow does, and which files a release has.
 ## The jobs of the release workflow
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has eleven jobs:
+(`.github/workflows/release.yml`) has twelve jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
@@ -75,6 +75,11 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     `latest`.
 11. Python packages (`sdk-pypi`): after the GitHub release, the job
     publishes the wheel and the source archive of `sandpit-sdk` to PyPI.
+12. Build provenance (`attest`): after the GitHub release, the job makes
+    an attestation of all files in `checksums.txt` with `actions/attest`.
+    The attestation names the commit and the workflow run that made each
+    file. GitHub stores it in the repository. When the job fails, run it
+    again: it does not change the release.
 
 The jobs 9 to 11 are off. The repository variable
 `SANDPIT_RELEASE_SDK=true` turns them on. The jobs use trusted publishing,
@@ -97,6 +102,10 @@ kernel, libkrunfw and e2fsprogs (see
 [packaging/guest/README.md](../../packaging/guest/README.md#the-source-archive)).
 The release has no macOS, Windows or desktop files while their jobs are
 off.
+
+The build provenance attestation covers all files in `checksums.txt`. After
+a release, check it on one file (see
+[Verify a release](../install.md#verify-a-release)).
 
 The Windows installer puts the programs, `openvmm.exe` and
 `sandpit-desktop.exe` into `bin`, and the guest kernel (`vmlinux` on x64,
