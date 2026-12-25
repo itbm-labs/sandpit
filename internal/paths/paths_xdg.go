@@ -100,7 +100,7 @@ func checkPrivateDir(dir string, fi os.FileInfo) error {
 		return &UnsafeDirError{Dir: dir, Reason: "is not a folder"}
 	}
 	if uid, ok := ownerOf(fi); ok && uid != os.Getuid() {
-		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("belongs to another user (uid %d)", uid)}
+		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("belongs to another user (uid %d)", uid), sudo: os.Getuid() == 0}
 	}
 	if othersCanWrite(fi) {
 		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("can be changed by other users (mode %04o)", fi.Mode().Perm())}
