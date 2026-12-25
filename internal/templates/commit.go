@@ -319,8 +319,8 @@ func (s *store) commitArtefacts(ctx context.Context, digest string, opts PullOpt
 	if err != nil {
 		return nil, err
 	}
-	if !opts.NoRootfs && !isDir(t.RootfsDir) {
-		if t, err = s.ensureRootfs(ctx, digest, emit); err != nil {
+	if !opts.NoRootfs && !t.hasRootfs(opts.OneFolder) {
+		if t, err = s.ensureRootfs(ctx, digest, opts.OneFolder, emit); err != nil {
 			return nil, err
 		}
 	}

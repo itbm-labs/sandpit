@@ -36,6 +36,8 @@ type launchOptions struct {
 	args []string
 	// newNet adds new network and mount namespaces.
 	newNet bool
+	// newMount adds a new mount namespace.
+	newMount bool
 	// plan.Rootless adds a new user namespace with the outer maps.
 	plan           userns.Plan
 	stdin          io.Reader
@@ -70,6 +72,9 @@ func launch(vmmPath string, o launchOptions) (*exec.Cmd, error) {
 	var flags uintptr
 	if o.newNet {
 		flags |= unix.CLONE_NEWNET | unix.CLONE_NEWNS
+	}
+	if o.newMount {
+		flags |= unix.CLONE_NEWNS
 	}
 	if o.plan.Rootless {
 		flags |= unix.CLONE_NEWUSER
@@ -527,6 +532,61 @@ func (d *driver) unpack(ctx context.Context, plan userns.Plan, layers []string, 
 	args := append([]string{"unpack", "--dst", dst, "--plan", string(pj), "--"}, layers...)
 	_, err = runVMM(ctx, vmmPath, false, plan, args...)
 	return err
+}
+
+// exitNoStack is the exit code of "sandpit-vmm unpack-stack" when the host
+// cannot unpack into several folders. Package vmm has the same value.
+const exitNoStack = 3
+
+// unpackStack runs "sandpit-vmm unpack-stack". It runs also with root in
+// its own process, because the command mounts file systems, and these mounts
+// must stay in a mount namespace of their own.
+func (d *driver) unpackStack(ctx context.Context, plan userns.Plan, folders []unpack.Folder, work string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	spec := vmmconf.UnpackStack{Plan: plan, Folders: folders, Work: work}
+	if err := spec.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", unpack.ErrNoStack, err)
+	}
+	vmmPath, err := findBinary("sandpit-vmm", d.opts.VMMPath)
+	if err != nil {
+		return fmt.Errorf("%w: %w", unpack.ErrNoStack, err)
+	}
+	in, err := json.Marshal(spec)
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd, err := launch(vmmPath, launchOptions{
+		args: []string{"unpack-stack"}, plan: plan, newMount: true,
+		stdin: bytes.NewReader(in), stderr: &limitedBuffer{buf: &stderr, max: maxStreamStderr},
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %w", unpack.ErrNoStack, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		<-done
+		return ctx.Err()
+	}
+	if err == nil {
+		return nil
+	}
+	msg := strings.TrimPrefix(cleanText(stderr.String(), maxStreamStderr), "sandpit-vmm: ")
+	if msg == "" {
+		msg = err.Error()
+	}
+	// An older sandpit-vmm does not know the command: exit code 2.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && (exit.ExitCode() == exitNoStack || exit.ExitCode() == 2) {
+		return &kindError{msg: msg, kind: unpack.ErrNoStack}
+	}
+	return errors.New(msg)
 }
 
 // measureTree returns the bytes that the files under dir use on the disk.

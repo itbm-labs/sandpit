@@ -43,8 +43,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 )
 
 // Labels.
@@ -109,6 +112,12 @@ type Template struct {
 	// store has no unpacked root file system for the template (see
 	// PullOptions.NoRootfs and EnsureRootfs).
 	RootfsDir string `json:"rootfs_dir"`
+	// RootfsDirs are the folders of a root file system that shares its
+	// layers with other templates, the lowest first. Each folder has only
+	// what its layers change, in the format of the layers of overlayfs. A
+	// template can have both RootfsDir and RootfsDirs. Rootfs returns the
+	// folders to use.
+	RootfsDirs []string `json:"rootfs_dirs,omitempty"`
 	// BaseDisk is the base disk of the microVM backends: an ext4 image
 	// file with mode 0444. It is empty when the store has no base disk for
 	// the template (see EnsureDisk).
@@ -122,11 +131,59 @@ type Template struct {
 	Kit *KitInfo `json:"kit,omitempty"`
 }
 
+// Rootfs returns the folders of the unpacked root file system, the lowest
+// first: the one folder with all the layers, or the folders of RootfsDirs.
+// It is empty when the store has no unpacked root file system for the
+// template.
+func (t *Template) Rootfs() []string {
+	if t.RootfsDir != "" {
+		return []string{t.RootfsDir}
+	}
+	return slices.Clone(t.RootfsDirs)
+}
+
+// hasArtefact reports whether a sandbox can start from the template: it has
+// a root file system or a base disk.
+func (t *Template) hasArtefact() bool {
+	return t.RootfsDir != "" || len(t.RootfsDirs) > 0 || t.BaseDisk != ""
+}
+
+// hasRootfs reports whether the folders of the unpacked root file system
+// exist. With one, it must be one folder.
+func (t *Template) hasRootfs(one bool) bool {
+	if isDir(t.RootfsDir) {
+		return true
+	}
+	if one || len(t.RootfsDirs) == 0 {
+		return false
+	}
+	for _, d := range t.RootfsDirs {
+		if !isDir(d) {
+			return false
+		}
+	}
+	return true
+}
+
 // Unpacker unpacks layer blobs into a folder. backend.Driver satisfies it.
 // The store calls it once for each root file system, with all layers in
 // order, so that the limits of one call apply to the whole image.
 type Unpacker interface {
 	UnpackLayers(ctx context.Context, layers []string, dst string) error
+}
+
+// StackUnpacker is an optional interface of an Unpacker. With it, the
+// templates share the unpacked root file systems of their lower layers. The
+// gVisor driver implements it.
+type StackUnpacker interface {
+	// UnpackStack unpacks the layers of an image into folders, each above
+	// the ones before it, the lowest first. A folder with no layers is
+	// complete, and UnpackStack must not change it. The other folders are
+	// empty. work is an empty folder on the same file system for the use
+	// of UnpackStack; the store removes it. When the host cannot do it,
+	// the error matches unpack.ErrNoStack, and the store calls
+	// UnpackLayers instead.
+	UnpackStack(ctx context.Context, folders []unpack.Folder, work string) error
 }
 
 // TreeRemover is an optional interface of an Unpacker. The store uses it
@@ -175,6 +232,10 @@ type PullOptions struct {
 	// Disk, because a template needs at least one artefact. EnsureRootfs
 	// makes the root file system later.
 	NoRootfs bool
+	// OneFolder makes the unpacked root file system in one folder
+	// (Template.RootfsDir), for a backend that cannot start a sandbox from
+	// several folders. The template then does not share its layers.
+	OneFolder bool
 	// Disk makes the base disk with this builder, as EnsureDisk does. When
 	// concurrent pulls of one reference share one pull, the builder of
 	// the first pull makes the disk.
@@ -262,7 +323,14 @@ func (s *Store) EnsureDisk(ctx context.Context, key string, b DiskBuilder, progr
 // root file system. It does not pull. key is an ID, a digest or a
 // reference, as for Get. progress gets short status lines; it can be nil.
 func (s *Store) EnsureRootfs(ctx context.Context, key string, progress func(string)) (*Template, error) {
-	return s.impl.ensureRootfs(ctx, key, progress)
+	return s.impl.ensureRootfs(ctx, key, false, progress)
+}
+
+// EnsureRootfsDir is EnsureRootfs for a backend that cannot start a sandbox
+// from several folders: the root file system is one folder
+// (Template.RootfsDir).
+func (s *Store) EnsureRootfsDir(ctx context.Context, key string, progress func(string)) (*Template, error) {
+	return s.impl.ensureRootfs(ctx, key, true, progress)
 }
 
 // Get finds a template by ID, digest (with or without "sha256:") or
@@ -299,7 +367,7 @@ func (s *Store) Acquire(ctx context.Context, key string) (t *Template, release f
 // from kits is a template for Get and Acquire, because a sandbox starts
 // from it.
 func kitOnly(t *Template) bool {
-	return t.Kit != nil && !t.Kit.Composed && t.RootfsDir == "" && t.BaseDisk == ""
+	return t.Kit != nil && !t.Kit.Composed && !t.hasArtefact()
 }
 
 // List returns all templates, newest first. It leaves out the kits that
@@ -309,7 +377,7 @@ func (s *Store) List() []*Template {
 	all := s.impl.list()
 	out := all[:0]
 	for _, t := range all {
-		if t.Kit != nil && (t.Kit.Composed || (t.RootfsDir == "" && t.BaseDisk == "")) {
+		if t.Kit != nil && (t.Kit.Composed || !t.hasArtefact()) {
 			continue
 		}
 		out = append(out, t)

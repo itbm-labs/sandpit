@@ -10,6 +10,8 @@
 //
 //   - DiskImager: the guest boots from the read-only base disk of the
 //     template (Image.BaseDisk), not from an unpacked root file system.
+//   - RootfsStacker: the driver can start a sandbox from an unpacked root
+//     file system in several folders (Image.RootfsDirs).
 //   - DeviceDiskLimit: the size of the disk device is the disk limit. The
 //     guest gets ENOSPC at the limit, and the sandbox continues to run.
 //   - ChangeExporter: the driver writes the changes of a stopped sandbox
@@ -31,6 +33,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -73,12 +76,27 @@ type Image struct {
 	// RootfsDir is the unpacked, read-only root file system of the template.
 	// All sandboxes of the template share it.
 	RootfsDir string `json:"rootfs_dir"`
+	// RootfsDirs are the folders of a root file system that has several
+	// folders, the lowest first: each folder has only what its layers
+	// change, as the layers of overlayfs. The templates share the lower
+	// folders. Only a RootfsStacker driver gets them, and then RootfsDir
+	// is empty.
+	RootfsDirs []string `json:"rootfs_dirs,omitempty"`
 	// Env is the image environment, KEY=VALUE.
 	Env []string `json:"env,omitempty"`
 	// BaseDisk is the read-only base disk of the template: an ext4 image
 	// file. All sandboxes of the template share it. Only a DiskImager
 	// driver uses it. It is empty for the other drivers.
 	BaseDisk string `json:"base_disk,omitempty"`
+}
+
+// Rootfs returns the folders of the unpacked root file system, the lowest
+// first. It is empty for an image that has none.
+func (i Image) Rootfs() []string {
+	if i.RootfsDir != "" {
+		return []string{i.RootfsDir}
+	}
+	return slices.Clone(i.RootfsDirs)
 }
 
 // Spec is everything that a backend needs to start a sandbox.
@@ -191,6 +209,19 @@ type DiskImager interface {
 	// UsesBaseDisk tells that Start needs Image.BaseDisk. A DiskImager
 	// returns true.
 	UsesBaseDisk() bool
+}
+
+// RootfsStacker is an optional interface of a Driver. A driver that
+// implements it can start a sandbox from a root file system in several
+// folders (Image.RootfsDirs). The other drivers that start from an unpacked
+// root file system need one folder (Image.RootfsDir).
+//
+// The gVisor driver implements it. It also makes these folders: it
+// implements templates.StackUnpacker.
+type RootfsStacker interface {
+	// StacksRootfs tells that Start accepts Image.RootfsDirs. A
+	// RootfsStacker returns true.
+	StacksRootfs() bool
 }
 
 // ExportOptions are the options of ChangeExporter.ExportChanges.

@@ -441,6 +441,10 @@ func (x *extractor) ensureDir(dir string) error {
 		if err := x.root.Mkdir(dir, 0o755); err != nil {
 			return err
 		}
+		// The umask of the process must not change the mode.
+		if err := x.root.Chmod(dir, 0o755); err != nil {
+			return err
+		}
 		if err := x.chown(dir, 0, 0); err != nil {
 			return err
 		}

@@ -891,6 +891,13 @@ func usesBaseDisk(drv backend.Driver) bool {
 	return ok && d.UsesBaseDisk()
 }
 
+// stacksRootfs tells if drv can start a sandbox from a root file system in
+// several folders (backend.RootfsStacker).
+func stacksRootfs(drv backend.Driver) bool {
+	d, ok := drv.(backend.RootfsStacker)
+	return ok && d.StacksRootfs()
+}
+
 // diskBuilder returns drv as the builder of base disks, when drv starts a
 // sandbox from a base disk and can make one.
 func diskBuilder(drv backend.Driver) (templates.DiskBuilder, bool) {
@@ -918,7 +925,7 @@ func (m *manager) pullOptions(ctx context.Context, e *entry) templates.PullOptio
 	if b, ok := diskBuilder(m.drivers[name]); ok {
 		return templates.PullOptions{NoRootfs: true, Disk: b}
 	}
-	return templates.PullOptions{}
+	return templates.PullOptions{OneFolder: !stacksRootfs(m.drivers[name])}
 }
 
 // templateArtefact returns tpl with the artefact that drv starts the
@@ -926,11 +933,13 @@ func (m *manager) pullOptions(ctx context.Context, e *entry) templates.PullOptio
 // templates.Store.EnsureDisk makes it with the driver when the store has
 // none. The other drivers get the unpacked root file system:
 // templates.Store.EnsureRootfs unpacks it when the store has none, for
-// example for a template that a microVM backend pulled. A forced remove
-// of e stops the work. The caller holds the operation lock of e.
+// example for a template that a microVM backend pulled. A driver that is
+// no backend.RootfsStacker gets it in one folder
+// (templates.Store.EnsureRootfsDir). A forced remove of e stops the work. The caller holds the operation lock of e.
 func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Driver, tpl *templates.Template, progress func(string)) (*templates.Template, error) {
 	disk := usesBaseDisk(drv)
-	if disk && tpl.BaseDisk != "" || !disk && tpl.RootfsDir != "" {
+	stacks := stacksRootfs(drv)
+	if disk && tpl.BaseDisk != "" || !disk && (tpl.RootfsDir != "" || stacks && len(tpl.Rootfs()) > 0) {
 		return tpl, nil
 	}
 	var b templates.DiskBuilder
@@ -949,10 +958,13 @@ func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Dr
 	defer done()
 	var t *templates.Template
 	var err error
-	if disk {
+	switch {
+	case disk:
 		t, err = m.tpl.EnsureDisk(cctx, tpl.Digest, b, progress)
-	} else {
+	case stacks:
 		t, err = m.tpl.EnsureRootfs(cctx, tpl.Digest, progress)
+	default:
+		t, err = m.tpl.EnsureRootfsDir(cctx, tpl.Digest, progress)
 	}
 	switch {
 	case err == nil:
@@ -968,11 +980,17 @@ func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Dr
 		"cannot make %s of the template %s: %s", what, tpl.ID, cleanText(err.Error(), maxErrText))
 }
 
-// setBaseDisk gives spec the base disk of tpl when drv starts a sandbox
-// from a base disk. The other drivers get no base disk.
-func setBaseDisk(spec *backend.Spec, drv backend.Driver, tpl *templates.Template) {
-	if usesBaseDisk(drv) {
+// setArtefact gives spec the artefact of tpl that drv starts a sandbox
+// from. A driver that uses a base disk gets the base disk. The other drivers
+// get the root file system: one folder when the template has one, else the
+// folders of the layers, for a backend.RootfsStacker. templateArtefact made
+// sure that tpl has it.
+func setArtefact(spec *backend.Spec, drv backend.Driver, tpl *templates.Template) {
+	switch {
+	case usesBaseDisk(drv):
 		spec.Image.BaseDisk = tpl.BaseDisk
+	case tpl.RootfsDir == "" && stacksRootfs(drv):
+		spec.Image.RootfsDirs = tpl.Rootfs()
 	}
 }
 

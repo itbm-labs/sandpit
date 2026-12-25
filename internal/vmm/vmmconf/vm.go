@@ -158,8 +158,8 @@ func (c *Config) validateLibkrun() error {
 			return err
 		}
 	}
-	if c.LowerDir != "" || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
-		return errors.New("lower_dir, runsc and no_cgroups are settings of the gVisor helper; a libkrun helper must not have them")
+	if len(c.LowerDirs) > 0 || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
+		return errors.New("lower_dirs, runsc and no_cgroups are settings of the gVisor helper; a libkrun helper must not have them")
 	}
 	if len(c.Mounts) > 0 || len(c.Shadows) > 0 {
 		return errors.New("a libkrun helper takes its host folders from vm.shares; mounts and shadows must be empty")
@@ -199,8 +199,8 @@ func (c *Config) validateVZ() error {
 			return err
 		}
 	}
-	if c.LowerDir != "" || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
-		return errors.New("lower_dir, runsc and no_cgroups are settings of the gVisor helper; a vz helper must not have them")
+	if len(c.LowerDirs) > 0 || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
+		return errors.New("lower_dirs, runsc and no_cgroups are settings of the gVisor helper; a vz helper must not have them")
 	}
 	if len(c.Mounts) > 0 || len(c.Shadows) > 0 {
 		return errors.New("a vz helper takes its host folders from vm.shares; mounts and shadows must be empty")
@@ -241,8 +241,8 @@ func (c *Config) validateOpenVMM() error {
 			return err
 		}
 	}
-	if c.LowerDir != "" || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
-		return errors.New("lower_dir, runsc and no_cgroups are settings of the gVisor helper; an openvmm helper must not have them")
+	if len(c.LowerDirs) > 0 || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
+		return errors.New("lower_dirs, runsc and no_cgroups are settings of the gVisor helper; an openvmm helper must not have them")
 	}
 	if len(c.Mounts) > 0 || len(c.Shadows) > 0 {
 		return errors.New("an openvmm helper takes its host folders from vm.shares; mounts and shadows must be empty")

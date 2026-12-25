@@ -48,6 +48,13 @@ type record struct {
 	ManifestSize int64  `json:"manifest_size,omitempty"`
 	// Blobs are the digests of the manifest, the config and the layers.
 	Blobs []string `json:"blobs"`
+	// Layers are the digests of the layers, in order.
+	Layers []string `json:"layers,omitempty"`
+	// Parts are the folders of a root file system that shares its layers
+	// with other templates, the lowest first (layers.go).
+	Parts []rootPart `json:"parts,omitempty"`
+	// RootfsBytes is the disk space of RootfsDir.
+	RootfsBytes int64 `json:"rootfs_bytes,omitempty"`
 	// Derived is set for a template that Derive made.
 	Derived *derivation `json:"derived,omitempty"`
 }
@@ -61,6 +68,7 @@ type store struct {
 	dir        string
 	layoutPath string
 	rootfsPath string
+	layersPath string
 	disksPath  string
 	u          Unpacker
 
@@ -114,6 +122,7 @@ func open(dir string, u Unpacker) (*Store, error) {
 		dir:        dir,
 		layoutPath: filepath.Join(dir, layoutName),
 		rootfsPath: filepath.Join(dir, rootfsName),
+		layersPath: filepath.Join(dir, layersName),
 		disksPath:  filepath.Join(dir, disksName),
 		u:          u,
 		recs:       map[string]*record{},
@@ -125,7 +134,7 @@ func open(dir string, u Unpacker) (*Store, error) {
 		diskBuilds: map[string]int{},
 		holds:      map[string]int{},
 	}
-	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath} {
+	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath, s.layersPath} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("templates: %w", err)
 		}
@@ -182,16 +191,29 @@ func (s *store) load() error {
 			continue
 		}
 		r.ID = h.Hex[:12]
+		if r.RootfsBytes == 0 && len(r.Parts) == 0 {
+			// An earlier version only had SizeBytes.
+			r.RootfsBytes = r.SizeBytes
+		}
 		r.RootfsDir = filepath.Join(s.rootfsPath, h.Hex)
 		if !isDir(r.RootfsDir) {
-			r.RootfsDir, r.SizeBytes = "", 0
+			r.RootfsDir, r.RootfsBytes = "", 0
 		}
+		s.checkParts(r)
+		r.sumSizes()
 		r.BaseDisk, r.BaseDiskBytes = "", 0
 		if p := s.diskPath(h.Hex); isDiskFile(p) {
 			r.BaseDisk, r.BaseDiskBytes = p, fileBytes(p)
 		}
-		if r.RootfsDir == "" && r.BaseDisk == "" && r.Kit == nil {
+		if !r.hasArtefact() && r.Kit == nil {
 			continue
+		}
+		if len(r.Layers) == 0 && r.hasArtefact() {
+			// An earlier version did not record the layers. Without them,
+			// other templates cannot use the root file system.
+			if descs, err := s.manifestLayers(h); err == nil {
+				r.Layers = descDigests(descs)
+			}
 		}
 		s.recs[r.Digest] = r
 	}
@@ -252,9 +274,7 @@ func (s *store) putLocked(r *record) *record {
 	}
 	old.PulledAt, old.Config = r.PulledAt, r.Config
 	old.MediaType, old.ManifestSize, old.Blobs = r.MediaType, r.ManifestSize, r.Blobs
-	if r.RootfsDir != "" {
-		old.RootfsDir, old.SizeBytes = r.RootfsDir, r.SizeBytes
-	}
+	old.addRootfs(r)
 	if r.BaseDisk != "" {
 		old.BaseDisk, old.BaseDiskBytes = r.BaseDisk, r.BaseDiskBytes
 	}
@@ -544,7 +564,11 @@ func (s *store) deleteUnused(ctx context.Context, digests []string, inUse func(s
 // When keep is set, a record for which keep returns true stays. s.blobMu
 // must be held for writing. It returns the freed bytes.
 //
-// It moves each root file system to the trash before the record leaves
+// A folder of a root file system stays while another record has it: the
+// templates share the folders of their lower layers, and the folder of a
+// base image can be the lowest one of an agent template.
+//
+// deleteLocked moves each folder to the trash before the record leaves
 // index.json. After a crash between the two steps, load drops the record
 // when it has no other artefact, and cleanStale removes the trash. In the
 // other order, a crash leaves a root file system that no record names, and
@@ -563,17 +587,35 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 		}
 		delete(s.recs, d)
 		gone = append(gone, r)
-		// The paths come from the digest, not from the record, so that
-		// the files go also when the record does not show them.
-		rootfs, _ := s.artefactPaths(r.Digest)
-		trash = append(trash, moveToTrash(rootfs))
 	}
 	if len(gone) == 0 {
 		s.mu.Unlock()
 		return 0, nil
 	}
+	usedTrees := s.usedTreesLocked()
+	for _, r := range gone {
+		// The path of the one folder comes from the digest, not from the
+		// record, so that it goes also when the record does not show it.
+		var trees []string
+		if h, err := v1.NewHash(r.Digest); err == nil && validHash(h) {
+			trees = append(trees, rootfsName+"/"+h.Hex)
+		}
+		for _, p := range r.Parts {
+			trees = append(trees, p.Path)
+		}
+		// The topmost folder first: after a crash, a folder never misses
+		// the folders below it.
+		for _, p := range slices.Backward(trees) {
+			if usedTrees[p] == 0 {
+				if t := moveToTrash(filepath.Join(s.dir, p)); t != "" {
+					trash = append(trash, t)
+				}
+			}
+		}
+	}
 	// The moves must be on the disk before the new index.
 	syncDir(s.rootfsPath)
+	syncDir(s.layersPath)
 	used := s.usedBlobsLocked()
 	err := s.saveLocked()
 	s.mu.Unlock()
@@ -583,15 +625,17 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 	if err != nil {
 		errs = append(errs, err)
 	}
-	for i, r := range gone {
-		size, rerr := s.removeRootfs(ctx, trash[i])
+	for _, dir := range trash {
+		size, rerr := s.removeRootfs(ctx, dir)
 		if rerr != nil {
 			errs = append(errs, rerr)
 		} else {
 			freed += size
 		}
+	}
+	for _, r := range gone {
 		_, disk := s.artefactPaths(r.Digest)
-		size, rerr = removeDisk(disk)
+		size, rerr := removeDisk(disk)
 		if rerr != nil {
 			errs = append(errs, rerr)
 		} else {
@@ -717,10 +761,11 @@ func (s *store) removeUnreferencedBlobs() int64 {
 	return freed
 }
 
-// removeStaleTrees removes unfinished and removed root file systems, and
-// stale base disks (removeStaleDisks). No pull may run.
+// removeStaleTrees removes unfinished and removed root file systems, the
+// folders of layers that no record has (removeStaleLayers), and stale base
+// disks (removeStaleDisks). No pull may run.
 func (s *store) removeStaleTrees(ctx context.Context) int64 {
-	freed := s.removeStaleDisks()
+	freed := s.removeStaleDisks() + s.removeStaleLayers(ctx)
 	entries, _ := os.ReadDir(s.rootfsPath)
 	for _, e := range entries {
 		n := e.Name()
@@ -756,8 +801,16 @@ func (s *store) cleanStale(ctx context.Context) {
 func (s *store) usage() int64 {
 	s.mu.Lock()
 	var total int64
+	// The templates share folders, so each folder counts one time.
+	seen := map[string]bool{}
 	for _, r := range s.recs {
-		total += r.SizeBytes + r.BaseDiskBytes
+		total += r.BaseDiskBytes
+		for _, p := range r.trees() {
+			if !seen[p.Path] {
+				seen[p.Path] = true
+				total += p.Bytes
+			}
+		}
 	}
 	s.mu.Unlock()
 	_ = filepath.WalkDir(s.layoutPath, func(p string, d fs.DirEntry, err error) error {
@@ -793,6 +846,7 @@ func (r *record) clone() *Template { return cloneTemplate(&r.Template) }
 func cloneTemplate(src *Template) *Template {
 	t := *src
 	t.Refs = slices.Clone(src.Refs)
+	t.RootfsDirs = slices.Clone(src.RootfsDirs)
 	t.Config.Env = slices.Clone(src.Config.Env)
 	t.Config.Entrypoint = slices.Clone(src.Config.Entrypoint)
 	t.Config.Cmd = slices.Clone(src.Config.Cmd)

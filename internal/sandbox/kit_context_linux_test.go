@@ -31,7 +31,7 @@ func TestReadImageSkillsFIFO(t *testing.T) {
 	}
 	done := make(chan map[string]map[string]bool, 1)
 	go func() {
-		done <- te.mi.readImageSkills("sb", rootfs, []spec.AgentSkillsCapability{
+		done <- te.mi.readImageSkills("sb", []string{rootfs}, []spec.AgentSkillsCapability{
 			skillsDest("/home/agent/fifo", "readonly"),
 			skillsDest("/home/agent/to-fifo", "readonly"),
 			skillsDest("/home/agent/skills", "readonly"),

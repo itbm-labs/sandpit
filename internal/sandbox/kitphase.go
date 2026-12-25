@@ -117,7 +117,7 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 	}
 	kr := &kitRun{m: m, e: e, sb: sb, state: st, comp: comp, tr: tr, opts: opts}
 	if tpl != nil {
-		kr.rootfs = tpl.RootfsDir
+		kr.rootfs = tpl.Rootfs()
 	}
 	return kr, nil
 }

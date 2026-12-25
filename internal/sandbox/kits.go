@@ -290,10 +290,10 @@ type kitRun struct {
 	comp  *kits.Composition
 	tr    *kits.Translation
 	opts  KitOptions
-	// rootfs is the unpacked root file system of the template on the
-	// host (templates.Template.RootfsDir), or "" when the backend uses a
-	// base disk.
-	rootfs string
+	// rootfs has the folders of the unpacked root file system of the
+	// template on the host (templates.Template.Rootfs). It is empty when
+	// the backend uses a base disk.
+	rootfs []string
 }
 
 // registeredHandler is a kitHandler with its types in full form.

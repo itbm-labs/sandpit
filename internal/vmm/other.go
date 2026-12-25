@@ -9,6 +9,7 @@ var errLinux = errors.New("this command needs Linux")
 func runGVisor([]string) int        { return fail(errLinux) }
 func runKrun([]string) int          { return fail(errLinux) }
 func runUnpack([]string) int        { return fail(errLinux) }
+func runUnpackStack([]string) int   { return fail(errLinux) }
 func runRemove([]string) int        { return fail(errLinux) }
 func runDiskUsage([]string) int     { return fail(errLinux) }
 func runExport([]string) int        { return fail(errLinux) }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func sample(dir string) *Config {
 		Hostname:   "claude-app",
 		RuntimeDir: filepath.Join(dir, "run/sb/0123456789ab"),
 		DataDir:    filepath.Join(dir, "data/sandboxes/0123456789ab"),
-		LowerDir:   filepath.Join(dir, "data/templates/rootfs/abc"),
+		LowerDirs:  []string{filepath.Join(dir, "data/templates/rootfs/abc"), filepath.Join(dir, "data/templates/layers/def")},
 		InitPath:   "/usr/lib/sandpit/sandpit-init",
 		Runsc:      Runsc{Path: "/usr/local/bin/runsc", Platform: "systrap", ExtraFlags: []string{"--debug"}},
 		Plan:       userns.Plan{Rootless: true, HostUID: 1000, HostGID: 1000, SubUID: userns.Range{Start: 100000, Count: 65536}, SubGID: userns.Range{Start: 100000, Count: 65536}},
@@ -71,8 +72,10 @@ func TestValidate(t *testing.T) {
 		{"upper-case id", func(c *Config) { c.SandboxID = "0123456789AB" }, "sandbox ID"},
 		{"hostname", func(c *Config) { c.Hostname = "" }, "host name"},
 		{"relative runtime", func(c *Config) { c.RuntimeDir = "run" }, "runtime_dir"},
-		{"unclean lower", func(c *Config) { c.LowerDir = "/a/../b" }, "lower_dir"},
-		{"comma", func(c *Config) { c.LowerDir = "/a,b" }, "comma"},
+		{"unclean lower", func(c *Config) { c.LowerDirs[1] = "/a/../b" }, "lower_dirs[1]"},
+		{"no lower", func(c *Config) { c.LowerDirs = nil }, "lower_dirs"},
+		{"many lowers", func(c *Config) { c.LowerDirs = slices.Repeat([]string{"/a"}, MaxLowerDirs+1) }, "lower_dirs"},
+		{"comma", func(c *Config) { c.LowerDirs[1] = "/a,b" }, "comma"},
 		{"colon in data", func(c *Config) { c.DataDir = "/a:b" }, "comma"},
 		{"platform", func(c *Config) { c.Runsc.Platform = "" }, "platform"},
 		{"mount source", func(c *Config) { c.Mounts[0].Source = "rel" }, "mounts[0].source"},

@@ -209,7 +209,7 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 
 	digest := h.String()
 	s.mu.Lock()
-	if r := s.recs[digest]; r != nil && (opts.NoRootfs || isDir(r.RootfsDir)) {
+	if r := s.recs[digest]; r != nil && (opts.NoRootfs || r.hasRootfs(opts.OneFolder)) {
 		var dangling []string
 		for _, n := range src.names() {
 			dangling = append(dangling, s.addRefLocked(r, n)...)
@@ -313,8 +313,9 @@ func (s *store) newRecord(ctx context.Context, h v1.Hash, mf *v1.Manifest, cfg *
 		MediaType: string(types.OCIManifestSchema1),
 		Blobs:     []string{h.String(), mf.Config.Digest.String()},
 	}
-	for _, l := range mf.Layers {
-		if d := l.Digest.String(); !slices.Contains(r.Blobs, d) {
+	r.Layers = descDigests(mf.Layers)
+	for _, d := range r.Layers {
+		if !slices.Contains(r.Blobs, d) {
 			r.Blobs = append(r.Blobs, d)
 		}
 	}
@@ -323,17 +324,20 @@ func (s *store) newRecord(ctx context.Context, h v1.Hash, mf *v1.Manifest, cfg *
 		if r.BaseDisk, r.BaseDiskBytes, err = s.buildDisk(ctx, h, mf.Layers, opts.Disk, emit); err != nil {
 			return nil, err
 		}
-	} else {
-		r.RootfsDir = filepath.Join(s.rootfsPath, h.Hex)
-		if !isDir(r.RootfsDir) {
-			if err := s.unpack(ctx, mf.Layers, r.RootfsDir, emit); err != nil {
-				return nil, err
-			}
-		}
-		r.SizeBytes = diskUsage(r.RootfsDir)
+	} else if err := s.makeRootfs(ctx, r, h, mf.Layers, opts.OneFolder, emit); err != nil {
+		return nil, err
 	}
 	r.PulledAt = time.Now().UTC()
 	return r, nil
+}
+
+// descDigests returns the digests of the layers, in order.
+func descDigests(layers []v1.Descriptor) []string {
+	out := make([]string, len(layers))
+	for i, l := range layers {
+		out[i] = l.Digest.String()
+	}
+	return out
 }
 
 // dropDangling removes templates that lost their last reference, when no
@@ -518,6 +522,10 @@ func (s *store) unpack(ctx context.Context, layers []v1.Descriptor, rootfs strin
 			_ = s.removeTree(context.WithoutCancel(ctx), tmp)
 		}
 	}()
+	// The umask of the daemon must not change the root folder.
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return err
+	}
 	paths := make([]string, 0, len(layers))
 	for _, l := range layers {
 		p, err := s.blobPath(l.Digest)
@@ -529,11 +537,7 @@ func (s *store) unpack(ctx context.Context, layers []v1.Descriptor, rootfs strin
 	// One call for all layers: the limits of the unpacker (size and
 	// number of entries) are for one call, so they apply to the image,
 	// not to each layer.
-	if len(layers) == 1 {
-		emit("unpacking 1 layer")
-	} else {
-		emit(fmt.Sprintf("unpacking %d layers", len(layers)))
-	}
+	emit("unpacking " + layerCount(len(layers)))
 	if err := s.u.UnpackLayers(ctx, paths, tmp); err != nil {
 		return fmt.Errorf("unpack: %w", err)
 	}

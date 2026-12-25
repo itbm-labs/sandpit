@@ -139,8 +139,9 @@ type Config struct {
 	RuntimeDir string `json:"runtime_dir"`
 	// DataDir is <data>/sandboxes/<id>.
 	DataDir string `json:"data_dir"`
-	// LowerDir is the template root file system, the lower overlay layer.
-	LowerDir string `json:"lower_dir"`
+	// LowerDirs are the folders of the template root file system, the lower
+	// overlay layers. The lowest folder comes first.
+	LowerDirs []string `json:"lower_dirs"`
 	// InitPath is the host sandpit-init binary.
 	InitPath string `json:"init_path"`
 	Runsc    Runsc  `json:"runsc"`
@@ -260,15 +261,23 @@ func (c *Config) validateGVisor() error {
 		return fmt.Errorf("bad host name %q", c.Hostname)
 	}
 	for _, p := range []struct{ what, path string }{
-		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir}, {"lower_dir", c.LowerDir},
+		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir},
 		{"init_path", c.InitPath}, {"runsc.path", c.Runsc.Path},
 	} {
 		if err := absClean(p.what, p.path); err != nil {
 			return err
 		}
 	}
+	if len(c.LowerDirs) == 0 || len(c.LowerDirs) > MaxLowerDirs {
+		return fmt.Errorf("lower_dirs has %d folders; the limit is 1 to %d", len(c.LowerDirs), MaxLowerDirs)
+	}
+	for i, p := range c.LowerDirs {
+		if err := absClean(fmt.Sprintf("lower_dirs[%d]", i), p); err != nil {
+			return err
+		}
+	}
 	// The overlay mount options cannot carry these characters.
-	for _, p := range []string{c.LowerDir, c.DataDir} {
+	for _, p := range append([]string{c.DataDir}, c.LowerDirs...) {
 		if strings.ContainsAny(p, ",:\\") {
 			return fmt.Errorf("the path %q has a comma, a colon or a backslash; overlayfs cannot use it", p)
 		}

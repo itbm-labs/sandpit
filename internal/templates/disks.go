@@ -55,10 +55,14 @@ func (o PullOptions) key() string {
 		pin = "\x00" + o.Digest
 	}
 	switch {
+	case o.Disk == nil && o.OneFolder:
+		return pin + "\x00folder"
 	case o.Disk == nil:
 		return pin
 	case o.NoRootfs:
 		return pin + "\x00disk"
+	case o.OneFolder:
+		return pin + "\x00folder+disk"
 	default:
 		return pin + "\x00rootfs+disk"
 	}
@@ -317,8 +321,9 @@ func diskSize(layers []Layer) (int64, error) {
 }
 
 // ensureRootfs returns the template of key with its unpacked root file
-// system. It unpacks the blobs of the store when the template has none.
-func (s *store) ensureRootfs(ctx context.Context, key string, progress func(string)) (*Template, error) {
+// system, with one as one folder. It unpacks the blobs of the store when
+// the template has none.
+func (s *store) ensureRootfs(ctx context.Context, key string, one bool, progress func(string)) (*Template, error) {
 	if progress == nil {
 		progress = func(string) {}
 	}
@@ -327,7 +332,7 @@ func (s *store) ensureRootfs(ctx context.Context, key string, progress func(stri
 		return nil, err
 	}
 	defer release()
-	if isDir(t.RootfsDir) {
+	if t.hasRootfs(one) {
 		return t, nil
 	}
 	d := t.Digest
@@ -348,7 +353,7 @@ func (s *store) ensureRootfs(ctx context.Context, key string, progress func(stri
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, key)
 	}
-	if isDir(r.RootfsDir) {
+	if r.hasRootfs(one) {
 		t := r.clone()
 		s.mu.Unlock()
 		return t, nil
@@ -366,13 +371,10 @@ func (s *store) ensureRootfs(ctx context.Context, key string, progress func(stri
 	if err != nil {
 		return nil, fmt.Errorf("the root file system of template %s: %w", t.ID, err)
 	}
-	rootfs := filepath.Join(s.rootfsPath, h.Hex)
-	if !isDir(rootfs) {
-		if err := s.unpack(ctx, descs, rootfs, progress); err != nil {
-			return nil, fmt.Errorf("template %s: %w", t.ID, err)
-		}
+	made := &record{Layers: descDigests(descs)}
+	if err := s.makeRootfs(ctx, made, h, descs, one, progress); err != nil {
+		return nil, fmt.Errorf("template %s: %w", t.ID, err)
 	}
-	size := diskUsage(rootfs)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -380,7 +382,7 @@ func (s *store) ensureRootfs(ctx context.Context, key string, progress func(stri
 	if r == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, key)
 	}
-	r.RootfsDir, r.SizeBytes = rootfs, size
+	r.addRootfs(made)
 	if err := s.saveLocked(); err != nil {
 		return nil, err
 	}
