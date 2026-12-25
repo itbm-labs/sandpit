@@ -166,7 +166,7 @@ func (s *Store) ForSandbox(sandbox, agent string) []Server {
 }
 
 // Put adds a definition, or replaces the definition with the same scope and
-// name. It checks the definition with Validate and changes it to its
+// name. It checks the definition with ValidateNew and changes it to its
 // normal form. Put sets Approved with the rules of the package
 // documentation, and sets CreatedAt when it adds the definition. It does
 // not read these two fields of srv. Put returns the definition as the
@@ -174,7 +174,7 @@ func (s *Store) ForSandbox(sandbox, agent string) []Server {
 // does not change the file.
 func (s *Store) Put(srv Server) (Server, error) {
 	srv = normalise(srv)
-	if err := Validate(srv); err != nil {
+	if err := ValidateNew(srv); err != nil {
 		return Server{}, err
 	}
 	var out Server

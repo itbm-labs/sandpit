@@ -338,7 +338,8 @@ The server never gets the placeholder or the value.
 
 ### OAuth logins
 
-A remote server with `--oauth` uses an OAuth login on the host.
+A remote server with `--oauth` uses an OAuth login on the host. The URL of
+the server must start with `https://`.
 
 1. Add the server:
 

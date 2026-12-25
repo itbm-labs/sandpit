@@ -357,7 +357,7 @@ func (s *Service) Get(scope, name string) (mcpdef.Server, error) {
 // An error of the definition wraps mcpdef.ErrInvalid, and a full scope or
 // file wraps mcpdef.ErrLimit. An error of the file is a *FileError.
 func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
-	if err := mcpdef.Validate(srv); err != nil {
+	if err := mcpdef.ValidateNew(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
 	if err := s.checkNames(srv); err != nil {

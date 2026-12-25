@@ -862,7 +862,7 @@ var mcpMessage = strings.NewReplacer("network_allow", "network.allow", "tools_al
 	"a remote server (http or sse)", "a server with a url")
 
 // mcpServer checks one MCP server of the file. The checks of the file come
-// first, with the keys of the file. Then mcpdef.Validate checks the
+// first, with the keys of the file. Then mcpdef.ValidateNew checks the
 // definition with the rules of the daemon.
 func (v *validator) mcpServer(m *MCPServer, field string) {
 	before := len(v.errs)
@@ -918,7 +918,7 @@ func (v *validator) mcpServer(m *MCPServer, field string) {
 	if len(v.errs) > before {
 		return
 	}
-	err := mcpdef.Validate(m.def())
+	err := mcpdef.ValidateNew(m.def())
 	var fe *mcpdef.FieldError
 	if err == nil || !errors.As(err, &fe) {
 		return
