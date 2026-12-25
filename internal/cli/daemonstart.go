@@ -195,7 +195,7 @@ func needsDaemon(cmd *cobra.Command) bool {
 		top = top.Parent()
 	}
 	switch top.Name() {
-	case "daemon", "doctor", "version", "help", "completion", "uninstall", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+	case "daemon", "settings", "doctor", "version", "help", "completion", "uninstall", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return false
 	case "reset":
 		all, err := cmd.Flags().GetBool("all")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"strings"
@@ -98,7 +99,7 @@ func TestDNS(t *testing.T) {
 	})
 
 	t.Run("aaaa", func(t *testing.T) {
-		for _, qt := range []uint16{dns.TypeAAAA, dns.TypeTXT, dns.TypeMX} {
+		for _, qt := range []uint16{dns.TypeAAAA, dns.TypeHTTPS, dns.TypeSVCB, dns.TypeNS} {
 			ans := h.query(question("allowed.example", qt), "udp")
 			if ans.Rcode != dns.RcodeSuccess || len(ans.Answer) != 0 {
 				t.Fatalf("type %d: %v", qt, ans)
@@ -264,6 +265,16 @@ func FuzzDNS(f *testing.F) {
 		b, _ := m.Pack()
 		f.Add(b, true)
 	}
+	for _, m := range []*dns.Msg{
+		question("_db._tcp.allowed.example", dns.TypeSRV),
+		question("allowed.example", dns.TypeTXT),
+		question("allowed.example", dns.TypeMX),
+		question("allowed.example", dns.TypeCNAME),
+		question("allowed.example", dns.TypeHTTPS),
+	} {
+		b, _ := m.Pack()
+		f.Add(b, false)
+	}
 	q := question("allowed.example", dns.TypeA)
 	q.SetEdns0(4096, true)
 	b, _ := q.Pack()
@@ -289,9 +300,12 @@ func FuzzDNS(f *testing.F) {
 			t.Fatalf("UDP answer of %d bytes", len(ans))
 		}
 		for _, rr := range m.Answer {
+			if rr.Header().Rrtype != m.Question[0].Qtype {
+				t.Fatalf("answer record %v for %v", rr, m.Question[0])
+			}
 			a, ok := rr.(*dns.A)
 			if !ok {
-				t.Fatalf("answer record %T", rr)
+				continue
 			}
 			ip, _ := netip.AddrFromSlice(a.A)
 			ip = ip.Unmap()
@@ -317,6 +331,10 @@ func newFuzzGateway(f *testing.F) *gw {
 	res := &fakeResolver{m: map[string][]netip.Addr{}}
 	res.set("allowed.example", ipAllowed)
 	res.set("mixed.example", "127.0.0.1", "34.100.0.30")
+	res.srv = map[string][]*net.SRV{"_db._tcp.allowed.example.": {{Target: "allowed.example.", Port: 27017}}}
+	res.txt = map[string][]string{"allowed.example.": {"v=1", "\\\x00"}}
+	res.mx = map[string][]*net.MX{"allowed.example.": {{Host: "mail.allowed.example.", Pref: 10}}}
+	res.cname = map[string]string{"allowed.example.": "other.example."}
 	g, err := New(Options{Policy: e, Resolver: res})
 	if err != nil {
 		f.Fatal(err)

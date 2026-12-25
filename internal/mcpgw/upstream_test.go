@@ -900,7 +900,7 @@ func TestHTTPUpstreamCustomBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cs.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "mcptok", Host: testMCPHost,
+	if _, err := cs.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "mcptok", Hosts: []string{testMCPHost}, Places: credentials.CustomPlaces(),
 		Env: []string{"MCPTOK"}, Prefix: credentials.DefaultCustomPrefix}); err != nil {
 		t.Fatal(err)
 	}

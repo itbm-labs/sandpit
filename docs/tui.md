@@ -172,6 +172,10 @@ The Approvals tab shows the requests that wait for an answer.
 | `s` | Allow the request for its sandbox. |
 | `A` | Allow the request always. The dashboard shows the warning and asks first. |
 | `d` | Deny the request. |
+| `t` | Turn approvals on or off. The dashboard asks first. |
+
+When approvals are off, the tab says so. No request comes then, and the
+policy blocks each connection that no rule allows.
 
 These rules apply:
 
@@ -192,6 +196,7 @@ show at the end.
 
 | Key | What it does |
 | --- | --- |
+| `Enter` | Show or hide the details of the selected record: all its fields, the full reason, and the command that allows the group of the host. |
 | `a` | Allow the host and port of the selected record for its sandbox. |
 | `A` | Allow the host and port for all the sandboxes. |
 | `d` | Deny the host and port for its sandbox. |
@@ -209,7 +214,8 @@ numeric name or the gateway name does not give a rule.
 The Secrets tab shows the name, the scope, the kind, the store, the time of
 the last change and the hosts of each secret. The kind is `service`,
 `custom` or `oauth`. Under the list, the tab shows the details of the
-selected secret. The dashboard never shows the value of a secret.
+selected secret. When a secret does not work, `Problem` tells the cause and
+what to do. The dashboard never shows the value of a secret.
 
 | Key | What it does |
 | --- | --- |
@@ -221,8 +227,9 @@ selected secret. The dashboard never shows the value of a secret.
 
 1. In the Secrets tab, press `n`.
 2. Type the name of the secret, for example `anthropic`. Press `Enter`.
-3. Type the scope: `global` for all the sandboxes, or the name of one
-   sandbox. Press `Enter`.
+3. Type the scope: `global` for all the sandboxes, the name of one
+   sandbox, or `account_NAME` for an
+   [account](credentials.md#accounts). Press `Enter`.
 4. Paste or type the value. Press `Enter` to send it.
 
 The name must be a credential service or a custom secret that exists. To

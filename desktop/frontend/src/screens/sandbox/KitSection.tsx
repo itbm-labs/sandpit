@@ -32,10 +32,9 @@ function KitDetails({ sandbox, summary }: { sandbox: api.Sandbox; summary: api.S
     <section className="settings-section" aria-labelledby="kits-title" data-testid="kits-section">
       <h2 id="kits-title">Kits</h2>
       <p className="muted">
-        The kits add tools and permissions to this sandbox. Manage the kits and the grants on the <a href={href("/templates/kits")}>Kits</a> tab of the
-        Templates screen.
+        The kits add tools and permissions to this sandbox. Manage the kits and the grants on the <a href={href("/kits")}>Kits</a> screen.
       </p>
-      <dl className="details">
+      <dl className="details boxed">
         <dt>Kits</dt>
         <dd data-testid="sandbox-kit-refs">
           <ul className="plain-list mono">

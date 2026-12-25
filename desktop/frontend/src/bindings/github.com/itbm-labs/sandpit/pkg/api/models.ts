@@ -57,7 +57,8 @@ export interface Approval {
      * request to `mcp.sandpit.internal:8811` itself gets no record. A
      * refused one has the path type `tcp` or `forward`. `host-port` is a
      * connection from a guest port to a host port of a kit
-     * (`host-port@1`).
+     * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+     * `icmp` is dropped ICMP echo requests (`ping`).
      */
     "path_type"?: PathType | null;
 
@@ -251,9 +252,12 @@ export interface CloneInfo {
 
 /**
  * CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
- * with the value only in requests to `host`, in headers, in the query
- * and in the body. The placeholder in a request to another host is a
- * credential misuse, and the daemon blocks the request.
+ * with the value only in requests to `hosts`, and only in `places`. The
+ * placeholder in a request to another host is a credential misuse, and
+ * the daemon blocks the request. It also blocks a request to a host of
+ * the secret with the placeholder in another place.
+ * 
+ * Give `hosts`, or `host` for one host.
  */
 export interface CustomSecretSpec {
     /**
@@ -262,11 +266,29 @@ export interface CustomSecretSpec {
     "env"?: string[] | null;
 
     /**
-     * Host The one host that gets the value, for example `api.stripe.com`.
-     * Use a host name or an IP address, with an optional `:port`. Do
-     * not use `*` or `**`.
+     * Host One host that gets the value, as an item of `hosts`.
      */
-    "host": string;
+    "host"?: string | null;
+
+    /**
+     * Hosts The hosts that get the value, for example `api.stripe.com`. Use a
+     * host name or an IP address, with an optional `:port`.
+     * `*.example.com` is for the names with one more label, for
+     * example `api.example.com`. `**.example.com` is for all names
+     * below `example.com`. A wildcard is not for `example.com` itself:
+     * add that host too. The wildcard is the first label only, and the
+     * domain after it must belong to one owner: `*.com` and
+     * `*.github.io` are not valid.
+     */
+    "hosts"?: string[] | null;
+
+    /**
+     * Places The places of a request where the daemon replaces the placeholder.
+     * The default for a new definition is `header` only. A server can
+     * show the query and the body to other people, for example in a log
+     * or in a web page, so add them only when the service needs them.
+     */
+    "places"?: SecretPlace[] | null;
 
     /**
      * Prefix The start of the placeholder, for tools that check the format of a key. The default is `sandpit-cs-`.
@@ -359,6 +381,17 @@ export interface DiskUsage {
 export interface DisplaySize {
     "height": number;
     "width": number;
+}
+
+/**
+ * Download The download of the layers of a template image. An operation has it
+ * only while it downloads layers. The layers that the host has already
+ * do not count. The `operation` events never have it: poll the
+ * operation.
+ */
+export interface Download {
+    "done_bytes": number;
+    "total_bytes": number;
 }
 
 /**
@@ -575,6 +608,24 @@ export interface GetPolicyLogParams {
     "sandbox"?: string | null;
     "decision"?: GetPolicyLogParamsDecision | null;
     "since"?: string | null;
+
+    /**
+     * Host Show only the records of this host. The value is a host pattern
+     * as in a rule, for example `*.example.com` or `example.com:443`,
+     * or an IP address or range. The value `*` gives the summary
+     * records for more than one host.
+     */
+    "host"?: string | null;
+
+    /**
+     * Rule Show only the records of the rule with this ID, for example `preset:default-deny`.
+     */
+    "rule"?: string | null;
+
+    /**
+     * Limit The largest number of records. The value 0 means the default. A
+     * value above 10000 counts as 10000.
+     */
     "limit"?: number | null;
 }
 
@@ -1052,13 +1103,27 @@ export interface NetworkLogInfo {
 }
 
 /**
- * NetworkRecord defines model for NetworkRecord.
+ * NetworkRecord A decision about a connection, a request or a DNS query. For a sandbox
+ * that makes the same denied connection again and again, the log has the
+ * first records of each minute, and then one summary record with
+ * `count`. A summary record has `ip`, `method`, `path` and `status`
+ * only when they are the same in all the records that it stands for.
  */
 export interface NetworkRecord {
     "bytes_received"?: number | null;
     "bytes_sent"?: number | null;
+
+    /**
+     * Count The number of records that this summary record stands for. A record
+     * with no `count` is one decision.
+     */
+    "count"?: number | null;
     "decision": NetworkRecordDecision;
     "duration_ms"?: number | null;
+
+    /**
+     * Host The host name. `*` in a summary record for more than one host.
+     */
     "host": string;
     "ip"?: string | null;
 
@@ -1093,13 +1158,19 @@ export interface NetworkRecord {
      * request to `mcp.sandpit.internal:8811` itself gets no record. A
      * refused one has the path type `tcp` or `forward`. `host-port` is a
      * connection from a guest port to a host port of a kit
-     * (`host-port@1`).
+     * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+     * `icmp` is dropped ICMP echo requests (`ping`).
      */
     "path_type": PathType;
     "port": number;
     "reason"?: string | null;
     "rule_id": string;
     "sandbox": string;
+
+    /**
+     * Since The time of the first record that a summary record stands for.
+     */
+    "since"?: string | null;
     "status"?: number | null;
     "time": string;
 }
@@ -1125,6 +1196,14 @@ export enum NetworkRecordDecision {
  */
 export interface Operation {
     "created_at": string;
+
+    /**
+     * Download The download of the layers of a template image. An operation has it
+     * only while it downloads layers. The layers that the host has already
+     * do not count. The `operation` events never have it: poll the
+     * operation.
+     */
+    "download"?: Download | null;
     "error"?: Error | null;
     "finished_at": string | null;
     "id": string;
@@ -1135,6 +1214,14 @@ export interface Operation {
      */
     "login"?: SecretLogin | null;
     "progress"?: string | null;
+
+    /**
+     * Reused Only for `sandbox.create`. `true`: the sandbox existed before the
+     * request, and the operation made no new one. `false`: the
+     * operation makes the sandbox. A daemon of an older version does
+     * not send it.
+     */
+    "reused"?: boolean | null;
     "sandbox"?: Sandbox | null;
     "state": OperationState;
 
@@ -1383,7 +1470,8 @@ export enum OrgSwitch {
  * request to `mcp.sandpit.internal:8811` itself gets no record. A
  * refused one has the path type `tcp` or `forward`. `host-port` is a
  * connection from a guest port to a host port of a kit
- * (`host-port@1`).
+ * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+ * `icmp` is dropped ICMP echo requests (`ping`).
  */
 export enum PathType {
     /**
@@ -1397,11 +1485,13 @@ export enum PathType {
     PathTypeDns = "dns",
     PathTypeForward = "forward",
     PathTypeHostPort = "host-port",
+    PathTypeIcmp = "icmp",
     PathTypeIntercepted = "intercepted",
     PathTypeMcp = "mcp",
     PathTypeMirror = "mirror",
     PathTypeTcp = "tcp",
     PathTypeTransparent = "transparent",
+    PathTypeUdp = "udp",
 };
 
 /**
@@ -1481,8 +1571,31 @@ export enum PolicyCheckResultDecision {
  */
 export interface PolicyRule {
     "decision": RuleDecision;
+
+    /**
+     * Existed True in the answer of `POST /v1/policy/rules` when the policy had
+     * the same rule already. The daemon then adds no second rule.
+     */
+    "existed"?: boolean | null;
+
+    /**
+     * Groups The names of the groups. Set only for the kind `group`.
+     */
+    "groups"?: string[] | null;
+
+    /**
+     * Hosts The host patterns. For the kind `group`, these are all hosts of
+     * the groups. A group can allow only some downloads from a host:
+     * see `downloads` of `GET /v1/policy/groups`.
+     */
     "hosts": string[] | null;
     "id": string;
+
+    /**
+     * Kind `network` allows or denies connections to hosts. `http` narrows an
+     * allowed host to some methods and paths. `group` allows the hosts of
+     * groups (see `GET /v1/policy/groups`).
+     */
     "kind": RuleKind;
 
     /**
@@ -1511,6 +1624,13 @@ export interface PolicyRule {
      * sandbox.
      */
     "source": PolicyRuleSource;
+
+    /**
+     * Warnings The reasons why the rule has no effect now, or not the effect
+     * that the user expects. Only the answer of
+     * `POST /v1/policy/rules` has them.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -1518,7 +1638,23 @@ export interface PolicyRule {
  */
 export interface PolicyRuleCreate {
     "decision": RuleDecision;
+
+    /**
+     * Groups The names of groups, for the kind `group`.
+     */
+    "groups"?: string[] | null;
+
+    /**
+     * Hosts The host patterns. The kinds `network` and `http` need at least
+     * one. For the kind `group`, send an empty list.
+     */
     "hosts": string[] | null;
+
+    /**
+     * Kind `network` allows or denies connections to hosts. `http` narrows an
+     * allowed host to some methods and paths. `group` allows the hosts of
+     * groups (see `GET /v1/policy/groups`).
+     */
     "kind": RuleKind;
     "methods"?: string[] | null;
     "paths"?: string[] | null;
@@ -1804,6 +1940,13 @@ export interface ReviewApply {
      * DryRun Check the changes and tell what the daemon would do. Write nothing.
      */
     "dry_run"?: boolean | null;
+
+    /**
+     * Expect The changes that you saw, with their digests. When `expect` has
+     * an item for a folder of `paths`, give an item for each change in
+     * the folder: a change with no item is then in conflict, and
+     * `overwrite` does not apply it.
+     */
     "expect"?: ReviewExpect[] | null;
 
     /**
@@ -2033,6 +2176,13 @@ export interface ReviewInfo {
     "checked_at"?: string | null;
 
     /**
+     * Files The number of the changes in `pending` without the folders that
+     * only hold other changes. A new folder with nothing in it counts.
+     * An older daemon does not send it.
+     */
+    "files"?: number | null;
+
+    /**
      * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
      */
     "pending": number;
@@ -2119,7 +2269,9 @@ export enum RuleDecision {
 };
 
 /**
- * RuleKind defines model for RuleKind.
+ * RuleKind `network` allows or denies connections to hosts. `http` narrows an
+ * allowed host to some methods and paths. `group` allows the hosts of
+ * groups (see `GET /v1/policy/groups`).
  */
 export enum RuleKind {
     /**
@@ -2130,6 +2282,7 @@ export enum RuleKind {
     /**
      * Defines values for RuleKind.
      */
+    Group = "group",
     Http = "http",
     Network = "network",
 };
@@ -2249,6 +2402,11 @@ export interface SSHSignRequest {
  * Sandbox defines model for Sandbox.
  */
 export interface Sandbox {
+    /**
+     * Accounts The accounts of the sandbox: the name of the account of each
+     * credential service that does not use the global secret.
+     */
+    "accounts"?: { [_ in string]?: string } | null;
     "agent": string;
     "agent_session"?: AgentSession | null;
 
@@ -2493,6 +2651,16 @@ export interface Sandbox {
  * SandboxCreate defines model for SandboxCreate.
  */
 export interface SandboxCreate {
+    /**
+     * Accounts The accounts of the sandbox: the key is a credential service, and
+     * the value is the name of an account. The sandbox then uses the
+     * secret of the scope `account_<name>` for the service, and never
+     * the global secret. A secret of the scope of the sandbox still
+     * comes first. The secret must exist. The accounts are fixed at
+     * create.
+     */
+    "accounts"?: { [_ in string]?: string } | null;
+
     /**
      * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
      */
@@ -2872,13 +3040,36 @@ export interface Secret {
      * Oauth The OAuth record of a secret. The tokens stay on the host, and no field has a token.
      */
     "oauth"?: SecretOAuth | null;
+
+    /**
+     * Places The places of a request where the value of a custom secret goes. Set only for a custom secret.
+     */
+    "places"?: SecretPlace[] | null;
+
+    /**
+     * Scope `global`: the secret is for all sandboxes. The name of a sandbox:
+     * the secret is only for that sandbox. `account_<name>`: the secret
+     * is only for the sandboxes that use the account (see
+     * `SandboxCreate.accounts`).
+     */
     "scope": string;
+
+    /**
+     * Status What the daemon knows about the value of a secret. It is not set when
+     * the daemon knows nothing. The daemon keeps it in memory only.
+     */
+    "status"?: SecretStatus | null;
 
     /**
      * Store `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows. `helper:<name>` for a secret that a credential helper gives.
      */
     "store"?: string | null;
     "updated_at"?: string | null;
+
+    /**
+     * Warnings Problems of the new value, for example a value that looks like the key of another service. Only the answer to a change has them.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -3053,6 +3244,75 @@ export enum SecretOAuthOrigin {
      */
     SecretOAuthOriginHost = "host",
     SecretOAuthOriginSandbox = "sandbox",
+};
+
+/**
+ * SecretPlace A place of a request where the daemon replaces the placeholder of a custom secret: the values of the `header` fields, the `query` of the URL, or the `body`.
+ */
+export enum SecretPlace {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SecretPlace.
+     */
+    SecretPlaceBody = "body",
+    SecretPlaceHeader = "header",
+    SecretPlaceQuery = "query",
+};
+
+/**
+ * SecretStatus What the daemon knows about the value of a secret. It is not set when
+ * the daemon knows nothing. The daemon keeps it in memory only.
+ */
+export interface SecretStatus {
+    /**
+     * Hint What the user can do.
+     */
+    "hint"?: string | null;
+
+    /**
+     * Host The host that refused the value. The name can come from a sandbox.
+     */
+    "host"?: string | null;
+    "http_status"?: number | null;
+    "message": string;
+
+    /**
+     * Sandbox The sandbox that sent the refused request.
+     */
+    "sandbox"?: string | null;
+
+    /**
+     * State `ok`: the credential helper gave the value, or a server accepted
+     * it in a check. `rejected`: a server refused the value, for example
+     * with HTTP 401. `helper_failed`: the credential helper did not give
+     * the value, so requests to the hosts of the secret fail.
+     */
+    "state": SecretStatusState;
+    "time"?: string | null;
+}
+
+/**
+ * SecretStatusState `ok`: the credential helper gave the value, or a server accepted
+ * it in a check. `rejected`: a server refused the value, for example
+ * with HTTP 401. `helper_failed`: the credential helper did not give
+ * the value, so requests to the hosts of the secret fail.
+ */
+export enum SecretStatusState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SecretStatusState.
+     */
+    SecretStateHelperFailed = "helper_failed",
+    SecretStateOk = "ok",
+    SecretStateRejected = "rejected",
 };
 
 /**

@@ -11,7 +11,7 @@ import SecretsScreen from "./index.tsx";
 import { HelperValueBlock } from "./model.ts";
 
 function renderScreen() {
-  return render(<SecretsScreen params={{}} path="/secrets" />);
+  return render(<SecretsScreen />);
 }
 
 async function loaded(): Promise<void> {
@@ -45,7 +45,7 @@ describe("Use a credential helper", () => {
   it("links a service to a key of the first helper", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Use a credential helper for github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Use a helper for github" }));
     const dialog = screen.getByTestId("helper-dialog");
     expect(within(dialog).getByTestId("helper-target").textContent).toContain("github");
     expect(within(dialog).queryByTestId("helper-secret")).toBeNull();
@@ -59,7 +59,7 @@ describe("Use a credential helper", () => {
     ]);
     expect(screen.getByTestId("secrets-note").textContent).toContain("The secret github now gets its value from the helper 1password. Scope: All sandboxes.");
     await waitFor(() => expect(within(serviceRow("github")).getByTestId("helper-badge").textContent).toContain("1password"));
-    const set = within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }) as HTMLButtonElement;
+    const set = within(serviceRow("github")).getByRole("button", { name: "Set key of github" }) as HTMLButtonElement;
     expect(set.disabled).toBe(true);
     expect(set.title).toBe(HelperValueBlock);
   });
@@ -98,7 +98,7 @@ describe("Use a credential helper", () => {
   it("links a custom secret that exists", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(customRow("internal-api")).getByRole("button", { name: "Use a credential helper for internal-api" }));
+    fireEvent.click(within(customRow("internal-api")).getByRole("button", { name: "Use a helper for internal-api" }));
     const dialog = screen.getByTestId("helper-dialog");
     await helpersLoaded(dialog, ["1password", "pass", "vault"]);
     // The scope of the secret is fixed.
@@ -113,7 +113,7 @@ describe("Use a credential helper", () => {
   it("tells when a helper cannot list its keys", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("anthropic")).getByRole("button", { name: "Use a credential helper for anthropic" }));
+    fireEvent.click(within(serviceRow("anthropic")).getByRole("button", { name: "Use a helper for anthropic" }));
     const dialog = screen.getByTestId("helper-dialog");
     await helpersLoaded(dialog, ["1password", "pass", "vault"]);
     fireEvent.click(within(dialog).getByTestId("helper-list-keys"));
@@ -127,7 +127,7 @@ describe("Use a credential helper", () => {
   it("checks the key and the cache time before it sends", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Use a credential helper for github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Use a helper for github" }));
     const dialog = screen.getByTestId("helper-dialog");
     await helpersLoaded(dialog, ["1password", "pass", "vault"]);
     fireEvent.click(within(dialog).getByTestId("helper-save"));
@@ -144,7 +144,7 @@ describe("Use a credential helper", () => {
   it("shows the error of the daemon", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Use a credential helper for github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Use a helper for github" }));
     const dialog = screen.getByTestId("helper-dialog");
     await helpersLoaded(dialog, ["1password", "pass", "vault"]);
     // The helper went away after the dialog listed it.
@@ -189,7 +189,7 @@ describe("Use a credential helper", () => {
     renderScreen();
     await loaded();
     expect(serviceRow("github").dataset.state).toBe("set");
-    expect((within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(serviceRow("github")).getByRole("button", { name: "Set key of github" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Remove the secret of github" }));
     const confirm = screen.getByTestId("confirm-dialog");
     expect(confirm.textContent).toContain("This removes the link to the credential helper. The value in the helper stays.");

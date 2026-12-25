@@ -466,11 +466,11 @@ export interface paths {
         /**
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
-         *     cancelled: `sandbox.create`, `secret.login`, `template.save`,
-         *     `template.import`, `sandbox.import`, `kit.pull` and `mcp.login`. The
-         *     operation then ends in the state `failed`, with the error code
-         *     `conflict` and the message "the operation was cancelled". An
-         *     operation of another kind, or an operation that has ended, gives
+         *     cancelled: `sandbox.create`, `secret.login`, `template.pull`,
+         *     `template.save`, `template.import`, `sandbox.import`, `kit.pull` and
+         *     `mcp.login`. The operation then ends in the state `failed`, with the
+         *     error code `conflict` and the message "the operation was cancelled".
+         *     An operation of another kind, or an operation that has ended, gives
          *     `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
          *     a token needs the scope `admin`.
          *
@@ -552,6 +552,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/policy/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the groups of hosts of common tools.
+         * @description A rule with the kind `group` allows the hosts of its groups. The
+         *     groups are part of the daemon, so a new version can change the hosts
+         *     of a group.
+         */
+        get: operations["listPolicyGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policy/check": {
         parameters: {
             query?: never;
@@ -586,6 +608,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/policy/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the open connections of the sandboxes, oldest first.
+         * @description The policy log has an allowed connection only after its end. This
+         *     list has the connections and the HTTP requests that the gateway
+         *     allowed and that did not end yet. For a TLS connection that the
+         *     gateway decrypts, it has the connection and each request that runs.
+         *     It does not have the connections of `host-port@1` and of published
+         *     ports. For each sandbox, it has at most 1000 connections, the oldest
+         *     ones.
+         */
+        get: operations["listPolicyConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/secrets": {
         parameters: {
             query?: never;
@@ -608,7 +656,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
@@ -621,9 +669,10 @@ export interface paths {
          * @description For a built-in service, send only `value`.
          *
          *     For a custom secret, send `custom` with the value. `custom` sets the
-         *     one host that gets the value, and the guest variables that hold the
-         *     placeholder. A PUT with `custom` makes the definition or replaces it.
-         *     The value of a custom secret must have at least 8 bytes.
+         *     hosts that get the value, the places of a request where the value
+         *     goes, and the guest variables that hold the placeholder. A PUT with
+         *     `custom` makes the definition or replaces it. The value of a custom
+         *     secret must have at least 8 bytes.
          *
          *     A PUT to a custom name without `custom` changes only the value of the
          *     definition that exists. If there is no definition, the daemon stores
@@ -634,6 +683,10 @@ export interface paths {
          *     8 bytes. Only the kit credential with this name sends the value.
          *     Else the answer is `invalid_argument` with the hint
          *     `sandpit secret set-custom`.
+         *
+         *     The daemon checks the format of a value for a built-in service. When
+         *     the value does not look like a value of the service, the answer has
+         *     `warnings`. The daemon stores the value also with a warning.
          */
         put: operations["putSecret"];
         post?: never;
@@ -644,12 +697,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/secrets/{scope}/{name}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
+                scope: string;
+                /** @description The name of a built-in service, for example `anthropic`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the server of a service if it accepts the secret.
+         * @description The daemon sends one request with the stored value to the server of
+         *     the service. The request reads data that costs nothing, for example
+         *     the list of the models. The answer has no value and no data of the
+         *     server.
+         *
+         *     Some services have no such request: for them, the answer is
+         *     `not_implemented`. A login (`oauth`) and a custom secret also give
+         *     `not_implemented`.
+         */
+        post: operations["verifySecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/secrets/{scope}/{name}/login": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service with an OAuth login, for example `anthropic`. */
                 name: string;
@@ -826,7 +911,9 @@ export interface paths {
          * @description Removes the templates that have no reference any more and the files
          *     that a pull left when it stopped. With `all`, it also removes each
          *     template that no sandbox uses. Kits stay. While a pull or a create
-         *     runs, the answer is `409 conflict`.
+         *     runs, the answer is `409 conflict`. The answer is the same when the
+         *     daemon cannot read the state file of a sandbox, because it does not
+         *     know the template of that sandbox.
          */
         post: operations["pruneTemplates"];
         delete?: never;
@@ -945,8 +1032,12 @@ export interface paths {
          *     in time), `driver-plugin` (a driver plug-in stopped or failed its
          *     health check), `auth-blocked` (20 failed authentications in one
          *     minute from one source), `credential-rate` (a credential binding
-         *     of a sandbox is over its rate limit) and `auto-remove` (the daemon
-         *     did not remove a sandbox with `auto_remove` after its stop).
+         *     of a sandbox is over its rate limit), `credential-rejected` (a
+         *     server refused a stored secret, for example with HTTP 401),
+         *     `own-credential` (a sandbox used a credential that is not from the
+         *     gateway, and `credentials.only_injected` is on) and `auto-remove`
+         *     (the daemon did not remove a sandbox with `auto_remove` after its
+         *     stop).
          *
          *     No event has a token, an authorisation code or the content of a
          *     file.
@@ -1050,6 +1141,30 @@ export interface paths {
          */
         put: operations["updateDaemonSettings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/system/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read the settings and the policy again.
+         * @description Reads the settings file, the policy file, the organisation policy and
+         *     the MCP server definitions again, and applies the event sinks. The
+         *     signal `SIGHUP` does the same. A part with an error keeps its old
+         *     state, and does not stop the other parts: the answer is then also
+         *     200, and `ok` is false.
+         */
+        post: operations["reloadDaemon"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1936,7 +2051,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, or the name of a custom secret. */
                 name: string;
@@ -1951,6 +2066,10 @@ export interface paths {
          *     value, and keeps the value in memory for `cache_seconds`. A later
          *     `PUT /v1/secrets/{scope}/{name}` with a value gives `conflict`.
          *     Remove the secret first.
+         *
+         *     The daemon runs the helper one time before it answers. When the
+         *     helper fails, the secret stays a helper secret, and `status` of the
+         *     answer tells the reason.
          */
         put: operations["putSecretHelper"];
         post?: never;
@@ -2189,6 +2308,17 @@ export interface components {
              * @default true
              */
             mcp?: boolean;
+            /**
+             * @description The accounts of the sandbox: the key is a credential service, and
+             *     the value is the name of an account. The sandbox then uses the
+             *     secret of the scope `account_<name>` for the service, and never
+             *     the global secret. A secret of the scope of the sandbox still
+             *     comes first. The secret must exist. The accounts are fixed at
+             *     create.
+             */
+            accounts?: {
+                [key: string]: string;
+            };
             restart_policy?: components["schemas"]["RestartPolicy"];
             /**
              * Format: int64
@@ -2383,6 +2513,13 @@ export interface components {
             services?: string[];
             /** @description The published ports of the sandbox, with their live state. */
             ports?: components["schemas"]["Port"][];
+            /**
+             * @description The accounts of the sandbox: the name of the account of each
+             *     credential service that does not use the global secret.
+             */
+            accounts?: {
+                [key: string]: string;
+            };
             clone?: components["schemas"]["CloneInfo"];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description The screen size of the virtual display. Not set for a sandbox with no display. */
@@ -2458,10 +2595,30 @@ export interface components {
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
             login?: components["schemas"]["SecretLogin"];
+            download?: components["schemas"]["Download"];
+            /**
+             * @description Only for `sandbox.create`. `true`: the sandbox existed before the
+             *     request, and the operation made no new one. `false`: the
+             *     operation makes the sandbox. A daemon of an older version does
+             *     not send it.
+             */
+            reused?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             finished_at?: string | null;
+        };
+        /**
+         * @description The download of the layers of a template image. An operation has it
+         *     only while it downloads layers. The layers that the host has already
+         *     do not count. The `operation` events never have it: poll the
+         *     operation.
+         */
+        Download: {
+            /** Format: int64 */
+            done_bytes: number;
+            /** Format: int64 */
+            total_bytes: number;
         };
         ExecCreate: {
             /**
@@ -2554,13 +2711,25 @@ export interface components {
         };
         /** @enum {string} */
         RuleDecision: "allow" | "deny";
-        /** @enum {string} */
-        RuleKind: "network" | "http";
+        /**
+         * @description `network` allows or denies connections to hosts. `http` narrows an
+         *     allowed host to some methods and paths. `group` allows the hosts of
+         *     groups (see `GET /v1/policy/groups`).
+         * @enum {string}
+         */
+        RuleKind: "network" | "http" | "group";
         PolicyRule: {
             id: string;
             decision: components["schemas"]["RuleDecision"];
             kind: components["schemas"]["RuleKind"];
+            /**
+             * @description The host patterns. For the kind `group`, these are all hosts of
+             *     the groups. A group can allow only some downloads from a host:
+             *     see `downloads` of `GET /v1/policy/groups`.
+             */
             hosts: string[];
+            /** @description The names of the groups. Set only for the kind `group`. */
+            groups?: string[];
             methods?: string[];
             paths?: string[];
             /** @description Empty for a global rule. */
@@ -2582,11 +2751,49 @@ export interface components {
              * @enum {string}
              */
             readonly kit_phase?: "install" | "runtime";
+            /**
+             * @description True in the answer of `POST /v1/policy/rules` when the policy had
+             *     the same rule already. The daemon then adds no second rule.
+             */
+            readonly existed?: boolean;
+            /**
+             * @description The reasons why the rule has no effect now, or not the effect
+             *     that the user expects. Only the answer of
+             *     `POST /v1/policy/rules` has them.
+             */
+            readonly warnings?: string[];
+        };
+        /** @description A named list of the hosts of a common tool. */
+        PolicyGroup: {
+            name: string;
+            description: string;
+            /** @description The web page that names the hosts. */
+            docs: string;
+            /** @description A warning for the user, for example that a host takes uploads. */
+            note?: string;
+            /** @description The host patterns of the group. The group allows all traffic to them. */
+            hosts: string[];
+            /** @description The hosts of which the group allows only some downloads. */
+            downloads?: components["schemas"]["PolicyGroupDownload"][];
+        };
+        /**
+         * @description A shared storage host. The group allows only `GET` and `HEAD`
+         *     requests for the paths.
+         */
+        PolicyGroupDownload: {
+            host: string;
+            paths: string[];
         };
         PolicyRuleCreate: {
             decision: components["schemas"]["RuleDecision"];
             kind: components["schemas"]["RuleKind"];
+            /**
+             * @description The host patterns. The kinds `network` and `http` need at least
+             *     one. For the kind `group`, send an empty list.
+             */
             hosts: string[];
+            /** @description The names of groups, for the kind `group`. */
+            groups?: string[];
             methods?: string[];
             paths?: string[];
             sandbox?: string;
@@ -2630,14 +2837,23 @@ export interface components {
          *     request to `mcp.sandpit.internal:8811` itself gets no record. A
          *     refused one has the path type `tcp` or `forward`. `host-port` is a
          *     connection from a guest port to a host port of a kit
-         *     (`host-port@1`).
+         *     (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+         *     `icmp` is dropped ICMP echo requests (`ping`).
          * @enum {string}
          */
-        PathType: "forward" | "intercepted" | "transparent" | "tcp" | "dns" | "mirror" | "mcp" | "host-port";
+        PathType: "forward" | "intercepted" | "transparent" | "tcp" | "dns" | "mirror" | "mcp" | "host-port" | "udp" | "icmp";
+        /**
+         * @description A decision about a connection, a request or a DNS query. For a sandbox
+         *     that makes the same denied connection again and again, the log has the
+         *     first records of each minute, and then one summary record with
+         *     `count`. A summary record has `ip`, `method`, `path` and `status`
+         *     only when they are the same in all the records that it stands for.
+         */
         NetworkRecord: {
             /** Format: date-time */
             time: string;
             sandbox: string;
+            /** @description The host name. `*` in a summary record for more than one host. */
             host: string;
             ip?: string;
             port: number;
@@ -2657,6 +2873,16 @@ export interface components {
             method?: string;
             path?: string;
             status?: number;
+            /**
+             * @description The number of records that this summary record stands for. A record
+             *     with no `count` is one decision.
+             */
+            count?: number;
+            /**
+             * Format: date-time
+             * @description The time of the first record that a summary record stands for.
+             */
+            since?: string;
             /** @description The MCP server of an `mcp` record, as `<scope>/<name>`. */
             mcp_server?: string;
             /** @description The tool of a `tools/call` request of an `mcp` record. */
@@ -2664,12 +2890,56 @@ export interface components {
             /** @description The MCP method of an `mcp` record, for example `tools/call`. */
             mcp_method?: string;
         };
+        /**
+         * @description An open connection of a sandbox, or an HTTP request that runs. The
+         *     host name, the method and the path come from the sandbox.
+         */
+        NetworkConnection: {
+            /** Format: date-time */
+            started_at: string;
+            sandbox: string;
+            /** @description The host name, or the address when the gateway does not know the name. */
+            host: string;
+            /** @description The address of the server. It is not set when the gateway does not know it. */
+            ip?: string;
+            port: number;
+            path_type: components["schemas"]["PathType"];
+            /** @description The rule that allowed the connection, or a built-in ID. */
+            rule_id: string;
+            /**
+             * Format: int64
+             * @description The bytes from the sandbox until now.
+             */
+            bytes_sent: number;
+            /**
+             * Format: int64
+             * @description The bytes to the sandbox until now.
+             */
+            bytes_received: number;
+            /**
+             * Format: int64
+             * @description The time since the start.
+             */
+            duration_ms: number;
+            /** @description The HTTP method. Set only for a request. */
+            method?: string;
+            /** @description The HTTP path. Set only for a request. */
+            path?: string;
+        };
         Secret: {
+            /**
+             * @description `global`: the secret is for all sandboxes. The name of a sandbox:
+             *     the secret is only for that sandbox. `account_<name>`: the secret
+             *     is only for the sandboxes that use the account (see
+             *     `SandboxCreate.accounts`).
+             */
             scope: string;
             name: string;
             /** @enum {string} */
             kind: "service" | "custom";
             hosts?: string[];
+            /** @description The places of a request where the value of a custom secret goes. Set only for a custom secret. */
+            places?: components["schemas"]["SecretPlace"][];
             /** @description The guest variables that hold the placeholder of the secret. */
             env?: string[];
             /** Format: date-time */
@@ -2679,27 +2949,98 @@ export interface components {
             oauth?: components["schemas"]["SecretOAuth"];
             /** @description The name of the credential helper that gives the value. Set only for a helper secret. */
             helper?: string;
+            status?: components["schemas"]["SecretStatus"];
+            /** @description Problems of the new value, for example a value that looks like the key of another service. Only the answer to a change has them. */
+            warnings?: string[];
         };
         /**
+         * @description What the daemon knows about the value of a secret. It is not set when
+         *     the daemon knows nothing. The daemon keeps it in memory only.
+         */
+        SecretStatus: {
+            /**
+             * @description `ok`: the credential helper gave the value, or a server accepted
+             *     it in a check. `rejected`: a server refused the value, for example
+             *     with HTTP 401. `helper_failed`: the credential helper did not give
+             *     the value, so requests to the hosts of the secret fail.
+             * @enum {string}
+             */
+            state: "ok" | "rejected" | "helper_failed";
+            message: string;
+            /** @description What the user can do. */
+            hint?: string;
+            /** Format: date-time */
+            time?: string;
+            /** @description The host that refused the value. The name can come from a sandbox. */
+            host?: string;
+            /** @description The sandbox that sent the refused request. */
+            sandbox?: string;
+            http_status?: number;
+        };
+        SecretVerification: {
+            /**
+             * @description `accepted`: the server accepted the value. `refused`: the server
+             *     refused it. `unknown`: the server did not answer, or its answer
+             *     does not tell.
+             * @enum {string}
+             */
+            result: "accepted" | "refused" | "unknown";
+            message: string;
+            hint?: string;
+            /** @description The host that the daemon asked. */
+            host?: string;
+            http_status?: number;
+        };
+        /**
+         * @description A place of a request where the daemon replaces the placeholder of a custom secret: the values of the `header` fields, the `query` of the URL, or the `body`.
+         * @enum {string}
+         */
+        SecretPlace: "header" | "query" | "body";
+        /**
          * @description The definition of a custom secret. The daemon replaces the placeholder
-         *     with the value only in requests to `host`, in headers, in the query
-         *     and in the body. The placeholder in a request to another host is a
-         *     credential misuse, and the daemon blocks the request.
+         *     with the value only in requests to `hosts`, and only in `places`. The
+         *     placeholder in a request to another host is a credential misuse, and
+         *     the daemon blocks the request. It also blocks a request to a host of
+         *     the secret with the placeholder in another place.
+         *
+         *     Give `hosts`, or `host` for one host.
          */
         CustomSecretSpec: {
+            /** @description One host that gets the value, as an item of `hosts`. */
+            host?: string;
             /**
-             * @description The one host that gets the value, for example `api.stripe.com`.
-             *     Use a host name or an IP address, with an optional `:port`. Do
-             *     not use `*` or `**`.
+             * @description The hosts that get the value, for example `api.stripe.com`. Use a
+             *     host name or an IP address, with an optional `:port`.
+             *     `*.example.com` is for the names with one more label, for
+             *     example `api.example.com`. `**.example.com` is for all names
+             *     below `example.com`. A wildcard is not for `example.com` itself:
+             *     add that host too. The wildcard is the first label only, and the
+             *     domain after it must belong to one owner: `*.com` and
+             *     `*.github.io` are not valid.
              */
-            host: string;
+            hosts?: string[];
+            /**
+             * @description The places of a request where the daemon replaces the placeholder.
+             *     The default for a new definition is `header` only. A server can
+             *     show the query and the body to other people, for example in a log
+             *     or in a web page, so add them only when the service needs them.
+             */
+            places?: components["schemas"]["SecretPlace"][];
             /** @description The guest variables that get the placeholder, for example `STRIPE_API_KEY`. */
             env?: string[];
             /** @description The start of the placeholder, for tools that check the format of a key. The default is `sandpit-cs-`. */
             prefix?: string;
         };
         SecretValue: {
+            /** @description The value. It must not be empty, except with `dry_run` or `keep_value`. */
             value: string;
+            /**
+             * @description Change the definition of a custom secret and keep its value. Send
+             *     `custom` and an empty `value`. Each field that `custom` does not
+             *     have keeps its value too. When `custom` has a new host, the host
+             *     gets the value that the secret has.
+             */
+            keep_value?: boolean;
             custom?: components["schemas"]["CustomSecretSpec"];
         };
         Service: {
@@ -3125,6 +3466,12 @@ export interface components {
              * @default false
              */
             overwrite?: boolean;
+            /**
+             * @description The changes that you saw, with their digests. When `expect` has
+             *     an item for a folder of `paths`, give an item for each change in
+             *     the folder: a change with no item is then in conflict, and
+             *     `overwrite` does not apply it.
+             */
             expect?: components["schemas"]["ReviewExpect"][];
         };
         ReviewApplyItem: {
@@ -3177,6 +3524,12 @@ export interface components {
         ReviewInfo: {
             /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. */
             pending: number;
+            /**
+             * @description The number of the changes in `pending` without the folders that
+             *     only hold other changes. A new folder with nothing in it counts.
+             *     An older daemon does not send it.
+             */
+            files?: number;
             /**
              * Format: date-time
              * @description The time of the last check of the changes.
@@ -3324,6 +3677,29 @@ export interface components {
             resources?: components["schemas"]["Resources"];
             /** @description Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`). */
             mcp_gateway?: boolean;
+        };
+        /** @description The result of a reload of the daemon. */
+        ReloadResult: {
+            /** @description True when no part has an error. */
+            ok: boolean;
+            parts: components["schemas"]["ReloadPart"][];
+            /**
+             * @description The settings that differ from the settings of the start of the
+             *     daemon, and that apply only after a restart of the daemon.
+             */
+            restart_keys: string[];
+            /** @description Problems that did not stop the reload. */
+            warnings: string[];
+        };
+        /** @description The result of one part of a reload. */
+        ReloadPart: {
+            /** @description The part: `settings`, `policy`, `org_policy`, `event_sinks` or `mcp`. A later version can add parts. */
+            name: string;
+            ok: boolean;
+            /** @description Why the reload of the part failed. The old state of the part stays. */
+            error?: string;
+            /** @description The new state of the part, for example the number of rules. */
+            detail?: string;
         };
         ShutdownResult: {
             /** @enum {string} */
@@ -5175,6 +5551,27 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listPolicyGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The groups, in the order of their names. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyGroup"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     checkPolicy: {
         parameters: {
             query?: never;
@@ -5206,6 +5603,19 @@ export interface operations {
                 sandbox?: string;
                 decision?: "allow" | "deny";
                 since?: string;
+                /**
+                 * @description Show only the records of this host. The value is a host pattern
+                 *     as in a rule, for example `*.example.com` or `example.com:443`,
+                 *     or an IP address or range. The value `*` gives the summary
+                 *     records for more than one host.
+                 */
+                host?: string;
+                /** @description Show only the records of the rule with this ID, for example `preset:default-deny`. */
+                rule?: string;
+                /**
+                 * @description The largest number of records. The value 0 means the default. A
+                 *     value above 10000 counts as 10000.
+                 */
                 limit?: number;
             };
             header?: never;
@@ -5221,6 +5631,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetworkRecord"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPolicyConnections: {
+        parameters: {
+            query?: {
+                sandbox?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkConnection"][];
                 };
             };
             default: components["responses"]["Error"];
@@ -5249,10 +5682,20 @@ export interface operations {
     };
     putSecret: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Check the scope, the name and `custom`, and change nothing. The
+                 *     `value` can be empty. A client uses it before it asks the user
+                 *     for the value. With the value of a built-in service, the answer
+                 *     also has the `warnings` for the value. An older daemon ignores
+                 *     this parameter and stores the value. So send a value only after
+                 *     a `dry_run` with an empty value gave no error.
+                 */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
@@ -5282,7 +5725,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
@@ -5301,6 +5744,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    verifySecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
+                scope: string;
+                /** @description The name of a built-in service, for example `anthropic`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the server answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretVerification"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     startSecretLogin: {
         parameters: {
             query?: never;
@@ -5313,7 +5782,7 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service with an OAuth login, for example `anthropic`. */
                 name: string;
@@ -5694,6 +6163,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DaemonSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reloadDaemon: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result of each part. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReloadResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -6744,6 +7241,15 @@ export interface operations {
                 decision?: "allow" | "deny";
                 since?: string;
                 until?: string;
+                /**
+                 * @description Show only the records of this host. The value is a host pattern
+                 *     as in a rule, for example `*.example.com` or `example.com:443`,
+                 *     or an IP address or range. The value `*` gives the summary
+                 *     records for more than one host.
+                 */
+                host?: string;
+                /** @description Show only the records of the rule with this ID, for example `preset:default-deny`. */
+                rule?: string;
                 /** @description The largest number of records. A value above 100000 counts as 100000. */
                 limit?: number;
             };
@@ -6831,7 +7337,7 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, or the name of a custom secret. */
                 name: string;

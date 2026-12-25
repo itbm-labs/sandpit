@@ -114,6 +114,14 @@ const (
 	// AlertCredentialRate tells that a credential binding of a sandbox is
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
+	// AlertCredentialRejected tells that a server refused a secret that
+	// the gateway wrote into a request, for example with HTTP 401.
+	AlertCredentialRejected = "credential-rejected"
+	// AlertOwnCredential tells that a sandbox used a credential that is not
+	// from the gateway for a model API or a code host, while the
+	// setting credentials.only_injected is on. The gateway blocked the
+	// request.
+	AlertOwnCredential = "own-credential"
 	// AlertAutoRemove tells that the daemon did not remove a sandbox with
 	// automatic removal after its stop, for example because the user did
 	// not apply the changes of review mode.

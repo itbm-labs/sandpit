@@ -247,6 +247,19 @@ func helperResources(r mcpdef.Resources, s config.Settings) backend.Resources {
 	return out
 }
 
+// checkHelperDefaults checks the limits of res that come from
+// mcp.helper.resources, and not from the server definition def. The store
+// of the definitions checks its own limits.
+func checkHelperDefaults(def mcpdef.Resources, res backend.Resources) *Error {
+	switch {
+	case def.MemoryBytes == 0 && res.MemoryBytes > 0 && res.MemoryBytes < minMemory:
+		return badDefault("mcp.helper.resources.memory", "512MiB", "the MCP server", "--memory", res.MemoryBytes)
+	case def.DiskBytes == 0 && res.DiskBytes > 0 && res.DiskBytes < minDisk:
+		return badDefault("mcp.helper.resources.disk", "8GiB", "the MCP server", "--disk", res.DiskBytes)
+	}
+	return nil
+}
+
 // checkHelperLabels refuses the labels of a helper, LabelMCPParent and
 // LabelMCPServer, in a create request that is not the create of a helper.
 // Other keys that start with "sandpit.mcp." stay allowed: "sandpit mcp
@@ -762,13 +775,17 @@ func (m *manager) createHelper(ctx context.Context, parent *Sandbox, plan *helpe
 	if xerr != nil {
 		return "", xerr
 	}
+	res := helperResources(plan.res, m.settings())
+	if xerr := checkHelperDefaults(plan.res, res); xerr != nil {
+		return "", xerr
+	}
 	req := CreateRequest{
 		Agent:     helperAgent,
 		Name:      name,
 		Mode:      ModeMountless,
 		Template:  plan.image,
 		Backend:   parent.Backend,
-		Resources: helperResources(plan.res, m.settings()),
+		Resources: res,
 		Env:       maps.Clone(plan.env),
 		Start:     true,
 		Labels:    map[string]string{LabelMCPParent: parent.Name, LabelMCPServer: plan.info.Server},

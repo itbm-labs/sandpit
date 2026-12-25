@@ -129,7 +129,34 @@ func findRunsc(t testing.TB) string {
 // and the templates, and stops the daemon.
 func startRealDaemon(t testing.TB, template string) *realDaemon {
 	t.Helper()
-	runsc := findRunsc(t)
+	settings := map[string]any{
+		"backend": "gvisor",
+		"runsc":   map[string]any{"path": findRunsc(t)},
+		// The shell agent uses the template of the test.
+		"agents": map[string]any{"shell": template},
+	}
+	if ca := os.Getenv(upstreamCAEnv); ca != "" {
+		settings["network"] = map[string]any{"upstream_ca_file": ca}
+	}
+	d := startSandpitd(t, settings)
+	var last string
+	for attempt := 1; attempt <= 3; attempt++ {
+		out, err := d.cli(5*time.Minute, "template", "pull", template)
+		if err == nil {
+			return d
+		}
+		last = fmt.Sprintf("%v\n%s", err, out)
+		time.Sleep(time.Duration(attempt) * 3 * time.Second)
+	}
+	t.Fatalf("pull the template %s: %s", template, last)
+	return nil
+}
+
+// startSandpitd starts sandpitd with settings in new folders. At the end of
+// the test, it removes the sandboxes and the templates, and stops the
+// daemon.
+func startSandpitd(t testing.TB, settings map[string]any) *realDaemon {
+	t.Helper()
 	bin := daemonPrograms(t)
 	base, err := os.MkdirTemp("", "sandpit-desktop-e2e-d-")
 	if err != nil {
@@ -160,15 +187,6 @@ func startRealDaemon(t testing.TB, template string) *realDaemon {
 		if err := os.Chmod(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	settings := map[string]any{
-		"backend": "gvisor",
-		"runsc":   map[string]any{"path": runsc},
-		// The shell agent uses the template of the test.
-		"agents": map[string]any{"shell": template},
-	}
-	if ca := os.Getenv(upstreamCAEnv); ca != "" {
-		settings["network"] = map[string]any{"upstream_ca_file": ca}
 	}
 	// JSON is also YAML.
 	b, err := json.MarshalIndent(settings, "", "  ")
@@ -224,18 +242,7 @@ func startRealDaemon(t testing.TB, template string) *realDaemon {
 		_, err := d.client.Health(ctx)
 		return err
 	})
-
-	var last string
-	for attempt := 1; attempt <= 3; attempt++ {
-		out, err := d.cli(5*time.Minute, "template", "pull", template)
-		if err == nil {
-			return d
-		}
-		last = fmt.Sprintf("%v\n%s", err, out)
-		time.Sleep(time.Duration(attempt) * 3 * time.Second)
-	}
-	t.Fatalf("pull the template %s: %s", template, last)
-	return nil
+	return d
 }
 
 // env returns the environment of sandpitd and sandpit: the folders of the
@@ -397,7 +404,7 @@ func TestDesktopRealDaemon(t *testing.T) {
 await waitFor(() => { const b = byText("button", "New sandbox"); return b && !b.disabled; }, 15000, "the New sandbox button");
 click(byText("button", "New sandbox"));
 await waitFor(() => $('[data-testid="new-sandbox"]'), 5000, "the dialog");
-setValue($("#ns-agent"), "shell");
+click(await waitFor(() => $('[data-testid="new-sandbox"] [data-testid="agent-shell"] input'), 5000, "the agent shell"));
 await sleep(100);
 setValue($("#ns-mode"), "review");
 setValue($("#ns-workspace"), cfg.workspace);
@@ -416,12 +423,13 @@ return true;`, 3*time.Minute)
 		t.Errorf("the sandbox has the mode %s, want review", sb.Mode)
 	}
 
-	// 2. Open the terminal and run commands. The second command looks up
-	// a host that no rule allows, then asks the proxy for a page of that
-	// host. The daemon denies the lookup and the connection. The third
-	// command writes a file in the review copy of the workspace.
-	a.Go(t, "/sandboxes/"+sb.Id+"/terminal", "screen-sandbox")
-	a.Eval(t, "main", `await waitFor(() => norm($('[data-testid="screen-sandbox"]').textContent).includes("Connected"), 30000, "the terminal connects"); return true;`)
+	// 2. The app opens the terminal of the new sandbox by itself. Run
+	// commands there. The second command looks up a host that no rule
+	// allows, then asks the proxy for a page of that host. The daemon
+	// denies the lookup and the connection. The third command writes a
+	// file in the review copy of the workspace.
+	a.EvalWait(t, "main", `await waitFor(() => location.hash === "#/sandboxes/`+sb.Id+`/terminal", 30000, "the app opens the terminal of the new sandbox");
+await waitFor(() => norm(($('[data-testid="screen-sandbox"]') || {}).textContent).includes("Connected"), 30000, "the terminal connects"); return true;`, 90*time.Second)
 	typeTerminal(t, a, "echo desktop-e2e-$((6*7))\n")
 	waitTerminal(t, a, "desktop-e2e-42")
 	typeTerminal(t, a, "nslookup example.com; wget -q -T 10 -O /dev/null http://example.com/; echo lookup-done\n")
@@ -435,15 +443,13 @@ return true;`, 3*time.Minute)
 	t.Log("the terminal ran the commands")
 
 	// 3. The Network tab shows the denied lookup and the denied
-	// connection. A network rule does not change a DNS query, so Allow on
-	// the row of the lookup shows an error. Allow on the row of the
+	// connection. A network rule does not change a DNS query, so the row
+	// of the lookup has no Allow button. Allow on the row of the
 	// connection makes a rule for the sandbox.
 	a.Go(t, "/sandboxes/"+sb.Id+"/network", "screen-sandbox")
 	a.Eval(t, "main", `const denied = (dns) => $$('[data-testid="network-row"][data-decision="deny"]').find((r) => norm(r.textContent).includes("example.com") && (norm(r.cells[3].textContent) === "dns") === dns);
 const lookup = await waitFor(() => denied(true), 30000, "a denied lookup of example.com");
-click($$("button", lookup).find((b) => norm(b.textContent) === "Allow"));
-await waitFor(() => norm($('[data-testid="network-tab"]').textContent).includes("Cannot add the rule"), 10000, "the error of a rule for a lookup");
-if ($('[data-testid="rule-made"]')) throw new Error("a rule for a lookup was made");
+if ($("button", lookup)) throw new Error("the row of a lookup has a button: " + norm(lookup.textContent));
 const conn = await waitFor(() => denied(false), 30000, "a denied connection to example.com");
 click($$("button", conn).find((b) => norm(b.textContent) === "Allow"));
 await waitFor(() => $('[data-testid="rule-made"]'), 10000, "the note of the new rule");
@@ -467,7 +473,7 @@ return true;`)
 
 	// 4. The Changes tab shows the new file. Apply copies it to the host.
 	a.Go(t, "/sandboxes/"+sb.Id+"/diff", "screen-sandbox")
-	a.Eval(t, "main", `const row = () => $$('[data-testid="change-row"]').find((r) => norm(r.textContent).includes("desktop-e2e.txt"));
+	a.Eval(t, "main", `const row = () => $$('[data-testid="change-row"]').find((r) => (r.dataset.path || "").endsWith("desktop-e2e.txt"));
 await waitFor(async () => {
   if (row()) return true;
   const refresh = byText("button", "Refresh", $('[data-testid="diff-tab"]'));
@@ -475,9 +481,9 @@ await waitFor(async () => {
   await sleep(1000);
   return row();
 }, 60000, "the change of desktop-e2e.txt");
-click($('input[type="checkbox"]', row()));
+click($('[data-testid="change-tick"]', row()));
 await sleep(100);
-click(byText("button", "Show the patch of the selection"));
+click(row());
 await waitFor(() => norm(($('[data-testid="patch"]') || {}).textContent).includes("+hello from the sandbox"), 15000, "the patch");
 click(byText("button", "Apply selected"));
 const dialog = await waitFor(() => $$("[role=dialog], dialog[open]").find((d) => byText("button", "Apply", d)), 5000, "the dialog of the apply");

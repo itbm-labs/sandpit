@@ -222,6 +222,9 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 	if o.Sandbox.ID != a.ID || o.Sandbox.State != StateRunning || o.Target != a.ID {
 		t.Fatalf("reuse: %+v", o.Sandbox)
 	}
+	if o.Reused == nil || !*o.Reused {
+		t.Error("the operation does not tell that the sandbox existed")
+	}
 	// A symbolic link to the workspace is the same workspace.
 	link := filepath.Join(realTempDir(t), "link")
 	if err := os.Symlink(ws, link); err != nil {
@@ -252,9 +255,16 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 		t.Fatal("no reuse with the own name")
 	}
 	// A new free name: a second sandbox for the same workspace.
-	d := te.create(CreateRequest{Agent: "claude", Workspace: ws, Name: "second"})
-	if d.ID == a.ID {
+	second := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Name: "second"}))
+	if second.Sandbox.ID == a.ID {
 		t.Fatal("no new sandbox for a new name")
+	}
+	if second.Reused == nil || *second.Reused {
+		t.Error("the operation does not tell that the sandbox is new")
+	}
+	// Only a create has the field.
+	if o := te.mustOp(te.m.Start(bg, "second")); o.Reused != nil {
+		t.Errorf("a start has reused %v", *o.Reused)
 	}
 	// With no name, the sandbox with the default name wins.
 	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws})); o.Sandbox.ID != a.ID {
@@ -352,6 +362,7 @@ func TestAdapterAgents(t *testing.T) {
 }
 
 func TestValidationErrors(t *testing.T) {
+	setHostMemory(t, 64<<30)
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
 	file := filepath.Join(ws, "file")
@@ -1386,5 +1397,33 @@ func TestStateFileRoundTrip(t *testing.T) {
 	}
 	if _, _, err := readState(te.paths.SandboxDataDir(sb.ID), "ffffffffffff"); err == nil {
 		t.Fatal("a state file in the folder of another ID")
+	}
+}
+
+// A default limit in a hand-written settings file with which no sandbox can
+// start gives an error that names the setting, and no sandbox.
+func TestCreateBadDefaultResources(t *testing.T) {
+	te := newTestEnv(t)
+	ws := workspaceDir(t, "w")
+	for _, c := range []struct {
+		res       config.Resources
+		msg, hint string
+	}{
+		{config.Resources{Memory: 5}, "the setting resources.memory is 5 bytes, which is too small for a sandbox", "sandpit settings set resources.memory 4GiB"},
+		{config.Resources{Disk: 1}, "the setting resources.disk is 1 bytes, which is too small for a sandbox", "sandpit settings set resources.disk 64GiB"},
+	} {
+		te.setSettings(func(s *config.Settings) { s.Resources = c.res })
+		_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws})
+		if e := wantCode(t, err, CodeInvalid); e.Message != c.msg || !strings.Contains(e.Hint, c.hint) {
+			t.Errorf("%+v: %q, hint %q", c.res, e.Message, e.Hint)
+		}
+	}
+	if total, _ := te.m.Counts(); total != 0 {
+		t.Fatalf("%d sandboxes", total)
+	}
+	// A limit of the request replaces the setting.
+	te.setSettings(func(s *config.Settings) { s.Resources = config.Resources{Memory: 5} })
+	if sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Resources: backend.Resources{MemoryBytes: 128 << 20}}); sb.Resources.MemoryBytes != 128<<20 {
+		t.Errorf("resources %+v", sb.Resources)
 	}
 }

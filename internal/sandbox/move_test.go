@@ -645,6 +645,7 @@ func printable(s string) bool {
 }
 
 func TestCheckImportOptions(t *testing.T) {
+	setHostMemory(t, 64<<30)
 	ctx := context.Background()
 	dst := newMoveTarget(t)
 
@@ -860,6 +861,49 @@ func TestImportRuleFailureRollback(t *testing.T) {
 	}
 	if ents := importDirEntries(t, dst); len(ents) != 0 {
 		t.Fatalf("the import folder has %v", ents)
+	}
+}
+
+// TestMoveRules checks the rules of groups of hosts, and the rules that
+// this version cannot use.
+func TestMoveRules(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	src.create(CreateRequest{Agent: "claude", Name: "grouped"})
+	if _, err := src.pol.AddRule(policy.Rule{Action: policy.Allow, Kind: policy.KindGroup, Groups: []string{"playwright", "rust"}, Sandbox: "grouped"}); err != nil {
+		t.Fatal(err)
+	}
+	man, err := src.m.ExportManifest(context.Background(), "grouped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(man.Rules) != 1 || man.Rules[0].Kind != "group" || len(man.Rules[0].Hosts) != 0 || !slices.Equal(man.Rules[0].Groups, []string{"playwright", "rust"}) {
+		t.Fatalf("rules %+v", man.Rules)
+	}
+	moveSandbox(t, src, dst, "grouped", ImportOptions{})
+	if rules := dst.pol.Rules("grouped", false); !slices.ContainsFunc(rules, func(r policy.Rule) bool {
+		return r.Sandbox == "grouped" && slices.Equal(r.Groups, []string{"playwright", "rust"})
+	}) {
+		t.Errorf("rules on the target %+v", rules)
+	}
+
+	rule := func(kind string, hosts, groups []string) move.Rule {
+		return move.Rule{Decision: "allow", Kind: kind, Hosts: hosts, Groups: groups, Source: "user"}
+	}
+	rules, warnings := moveRules([]move.Rule{
+		rule("group", nil, []string{"rust", "later-group"}),
+		rule("group", nil, []string{"other\x1b[31m"}),
+		rule("network", []string{"localhost:3000"}, nil),
+		rule("network", []string{"localhost", "a.example"}, nil),
+		{Decision: "deny", Kind: "network", Hosts: []string{"localhost"}, Source: "user"},
+		{Decision: "allow", Kind: "network", Hosts: []string{"b.example"}, Source: "template"},
+	}, "sb")
+	if len(rules) != 3 || !slices.Equal(rules[0].Groups, []string{"rust"}) || !slices.Equal(rules[1].Hosts, []string{"a.example"}) || rules[2].Action != policy.Deny {
+		t.Errorf("rules %+v", rules)
+	}
+	all := strings.Join(warnings, "\n")
+	if len(warnings) != 3 || !strings.Contains(all, "later-group") || !strings.Contains(all, "1 rules of the sandbox allow localhost") || strings.Contains(all, "\x1b") {
+		t.Errorf("warnings %q", warnings)
 	}
 }
 
@@ -1188,7 +1232,10 @@ func FuzzCheckImport(f *testing.F) {
 		man.Sandbox.Workdir = "/home/u/r"
 		man.Sandbox.Mounts = []move.Mount{{Source: "/tmp", Destination: "/data"}}
 		man.Sandbox.Ports = []move.Port{{HostIP: "127.0.0.1", HostPort: 8080, GuestPort: 80}}
-		man.Rules = []move.Rule{{ID: "r", Decision: "deny", Kind: "http", Hosts: []string{"x.example.com"}, Source: "env"}}
+		man.Rules = []move.Rule{
+			{ID: "r", Decision: "deny", Kind: "http", Hosts: []string{"x.example.com"}, Source: "env"},
+			{ID: "g", Decision: "allow", Kind: "group", Groups: []string{"playwright", "other"}, Source: "user"},
+		}
 		man.Sandbox.Labels = map[string]string{"io.sandpit.env.key": "a", "team": "b"}
 		man.Services = []string{"github"}
 		return man

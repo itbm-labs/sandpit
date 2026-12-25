@@ -5,13 +5,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { startEvents } from "../../lib/events.ts";
+import { type api } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock, sendEvents } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import SecretsScreen from "./index.tsx";
 import { pageHas, reactStateHas } from "./testutil.ts";
 
 function renderScreen() {
-  return render(<SecretsScreen params={{}} path="/secrets" />);
+  return render(<SecretsScreen />);
 }
 
 async function loaded(): Promise<void> {
@@ -54,10 +55,40 @@ describe("Secrets screen", () => {
     expect(mockCalls("SecretService.List").length).toBe(1);
   });
 
+  it("marks a secret that a server refused, and shows the account of a secret", async () => {
+    const status = (host: string) => ({
+      state: "rejected" as api.SecretStatusState,
+      message: `${host} refused the credential with HTTP 401.`,
+      hint: "Make a new key, then set it again.",
+    });
+    renderScreen();
+    await loaded();
+    expect(screen.queryByTestId("secret-problem")).toBeNull();
+    const secrets = mockState().secrets;
+    const anthropic = secrets.find((s) => s.name === "anthropic");
+    const custom = secrets.find((s) => s.kind === "custom");
+    if (!anthropic || !custom) {
+      throw new Error("the demo has no secrets");
+    }
+    anthropic.status = status("api.anthropic.com");
+    custom.status = { state: "helper_failed" as api.SecretStatusState, message: "The helper needs a login." };
+    // The name of the host can come from a sandbox.
+    secrets.push({ scope: "account_work", name: "github", kind: "service" as api.SecretKind, status: status("evil\u202Egithub.com") });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getAllByTestId("secret-problem").length).toBe(3));
+    expect(within(serviceRow("anthropic")).getByTestId("secret-problem").textContent).toBe(
+      "Refused by the serverapi.anthropic.com refused the credential with HTTP 401. Make a new key, then set it again.",
+    );
+    expect(within(screen.getByTestId("custom-row")).getByTestId("secret-problem").textContent).toContain("Helper failed");
+    const row = screen.getByTestId("sandbox-secret-row");
+    expect(row.textContent).toContain("Account work");
+    expect(row.textContent).not.toContain("\u202E");
+  });
+
   it("sets an API key and keeps no value in the state", async () => {
     const { container } = renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set key of github" }));
     const dialog = screen.getByTestId("set-secret");
     const field = within(dialog).getByTestId("secret-value") as HTMLInputElement;
     expect(field.type).toBe("password");
@@ -81,7 +112,7 @@ describe("Secrets screen", () => {
   it("sets a key for one sandbox", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("anthropic")).getByRole("button", { name: "Set the API key of anthropic" }));
+    fireEvent.click(within(serviceRow("anthropic")).getByRole("button", { name: "Set key of anthropic" }));
     const dialog = screen.getByTestId("set-secret");
     const scope = within(dialog).getByLabelText("Scope") as HTMLSelectElement;
     await waitFor(() => expect(Array.from(scope.options).map((o) => o.value)).toContain("claude-sandpit"));
@@ -97,7 +128,7 @@ describe("Secrets screen", () => {
   it("clears the field when the daemon refuses the value", async () => {
     const { container } = renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set key of github" }));
     const dialog = screen.getByTestId("set-secret");
     const field = within(dialog).getByTestId("secret-value") as HTMLInputElement;
     const value = "ghp_RefusedValue_987654321";
@@ -115,7 +146,7 @@ describe("Secrets screen", () => {
   it("does not send an empty value", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set the API key of github" }));
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Set key of github" }));
     const dialog = screen.getByTestId("set-secret");
     const field = within(dialog).getByTestId("secret-value");
     typeSecret(field, "   ");
@@ -196,6 +227,9 @@ describe("Secrets screen", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign in" }));
     await within(dialog).findByTestId("login-running");
     expect(mockCalls("SecretService.Login").map((c) => c.args)).toEqual([["global", "anthropic", "browser"]]);
+    // A click beside the dialog does not cancel the sign-in.
+    fireEvent.mouseDown(dialog.parentElement as HTMLElement);
+    expect(screen.getByTestId("login-dialog")).toBeTruthy();
     await waitFor(() => expect(mockCalls("AppService.OpenURL").length).toBe(1));
     const url = mockCalls("AppService.OpenURL")[0].args[0] as string;
     expect(url).toMatch(/^https:\/\/auth\.example\.com\/oauth\/authorize\?/);

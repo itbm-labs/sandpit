@@ -3,6 +3,7 @@ package mcpgw
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -182,17 +183,17 @@ func TestAuditorRecordStdioAndTexts(t *testing.T) {
 	NewAuditor(AuditOptions{}).Record(Call{Sandbox: "box", Server: stdio})
 }
 
-// withAuditRate sets the rate limit of the records of refused requests
-// for one test.
-func withAuditRate(t *testing.T, rate, burst float64) {
+// withAuditLimits sets the limits of the records of refused requests for one
+// test.
+func withAuditLimits(t *testing.T, l audit.Limits) {
 	t.Helper()
-	oldRate, oldBurst := auditRate, auditBurst
-	auditRate, auditBurst = rate, burst
-	t.Cleanup(func() { auditRate, auditBurst = oldRate, oldBurst })
+	old := auditLimits
+	auditLimits = l
+	t.Cleanup(func() { auditLimits = old })
 }
 
 func TestAuditorRateLimit(t *testing.T) {
-	withAuditRate(t, 1, 3)
+	withAuditLimits(t, audit.Limits{Repeats: 3, Window: time.Second, Rate: 1, Burst: 100})
 	log := &recordLog{}
 	a := NewAuditor(AuditOptions{Log: log})
 	srv := remoteServer("search")
@@ -204,7 +205,7 @@ func TestAuditorRateLimit(t *testing.T) {
 	for range 10 {
 		a.Record(Call{Sandbox: "box", Server: srv, Method: "tools/call", Name: "find", Allowed: true})
 	}
-	// The limit of another sandbox stops with Forget.
+	// Forget writes the count of another sandbox, and drops its limit.
 	other := denied
 	other.Sandbox = "other"
 	for range 10 {
@@ -215,7 +216,7 @@ func TestAuditorRateLimit(t *testing.T) {
 	count := func(sandbox, decision string) int {
 		n := 0
 		for _, r := range log.all() {
-			if r.Sandbox == sandbox && r.Decision == decision && r.Reason != "" && !strings.Contains(r.Reason, "did not write") {
+			if r.Sandbox == sandbox && r.Decision == decision && r.Reason != "" && r.Count == 0 {
 				n++
 			}
 		}
@@ -224,15 +225,18 @@ func TestAuditorRateLimit(t *testing.T) {
 	if n := count("box", string(policy.Deny)); n != 3 {
 		t.Errorf("denied records = %d, want 3", n)
 	}
-	if n := len(log.all()); n != 3+10+3 {
-		t.Errorf("records = %d, want 16", n)
+	if n := len(log.all()); n != 3+10+3+1 {
+		t.Errorf("records = %d, want 17", n)
+	}
+	if r := log.all()[16]; r.Sandbox != "other" || r.Count != 7 || r.MCPTool != "drop" {
+		t.Errorf("the record of Forget = %+v", r)
 	}
 
 	var summary *audit.Record
 	deadline := time.Now().Add(10 * time.Second)
 	for summary == nil && time.Now().Before(deadline) {
 		for _, r := range log.all() {
-			if r.Sandbox == "box" && strings.Contains(r.Reason, "did not write") {
+			if r.Sandbox == "box" && r.Count > 0 {
 				summary = &r
 				break
 			}
@@ -244,14 +248,12 @@ func TestAuditorRateLimit(t *testing.T) {
 	}
 	if summary.Kind != audit.KindMCPCall || summary.PathType != audit.PathMCP || summary.Decision != string(policy.Deny) ||
 		summary.RuleID != policy.RuleMCPToolDenied || summary.Host != "search.example.test" ||
-		!strings.Contains(summary.Reason, "did not write 7 records") {
+		summary.MCPTool != "drop" || summary.Count != 7 || !strings.HasPrefix(summary.Reason, "7 more records like this in the last ") {
 		t.Errorf("summary = %+v", summary)
 	}
 	time.Sleep(200 * time.Millisecond)
-	for _, r := range log.all() {
-		if r.Sandbox == "other" && strings.Contains(r.Reason, "did not write") {
-			t.Errorf("summary after Forget: %+v", r)
-		}
+	if n := len(log.all()); n != 18 {
+		t.Errorf("records = %d at the end, want 18", n)
 	}
 }
 
@@ -294,6 +296,75 @@ func TestAuditorMisuse(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "credential misuse blocked") {
 		t.Errorf("log = %s", logs.String())
+	}
+}
+
+// TestAuditorUnavailable checks that a program that calls a server that is down
+// again and again does not flood the log, and that Flush writes the counts.
+func TestAuditorUnavailable(t *testing.T) {
+	withAuditLimits(t, audit.Limits{Repeats: 3, Window: time.Hour, Rate: 1, Burst: 100})
+	log := &recordLog{}
+	a := NewAuditor(AuditOptions{Log: log})
+	for _, sb := range []string{"one", "two"} {
+		for range 10 {
+			a.Record(Call{Sandbox: sb, Server: remoteServer("search"), Method: "tools/call", Name: "find", Allowed: true, Status: CodeUnavailable})
+		}
+	}
+	if n := len(log.all()); n != 6 {
+		t.Fatalf("%d records, want 6", n)
+	}
+	a.Flush()
+	recs := log.all()
+	if len(recs) != 8 {
+		t.Fatalf("%d records after Flush, want 8", len(recs))
+	}
+	for _, r := range recs[6:] {
+		if r.Count != 7 || r.Decision != string(policy.Allow) || r.MCPTool != "find" || r.Status != CodeUnavailable {
+			t.Errorf("summary %+v", r)
+		}
+	}
+	var none *Auditor
+	none.Flush()
+}
+
+// TestAuditorMisuseFlood checks that a flood of blocked credentials gives
+// the first reports and one summary.
+func TestAuditorMisuseFlood(t *testing.T) {
+	log := &recordLog{}
+	alerts := &alertLog{}
+	logs := &syncBuffer{}
+	a := NewAuditor(AuditOptions{Log: log, Alerts: alerts, Logger: debugLogger(logs)})
+	sb := Sandbox{ID: "id1", Name: "box"}
+	m := &credentials.Misuse{Service: "github", Host: "remote.example.test", Where: "body"}
+	const total = 200
+	for range total {
+		a.Misuse(sb, def("remote"), "tools/call", "echo", m)
+	}
+	full := len(log.all())
+	if full == 0 || full > 25 {
+		t.Fatalf("%d records", full)
+	}
+	a.Forget("box")
+	recs := log.all()
+	if len(recs) != full+1 {
+		t.Fatalf("%d records after the end of the sandbox, want %d", len(recs), full+1)
+	}
+	r := recs[full]
+	if want := fmt.Sprintf("blocked %d more requests", total-full); !strings.Contains(r.Reason, want) ||
+		r.Kind != audit.KindCredentialMisuse || r.PathType != audit.PathMCP || r.RuleID != ruleCredentialMisuse ||
+		r.MCPServer != "global/remote" || r.MCPTool != "" || r.Count != total-full || r.Since.IsZero() || r.Host != "remote.example.test" {
+		t.Fatalf("summary %+v, want %q", r, want)
+	}
+	if got := alerts.all(); len(got) != full+1 || got[full].Alert.Message != r.Reason || got[full].Alert.Details["mcp_server"] != "global/remote" {
+		t.Fatalf("%d alerts, want %d", len(got), full+1)
+	}
+	if n := strings.Count(logs.String(), "credential misuse blocked"); n != full+1 {
+		t.Fatalf("%d log lines, want %d", n, full+1)
+	}
+	// Another sandbox has its own limit.
+	a.Misuse(Sandbox{ID: "id2", Name: "other"}, def("remote"), "tools/call", "echo", m)
+	if recs = log.all(); recs[len(recs)-1].Sandbox != "other" {
+		t.Fatalf("record %+v", recs[len(recs)-1])
 	}
 }
 

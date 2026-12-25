@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -379,6 +380,29 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// TestDecideOnlyInjected checks a login URL while credentials.only_injected
+// is on: the login cannot end, so the browser does not open.
+func TestDecideOnlyInjected(t *testing.T) {
+	login := loginURL(t, mustProvider(t, ProviderAnthropic), "http://localhost:45678/callback")
+	in := BrowserInput{
+		Request:   BrowserRequest{Sandbox: "box", Services: []string{"anthropic"}, URL: login},
+		Policy:    &fakePolicy{d: allowAll},
+		Approvals: true,
+		Keys:      config.Credentials{OnlyInjected: true},
+	}
+	if d := Decide(context.Background(), in); d.Action != BrowserActionDeny || !strings.Contains(d.Reason, "sandpit secret login anthropic") {
+		t.Errorf("Decide = %s (%s)", d.Action, d.Reason)
+	}
+	in.Request.URL = "https://example.com/docs"
+	if d := Decide(context.Background(), in); d.Action != BrowserActionAsk {
+		t.Errorf("another URL: %s (%s)", d.Action, d.Reason)
+	}
+	in.Request.URL, in.Keys.OwnKeyHosts = login, []string{"platform.claude.com"}
+	if d := Decide(context.Background(), in); d.Action != BrowserActionOpen {
+		t.Errorf("with own_key_hosts: %s (%s)", d.Action, d.Reason)
+	}
+}
+
 // Decide refuses a bad URL, a host of the sandbox network and a missing
 // policy before the policy, and gives the cleaned host and path.
 func TestDecideRefusesEarly(t *testing.T) {
@@ -390,6 +414,7 @@ func TestDecideRefusesEarly(t *testing.T) {
 		{"port", "https://claude.com:8443/a", "claude.com:8443", "/a", "port"},
 		{"control", "https://claude.com/\x1b[2J", "", "", "control character"},
 		{"internal host", "https://host.sandpit.internal/x", "host.sandpit.internal", "/x", "works only in the sandbox"},
+		{"alias of the internal host", "https://host.docker.internal/x", "host.docker.internal", "/x", "works only in the sandbox"},
 		{"gateway", "https://GATEWAY.sandpit.internal./x", "gateway.sandpit.internal", "/x", "works only in the sandbox"},
 		{"internal suffix", "https://sandpit.internal/", "sandpit.internal", "/", "works only in the sandbox"},
 	}

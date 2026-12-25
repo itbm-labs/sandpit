@@ -154,8 +154,12 @@ def sync_detailed(
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
-    of a sandbox is over its rate limit) and `auto-remove` (the daemon
-    did not remove a sandbox with `auto_remove` after its stop).
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401),
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -280,8 +284,12 @@ def sync(
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
-    of a sandbox is over its rate limit) and `auto-remove` (the daemon
-    did not remove a sandbox with `auto_remove` after its stop).
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401),
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -401,8 +409,12 @@ async def asyncio_detailed(
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
-    of a sandbox is over its rate limit) and `auto-remove` (the daemon
-    did not remove a sandbox with `auto_remove` after its stop).
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401),
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -525,8 +537,12 @@ async def asyncio(
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
-    of a sandbox is over its rate limit) and `auto-remove` (the daemon
-    did not remove a sandbox with `auto_remove` after its stop).
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401),
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.

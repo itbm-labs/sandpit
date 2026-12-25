@@ -99,9 +99,28 @@ export function canRemoveRule(r: Pick<api.PolicyRule, "locked" | "source">): boo
   return removeBlock(r) === "";
 }
 
-/** ruleHosts returns the hosts of a rule as one line. */
-export function ruleHosts(r: Pick<api.PolicyRule, "hosts">): string {
-  return (r.hosts ?? []).join(", ");
+/** ruleKind returns the label of the kind of a rule. */
+export function ruleKind(r: Pick<api.PolicyRule, "kind">): string {
+  switch (r.kind as string) {
+    case "http":
+      return "HTTP";
+    case "group":
+      return "Group";
+  }
+  return "Network";
+}
+
+/**
+ * ruleHosts returns the hosts of a rule as one line. The line of a group
+ * rule starts with the names of the groups.
+ */
+export function ruleHosts(r: Pick<api.PolicyRule, "hosts" | "groups">): string {
+  const hosts = (r.hosts ?? []).join(", ");
+  if (!r.groups || r.groups.length === 0) {
+    return hosts;
+  }
+  const groups = r.groups.join(", ");
+  return hosts === "" ? groups : `${groups}: ${hosts}`;
 }
 
 /** ruleRequests returns the methods and the paths of an HTTP rule as one line. */

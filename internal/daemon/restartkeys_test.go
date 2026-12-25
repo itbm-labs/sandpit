@@ -75,3 +75,21 @@ func TestChangedRestartKeysRemoteAndPlugins(t *testing.T) {
 		t.Errorf("empty lists: keys %v", got)
 	}
 }
+
+// "sandpit settings" tells for each key when a change applies. The keys
+// that need a restart are the same as the keys of a reload.
+func TestRestartKeysOfSettingsCommand(t *testing.T) {
+	restart := func(name string) bool {
+		return slices.ContainsFunc(restartKeys, func(k struct {
+			key  string
+			same func(a, b config.Settings) bool
+		}) bool {
+			return name == k.key || strings.HasPrefix(name, k.key+".")
+		})
+	}
+	for _, k := range config.Keys() {
+		if got := k.Applies == config.AppliesRestart; got != restart(k.Name) {
+			t.Errorf("%s applies %s, but restartKeys says %v", k.Name, k.Applies, restart(k.Name))
+		}
+	}
+}

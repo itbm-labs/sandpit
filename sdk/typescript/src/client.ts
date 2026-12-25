@@ -36,16 +36,19 @@ import type {
   McpLoginRequest,
   McpServer,
   McpServerSpec,
+  NetworkConnection,
   NetworkRecord,
   Operation,
   OrgPolicy,
   Policy,
   PolicyCheckRequest,
   PolicyCheckResult,
+  PolicyGroup,
   PolicyRule,
   PolicyRuleCreate,
   PolicyUpdate,
   Port,
+  ReloadResult,
   RemoteAccess,
   ReviewApply,
   ReviewApplyResult,
@@ -68,6 +71,7 @@ import type {
   SecretHelperKey,
   SecretHelperRef,
   SecretLoginRequest,
+  SecretVerification,
   Service,
   SSHEndpoint,
   SystemInfo,
@@ -219,6 +223,8 @@ export type ListPolicyRulesParams = Query<"listPolicyRules">;
 export type DeletePolicyRulesParams = Query<"deletePolicyRules">;
 /** The filters of policyLog. */
 export type PolicyLogParams = Query<"getPolicyLog">;
+/** The filter of policyConnections. */
+export type PolicyConnectionsParams = Query<"listPolicyConnections">;
 /** The filters of listHostMounts. */
 export type ListHostMountsParams = Query<"listHostMounts">;
 /** The filters of listVolumes. */
@@ -1116,6 +1122,14 @@ export class Sandpit {
   }
 
   /**
+   * policyGroups lists the groups of hosts of common tools. A rule with the
+   * kind "group" allows the hosts of its groups.
+   */
+  async policyGroups(o: CallOptions = {}): Promise<PolicyGroup[]> {
+    return this.#json(200, this.api.GET("/v1/policy/groups", { signal: o.signal }));
+  }
+
+  /**
    * deletePolicyRules removes one rule (params.id), or all user rules of a
    * sandbox (params.sandbox), or all global user rules (no value).
    */
@@ -1131,6 +1145,15 @@ export class Sandpit {
   /** policyLog gets network decision records, newest last. */
   async policyLog(params: PolicyLogParams = {}, o: CallOptions = {}): Promise<NetworkRecord[]> {
     return this.#json(200, this.api.GET("/v1/policy/log", { params: { query: params }, signal: o.signal }));
+  }
+
+  /**
+   * policyConnections lists the open connections of a sandbox, or of all
+   * sandboxes, oldest first. The policy log has a connection only after its
+   * end.
+   */
+  async policyConnections(params: PolicyConnectionsParams = {}, o: CallOptions = {}): Promise<NetworkConnection[]> {
+    return this.#json(200, this.api.GET("/v1/policy/connections", { params: { query: params }, signal: o.signal }));
   }
 
   /**
@@ -1162,9 +1185,9 @@ export class Sandpit {
   }
 
   /**
-   * putSecret sets a secret. scope is "global" or a sandbox name. name is
-   * a built-in service, or a custom secret with a definition. The daemon
-   * keeps the value in the keychain.
+   * putSecret sets a secret. scope is "global", a sandbox name, or
+   * "account_NAME" for an account. name is a built-in service, or a custom
+   * secret with a definition. The daemon keeps the value in the keychain.
    */
   async putSecret(scope: string, name: string, value: string, o: CallOptions = {}): Promise<Secret> {
     return this.#json(
@@ -1174,8 +1197,9 @@ export class Sandpit {
   }
 
   /**
-   * putCustomSecret sets a custom secret and its definition: the one host
-   * that gets the value, and the guest variables that get the placeholder.
+   * putCustomSecret sets a custom secret and its definition: the hosts that
+   * get the value, the places of a request where it goes, and the guest
+   * variables that get the placeholder.
    */
   async putCustomSecret(
     scope: string,
@@ -1191,6 +1215,38 @@ export class Sandpit {
         body: { value, custom: spec },
         signal: o.signal,
       }),
+    );
+  }
+
+  /**
+   * redefineCustomSecret changes the definition of a custom secret and keeps
+   * its value. A part that spec does not have stays as it is. A new host
+   * gets the value that the secret has.
+   */
+  async redefineCustomSecret(
+    scope: string,
+    name: string,
+    spec: CustomSecretSpec,
+    o: CallOptions = {},
+  ): Promise<Secret> {
+    return this.#json(
+      200,
+      this.api.PUT("/v1/secrets/{scope}/{name}", {
+        params: { path: { scope, name } },
+        body: { value: "", keep_value: true, custom: spec },
+        signal: o.signal,
+      }),
+    );
+  }
+
+  /**
+   * verifySecret asks the server of a built-in service if it accepts the
+   * stored secret. The daemon sends one request that costs nothing.
+   */
+  async verifySecret(scope: string, name: string, o: CallOptions = {}): Promise<SecretVerification> {
+    return this.#json(
+      200,
+      this.api.POST("/v1/secrets/{scope}/{name}/verify", { params: { path: { scope, name } }, signal: o.signal }),
     );
   }
 
@@ -1382,6 +1438,20 @@ export class Sandpit {
   /** updateDaemonSettings changes the default backend or resources of new sandboxes. */
   async updateDaemonSettings(u: DaemonSettingsUpdate, o: CallOptions = {}): Promise<DaemonSettings> {
     return this.#json(200, this.api.PUT("/v1/system/settings", { body: u, signal: o.signal }));
+  }
+
+  /**
+   * reloadDaemon makes the daemon read the settings and the policy again. A
+   * part with an error keeps its old state, and does not throw: check ok
+   * and parts of the result.
+   */
+  async reloadDaemon(o: IdempotentCallOptions = {}): Promise<ReloadResult> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/system/reload", { params: { header: { "Idempotency-Key": key } }, signal: o.signal }),
+      ),
+    );
   }
 
   /** shutdownDaemon tells the daemon to stop. The sandboxes keep running. */

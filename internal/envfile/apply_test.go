@@ -120,6 +120,35 @@ func (e *testEnv) recorder(t *testing.T) *execRecorder {
 	return r
 }
 
+func TestApplyGroups(t *testing.T) {
+	const file = "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    network: {groups: [playwright]}\n"
+	e := newTestEnv(t)
+	f := e.load(t, file)
+	out := &fakeOutput{}
+	apply := func() error {
+		_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{}, Output: out})
+		return err
+	}
+	// An older daemon has no groups: the error tells what to do.
+	e.srv.Lock()
+	e.srv.NoGroups = true
+	e.srv.Unlock()
+	if err := apply(); err == nil || !strings.Contains(err.Error(), "older than this CLI") || !strings.Contains(err.Error(), "playwright") {
+		t.Errorf("error %v", err)
+	}
+	e.srv.Lock()
+	e.srv.NoGroups = false
+	e.srv.Unlock()
+	if err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Lock()
+	defer e.srv.Unlock()
+	if len(e.srv.Rules) != 1 || e.srv.Rules[0].Kind != api.Group || e.srv.Rules[0].Source != api.PolicyRuleSourceEnv {
+		t.Errorf("rules %+v", e.srv.Rules)
+	}
+}
+
 func TestApplyTwice(t *testing.T) {
 	e := newTestEnv(t)
 	rec := e.recorder(t)

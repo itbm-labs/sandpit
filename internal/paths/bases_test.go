@@ -84,6 +84,7 @@ func TestBaseOwns(t *testing.T) {
 	}{
 		{"config", "settings.yaml", true},
 		{"config", ".settings.yaml.tmp-1234", true},
+		{"config", ".settings.yaml.lock", true},
 		{"config", "sandpitd.lock", true},
 		{"config", ".gitignore", false},
 		{"config", ".tmp-1", false},

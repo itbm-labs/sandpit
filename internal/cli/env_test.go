@@ -402,7 +402,7 @@ func TestEnvUpSecretPrompt(t *testing.T) {
 	if got != envSecretValue {
 		t.Errorf("the daemon got the value %q, want %q", got, envSecretValue)
 	}
-	if spec.Host != "api.stripe.com" || spec.Env == nil || !slices.Equal(*spec.Env, []string{"STRIPE_KEY"}) {
+	if !slices.Equal(strs(spec.Hosts), []string{"api.stripe.com"}) || spec.Env == nil || !slices.Equal(*spec.Env, []string{"STRIPE_KEY"}) {
 		t.Errorf("custom secret %+v", spec)
 	}
 	h.term.mu.Lock()

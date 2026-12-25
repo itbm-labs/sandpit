@@ -330,6 +330,37 @@ func (c *Client) PolicyLog(ctx context.Context, params *api.GetPolicyLogParams) 
 	return *resp.JSON200, nil
 }
 
+// PolicyConnections lists the open connections of a sandbox, or of all sandboxes
+// when sandbox is empty, oldest first.
+func (c *Client) PolicyConnections(ctx context.Context, sandbox string) ([]api.NetworkConnection, error) {
+	params := &api.ListPolicyConnectionsParams{}
+	if sandbox != "" {
+		params.Sandbox = &sandbox
+	}
+	resp, err := c.api.ListPolicyConnectionsWithResponse(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// PolicyGroups lists the groups of hosts of common tools, in the order of
+// their names. A daemon that does not have this call gives an *Error with the
+// code not_found.
+func (c *Client) PolicyGroups(ctx context.Context) ([]api.PolicyGroup, error) {
+	resp, err := c.api.ListPolicyGroupsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
 // ListSecrets lists secret names and scopes. No call returns a value.
 func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
 	resp, err := c.api.ListSecretsWithResponse(ctx)
@@ -342,12 +373,48 @@ func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
 	return *resp.JSON200, nil
 }
 
-// PutSecret sets a secret. scope is "global" or a sandbox name. name is a
-// built-in service, or a custom secret with a definition. For a custom
-// secret, the call changes only the value. The daemon keeps the value in the
-// keychain. The value is not in any error that this call returns.
+// AccountScope returns the scope of the secrets of an account, for the calls
+// that take a scope.
+func AccountScope(account string) string { return "account_" + account }
+
+// PutSecret sets a secret. scope is "global", a sandbox name, or the scope
+// of an account (AccountScope). name is a built-in service, or a custom
+// secret with a definition. For a custom secret, the call changes only the
+// value. The daemon keeps the value in the keychain. The value is not in any
+// error that this call returns. The Warnings of the answer tell about a
+// value that does not look correct.
 func (c *Client) PutSecret(ctx context.Context, scope, name, value string) (*api.Secret, error) {
-	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, api.SecretValue{Value: value})
+	return c.putSecret(ctx, scope, name, false, api.SecretValue{Value: value})
+}
+
+// CheckSecret checks if PutSecret can set the secret, before the caller asks
+// the user for the value. With spec, it checks PutCustomSecret. It sends no
+// value and changes nothing. A daemon that is older than this call gives an
+// *Error with the code CodeInvalid and the text "value is required and must
+// not be empty": it checked nothing.
+func (c *Client) CheckSecret(ctx context.Context, scope, name string, spec *api.CustomSecretSpec) error {
+	_, err := c.putSecret(ctx, scope, name, true, api.SecretValue{Custom: spec})
+	return err
+}
+
+// CheckSecretValue checks if PutSecret can set the value, and changes
+// nothing. The Warnings of the answer tell about a value that does not look
+// correct. It first calls CheckSecret, because an older daemon ignores the
+// check and stores the value: for such a daemon, it returns the error of
+// CheckSecret and does not send the value.
+func (c *Client) CheckSecretValue(ctx context.Context, scope, name, value string) (*api.Secret, error) {
+	if err := c.CheckSecret(ctx, scope, name, nil); err != nil {
+		return nil, err
+	}
+	return c.putSecret(ctx, scope, name, true, api.SecretValue{Value: value})
+}
+
+func (c *Client) putSecret(ctx context.Context, scope, name string, dryRun bool, body api.SecretValue) (*api.Secret, error) {
+	params := &api.PutSecretParams{}
+	if dryRun {
+		params.DryRun = &dryRun
+	}
+	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, params, body)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -358,12 +425,27 @@ func (c *Client) PutSecret(ctx context.Context, scope, name, value string) (*api
 }
 
 // PutCustomSecret sets a custom secret. scope is "global" or a sandbox
-// name. spec gives the one host that gets the value and the guest variables
-// that get the placeholder. The call makes the definition or replaces it.
-// To change only the value of a definition that exists, use PutSecret. The
-// value is not in any error that this call returns.
+// name. spec gives the hosts that get the value, the places of a request
+// where it goes, and the guest variables that get the placeholder. The call
+// makes the definition or replaces it. To change only the value of a
+// definition that exists, use PutSecret. The value is not in any error that
+// this call returns.
 func (c *Client) PutCustomSecret(ctx context.Context, scope, name, value string, spec api.CustomSecretSpec) (*api.Secret, error) {
-	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, api.SecretValue{Value: value, Custom: &spec})
+	return c.putSecret(ctx, scope, name, false, api.SecretValue{Value: value, Custom: &spec})
+}
+
+// RedefineCustomSecret replaces the definition of a custom secret and keeps
+// its value. A new host of spec gets the value that the secret has.
+func (c *Client) RedefineCustomSecret(ctx context.Context, scope, name string, spec api.CustomSecretSpec) (*api.Secret, error) {
+	keep := true
+	return c.putSecret(ctx, scope, name, false, api.SecretValue{KeepValue: &keep, Custom: &spec})
+}
+
+// VerifySecret asks the server of a built-in service if it accepts the
+// stored secret. The daemon sends one request that costs nothing. A service
+// with no such request gives an *Error with the code not_implemented.
+func (c *Client) VerifySecret(ctx context.Context, scope, name string) (*api.SecretVerification, error) {
+	resp, err := c.api.VerifySecretWithResponse(ctx, scope, name)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -561,6 +643,20 @@ func (c *Client) UpdateDaemonSettings(ctx context.Context, u api.DaemonSettingsU
 		return nil, responseError(resp.HTTPResponse, resp.Body)
 	}
 	return resp.JSON200, nil
+}
+
+// ReloadDaemon tells the daemon to read its settings, the policy and the
+// other files again, as SIGHUP does. An error of one part is in the result,
+// and not an error of the call. A daemon that does not have this call gives
+// an *Error with the code not_found: send it the signal SIGHUP.
+func (c *Client) ReloadDaemon(ctx context.Context) (*api.ReloadResult, error) {
+	return withRetry(ctx, func(key string) (*api.ReloadResult, error) {
+		resp, err := c.api.ReloadDaemonWithResponse(ctx, &api.ReloadDaemonParams{IdempotencyKey: &key})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+	})
 }
 
 // ShutdownDaemon tells the daemon to stop, as SIGTERM does. The sandboxes

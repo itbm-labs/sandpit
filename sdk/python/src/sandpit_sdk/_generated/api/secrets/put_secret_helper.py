@@ -74,6 +74,10 @@ def sync_detailed(
     `PUT /v1/secrets/{scope}/{name}` with a value gives `conflict`.
     Remove the secret first.
 
+    The daemon runs the helper one time before it answers. When the
+    helper fails, the secret stays a helper secret, and `status` of the
+    answer tells the reason.
+
     Args:
         scope (str):
         name (str):
@@ -118,6 +122,10 @@ def sync(
     `PUT /v1/secrets/{scope}/{name}` with a value gives `conflict`.
     Remove the secret first.
 
+    The daemon runs the helper one time before it answers. When the
+    helper fails, the secret stays a helper secret, and `status` of the
+    answer tells the reason.
+
     Args:
         scope (str):
         name (str):
@@ -156,6 +164,10 @@ async def asyncio_detailed(
     value, and keeps the value in memory for `cache_seconds`. A later
     `PUT /v1/secrets/{scope}/{name}` with a value gives `conflict`.
     Remove the secret first.
+
+    The daemon runs the helper one time before it answers. When the
+    helper fails, the secret stays a helper secret, and `status` of the
+    answer tells the reason.
 
     Args:
         scope (str):
@@ -198,6 +210,10 @@ async def asyncio(
     value, and keeps the value in memory for `cache_seconds`. A later
     `PUT /v1/secrets/{scope}/{name}` with a value gives `conflict`.
     Remove the secret first.
+
+    The daemon runs the helper one time before it answers. When the
+    helper fails, the secret stays a helper secret, and `status` of the
+    answer tells the reason.
 
     Args:
         scope (str):

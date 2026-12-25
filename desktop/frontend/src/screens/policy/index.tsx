@@ -35,6 +35,7 @@ import {
   removeBlock,
   ruleFromForm,
   ruleHosts,
+  ruleKind,
   ruleRequests,
   type RuleForm,
   sourceLabel,
@@ -238,7 +239,7 @@ function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; 
       {rules.error ? <ErrorNote error={rules.error} title="Cannot list the rules" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       <div className="table-wrap">
-        <table className="table" data-testid="global-rules">
+        <table className="table" data-low="6" data-mid="2" data-testid="global-rules">
           <thead>
             <tr>
               <th scope="col">Decision</th>
@@ -247,7 +248,7 @@ function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; 
               <th scope="col">Requests</th>
               <th scope="col">Source</th>
               <th scope="col">ID</th>
-              <th scope="col" className="num">
+              <th scope="col" className="num actions-cell">
                 <span className="muted">Actions</span>
               </th>
             </tr>
@@ -260,14 +261,14 @@ function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; 
                   <td>
                     <span className={`badge ${r.decision === "allow" ? "ok" : "bad"}`}>{r.decision === "allow" ? "Allow" : "Deny"}</span>
                   </td>
-                  <td>{r.kind === "http" ? "HTTP" : "Network"}</td>
+                  <td>{ruleKind(r)}</td>
                   <td>
-                    <span className="cell-clip wide mono">
+                    <span className="cell-wrap mono" title={cleanText(ruleHosts(r), Limits.message)}>
                       <Untrusted value={ruleHosts(r)} max={Limits.message} />
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip">
+                    <span className="cell-wrap" title={cleanText(ruleRequests(r), Limits.message)}>
                       <Untrusted value={ruleRequests(r)} max={Limits.message} empty="All" />
                     </span>
                   </td>
@@ -287,7 +288,7 @@ function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; 
                       <Untrusted value={r.id} max={Limits.short} />
                     </span>
                   </td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <button
                         type="button"

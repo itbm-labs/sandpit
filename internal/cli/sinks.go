@@ -75,7 +75,7 @@ holds a credential value.`,
 				return nil
 			}
 			if len(items) == 0 {
-				fmt.Fprintln(a.out, "No event sinks. Add them to the setting event_sinks, then reload the settings.")
+				fmt.Fprintln(a.out, "No event sinks. Add them to the setting event_sinks with: sandpit settings edit")
 				return nil
 			}
 			t := newTable(a.out, "NAME", "SOURCE", "TYPE", "FORMAT", "STATE", "DELIVERED", "DROPPED", "FAILED", "QUEUED", "LAST SUCCESS", "ERROR")

@@ -181,6 +181,9 @@ func TestOldDaemonCreate(t *testing.T) {
 		}
 	}
 	h.mustRun(0, "create", "claude", "--mode", "mountless")
+	if got := createOption("accounts"); got != "--account" {
+		t.Errorf("option %q", got)
+	}
 	if got := createOption("new\x1b[31m"); !strings.HasPrefix(got, `the setting "new`) || strings.Contains(got, "\x1b") {
 		t.Errorf("option %q", got)
 	}
@@ -326,7 +329,7 @@ func TestCreateExisting(t *testing.T) {
 			"sandbox claude-app exists with other options: --memory 8GiB (it has 4.0 GiB)",
 			"To change the sandbox, run: sandpit update claude-app --memory 8GiB"}},
 		{[]string{"--mount", shared + ":/shared", "--shadow", "target", "--rm", "--idle-timeout", "2h"}, []string{
-			"sandpit update claude-app --mount " + shared + ":/shared --shadow target --idle-timeout 2h --rm"}},
+			"sandpit update claude-app --mount " + quoteArgs([]string{shared + ":/shared"}) + " --shadow target --idle-timeout 2h --rm"}},
 		{[]string{"--template", "debian:12", "--backend", "microvm", "--disk", "1GiB"}, []string{
 			"--template debian:12 (it has docker.io/library/alpine:3.22), --backend microvm (it has gvisor), --disk 1GiB",
 			"Only a new sandbox can have --template debian:12, --backend microvm: give it another --name"}},

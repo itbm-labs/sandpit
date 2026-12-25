@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -528,6 +529,28 @@ func (v value) oauthUsed(r *http.Request, host string, port uint16) bool {
 // placeholder, and the gateway changes it while it sends it, so a request
 // with such a body counts too.
 func customUsed(r *http.Request, o value) bool {
+	if o.b.Placeholder == "" {
+		return false
+	}
+	return customInHead(r, o) || slices.Contains(o.places, PlaceBody) && customBody(r)
+}
+
+// customBody tells if the request has a body in which the gateway can find
+// a placeholder.
+func customBody(r *http.Request) bool {
+	return r.Body != nil && r.Body != http.NoBody && identityBody(r.Header)
+}
+
+// customInHead tells if the gateway replaces the placeholder of the custom
+// secret owner o in a header value or in the query.
+func customInHead(r *http.Request, o value) bool {
+	return slices.Contains(o.places, PlaceHeader) && customInHeader(r, o) ||
+		slices.Contains(o.places, PlaceQuery) && customInQuery(r, o)
+}
+
+// customInHeader tells if the placeholder of the custom secret owner o is in
+// a header value, as customUsed looks for it.
+func customInHeader(r *http.Request, o value) bool {
 	p := o.b.Placeholder
 	if p == "" {
 		return false
@@ -538,6 +561,16 @@ func customUsed(r *http.Request, o value) bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// customInQuery tells if the placeholder of the custom secret owner o is in
+// the query, as customUsed looks for it.
+func customInQuery(r *http.Request, o value) bool {
+	p := o.b.Placeholder
+	if p == "" {
+		return false
 	}
 	if q := r.URL.RawQuery; q != "" {
 		if strings.Contains(q, p) {
@@ -551,5 +584,5 @@ func customUsed(r *http.Request, o value) bool {
 			}
 		}
 	}
-	return r.Body != nil && r.Body != http.NoBody && identityBody(r.Header)
+	return false
 }

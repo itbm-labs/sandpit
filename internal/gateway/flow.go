@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,6 +17,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -106,11 +109,7 @@ func (f *flow) decide(req policy.Request, pt audit.PathType) policy.Decision {
 	}
 	action, ruleID := f.g.opts.Approvals.Ask(f.ctx, areq)
 	if action != policy.Allow {
-		return policy.Decision{
-			Action: policy.Deny,
-			RuleID: ruleID,
-			Reason: "The user denied the connection, or the approval timed out.",
-		}
+		return f.g.notApproved(f.ctx, ruleID)
 	}
 	if ruleID != policy.RuleApprovalOnce {
 		// The answer added a rule. Decide again, so that HTTP rules and
@@ -121,6 +120,16 @@ func (f *flow) decide(req policy.Request, pt audit.PathType) policy.Decision {
 	}
 	f.setOnce(key)
 	return f.onceDecision(req, d)
+}
+
+// notApproved is the decision for a deny of approvals.Manager.Ask with
+// ruleID.
+func (g *gw) notApproved(ctx context.Context, ruleID string) policy.Decision {
+	d := policy.Decision{Action: policy.Deny, RuleID: ruleID, Reason: g.opts.Approvals.DenyReason(ruleID)}
+	if ruleID == policy.RuleApprovalDenied && ctx.Err() != nil {
+		d.Reason = "The connection ended before the user answered the approval."
+	}
+	return d
 }
 
 // onceDecision is the decision for a destination that the user allowed
@@ -140,7 +149,7 @@ func (f *flow) onceDecision(req policy.Request, ask policy.Decision) policy.Deci
 		// name apply when the gateway resolves it (see decideAddrs).
 		req.IP = netip.Addr{}
 	}
-	return narrowOnce(f.g.opts.Policy.Rules(f.sb.Name, true), req, d)
+	return narrowOnce(f.g.opts.Policy.HostRules(f.sb.Name), req, d)
 }
 
 // audit writes a record of the flow, with the rate limit of the sandbox.
@@ -152,18 +161,40 @@ func (f *flow) audit(r audit.Record) audit.Record {
 	return r
 }
 
+// auditFailed is audit for an allowed connection or request with no connection
+// to a server: a program that tries a server that is down again and again must
+// not flood the log.
+func (f *flow) auditFailed(r audit.Record) audit.Record {
+	r = f.redact(r)
+	f.g.auditFailed(f.st, r)
+	return r
+}
+
 // redact replaces each placeholder and each real value of the credential
 // bindings of the sandbox in the text of a record with "[redacted]". The
 // guest chooses the host, the method and the path, and an agent that can
 // read a real value (for example in a workspace file) can put it there. No
 // record, event or log line has a secret value.
 func (f *flow) redact(r audit.Record) audit.Record {
-	inj, creds := f.g.opts.Injector, f.sb.Creds
-	if inj == nil || creds == nil || len(creds.Bindings) == 0 {
+	return redactRecord(f.g.redactValues(f.sb.Creds), r)
+}
+
+// redactValues returns the values that redactRecord removes for a sandbox
+// with the bindings creds, or nil when it has none. It can run a credential
+// helper. On a store error, the values redact all text.
+func (g *gw) redactValues(creds *credentials.Sandbox) *credentials.Values {
+	if g.opts.Injector == nil || creds == nil || len(creds.Bindings) == 0 {
+		return nil
+	}
+	vals, _ := g.opts.Injector.Load(creds)
+	return vals
+}
+
+// redactRecord removes vals from the text of r (see flow.redact).
+func redactRecord(vals *credentials.Values, r audit.Record) audit.Record {
+	if vals == nil {
 		return r
 	}
-	// On a store error, vals know no value, and they redact all text.
-	vals, _ := inj.Load(creds)
 	r.Host = vals.Redact(r.Host)
 	r.Method = vals.Redact(r.Method)
 	r.Path = vals.Redact(r.Path)
@@ -200,6 +231,45 @@ func (f *flow) denyConn(pt audit.PathType, host string, ip netip.Addr, port uint
 	f.log.Debug("gateway: connection denied", "host", r.Host, "ip", r.IP, "port", port, "rule", d.RuleID)
 }
 
+// packetsDropped writes the record of the packets that the network stack
+// dropped: UDP other than DNS, or ICMP echo requests. The stack reports each
+// destination at most once each minute, with the number of packets.
+func (f *flow) packetsDropped() {
+	ip, port := f.hdr.Dst.Addr().WithZone("").Unmap(), f.hdr.Dst.Port()
+	n := max(f.hdr.Count, 1)
+	var pt audit.PathType
+	d := policy.Decision{Action: policy.Deny}
+	switch f.hdr.Transport {
+	case "udp":
+		pt, d.RuleID = audit.PathUDP, ruleUDPBlocked
+		d.Reason = "The gateway sends no UDP packets, except DNS queries to its own DNS server. Use a TCP protocol. No rule can allow UDP."
+	case "icmp":
+		pt, d.RuleID = audit.PathICMP, ruleICMPBlocked
+		d.Reason = "The gateway sends no ICMP packets, so ping does not work. To test a host, use TCP, for example curl. No rule can allow ICMP."
+	default:
+		f.log.Debug("gateway: drop report of an unknown transport")
+		return
+	}
+	if !ip.IsValid() {
+		return
+	}
+	if n > 1 {
+		d.Reason += fmt.Sprintf(" The sandbox sent %d packets to this destination since the last record.", n)
+	}
+	host, placeholder := f.st.dns.entry(ip, time.Now())
+	switch {
+	case ip == netconf.HostServicesIP:
+		host = netconf.HostName
+	case ip == netconf.GatewayIP:
+		host = netconf.GatewayName
+	}
+	if placeholder {
+		// The address stands only for the name.
+		ip = netip.Addr{}
+	}
+	f.audit(f.record(pt, host, ip, port, d))
+}
+
 // decideAddrs applies the rules of the addresses that the gateway dials
 // for a host name to the decision for the name (see
 // policy.Engine.DecideAddrs).
@@ -231,6 +301,10 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 	if err != nil {
 		return err
 	}
+	if len(addrs) == 0 {
+		u.dec.Reason += proxyResolvesNote
+		return nil
+	}
 	u.addrs = addrs
 	host, _, _ := u.target()
 	u.dec = f.decideAddrs(policy.Request{Host: host, Port: u.port}, addrs, u.dec)
@@ -238,8 +312,9 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 }
 
 // needsIntercept tells if the gateway must decrypt TLS for the host: for a
-// credential binding, for a registry login of docker-auth@1 or for HTTP
-// rules.
+// credential binding, for a registry login of docker-auth@1, for HTTP rules
+// or for a host that takes only the credentials of the gateway
+// (credentials.only_injected).
 func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool {
 	if d.HTTPRules {
 		return true
@@ -254,8 +329,8 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 	if credentials.DockerAuthFor(f.sb.ID).Intercepts(host, port) {
 		return true
 	}
-	return f.g.opts.Injector != nil && f.sb.Creds != nil &&
-		f.g.opts.Injector.Bound(f.sb.Creds, net.JoinHostPort(host, strconv.Itoa(int(port))))
+	inj, hp := f.g.opts.Injector, net.JoinHostPort(host, strconv.Itoa(int(port)))
+	return inj != nil && (inj.HostKeys(hp) != credentials.KeysAny || f.sb.Creds != nil && inj.Bound(f.sb.Creds, hp))
 }
 
 // oauthSandbox returns the sandbox for the OAuth endpoints: its name and
@@ -286,7 +361,8 @@ func (f *flow) oauthSandbox() *oauth.Sandbox {
 // credential-misuse, a log line and an alert. None has a secret value:
 // the value can be in the host or the path, so they use the redacted
 // record. r is the record of the request, with its method, path, status,
-// bytes and duration.
+// bytes and duration. Over the limit of the sandbox, one summary at the end
+// of the time window stands for the request (see credentials.MisuseLimiter).
 func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	r.Decision = string(policy.Deny)
 	r.RuleID = ruleCredentialMisuse
@@ -295,18 +371,87 @@ func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	if r.Status == 0 {
 		r.Status = http.StatusForbidden
 	}
-	r = f.audit(r)
-	f.log.Warn("gateway: credential misuse blocked", "host", r.Host, "service", m.Service, "where", m.Where)
-	if f.g.opts.Bus != nil {
-		f.g.opts.Bus.Alert(f.sb.Name, events.Alert{
-			Kind:    events.AlertCredentialMisuse,
-			Message: "Sandpit blocked a request that sent a credential to a host outside its binding: " + r.Reason,
-			Details: map[string]string{
-				"sandbox": f.sb.Name,
-				"host":    r.Host,
-				"service": m.Service,
-				"where":   m.Where,
-			},
-		})
+	r = f.redact(r)
+	if !f.st.misuse.Allow(time.Now(), m.Service, r.Host, func(s credentials.MisuseSummary) { f.misuseSummary(r, m, s) }) {
+		return
 	}
+	f.g.audit(r)
+	f.log.Warn("gateway: credential misuse blocked", "host", r.Host, "service", m.Service, "where", m.Where)
+	f.misuseAlert(r, m, "Sandpit blocked a request that sent a credential to a host outside its binding: "+r.Reason)
+}
+
+// misuseSummary reports the blocked requests that misuse only counted. r
+// and m are the last of them.
+func (f *flow) misuseSummary(r audit.Record, m *credentials.Misuse, s credentials.MisuseSummary) {
+	sum := audit.Record{
+		Sandbox:  r.Sandbox,
+		Host:     r.Host,
+		Port:     r.Port,
+		PathType: r.PathType,
+		Decision: r.Decision,
+		RuleID:   r.RuleID,
+		Reason:   cleanText(s.Text(), 1000),
+		Kind:     r.Kind,
+		Count:    s.Count,
+		Since:    s.Since.UTC(),
+	}
+	if len(s.Hosts) > 1 {
+		sum.Host, sum.Port = audit.ManyHosts, 0
+	}
+	f.g.audit(sum)
+	f.log.Warn("gateway: more credential misuse blocked", "count", s.Count, "last_host", r.Host, "last_service", m.Service)
+	f.misuseAlert(r, m, cleanText(s.Text(), 1000))
+}
+
+// misuseAlert sends the alert of a blocked credential.
+func (f *flow) misuseAlert(r audit.Record, m *credentials.Misuse, message string) {
+	if f.g.opts.Bus == nil {
+		return
+	}
+	f.g.opts.Bus.Alert(f.sb.Name, events.Alert{
+		Kind:    events.AlertCredentialMisuse,
+		Message: message,
+		Details: map[string]string{
+			"sandbox": f.sb.Name,
+			"host":    r.Host,
+			"service": m.Service,
+			"where":   m.Where,
+		},
+	})
+}
+
+// Limits of the own-credential alerts of one sandbox. The guest chooses the
+// host, and a wildcard host has many names.
+const (
+	ownKeyAlertEvery = 10 * time.Minute
+	maxOwnKeyHosts   = 32
+)
+
+// ownKeyAlert sends the alert of a request that the gateway blocked because
+// it has a credential that is not from the gateway. For each host, it sends
+// one alert in ownKeyAlertEvery. host is a host of credentials.HostKeys.
+func (f *flow) ownKeyAlert(host, reason string) {
+	if f.g.opts.Bus == nil {
+		return
+	}
+	now := time.Now()
+	st := f.st
+	st.ownKeyMu.Lock()
+	maps.DeleteFunc(st.ownKeys, func(_ string, at time.Time) bool { return now.Sub(at) >= ownKeyAlertEvery })
+	_, had := st.ownKeys[host]
+	if had || len(st.ownKeys) >= maxOwnKeyHosts {
+		st.ownKeyMu.Unlock()
+		return
+	}
+	if st.ownKeys == nil {
+		st.ownKeys = map[string]time.Time{}
+	}
+	st.ownKeys[host] = now
+	st.ownKeyMu.Unlock()
+	f.log.Warn("gateway: blocked a request with a credential that is not from the gateway", "host", host)
+	f.g.opts.Bus.Alert(f.sb.Name, events.Alert{
+		Kind:    events.AlertOwnCredential,
+		Message: "The sandbox used a credential that is not from Sandpit for " + host + ". The gateway blocked the request. A program in the sandbox can use the key of another person to send data to the account of that person.",
+		Details: map[string]string{"sandbox": f.sb.Name, "host": host, "reason": reason},
+	})
 }

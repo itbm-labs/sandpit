@@ -60,11 +60,12 @@ func narrowOnce(rules []policy.Rule, req policy.Request, base policy.Decision) p
 // apply, it returns only them, as the engine does: the engine applies the
 // HTTP allow rules of the organisation first, and a local rule can only
 // narrow them more. orgOnly tells that the allow rules are rules of the
-// organisation.
+// organisation. The bounded rules of a group or of the preset never narrow
+// the access that the user gave (see policy.Rule.Bounded).
 func httpAllows(rules []policy.Rule, req policy.Request) (allows []policy.Rule, orgOnly, found bool) {
 	var org []policy.Rule
 	for _, r := range rules {
-		if r.Kind != policy.KindHTTP || !hostMatches(r.Hosts, req) {
+		if r.Kind != policy.KindHTTP || r.Bounded || !hostMatches(r.Hosts, req) {
 			continue
 		}
 		found = true

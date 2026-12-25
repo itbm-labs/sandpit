@@ -18,7 +18,9 @@ declare module "@wailsio/runtime" {
             "sandpit:approvals": services$0.ApprovalQueue;
             "sandpit:build": services$0.BuildEvent;
             "sandpit:daemon": services$0.DaemonState;
+            "sandpit:daemon-start": services$0.DaemonStart;
             "sandpit:events": bridge$0.EventBatch;
+            "sandpit:job": services$0.Job;
             "sandpit:kit-build": services$0.BuildEvent;
         }
     }

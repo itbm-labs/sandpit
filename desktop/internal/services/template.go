@@ -233,6 +233,35 @@ type build struct {
 	total        int
 	pendingFirst int
 	proc         Process
+	// step and steps are the last step of the Dockerfile that the output
+	// names, or 0 (parseBuildStep).
+	step, steps int
+}
+
+// buildStatus is a summary of a build for a job (job.go).
+type buildStatus struct {
+	info BuildInfo
+	// last is the last output line that is not empty.
+	last        string
+	step, steps int
+}
+
+// status returns the summary of a build.
+func (b *builds) status(id string) (buildStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	x, ok := b.m[id]
+	if !ok {
+		return buildStatus{}, errorf(CodeNotFound, "no build %s", quoteText(id))
+	}
+	st := buildStatus{info: x.info, step: x.step, steps: x.steps}
+	for i := len(x.lines) - 1; i >= 0 && i >= len(x.lines)-20; i-- {
+		if x.lines[i] != "" {
+			st.last = x.lines[i]
+			break
+		}
+	}
+	return st, nil
 }
 
 func newBuilds(cli CLI, emit Emitter, host string) *builds {
@@ -381,6 +410,11 @@ func (b *builds) addLine(x *build, line string) {
 	line = cleanLine(line)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// The stages of a build can have the same or different step counts, and
+	// their steps can run at the same time. Do not go back in one stage.
+	if step, steps, ok := parseBuildStep(line); ok && (steps != x.steps || step > x.step) {
+		x.step, x.steps = step, steps
+	}
 	x.lines = append(x.lines, line)
 	// Keep up to twice MaxBuildLines, so that the copy of the last
 	// MaxBuildLines lines does not occur for each new line. log returns

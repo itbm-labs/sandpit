@@ -20,6 +20,13 @@ type fakeQueue struct {
 	ready     bool
 	answered  []string
 	dismissed []string
+	fits      [][2]int
+}
+
+func (q *fakeQueue) FitWindow(content, view int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.fits = append(q.fits, [2]int{content, view})
 }
 
 func (q *fakeQueue) Snapshot() ApprovalQueue {
@@ -244,5 +251,26 @@ func TestCheckLoginURL(t *testing.T) {
 		} else if bad != "" && strings.Contains(err.Error(), bad) {
 			t.Errorf("the error quotes the URL: %v", err)
 		}
+	}
+}
+
+func TestApprovalFitWindow(t *testing.T) {
+	e := newEnv(t)
+	// With no queue, there is no window.
+	if err := e.set.Approval.FitWindow(400, 340); err != nil {
+		t.Errorf("FitWindow with no queue: %v", err)
+	}
+	q := &fakeQueue{}
+	UseApprovalQueue(e.set.Approval, q)
+	if err := e.set.Approval.FitWindow(461, 340); err != nil {
+		t.Errorf("FitWindow: %v", err)
+	}
+	for _, bad := range [][2]int{{0, 340}, {-1, 340}, {maxPageHeight + 1, 340}, {400, -1}, {400, maxPageHeight + 1}} {
+		if err := e.set.Approval.FitWindow(bad[0], bad[1]); err == nil {
+			t.Errorf("FitWindow(%d, %d): no error", bad[0], bad[1])
+		}
+	}
+	if want := [][2]int{{461, 340}}; !slices.Equal(q.fits, want) {
+		t.Errorf("the queue got %v, want %v", q.fits, want)
 	}
 }

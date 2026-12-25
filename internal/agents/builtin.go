@@ -102,9 +102,10 @@ var builtins = []Agent{
 		// daemon with a workspace that root owns). The aws service is for
 		// Amazon Bedrock: the user sets CLAUDE_CODE_USE_BEDROCK=1 and
 		// AWS_REGION with --env.
-		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
-		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
-		MCP:   claudeMCP,
+		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
+		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
+		MCP:         claudeMCP,
+		ContextFile: ".claude/CLAUDE.md",
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
@@ -126,9 +127,10 @@ var builtins = []Agent{
 		// The API host of an API key, then the authorize and token host
 		// and the API host of the openai OAuth provider (a ChatGPT
 		// login).
-		Rules: []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
-		OAuth: &OAuth{Service: "openai", Files: codexFiles},
-		MCP:   codexMCP,
+		Rules:       []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
+		OAuth:       &OAuth{Service: "openai", Files: codexFiles},
+		MCP:         codexMCP,
+		ContextFile: ".codex/AGENTS.md",
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
@@ -148,8 +150,9 @@ var builtins = []Agent{
 			"generativelanguage.googleapis.com:443", "accounts.google.com:443",
 			"oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443",
 		},
-		OAuth: &OAuth{Service: "google", Files: geminiFiles},
-		MCP:   geminiMCP,
+		OAuth:       &OAuth{Service: "google", Files: geminiFiles},
+		MCP:         geminiMCP,
+		ContextFile: ".gemini/GEMINI.md",
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
@@ -187,8 +190,9 @@ var builtins = []Agent{
 			"COPILOT_AUTO_UPDATE":        "false",
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
-		MCP:       copilotMCP,
-		available: true,
+		MCP:         copilotMCP,
+		ContextFile: ".copilot/copilot-instructions.md",
+		available:   true,
 	},
 	{
 		Name:        "opencode",
@@ -209,9 +213,12 @@ var builtins = []Agent{
 			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
 			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
 		},
-		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-		MCP:       opencodeMCP,
-		available: true,
+		Env: map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		MCP: opencodeMCP,
+		// OpenCode reads ~/.claude/CLAUDE.md only when this file does not
+		// exist.
+		ContextFile: ".config/opencode/AGENTS.md",
+		available:   true,
 	},
 	{
 		Name:        "kiro",
@@ -229,9 +236,11 @@ var builtins = []Agent{
 		},
 		// The root-owned default settings of the template turn off the
 		// auto-updater and the telemetry.
-		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		MCP:       kiroMCP,
-		available: true,
+		Env: map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		MCP: kiroMCP,
+		// Kiro reads each file of the steering folder.
+		ContextFile: ".kiro/steering/sandpit.md",
+		available:   true,
 	},
 	{
 		Name:        "docker-agent",
@@ -264,6 +273,9 @@ var builtins = []Agent{
 			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
 			"DOCKER_AGENT_NO_TOUR":               "1",
 		},
+		// The default agent has "add_prompt_files: AGENTS.md", which also
+		// finds the file in the home folder.
+		ContextFile: "AGENTS.md",
 		// Docker Agent has no MCP adapter (MCP is nil). The agent file
 		// of the template reads the MCP variables of the sandbox. See
 		// mcp.go.

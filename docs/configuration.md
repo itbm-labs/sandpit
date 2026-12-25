@@ -12,25 +12,76 @@ are in `%LOCALAPPDATA%\sandpit\config\settings.yaml`.
 
 - If the file does not exist, the daemon uses the defaults.
 - A key that the file does not set keeps its default value.
-- If the file has an error, the daemon log shows the error. On a reload,
-  the daemon keeps the old settings. A `network.upstream_proxy` that is not
-  an `http://` or `https://` URL is an error.
+- If the file has an error, the daemon keeps the old settings.
+  `sandpit daemon reload` and the daemon log show the error. A
+  `network.upstream_proxy` that is not an `http://` or `https://` URL is an
+  error.
 
-After you change the file, tell the daemon to read it again:
+### Change a setting
+
+1. Show the settings with their values:
+
+   ```console
+   $ sandpit settings ls
+   ```
+
+2. Change a setting:
+
+   ```console
+   $ sandpit settings set resources.memory 8GiB
+   ```
+
+3. To use the default value again, remove the setting from the file:
+
+   ```console
+   $ sandpit settings unset resources.memory
+   ```
+
+The command checks the value before it writes the file. It keeps the
+comments and the other keys. Then it makes the daemon read the file again. If
+the setting applies only after a restart of the daemon, the command tells
+you. It also warns you about an entry with a name that Sandpit does not know,
+for example `agents.claud`.
+
+| Command | Effect |
+| --- | --- |
+| `sandpit settings ls` | Lists the keys, their values and the source of each value. `--changed` lists only the keys in the file. `--wide` also shows when a change applies. |
+| `sandpit settings get KEY` | Prints one value, for example for a script. |
+| `sandpit settings set KEY VALUE...` | Changes one key. Give the items of a list as more than one `VALUE`. |
+| `sandpit settings unset KEY` | Removes a key or a group of keys from the file. |
+| `sandpit settings edit` | Opens the file in your editor (`$VISUAL` or `$EDITOR`). The command checks the file before it saves it. |
+| `sandpit settings path` | Prints the path of the file. |
+
+These commands change the settings of the local daemon only. To change the
+settings of a daemon on another host, run them on that host. To turn
+approvals on or off, you can also use
+[`sandpit policy approvals`](network-policy.md#approvals), which also works
+with `--host`.
+
+### Edit the file
+
+You can also change the file with any program. Then tell the daemon to read
+it again:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit daemon reload
 ```
 
-With no systemd user service, for example on macOS or Windows, restart the
-daemon. Windows has no signal for a reload.
+The command shows the errors, and the keys that apply only after a restart.
+It warns you about a key that Sandpit does not know, for example a key with a
+typing error, with the line number and the name of the nearest key. Such a key
+has no effect. It also warns you about a value that is out of its limits. The
+daemon log has the same warnings, at the start and at a reload, and
+`sandpit doctor` shows them too.
 
-```console
-$ sandpit daemon restart
-```
+Reload works on Linux, macOS and Windows, and also with `--host`. On Linux and
+macOS, `systemctl --user reload sandpitd` and the signal `SIGHUP` do the
+same, but then only the daemon log shows the result.
 
-The desktop app and the API can change some settings with no reload. See
+The desktop app and the API can also change some settings. See
 [Change the settings from the desktop app or the API](#change-the-settings-from-the-desktop-app-or-the-api).
+
+### When a change applies
 
 The resource limits apply to new sandboxes. A sandbox keeps the limits that
 it was made with. A rootless daemon on the gVisor backend applies the CPU,
@@ -39,13 +90,11 @@ See
 [Troubleshooting](troubleshooting.md#a-sandbox-uses-more-cpu-or-memory-than-its-limits).
 The approval settings have an effect at once.
 
-A key that Sandpit does not know, for example a key with a typing error, has
-no effect. The daemon log shows a warning with the line number and the name
-of the nearest key, at the start and at a reload. `sandpit doctor` shows the
-same warning.
-
 A reload also reads `policy.yaml`, the organisation policy, the event
-sinks and `mcp.yaml` again.
+sinks and `mcp.yaml` again. Each part reloads on its own. When one part has
+an error, the daemon keeps the old state of that part and reloads the other
+parts. An event sink with an error is disabled, and the other settings
+apply.
 
 A reload does not change these keys:
 
@@ -55,9 +104,9 @@ A reload does not change these keys:
 - `drivers.plugins`
 
 If you change one of these keys, restart the daemon. Until the restart,
-the daemon uses the old values. Its log then shows the error "settings
-reloaded, but the changes of KEY apply only after a restart of the
-daemon". To restart the daemon:
+the daemon uses the old values. `sandpit settings set` and
+`sandpit daemon reload` then show the names of these keys. To restart the
+daemon:
 
 ```console
 $ sandpit daemon restart
@@ -77,6 +126,7 @@ approvals:
   enabled: false
   timeout: 30s
 docker: true
+agent_context: true
 runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
@@ -96,6 +146,7 @@ decision_hooks:
 network:
   upstream_ca_file: /etc/ssl/corp-ca.pem
   upstream_proxy: http://proxy.example.com:3128
+  upstream_proxy_resolves: false
 agents:
   claude: registry.example.com/team/claude-code:1
 ssh_agent:
@@ -129,6 +180,8 @@ event_sinks:
 credentials:
   rate_limits:
     anthropic: 100/m
+  only_injected: false
+  own_key_hosts: []
 credential_helpers:
   timeout: 10s
   cache_ttl: 5m
@@ -142,11 +195,12 @@ drivers:
 | --- | --- | --- |
 | `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a driver plug-in of `drivers.plugins`. `auto` never selects a driver plug-in. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `openvmm`, then `gvisor`. When no backend works, `auto` selects `gvisor` when the daemon has it, else the first backend of the daemon. The error of the create then tells why that backend does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS, `openvmm` on Windows. On Linux, `vz` and `openvmm` give an error. On macOS, `gvisor`, `libkrun` and `openvmm` give an error. On Windows, `gvisor`, `libkrun` and `vz` give an error. The releases have no macOS or Windows files yet (see [macOS](install.md#macos) and [Windows](install.md#windows)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
-| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB. On macOS, a quarter, but at least 4 GiB | The memory limit of a new sandbox. On macOS, a sandbox keeps the memory that it used until it stops. On Windows, Sandpit does not read the memory of the host, and the default is 4 GiB. |
-| `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. See [A sandbox stops at its disk limit](troubleshooting.md#a-sandbox-stops-at-its-disk-limit). On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
+| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB. On macOS, a quarter, but at least 4 GiB | The memory limit of a new sandbox. On macOS, a sandbox keeps the memory that it used until it stops. On Windows, Sandpit does not read the memory of the host, and the default is 4 GiB. Give `0` (the default), or at least `256MiB`. |
+| `resources.disk` | `64GiB` | The disk limit of a new sandbox: `0` (the default), or at least `1GiB`. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. See [A sandbox stops at its disk limit](troubleshooting.md#a-sandbox-stops-at-its-disk-limit). On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
-| `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
+| `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature, from 1 second to 24 hours. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
+| `agent_context` | `true` | Tell the agent about its sandbox: put a short text in the instruction file of the agent, in the home folder of the sandbox. With `false`, the next start of a sandbox removes the text. See [The text for the agent](concepts.md#the-text-for-the-agent). |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
@@ -160,6 +214,7 @@ drivers:
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
+| `network.upstream_proxy_resolves` | `false` | For a network where only the upstream proxy resolves external names. With `true`, the gateway sends a name that the host cannot resolve to the proxy, if an allow rule names the host. The gateway cannot check the addresses of such a name. The daemon reads the value for each new connection. See [Networks where only the proxy resolves names](network-policy.md#networks-where-only-the-proxy-resolves-names). |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
 | `ssh_agent.socket` | empty | The socket of the SSH agent on the host that the daemon forwards to sandboxes. Empty means the first socket of a fixed list that passes the checks of the daemon. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. The daemon reads the value for each new guest connection, so a change has an effect at once, also for running sandboxes. See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host). |
 | `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. In review mode on Linux hosts, with gVisor or a microVM backend, the setting makes the sandbox look for changed files again (see [Limits of review mode](workspaces.md#limits-of-review-mode) and [Host changes in a microVM](workspaces.md#host-changes-in-a-microvm)). A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
@@ -178,9 +233,9 @@ drivers:
 | `mcp.gateway` | `true` | Turn on the MCP gateway in each sandbox. A change applies at the next start of a sandbox. See [The MCP gateway](#the-mcp-gateway). |
 | `mcp.call_timeout` | `60s` | The longest time of one MCP request to a server, from 1 second to 10 minutes. A change has an effect at once. |
 | `mcp.max_result` | `4MiB` | The largest result of one MCP request that the gateway sends to a sandbox, from `1KiB` to `32MiB`. A change has an effect at once. |
-| `mcp.helper.resources.cpus`, `mcp.helper.resources.memory`, `mcp.helper.resources.disk` | 1 CPU, `512MiB`, the `resources.disk` value | The limits of a helper sandbox that runs a local MCP server. `0` means the value of the same key in `resources`. A change applies to new helper sandboxes. |
+| `mcp.helper.resources.cpus`, `mcp.helper.resources.memory`, `mcp.helper.resources.disk` | 1 CPU, `512MiB`, the `resources.disk` value | The limits of a helper sandbox that runs a local MCP server. `0` means the value of the same key in `resources`. The smallest memory and disk limits are `64MiB`. A change applies to new helper sandboxes. |
 | `mcp.helper.idle_timeout` | `10m` | Stop a helper sandbox that gets no MCP request for this time: `0`, or from 1 minute to 24 hours. `0` means that a helper sandbox stops only with its sandbox. A change has an effect at once. |
-| `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. See [Event sinks](event-sinks.md). |
+| `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. A sink with an error is disabled, and the daemon log shows the error. See [Event sinks](event-sinks.md). |
 | `event_sinks[].name` | none | The name of the sink: 1 to 32 lower case letters, digits and `-`. Each sink has a different name. |
 | `event_sinks[].type` | none | `jsonl` (a file with one JSON record on each line), `syslog` (RFC 5424), `otlp` (OpenTelemetry logs) or `http` (JSON lines in HTTP POST requests). |
 | `event_sinks[].format` | `sandpit` | The format of the records: `sandpit` or `ocsf`. |
@@ -193,6 +248,8 @@ drivers:
 | `event_sinks[].protocol` | `http/protobuf` | For `otlp` only: `http/protobuf`, `http/json` or `grpc`. |
 | `event_sinks[].tls_ca_file` | empty | For `otlp`, `http` and `syslog` with `tls` only: a PEM file of CA certificates that the sink trusts in addition to the system certificates. Give an absolute path. |
 | `credentials.rate_limits` | empty | A map from a binding name to a rate limit: `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999, for example `100/m`. A binding name is a service such as `anthropic`, a custom secret, `kit:<credential name>` or `mcp:<server>`, with at most 64 characters. The name `"*"` sets the limit of each other binding; put it in quotes in YAML. The limit counts, for each sandbox, the requests into which the gateway writes the credential of the binding. Above the limit, the gateway refuses the request. At most 256 entries. Empty means no limit. A change has an effect at once. See [Rate limits](credentials.md#rate-limits). |
+| `credentials.only_injected` | `false` | With `true`, a sandbox can use the hosts of the model APIs only with the credential that the gateway writes, and the code hosts (GitHub, GitLab, Bitbucket and Codeberg) only with that credential or with none. The gateway blocks a request with another credential, and a login in a sandbox. So a program in the sandbox cannot send data to the account of an attacker through these hosts. The gateway reads the value for each request. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). |
+| `credentials.own_key_hosts` | empty | The hosts to which `credentials.only_injected` does not apply, at most 64: a host name, `*.example.com` for one label, or `**.example.com` for one or more labels, with no port. A change has an effect at once. |
 | `credential_helpers.dirs` | `<config>/helpers` | The folders in which the daemon finds credential helpers (programs named `sandpit-credential-<name>`), at most 16. After them, the daemon also looks in the folder of the daemon program (`sandpitd`), which has the built-in helpers. Give absolute paths. A change has an effect at once. See [Credential helpers](credentials.md#credential-helpers). |
 | `credential_helpers.timeout` | `10s` | The longest time of one call to a credential helper, from 1 second to 2 minutes. A change has an effect at once. |
 | `credential_helpers.cache_ttl` | `5m` | The time for which the daemon keeps a value from a credential helper in memory: `0`, or from 10 seconds to 24 hours. `0` means no cache. A change has an effect at once. |
@@ -444,7 +501,8 @@ The desktop app changes the default backend and the default resources in
   The answer is an error with the hint "Fix the error in the settings
   file, then try again."
 
-The other keys of `settings.yaml` change only in the file.
+The desktop app and the API cannot change the other keys. Use
+`sandpit settings` or the file.
 
 ### Lifecycle hooks
 
@@ -544,7 +602,7 @@ variables, for example `HTTPS_PROXY`, add a drop-in file:
    Environment=NO_PROXY=localhost,127.0.0.1
    ```
 
-3. Restart the daemon:
+3. Restart the service, so that the daemon gets the new environment:
 
    ```console
    $ sandpit daemon restart
@@ -620,11 +678,12 @@ read the XDG variables there.
 | File | Contents |
 | --- | --- |
 | `<config>/settings.yaml` | The settings of the daemon. |
+| `<config>/.settings.yaml.lock` | The lock for a change of `settings.yaml`, so that the daemon and the CLI do not change it at the same time. It is empty and stays. |
 | `<config>/policy.yaml` | The network policy: the preset and your rules. |
 | `<config>/ca.pem` | The public certificate of the Sandpit CA. The private key stays in the secret store. |
 | `<config>/secrets.json` | The file fallback of the secret store, mode 0600. |
 | `<config>/secrets-index.json` | The names and scopes of the secrets, with no values. |
-| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
+| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the hosts, the places, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
 | `<config>/env-trust.json` | The environment files (`sandpit.yaml`) that you trust: the absolute path and the SHA-256 digest of each file. Mode 0600. |
 | `<config>/desktop.yaml` | The settings of the desktop app. The daemon does not read this file. See [The settings of the desktop app](#the-settings-of-the-desktop-app). |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
@@ -643,6 +702,7 @@ read the XDG variables there.
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |
 | `<data>/daemon-id` | The ID of the daemon. It stays the same when the daemon restarts. |
+| `<data>/layout.json` | The version of the layout of the data folder, and the version of the last daemon that used the folder. An earlier version of Sandpit does not start with a layout that it does not know. |
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
 | `<data>/host-mounts/` | The host mounts of kits. |
@@ -653,6 +713,7 @@ read the XDG variables there.
 | `<state>/version-check.json` | The time of the last check of the CLI for a daemon with another version. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
+| `<state>/desktop-folders.json` | The last 10 workspace folders of the **New sandbox** dialog of the desktop app. Mode 0600. You can remove the file. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
 | `<runtime>/sandpitd-remote.sock` | The remote socket (`remote.ssh`). Each request on it needs a token. On Windows, it is the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>`. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |
@@ -719,7 +780,9 @@ editor: code
 editor_remote: true
 notifications: true
 start_at_login: false
+start_daemon: true
 close_to_tray: true
+theme: system
 ```
 
 | Key | Default | Description |
@@ -729,7 +792,9 @@ close_to_tray: true
 | `editor_remote` | `true` | Open a sandbox in VS Code (`code`) and Cursor (`cursor`) over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open VS Code and Cursor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
 | `notifications` | `true` | Show native notifications for approvals and alerts. In the app, this is **Show notifications for approvals and alerts**. |
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
+| `start_daemon` | `true` | Start the daemon when the app starts and the daemon does not run. In the app, this is **Start the daemon when the app starts**. See [Start the app for the first time](desktop.md#start-the-app-for-the-first-time). |
 | `close_to_tray` | `true` | Keep the app running in the tray when you close the main window. In the app, this is **Keep the app in the tray when I close the window**. |
+| `theme` | `system` | The colours of the app: `system`, `light` or `dark`. `system` follows the theme of your desktop. In the app, this is **Theme**. |
 
 - A key that the file does not have gets its default.
 - The file can have at most 64 KiB. The app writes it with mode 0600, to a

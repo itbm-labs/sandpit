@@ -210,13 +210,21 @@ func (t *UpstreamTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if u.dec.Action == policy.Allow && u.byName() {
 		// The rules of the addresses that the gateway dials apply, and
 		// not only the rules of the name.
+		if t.implicit != nil {
+			id, ok := t.implicit(host, port)
+			u.approved = ok && id != "" && u.dec.RuleID == cleanText(id, 200)
+		}
 		addrs, err := t.g.checkedAddrs(ctx, t.sb, u)
 		if err != nil {
 			closeBody()
 			return nil, t.failed(u, req.Method, err, start)
 		}
 		u.addrs = addrs
-		u.dec = t.g.opts.Policy.DecideAddrs(preq, addrs, u.dec)
+		if len(addrs) > 0 {
+			u.dec = t.g.opts.Policy.DecideAddrs(preq, addrs, u.dec)
+		} else {
+			u.dec.Reason += proxyResolvesNote
+		}
 	}
 	u.dec.Reason = hidePath(u.dec.Reason, u.path)
 	if u.dec.Action != policy.Allow {
@@ -309,11 +317,7 @@ func (t *UpstreamTransport) decide(ctx context.Context, req policy.Request) poli
 	}
 	action, ruleID := g.opts.Approvals.Ask(ctx, areq)
 	if action != policy.Allow {
-		return policy.Decision{
-			Action: policy.Deny,
-			RuleID: ruleID,
-			Reason: "The user denied the connection, or the approval timed out.",
-		}
+		return g.notApproved(ctx, ruleID)
 	}
 	if ruleID != policy.RuleApprovalOnce {
 		// The answer added a rule. Decide again, so that HTTP rules and
@@ -328,14 +332,15 @@ func (t *UpstreamTransport) decide(ctx context.Context, req policy.Request) poli
 
 // implicitDefault tells if an ImplicitAllow can replace the decision: no
 // rule matched the destination, so the decision is the default of the
-// preset (a deny or an "ask") or the default deny of the kits of the
-// sandbox. Each other decision stays: an explicit rule, a decision hook,
-// the organisation policy, or a built-in block.
+// preset (a deny or an "ask"), the default deny of the kits of the sandbox,
+// or the deny of a request that a group or the preset does not have among
+// the downloads of a host. Each other decision stays: an explicit rule, a
+// decision hook, the organisation policy, or a built-in block.
 func implicitDefault(d policy.Decision) bool {
 	if d.Action == policy.Allow || d.Explicit {
 		return false
 	}
-	return d.RuleID == policy.RulePresetDefault || d.RuleID == policy.RuleKitDefaultDeny
+	return d.RuleID == policy.RulePresetDefault || d.RuleID == policy.RuleKitDefaultDeny || d.RuleID == policy.RuleHTTPNarrowed
 }
 
 // implicitDecision is the decision for a request that the ImplicitAllow of
@@ -353,7 +358,7 @@ func (t *UpstreamTransport) implicitDecision(req policy.Request, ruleID string) 
 	if lit := literal(req.Host); lit.IsValid() {
 		req.IP = lit
 	}
-	return narrowImplicit(t.g.opts.Policy.Rules(t.sb.Name, true), req, d)
+	return narrowImplicit(t.g.opts.Policy.HostRules(t.sb.Name), req, d)
 }
 
 // narrowImplicit applies the HTTP allow rules of the host to an implicit
@@ -397,7 +402,7 @@ func (t *UpstreamTransport) onceDecision(req policy.Request, ask policy.Decision
 	} else {
 		req.IP = netip.Addr{}
 	}
-	return narrowOnce(t.g.opts.Policy.Rules(t.sb.Name, true), req, d)
+	return narrowOnce(t.g.opts.Policy.HostRules(t.sb.Name), req, d)
 }
 
 func (t *UpstreamTransport) onceAllowed(key string) bool {
@@ -494,16 +499,7 @@ func (t *UpstreamTransport) dialFailed(u *upstream, err error, start time.Time) 
 // the sandbox. A server that is down must not flood the log when the
 // caller tries again and again.
 func (t *UpstreamTransport) auditFailure(r audit.Record) {
-	g := t.g
-	if g.opts.Audit == nil {
-		return
-	}
-	st := g.state(t.sb.ID)
-	if st.limiter.take(time.Now()) {
-		g.audit(r)
-		return
-	}
-	st.limiter.count(r, func() { g.flushAudit(r.Sandbox, st) })
+	t.g.auditFailed(t.g.state(t.sb.ID), r)
 }
 
 // proxy is the Proxy function of the transport. A plain HTTP request for a
@@ -615,7 +611,11 @@ func (t *UpstreamTransport) track(c net.Conn, u *upstream, start time.Time, remo
 		who = " The MCP gateway of the daemon opened this connection, not the guest."
 	}
 	r.Reason = cleanText(strings.TrimSpace(r.Reason+who), 1000)
-	return &upstreamConn{Conn: c, t: t, rec: r, start: start}
+	uc := &upstreamConn{Conn: c, t: t, rec: r, start: start}
+	// No text of the record comes from the guest, so there is nothing to
+	// redact.
+	uc.remove = t.g.state(t.sb.ID).open.add(r, start, nil, uc.live)
+	return uc
 }
 
 // upstreamConn is an upstream connection of an UpstreamTransport. It
@@ -629,6 +629,12 @@ type upstreamConn struct {
 
 	read, written atomic.Int64
 	once          sync.Once
+	// remove takes the connection out of the open connections.
+	remove func()
+}
+
+func (c *upstreamConn) live(r *audit.Record) {
+	r.BytesSent, r.BytesReceived = c.written.Load(), c.read.Load()
 }
 
 func (c *upstreamConn) Read(p []byte) (int, error) {
@@ -646,11 +652,11 @@ func (c *upstreamConn) Write(p []byte) (int, error) {
 func (c *upstreamConn) Close() error {
 	err := c.Conn.Close()
 	c.once.Do(func() {
+		c.remove()
 		r := c.rec
-		r.BytesSent = c.written.Load()
-		r.BytesReceived = c.read.Load()
+		c.live(&r)
 		r.DurationMS = time.Since(c.start).Milliseconds()
-		// A record of an allowed connection has no rate limit, as for
+		// The record of a connection to a server has no rate limit, as for
 		// the other paths: the upstream connection limit bounds them.
 		c.t.g.audit(r)
 	})

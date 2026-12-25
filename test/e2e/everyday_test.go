@@ -73,7 +73,7 @@ func TestUpdateAndRestart(t *testing.T) {
 		if after := rootSize(t, d, sb.Name); after < size+gib {
 			t.Errorf("the file system of the guest has %d bytes, and it had %d before the disk grew from 2 GiB to 4 GiB", after, size)
 		}
-		if r := d.Run(t, "update", sb.Name, "--disk", "3GiB"); r.Code == 0 || !strings.Contains(r.Stderr, "grow") {
+		if r := d.Run(t, "update", sb.Name, "--disk", "3GiB"); r.Code == 0 || !strings.Contains(r.Stderr, "cannot get smaller") {
 			t.Errorf("update made the disk of a microVM smaller: %s", r)
 		}
 	}

@@ -347,7 +347,12 @@ func TestSSHPTYAndShell(t *testing.T) {
 	}
 	out := &testWriter{}
 	s.Stdout = out
-	if err := s.Start(`stty size; echo "T=$TERM"; echo "Y=$SSH_TTY"; tty; read x; stty size; echo "got:$x"`); err != nil {
+	// The size and the input are different messages of the client. On a busy
+	// host, the input can come to the terminal first, so the command waits
+	// for the new size.
+	if err := s.Start(`stty size; echo "T=$TERM"; echo "Y=$SSH_TTY"; tty; read x
+		n=0; while [ "$(stty size)" = "33 101" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+		stty size; echo "got:$x"`); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the first size", func() bool { return strings.Contains(out.String(), "33 101") })

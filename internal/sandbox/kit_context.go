@@ -33,10 +33,11 @@ import (
 //     when the entry has no directory. An entry with no filename names
 //     no profile: a composition with only bodies gets no profile. Each
 //     profile gets the same section, which Sandpit manages: a short text
-//     of Sandpit, the root guidance of agent-context@2 (the content of the
-//     entry: the bodies of the workload and the inline bodies of the
-//     mixins), and the index of the kits ("Kits"). The guest agent keeps
-//     the other text of the file.
+//     of Sandpit, the facts about the sandbox (agentcontext.go) when the
+//     setting agent_context is on, the root guidance of agent-context@2
+//     (the content of the entry: the bodies of the workload and the inline
+//     bodies of the mixins), and the index of the kits ("Kits"). The guest
+//     agent keeps the other text of the file.
 //   - The index. It has one Markdown link for each body that a kit gives
 //     on demand, in the order of the kits, with the kit reference as the
 //     text of the link. A body of agent-context@1 in the image
@@ -250,6 +251,9 @@ func (m *manager) kitAgentPlan(sb *Sandbox, comp *kits.Composition, tr *kits.Tra
 	if err != nil {
 		return nil, err
 	}
+	if m.settings().AgentContextEnabled() {
+		in.facts = agentContextFacts(sb)
+	}
 	profiles, files, err := composeKitContext(in)
 	if err != nil {
 		return nil, err
@@ -306,6 +310,9 @@ func kitContextWorkdir(sb *Sandbox, comp *kits.Composition) string {
 type kitContextInput struct {
 	// workdir is the guest path of the workspace folder.
 	workdir string
+	// facts is the text about the sandbox after the text of Sandpit
+	// (agentContextFacts), or "".
+	facts string
 	// v1 and v2 are the effective entries of the composed descriptor.
 	v1 []spec.AgentContext
 	v2 []spec.AgentContextV2
@@ -463,16 +470,20 @@ func composeKitContext(in kitContextInput) ([]guestproto.KitProfile, []guestprot
 	}
 	profiles := make([]guestproto.KitProfile, len(paths))
 	for i, p := range paths {
-		profiles[i] = guestproto.KitProfile{Path: p, Section: kitContextSection(roots[i], entries)}
+		profiles[i] = guestproto.KitProfile{Path: p, Section: kitContextSection(in.facts, roots[i], entries)}
 	}
 	return profiles, files, nil
 }
 
 // kitContextSection returns the managed section of a profile with the
-// root guidance root and the index entries.
-func kitContextSection(root string, entries []kitIndexEntry) string {
+// facts about the sandbox, the root guidance root and the index entries.
+func kitContextSection(facts, root string, entries []kitIndexEntry) string {
 	var b strings.Builder
 	b.WriteString(kitContextGuidance)
+	if facts != "" {
+		b.WriteString("\n")
+		b.WriteString(facts)
+	}
 	if root != "" {
 		b.WriteString("\n")
 		b.WriteString(neutraliseKitText(root))

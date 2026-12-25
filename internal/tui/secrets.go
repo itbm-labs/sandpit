@@ -13,6 +13,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func init() { registerTab(4, newSecretsTab) }
@@ -22,8 +23,8 @@ func init() { registerTab(4, newSecretsTab) }
 const (
 	// maxSecretName is the largest number of bytes of a secret name.
 	maxSecretName = 128
-	// maxScopeName is the largest number of bytes of a scope: "global"
-	// or the name of a sandbox.
+	// maxScopeName is the largest number of bytes of a scope: "global",
+	// the name of a sandbox, or the scope of an account.
 	maxScopeName = 128
 	// maxSecretValue is the largest number of bytes of a secret value.
 	maxSecretValue = 64 << 10
@@ -396,13 +397,22 @@ func (t *secretsTab) key(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// scopeFlag returns the --sandbox flag of a scope for a command line, or ""
-// for the global scope. The text is clean.
+// scopeFlag returns the --sandbox or --account flag of a scope for a
+// command line, or "" for the global scope. The text is clean.
 func scopeFlag(scope string) string {
 	if scope == scopeGlobal {
 		return ""
 	}
+	if account, ok := scopeAccount(scope); ok {
+		return " --account " + termtext.OneLine(account, maxText)
+	}
 	return " --sandbox " + termtext.OneLine(scope, maxText)
+}
+
+// scopeAccount returns the account of a scope. ok is false for the global
+// scope and the scope of a sandbox.
+func scopeAccount(scope string) (account string, ok bool) {
+	return strings.CutPrefix(scope, client.AccountScope(""))
 }
 
 // secretText names a secret and its scope, for example "anthropic
@@ -657,11 +667,20 @@ func (t *secretsTab) detailLines(s api.Secret, w int) []string {
 	}
 	add("Name", termtext.OneLine(s.Name, maxText))
 	scope := termtext.OneLine(s.Scope, maxText)
-	if s.Scope != scopeGlobal {
+	if account, ok := scopeAccount(s.Scope); ok {
+		scope = "the account " + termtext.OneLine(account, maxText)
+	} else if s.Scope != scopeGlobal {
 		scope = "the sandbox " + scope
 	}
 	add("Scope", scope)
 	add("Kind", secretKind(s))
+	if p := s.Status; p != nil && p.State != api.SecretStateOk {
+		text := termtext.OneLine(p.Message, maxText)
+		if hint := termtext.OneLine(orEmpty(p.Hint), maxText); hint != "" {
+			text += " " + hint
+		}
+		add("Problem", text)
+	}
 	add("Variables", secretList(s.Env))
 	add("Hosts", secretList(s.Hosts))
 	add("Store", termtext.OneLine(orEmpty(s.Store), maxText))

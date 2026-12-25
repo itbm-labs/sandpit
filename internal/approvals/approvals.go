@@ -221,7 +221,7 @@ type Options struct {
 	// Timeout returns the current approval timeout.
 	Timeout func() time.Duration
 	// MaxPendingPerSandbox limits the approvals that wait for one sandbox.
-	// The default is 5.
+	// The default is DefaultMaxPending.
 	MaxPendingPerSandbox int
 }
 
@@ -232,12 +232,19 @@ type Manager struct{ impl *manager }
 func NewManager(opts Options) *Manager { return newManager(opts) }
 
 // Ask holds the caller until the user answers, the timeout ends or ctx ends.
-// It returns the decision and the rule ID (policy.RuleApprovalOnce, the ID
-// of the added rule, or policy.RuleApprovalDenied). It is for network
-// approvals only: a request with another kind gets a deny.
+// It returns the decision and the rule ID. For an allow, this is
+// policy.RuleApprovalOnce or the ID of the added rule. For a deny, it tells
+// the cause: policy.RuleApprovalDenied for the answer of the user or the end
+// of ctx, policy.RuleApprovalTimeout, or policy.RuleApprovalLimit when too
+// many approvals wait. Ask is for network approvals only: a request with
+// another kind gets a deny.
 func (m *Manager) Ask(ctx context.Context, req Request) (policy.Action, string) {
 	return m.impl.ask(ctx, req)
 }
+
+// DenyReason explains a deny of Ask in plain words. ruleID is the rule ID
+// that Ask returned.
+func (m *Manager) DenyReason(ruleID string) string { return m.impl.denyReason(ruleID) }
 
 // AskSignature asks the user before a signature with a forwarded SSH key.
 // It holds the caller until the user answers, the timeout ends or ctx ends.

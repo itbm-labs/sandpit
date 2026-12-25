@@ -196,11 +196,11 @@ These rules apply:
 
 ### Edit the file by hand
 
-The daemon reads `mcp.yaml` at the start, on `SIGHUP` and at the next
-change through the API. For example, reload the daemon with this command:
+The daemon reads `mcp.yaml` at the start, at a reload and at the next
+change through the API. After you change the file, reload the daemon:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit daemon reload
 ```
 
 A file that is not valid stops each change until you correct or remove
@@ -306,6 +306,10 @@ the call:
 - The policy log shows a `credential-misuse` record with the rule
   `builtin:credential-misuse`.
 - The daemon sends an alert.
+
+After the first 20 such calls of a sandbox in a minute, one summary record
+and one alert count the others. See
+[Misuse blocks](credentials.md#misuse-blocks).
 
 The server never gets the placeholder or the value.
 
@@ -527,8 +531,8 @@ the rules of the records:
 | `builtin:credential-rate-limit` | A credential of the call is over its rate limit. The gateway did not send the call. The agent gets the MCP error `-32003`. |
 
 A record never has the arguments, the result or a header value of a call.
-The records of refused calls are limited to 50 a second for each sandbox,
-after a burst of 500.
+The records of refused calls have limits for each sandbox. See
+[Many records](network-policy.md#many-records).
 
 The OCSF export has the MCP calls too. See
 [OCSF export](network-policy.md#ocsf-export). The event sinks get an

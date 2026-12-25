@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +63,10 @@ type log struct {
 	// work again. lost counts the records since that warning.
 	warned time.Time
 	lost   int64
+
+	// pending holds the Limiters that count records for a summary.
+	pendingMu sync.Mutex
+	pending   map[*Limiter]struct{}
 }
 
 func open(opts Options) (*Log, error) {
@@ -225,7 +231,31 @@ func (l *log) drop() {
 	l.f, l.w = nil, nil
 }
 
+// setPending tells if a Limiter counts records that are not in the log yet.
+func (l *log) setPending(lim *Limiter, on bool) {
+	l.pendingMu.Lock()
+	defer l.pendingMu.Unlock()
+	if !on {
+		delete(l.pending, lim)
+		return
+	}
+	if l.pending == nil {
+		l.pending = map[*Limiter]struct{}{}
+	}
+	l.pending[lim] = struct{}{}
+}
+
+// pendingLimiters returns the Limiters that count records.
+func (l *log) pendingLimiters() []*Limiter {
+	l.pendingMu.Lock()
+	defer l.pendingMu.Unlock()
+	return slices.Collect(maps.Keys(l.pending))
+}
+
 func (l *log) close() error {
+	for _, lim := range l.pendingLimiters() {
+		lim.Flush()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -281,6 +311,9 @@ func limit(s string, n int) string {
 }
 
 func (l *log) query(q Query) ([]Record, error) {
+	for _, lim := range l.pendingLimiters() {
+		lim.flushForQuery(time.Now())
+	}
 	n := q.Limit
 	if n <= 0 {
 		n = defaultLimit
@@ -423,7 +456,7 @@ func (m *matcher) match(r Record) bool {
 	if !m.q.Until.IsZero() && r.Time.After(m.q.Until) {
 		return false
 	}
-	return true
+	return m.q.Match == nil || m.q.Match(r)
 }
 
 // ring keeps the newest n records.
