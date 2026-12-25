@@ -29,20 +29,26 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/itbm-labs/sandpit/internal/templates/unpack"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // testUnpacker unpacks with package unpack and counts the unpacked layers.
 type testUnpacker struct {
 	calls atomic.Int64
-	delay time.Duration
+	// hold, when it is not nil, makes UnpackLayers wait until it closes or
+	// until its context ends.
+	hold chan struct{}
 	// maxBytes is the size limit of one call; zero is the default.
 	maxBytes int64
 }
 
 func (u *testUnpacker) UnpackLayers(ctx context.Context, layers []string, dst string) error {
 	u.calls.Add(int64(len(layers)))
-	if u.delay > 0 {
-		time.Sleep(u.delay)
+	if u.hold != nil {
+		select {
+		case <-u.hold:
+		case <-ctx.Done():
+		}
 	}
 	return unpack.Layers(ctx, layers, dst, unpack.Options{SkipDevices: true, MaxBytes: u.maxBytes})
 }
@@ -465,7 +471,7 @@ func TestPullRegistryAndMove(t *testing.T) {
 
 func TestConcurrentPull(t *testing.T) {
 	s, u, _ := openStore(t)
-	u.delay = 200 * time.Millisecond
+	u.hold = make(chan struct{})
 	host := testRegistry(t)
 	ref := host + "/test/img:1"
 	push(t, ref, testImage(t, runtime.GOARCH, nil, map[string]string{"a": "1"}, map[string]string{"b": "2"}))
@@ -490,6 +496,8 @@ func TestConcurrentPull(t *testing.T) {
 			ids.Store(i, tmpl.ID)
 		}()
 	}
+	waittest.Blocked(t, 6, "templates.(*store).pull")
+	close(u.hold)
 	wg.Wait()
 	if n := u.calls.Load(); n != 2 {
 		t.Errorf("unpack calls = %d, want 2 (one pull)", n)
@@ -507,7 +515,7 @@ func TestConcurrentPull(t *testing.T) {
 
 	// A canceled waiter does not cancel the pull of the others.
 	s2, u2, _ := openStore(t)
-	u2.delay = 300 * time.Millisecond
+	u2.hold = make(chan struct{})
 	push(t, host+"/test/img:2", testImage(t, runtime.GOARCH, nil, map[string]string{"c": "3"}))
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 2)
@@ -519,29 +527,28 @@ func TestConcurrentPull(t *testing.T) {
 		_, err := s2.Pull(context.Background(), host+"/test/img:2", nil)
 		errc <- err
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waittest.Blocked(t, 2, "templates.(*store).pull")
 	cancel()
-	var got []error
-	got = append(got, <-errc, <-errc)
-	nils := 0
-	for _, err := range got {
-		if err == nil {
-			nils++
-		} else if !errors.Is(err, context.Canceled) {
-			t.Errorf("error = %v", err)
-		}
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Errorf("the canceled pull got %v", err)
 	}
-	if nils != 1 {
-		t.Errorf("results = %v, want one success", got)
+	close(u2.hold)
+	if err := <-errc; err != nil {
+		t.Errorf("the other pull got %v", err)
 	}
 
 	// A pull with a canceled context returns and leaves no partial root
 	// file system.
 	s3, u3, dir3 := openStore(t)
-	u3.delay = 300 * time.Millisecond
-	ctx3, cancel3 := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel3()
-	if _, err := s3.Pull(ctx3, host+"/test/img:2", nil); !errors.Is(err, context.DeadlineExceeded) {
+	u3.hold = make(chan struct{})
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	go func() {
+		_, err := s3.Pull(ctx3, host+"/test/img:2", nil)
+		errc <- err
+	}()
+	waittest.Blocked(t, 1, "templates.(*testUnpacker).UnpackLayers")
+	cancel3()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v", err)
 	}
 	waitFor(t, func() bool {
