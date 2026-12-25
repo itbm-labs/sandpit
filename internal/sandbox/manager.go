@@ -811,10 +811,10 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	}
 	// The composed image of the kits of a removed sandbox, of a sandbox
 	// that a recreate gave new kits, or of a kit create that failed. Each
-	// one holds a full root file system. A recreate makes its image before
-	// it holds the image with a lease (composeKits), so the images stay
-	// while another recreate runs.
-	if m.recreating(opID) {
+	// one holds a full root file system. A recreate and an import make their
+	// image before they hold it with a lease (composeKits, importTemplates),
+	// so the images stay while another one runs.
+	if m.makesImage(opID) {
 		return
 	}
 	freed, err = m.tpl.PruneComposed(m.digestInUse)
@@ -826,13 +826,13 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	}
 }
 
-// recreating reports whether a recreate (OpRecreate) other than the
-// operation except is pending or runs.
-func (m *manager) recreating(except string) bool {
+// makesImage reports whether a recreate (OpRecreate) or an import
+// (OpSandboxImport) other than the operation except is pending or runs.
+func (m *manager) makesImage(except string) bool {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	for _, o := range m.ops {
-		if o.ID != except && o.Kind == OpRecreate && (o.State == OpPending || o.State == OpRunning) {
+		if o.ID != except && (o.Kind == OpRecreate || o.Kind == OpSandboxImport) && (o.State == OpPending || o.State == OpRunning) {
 			return true
 		}
 	}
