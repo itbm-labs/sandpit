@@ -11,6 +11,7 @@
 //	start_at_login: false
 //	start_daemon: true       # start the daemon when the app starts
 //	close_to_tray: true
+//	theme: system            # system, light or dark
 //
 // A key that is not in the file gets its default. Load refuses a file with
 // a bad value, and Save refuses bad values, so that a bad editor setting
@@ -39,6 +40,13 @@ const (
 	ChannelOff    = "off"
 )
 
+// The themes of the app. ThemeSystem follows the setting of the desktop.
+const (
+	ThemeSystem = "system"
+	ThemeLight  = "light"
+	ThemeDark   = "dark"
+)
+
 // MaxFile is the largest preferences file in bytes that Load reads.
 const MaxFile = 64 << 10
 
@@ -64,11 +72,13 @@ type Prefs struct {
 	// CloseToTray hides the main window when the user closes it, so that
 	// the app keeps running in the tray.
 	CloseToTray bool `json:"close_to_tray"`
+	// Theme selects the colours of the app: system, light or dark.
+	Theme string `json:"theme"`
 }
 
 // Default returns the default preferences.
 func Default() Prefs {
-	return Prefs{UpdateChannel: ChannelStable, EditorRemote: true, Notifications: true, StartDaemon: true, CloseToTray: true}
+	return Prefs{UpdateChannel: ChannelStable, EditorRemote: true, Notifications: true, StartDaemon: true, CloseToTray: true, Theme: ThemeSystem}
 }
 
 // Validate checks the preferences.
@@ -77,6 +87,11 @@ func (p Prefs) Validate() error {
 	case ChannelStable, ChannelBeta, ChannelOff:
 	default:
 		return fmt.Errorf("the update channel must be stable, beta or off")
+	}
+	switch p.Theme {
+	case ThemeSystem, ThemeLight, ThemeDark:
+	default:
+		return fmt.Errorf("the theme must be system, light or dark")
 	}
 	if err := opener.CheckEditor(p.Editor); err != nil {
 		return err
@@ -93,6 +108,7 @@ type file struct {
 	StartAtLogin  *bool   `yaml:"start_at_login,omitempty"`
 	StartDaemon   *bool   `yaml:"start_daemon,omitempty"`
 	CloseToTray   *bool   `yaml:"close_to_tray,omitempty"`
+	Theme         *string `yaml:"theme,omitempty"`
 }
 
 // Store reads and writes the preferences file. It is safe for concurrent
@@ -167,6 +183,9 @@ func (s *Store) load() (Prefs, error) {
 	if v.CloseToTray != nil {
 		p.CloseToTray = *v.CloseToTray
 	}
+	if v.Theme != nil {
+		p.Theme = *v.Theme
+	}
 	if err := p.Validate(); err != nil {
 		return Default(), fmt.Errorf("the preferences file %s has a bad value: %w", s.path, err)
 	}
@@ -191,6 +210,7 @@ func (s *Store) Save(p Prefs) error {
 		StartAtLogin:  &p.StartAtLogin,
 		StartDaemon:   &p.StartDaemon,
 		CloseToTray:   &p.CloseToTray,
+		Theme:         &p.Theme,
 	})
 	if err != nil {
 		return err

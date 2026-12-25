@@ -80,5 +80,6 @@ export type {
     SandboxRow,
     ServiceStatus,
     SinkHeader,
-    TerminalInfo
+    TerminalInfo,
+    UsagePoint
 } from "./models.js";

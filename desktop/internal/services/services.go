@@ -15,6 +15,12 @@
 //     daemon reports for that sandbox, or, for VS Code and Cursor, a
 //     vscode-remote URI that the app makes from the sandbox. The app asks
 //     in a native dialog before it changes ~/.ssh/config.
+//   - SandboxService.OpenPort takes a sandbox ID and a host port, not a
+//     URL. It opens http://IP:PORT/ only for a port that the daemon reports
+//     for that sandbox.
+//   - TerminalService.Paste returns the text of the clipboard only for an
+//     open terminal of this app run, and only after the user agrees in a
+//     native dialog. The dialog shows the start of the text.
 //   - SystemService.RevokeToken revokes a token only after the user agrees
 //     in a native dialog. No method returns a token value.
 //   - The editor preference is a name of a fixed list, or the absolute path
@@ -82,6 +88,13 @@ type Windows interface {
 	ShowMain(route string) error
 }
 
+// Clipboard reads the clipboard of the host.
+type Clipboard interface {
+	// Text returns the text of the clipboard. ok is false when the
+	// clipboard has no text.
+	Text() (text string, ok bool)
+}
+
 // Autostart starts the app at login.
 type Autostart interface {
 	Enable() error
@@ -109,6 +122,8 @@ type Deps struct {
 	Opener *opener.Opener
 	// Dialogs shows native dialogs. Nil: every dialog fails.
 	Dialogs Dialogs
+	// Clipboard reads the clipboard. Nil: TerminalService.Paste fails.
+	Clipboard Clipboard
 	// Windows controls the windows. Nil: ShowMain fails.
 	Windows Windows
 	// Emitter sends events. Nil: events go nowhere.
@@ -172,7 +187,7 @@ func New(d Deps) (*Set, error) {
 	}
 	builds := newBuilds(d.CLI, d.Emitter, d.Host)
 	return &Set{
-		Sandbox:  &SandboxService{d: &d, cpu: newCPUSamples(d.Now, d.NumCPU)},
+		Sandbox:  &SandboxService{d: &d, cpu: newCPUSamples(d.Now, d.NumCPU), usage: newUsageLog(d.Now, d.NumCPU)},
 		Terminal: &TerminalService{d: &d},
 		Network:  &NetworkService{d: &d},
 		Approval: &ApprovalService{d: &d},

@@ -3,8 +3,9 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
+import type { Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update, UsagePoint } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
+import { demoReview } from "./review.ts";
 import type { RFBInput } from "./rfb.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
@@ -51,9 +52,16 @@ export interface MockState {
   prefsPath: string;
   builds: Array<{ info: BuildInfoLike; lines: string[] }>;
   diffs: Record<string, api.ReviewDiff>;
-  patches: Record<string, string>;
+  /** patches are the patches of each sandbox in review mode, by sandbox ID and then by path. */
+  patches: Record<string, Record<string, string>>;
   ports: Record<string, api.Port[]>;
-  execs: Record<string, { sandbox: string; kind: string }>;
+  /** usage are the samples of SandboxService.Usage, by sandbox ID. */
+  usage: Record<string, UsagePoint[]>;
+  /** opened are the published ports that the user opened in the browser, as "ID host:port". */
+  opened: string[];
+  /** clipboard is the text that TerminalService.Paste gives. "" is a cancel. */
+  clipboard: string;
+  execs: Record<string, { sandbox: string; kind: string; number?: number }>;
   /** displays are the open display sessions (DisplayService.Open), by session ID. */
   displays: Record<string, { sandbox: string; claimed: boolean }>;
   /**
@@ -361,6 +369,20 @@ function sandbox(now: number, s: Partial<api.Sandbox> & Pick<api.Sandbox, "id" |
   };
 }
 
+/** demoUsage returns 20 minutes of samples that end near the given values. */
+function demoUsage(now: number, cpu: number, memory: number): UsagePoint[] {
+  const n = 240;
+  return Array.from({ length: n }, (_, i) => {
+    const wave = Math.sin(i / 9) * 0.35 + Math.sin(i / 3.7) * 0.2;
+    return {
+      time: now - (n - 1 - i) * 5000,
+      cpu_percent: Math.max(0.4, Math.min(100, cpu * (1 + wave * (1 - i / n)))),
+      memory_bytes: Math.round(memory * (0.55 + (0.45 * i) / (n - 1) + Math.sin(i / 14) * 0.02 * (1 - i / n))),
+      disk_bytes: Math.round((3.1 + (0.4 * i) / n) * GiB),
+    };
+  });
+}
+
 /** demoState returns the state of the scenario "demo". */
 export function demoState(now: number): MockState {
   const sandboxes: api.Sandbox[] = [
@@ -382,7 +404,7 @@ export function demoState(now: number): MockState {
       backend: "libkrun",
       workspace: "/home/dev/src/webapp",
       mode: "review" as api.WorkspaceMode,
-      review: { pending: 7, checked_at: iso(now, 2) },
+      review: { pending: 6, files: 5, checked_at: iso(now, 2) },
       memory_usage_bytes: Math.round(2.1 * GiB),
       cpu_usage_ns: 1_920_000_000_000,
       started_at: iso(now, 95),
@@ -409,6 +431,7 @@ export function demoState(now: number): MockState {
       resources: { cpus: 2, memory_bytes: 2 * GiB },
     }),
   ];
+  const review = demoReview("codex-webapp", "/home/dev/src/webapp");
   return {
     scenario: "demo",
     daemonUp: true,
@@ -578,36 +601,17 @@ export function demoState(now: number): MockState {
       { name: "kvm", status: "warn", message: "/dev/kvm is not available.", hint: "Turn on virtualisation in the firmware settings." },
       { name: "ssh-agent", status: "info", message: "The SSH agent has 1 key.", keys: [{ fingerprint: "SHA256:q2b7Xh0dT1", type: "ssh-ed25519", comment: "dev@laptop" }] },
     ],
-    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true, start_daemon: true },
+    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true, start_daemon: true, theme: "system" },
     prefsPath: "/home/dev/.config/sandpit/desktop.yaml",
     builds: [],
-    diffs: {
-      "sb-2b81d0": {
-        sandbox: "sb-2b81d0",
-        workspace: "/home/dev/src/webapp",
-        changes: [
-          { path: "src/app.ts", kind: "modified" as api.ReviewChangeKind, lines_added: 12, lines_deleted: 3, old_digest: "sha256:aa01", new_digest: "sha256:bb02" },
-          { path: "src/new-feature.ts", kind: "added" as api.ReviewChangeKind, lines_added: 40, lines_deleted: 0, new_digest: "sha256:cc03" },
-          { path: "old/legacy.js", kind: "deleted" as api.ReviewChangeKind, lines_added: 0, lines_deleted: 88, old_digest: "sha256:dd04" },
-        ],
-        totals: { files: 3, added: 1, modified: 1, deleted: 1, type_changed: 0, conflicts: 0, refused: 0, lines_added: 52, lines_deleted: 91 },
-      },
-    },
-    patches: {
-      "sb-2b81d0": [
-        "--- a/src/app.ts",
-        "+++ b/src/app.ts",
-        "@@ -1,3 +1,4 @@",
-        " import { start } from './start';",
-        "-start();",
-        "+const port = 8080;",
-        "+start(port);",
-        "",
-      ].join("\n"),
-    },
+    diffs: { "sb-2b81d0": review.diff },
+    patches: { "sb-2b81d0": review.patches },
     ports: {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
+    usage: { "sb-7f3a9c": demoUsage(now, 23.4, 1.4 * GiB), "sb-2b81d0": demoUsage(now, 61, 2.1 * GiB) },
+    opened: [],
+    clipboard: "npm test",
     execs: {},
     displays: {},
     displayState: {},
@@ -1023,7 +1027,8 @@ export function xssState(now: number): MockState {
     { path: probes.img, kind: "added" as api.ReviewChangeKind, lines_added: 1, lines_deleted: 0 },
     { path: probes.bidi, kind: "modified" as api.ReviewChangeKind, lines_added: 2, lines_deleted: 1 },
   ];
-  s.patches[b.id] = `+++ b/x\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
+  const patch = `@@ -1,1 +1,4 @@ ${probes.img}\n-old\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
+  s.patches[b.id] = { [probes.img]: patch, [probes.bidi]: patch };
   s.info.version = probes.img;
   s.info.ssh_agent = { available: true, keys: [{ fingerprint: probes.img, type: probes.svg, comment: probes.bidi }, { comment: probes.iframe }] };
   s.recentFolders = ["/home/dev/" + probes.img, "/home/dev/" + probes.isolate];

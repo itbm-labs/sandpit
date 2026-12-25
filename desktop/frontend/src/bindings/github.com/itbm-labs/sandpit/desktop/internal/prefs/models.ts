@@ -45,4 +45,9 @@ export interface Prefs {
      * the app keeps running in the tray.
      */
     "close_to_tray": boolean;
+
+    /**
+     * Theme selects the colours of the app: system, light or dark.
+     */
+    "theme": string;
 }

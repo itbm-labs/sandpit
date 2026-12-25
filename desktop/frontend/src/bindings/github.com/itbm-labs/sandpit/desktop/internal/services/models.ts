@@ -1351,7 +1351,40 @@ export interface TerminalInfo {
     "kind": string;
 
     /**
+     * Number is the number of a shell of the sandbox, from 1. The agent
+     * session has no number.
+     */
+    "number"?: number;
+
+    /**
      * Stream is the name of the Wails stream to open for the session.
      */
     "stream": string;
+}
+
+/**
+ * UsagePoint is one sample of the resources of a running sandbox. A value
+ * that the daemon could not measure is not set.
+ */
+export interface UsagePoint {
+    /**
+     * Time is the time of the sample in milliseconds since 1970.
+     */
+    "time": number;
+
+    /**
+     * CPUPercent is the CPU use since the sample before, in percent of the
+     * CPU limit (of all host CPUs when the sandbox has no limit).
+     */
+    "cpu_percent"?: number | null;
+
+    /**
+     * MemoryBytes is the memory use.
+     */
+    "memory_bytes"?: number | null;
+
+    /**
+     * DiskBytes is the disk use of the sandbox on the host.
+     */
+    "disk_bytes"?: number | null;
 }

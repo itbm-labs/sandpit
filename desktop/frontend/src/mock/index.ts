@@ -13,6 +13,7 @@ import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, 
 import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
 import { hasTemplate, jobService } from "./jobs.ts";
 import { probeText } from "./probes.ts";
+import { isFolder, totalsOf } from "./review.ts";
 import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
@@ -322,6 +323,19 @@ service("SandboxService", {
     needDaemon();
     return waitOp(opID);
   },
+  Usage: (id: string) => {
+    needDaemon();
+    return state.usage[findSandbox(id).id] ?? [];
+  },
+  OpenPort: (id: string, hostIP: string, hostPort: number) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const p = (state.ports[sb.id] ?? []).find((x) => x.host_port === hostPort && (!hostIP || x.host_ip === hostIP));
+    if (!p) {
+      throw new MockError("not_found", `the sandbox "${sb.name}" does not publish the host port ${hostPort}`);
+    }
+    state.opened.push(`${sb.id} ${p.host_ip}:${p.host_port}`);
+  },
   OpenFolder: (id: string) => {
     needDaemon();
     const sb = findSandbox(id);
@@ -399,7 +413,7 @@ service("SandboxService", {
     if (p === undefined) {
       throw new MockError("invalid_argument", `the sandbox "${sb.name}" is not in review mode`);
     }
-    return { text: p, truncated: false };
+    return { text: Object.values(p).join(""), truncated: false };
   },
   PatchSeen: (id: string, paths: string[] | null, expect: api.ReviewExpect[] | null) => {
     needDaemon();
@@ -425,7 +439,8 @@ service("SandboxService", {
         throw new MockError("conflict", "the changes are not the changes of the diff that you saw", "Load the changes again.");
       }
     }
-    return { text: p, truncated: false };
+    const text = (d.changes ?? []).filter((c) => sel(c.path)).map((c) => p[c.path] ?? "");
+    return { text: text.join(""), truncated: false };
   },
   Apply: (id: string, req: api.ReviewApply) => {
     needDaemon();
@@ -434,23 +449,35 @@ service("SandboxService", {
     if (!d) {
       throw new MockError("invalid_argument", `the sandbox "${sb.name}" is not in review mode`);
     }
-    const chosen = (d.changes ?? []).filter((c) => !req.paths || req.paths.length === 0 || req.paths.includes(c.path));
+    const chosen = (d.changes ?? []).filter((c) => !req.paths?.length || req.paths.some((p) => c.path === p || c.path.startsWith(`${p}/`)));
     const items = chosen.map((c) => ({
       path: c.path,
       action: (req.discard ? "discard" : c.kind === "deleted" ? "delete" : "write") as api.ReviewApplyItemAction,
       status: (req.dry_run ? "planned" : "applied") as api.ReviewApplyItemStatus,
     }));
     if (!req.dry_run) {
-      d.changes = (d.changes ?? []).filter((c) => !chosen.includes(c));
-      d.totals = { ...d.totals, files: d.changes.length };
+      // The daemon makes the missing parent folders of a file, so these
+      // are not changes any more.
+      const made = (c: api.ReviewChange) => !req.discard && isFolder(c) && chosen.some((x) => x.path.startsWith(`${c.path}/`));
+      d.changes = (d.changes ?? []).filter((c) => !chosen.includes(c) && !made(c));
+      d.totals = totalsOf(d.changes);
       if (sb.review) {
         sb.review.pending = d.changes.length;
+        sb.review.files = d.changes.filter((c) => !isFolder(c)).length;
       }
       sendEvents([{ type: "review", sandbox: sb.id, data: { action: req.discard ? "discard" : "apply", applied: items.length } }]);
     }
     return { items, dry_run: !!req.dry_run, applied: req.dry_run ? 0 : items.length, refused: 0, conflicts: 0 };
   },
 });
+
+/** shellsOf returns the shells of a sandbox, in the order of their numbers. */
+function shellsOf(sandbox: string) {
+  return Object.entries(state.execs)
+    .filter(([, e]) => e.sandbox === sandbox && e.kind === "shell")
+    .map(([id, e]) => ({ exec_id: id, sandbox, kind: e.kind, stream: "sandpit.attach", number: e.number ?? 0 }))
+    .sort((a, b) => a.number - b.number);
+}
 
 service("TerminalService", {
   Open: (sandbox: string, kind: string, cols: number, rows: number) => {
@@ -466,8 +493,29 @@ service("TerminalService", {
       throw new MockError("conflict", `the sandbox "${sb.name}" is not running`, "Start the sandbox first.");
     }
     const id = nextID("exec");
-    state.execs[id] = { sandbox: sb.id, kind };
-    return { exec_id: id, sandbox, kind, stream: "sandpit.attach" };
+    // As the app: a new shell gets the first number that is free.
+    const used = shellsOf(sb.id).map((e) => e.number);
+    let number = 1;
+    while (used.includes(number)) {
+      number++;
+    }
+    state.execs[id] = { sandbox: sb.id, kind, number: kind === "shell" ? number : undefined };
+    return { exec_id: id, sandbox, kind, stream: "sandpit.attach", number: state.execs[id].number };
+  },
+  Shells: (sandbox: string) => {
+    needDaemon();
+    return shellsOf(findSandbox(sandbox).id);
+  },
+  Paste: (execID: string) => {
+    if (!state.execs[execID]) {
+      throw new MockError("not_found", "the terminal session is not known");
+    }
+    return state.clipboard;
+  },
+  End: (execID: string) => {
+    if (state.execs[execID]?.kind === "shell") {
+      delete state.execs[execID];
+    }
   },
   Close: (execID: string) => {
     delete state.execs[execID];
@@ -1263,7 +1311,7 @@ service("McpService", {
         return { server: g, note: `The MCP server ${name} is ${on ? "on" : "off"} for sandbox ${sc} (the global definition).` };
       }
       if (on) {
-        throw new MockError("conflict", `the global definition of the MCP server ${name} is off`, "Turn it on for all sandboxes on the MCP servers tab of the Secrets screen.");
+        throw new MockError("conflict", `the global definition of the MCP server ${name} is off`, "Turn it on for all sandboxes on the MCP servers screen.");
       }
       const copy: McpServer = { ...g, scope: sc, enabled: false, source: "user", created_at: now() };
       addMcp(copy);

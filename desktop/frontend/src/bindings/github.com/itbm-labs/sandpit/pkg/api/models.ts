@@ -1960,6 +1960,12 @@ export interface ReviewInfo {
     "checked_at"?: string | null;
 
     /**
+     * Files The number of the changes in `pending` that are not folders. An
+     * older daemon does not send it.
+     */
+    "files"?: number | null;
+
+    /**
      * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
      */
     "pending": number;

@@ -166,6 +166,7 @@ func Run(cfg Config) error {
 		Client:    c,
 		Host:      cfg.Host,
 		Dialogs:   w,
+		Clipboard: w,
 		Windows:   w,
 		Emitter:   w,
 		Autostart: w,
@@ -978,6 +979,16 @@ func (w *wiring) Confirm(ctx context.Context, title, message, okLabel string) (b
 	case <-t.C:
 		return false, context.DeadlineExceeded
 	}
+}
+
+// Text returns the text of the clipboard, for TerminalService.Paste. The
+// page has no other way to read the clipboard: see package security.
+func (w *wiring) Text() (string, bool) {
+	app, _ := w.get()
+	if app == nil {
+		return "", false
+	}
+	return app.Clipboard.Text()
 }
 
 // PickFolder shows a native dialog that selects one folder.
