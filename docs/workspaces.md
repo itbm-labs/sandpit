@@ -711,6 +711,8 @@ Sandpit could not count them at the stop. To see the changes, run
   cross-device link" (`EXDEV`). Most tools then copy the folder and remove
   the old folder, as `mv` does. The diff then shows the removal of the old
   folder and each entry of the new folder.
+  `git mv` does not copy the folder, so it fails. Use `mv`, and then
+  `git add -A`.
 - Programs in the sandbox see the host changes of the files that the
   sandbox did not change. But they get no inotify events for these changes,
   because Sandpit does not replay host file events in review mode. For a

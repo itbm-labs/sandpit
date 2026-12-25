@@ -1425,6 +1425,8 @@ layer of the overlay, and the kernel does not move it to the upper layer.
   the new folder.
 - A tool that does not copy fails. Copy the folder yourself, then remove
   the old folder.
+- `git mv` of a folder is such a tool. Use `mv OLD NEW`, and then
+  `git add -A`. Git finds the rename from the content of the files.
 
 See [Limits of review mode](workspaces.md#limits-of-review-mode).
 
