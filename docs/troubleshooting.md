@@ -210,6 +210,19 @@ cannot connect:
 
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
+
+   On macOS, launchd and the desktop app do not get the variables of your
+   shell. When your shell sets `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+   `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` to another folder than the default,
+   the CLI uses other folders than the app, and `sandpit daemon install` gives
+   an error. Remove the variable, or give it to launchd before you start the
+   app:
+
+   ```console
+   $ launchctl setenv XDG_CONFIG_HOME "$XDG_CONFIG_HOME"
+   ```
+
+   launchd forgets the variable when you restart the Mac.
 5. If you updated Sandpit, restart the daemon with `sandpit daemon restart`.
    The daemon of an earlier version can have another runtime folder. See
    [Update Sandpit](install.md#update-sandpit).
