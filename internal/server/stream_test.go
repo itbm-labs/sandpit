@@ -75,6 +75,9 @@ func nextEvent(t *testing.T, ch <-chan sseMsg) sseMsg {
 	}
 }
 
+// openEvents opens the event stream. The server subscribes to the bus before
+// it sends the headers, so the stream has each event that comes after
+// openEvents returned.
 func openEvents(t *testing.T, h *harness, query string, hdr ...string) (*http.Response, <-chan sseMsg, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -147,7 +150,6 @@ func TestEventsReplayAndFilters(t *testing.T) {
 func TestEventsNullData(t *testing.T) {
 	h := newHarness(t)
 	_, ch, _ := openEvents(t, h, "")
-	time.Sleep(50 * time.Millisecond)
 	h.bus.Publish(events.Event{Type: "operation"})
 	m := nextEvent(t, ch)
 	if !strings.Contains(m.data, `"data":{}`) {
