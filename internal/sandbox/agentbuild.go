@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
@@ -42,6 +43,10 @@ const (
 	// defaultAgentBuildTimeout limits one build, with the pull of the base
 	// image.
 	defaultAgentBuildTimeout = time.Hour
+	// builderReadyTimeout limits the boot steps of a builder, and
+	// builderReadyPause is the time between two questions.
+	builderReadyTimeout = 10 * time.Minute
+	builderReadyPause   = 100 * time.Millisecond
 	// builderRemoveTimeout limits the wait for the remove of a builder.
 	builderRemoveTimeout = time.Minute
 	// maxBuildLog limits the log file of a build.
@@ -193,6 +198,9 @@ func (m *manager) runAgentBuild(ctx context.Context, e *entry, b *agentBuild, re
 	if xerr != nil {
 		return xerr
 	}
+	if err := m.waitBuilder(ctx, be, b); err != nil {
+		return err
+	}
 	sb, _ := m.snapshot(be)
 	exp, xerr := m.saveExporter(sb)
 	if xerr != nil {
@@ -236,6 +244,35 @@ func (m *manager) runAgentBuild(ctx context.Context, e *entry, b *agentBuild, re
 	}
 	m.log.Info("made the template of an agent file", "agent", b.agent, "ref", ref, "base", b.base)
 	return nil
+}
+
+// waitBuilder waits until the boot steps of the guest of the builder be are
+// done. With a large base image on a busy host, they can take longer than
+// one call may take. An install line must not start two times, so the wait
+// asks for the status of the agent session, which changes nothing in the
+// guest. Each guest agent answers it only after its boot steps, and a
+// refusal, for example "no exec agent", is an answer too.
+func (m *manager) waitBuilder(ctx context.Context, be *entry, b *agentBuild) error {
+	wctx, cancel := context.WithTimeout(ctx, builderReadyTimeout)
+	defer cancel()
+	for {
+		rt, xerr := m.guestRuntime(be)
+		if xerr != nil {
+			return builderError(b, xerr)
+		}
+		resp, err := rt.call(wctx, guestproto.Request{Op: guestproto.OpExecStatus, ExecID: guestproto.AgentExecID})
+		if err == nil || resp.Error != "" && guestCallError(rt.name, resp, err).Code != CodeConflict {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-wctx.Done():
+			return newError(CodeUnavailable, "Try again when the host has less work.",
+				"the builder of the agent %s was not ready after %s", b.agent, builderReadyTimeout)
+		case <-time.After(builderReadyPause):
+		}
+	}
 }
 
 // builderName returns the name of the builder of the sandbox parent.

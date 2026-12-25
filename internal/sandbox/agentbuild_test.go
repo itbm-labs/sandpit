@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,6 +181,31 @@ func TestAgentBuild(t *testing.T) {
 	}
 	if op = te.wait(op); op.Err == nil || op.Err.Code != CodeNotFound || !strings.Contains(op.Err.Message, "agent file of built") {
 		t.Errorf("pull: %+v", op.Err)
+	}
+}
+
+// The guest of a large base image can need a long time for its boot steps.
+// The build waits, and does not start an install line two times.
+func TestAgentBuildWaitsForGuest(t *testing.T) {
+	te, xd := newSaveEnv(t)
+	xd.setLayer(reg("x", "y"))
+	var lines atomic.Int32
+	te.drv.installs(func(string) (string, int) { lines.Add(1); return "", 0 })
+	onGuest := te.drv.onGuest
+	te.drv.onGuest = func(g *fakeGuest) {
+		onGuest(g)
+		var asked atomic.Int32
+		g.busy = func(req guestproto.Request) bool {
+			return req.Op != guestproto.OpExecStatus && asked.Load() < 3 || req.Op == guestproto.OpExecStatus && asked.Add(1) < 3
+		}
+	}
+	te.putAgent(te.builtAgent("one"))
+	op, err := te.m.Create(bg, CreateRequest{Agent: "built", Name: "box"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op = te.wait(op); op.Err != nil || lines.Load() != 1 {
+		t.Fatalf("error %+v, %d install lines ran, want 1", op.Err, lines.Load())
 	}
 }
 

@@ -414,6 +414,9 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// busy, when it is not nil, tells if the guest refuses a request
+	// because its boot steps still run.
+	busy func(req guestproto.Request) bool
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -537,10 +540,15 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	g.mu.Lock()
 	g.reqs = append(g.reqs, req)
+	busy := g.busy
 	g.mu.Unlock()
 	ok := guestproto.Response{OK: true}
 	fail := func(f string, a ...any) {
 		_ = guestproto.WriteJSON(st, guestproto.Response{Error: fmt.Sprintf(f, a...)})
+	}
+	if busy != nil && req.Op != guestproto.OpHello && req.Op != guestproto.OpHealth && req.Op != guestproto.OpShutdown && busy(req) {
+		fail("the guest is not ready")
+		return
 	}
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
