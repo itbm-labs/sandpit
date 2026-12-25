@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -40,7 +41,8 @@ import (
 //
 // Each fchmod sets the mode that the file has, so the mode does not
 // change. A folder also gives OPEN and CLOSE_NOWRITE, because the replay
-// opens it, and os.Root opens each folder on the way to a path. When the
+// opens it, and os.Root opens each folder on the way to a path. The first batch
+// also lists the folders of the roots (fsseen.go), which gives ACCESS. When the
 // open with O_WRONLY fails with EACCES, the replay opens the file with
 // O_RDONLY. For example, a virtio-fs server that runs as the host user
 // cannot open a file of mode 0444 for writing. The guest then gets OPEN,
@@ -88,6 +90,9 @@ import (
 // When no process in the guest watches files in the roots, the replay does no
 // operation on the files (fswatchers.go). It still refreshes the names of the
 // FUSE roots and of the review overlay, because each program needs them.
+//
+// The replay also leaves out a change that the guest already had an event for:
+// a change of the sandbox itself, and the echo of a replay (fsseen.go).
 //
 // Known limit: the replay undoes a host chmod that comes between its
 // fstat and its fchmod.
@@ -163,6 +168,10 @@ type fsReplay struct {
 	// that the current batch has no such process.
 	watched func() bool
 	idle    bool
+	// seen knows the changes that need no replay. It is nil while no process
+	// watches files. remember makes it.
+	seen     *fsSeen
+	remember func() *fsSeen
 
 	// dropAgain is the time until the repeated drop of the names. again is
 	// its timer, or nil. againLower tells that a batch since the last
@@ -174,8 +183,9 @@ type fsReplay struct {
 	againLower bool
 
 	// events and skipped count all the events and the skipped events.
-	// unwatched counts the events of the batches that no process watched.
-	events, skipped, unwatched int64
+	// unwatched counts the events of the batches that no process watched, and
+	// known the events that the guest already had.
+	events, skipped, unwatched, known int64
 
 	// failed counts the unexpected failures since the last log line.
 	failed  int
@@ -210,7 +220,16 @@ func openFSReplay(sys sysRoot, roots []string, log *logger) (*fsReplay, error) {
 		r.roots[i] = root
 		r.fuse[i] = onFileSystem(root, unix.FUSE_SUPER_MAGIC)
 	}
-	r.watched = newFSWatchers(sys.path("/proc"), r.roots).any
+	w := newFSWatchers(sys.path("/proc"), r.roots)
+	w.own = func() int { return r.seen.descriptor() }
+	r.watched = w.any
+	r.remember = func() *fsSeen {
+		roots := slices.Clone(r.roots)
+		if r.lower >= 0 {
+			roots[r.lower] = nil // The guest gets no events there.
+		}
+		return openFSSeen(roots)
+	}
 	log.printf("file event replay started for %d folders", len(roots))
 	return r, nil
 }
@@ -240,6 +259,7 @@ func (r *fsReplay) setReview(sys sysRoot, roots []string, view string) {
 
 // close closes the roots.
 func (r *fsReplay) close() {
+	r.seen.close()
 	for _, root := range r.roots {
 		if root != nil {
 			_ = root.Close()
@@ -250,7 +270,7 @@ func (r *fsReplay) close() {
 // end writes the last log line of the stream. err is the error that ended
 // the stream.
 func (r *fsReplay) end(err error) {
-	msg := fmt.Sprintf("file event replay ended after %d events (%d skipped, %d with no watcher)", r.events, r.skipped, r.unwatched)
+	msg := fmt.Sprintf("file event replay ended after %d events (%d skipped, %d with no watcher, %d not new)", r.events, r.skipped, r.unwatched, r.known)
 	if r.failed > 0 {
 		msg += fmt.Sprintf("; %d more events failed, the last with: %s", r.failed, replayErrText(r.lastErr))
 	}
@@ -276,8 +296,13 @@ func (r *fsReplay) replay(events []guestproto.FSEvent) guestproto.FSAck {
 	names, all := false, false
 	// A review overlay as the only root gets no operation on its files.
 	r.idle = (r.lower < 0 || len(r.roots) > 1) && !r.watched()
-	if r.idle {
+	switch {
+	case r.idle:
 		r.unwatched += int64(len(events))
+		r.seen.close()
+		r.seen = nil
+	case r.seen == nil && (r.lower < 0 || len(r.roots) > 1):
+		r.seen = r.remember()
 	}
 	for _, ev := range events {
 		if r.lower >= 0 {
@@ -367,13 +392,18 @@ func (r *fsReplay) event(ev guestproto.FSEvent, touched map[replayDirKey]error) 
 	if r.idle {
 		return nil
 	}
+	key := replayDirKey{ev.Root, p}
 	switch ev.Kind {
 	case guestproto.FSCreate, guestproto.FSWrite, guestproto.FSRename, guestproto.FSAttrib:
+		if r.seen.knows(key, ev.Kind) {
+			r.known++
+			return nil
+		}
 		fi, err := root.Lstat(p)
 		if err != nil {
 			if ev.Kind == guestproto.FSRename && errors.Is(err, fs.ErrNotExist) {
 				// p is the old name of a rename.
-				return r.touchDir(ev.Root, path.Dir(p), touched)
+				return r.touchGone(key, touched)
 			}
 			return err
 		}
@@ -385,22 +415,42 @@ func (r *fsReplay) event(ev guestproto.FSEvent, touched map[replayDirKey]error) 
 			if ev.Kind == guestproto.FSAttrib {
 				flag = os.O_RDONLY
 			}
-			return replayTouchFile(root, p, fi, flag)
+			err := replayTouchFile(root, p, fi, flag)
+			if err == nil {
+				r.seen.replayed(key, newSeenState(fi, nil), ev.Kind != guestproto.FSAttrib)
+			}
+			return err
 		case fi.IsDir():
 			err := r.touchDir(ev.Root, p, touched)
 			if ev.Kind == guestproto.FSCreate || ev.Kind == guestproto.FSRename {
 				// The parent has a new name in it.
 				_ = r.touchDir(ev.Root, path.Dir(p), touched)
+				if err == nil {
+					r.seen.replayed(key, newSeenState(fi, nil), true)
+				}
 			}
 			return err
 		default:
 			return errReplayType
 		}
 	case guestproto.FSRemove:
-		return r.touchDir(ev.Root, path.Dir(p), touched)
+		if r.seen.knows(key, ev.Kind) {
+			r.known++
+			return nil
+		}
+		return r.touchGone(key, touched)
 	default:
 		return errReplayKind
 	}
+}
+
+// touchGone replays that the path k is gone: it touches the parent folder.
+func (r *fsReplay) touchGone(k replayDirKey, touched map[replayDirKey]error) error {
+	err := r.touchDir(k.root, path.Dir(k.path), touched)
+	if err == nil {
+		r.seen.replayed(k, seenState{}, true)
+	}
+	return err
 }
 
 // overflow touches each root, because the host lost events. The watchers
@@ -569,7 +619,13 @@ func (r *fsReplay) touchDir(rootIndex uint16, p string, touched map[replayDirKey
 	if err, ok := touched[key]; ok {
 		return err
 	}
-	err := replayTouchDir(r.roots[rootIndex], p)
+	fi, err := r.roots[rootIndex].Lstat(p)
+	if err == nil {
+		err = replayTouchDir(r.roots[rootIndex], p)
+	}
+	if err == nil {
+		r.seen.replayed(key, newSeenState(fi, nil), false)
+	}
 	touched[key] = err
 	return err
 }

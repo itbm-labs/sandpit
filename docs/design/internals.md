@@ -998,11 +998,13 @@ and the guest agent replays the events. The pipeline:
    macOS, one FSEvents stream for each watch (see below).
 2. `fsevents.Watch` for each sandbox: 50 ms coalescing, one event for each
    path in a batch, at most 4096 waiting paths, then one `overflow` event.
-   After a batch with 128 events or more, the time doubles, up to 1 s. A full
-   batch does not wait. A small batch sets the time back.
+   When 128 events or more wait, the time doubles, up to 1 s. 1024 waiting
+   events end the wait. Fewer events set the time back. A batch has at most
+   256 events, so that the guest needs less than 2 s for it.
 3. The `fsLoop` of the runtime calls `Watch.Replayed` before it writes a
-   batch. For 2 s, the watch then drops a host `IN_ATTRIB` on each replayed
-   path and its parent folder (the echo of the replay).
+   batch, and `Watch.Acked` after the ack. For 2 s after each call, the watch
+   then drops a host `IN_ATTRIB` on each replayed path and its parent folder
+   (the echo of the replay).
 4. `guestproto.WriteFSBatch` writes the batch on one `fs.events` stream.
 5. The guest replays the batch and writes one `FSAck`. The daemon reads it
    with `guestproto.ReadFSAck`. The ack is untrusted guest data.
@@ -1012,6 +1014,14 @@ and the guest agent replays the events. The pipeline:
    also reads the watches in `fdinfo`, and an instance with no watch on the
    device of a root does not count. gVisor does not show the watches. A found
    instance counts for 5 s.
+7. While a program watches files, the guest agent has an inotify instance of its
+   own on the folders of the roots (`fsseen.go`), at most 1024 folders. For each
+   event of the guest, it keeps the state of the path: the inode, the mode, the
+   size and the times. When a host event comes and the path still has this
+   state, the change came from the guest, and there is no replay. The state after
+   a replay counts too, so a late echo makes no loop. An event for the attributes
+   does not cover a host event for the data. A missing or different state gives
+   a replay.
 
 A 30 s deadline covers the write of a batch and the read of its ack. A
 failed stream opens again with a backoff of 0.2 s to 30 s. A confirmed

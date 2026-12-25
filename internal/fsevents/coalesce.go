@@ -32,6 +32,10 @@ type echoMark struct {
 	t time.Time
 }
 
+// echoTimes are the times of one replayed path: sent is the time of Replayed,
+// and seen the time from which EchoWindow counts.
+type echoTimes struct{ sent, seen time.Time }
+
 // Watch is the watch of one sandbox. It coalesces the events of its
 // Source, and drops the echoes of the replay in the guest. The methods
 // are safe for concurrent use.
@@ -46,7 +50,7 @@ type Watch struct {
 	first    time.Time            // arrival of the oldest waiting event
 	rest     bool                 // events are the rest of a batch
 	overflow bool                 // events is one FSOverflow event
-	echo     map[key]time.Time
+	echo     map[key]echoTimes
 	echoQ    []echoMark
 	closed   bool
 	err      error
@@ -70,7 +74,7 @@ func newWatch(nroots int, onLimit, release func()) *Watch {
 		window:  Window,
 		now:     time.Now,
 		index:   map[key]int{},
-		echo:    map[key]time.Time{},
+		echo:    map[key]echoTimes{},
 		wake:    make(chan struct{}, 1),
 		done:    make(chan struct{}),
 		onLimit: onLimit,
@@ -80,9 +84,9 @@ func newWatch(nroots int, onLimit, release func()) *Watch {
 
 // Next waits for events and returns them as one batch. It waits Window
 // after the first event, so that more events of the same path become one
-// event. In a burst, it waits longer, at most MaxWindow, but not when a full
-// batch waits. A batch has at most guestproto.MaxFSBatch events, and its JSON
-// frame is smaller than guestproto.MaxFrame. When events wait that do not
+// event. In a burst, it waits longer, at most MaxWindow, but not when burstFull
+// events wait. A batch has at most MaxBatch events, and its JSON frame is
+// smaller than guestproto.MaxFrame. When events wait that do not
 // fit, the next call returns them at once.
 //
 // When more than MaxPending paths wait, the batch is one FSOverflow event
@@ -103,7 +107,7 @@ func (w *Watch) Next(ctx context.Context) ([]guestproto.FSEvent, error) {
 		}
 		if len(w.events) > 0 {
 			wait := w.first.Add(w.window).Sub(w.now())
-			if wait <= 0 || w.window > Window && len(w.events) >= guestproto.MaxFSBatch {
+			if wait <= 0 || w.window > Window && len(w.events) >= burstFull {
 				b := w.takeLocked()
 				w.mu.Unlock()
 				return b, nil
@@ -143,7 +147,7 @@ func (w *Watch) takeLocked() []guestproto.FSEvent {
 		return b
 	}
 	n, size := 0, batchOverhead
-	for n < len(w.events) && n < guestproto.MaxFSBatch {
+	for n < len(w.events) && n < MaxBatch {
 		s := eventOverhead + jsonStringLen(w.events[n].Path)
 		if n > 0 && size+s > guestproto.MaxFrame {
 			break
@@ -167,12 +171,13 @@ func (w *Watch) takeLocked() []guestproto.FSEvent {
 }
 
 // nextWindowLocked sets the window after a batch with the waiting events. The
-// rest of a large batch does not end a burst.
+// next batches with the rest of these events do not change it.
 func (w *Watch) nextWindowLocked() {
 	switch {
+	case w.rest:
 	case w.overflow || len(w.events) >= burstEvents:
 		w.window = min(2*w.window, MaxWindow)
-	case !w.rest:
+	default:
 		w.window = Window
 	}
 }
@@ -206,7 +211,7 @@ func (w *Watch) add(ev guestproto.FSEvent, attrib bool) {
 	}
 	w.index[k] = len(w.events)
 	w.events = append(w.events, ev)
-	if len(w.events) == guestproto.MaxFSBatch {
+	if len(w.events) == burstFull {
 		w.signal()
 	}
 }
@@ -270,39 +275,60 @@ func kindRank(kind string) int {
 // the mode of a path to the same mode, and the host then sees an attrib
 // event. For EchoWindow, the Watch drops a host attrib event on the path
 // or on its folder. For an FSOverflow event it drops the attrib event of
-// each root. Call Replayed before you send the batch to the guest.
+// each root. Call Replayed before you send the batch to the guest, and Acked
+// after the guest replayed it.
 func (w *Watch) Replayed(events []guestproto.FSEvent) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := w.now()
 	w.pruneEchoLocked(now)
+	w.eachEcho(events, func(k key) { w.markLocked(k, echoTimes{now, now}) })
+}
+
+// Acked starts EchoWindow again for the events of the last Replayed: a busy
+// guest can need a long time for a batch. It does not change the time with
+// which the macOS and Windows Sources compare the modification time of a path,
+// because the host can write the path during the replay.
+func (w *Watch) Acked(events []guestproto.FSEvent) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.now()
+	w.eachEcho(events, func(k key) {
+		if t, ok := w.echo[k]; ok && t.seen.Before(now) {
+			w.markLocked(k, echoTimes{t.sent, now})
+		}
+	})
+}
+
+// eachEcho calls f for each path that the replay of the events changes.
+func (w *Watch) eachEcho(events []guestproto.FSEvent, f func(key)) {
 	for _, ev := range events {
 		if ev.Kind == guestproto.FSOverflow {
 			for r := 0; r < w.nroots; r++ {
-				w.markLocked(key{uint16(r), "."}, now)
+				f(key{uint16(r), "."})
 			}
 			continue
 		}
-		w.markLocked(key{ev.Root, ev.Path}, now)
+		f(key{ev.Root, ev.Path})
 		if ev.Path != "." && ev.Path != "" {
 			parent, _ := splitRel(ev.Path)
-			w.markLocked(key{ev.Root, eventPath(parent)}, now)
+			f(key{ev.Root, eventPath(parent)})
 		}
 	}
 }
 
-func (w *Watch) markLocked(k key, now time.Time) {
+func (w *Watch) markLocked(k key, t echoTimes) {
 	if len(w.echoQ) >= maxEcho {
 		w.dropEchoLocked()
 	}
-	w.echo[k] = now
-	w.echoQ = append(w.echoQ, echoMark{k, now})
+	w.echo[k] = t
+	w.echoQ = append(w.echoQ, echoMark{k, t.seen})
 }
 
 func (w *Watch) dropEchoLocked() {
 	m := w.echoQ[0]
 	w.echoQ = w.echoQ[1:]
-	if t, ok := w.echo[m.k]; ok && !t.After(m.t) {
+	if t, ok := w.echo[m.k]; ok && !t.seen.After(m.t) {
 		delete(w.echo, m.k)
 	}
 }
@@ -318,7 +344,7 @@ func (w *Watch) pruneEchoLocked(now time.Time) {
 
 func (w *Watch) isEchoLocked(k key, now time.Time) bool {
 	t, ok := w.echo[k]
-	return ok && now.Sub(t) <= EchoWindow
+	return ok && now.Sub(t.seen) <= EchoWindow
 }
 
 // Limited tells if the Watch got to its watch cap. Some folders then have

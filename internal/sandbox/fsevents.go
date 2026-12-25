@@ -68,7 +68,8 @@ import (
 // For each batch, the loop calls Watch.Replayed before it writes the
 // batch, so that the Watch drops the host echo of the replay. Then it
 // writes the batch with guestproto.WriteFSBatch, and reads exactly one
-// FSAck with guestproto.ReadFSAck. The ack is untrusted guest data.
+// FSAck with guestproto.ReadFSAck. After it, the loop calls Watch.Acked. The
+// ack is untrusted guest data.
 //
 // When the stream fails, the loop opens a new stream with a backoff. The
 // backoff starts again at its minimum after a stream that the guest
@@ -595,6 +596,7 @@ func (rt *runtime) replayStream(w *fsevents.Watch, plan *fsPlan, pending *[]gues
 		if err != nil {
 			return served, streamErr(err)
 		}
+		w.Acked((*pending)[:n])
 		*pending = (*pending)[n:]
 		served = true
 		events += n

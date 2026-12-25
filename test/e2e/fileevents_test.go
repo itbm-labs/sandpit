@@ -177,10 +177,12 @@ func TestFileEvents(t *testing.T) {
 	t.Run("guest write", func(t *testing.T) {
 		from := log.count(t)
 		d.shArgs(t, sb.Name, `echo guest >"$1"`, filepath.Join(dir, "guest.txt"))
-		// The events of the guest write and of its replay come in this
-		// time.
 		got := log.wait(t, from, "the guest events of a guest write", "w\t"+dir+"\tguest.txt")
+		// The events of a replay would come in this time.
 		time.Sleep(time.Second)
+		if got := log.linesFrom(t, from); !slices.Equal(got, []string{"w\t" + dir + "\tguest.txt"}) {
+			t.Errorf("one guest write gives the events %q, want one", got)
+		}
 		n := log.count(t)
 		time.Sleep(quietTime)
 		if more := log.linesFrom(t, n); len(more) > 0 {

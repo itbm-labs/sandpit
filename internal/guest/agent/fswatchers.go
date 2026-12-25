@@ -44,6 +44,9 @@ type fsWatchers struct {
 	// fdinfo file of an inotify instance.
 	devs map[uint64]bool
 	now  func() time.Time
+	// own returns the inotify descriptor of the guest agent itself, which
+	// does not count, or -1. It can be nil.
+	own func() int
 	// until is the time until which the last found watcher counts.
 	until time.Time
 }
@@ -87,6 +90,10 @@ func (w *fsWatchers) look() bool {
 	if err != nil {
 		return true
 	}
+	own := ""
+	if w.own != nil {
+		own = strconv.Itoa(os.Getpid()) + "/fd/" + strconv.Itoa(w.own())
+	}
 	n, fds := 0, 0
 	for _, pid := range procs {
 		if _, err := strconv.ParseUint(pid, 10, 32); err != nil {
@@ -107,6 +114,9 @@ func (w *fsWatchers) look() bool {
 			return true
 		}
 		for _, fd := range names {
+			if pid+"/fd/"+fd == own {
+				continue
+			}
 			target, err := os.Readlink(dir + "/" + fd)
 			if err != nil {
 				if processGone(err) {

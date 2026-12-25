@@ -121,7 +121,7 @@ func TestCoalesceBurst(t *testing.T) {
 		}
 		want = min(2*want, MaxWindow)
 	}
-	// A full batch does not wait, also when Next already waits.
+	// Many events do not wait, also when Next already waits.
 	got := make(chan int, 1)
 	go func() {
 		b, _ := w.Next(context.Background())
@@ -129,17 +129,21 @@ func TestCoalesceBurst(t *testing.T) {
 	}()
 	w.add(ev(0, "first", guestproto.FSCreate, false), false)
 	time.Sleep(20 * time.Millisecond)
-	burst(guestproto.MaxFSBatch)
+	burst(burstFull)
 	select {
 	case n := <-got:
-		if n != guestproto.MaxFSBatch {
+		if n != MaxBatch {
 			t.Errorf("%d events", n)
 		}
 	case <-time.After(MaxWindow / 2):
-		t.Error("a full batch waits for the window")
+		t.Error("the events of a burst wait for the window")
 	}
-	if b := take(t, w); len(b) != 1 {
-		t.Errorf("rest %v", b)
+	n := MaxBatch
+	for n < burstFull+1 {
+		n += len(take(t, w))
+	}
+	if n != burstFull+1 || len(w.events) != 0 {
+		t.Errorf("%d events in the batches, %d wait", n, len(w.events))
 	}
 	// The first small batch ends the burst.
 	burst(1)
@@ -190,18 +194,18 @@ func TestCoalesceOverflow(t *testing.T) {
 
 func TestCoalesceBatchLimits(t *testing.T) {
 	w, c := testWatch(1)
-	n := guestproto.MaxFSBatch + 10
+	n := MaxBatch + 10
 	for i := 0; i < n; i++ {
 		w.add(ev(0, fmt.Sprintf("f%d", i), guestproto.FSCreate, false), false)
 	}
 	c.add(Window)
 	b1 := take(t, w)
-	if len(b1) != guestproto.MaxFSBatch {
-		t.Fatalf("first batch has %d events, want %d", len(b1), guestproto.MaxFSBatch)
+	if len(b1) != MaxBatch {
+		t.Fatalf("first batch has %d events, want %d", len(b1), MaxBatch)
 	}
 	// The rest is ready at once.
 	b2 := take(t, w)
-	if len(b2) != 10 || b2[0].Path != fmt.Sprintf("f%d", guestproto.MaxFSBatch) {
+	if len(b2) != 10 || b2[0].Path != fmt.Sprintf("f%d", MaxBatch) {
 		t.Fatalf("second batch %d events, first %v", len(b2), b2[0])
 	}
 
@@ -271,6 +275,37 @@ func TestCoalesceEcho(t *testing.T) {
 	c.add(Window)
 	if got := take(t, w); len(got) != 1 || got[0].Path != "x" {
 		t.Errorf("batch after an overflow replay %v", got)
+	}
+}
+
+// A busy guest needs a long time for a batch. The time for the echo starts
+// again when the guest is ready.
+func TestCoalesceEchoAcked(t *testing.T) {
+	w, c := testWatch(1)
+	batch := []guestproto.FSEvent{ev(0, "a/f", guestproto.FSWrite, false)}
+	start := c.now()
+	w.Replayed(batch)
+	c.add(EchoWindow + time.Second)
+	w.Acked(batch)
+	c.add(EchoWindow)
+	w.add(ev(0, "a/f", guestproto.FSAttrib, false), true)
+	w.add(ev(0, "a", guestproto.FSAttrib, true), true)
+	if len(w.events) != 0 {
+		t.Errorf("an echo after the ack is an event: %v", w.events)
+	}
+	// A host write during the replay is not an echo on macOS and Windows.
+	if at, ok := w.replayTime(key{0, "a/f"}); !ok || !at.Equal(start) {
+		t.Errorf("the time of the replay is %v, %v, want %v", at, ok, start)
+	}
+	c.add(time.Millisecond)
+	w.add(ev(0, "a/f", guestproto.FSAttrib, false), true)
+	if len(w.events) != 1 {
+		t.Error("an event after the window is an echo")
+	}
+	// An ack of a path with no replay marks nothing.
+	w.Acked([]guestproto.FSEvent{ev(0, "other", guestproto.FSWrite, false)})
+	if _, ok := w.echo[key{0, "other"}]; ok {
+		t.Error("an ack marks a path with no replay")
 	}
 }
 

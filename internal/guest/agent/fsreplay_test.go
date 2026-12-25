@@ -33,7 +33,7 @@ type replayCase struct {
 	skipped int
 	// want are the wanted inotify events of each watch, in sequence, as
 	// "name:MASK". The events of a watch on a folder itself have no name.
-	// The check ignores OPEN and CLOSE_NOWRITE of folders.
+	// The check ignores OPEN, ACCESS and CLOSE_NOWRITE of folders.
 	want map[string][]string
 	// readOnly tells that the case needs root 1, a read-only folder.
 	readOnly bool
@@ -43,6 +43,9 @@ type replayCase struct {
 func replayFileEvents(name string) []string {
 	return []string{name + ":OPEN", name + ":ATTRIB", name + ":CLOSE_WRITE"}
 }
+
+// noFSSeen makes a replay that repeats an event for a file that did not change.
+func noFSSeen() *fsSeen { return nil }
 
 // fsEv makes an event in root 0.
 func fsEv(kind, p string) guestproto.FSEvent { return guestproto.FSEvent{Path: p, Kind: kind} }
@@ -229,10 +232,10 @@ func (e inotifyEvent) String() string {
 	return e.Name + ":" + strings.Join(names, "|")
 }
 
-// noise tells if the check ignores the event: OPEN and CLOSE_NOWRITE of a
-// folder.
+// noise tells if the check ignores the event: OPEN, ACCESS and CLOSE_NOWRITE of
+// a folder. The guest agent opens and lists folders.
 func (e inotifyEvent) noise() bool {
-	return e.Mask&unix.IN_ISDIR != 0 && e.Mask&^unix.IN_ISDIR&^(unix.IN_OPEN|unix.IN_CLOSE_NOWRITE) == 0
+	return e.Mask&unix.IN_ISDIR != 0 && e.Mask&^unix.IN_ISDIR&^(unix.IN_OPEN|unix.IN_ACCESS|unix.IN_CLOSE_NOWRITE) == 0
 }
 
 // inotifyWatcher is an inotify instance with watches on folders.
@@ -324,6 +327,7 @@ func runReplayProbe(t *testing.T, ws, ro string) []replayProbeResult {
 		t.Fatal(err)
 	}
 	defer r.close()
+	r.remember = noFSSeen // The files do not change between the cases.
 	w := newInotifyWatcher(t, dirs)
 	var results []replayProbeResult
 	for _, c := range replayCases {
@@ -486,6 +490,7 @@ func TestFSReplayStartsProgram(t *testing.T) {
 	}
 	defer r.close()
 	r.watched = func() bool { return true }
+	r.remember = noFSSeen // The script does not change.
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)

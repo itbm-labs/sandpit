@@ -375,14 +375,14 @@ func (w *Watch) overflowing() bool {
 	return w.overflow
 }
 
-// replayTime returns the time of the last Replayed of the path k, when
-// that time is in EchoWindow.
+// replayTime returns the time of the last Replayed of the path k, when the
+// echo of the replay can still come.
 func (w *Watch) replayTime(k key) (time.Time, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	t, ok := w.echo[k]
-	if !ok || w.now().Sub(t) > EchoWindow {
+	if !ok || w.now().Sub(t.seen) > EchoWindow {
 		return time.Time{}, false
 	}
-	return t, true
+	return t.sent, true
 }

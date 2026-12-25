@@ -1439,9 +1439,17 @@ polling mode, for example `CHOKIDAR_USEPOLLING=1` for tools that use
 chokidar.
 
 A change that a program in the sandbox makes also shows on the host. The
-daemon cannot tell it from a change of the host, so it replays the change too.
-Thus a watcher in the sandbox can get two events for one change. The daemon does not replay the events of its own replay again,
-so there is no loop.
+daemon cannot tell it from a change of the host, so it sends the change too.
+The guest agent does not replay it, because the watchers in the sandbox already
+got the events. So one save gives one event. In some cases, a watcher still gets
+a second event for a change of the sandbox:
+
+- for the first changes after a program starts to watch files, and for the
+  first change in some folders of a large workspace, because the guest agent
+  watches at most 1024 folders
+- when the host changes the same file at about the same time
+
+The echo of a replay on the host gives no new event, so there is no loop.
 
 On macOS, the daemon gets the host changes from FSEvents:
 

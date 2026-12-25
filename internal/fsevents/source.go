@@ -22,14 +22,20 @@ const (
 	// burstEvents or more. More events of one path then become one event,
 	// and a batch changes a folder only one time.
 	MaxWindow = time.Second
-	// burstEvents is the number of events of a batch that makes the next
-	// window longer.
+	// burstEvents is the number of waiting events that makes the next window
+	// longer. burstFull is the number that ends the wait in a burst.
 	burstEvents = 128
+	burstFull   = 1024
+	// MaxBatch is the largest number of events that Next returns. The guest
+	// replays such a batch in less time than EchoWindow, so that the echo
+	// comes while the Watch still knows its paths.
+	MaxBatch = 256
 	// MaxPending is the largest number of paths that wait in a Watch. One
 	// more path replaces all waiting events with one FSOverflow event.
 	MaxPending = 4096
-	// EchoWindow is the time after Replayed in which a host attrib event
-	// on a replayed path is an echo of the replay. The Watch drops it.
+	// EchoWindow is the time after Replayed, and then after Acked, in which
+	// a host attrib event on a replayed path is an echo of the replay. The
+	// Watch drops it.
 	EchoWindow = 2 * time.Second
 	// DefaultMaxWatches is the watch cap that a MaxWatches of zero gives.
 	// It is the same as the default of the file_events.max_watches
