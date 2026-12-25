@@ -2759,7 +2759,7 @@ The user guide is [Agent status and notifications](../agent-status.md).
   state.
 - The hooks of the tool calls run very often. They only look for the file
   `/run/sandpit-browser/state/waiting`, which exists only while the agent
-  waits for the user.
+  waits for the user, or while only a guess tells that the wait ended.
 - Each runtime of the daemon keeps one `agent.state` call open. The daemon
   checks each frame: the state and the source must be known values, and
   the message is clean and short. It reads at most 20 frames in a second.

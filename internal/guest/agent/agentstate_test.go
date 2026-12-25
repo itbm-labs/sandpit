@@ -158,7 +158,24 @@ func TestAgentStatePending(t *testing.T) {
 	if f := waitState(t, st, agentstate.WaitingPermission); f.Guess || f.Seq != first.Seq {
 		t.Fatalf("the wait is %+v, want the same wait that is sure", f)
 	}
+	// The hooks of the tool calls report only while the file for a wait
+	// exists. A key is not surely an answer, so the end of the tool call
+	// must still come.
+	a := g.attach(guestproto.AgentExecID)
+	a.send(guestproto.FrameStdin, []byte("1"))
+	if f := waitState(t, st, agentstate.Working); !f.Guess {
+		t.Fatalf("the agent works for sure after a key: %+v", f)
+	}
+	if _, err := os.Lstat(s.path(guestproto.AgentStateWaiting)); err != nil {
+		t.Fatalf("no waiting file after a key: %v", err)
+	}
 	tellState(s, `{"tool_name":"Bash","tool_input":{"command":"ls"}}`, "hook", "PostToolUse")
+	if f := waitState(t, st, agentstate.Working); f.Guess {
+		t.Fatalf("the end of the tool call: %+v", f)
+	}
+	if _, err := os.Lstat(s.path(guestproto.AgentStateWaiting)); !os.IsNotExist(err) {
+		t.Fatalf("the waiting file exists while the agent works: %v", err)
+	}
 	start := time.Now()
 	tellState(s, `{"last_assistant_message":"Done."}`, "hook", "Stop")
 	if f := waitState(t, st, agentstate.Finished); f.Message != "Done." || time.Since(start) < 2*time.Second {

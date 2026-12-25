@@ -375,6 +375,7 @@ func (s *sessionWatch) publish() {
 		}
 	}
 	w := s.w
+	w.markWaiting(s.tr.Waiting())
 	st := s.tr.Status()
 	st.Seq += w.base
 	if st == w.st {
@@ -383,7 +384,6 @@ func (s *sessionWatch) publish() {
 	w.st = st
 	close(w.changed)
 	w.changed = make(chan struct{})
-	w.markWaiting(st.State.Waiting())
 }
 
 // markWaiting makes or removes the file guestproto.AgentStateWaiting.

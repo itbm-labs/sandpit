@@ -44,8 +44,8 @@ const (
 	// AgentStateCommand is the command that a hook runs.
 	AgentStateCommand = AgentStateDir + "/sandpit-agent-state"
 	// AgentStateWaiting is an empty file. It exists while the agent waits
-	// for the user, so that a hook for each tool call can do nothing at
-	// most times.
+	// for the user, or while it is not sure that the wait ended. Thus a hook
+	// for each tool call can do nothing at most times.
 	AgentStateWaiting = AgentStateDir + "/waiting"
 
 	// AgentStateEnv is an environment variable of the agent session with

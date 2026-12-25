@@ -154,6 +154,11 @@ func (t *Tracker) OnePrompt() { t.once = true }
 // Status returns the state now.
 func (t *Tracker) Status() Status { return t.st }
 
+// Waiting tells if the agent waits for the user, or if only a guess tells
+// that it does not wait any more. The report of the end of a tool call is
+// then of use.
+func (t *Tracker) Waiting() bool { return t.st.State.Waiting() || t.hidden != nil }
+
 // set makes a new state. The same state again keeps its start and its
 // number, but a better source and a new message replace the old ones.
 func (t *Tracker) set(s State, src Source, guess bool, msg string, now time.Time) {
