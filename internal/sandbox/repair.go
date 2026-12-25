@@ -115,6 +115,41 @@ func (m *manager) createDone(e *entry) {
 	m.runHooks(hookCreate, e)
 }
 
+// resumeStop finishes the stop of a sandbox that still runs after a restart
+// of the manager and has the state stopping: the last manager stopped
+// during the stop. The guest can have the shutdown request already, so the
+// sandbox cannot go on to run. It runs in the background, as an operation.
+func (m *manager) resumeStop(e *entry) {
+	sb, _ := m.snapshot(e)
+	if sb.State != StateStopping {
+		return
+	}
+	m.log.Info("the stop of a sandbox did not finish; the manager finishes it", "sandbox", sb.Name)
+	_, err := m.runOp(OpStop, sb.ID, sb.Name, func(ctx context.Context, _ string) (*Sandbox, *templates.Template, error) {
+		if err := lockEntry(ctx, e); err != nil {
+			return nil, nil, err
+		}
+		defer unlockEntry(e)
+		if xerr := m.checkGone(e); xerr != nil {
+			return nil, nil, xerr
+		}
+		if sb, _ := m.snapshot(e); sb.State == StateStopping {
+			if err := m.doStop(ctx, e, defaultStopTimeout); err != nil {
+				return nil, nil, err
+			}
+		}
+		sb, _ := m.snapshot(e)
+		if sb.StartAgain {
+			// It gets the operation lock after this operation.
+			m.startAgain(e)
+		}
+		return sb, nil, nil
+	})
+	if err != nil {
+		m.log.Warn("cannot finish the stop of a sandbox", "sandbox", sb.Name, "err", err)
+	}
+}
+
 // startAgain starts a sandbox that the last daemon stopped for an operation
 // and did not start again (Sandbox.StartAgain). The manager tries one time:
 // a start that ends the daemon must not run again at each start of the

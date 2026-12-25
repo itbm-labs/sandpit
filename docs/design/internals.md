@@ -496,9 +496,15 @@ stopped. The next daemon starts it again, one time.
 The API of the daemon answers after the manager loaded each sandbox. So the
 load must not wait for a guest, a pull or a stop: one guest that hangs would
 stop each command of the user. The manager opens the sessions of a running
-sandbox with no wait (`openRuntime`). The end of a create, the end of a
-start (`resumeStart`) and a stop run in the background, under the operation
+sandbox with no wait (`openRuntime`). Then it waits for the guests and the
+published ports of all sandboxes together, for at most 1 second
+(`loadWait`). The end of a create, the end of a start (`resumeStart`) and
+the end of a stop (`resumeStop`) run in the background, under the operation
 lock of the sandbox.
+
+A sandbox with the state `stopping` whose helper still runs does not go back
+to `running`: its guest can have the shutdown request already. The manager
+finishes the stop.
 
 ### Faults in the daemon
 

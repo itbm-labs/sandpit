@@ -40,8 +40,9 @@ import (
 //     invisible.
 //   - No sandbox stays in a state between two states.
 //   - The backend runs a sandbox only when the manager shows it as running,
-//     and it has an agent and no repair marker. The install hooks of its
-//     kits ran on the root disk that it has now.
+//     it has an agent and no repair marker, and its guest does not shut
+//     down. The install hooks of its kits ran on the root disk that it has
+//     now.
 //   - A start refuses a sandbox with a repair marker.
 //   - The command of the user works when the user gives it again.
 //   - After a remove, nothing is left: no folder, rule, secret, template of
@@ -59,6 +60,8 @@ type crashPoint struct {
 	// sandbox runs.
 	boxes map[string]bool
 	specs map[string]backend.Spec
+	// shutdowns are the numbers of shutdown requests of the guests.
+	shutdowns map[string]int
 	// secrets are the values by scope and name.
 	secrets map[[2]string][]byte
 }
@@ -86,11 +89,12 @@ func (r *crashRecorder) point(name string) {
 	}
 	n := len(r.points) + 1
 	p := crashPoint{
-		name:    fmt.Sprintf("%02d %s", n, name),
-		dir:     filepath.Join(r.copies, fmt.Sprint(n)),
-		boxes:   map[string]bool{},
-		specs:   map[string]backend.Spec{},
-		secrets: map[[2]string][]byte{},
+		name:      fmt.Sprintf("%02d %s", n, name),
+		dir:       filepath.Join(r.copies, fmt.Sprint(n)),
+		boxes:     map[string]bool{},
+		specs:     map[string]backend.Spec{},
+		shutdowns: map[string]int{},
+		secrets:   map[[2]string][]byte{},
 	}
 	if err := copyFolder(r.root, p.dir); err != nil {
 		r.t.Errorf("copy the folders at the point %s: %v", p.name, err)
@@ -100,6 +104,9 @@ func (r *crashRecorder) point(name string) {
 	for id, b := range r.te.drv.boxes {
 		p.boxes[id] = b.running
 		p.specs[id] = r.te.drv.specs[id]
+		b.guest.mu.Lock()
+		p.shutdowns[id] = b.guest.shutdowns
+		b.guest.mu.Unlock()
 	}
 	r.te.drv.mu.Unlock()
 	entries, err := r.te.sec.List()
@@ -430,7 +437,7 @@ func (ct *crashTest) restore(t *testing.T, old *testEnv, p crashPoint, r *crashR
 	for id, running := range p.boxes {
 		te.drv.mu.Lock()
 		b := te.drv.box(id)
-		b.running, b.startedAt = running, time.Now()
+		b.running, b.startedAt, b.guest.shutdowns = running, time.Now(), p.shutdowns[id]
 		te.drv.specs[id] = p.specs[id]
 		te.drv.mu.Unlock()
 	}
@@ -501,6 +508,8 @@ func (te *testEnv) settled() {
 			te.t.Errorf("the backend runs a sandbox with the state %s (error %q)", sb.State, sb.Error)
 		case len(te.drv.specs[id].Guest.AgentCommand) == 0 || sb.Template.Digest == "":
 			te.t.Errorf("a sandbox with no agent runs: %+v", sb)
+		case b.guest.shuttingDown():
+			te.t.Error("the sandbox is running, and its guest shuts down")
 		case sb.Kit != nil && !fileExists(filepath.Join(te.paths.SandboxDataDir(id), crashRoot, crashInstalled)):
 			te.t.Error("a sandbox runs, and the install hooks of its kits did not run on its root disk")
 		}
@@ -532,6 +541,13 @@ func (te *testEnv) nothingLeft() {
 			return slices.ContainsFunc(tp.Refs, func(ref string) bool { return strings.HasPrefix(ref, movedRefPrefix) })
 		})
 	})
+}
+
+// shuttingDown tells if the guest got a shutdown request.
+func (g *fakeGuest) shuttingDown() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.shutdowns > 0
 }
 
 // folderNames returns the sorted names in the folder d. A folder that does
@@ -613,7 +629,7 @@ func TestCrashStart(t *testing.T) {
 func TestCrashStop(t *testing.T) {
 	(&crashTest{
 		setup:     func(te *testEnv) { te.create(CreateRequest{Agent: "claude", Name: crashName, Start: true}) },
-		run:       func(te *testEnv, _ *crashRecorder) { te.mustOp(te.m.Stop(bg, crashName, 0)) },
+		run:       func(te *testEnv, _ *crashRecorder) { te.mustOp(te.m.Stop(bg, crashName, time.Second)) },
 		recovered: noneBroken,
 		again:     func(te *testEnv) { te.mustOp(te.m.Stop(bg, crashName, 0)) },
 		want:      StateStopped,

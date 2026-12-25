@@ -457,6 +457,9 @@ func (m *manager) load(ctx context.Context) error {
 	for _, e := range entries {
 		m.recover(ctx, e)
 	}
+	// A guest that works answers at once. Then the first answer of the API
+	// has its limited features and its published ports.
+	m.waitRuntimes(loadWait, entries...)
 	if len(orphans) > 0 {
 		m.goBackground(func() { m.removeOrphans(orphans) })
 	}
@@ -519,7 +522,12 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available", time.Time{}
 	case st.State == backend.StateRunning:
 		state, msg = StateRunning, ""
-		if needsClone(sb) || m.kitUnfinished(e, sb) {
+		switch {
+		case sb.State == StateStopping:
+			// The guest can shut down already. resumeStop finishes the
+			// stop.
+			state = StateStopping
+		case needsClone(sb) || m.kitUnfinished(e, sb):
 			// resumeStart finishes the start.
 			state = StateStarting
 		}
@@ -570,11 +578,13 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			m.stopNoKits(e, drv, sb, asError(err, CodeInternal))
 			return
 		}
-		// The API of the daemon answers after the last recover, so this
-		// does not wait for a guest that does not answer.
+		// The load waits one time for the guests of all sandboxes
+		// (waitRuntimes).
 		m.openRuntime(e, nil)
-		// The kit phases or the clone that the last daemon did not finish.
+		// The kit phases, the clone or the stop that the last daemon did
+		// not finish.
 		m.resumeStart(e)
+		m.resumeStop(e)
 	}
 }
 

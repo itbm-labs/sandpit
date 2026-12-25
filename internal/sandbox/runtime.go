@@ -40,6 +40,9 @@ const (
 	// guestLimitedWait limits the time that startRuntime waits for that
 	// call. The call continues after it, but the start does not wait.
 	guestLimitedWait = 2 * time.Second
+	// loadWait limits the time that the load of all sandboxes waits for
+	// their guests (waitRuntimes).
+	loadWait = time.Second
 )
 
 // runtime holds the sessions of a running sandbox: the helper session loop
@@ -61,6 +64,10 @@ type runtime struct {
 	wg     sync.WaitGroup
 
 	guard *guardRun
+
+	// opened are the channels that close when the runtime has the limited
+	// features of the guest and the listeners of the published ports.
+	opened []<-chan struct{}
 
 	gmu sync.Mutex
 	gc  *guestproto.Client
@@ -166,12 +173,28 @@ func (gr *guardRun) discard() {
 // and for the listeners of the published ports, so that the answer of a
 // start has them.
 func (m *manager) startRuntime(e *entry, guard *guardRun) {
-	wait := time.NewTimer(guestLimitedWait)
-	defer wait.Stop()
-	for _, done := range m.openRuntime(e, guard) {
+	m.openRuntime(e, guard)
+	m.waitRuntimes(guestLimitedWait, e)
+}
+
+// waitRuntimes waits until the runtimes of the sandboxes es have the
+// limited features of their guests and the listeners of the published
+// ports. It waits for at most wait for all of them.
+func (m *manager) waitRuntimes(wait time.Duration, es ...*entry) {
+	var opened []<-chan struct{}
+	m.mu.Lock()
+	for _, e := range es {
+		if e.rt != nil {
+			opened = append(opened, e.rt.opened...)
+		}
+	}
+	m.mu.Unlock()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	for _, done := range opened {
 		select {
 		case <-done:
-		case <-wait.C:
+		case <-t.C:
 			return
 		}
 	}
@@ -182,9 +205,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 // the baseline of the sandbox (reconnectGuard). A runtime whose sessions
 // stopped is replaced. It also reads the limited features of the guest
 // agent (readGuestLimited) and opens the listeners of the published ports
-// (openPorts): the channels that it returns close when these two are done.
-// The replay of host file events (fsLoop) starts at the same time.
-func (m *manager) openRuntime(e *entry, guard *guardRun) []<-chan struct{} {
+// (openPorts); runtime.opened tells when these two are done. The replay of
+// host file events (fsLoop) starts at the same time.
+func (m *manager) openRuntime(e *entry, guard *guardRun) {
 	m.dropDeadRuntime(e)
 	m.mu.Lock()
 	closed := m.closed
@@ -204,7 +227,7 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) []<-chan struct{} {
 		if guard != nil {
 			guard.discard()
 		}
-		return nil
+		return
 	}
 	sb := cloneSandbox(e.sb)
 	drv := m.drivers[sb.Backend]
@@ -213,7 +236,7 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) []<-chan struct{} {
 		if guard != nil {
 			guard.discard()
 		}
-		return nil
+		return
 	}
 	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1)}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
@@ -228,6 +251,8 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) []<-chan struct{} {
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
 	rt.ssh = newSSHRun(sb)
+	limitedDone, portsDone := make(chan struct{}), make(chan struct{})
+	rt.opened = []<-chan struct{}{limitedDone, portsDone}
 	e.rt = rt
 	n := 4
 	rt.guard = guard
@@ -273,17 +298,14 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) []<-chan struct{} {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
-	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)
 		rt.readGuestLimited()
 	})
-	portsDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(portsDone)
 		rt.openPorts()
 	})
-	return []<-chan struct{}{limitedDone, portsDone}
 }
 
 // readGuestLimited reads the limited features that the guest agent reports

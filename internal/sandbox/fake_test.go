@@ -376,11 +376,12 @@ func (d *fakeDriver) setUsage(id string, n int64) {
 
 // fakeGuest is a fake sandpit-init.
 type fakeGuest struct {
-	mu        sync.Mutex
-	execs     map[string]*guestproto.Request
-	exited    map[string]int
-	reqs      []guestproto.Request
-	put       []string
+	mu     sync.Mutex
+	execs  map[string]*guestproto.Request
+	exited map[string]int
+	reqs   []guestproto.Request
+	put    []string
+	// shutdowns counts the shutdown requests since the last start.
 	shutdowns int
 	// limited is the Limited of the hello and health answers.
 	limited []string
@@ -522,6 +523,7 @@ func (g *fakeGuest) reset() {
 	defer g.mu.Unlock()
 	g.execs = map[string]*guestproto.Request{}
 	g.exited = map[string]int{}
+	g.shutdowns = 0
 }
 
 func (g *fakeGuest) ops(op string) []guestproto.Request {
