@@ -34,7 +34,7 @@ func TestGiveBack(t *testing.T) {
 	ws, extra, ro := realTempDir(t), realTempDir(t), realTempDir(t)
 	first := te.create(CreateRequest{Agent: "shell", Workspace: ws})
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws, Start: true, Mounts: []backend.Mount{
-		{Source: extra, Destination: extra}, {Source: ro, Destination: ro, ReadOnly: true}}, Shadows: []string{"node_modules"}})
+		{Source: extra, Destination: guestPath(extra)}, {Source: ro, Destination: guestPath(ro), ReadOnly: true}}, Shadows: []string{"node_modules"}})
 	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
 	te.drv.takeGiveBacks()
 	te.mustOp(te.m.Stop(bg, sb.Name, 0))

@@ -47,7 +47,7 @@ func TestShadowPattern(t *testing.T) {
 		for _, l := range []struct{ got, want []string }{{sb.Shadows, c.paths}, {sb.ShadowFiles, c.files}} {
 			var want []string
 			for _, p := range l.want {
-				want = append(want, ws+"/"+p)
+				want = append(want, guestPath(ws)+"/"+p)
 			}
 			if !slices.Equal(l.got, want) {
 				t.Errorf("%q: %q, want %q", c.in, l.got, want)
@@ -120,7 +120,7 @@ func TestShadowPatternWorktree(t *testing.T) {
 		}
 	}
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: repo, Worktree: "feature-x", Shadows: []string{"*.pem", ".env*"}})
-	wt := repo + ".worktrees/feature-x"
+	wt := guestPath(repo) + ".worktrees/feature-x"
 	if want := []string{wt + "/config/key.pem"}; !slices.Equal(sb.Shadows, want) || !slices.Equal(sb.ShadowFiles, want) {
 		t.Errorf("shadows %v, files %v", sb.Shadows, sb.ShadowFiles)
 	}

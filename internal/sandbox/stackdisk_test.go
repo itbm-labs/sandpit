@@ -65,7 +65,7 @@ func TestLayersDiskStart(t *testing.T) {
 	extra := workspaceDir(t, "extra")
 	more := start(CreateRequest{
 		Agent: "kiro", Workspace: workspaceDir(t, "c"), Backend: vm.name,
-		Mounts: []backend.Mount{{Source: extra, Destination: extra, ReadOnly: true}},
+		Mounts: []backend.Mount{{Source: extra, Destination: guestPath(extra), ReadOnly: true}},
 	})
 	spec := vm.spec(more.ID)
 	if n := vm.builds.Load(); n != 4 || len(spec.Mounts) != 2 || spec.Image.LayersDisk != "" || spec.Image.BaseDisk == "" || spec.Image.BaseDisk == img.BaseDisk {

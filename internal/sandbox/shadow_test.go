@@ -69,7 +69,7 @@ func TestResolveShadows(t *testing.T) {
 		}
 		abs := func(in []string) (out []string) {
 			for _, p := range in {
-				out = append(out, ws+"/"+p)
+				out = append(out, guestPath(ws)+"/"+p)
 			}
 			return out
 		}
@@ -85,7 +85,8 @@ func TestShadowFile(t *testing.T) {
 	te := newTestEnv(t)
 	ws := shadowWorkspace(t)
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Shadows: []string{"node_modules", ".env"}, Start: true})
-	if !slices.Equal(sb.Shadows, []string{ws + "/.env", ws + "/node_modules"}) || !slices.Equal(sb.ShadowFiles, []string{ws + "/.env"}) {
+	guest := guestPath(ws)
+	if !slices.Equal(sb.Shadows, []string{guest + "/.env", guest + "/node_modules"}) || !slices.Equal(sb.ShadowFiles, []string{guest + "/.env"}) {
 		t.Fatalf("shadows %v, files %v", sb.Shadows, sb.ShadowFiles)
 	}
 	check := func(spec backend.Spec) {
@@ -124,7 +125,7 @@ func TestShadowFileWorktree(t *testing.T) {
 		}
 	}
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: repo, Worktree: "feature-x", Shadows: []string{".env", "dist"}})
-	wt := repo + ".worktrees/feature-x"
+	wt := guestPath(repo) + ".worktrees/feature-x"
 	if !slices.Equal(sb.Shadows, []string{wt + "/.env", wt + "/dist"}) || !slices.Equal(sb.ShadowFiles, []string{wt + "/.env"}) {
 		t.Fatalf("shadows %v, files %v", sb.Shadows, sb.ShadowFiles)
 	}
@@ -144,8 +145,8 @@ func TestMoveShadowFile(t *testing.T) {
 	if op.Sandbox == nil {
 		t.Fatalf("operation %+v", op)
 	}
-	got := dst.get("mover")
-	if !slices.Equal(got.Shadows, []string{ws + "/.env", ws + "/node_modules"}) || !slices.Equal(got.ShadowFiles, []string{ws + "/.env"}) {
+	got, guest := dst.get("mover"), guestPath(ws)
+	if !slices.Equal(got.Shadows, []string{guest + "/.env", guest + "/node_modules"}) || !slices.Equal(got.ShadowFiles, []string{guest + "/.env"}) {
 		t.Errorf("shadows %v, files %v", got.Shadows, got.ShadowFiles)
 	}
 }
@@ -171,7 +172,7 @@ func TestUpdateShadowFiles(t *testing.T) {
 			if s.File {
 				kind = "file"
 			}
-			list = append(list, strings.TrimPrefix(s.GuestPath, ws+"/")+" "+filepath.Base(s.HostDir)+" "+kind)
+			list = append(list, strings.TrimPrefix(s.GuestPath, guestPath(ws)+"/")+" "+filepath.Base(s.HostDir)+" "+kind)
 		}
 		if l := strings.Join(list, ", "); l != want {
 			t.Errorf("add %q, remove %q: shadows %s, want %s", add, remove, l, want)
