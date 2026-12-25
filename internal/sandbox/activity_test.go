@@ -1,8 +1,10 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -336,5 +338,55 @@ func TestAutoRemoveReview(t *testing.T) {
 	}
 	if got := te.get(sb.ID); got.State != StateStopped {
 		t.Errorf("the sandbox is %s", got.State)
+	}
+}
+
+// TestOldLastUse checks the last use of a sandbox of an older daemon: the
+// last change of its state.
+func TestOldLastUse(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell"})
+	te.mustOp(te.m.Stop(bg, sb.ID, 0))
+	p := filepath.Join(te.paths.SandboxDataDir(sb.ID), stateFileName)
+	edit := func(created, changed time.Time) {
+		t.Helper()
+		if err := te.m.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f map[string]any
+		if err := json.Unmarshal(data, &f); err != nil {
+			t.Fatal(err)
+		}
+		m := f["sandbox"].(map[string]any)
+		delete(m, "last_used_at")
+		m["created_at"] = created
+		if data, err = json.Marshal(f); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, changed, changed); err != nil {
+			t.Fatal(err)
+		}
+		te.open(te.options())
+	}
+	at := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	edit(at.Add(-time.Hour), at)
+	if got := te.get(sb.ID).LastUsedAt; !got.Equal(at) {
+		t.Errorf("last use %v, want %v", got, at)
+	}
+	// The state has the time now.
+	te.reopen()
+	if got := te.get(sb.ID).LastUsedAt; !got.Equal(at) {
+		t.Errorf("last use after a restart %v, want %v", got, at)
+	}
+	edit(at, at.Add(time.Second))
+	if got := te.get(sb.ID).LastUsedAt; !got.IsZero() {
+		t.Errorf("last use %v of a sandbox that never ran", got)
 	}
 }

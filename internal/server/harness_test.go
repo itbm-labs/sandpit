@@ -571,12 +571,30 @@ func (m *fakeManager) Templates() []sandbox.TemplateInfo {
 
 func (m *fakeManager) RemoveTemplate(key string) error { return m.check("RemoveTemplate") }
 
+func (m *fakeManager) PruneTemplates(_ context.Context, req sandbox.TemplatePrune) (*sandbox.TemplatePruneResult, error) {
+	if err := m.check("PruneTemplates"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	res := &sandbox.TemplatePruneResult{LeftoverBytes: 7, FreedBytes: 7}
+	if req.All {
+		res.Templates, res.FreedBytes = append(res.Templates, m.tmpls...), 1007
+		if !req.DryRun {
+			m.tmpls = nil
+		}
+	}
+	return res, nil
+}
+
+func (m *fakeManager) TemplateLeftovers() (int64, bool) { return 7, true }
+
 func (m *fakeManager) DiskUsage(context.Context) (int64, []sandbox.Usage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var u []sandbox.Usage
 	for _, sb := range m.sandboxes {
-		u = append(u, sandbox.Usage{ID: sb.ID, Name: sb.Name, Bytes: 1000})
+		u = append(u, sandbox.Usage{ID: sb.ID, Name: sb.Name, Bytes: 1000, Limit: 9000, State: sb.State, LastUsedAt: sb.LastUsedAt})
 	}
 	return 5000, u
 }

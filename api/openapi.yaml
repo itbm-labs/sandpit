@@ -1193,6 +1193,29 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/templates/prune:
+    post:
+      tags: [templates]
+      operationId: pruneTemplates
+      x-sandpit-scope: run
+      summary: Remove templates and files that no sandbox uses.
+      description: |
+        Removes the templates that have no reference any more and the files
+        that a pull left when it stopped. With `all`, it also removes each
+        template that no sandbox uses. Kits stay. While a pull or a create
+        runs, the answer is `409 conflict`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TemplatePrune"}
+      responses:
+        "200":
+          description: What the daemon removed, or removes without `dry_run`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TemplatePruneResult"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/templates/{id}:
     parameters:
       - name: id
@@ -3355,6 +3378,32 @@ components:
           type: integer
           format: int64
           description: The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+    TemplatePrune:
+      type: object
+      properties:
+        all:
+          type: boolean
+          default: false
+          description: Remove each template that no sandbox uses, also when it has a reference.
+        dry_run:
+          type: boolean
+          default: false
+          description: Tell what the daemon would remove, and remove nothing.
+    TemplatePruneResult:
+      type: object
+      required: [templates, leftover_bytes, freed_bytes]
+      properties:
+        templates:
+          type: array
+          items: {$ref: "#/components/schemas/Template"}
+        leftover_bytes:
+          type: integer
+          format: int64
+          description: The part of `freed_bytes` that no template used, for example the files of a pull that stopped.
+        freed_bytes:
+          type: integer
+          format: int64
+          description: The disk space that the prune frees.
     TemplatePull:
       type: object
       required: [ref]
@@ -3470,6 +3519,16 @@ components:
         id: {type: string}
         name: {type: string}
         bytes: {type: integer, format: int64}
+        state: {$ref: "#/components/schemas/SandboxState"}
+        last_used_at: {type: string, format: date-time}
+        limit_bytes: {type: integer, format: int64, description: The disk limit of the sandbox.}
+    VolumeUsage:
+      type: object
+      required: [name, sandbox, bytes]
+      properties:
+        name: {type: string}
+        sandbox: {type: string}
+        bytes: {type: integer, format: int64}
     DiskUsage:
       type: object
       required: [templates_bytes, sandboxes, total_bytes]
@@ -3482,6 +3541,24 @@ components:
           type: integer
           format: int64
           description: The size of the cache of the registry mirror. `total_bytes` includes it.
+        templates:
+          type: array
+          description: |
+            The templates, as in `GET /v1/templates`. `templates_bytes` also
+            includes the downloaded layers and the kits.
+          items: {$ref: "#/components/schemas/Template"}
+        leftover_bytes:
+          type: integer
+          format: int64
+          description: |
+            The files in the template store that no template uses, for example
+            from a pull that stopped. `templates_bytes` includes them.
+            `POST /v1/templates/prune` removes them. Not set while a pull
+            runs, because the files can be of that pull.
+        volumes:
+          type: array
+          description: The volumes of kits. `total_bytes` includes them.
+          items: {$ref: "#/components/schemas/VolumeUsage"}
         total_bytes: {type: integer, format: int64}
     ReviewSide:
       type: object

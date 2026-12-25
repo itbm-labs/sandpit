@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -91,6 +92,8 @@ type store struct {
 	// diskBuilds counts the disk builds that write a temporary file, by
 	// digest hex. GC keeps the temporary files of these builds.
 	diskBuilds map[string]int
+	// sweeper is the timer of the next sweep, or nil (prune.go).
+	sweeper *time.Timer
 	// layerWrites counts the commits that write the temporary file of a
 	// layer with no lock of the blobs (stageLayer). While it is not
 	// zero, GC keeps the temporary layer files.
@@ -131,6 +134,7 @@ func open(dir string, u Unpacker) (*Store, error) {
 		return nil, err
 	}
 	s.cleanStale(context.Background())
+	s.sweep()
 	// A write that fails here does not stop the caller. On a full disk, the
 	// daemon must start, because the user removes sandboxes and templates
 	// with it. The records are right in memory, load makes the same records
@@ -682,10 +686,29 @@ func (s *store) removeTree(ctx context.Context, dir string) error {
 // removeUnreferencedBlobs removes blobs and temporary files that no record
 // uses. s.blobMu must be held for writing.
 func (s *store) removeUnreferencedBlobs() int64 {
+	var freed int64
+	for _, b := range s.unreferencedBlobs() {
+		if os.Remove(b.path) == nil {
+			freed += b.size
+		}
+	}
+	return freed
+}
+
+// blobFile is a file in the folder of the blobs.
+type blobFile struct {
+	path string
+	size int64
+	mod  time.Time
+}
+
+// unreferencedBlobs returns the blobs and the temporary files that no record
+// uses. While a pull runs, its blobs are in the list too.
+func (s *store) unreferencedBlobs() []blobFile {
 	s.mu.Lock()
 	used := s.usedBlobsLocked()
 	s.mu.Unlock()
-	var freed int64
+	var out []blobFile
 	algs, _ := os.ReadDir(filepath.Join(s.layoutPath, "blobs"))
 	for _, alg := range algs {
 		if !alg.IsDir() {
@@ -707,12 +730,10 @@ func (s *store) removeUnreferencedBlobs() int64 {
 			if err != nil || fi.IsDir() {
 				continue
 			}
-			if os.Remove(p) == nil {
-				freed += fi.Size()
-			}
+			out = append(out, blobFile{path: p, size: fi.Size(), mod: fi.ModTime()})
 		}
 	}
-	return freed
+	return out
 }
 
 // removeStaleTrees removes unfinished and removed root file systems, and

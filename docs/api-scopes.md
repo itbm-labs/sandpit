@@ -106,6 +106,7 @@ port on a loopback address only.
 | `putEventSinkCredential` | PUT | `/v1/system/sinks/{name}/credential` | `admin` |
 | `listTemplates` | GET | `/v1/templates` | `read` |
 | `importTemplate` | POST | `/v1/templates/import` | `run` |
+| `pruneTemplates` | POST | `/v1/templates/prune` | `run` |
 | `pullTemplate` | POST | `/v1/templates/pull` | `run` |
 | `saveTemplate` | POST | `/v1/templates/save` | `run` |
 | `deleteTemplate` | DELETE | `/v1/templates/{id}` | `run` |

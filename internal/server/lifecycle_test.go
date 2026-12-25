@@ -12,6 +12,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -176,4 +177,25 @@ func TestSandboxLogs(t *testing.T) {
 	mgr.logEntries, mgr.logErr = nil, &sandbox.Error{Code: sandbox.CodeInvalid, Message: "no such source"}
 	mgr.mu.Unlock()
 	h.expectError(http.StatusBadRequest, "invalid_argument", "GET", "/v1/sandboxes/box/logs?source=other", nil)
+}
+
+// TestPruneTemplatesCall checks the call that removes unused templates.
+func TestPruneTemplatesCall(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	mgr.tmpls = []sandbox.TemplateInfo{{Template: &templates.Template{ID: "aaa", Ref: "docker.io/library/alpine:3.22", SizeBytes: 1000}}}
+	var res api.TemplatePruneResult
+	h.expect(http.StatusOK, "POST", "/v1/templates/prune", map[string]any{}, &res)
+	if res.Templates == nil || len(res.Templates) != 0 || res.LeftoverBytes != 7 || res.FreedBytes != 7 {
+		t.Errorf("prune %+v", res)
+	}
+	h.expect(http.StatusOK, "POST", "/v1/templates/prune", map[string]any{"all": true, "dry_run": true}, &res)
+	if len(res.Templates) != 1 || res.Templates[0].Id != "aaa" || res.FreedBytes != 1007 || len(mgr.Templates()) != 1 {
+		t.Errorf("dry run %+v", res)
+	}
+	h.expect(http.StatusOK, "POST", "/v1/templates/prune", map[string]any{"all": true}, &res)
+	if len(mgr.Templates()) != 0 {
+		t.Errorf("templates %+v", mgr.Templates())
+	}
+	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/templates/prune", map[string]any{"force": true})
 }

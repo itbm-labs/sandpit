@@ -1104,6 +1104,7 @@ An approval has a `kind`:
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
+| Remove the templates that no sandbox uses | `POST /v1/templates/prune` with `{"all": true, "dry_run": true}` |
 | Daemon and host information | `GET /v1/system/info` |
 | Health | `GET /v1/system/health` |
 | Disk use | `GET /v1/system/df` |
@@ -1120,6 +1121,13 @@ An approval has a `kind`:
 files of the gVisor backend, and `base_disk_bytes`, the disk space of the
 base disk of the microVM backends. A template with no base disk has no
 `base_disk_bytes`. A template with only a base disk has `size_bytes` 0.
+
+`POST /v1/templates/prune` with `{}` removes the templates that lost their
+reference, and the files that a pull left when it stopped. With `"all": true`,
+it also removes each template that no sandbox uses. Kits stay. The answer has
+`templates`, `freed_bytes` and `leftover_bytes`, the part of `freed_bytes` that
+no template used. With `"dry_run": true`, the daemon removes nothing. While a
+pull, a create or a recreate runs, the answer is `409 conflict`.
 
 `GET /v1/system/info` gives `backends` and `default_backend`:
 
@@ -1167,7 +1175,16 @@ base disk of the microVM backends. A template with no base disk has no
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
-the registry mirror. `total_bytes` includes it.
+the registry mirror. `total_bytes` includes it. The answer also has these
+details:
+
+- `templates` has the templates, as in `GET /v1/templates`.
+- `leftover_bytes` is the size of the files that a pull left when it stopped.
+  `templates_bytes` includes them. The field is not there while a pull runs.
+- `volumes` has the `name`, the `sandbox` and the `bytes` of each volume of a
+  kit. `total_bytes` includes them.
+- Each item of `sandboxes` has its `state`, `last_used_at` and `limit_bytes`,
+  the disk limit.
 
 ### Save a sandbox as a template
 

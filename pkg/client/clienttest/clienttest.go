@@ -140,6 +140,9 @@ type Server struct {
 	FailSave *api.Error
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
+	// LeftoverBytes is the size of the files of pulls that stopped. A prune
+	// of the templates sets it to 0.
+	LeftoverBytes int64
 	// MirrorBytes is the size of the cache of the registry mirror (see
 	// mirror.go).
 	MirrorBytes int64
@@ -1345,6 +1348,35 @@ func (s *Server) DeleteTemplate(w http.ResponseWriter, _ *http.Request, id strin
 	notFound(w, "template", id)
 }
 
+// PruneTemplates implements api.ServerInterface. Each template that is not
+// InUse has a reference, so only all removes it.
+func (s *Server) PruneTemplates(w http.ResponseWriter, r *http.Request) {
+	var body api.TemplatePrune
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.noUpdate(w, r, http.StatusMethodNotAllowed) {
+		return
+	}
+	res := api.TemplatePruneResult{Templates: []api.Template{}, LeftoverBytes: s.LeftoverBytes, FreedBytes: s.LeftoverBytes}
+	var keep []api.Template
+	for _, t := range s.Templates {
+		if t.InUse || body.All == nil || !*body.All {
+			keep = append(keep, t)
+			continue
+		}
+		res.Templates = append(res.Templates, t)
+		res.FreedBytes += t.SizeBytes
+	}
+	if body.DryRun == nil || !*body.DryRun {
+		s.Templates, s.LeftoverBytes = keep, 0
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // ---- Events ----
 
 // GetEvents implements api.ServerInterface. It replays the events after
@@ -1484,8 +1516,26 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	du := api.DiskUsage{TemplatesBytes: 3 << 30, Sandboxes: []api.SandboxUsage{}}
 	du.TotalBytes = du.TemplatesBytes
 	for _, sb := range s.Sandboxes {
-		du.Sandboxes = append(du.Sandboxes, api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20})
+		u := api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20}
+		if !s.NoUpdate {
+			u.State, u.LastUsedAt, u.LimitBytes = &sb.State, sb.LastUsedAt, sb.Resources.DiskBytes
+		}
+		du.Sandboxes = append(du.Sandboxes, u)
 		du.TotalBytes += 1 << 20
+	}
+	if !s.NoUpdate {
+		tpls, vols := slices.Clone(s.Templates), []api.VolumeUsage{}
+		for _, v := range s.volumeList("", "") {
+			if v.UsedBytes != nil && v.Storage == api.VolumeStorageBlock {
+				vols = append(vols, api.VolumeUsage{Name: v.Name, Sandbox: v.Sandbox, Bytes: *v.UsedBytes})
+			}
+		}
+		du.Templates, du.Volumes, du.LeftoverBytes = &tpls, &vols, ptr(s.LeftoverBytes)
+		du.TemplatesBytes += s.LeftoverBytes
+		du.TotalBytes += s.LeftoverBytes
+		for _, v := range vols {
+			du.TotalBytes += v.Bytes
+		}
 	}
 	if !s.NoMirror {
 		du.MirrorBytes = ptr(s.MirrorBytes)

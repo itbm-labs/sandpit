@@ -136,6 +136,7 @@ func TestNoManager(t *testing.T) {
 		{"POST", "/v1/sandboxes/x/stop"},
 		{"POST", "/v1/sandboxes/x/restart"},
 		{"GET", "/v1/sandboxes/x/logs"},
+		{"POST", "/v1/templates/prune"},
 		{"PATCH", "/v1/sandboxes/x"},
 		{"POST", "/v1/sandboxes/x/exec"},
 		{"GET", "/v1/execs/x.y"},
@@ -525,6 +526,12 @@ func TestSystemInfo(t *testing.T) {
 	h.expect(http.StatusOK, "GET", "/v1/system/df", nil, &du)
 	if du.TemplatesBytes != 5000 || len(du.Sandboxes) != 2 || du.TotalBytes != 7000 {
 		t.Errorf("df %+v", du)
+	}
+	if deref(du.LeftoverBytes) != 7 || du.Templates == nil || du.Volumes != nil {
+		t.Errorf("df of the templates %+v", du)
+	}
+	if u := du.Sandboxes[1]; deref(u.LimitBytes) != 9000 || deref(u.State) != api.SandboxStateStopped {
+		t.Errorf("df of a sandbox %+v", u)
 	}
 }
 

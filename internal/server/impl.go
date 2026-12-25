@@ -45,6 +45,8 @@ type sandboxManager interface {
 	SaveTemplate(ctx context.Context, req sandbox.SaveRequest) (*sandbox.Operation, error)
 	Templates() []sandbox.TemplateInfo
 	RemoveTemplate(key string) error
+	PruneTemplates(ctx context.Context, req sandbox.TemplatePrune) (*sandbox.TemplatePruneResult, error)
+	TemplateLeftovers() (int64, bool)
 	DiskUsage(ctx context.Context) (int64, []sandbox.Usage)
 	Counts() (total, running int)
 	Ports(ctx context.Context, key string) ([]sandbox.PortStatus, error)

@@ -395,6 +395,9 @@ func (s *store) runKit(ctx context.Context, r kits.Ref, key string, c *call) {
 	c.tmpl, c.err = t, err
 	close(c.done)
 	c.cancel()
+	if err != nil {
+		s.sweep()
+	}
 }
 
 func (s *store) doPullKit(ctx context.Context, r kits.Ref, emit func(string)) (*Template, error) {

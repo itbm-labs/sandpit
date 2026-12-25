@@ -778,6 +778,27 @@ type Usage struct {
 	ID    string
 	Name  string
 	Bytes int64
+	// Limit is the disk limit.
+	Limit      int64
+	State      State
+	LastUsedAt time.Time
+}
+
+// TemplatePrune is the request of PruneTemplates.
+type TemplatePrune struct {
+	// All also selects the templates that have a reference, when no sandbox
+	// uses them.
+	All bool
+	// DryRun removes nothing.
+	DryRun bool
+}
+
+// TemplatePruneResult is the result of PruneTemplates.
+type TemplatePruneResult struct {
+	Templates []TemplateInfo
+	// LeftoverBytes is the part of FreedBytes that no template used.
+	LeftoverBytes int64
+	FreedBytes    int64
 }
 
 // Options configure a Manager.
@@ -1109,6 +1130,22 @@ func (m *Manager) Templates() []TemplateInfo { return m.impl.templates() }
 
 // RemoveTemplate removes a template that no sandbox uses.
 func (m *Manager) RemoveTemplate(key string) error { return m.impl.removeTemplate(key) }
+
+// PruneTemplates removes the templates that no sandbox uses, and the files
+// that a pull left when it stopped. It returns a conflict while a pull, a
+// create or a recreate runs.
+func (m *Manager) PruneTemplates(ctx context.Context, req TemplatePrune) (*TemplatePruneResult, error) {
+	return m.impl.pruneTemplatesNow(ctx, req)
+}
+
+// TemplateLeftovers returns the bytes of the files in the template store that
+// no template uses. DiskUsage includes them. ok is false while a pull runs.
+func (m *Manager) TemplateLeftovers() (n int64, ok bool) {
+	if m.impl.tpl == nil {
+		return 0, true
+	}
+	return m.impl.tpl.LeftoverBytes()
+}
 
 // DiskUsage returns the bytes of the template store and of each sandbox.
 func (m *Manager) DiskUsage(ctx context.Context) (int64, []Usage) { return m.impl.diskUsage(ctx) }

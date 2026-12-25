@@ -451,6 +451,21 @@ func (c *Client) DeleteTemplate(ctx context.Context, id string) error {
 	return noContent(resp.HTTPResponse, resp.Body)
 }
 
+// PruneTemplates removes the templates that lost their last reference and the
+// files that a pull left when it stopped. With all, it also removes each
+// template that no sandbox uses. With dryRun, it removes nothing and tells what
+// it would remove. An older daemon does not have the call (IsUnknownCall).
+func (c *Client) PruneTemplates(ctx context.Context, all, dryRun bool) (*api.TemplatePruneResult, error) {
+	resp, err := c.api.PruneTemplatesWithResponse(ctx, api.TemplatePrune{All: &all, DryRun: &dryRun})
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
 // SystemInfo gets daemon and host information.
 func (c *Client) SystemInfo(ctx context.Context) (*api.SystemInfo, error) {
 	resp, err := c.api.GetSystemInfoWithResponse(ctx)

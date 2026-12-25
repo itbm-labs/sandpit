@@ -149,6 +149,8 @@ func asError(err error, fallback string) *Error {
 		return &Error{Code: CodeForbidden, Message: msg, Reason: ReasonOrgLocked}
 	case errors.Is(err, templates.ErrNotFound):
 		return &Error{Code: CodeNotFound, Message: msg, Hint: "List the templates with: sandpit template ls"}
+	case errors.Is(err, templates.ErrBusy):
+		return newError(CodeConflict, "Wait until the pull ends, then try again.", "a template pull or a template save runs")
 	case errors.Is(err, templates.ErrInUse):
 		return &Error{Code: CodeConflict, Message: msg}
 	case errors.Is(err, backend.ErrNotRunning):

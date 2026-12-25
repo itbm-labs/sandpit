@@ -422,6 +422,10 @@ func (m *manager) load(ctx context.Context) error {
 			docker := m.settings().DockerEnabled()
 			sb.Docker, migrate = &docker, true
 		}
+		if sb.LastUsedAt.IsZero() {
+			sb.LastUsedAt = oldLastUse(dir, sb.CreatedAt)
+			migrate = migrate || !sb.LastUsedAt.IsZero()
+		}
 		m.reservePorts(sb)
 		e := newEntry(sb, ag)
 		if sb.Mode == ModeReview {
@@ -463,6 +467,18 @@ func (m *manager) load(ctx context.Context) error {
 	}
 	m.goBackground(m.removeOldLogs)
 	return nil
+}
+
+// oldLastUse returns the last use of a sandbox of an older daemon, which did
+// not record it: the time of the last change of its state, for example the
+// last stop. It returns zero when the state did not change after the create,
+// because the sandbox then never ran.
+func oldLastUse(dir string, created time.Time) time.Time {
+	fi, err := os.Stat(filepath.Join(dir, stateFileName))
+	if err != nil || created.IsZero() || fi.ModTime().Sub(created) < time.Minute {
+		return time.Time{}
+	}
+	return fi.ModTime().UTC()
 }
 
 // recover sets the template rules of a loaded sandbox and fixes its state:
@@ -839,14 +855,9 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	if m.tpl == nil {
 		return
 	}
-	m.mu.Lock()
-	for _, e := range m.byID {
-		if !e.gone && e.sb.State == StateCreating {
-			m.mu.Unlock()
-			return
-		}
+	if m.creating() != "" {
+		return
 	}
-	m.mu.Unlock()
 	freed, err := m.tpl.PruneDangling(m.digestInUse)
 	if err != nil {
 		m.log.Warn("cannot remove the templates that no sandbox uses", "err", err)
@@ -1191,7 +1202,7 @@ func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
 	for _, e := range es {
 		n := m.usageFor(ctx, e, true)
 		m.mu.Lock()
-		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n})
+		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n, Limit: e.sb.Resources.DiskBytes, State: e.sb.State, LastUsedAt: e.sb.LastUsedAt})
 		m.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

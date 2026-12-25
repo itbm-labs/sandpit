@@ -64,3 +64,23 @@ func TestSandboxLogs(t *testing.T) {
 		t.Errorf("broken connection: %+v, error %v", got, err)
 	}
 }
+
+// TestPruneTemplates checks the request and the errors of PruneTemplates.
+func TestPruneTemplates(t *testing.T) {
+	old := false
+	c, requests := newShapeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if old {
+			writeTestJSON(w, http.StatusNotFound, api.Error{Code: CodeNotFound, Message: noEndpoint + "POST /v1/templates/prune"})
+			return
+		}
+		writeTestJSON(w, http.StatusOK, api.TemplatePruneResult{Templates: []api.Template{{Id: "aaa"}}, FreedBytes: 5})
+	})
+	res, err := c.PruneTemplates(context.Background(), true, false)
+	if err != nil || len(res.Templates) != 1 || res.FreedBytes != 5 || len(requests()) != 1 {
+		t.Errorf("result %+v, error %v", res, err)
+	}
+	old = true
+	if _, err := c.PruneTemplates(context.Background(), false, true); !IsUnknownCall(err) {
+		t.Errorf("old daemon: %v", err)
+	}
+}

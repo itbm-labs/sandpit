@@ -132,6 +132,9 @@ func (s *store) run(ctx context.Context, src source, key string, opts PullOption
 	c.tmpl, c.err = t, err
 	close(c.done)
 	c.cancel()
+	if err != nil {
+		s.sweep()
+	}
 }
 
 func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit func(string)) (*Template, error) {
