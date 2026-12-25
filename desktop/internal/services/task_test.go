@@ -37,6 +37,9 @@ func TestTasks(t *testing.T) {
 	if err := s.Remove(ctx, "fix", false); errCode(err) != CodeConflict {
 		t.Errorf("Remove of a task that runs = %v", err)
 	}
+	if _, err := s.Stop(ctx, "fix", -1); errCode(err) != CodeInvalid {
+		t.Errorf("Stop of the attempt -1 = %v", err)
+	}
 	if got, err := s.Stop(ctx, "fix", 0); err != nil || got.Active {
 		t.Errorf("Stop = %+v, %v", got, err)
 	}
@@ -81,6 +84,16 @@ func TestTaskLog(t *testing.T) {
 	if got := log(text, int64(len(text)-3)); got.Text != "\u20ac" || got.Next != int64(len(text)) {
 		t.Errorf("the next part = %+v", got)
 	}
+	// Also a part of an escape sequence or of a line end waits, and when there
+	// is no other new output.
+	for _, end := range []string{"\x1b", "\x1b[", "\x1b[1;3", "\r", "\xe2\x82"} {
+		if got := log("one"+end, 0); got.Text != "one" || got.Next != 3 {
+			t.Errorf("Log with the end %q = %+v", end, got)
+		}
+		if got := log("one"+end, 3); got.Text != "" || got.Next != 3 || got.Skipped != 0 {
+			t.Errorf("only the end %q = %+v", end, got)
+		}
+	}
 	// A long output gives its end, from the start of a line.
 	long := strings.Repeat("a line of text\n", maxTaskLog/10)
 	got := log(long, 0)
@@ -118,8 +131,8 @@ func FuzzPlainLog(f *testing.F) {
 		if !utf8.ValidString(got) || hasControl(strings.NewReplacer("\n", "", "\t", "").Replace(got)) {
 			t.Fatalf("plainLog(%q) = %q", b, got)
 		}
-		if k := cutRune(b); k < 0 || k >= utf8.UTFMax || k > len(b) {
-			t.Fatalf("cutRune(%q) = %d", b, k)
+		if k := cutEnd(b); k < 0 || k > min(80, len(b)) {
+			t.Fatalf("cutEnd(%q) = %d", b, k)
 		}
 	})
 }

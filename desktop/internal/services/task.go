@@ -102,10 +102,15 @@ func (s *TaskService) Create(ctx context.Context, req api.TaskCreate) (*api.Task
 // Stop stops an attempt, or all attempts that did not end when attempt is 0.
 // It waits for their end.
 func (s *TaskService) Stop(ctx context.Context, task string, attempt int) (*api.Task, error) {
-	if err := checkAttempt(task, max(attempt, 1)); err != nil {
+	// Another number that is not valid must not stop all attempts.
+	if attempt == 0 {
+		if err := checkID("task", task); err != nil {
+			return nil, err
+		}
+	} else if err := checkAttempt(task, attempt); err != nil {
 		return nil, err
 	}
-	t, err := s.d.Client.StopTask(ctx, task, max(attempt, 0))
+	t, err := s.d.Client.StopTask(ctx, task, attempt)
 	return t, taskError(err)
 }
 
@@ -172,9 +177,8 @@ func (s *TaskService) Log(ctx context.Context, task string, attempt int, check b
 	}
 	out := &TaskLog{Next: offset + n}
 	b := tail.b
-	// The last character can be there only in part. The next call then gets
-	// all of it.
-	if k := cutRune(b); k > 0 && len(b) > k {
+	// The end can be there only in part. The next call then gets all of it.
+	if k := cutEnd(b); k > 0 {
 		b = b[:len(b)-k]
 		out.Next -= int64(k)
 	}
@@ -187,6 +191,24 @@ func (s *TaskService) Log(ctx context.Context, task string, attempt int, check b
 	}
 	out.Text = plainLog(b)
 	return out, nil
+}
+
+// openEnd matches the start of a line end CR LF, or of an escape sequence, at
+// the end of a part of an output. An OSC string is not in it, because its text
+// can be long.
+var openEnd = regexp.MustCompile("(?:\r|\x1b(?:\\[[0-?]{0,64}[ -/]{0,4})?)$")
+
+// cutEnd returns the number of bytes at the end of b that need the bytes after
+// them: a part of a character, of a line end or of an escape sequence.
+func cutEnd(b []byte) int {
+	if k := cutRune(b); k > 0 {
+		return k
+	}
+	last := b[max(0, len(b)-80):]
+	if at := openEnd.FindIndex(last); at != nil {
+		return len(last) - at[0]
+	}
+	return 0
 }
 
 // cutRune returns the number of bytes at the end of b that are the start of a
