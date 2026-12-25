@@ -59,9 +59,13 @@ func (c *slowFirst) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-func shortSniff(t *testing.T) {
+// shortSniff is for the tests that wait for the end of the sniff time. Call
+// it before newHarness.
+func shortSniff(t *testing.T) { setSniff(t, 300*time.Millisecond) }
+
+func setSniff(t *testing.T, d time.Duration) {
 	old := sniffTimeout
-	sniffTimeout = 300 * time.Millisecond
+	sniffTimeout = d
 	t.Cleanup(func() { sniffTimeout = old })
 }
 
@@ -79,20 +83,31 @@ func bigProtos() []string {
 // slow or large is never handled as raw TCP (review finding: the sniffer
 // failed open).
 func TestSniffFailsClosed(t *testing.T) {
-	shortSniff(t)
-	h := newHarness(t, testPolicy)
-	h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
-	h.upstreamHTTP(ipPlain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "host="+r.Host) }), "plain.example")
-	for _, name := range []string{"allowed.example", "plain.example"} {
-		if _, ok := h.guestLookup(name); !ok {
-			t.Fatalf("lookup %s", name)
+	const (
+		short = 300 * time.Millisecond
+		// long never ends in a test, also not on a busy host. It is for
+		// the guests that must reach their upstream.
+		long = time.Minute
+	)
+	start := func(t *testing.T, sniff time.Duration) *harness {
+		t.Helper()
+		setSniff(t, sniff)
+		h := newHarness(t, testPolicy)
+		h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
+		h.upstreamHTTP(ipPlain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "host="+r.Host) }), "plain.example")
+		for _, name := range []string{"allowed.example", "plain.example"} {
+			if _, ok := h.guestLookup(name); !ok {
+				t.Fatalf("lookup %s", name)
+			}
 		}
+		return h
 	}
 
 	// The slow guests of these tests send the rest of the data only after
 	// the record that tells that the gateway gave up, or when the gateway
 	// uses the stream in the way that it has for a slow guest.
 	t.Run("transparent slow ClientHello", func(t *testing.T) {
+		h := start(t, short)
 		conn := h.open(ipAllowed + ":443")
 		denied := func() {
 			h.waitRecord("slow hello deny", func(r audit.Record) bool {
@@ -107,6 +122,7 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("transparent big ClientHello", func(t *testing.T) {
+		h := start(t, long)
 		// A large ClientHello still parses, so the SNI decides.
 		conn := h.open(ipAllowed + ":443")
 		tc := tls.Client(conn, &tls.Config{ServerName: "denied.example", RootCAs: h.roots, NextProtos: bigProtos()})
@@ -128,6 +144,7 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("transparent slow HTTP", func(t *testing.T) {
+		h := start(t, short)
 		conn := h.open(ipPlain + ":80")
 		br := bufio.NewReader(conn)
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
@@ -140,6 +157,7 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("transparent lenient HTTP", func(t *testing.T) {
+		h := start(t, short)
 		// Request heads that the strict parser refuses, but that a lenient
 		// server can read, must not go to the raw path.
 		for _, req := range []string{
@@ -161,6 +179,7 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("connect slow ClientHello", func(t *testing.T) {
+		h := start(t, short)
 		conn := h.open("192.168.127.1:3128")
 		br := bufio.NewReader(conn)
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
@@ -181,6 +200,7 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("raw TCP still works", func(t *testing.T) {
+		h := start(t, long)
 		// Data that cannot start TLS or HTTP keeps the raw path.
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

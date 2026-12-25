@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // impostorUID is the user of the impostor daemon in the tests as root.
@@ -137,27 +138,21 @@ func TestForeignDaemonRefused(t *testing.T) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if _, err := os.Stat(sock); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the impostor does not listen:\n%s", out.String())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 	// Check that the impostor answers a plain client, so that the refusal
-	// below comes from the check.
+	// below comes from the check. The socket file is there before the
+	// impostor listens.
 	plain := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", sock)
 	}}}
-	resp, err := plain.Get("http://sandpitd/v1/probe")
-	if err != nil {
-		t.Fatalf("the impostor does not answer: %v", err)
-	}
-	resp.Body.Close()
+	waittest.Until(t, "the impostor answers", func() bool {
+		resp, err := plain.Get("http://sandpitd/v1/probe")
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return true
+	})
 
 	c, err := New("unix://" + sock)
 	if err != nil {

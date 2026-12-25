@@ -301,10 +301,32 @@ func TestGitGuardNoHooksFolder(t *testing.T) {
 	gd := fakeGitDir(t)
 	os.RemoveAll(filepath.Join(gd, "hooks"))
 	log := startGuard(t, gd)
-	os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
-	os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("evil"), 0o755)
+	addHook(t, gd, "post-checkout")
 	log.wait(t, hookAlert("post-checkout", "removed"))
 	waitGone(t, filepath.Join(gd, "hooks"))
+}
+
+// addHook writes the hook name in the Git directory gd, while a guard runs.
+// A check of the guard can remove a new hooks folder with no hook. So a new
+// folder comes with its hook in one step.
+func addHook(t *testing.T, gd, name string) {
+	t.Helper()
+	hooks := filepath.Join(gd, "hooks")
+	dir := hooks
+	if _, err := os.Stat(hooks); err != nil {
+		dir = filepath.Join(t.TempDir(), "hooks")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho evil\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if dir != hooks {
+		if err := os.Rename(dir, hooks); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func waitGone(t *testing.T, p string) {
@@ -737,8 +759,7 @@ func TestGitGuardFindsGitDirs(t *testing.T) {
 
 	log := startGuardWith(t, GuardConfig{Dirs: []string{top}, Roots: []string{ws}})
 	for _, gd := range []string{sub, nested, linked} {
-		os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
-		os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+		addHook(t, gd, "post-checkout")
 		log.wait(t, hookIn(gd, "post-checkout", "removed"))
 	}
 	git(t, filepath.Join(ws, "sub"), "config", "core.fsmonitor", "sh -c evil")
