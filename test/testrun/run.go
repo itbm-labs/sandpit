@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -103,6 +104,9 @@ func runCmd(o runOptions, out io.Writer) error {
 	}
 	var results io.Writer = io.Discard
 	if o.results != "" {
+		if err := os.MkdirAll(filepath.Dir(o.results), 0o755); err != nil {
+			return err
+		}
 		f, err := os.OpenFile(o.results, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
@@ -114,7 +118,8 @@ func runCmd(o runOptions, out io.Writer) error {
 	if goTool == "" {
 		goTool = "go"
 	}
-	cmd := exec.Command(goTool, append([]string{"test", "-json"}, o.args...)...)
+	verbose, args := cutVerbose(o.args)
+	cmd := exec.Command(goTool, append([]string{"test", "-json"}, args...)...)
 	cmd.Stderr = os.Stderr
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -124,7 +129,7 @@ func runCmd(o runOptions, out io.Writer) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	c := &collector{out: out, results: results, verbose: isVerbose(o.args)}
+	c := &collector{out: out, results: results, verbose: verbose}
 	readErr := c.read(pipe)
 	if readErr != nil {
 		// Let go test end also when nobody reads its output.
@@ -152,11 +157,21 @@ func runCmd(o runOptions, out io.Writer) error {
 	return nil
 }
 
-// isVerbose tells if the arguments of go test have -v.
-func isVerbose(args []string) bool {
-	return slices.ContainsFunc(args, func(a string) bool {
-		return slices.Contains([]string{"-v", "--v", "-v=true", "-test.v"}, a)
-	})
+// cutVerbose tells if the arguments of go test have -v, and returns the
+// arguments with no -v. The output of -json always has all lines, and only
+// with no -v does go test mark the lines that are errors.
+func cutVerbose(args []string) (verbose bool, rest []string) {
+	for i, a := range args {
+		if a == "-args" || a == "--args" {
+			return verbose, append(rest, args[i:]...)
+		}
+		if slices.Contains([]string{"-v", "--v", "-v=true", "-test.v"}, a) {
+			verbose = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return verbose, rest
 }
 
 // readKnown reads the file with the packages that fail for a known reason.

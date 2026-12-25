@@ -98,7 +98,7 @@ func WithoutTemplate() DaemonOption {
 // end of the test, the cleanup removes all sandboxes (sandpit rm -f),
 // stops the daemon and checks that no runsc or sandpit-vmm process of the
 // daemon is left. When the test failed, the cleanup writes the daemon log
-// to the test log.
+// to the test log, and the logs to the folder of SANDPIT_E2E_LOGS.
 func NewDaemon(t testing.TB, opts ...DaemonOption) *Daemon {
 	t.Helper()
 	requireSuite(t)
@@ -107,10 +107,13 @@ func NewDaemon(t testing.TB, opts ...DaemonOption) *Daemon {
 		t.Fatalf("make a daemon: %v", err)
 	}
 	t.Cleanup(func() {
+		// The removal of the sandboxes removes the logs of their helpers.
+		d.keepLogs(t)
 		err := d.shutdown()
 		if err != nil {
 			t.Errorf("stop daemon %s: %v", d.Name, err)
 		}
+		d.keepLogs(t)
 		if t.Failed() {
 			t.Logf("log of daemon %s (%s):\n%s", d.Name, d.LogPath, d.logTail(0))
 		}

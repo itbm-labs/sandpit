@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -47,6 +48,9 @@ func shardCmd(tests, skip, times, column, list, part string, out io.Writer) erro
 		}
 	}
 	if list != "" {
+		if err := os.MkdirAll(filepath.Dir(list), 0o755); err != nil {
+			return err
+		}
 		if err := os.WriteFile(list, []byte(strings.Join(names, "\n")+"\n"), 0o644); err != nil {
 			return err
 		}

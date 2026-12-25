@@ -105,7 +105,7 @@ func TestRun(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "true")
 	page := filepath.Join(dir, "page.md")
 	t.Setenv("GITHUB_STEP_SUMMARY", page)
-	results := filepath.Join(dir, "results.jsonl")
+	results := filepath.Join(dir, "results", "1", resultsFile)
 
 	var out bytes.Buffer
 	err := run([]string{"run", "-title", "Unit tests", "-results", results, "--", "-count=1", "-timeout", "5s", "./..."}, &out)
@@ -176,6 +176,12 @@ func TestRun(t *testing.T) {
 		t.Errorf("run -v gave %v", err)
 	}
 	contains(t, "output with -v", out.String(), "=== RUN   TestOK\n", "a_test.go:5: quiet\n", "--- PASS: TestOK", "\nPASS\n", "1 passed, 0 failed, 0 skipped")
+
+	out.Reset()
+	if err := run([]string{"run", "--", "-v", "-count=1", "-run", "TestBad", "./a"}, &out); !errors.Is(err, errFailed) {
+		t.Errorf("run -v gave %v", err)
+	}
+	contains(t, "an error with -v", out.String(), "    a_test.go:9: not in the log\n", "=== Failed (1):\nFAIL example.com/m/a TestBad/one (", ")\n     a_test.go:8: line one\n         line two\n")
 
 	// An error of the command itself.
 	out.Reset()
@@ -285,7 +291,7 @@ func TestShard(t *testing.T) {
 	dir := t.TempDir()
 	tests := write(t, dir, "list", "TestA\nTestB\nTestC\nTestD\nTestSkipMe\nBenchmarkX\nFuzzE\nok  \texample.com/m\t0.1s\n")
 	times := write(t, dir, "times", "# How to make it.\ntest gvisor libkrun\nTestA 100 1\nTestB 60 1\nTestC 50 1\nTestGone 9 9\n")
-	list := filepath.Join(dir, "out.txt")
+	list := filepath.Join(dir, "new", listFile)
 	for _, parts := range []string{"1", "2", "3", "5"} {
 		var all []string
 		for n := byte('1'); n <= parts[0]; n++ {

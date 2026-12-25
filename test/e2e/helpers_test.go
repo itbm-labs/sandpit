@@ -77,6 +77,7 @@ func Shared(t testing.TB) *Daemon {
 		if t.Failed() {
 			t.Logf("log of the shared daemon during the test (%s):\n%s", d.LogPath, d.logTail(from))
 		}
+		d.keepLogs(t)
 	})
 	return d
 }
@@ -608,6 +609,7 @@ func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 		if err != nil {
 			return // the test removed it
 		}
+		d.keepLogs(t)
 		if r := d.run(RunOptions{}, "rm", "-f", sb.Id); r.Code != 0 && !strings.Contains(r.Stderr, "no sandbox") {
 			t.Errorf("remove sandbox %s: %s", sb.Name, r)
 		}
@@ -994,6 +996,7 @@ func TestHarness(t *testing.T) {
 			}
 		}
 	})
+	t.Run("save logs", testSaveLogs)
 	t.Run("fakenet records", testFakeNetRecords)
 }
 
