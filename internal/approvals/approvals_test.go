@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -203,7 +204,9 @@ func TestDenyHasNoLastingScope(t *testing.T) {
 	}
 }
 
-func TestJoinAndShare(t *testing.T) {
+func TestJoinAndShare(t *testing.T) { synctest.Test(t, testJoinAndShare) }
+
+func testJoinAndShare(t *testing.T) {
 	rules := &fakeRules{}
 	m := newTestManager(rules, nil, time.Minute)
 	req := Request{Sandbox: "box", Host: "api.stripe.com", Port: 443}
@@ -221,8 +224,8 @@ func TestJoinAndShare(t *testing.T) {
 			id = p.ID
 		}
 	}
-	// Wait until the callers of the joined approval wait.
-	time.Sleep(20 * time.Millisecond)
+	// All the callers of the joined approval wait now.
+	synctest.Wait()
 	if _, err := m.Answer(id, Answer{Decision: policy.Allow, Scope: ScopeSandbox}); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +281,9 @@ func TestIPOnlyRequest(t *testing.T) {
 	}
 }
 
-func TestTimeout(t *testing.T) {
+func TestTimeout(t *testing.T) { synctest.Test(t, testTimeout) }
+
+func testTimeout(t *testing.T) {
 	bus := events.NewBus(0)
 	evs, cancel := bus.Subscribe(events.Filter{Types: []string{events.TypeApprovalResolved}})
 	defer cancel()
@@ -288,7 +293,7 @@ func TestTimeout(t *testing.T) {
 	if a != policy.Deny || id != policy.RuleApprovalDenied {
 		t.Errorf("Ask = %s %s", a, id)
 	}
-	if d := time.Since(start); d < 40*time.Millisecond {
+	if d := time.Since(start); d != 50*time.Millisecond {
 		t.Errorf("Ask returned after %v", d)
 	}
 	select {
@@ -315,7 +320,9 @@ func TestDefaultTimeout(t *testing.T) {
 	recv(t, ch)
 }
 
-func TestContextEnd(t *testing.T) {
+func TestContextEnd(t *testing.T) { synctest.Test(t, testContextEnd) }
+
+func testContextEnd(t *testing.T) {
 	m := newTestManager(&fakeRules{}, nil, time.Minute)
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := askAsync(m, ctx, Request{Sandbox: "box", Host: "a.example", Port: 443})
@@ -328,7 +335,7 @@ func TestContextEnd(t *testing.T) {
 	p := waitPending(t, m, 1)[0]
 	// A new connection joins it.
 	ch2 := askAsync(m, context.Background(), Request{Sandbox: "box", Host: "a.example", Port: 443})
-	time.Sleep(10 * time.Millisecond)
+	synctest.Wait()
 	if n := len(m.List()); n != 1 {
 		t.Errorf("%d approvals", n)
 	}
@@ -349,7 +356,9 @@ func TestContextEnd(t *testing.T) {
 	}
 }
 
-func TestRateLimit(t *testing.T) {
+func TestRateLimit(t *testing.T) { synctest.Test(t, testRateLimit) }
+
+func testRateLimit(t *testing.T) {
 	m := NewManager(Options{Rules: &fakeRules{}, Timeout: func() time.Duration { return time.Minute }, MaxPendingPerSandbox: 3})
 	var chans []<-chan result
 	for _, h := range []string{"a.example", "b.example", "c.example"} {
@@ -358,7 +367,7 @@ func TestRateLimit(t *testing.T) {
 	waitPending(t, m, 3)
 	start := time.Now()
 	a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "d.example", Port: 443})
-	if a != policy.Deny || id != policy.RuleApprovalDenied || time.Since(start) > time.Second {
+	if a != policy.Deny || id != policy.RuleApprovalDenied || time.Since(start) != 0 {
 		t.Errorf("fourth Ask = %s %s after %v", a, id, time.Since(start))
 	}
 	// A request that joins an approval is not limited.
@@ -366,6 +375,9 @@ func TestRateLimit(t *testing.T) {
 	// Another sandbox has its own limit.
 	other := askAsync(m, context.Background(), Request{Sandbox: "box2", Host: "a.example", Port: 443})
 	waitPending(t, m, 4)
+	// The approval of the other sandbox can come first. An answer before
+	// the join gives the join its own approval.
+	synctest.Wait()
 	for _, p := range m.List() {
 		if _, err := m.Answer(p.ID, Answer{Decision: policy.Allow}); err != nil {
 			t.Fatal(err)
@@ -451,7 +463,9 @@ func TestProcessInfoIsCleaned(t *testing.T) {
 	recv(t, ch)
 }
 
-func TestListOrder(t *testing.T) {
+func TestListOrder(t *testing.T) { synctest.Test(t, testListOrder) }
+
+func testListOrder(t *testing.T) {
 	m := newTestManager(&fakeRules{}, nil, time.Minute)
 	var chans []<-chan result
 	for _, h := range []string{"a.example", "b.example", "c.example"} {
