@@ -117,6 +117,13 @@ func startGuardAfter(t *testing.T, change func(), cfg GuardConfig) *alertLog {
 		t.Fatalf("the guard has %d Git directories, want %d; alerts: %+v", n, len(cfg.Dirs), log.take())
 	}
 	change()
+	runGuard(t, g)
+	return log
+}
+
+// runGuard runs a guard until the end of the test.
+func runGuard(t *testing.T, g *GitGuard) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- g.Run(ctx) }()
@@ -128,7 +135,6 @@ func startGuardAfter(t *testing.T, change func(), cfg GuardConfig) *alertLog {
 	})
 	// Let the watcher start.
 	time.Sleep(50 * time.Millisecond)
-	return log
 }
 
 func mustRead(t *testing.T, p string) string {
@@ -705,8 +711,13 @@ func TestGitGuardFindsGitDirs(t *testing.T) {
 
 	log := startGuardWith(t, GuardConfig{Dirs: []string{top}, Roots: []string{ws}})
 	for _, gd := range []string{sub, nested, linked} {
-		os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
-		os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+		// The guard can remove the new folder before the hook is in it.
+		for range 100 {
+			os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
+			if os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("#!/bin/sh\necho evil\n"), 0o755) == nil {
+				break
+			}
+		}
 		log.wait(t, hookIn(gd, "post-checkout", "removed"))
 	}
 	git(t, filepath.Join(ws, "sub"), "config", "core.fsmonitor", "sh -c evil")

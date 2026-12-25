@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,13 @@ const (
 	maxHookEntries = 4096
 	// maxConfigFile limits the bytes of a config file that the guard reads.
 	maxConfigFile = 4 << 20
+	// maxTakenFile limits the file that the guard gives to GuardConfig.Keep.
+	// A larger file stays in the Git directory under another name.
+	maxTakenFile = 16 << 20
+	// configLockWait is the time that the guard waits for the lock file of a
+	// config file. Git removes its lock within a moment, so an older one stays
+	// from a Git process that stopped, or the agent holds it.
+	configLockWait = 5 * time.Second
 	// maxAlertsPerCheck limits the hook alerts of one check.
 	maxAlertsPerCheck = 20
 	// quarantinePrefix starts the name of a hooks folder that the guard
@@ -86,10 +94,16 @@ type configState struct {
 	sum     [32]byte
 	read    bool
 	symlink string
-	// known are the dangerous "key\x00value" pairs that the file had at
-	// the last check. A pair that comes back after it was removed alerts
-	// again.
-	known map[string]bool
+	// trusted are the dangerous variables of the snapshot, and the ones that
+	// the user trusted later (trust).
+	trusted []cfgEntry
+	// known are the dangerous variables that the file had at the last check.
+	// A variable that is not trusted and that comes back after it was removed
+	// alerts again.
+	known []cfgEntry
+	// locked is the time of the first check that found the lock file of Git,
+	// or zero.
+	locked time.Time
 }
 
 // dirGuard guards one Git directory.
@@ -121,6 +135,9 @@ type dirGuard struct {
 	// unwatch ends the file watches on the hooks folder. See
 	// guard.unwatchHooks.
 	unwatch func()
+	// keep and revert are GuardConfig.Keep and RevertConfig.
+	keep   func(TakenFile) (string, error)
+	revert bool
 }
 
 type guard struct {
@@ -136,8 +153,16 @@ type guard struct {
 	// incomplete is set after the alert for a search that stopped at its
 	// bound.
 	incomplete bool
-	mu         sync.Mutex
-	state      guardState
+	// keep, revert and known are GuardConfig.Keep, RevertConfig and Known.
+	keep   func(TakenFile) (string, error)
+	revert bool
+	known  map[string]map[string][]byte
+	mu     sync.Mutex
+	state  guardState
+	// checkMu protects dirs and the snapshots in them, and closed. A check
+	// and a search hold it (see GitGuard.Hold).
+	checkMu sync.Mutex
+	closed  bool
 }
 
 type guardState int
@@ -169,7 +194,8 @@ func newGuard(cfg GuardConfig) *GitGuard {
 	if alert == nil {
 		alert = func(Alert) {}
 	}
-	g := &guard{alert: alert, roots: openRoots(cfg.Roots), skip: cleanPaths(cfg.Skip), openFailed: map[string]bool{}}
+	g := &guard{alert: alert, roots: openRoots(cfg.Roots), skip: cleanPaths(cfg.Skip), openFailed: map[string]bool{},
+		keep: cfg.Keep, revert: cfg.RevertConfig, known: cfg.Known}
 	for _, d := range cfg.Dirs {
 		g.addDir(d, dirTrusted|dirPrimary)
 	}
@@ -243,12 +269,19 @@ func (g *guard) addDir(p string, flags int) *dirGuard {
 	dg := &dirGuard{
 		path: real, root: root, id: id, hasID: hasID, configs: map[string]*configState{},
 		primary: flags&dirPrimary != 0, submodule: flags&dirSubmodule != 0,
-		unwatch: func() { g.unwatchHooks(real) },
+		unwatch: func() { g.unwatchHooks(real) }, keep: g.keep, revert: g.revert,
 	}
 	for _, r := range g.roots {
 		dg.roots = append(dg.roots, r.path)
 	}
 	dg.snapshot(flags&dirTrusted != 0, g.alert)
+	if known, ok := g.known[real]; ok && flags&dirTrusted != 0 {
+		// The values of an earlier snapshot: the first check finds each value
+		// that is new since then.
+		for name, st := range dg.configs {
+			*st = configState{trusted: parseGitConfig(known[name])}
+		}
+	}
 	g.dirs = append(g.dirs, dg)
 	return dg
 }
@@ -278,7 +311,7 @@ func (d *dirGuard) snapshot(trusted bool, alert func(Alert)) {
 		// The guard cannot read the folder. Rootless, guest root can make
 		// a folder that the user can search but not read or change. Move
 		// it away, so that Git on the host does not use it.
-		d.rebuildHooks(alert, err, true)
+		d.rebuildHooks(alert, err)
 		hooks = nil
 	}
 	if !trusted {
@@ -286,13 +319,12 @@ func (d *dirGuard) snapshot(trusted bool, alert func(Alert)) {
 	}
 	d.hooks = hooks
 	for _, name := range configFiles {
-		st := &configState{known: map[string]bool{}}
+		st := &configState{}
 		if trusted {
 			if data, link, ok := readConfig(d.root, name); ok {
 				st.sum, st.read, st.symlink = sha256.Sum256(data), true, link
-				for _, e := range dangerousEntries(data) {
-					st.known[e.key+"\x00"+e.value] = true
-				}
+				st.known = dangerousEntries(data)
+				st.trusted = slices.Clone(st.known)
 			}
 		}
 		d.configs[name] = st
@@ -316,7 +348,9 @@ func samplesOnly(t hookTree) hookTree {
 	return out
 }
 
+// close closes the folders. The caller holds checkMu.
 func (g *guard) close() {
+	g.closed = true
 	for _, d := range g.dirs {
 		d.root.Close()
 	}
@@ -352,8 +386,10 @@ func (g *guard) run(ctx context.Context) error {
 	defer func() {
 		g.mu.Lock()
 		g.state = guardDone
-		g.close()
 		g.mu.Unlock()
+		g.checkMu.Lock()
+		g.close()
+		g.checkMu.Unlock()
 	}()
 
 	if w, err := fswatch.New(); err == nil {
@@ -365,10 +401,12 @@ func (g *guard) run(ctx context.Context) error {
 	// and the check sees a change before it. In the other order, a change
 	// between the check and the watch waits for the next interval. The
 	// watch after a check adds the folders that the check restored.
+	g.checkMu.Lock()
 	g.discover(true)
 	g.watch()
-	g.checkAll()
+	g.checkAll(false)
 	g.watch()
+	g.checkMu.Unlock()
 
 	ticker := time.NewTicker(guardInterval)
 	defer ticker.Stop()
@@ -396,8 +434,10 @@ func (g *guard) run(ctx context.Context) error {
 			}
 			// A last search and check, so that a Git directory or a hook
 			// of the last seconds does not stay.
+			g.checkMu.Lock()
 			g.discover(true)
-			g.checkAll()
+			g.checkAll(true)
+			g.checkMu.Unlock()
 			return nil
 		case <-g.w.Wake():
 			names, err := g.w.Take()
@@ -414,6 +454,7 @@ func (g *guard) run(ctx context.Context) error {
 			}
 		case <-timerC:
 			timer, timerC = nil, nil
+			g.checkMu.Lock()
 			if search {
 				added := g.discover(false)
 				for _, d := range added {
@@ -424,16 +465,19 @@ func (g *guard) run(ctx context.Context) error {
 				}
 				search = false
 			}
-			g.checkSome(pending)
+			g.checkSome(pending, false)
 			clear(pending)
 			g.watch()
+			g.checkMu.Unlock()
 		case <-ticker.C:
 			ticks++
+			g.checkMu.Lock()
 			if len(g.discover(ticks%discoverEvery == 0)) > 0 {
 				g.watch() // before the first check of the new ones
 			}
-			g.checkAll()
+			g.checkAll(false)
 			g.watch()
+			g.checkMu.Unlock()
 		}
 	}
 }
@@ -448,26 +492,29 @@ func (g *guard) checkOnce() bool {
 	}
 	g.state = guardDone
 	g.mu.Unlock()
+	g.checkMu.Lock()
+	defer g.checkMu.Unlock()
 	defer g.close()
 	g.discover(true)
-	g.checkAll()
+	g.checkAll(true)
 	return g.verified()
 }
 
-func (g *guard) checkAll() {
-	g.checkSome(nil)
+func (g *guard) checkAll(last bool) {
+	g.checkSome(nil, last)
 }
 
 // checkSome checks the Git directories in set, or all with a nil set. It
-// drops the guard of a Git directory that it found and that is gone.
-func (g *guard) checkSome(set map[*dirGuard]bool) {
+// drops the guard of a Git directory that it found and that is gone. last
+// tells that no other check follows. The caller holds checkMu.
+func (g *guard) checkSome(set map[*dirGuard]bool, last bool) {
 	keep := g.dirs[:0]
 	for _, d := range g.dirs {
 		if set != nil && !set[d] {
 			keep = append(keep, d)
 			continue
 		}
-		if !d.check(g.alert) {
+		if !d.check(g.alert, last) {
 			d.root.Close()
 			continue
 		}
@@ -602,13 +649,13 @@ func (d *dirGuard) samePath() bool {
 
 // check checks the Git directory. It returns false when the guard drops
 // it: a Git directory that the guard found and that is gone or replaced.
-func (d *dirGuard) check(alert func(Alert)) bool {
+func (d *dirGuard) check(alert func(Alert), last bool) bool {
 	if !d.primary && !d.samePath() {
 		return false
 	}
 	d.checkReplaced(alert)
 	d.checkHooks(alert)
-	d.checkConfigs(alert)
+	d.checkConfigs(alert, last)
 	return true
 }
 
@@ -633,34 +680,38 @@ func (d *dirGuard) checkReplaced(alert func(Alert)) {
 }
 
 // checkHooks compares hooks/ with the snapshot and restores it. When it
-// cannot read the folder, or cannot remove or write an entry, it makes
-// the folder again from the snapshot (rebuildHooks).
+// cannot read the folder, or cannot remove or write an entry, it moves the
+// folder away and makes it again from the snapshot (rebuildHooks).
 func (d *dirGuard) checkHooks(alert func(Alert)) {
-	cur, err := scanHooks(d.root, false)
-	if err != nil {
-		// For example too many files, or a folder that the user cannot
-		// read: replace the whole folder.
-		d.rebuildHooks(alert, err, false)
-		return
+	var err error
+	// A program can add a file while the guard works on the folder, so the
+	// guard scans again after an error.
+	for range 3 {
+		var cur hookTree
+		if cur, err = scanHooks(d.root, false); err != nil {
+			// For example too many files, or a folder that the user cannot
+			// read: replace the whole folder.
+			break
+		}
+		if hooksEqual(d.root, cur, d.hooks) {
+			d.hooksFailed = false
+			return
+		}
+		if err = d.fixHooks(alert, cur); err == nil {
+			d.hooksFailed = false
+			return
+		}
 	}
-	if hooksEqual(d.root, cur, d.hooks) {
-		d.hooksFailed = false
-		return
-	}
-	if err := d.fixHooks(alert, cur); err != nil {
-		d.rebuildHooks(alert, err, false)
-		return
-	}
-	d.hooksFailed = false
+	d.rebuildHooks(alert, err)
 }
 
-// fixHooks removes the entries of hooks/ that the snapshot does not have
-// and writes again each entry that changed. It returns an error when it
-// cannot remove or write an entry.
+// fixHooks takes the entries that the snapshot does not have out of hooks/,
+// and writes again each entry that changed. It returns an error when it cannot
+// remove or write an entry.
 func (d *dirGuard) fixHooks(alert func(Alert), cur hookTree) error {
 	alerts := 0
 	hooksDir := filepath.Join(d.path, hooksName)
-	send := func(rel, action string) {
+	send := func(rel, action string, t *TakenFile) {
 		alerts++
 		if alerts > maxAlertsPerCheck {
 			return
@@ -673,16 +724,17 @@ func (d *dirGuard) fixHooks(alert func(Alert), cur hookTree) error {
 		case rel == hooksName:
 			msg = fmt.Sprintf("Sandpit restored the Git hooks folder %s.", hooksDir)
 		case action == "removed":
-			msg = fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s.", name, hooksDir)
+			msg = fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s.%s", name, hooksDir, t.CopyText())
 		case action == "lost":
-			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.", name, hooksDir)
+			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.%s", name, hooksDir, changedCopyText(t))
 		default:
-			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s.", name, hooksDir)
+			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s.%s", name, hooksDir, changedCopyText(t))
 		}
 		alert(Alert{
 			Kind:    events.AlertGitHookRestored,
 			Message: msg,
 			Details: map[string]string{"git_dir": d.path, "file": name, "action": action},
+			Taken:   t,
 		})
 	}
 	defer func() {
@@ -706,20 +758,29 @@ func (d *dirGuard) fixHooks(alert func(Alert), cur hookTree) error {
 		return depth(extra[i]) > depth(extra[j]) || (depth(extra[i]) == depth(extra[j]) && extra[i] < extra[j])
 	})
 	for _, rel := range extra {
-		if err := d.root.RemoveAll(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t, err := d.takeHook(rel)
+		if err != nil {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
 		if cur[rel].kind != kindDir || rel == hooksName {
-			send(rel, "removed")
+			send(rel, "removed", t)
 		}
 	}
 	return d.restoreHooks(send)
 }
 
+// changedCopyText is CopyText for a hook that changed.
+func changedCopyText(t *TakenFile) string {
+	if t == nil || t.Copy == "" {
+		return ""
+	}
+	return " The changed hook is in " + t.Copy + "."
+}
+
 // restoreHooks writes each entry of the snapshot that changed or is
 // missing, parents first. It reports a file whose content the snapshot
 // does not have as "lost".
-func (d *dirGuard) restoreHooks(send func(rel, action string)) error {
+func (d *dirGuard) restoreHooks(send func(rel, action string, t *TakenFile)) error {
 	var want []string
 	for rel := range d.hooks {
 		want = append(want, rel)
@@ -740,8 +801,15 @@ func (d *dirGuard) restoreHooks(send func(rel, action string)) error {
 			}
 			continue
 		}
+		var taken *TakenFile
 		if err == nil {
-			if err := d.root.RemoveAll(rel); err != nil {
+			if d.sameContent(rel, now, snap) {
+				// Only the mode changed: the snapshot is the copy.
+				err = d.root.Remove(rel)
+			} else {
+				taken, err = d.takeHook(rel)
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("remove %s: %w", rel, err)
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -749,41 +817,44 @@ func (d *dirGuard) restoreHooks(send func(rel, action string)) error {
 		}
 		if err := restoreEntry(d.root, rel, snap); err != nil {
 			if errors.Is(err, errNoContent) {
-				send(rel, "lost")
+				send(rel, "lost", taken)
 				continue
 			}
 			return fmt.Errorf("restore %s: %w", rel, err)
 		}
 		if snap.kind != kindDir || rel == hooksName {
-			send(rel, "restored")
+			send(rel, "restored", taken)
 		}
 	}
 	return nil
 }
 
-// rebuildHooks removes hooks/, or moves it away when it cannot remove it,
-// and makes it again from the snapshot. With keep, it only moves the
-// folder away, so that its files stay. When it can do neither, it sends
-// one alert that the folder cannot be verified.
-func (d *dirGuard) rebuildHooks(alert func(Alert), cause error, keep bool) {
+// sameContent tells if a file on disk has the content of the snapshot, and
+// the snapshot can write it again.
+func (d *dirGuard) sameContent(rel string, now, snap *hookEntry) bool {
+	if now.kind != kindFile || snap.kind != kindFile || now.size != snap.size || snap.content == nil && snap.size > 0 {
+		return false
+	}
+	_, sum, err := readHook(d.root, rel, -1)
+	return err == nil && sum == snap.sum
+}
+
+// rebuildHooks moves hooks/ away and makes it again from the snapshot. When
+// it can do neither, it sends one alert that the folder cannot be verified.
+func (d *dirGuard) rebuildHooks(alert func(Alert), cause error) {
 	hooksDir := filepath.Join(d.path, hooksName)
 	if d.unwatch != nil {
 		d.unwatch()
 	}
-	var moved string
-	var err error
-	if keep {
-		moved, err = MoveHooksAside(d.root)
-	} else {
-		moved, err = clearHooks(d.root)
-	}
-	if err == nil {
-		err = d.restoreHooks(func(rel, action string) {
+	moved, err := MoveHooksAside(d.root)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		err = d.restoreHooks(func(rel, action string, _ *TakenFile) {
 			if action == "lost" {
+				name := strings.TrimPrefix(rel, hooksName+"/")
 				alert(Alert{
 					Kind:    events.AlertGitHookRestored,
-					Message: fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.", strings.TrimPrefix(rel, hooksName+"/"), hooksDir),
-					Details: map[string]string{"git_dir": d.path, "file": strings.TrimPrefix(rel, hooksName+"/"), "action": "lost"},
+					Message: fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.", name, hooksDir),
+					Details: map[string]string{"git_dir": d.path, "file": name, "action": "lost"},
 				})
 			}
 		})
@@ -796,16 +867,9 @@ func (d *dirGuard) rebuildHooks(alert func(Alert), cause error, keep bool) {
 		return
 	}
 	d.hooksFailed = false
-	if moved == "" {
-		alert(Alert{
-			Kind: events.AlertGitHookRestored,
-			Message: fmt.Sprintf("Sandpit replaced the Git hooks folder %s with its original content, because it could not read or change the folder (%v).",
-				hooksDir, cause),
-			Details: map[string]string{"git_dir": d.path, "action": "replaced"},
-		})
-		return
+	if moved != "" {
+		alert(HooksMovedAlert(d.path, moved, cause))
 	}
-	alert(HooksMovedAlert(d.path, moved, cause))
 }
 
 // HooksFailedAlert is the alert for a hooks folder that Sandpit can
@@ -834,21 +898,6 @@ func HooksMovedAlert(gitDir, moved string, cause error) Alert {
 	}
 }
 
-// clearHooks removes hooks/ in the Git directory root. When it cannot
-// remove the folder, it moves the folder away (MoveHooksAside) and
-// returns the new name.
-func clearHooks(root *os.Root) (string, error) {
-	err := root.RemoveAll(hooksName)
-	if err == nil {
-		return "", nil
-	}
-	moved, merr := MoveHooksAside(root)
-	if merr != nil {
-		return "", errors.Join(err, merr)
-	}
-	return moved, nil
-}
-
 // MoveHooksAside renames the hooks folder of the Git directory root to a
 // new name that Git does not use, "sandpit-quarantine-hooks-<time>", and
 // returns that name. A rename in the Git directory needs no right on the
@@ -858,7 +907,7 @@ func clearHooks(root *os.Root) (string, error) {
 // not writable, MoveHooksAside gives the owner the write right and tries
 // again.
 func MoveHooksAside(root *os.Root) (string, error) {
-	dst := fmt.Sprintf("%s%s-%d", quarantinePrefix, hooksName, time.Now().UnixNano())
+	dst := asideName(hooksName)
 	err := root.Rename(hooksName, dst)
 	if err != nil && errors.Is(err, fs.ErrPermission) {
 		if fi, serr := root.Stat("."); serr == nil {
@@ -882,15 +931,17 @@ func MoveHooksAside(root *os.Root) (string, error) {
 	return dst, nil
 }
 
-// checkConfigs alerts for each dangerous value in the config files that
-// the file did not have at the last check. It does not change the files.
-func (d *dirGuard) checkConfigs(alert func(Alert)) {
+// checkConfigs finds each dangerous value in the config files that the file
+// did not have at the last check and that is not trusted. With revert, it
+// removes the value (revertConfig). Else, or when it cannot change the file,
+// it only sends an alert.
+func (d *dirGuard) checkConfigs(alert func(Alert), last bool) {
 	for _, name := range configFiles {
 		st := d.configs[name]
 		data, link, ok := readConfig(d.root, name)
 		if !ok {
 			// A file that comes back alerts again.
-			st.read, st.symlink, st.known = false, "", map[string]bool{}
+			st.read, st.symlink, st.known, st.locked = false, "", nil, time.Time{}
 			continue
 		}
 		file := filepath.Join(d.path, name)
@@ -907,30 +958,72 @@ func (d *dirGuard) checkConfigs(alert func(Alert)) {
 		if st.read && sum == st.sum {
 			continue
 		}
-		st.sum, st.read = sum, true
-		var keys []string
-		seen := map[string]bool{}
-		cur := map[string]bool{}
-		for _, e := range dangerousEntries(data) {
-			k := e.key + "\x00" + e.value
-			cur[k] = true
-			if st.known[k] || d.ownWorktree(e) {
+		keys := d.newKeys(name, data)
+		if len(keys) > 0 && d.revert && link == "" {
+			taken, changed, now, err := d.revertConfig(name, last || !st.locked.IsZero() && time.Since(st.locked) >= configLockWait)
+			switch {
+			case errors.Is(err, errConfigLocked):
+				// Check again when Git removes the lock, or at the next
+				// interval.
+				if st.locked.IsZero() {
+					st.locked = time.Now()
+				}
 				continue
-			}
-			if !seen[e.key] {
-				seen[e.key] = true
-				keys = append(keys, e.key)
+			case err == nil:
+				for i := range taken {
+					alert(d.configTakenAlert(&taken[i], changed[i]))
+				}
+				data, sum, keys = now, sha256.Sum256(now), nil
 			}
 		}
-		st.known = cur
+		st.sum, st.read, st.locked = sum, true, time.Time{}
+		st.known = dangerousEntries(data)
 		for _, key := range keys {
-			alert(Alert{
-				Kind: events.AlertGitConfig,
-				Message: fmt.Sprintf("The Git config %s has a new value for %s. This key can run commands on the host, or make Git write files outside "+
-					"the work tree, when you next use Git in this repository. Examine the file before you use Git.", file, key),
-				Details: map[string]string{"git_dir": d.path, "file": name, "key": key},
-			})
+			alert(ConfigFoundAlert(d.path, name, key))
 		}
+	}
+}
+
+// newKeys returns the dangerous keys of a config file with a value that the
+// file did not have at the last check and that the guard does not accept.
+func (d *dirGuard) newKeys(name string, data []byte) []string {
+	var keys []string
+	for _, e := range dangerousEntries(data) {
+		if !slices.Contains(d.configs[name].known, e) && !d.accepts(name, e) && !slices.Contains(keys, e.key) {
+			keys = append(keys, e.key)
+		}
+	}
+	return keys
+}
+
+// ConfigFoundAlert is the alert for a dangerous value that stays in a config
+// file of a Git directory. It has the command that removes the value.
+func ConfigFoundAlert(gitDir, name, key string) Alert {
+	file := filepath.Join(gitDir, name)
+	return Alert{
+		Kind: events.AlertGitConfig,
+		Message: fmt.Sprintf("The Git config %s has a new value for %s. This key can run commands on the host, or make Git write files outside "+
+			"the work tree, when you next use Git in this repository. Examine the file before you use Git.", file, key),
+		Details: map[string]string{"git_dir": gitDir, "file": name, "key": key, "action": "found"},
+	}
+}
+
+// configTakenAlert is the alert for a value that the guard removed. changed
+// tells that the guard wrote the value of the snapshot again.
+func (d *dirGuard) configTakenAlert(t *TakenFile, changed bool) Alert {
+	file := filepath.Join(d.path, t.File)
+	msg := fmt.Sprintf("Sandpit removed the new value of %s from the Git config %s.", t.Key, file)
+	action := "removed"
+	if changed {
+		msg = fmt.Sprintf("Sandpit restored the value of %s in the Git config %s.", t.Key, file)
+		action = "restored"
+	}
+	return Alert{
+		Kind: events.AlertGitConfig,
+		Message: msg + " This key can run commands on the host, or make Git write files outside the work tree." +
+			t.CopyText(),
+		Details: map[string]string{"git_dir": d.path, "file": t.File, "key": t.Key, "action": action},
+		Taken:   t,
 	}
 }
 

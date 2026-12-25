@@ -26,7 +26,10 @@
 //     reports remote.<name>.vcs as a config key that runs commands.
 package workspace
 
-import "context"
+import (
+	"context"
+	"io/fs"
+)
 
 // Info describes a workspace folder.
 type Info struct {
@@ -90,6 +93,35 @@ type Alert struct {
 	Kind    string            `json:"kind"`
 	Message string            `json:"message"`
 	Details map[string]string `json:"details,omitempty"`
+	// Taken is what the guard took out of the Git directory, or nil.
+	Taken *TakenFile `json:"-"`
+}
+
+// TakenFile is a hook or a config value that a GitGuard took out of a Git
+// directory. Its content is untrusted.
+type TakenFile struct {
+	// GitDir is the Git directory, and File the path in it: "config" or for
+	// example "hooks/pre-push".
+	GitDir, File string
+	// Key is the config key, or empty for a hook. The content is then a Git
+	// config file that has only the values of this key.
+	Key string
+	// Mode has the permission bits of a hook. For a symbolic link,
+	// fs.ModeSymlink is set and Target is its target.
+	Mode   fs.FileMode
+	Target string
+	// Content is the content of the file. It is only set for
+	// GuardConfig.Keep.
+	Content []byte
+	Size    int64
+	SHA256  string
+	// UID is the owner of the file, or -1 when it is not known.
+	UID int
+	// Copy is the path of the copy: the result of GuardConfig.Keep, or the
+	// path in the Git directory where the guard moved the file when Keep
+	// failed (InGitDir).
+	Copy     string
+	InGitDir bool
 }
 
 // GitGuard watches the hooks and config of Git directories.
@@ -123,6 +155,21 @@ type GuardConfig struct {
 	Skip []string
 	// Alert is called for each alert.
 	Alert func(Alert)
+	// Keep stores a copy of a file or a config value before the guard removes
+	// it, and returns the path of the copy. When it fails, the guard renames
+	// the file to "sandpit-quarantine-<name>-<time>" in the Git directory,
+	// where Git does not use it. With no Keep, the guard always does this.
+	Keep func(TakenFile) (string, error)
+	// RevertConfig makes the guard remove each new dangerous value from the
+	// config files, and write the trusted value again when one changed. Else
+	// the guard only sends an alert.
+	RevertConfig bool
+	// Known are the dangerous config values that the guard trusts in a Git
+	// directory of Dirs or Found, by the path of the Git directory and the
+	// name of the config file, as DangerousConfig returned them earlier. For
+	// a Git directory that is not in the map, the guard trusts the values
+	// that its config files have now.
+	Known map[string]map[string][]byte
 }
 
 // NewGitGuard takes a snapshot of the hooks folder and the config file of
@@ -167,18 +214,21 @@ func (g *GitGuard) Verified() bool { return g.impl.verified() }
 // Run checks once when it starts. Then it checks a Git directory 0.2
 // seconds after the first event of a burst. A check does these steps:
 //
-//   - It removes each file under hooks/ that is not in the snapshot,
-//     including new *.sample files.
+//   - It takes each file under hooks/ that is not in the snapshot out of the
+//     folder, including new *.sample files. It never deletes one with no
+//     copy (GuardConfig.Keep).
 //   - It writes again each changed or removed file of the snapshot, with its
-//     mode.
+//     mode. It keeps a copy of a changed file.
 //   - It replaces a hooks folder that became a symbolic link or a file.
 //     When it cannot read the folder, or cannot remove or write a file in
-//     it, it removes the folder or moves it away, and makes it again from
-//     the snapshot.
-//   - It sends an AlertGitConfig alert for each dangerous key that has a new
-//     value, also for a value that comes back after it was removed. It does
-//     not change the config file. The alert never has the value, because a
-//     value can hold a secret.
+//     it, it moves the folder away and makes it again from the snapshot.
+//   - It finds each dangerous config value that is new, also a value that
+//     comes back after it was removed. With GuardConfig.RevertConfig, it
+//     keeps a copy, and writes the config file again with no such value, or
+//     with the value of the snapshot. It holds the lock file of Git for this
+//     time. Else, or when it cannot write the file, it sends an
+//     AlertGitConfig alert for each key and does not change the file. The
+//     alert never has the value, because a value can hold a secret.
 //   - It sends one AlertGitConfig alert when the Git directory path names
 //     another folder than at the snapshot.
 //
@@ -197,8 +247,9 @@ func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 // core.pager, core.editor, core.askPass, credential.helper, diff.external,
 // diff.*.textconv, filter.*.clean, filter.*.smudge, filter.*.process,
 // merge.*.driver, sequence.editor, gpg.program, gpg.*.program,
-// uploadpack.packObjectsHook, include.path, includeIf.*.path, and alias.*
-// values that start with "!".
+// uploadpack.packObjectsHook, include.path, includeIf.*.path,
+// tar.*.command, gc.recentObjectsHook, init.templateDir, and alias.* values
+// that start with "!" or that have an option that runs a program.
 //
 // It also returns core.gitProxy, core.alternateRefsCommand,
 // credential.*.helper, diff.*.command, mergetool.*.cmd, difftool.*.cmd,
@@ -206,11 +257,37 @@ func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 // remote.*.vcs, protocol.allow and protocol.ext.allow with "always" or
 // "user", pager.* values that are not booleans, interactive.diffFilter,
 // submodule.*.update values that start with "!", trailer.*.command,
-// hook.*.command and some more. core.fsmonitor with a boolean value is
-// safe.
+// hook.*.command, imap.tunnel, instaweb.httpd and some more. core.fsmonitor
+// with a boolean value is safe.
 //
 // A key is "section.subsection.name": the section and the name are in
 // lower case, and the subsection keeps its case. The keys are sorted, with
 // no duplicates. The parser reads the file as Git does. Where Git refuses a
 // line, the parser skips the line and goes on.
 func DangerousKeys(config []byte) []string { return dangerousKeys(config) }
+
+// DangerousConfig returns the dangerous variables of a Git config file (see
+// DangerousKeys) with their values, as a Git config file. The values are
+// untrusted, and can have a password.
+func DangerousConfig(config []byte) []byte { return writeGitConfig(dangerousEntries(config)) }
+
+// Hold calls f while no check of the guard runs. f must not call Hold of the
+// same guard.
+func (g *GitGuard) Hold(f func()) {
+	g.impl.checkMu.Lock()
+	defer g.impl.checkMu.Unlock()
+	f()
+}
+
+// Trust makes a hook or config values, which the user wants back, part of
+// the snapshot of the Git directory t.GitDir. t is a TakenFile with its
+// Content. The caller writes them in the function of Hold, and calls Trust
+// there too. Trust returns false when the guard does not guard the Git
+// directory.
+func (g *GitGuard) Trust(t TakenFile) bool { return g.impl.trust(t) }
+
+// PutBack writes a hook or config values back into the Git directory
+// t.GitDir, where the guard took them. roots are as in OpenGitDir. It
+// returns an error of the type fs.ErrExist when another hook with this name
+// exists.
+func PutBack(t TakenFile, roots []string) error { return putBack(t, roots) }
