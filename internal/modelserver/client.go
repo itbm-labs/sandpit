@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/neterr"
 )
 
 const (
@@ -145,7 +147,7 @@ func connectError(err error) error {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return err
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case neterr.Is(err, syscall.ECONNREFUSED):
 		return errors.New("the connection was refused")
 	case errors.As(err, &dns) && dns.IsNotFound:
 		return errors.New("the host name does not exist")
