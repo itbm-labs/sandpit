@@ -1445,6 +1445,17 @@ has the details.
   approvals. A URL that needs an approval opens only when the user allows
   it. An allow with the scope `sandbox` allows later URLs to the same host
   until the sandbox stops.
+- `Provider.MatchAuthorize` accepts a scope that the provider table does
+  not list, and the manager logs it. `Provider.GuestScopes` has the scopes
+  that only a login in the sandbox asks for.
+  `scripts/oauth-drift.sh` finds a new scope in the package of an agent.
+- For a login page that does not open, the message to the guest ends with
+  the command `sandpit secret login`. The shim writes the message to
+  stderr. When stderr of the shim is not a terminal, the guest agent also
+  writes a notice to the terminal of the program (`notice.go`). On the main
+  screen, the notice goes below the cursor. On the alternate screen, it
+  covers the first lines for 30 seconds, and then the program draws its
+  screen again.
 - Package `hostopen` opens the canonical URL. It tries the command of
   `oauth.open_command`, then the `BROWSER` variable of the daemon, then the
   program of the system (`xdg-open`, `/usr/bin/open` or `rundll32`). It

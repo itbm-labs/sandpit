@@ -471,6 +471,14 @@ that a program in the sandbox opens to the daemon.
   not open. For example, a login of Codex on the host uses port 1455.
 - When no program on the host can open the URL, the shim writes a message
   and the URL to stderr. Open the URL in a browser on the host.
+- When the daemon refuses a login URL, the shim writes the reason and the
+  command for a login on the host, for example
+  `sandpit secret login anthropic`. Some agents hide the output of the
+  shim. So the guest agent also shows this message in the terminal of the
+  agent after 4 seconds.
+- A new version of an agent can ask for a scope that Sandpit does not know.
+  The login URL still opens, and the daemon log names the scope. The page
+  of the provider shows the permissions.
 - A sandbox can send at most 5 URLs in each minute.
 - Other URLs, and login URLs of hosts that no rule allows, need an
   approval. See [Approvals of URLs](network-policy.md#approvals-of-urls).

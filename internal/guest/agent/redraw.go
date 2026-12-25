@@ -42,16 +42,31 @@ func (s *session) restoreModes() []outChunk {
 // redraw makes the program of a TTY session draw its screen again for a new
 // client with the terminal size rows and cols. It is necessary only when the
 // ring lost output, and when the client has the same size as the last one: a
-// new size makes each program draw. The kernel sends SIGWINCH only for a
-// change, and some programs ignore a SIGWINCH with the same size. Thus,
-// redraw makes the terminal one line smaller for a short time.
+// new size makes each program draw.
 func (s *session) redraw(rows, cols int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.tty || !s.running || !s.ring.lost || s.redrawing || rows != s.rows || cols != s.cols || rows < 2 {
+	if !s.ring.lost || rows != s.rows || cols != s.cols {
 		return
 	}
-	if setWinsize(s.ptmx, rows-1, cols) != nil {
+	s.repaintLocked()
+}
+
+// repaint makes the program of a TTY session draw its screen again.
+func (s *session) repaint() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.repaintLocked()
+}
+
+// repaintLocked is repaint for a caller that holds s.mu. The kernel sends
+// SIGWINCH only for a change, and some programs ignore a SIGWINCH with the
+// same size. Thus, it makes the terminal one line smaller for a short time.
+func (s *session) repaintLocked() {
+	if !s.tty || !s.running || s.redrawing || s.rows < 2 {
+		return
+	}
+	if setWinsize(s.ptmx, s.rows-1, s.cols) != nil {
 		return
 	}
 	s.redrawing = true

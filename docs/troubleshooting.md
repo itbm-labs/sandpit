@@ -680,6 +680,23 @@ In an SSH session, or on Linux with no `DISPLAY` and no `WAYLAND_DISPLAY`,
 `sandpit secret login` uses the manual or the device login by default. Then
 it opens no browser.
 
+### Sandpit refuses the login URL of an agent
+
+The terminal of the agent shows a message that starts with "Sandpit:". It
+has the reason and a command for the host.
+
+1. Run the command on the host, for example:
+
+   ```console
+   $ sandpit secret login anthropic
+   ```
+
+2. Exit the agent.
+3. Start the agent again with `sandpit run NAME`.
+
+When the reason is a network rule, `sandpit policy ls` shows the rules. A
+login on the host does not use the network rules of the sandbox.
+
 ### The port of the login is in use
 
 Some logins use a fixed loopback port for the redirect of the browser.

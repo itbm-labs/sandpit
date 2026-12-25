@@ -113,6 +113,7 @@ type agent struct {
 	trust     *trustJob
 	trustDone chan struct{}
 	execs     *execManager
+	notices   *notices
 	docker    *dockerd
 	// kit is the kit state of this boot (kit.go).
 	kit kitRuntime
@@ -151,6 +152,7 @@ func run(o options) int {
 		a.imageEnv = os.Environ()
 	}
 	a.execs = newExecManager(a)
+	a.notices = &notices{a: a}
 
 	// Catch SIGPIPE instead of ignoring it: an ignored signal stays ignored
 	// in each child process, and a caught signal does not.
