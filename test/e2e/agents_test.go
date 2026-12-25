@@ -834,7 +834,8 @@ const npmHost = "registry.npmjs.org"
 // sends the traffic for the names of FakeNet to the proxy of FakeNet. It
 // serves the names of offlineNames on port 443 itself, with a TLS server
 // of its own CA and the echo handler of FakeNet. It refuses all other
-// traffic. A real agent then makes no call to the real network, and its
+// traffic, also the blobs of a registry: the daemon of such a test needs
+// WithoutTemplate. A real agent then makes no call to the real network, and its
 // calls to its API hosts get fake answers.
 type offlineProxy struct {
 	// URL is the URL of the proxy, for network.upstream_proxy.
@@ -1201,7 +1202,7 @@ func TestAgentSmoke(t *testing.T) {
 
 	f := NewFakeNet(t)
 	off := newOfflineProxy(t, f)
-	d := NewDaemon(t, WithSettings(off.Settings()))
+	d := NewDaemon(t, WithoutTemplate(), WithSettings(off.Settings()))
 	allowPrivateAnswers(t, d)
 
 	// A fake secret for each service of the agents.

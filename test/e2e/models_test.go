@@ -229,7 +229,7 @@ func TestModelServerAgents(t *testing.T) {
 	requireSuite(t)
 	f := NewFakeNet(t)
 	off := newOfflineProxy(t, f)
-	d := NewDaemon(t, WithSettings(off.Settings()))
+	d := NewDaemon(t, WithoutTemplate(), WithSettings(off.Settings()))
 	// The hosts of the model services. The agents can use GitHub.
 	modelHosts := []string{copilotAPIHost}
 	for _, r := range providerRules {

@@ -132,19 +132,6 @@ func (d *Daemon) PullTemplateErr() error {
 	return d.pullErr
 }
 
-// pullAttempts is the number of times that a test pulls a template from a
-// registry. Docker Hub can refuse a blob for a minute.
-const pullAttempts = 6
-
-// pullWait is the time before an attempt, the first of which is 0: together
-// one minute and a half.
-func pullWait(attempt int) time.Duration {
-	if attempt == 0 {
-		return 0
-	}
-	return 3 * time.Second << (attempt - 1)
-}
-
 func (d *Daemon) pullTemplate() error {
 	ref := suite.template
 	if strings.HasPrefix(ref, "oci-layout:") || strings.HasPrefix(ref, "docker-archive:") {
@@ -170,12 +157,12 @@ func (d *Daemon) pullTemplate() error {
 		return nil
 	}
 	var r Result
-	for attempt := range pullAttempts {
-		time.Sleep(pullWait(attempt))
+	for attempt := 1; attempt <= 3; attempt++ {
 		r = d.run(RunOptions{Timeout: 5 * time.Minute}, "--format", "json", "template", "pull", ref)
 		if r.Code == 0 {
 			break
 		}
+		time.Sleep(time.Duration(attempt) * 3 * time.Second)
 	}
 	if r.Code != 0 {
 		return fmt.Errorf("pull the template %s: %s", ref, r)
@@ -543,12 +530,12 @@ func (d *Daemon) PullTemplateRef(t testing.TB, ref string) api.Template {
 	t.Helper()
 	local := strings.HasPrefix(ref, "oci-layout:") || strings.HasPrefix(ref, "docker-archive:")
 	var r Result
-	for attempt := range pullAttempts {
-		time.Sleep(pullWait(attempt))
+	for attempt := 1; attempt <= 3; attempt++ {
 		r = d.run(RunOptions{Timeout: 10 * time.Minute}, "--format", "json", "template", "pull", ref)
 		if r.Code == 0 || local {
 			break
 		}
+		time.Sleep(time.Duration(attempt) * 3 * time.Second)
 	}
 	if r.Code != 0 {
 		t.Fatalf("pull the template %s: %s", ref, r)

@@ -113,7 +113,7 @@ func newOAuthEnv(t *testing.T, expiresIn int64, extra map[string]any) *oauthEnv 
 }
 
 // newOAuthEnvWith makes an oauthEnv on f with the network settings base.
-func newOAuthEnvWith(t *testing.T, f *FakeNet, base map[string]any, expiresIn int64, extra map[string]any) *oauthEnv {
+func newOAuthEnvWith(t *testing.T, f *FakeNet, base map[string]any, expiresIn int64, extra map[string]any, opts ...DaemonOption) *oauthEnv {
 	t.Helper()
 	browser := hostProgram(t, "fakebrowser")
 	dir := t.TempDir()
@@ -126,7 +126,7 @@ func newOAuthEnvWith(t *testing.T, f *FakeNet, base map[string]any, expiresIn in
 	open := map[string]any{"oauth": map[string]any{"open_command": []string{
 		browser, "-proxy", f.ProxyURL, "-ca", f.CAFile, "-log", e.browserLog, "-fail", e.failFile,
 	}}}
-	e.d = NewDaemon(t, WithSettings(mergeMaps(mergeMaps(base, open), extra)))
+	e.d = NewDaemon(t, append(opts, WithSettings(mergeMaps(mergeMaps(base, open), extra)))...)
 	e.ev = collectEvents(t, e.d, "oauth.browser", "oauth.login", "oauth.refresh", "alert")
 	return e
 }
@@ -1467,7 +1467,7 @@ func TestAgentOAuth(t *testing.T) {
 	f := NewFakeNet(t)
 	off := newOfflineProxy(t, f)
 	// A short lifetime: the agents and the host refresh the tokens.
-	e := newOAuthEnvWith(t, f, off.Settings(), 120, nil)
+	e := newOAuthEnvWith(t, f, off.Settings(), 120, nil, WithoutTemplate())
 	d, fo := e.d, e.fo
 
 	for _, c := range []struct {

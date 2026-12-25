@@ -83,7 +83,7 @@ func TestAgentSmokeTerminal(t *testing.T) {
 	requireSuite(t)
 	f := NewFakeNet(t)
 	off := newOfflineProxy(t, f)
-	d := NewDaemon(t, WithSettings(off.Settings()))
+	d := NewDaemon(t, WithoutTemplate(), WithSettings(off.Settings()))
 	allowPrivateAnswers(t, d)
 	model := &modelAPI{reply: "fakereply" + f.Token}
 	// With no catalogue, OpenCode uses the one in its binary.
