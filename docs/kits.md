@@ -1548,4 +1548,4 @@ default is `kvm@1`.
 | `org_locked` | The organisation policy does not allow the kit or the type. Ask your administrator, or use other kits. |
 | The kit state of the sandbox is missing or not valid. | Recreate the sandbox and give its kits with their arguments again. |
 | The image of the kits of the sandbox is not on the host. | Recreate the sandbox. |
-| A kit step failed. | Read the error: it gives the kit, the number of the hook and its exit code. Correct the kit or its arguments, then start the sandbox again or recreate it. |
+| A kit step failed. | Read the error: it gives the kit, the number of the hook and its exit code. To see the output of the hook, run its command with `sandpit exec` in a sandbox without the kit. Correct the kit or its arguments, then start the sandbox again or recreate it. |
