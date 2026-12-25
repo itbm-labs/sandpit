@@ -56,6 +56,19 @@
   display: block;
 }
 
+.tpl-check > input,
+.tpl-choice > label > input {
+  margin-right: 4px;
+}
+
+/* The help is below the label, not in one line with it. */
+.tpl-check .help {
+  display: block;
+  margin: 2px 0 0 23px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .tpl-ops {
   list-style: none;
   margin: 0;
@@ -86,7 +99,9 @@
   min-width: 120px;
 }
 
-.tpl-selected td {
+/* The background is on the row, because the cell with the actions gets its
+   background from the row. */
+.table tbody tr.tpl-selected {
   background: var(--hover);
 }
 
