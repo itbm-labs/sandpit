@@ -13,6 +13,7 @@ import { useSyncExternalStore } from "react";
 import { type AppError, Codes, logFailure } from "./errors.ts";
 import { EventNames } from "./events.ts";
 import { formatBytes, formatPercent } from "./format.ts";
+import { defaultName } from "./names.ts";
 import { JobService } from "./services.ts";
 import { cleanText, Limits } from "./text.ts";
 
@@ -315,12 +316,6 @@ export function progressText(job: JobItem): string {
     return `Step ${Math.min(job.step, job.steps)} of ${job.steps}`;
   }
   return "";
-}
-
-/** defaultName returns the name that the daemon gives a sandbox: <agent>-<folder name>. */
-export function defaultName(agent: string, workspace: string): string {
-  const base = workspace.split(/[\\/]/).filter(Boolean).pop() ?? "";
-  return base ? `${agent}-${base}` : agent;
 }
 
 /** jobName returns the name of what a job makes. The text is not clean. */

@@ -4,7 +4,7 @@ import { type DaemonEvent, EventTypes } from "../../lib/events.ts";
 import type { AgentTemplates, api, SandboxRow } from "../../lib/services.ts";
 import { plural } from "../../lib/format.ts";
 
-export { defaultName } from "../../lib/jobs.ts";
+export { defaultName } from "../../lib/names.ts";
 
 /** PollInterval is the time between two lists of the sandboxes. */
 export const PollInterval = 3000;
