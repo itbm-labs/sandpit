@@ -432,10 +432,10 @@ jobs:
       # The tests of all packages, with no race detector.
       - name: All unit tests
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           CGO_ENABLED: "1"
-        run: go run ./test/testrun run -title 'Unit tests on macOS' -- -count=1 ./...
+        run: go run ./test/testrun run -title 'Unit tests on macOS' -- -count=1 -timeout 25m ./...
 
   # The unit tests on an Intel Mac. The macos job has the checks of the vz
   # helper and the tests with the race detector.

@@ -452,10 +452,11 @@ guest-tree:
 		GLIBC_CHECK_FILES="$(foreach a,$(RELEASE_ARCHES),$(addprefix $(BIN_DIR)/guest/$(a)/lib/sandpit/,$(GUEST_LIBS)))"
 
 ## test: run all unit tests with the race detector.
-# The race detector needs cgo.
+# The race detector needs cgo. The tests of the sandbox manager take 7
+# minutes, and more than the default limit of 10 minutes on a slow computer.
 test: export CGO_ENABLED := 1
 test:
-	$(GO_TEST) -race $(TEST_FLAGS) ./...
+	$(GO_TEST) -race -timeout 30m $(TEST_FLAGS) ./...
 
 ## test-short: run the unit tests in short mode (no network).
 test-short:
