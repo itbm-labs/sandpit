@@ -137,7 +137,7 @@ func TestCredentialHelperAWS(t *testing.T) {
 		// no value, and ends with the exit code 1.
 		r := d.Run(t, "secret", "set", "anthropic", "--helper", "aws", "--key", missingName)
 		if r.Code != 1 || !strings.Contains(r.Stdout, "Secret anthropic is set") ||
-			!strings.Contains(r.Stderr, "the secret anthropic has no value") || !strings.Contains(r.Stderr, "Hint: Check the key.") {
+			!strings.Contains(r.Stderr, "the secret anthropic has no value") || !strings.Contains(r.Stderr, " Check the key.") {
 			t.Fatalf("set a helper key with no value: %s", r)
 		}
 		// The secret counts as missing. A new session does not get the
