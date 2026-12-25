@@ -950,7 +950,9 @@ export interface paths {
          * @description Removes the templates that have no reference any more and the files
          *     that a pull left when it stopped. With `all`, it also removes each
          *     template that no sandbox uses. Kits stay. While a pull or a create
-         *     runs, the answer is `409 conflict`.
+         *     runs, the answer is `409 conflict`. The answer is the same when the
+         *     daemon cannot read the state file of a sandbox, because it does not
+         *     know the template of that sandbox.
          */
         post: operations["pruneTemplates"];
         delete?: never;
@@ -2833,10 +2835,30 @@ export interface components {
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
             login?: components["schemas"]["SecretLogin"];
+            download?: components["schemas"]["Download"];
+            /**
+             * @description Only for `sandbox.create`. `true`: the sandbox existed before the
+             *     request, and the operation made no new one. `false`: the
+             *     operation makes the sandbox. A daemon of an older version does
+             *     not send it.
+             */
+            reused?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             finished_at?: string | null;
+        };
+        /**
+         * @description The download of the layers of a template image. An operation has it
+         *     only while it downloads layers. The layers that the host has already
+         *     do not count. The `operation` events never have it: poll the
+         *     operation.
+         */
+        Download: {
+            /** Format: int64 */
+            done_bytes: number;
+            /** Format: int64 */
+            total_bytes: number;
         };
         ExecCreate: {
             /**
@@ -3883,6 +3905,12 @@ export interface components {
              * @default false
              */
             overwrite?: boolean;
+            /**
+             * @description The changes that you saw, with their digests. When `expect` has
+             *     an item for a folder of `paths`, give an item for each change in
+             *     the folder: a change with no item is then in conflict, and
+             *     `overwrite` does not apply it.
+             */
             expect?: components["schemas"]["ReviewExpect"][];
         };
         ReviewApplyItem: {
@@ -3935,6 +3963,12 @@ export interface components {
         ReviewInfo: {
             /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. */
             pending: number;
+            /**
+             * @description The number of the changes in `pending` without the folders that
+             *     only hold other changes. A new folder with nothing in it counts.
+             *     An older daemon does not send it.
+             */
+            files?: number;
             /**
              * Format: date-time
              * @description The time of the last check of the changes.

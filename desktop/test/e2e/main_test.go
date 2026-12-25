@@ -3,7 +3,7 @@
 // Package e2e has the end-to-end tests of the desktop app. The tests run
 // the real app under Xvfb, on a private D-Bus session bus, against a fake
 // daemon (package clienttest and the command sandpit-desktop-fake), and
-// two tests against a real sandpitd with the gVisor backend.
+// some tests against a real sandpitd. Two of these use the gVisor backend.
 //
 // Run the tests on Linux with "make desktop-frontend desktop-e2e", or
 // with:
@@ -11,8 +11,9 @@
 //	cd desktop && go test -tags desktope2e -v -count=1 -timeout 30m ./test/e2e/...
 //
 // The tests need Xvfb and dbus-daemon, GTK 4 and WebKitGTK 6.0, and the
-// built front end (make desktop-frontend). The test package starts its own
-// Xvfb server, so it does not need xvfb-run. Each test starts its own
+// built front end (make desktop-frontend). TestDesktopTerminalClipboard
+// also needs xdotool and xclip. The test package starts its own Xvfb
+// server, so it does not need xvfb-run. Each test starts its own
 // private bus (package dbustest), with a fake tray watcher and a fake
 // notification server where the test needs them.
 //
@@ -33,15 +34,16 @@
 //   - SANDPIT_DESKTOP_E2E_SHOTS: a folder for the screenshots of the
 //     tests (PNG files). The screenshots of docs/desktop.md come from
 //     this folder (docs/images/desktop).
-//   - SANDPIT_E2E_REQUIRE: when it is 1, a missing Xvfb, dbus-daemon or
-//     runsc is a failure and not a skip.
+//   - SANDPIT_E2E_REQUIRE: when it is 1, a missing Xvfb, dbus-daemon,
+//     xdotool, xclip or runsc is a failure and not a skip.
 //   - SANDPIT_TEST_REQUIRE_DBUS: when it is 1, a missing dbus-daemon is a
 //     failure (package dbustest).
 //
 // TestDesktopRealDaemon and TestDesktopRealDisplay also read the variables
 // of the end-to-end tests of the daemon (test/e2e): SANDPIT_E2E_RUNSC,
 // SANDPIT_E2E_UPSTREAM_CA, SANDPIT_E2E_TEMPLATE and SANDPIT_E2E_BIN (see
-// realdaemon_test.go). The app never runs as root, so these tests run only
+// realdaemon_test.go). TestDesktopDaemonError also runs a real sandpitd, but
+// it needs no gVisor. The app never runs as root, so these tests run only
 // as a user that is not root, with a rootless daemon.
 // SANDPIT_DESKTOP_E2E_ROOT=1 lets them run as root, with a daemon that
 // runs as root, for a host where only root can run gVisor.

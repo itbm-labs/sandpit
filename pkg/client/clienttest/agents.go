@@ -201,5 +201,5 @@ func (s *Server) pullAgent(w http.ResponseWriter, name, base string) {
 		t.Digest = s.PullDigest
 	}
 	s.Pulls = append(s.Pulls, name+"@"+base)
-	s.pullOp(w, name, t)
+	s.showPull(s.pullOp(w, name, t), &tp)
 }

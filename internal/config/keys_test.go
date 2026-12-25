@@ -15,6 +15,15 @@ import (
 	"time"
 )
 
+// absPath makes the slash path p absolute on this system: C:/w for /w on
+// Windows.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + p
+	}
+	return p
+}
+
 // writeSettings writes a settings file and returns its path.
 func writeSettings(t *testing.T, text string) string {
 	t.Helper()
@@ -185,7 +194,7 @@ func TestKeyValue(t *testing.T) {
 	p := writeSettings(t, `resources: {memory: 1536MiB}
 network: {upstream_proxy: "http://me:secret@proxy.example.com:3128"}
 agents: {b: reg/b:1, a: reg/a:1}
-hooks: {start: [/bin/a, /bin/b]}
+hooks: {start: [`+absPath("/bin/a")+`, `+absPath("/bin/b")+`]}
 credentials: {rate_limits: {"*": 5/m}}
 event_sinks:
   - {name: one, type: http, endpoint: "https://x.example.com/?token=abc"}
@@ -201,7 +210,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 		{"agents", "a: reg/a:1\nb: reg/b:1", "a, b"},
 		{"agents.a", "reg/a:1", "reg/a:1"},
 		{"agents.c", "", ""},
-		{"hooks.start", "/bin/a\n/bin/b", "/bin/a, /bin/b"},
+		{"hooks.start", absPath("/bin/a") + "\n" + absPath("/bin/b"), absPath("/bin/a") + ", " + absPath("/bin/b")},
 		{"hooks.stop", "", ""},
 		{"credentials.rate_limits.*", "5/m", "5/m"},
 		{"mcp.call_timeout", "1m30s", "1m30s"},
@@ -260,18 +269,18 @@ hooks: {}
 		{"approvals.timeout", []string{"2m"}},
 		{"resources.memory", []string{"4GiB"}},
 		{"resources.cpus", []string{"2"}},
-		{"hooks.start", []string{"/bin/a b", "/bin/c"}},
+		{"hooks.start", []string{absPath("/bin/a b"), absPath("/bin/c")}},
 		{"runsc.extra_flags", []string{`["--debug", "--x=yes"]`}},
 		{"agents.claude", []string{"true"}},
 		{"credentials.rate_limits.kit:my.name", []string{"5/m"}},
-		{"event_sinks", []string{`[{"name": "local", "type": "jsonl", "path": "/var/log/x", "types": ["alert"]}]`}},
+		{"event_sinks", []string{`[{"name": "local", "type": "jsonl", "path": "` + absPath("/var/log/x") + `", "types": ["alert"]}]`}},
 		{"mcp.helper.idle_timeout", []string{"0"}},
 	} {
 		if err := SetKey(p, mustKey(t, c.key), c.values); err != nil {
 			t.Fatalf("%s: %v", c.key, err)
 		}
 	}
-	const want = `# My settings.
+	want := `# My settings.
 backend: gvisor # pinned
 # Ask me.
 approvals:
@@ -279,8 +288,8 @@ approvals:
   timeout: 2m
 hooks:
   start:
-    - /bin/a b
-    - /bin/c
+    - ` + absPath("/bin/a b") + `
+    - ` + absPath("/bin/c") + `
 resources:
   memory: 4GiB
   cpus: 2
@@ -296,7 +305,7 @@ credentials:
 event_sinks:
   - name: local
     type: jsonl
-    path: /var/log/x
+    path: ` + absPath("/var/log/x") + `
     types:
       - alert
 mcp:
@@ -310,7 +319,7 @@ mcp:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(s.Hooks.Start, []string{"/bin/a b", "/bin/c"}) || s.Agents["claude"].Template != "true" || s.MCPHelperIdleTimeout() != 0 {
+	if !slices.Equal(s.Hooks.Start, []string{absPath("/bin/a b"), absPath("/bin/c")}) || s.Agents["claude"].Template != "true" || s.MCPHelperIdleTimeout() != 0 {
 		t.Errorf("settings: %+v", s)
 	}
 }

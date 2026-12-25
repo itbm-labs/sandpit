@@ -13,6 +13,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/service"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // downClient is a client of a daemon that does not run.
@@ -125,12 +126,12 @@ func TestStartStopDaemon(t *testing.T) {
 	ctx := context.Background()
 	e.cli.output = func(args []string) (CLIResult, error) {
 		if args[1] == "daemon" && args[2] == "start" {
-			return CLIResult{Stderr: "starting\nerror: cannot start the daemon: no runsc\n", Code: 1}, nil
+			return CLIResult{Stderr: "Starting sandpitd...\nError: cannot start the daemon: no runsc\nHint: Install runsc.\n", Code: 1}, nil
 		}
 		return CLIResult{}, nil
 	}
 	_, err := e.set.System.StartDaemon(ctx)
-	if errCode(err) != CodeUnavailable || AsError(err).Message != "cannot start the daemon: no runsc" {
+	if errCode(err) != CodeUnavailable || AsError(err).Message != "cannot start the daemon: no runsc" || AsError(err).Hint != "Install runsc." {
 		t.Fatalf("StartDaemon = %v", err)
 	}
 	st, err := e.set.System.StopDaemon(ctx)
@@ -266,19 +267,6 @@ func TestSystemInfo(t *testing.T) {
 	}
 }
 
-func TestLastErrorLine(t *testing.T) {
-	for in, want := range map[string]string{
-		"":                             "",
-		"error: boom\n":                "boom",
-		"a\nerror: second\n\n":         "second",
-		"warning\nerror: x\x1b[31my\n": "x [31my",
-	} {
-		if got := lastErrorLine(in); got != want {
-			t.Errorf("lastErrorLine(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestUpdateDaemonSettingsChecks(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -311,5 +299,110 @@ func TestUpdateDaemonSettingsChecks(t *testing.T) {
 		if _, err := e.set.System.UpdateDaemonSettings(ctx, u); err != nil {
 			t.Errorf("UpdateDaemonSettings(%+v) = %v", u, err)
 		}
+	}
+}
+
+// The app starts the daemon at its own start, unless a preference, another
+// host or a daemon that runs says no.
+func TestAutoStartDaemon(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, prefs, host string
+		up                bool
+		want              int
+	}{
+		{name: "the default", want: 1},
+		{name: "the name of the local daemon", host: "local", want: 1},
+		{name: "a preferences file with an error", prefs: "editor: [", want: 1},
+		{name: "off", prefs: "start_daemon: false\n"},
+		{name: "another socket", host: "unix:///tmp/other.sock"},
+		{name: "the daemon runs", up: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mods := []func(*Deps){func(d *Deps) { d.Host = c.host }}
+			if !c.up {
+				mods = append(mods, downClient(t))
+			}
+			e := newEnv(t, mods...)
+			if c.prefs != "" {
+				e.writePrefs(t, c.prefs)
+			}
+			e.cli.output = func([]string) (CLIResult, error) { return CLIResult{}, nil }
+			if err := AutoStartDaemon(ctx, e.set.System); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(e.cli.all()); got != c.want {
+				t.Errorf("%d CLI calls, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// State and the events tell that a start runs, and why it failed.
+func TestDaemonStartState(t *testing.T) {
+	e := newEnv(t, downClient(t))
+	ctx := context.Background()
+	var in DaemonState
+	fail := true
+	e.cli.output = func([]string) (CLIResult, error) {
+		in = e.set.System.State(ctx)
+		if fail {
+			return CLIResult{Stderr: "Error: no runsc\n", Code: 1}, nil
+		}
+		return CLIResult{}, nil
+	}
+	if err := AutoStartDaemon(ctx, e.set.System); errCode(err) != CodeUnavailable {
+		t.Fatalf("AutoStartDaemon = %v", err)
+	}
+	if !in.Start.Running || in.Start.Error != nil {
+		t.Errorf("the state in the start: %+v", in.Start)
+	}
+	if st := e.set.System.State(ctx); st.Connected || st.Start.Running || st.Start.Error == nil || st.Start.Error.Message != "no runsc" {
+		t.Errorf("the state after the failed start: %+v", st.Start)
+	}
+	fail = false
+	if _, err := e.set.System.StartDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.set.System.State(ctx); st.Start != (DaemonStart{}) {
+		t.Errorf("the state after the start: %+v", st.Start)
+	}
+	e.emitter.mu.Lock()
+	defer e.emitter.mu.Unlock()
+	if s := e.emitter.starts; len(s) != 4 || !s[0].Running || s[1].Error == nil || !s[2].Running || s[3] != (DaemonStart{}) {
+		t.Errorf("events %+v", s)
+	}
+}
+
+// The error of a failed start is gone after a daemon has answered, also
+// when that daemon stops again: it is not the reason any more.
+func TestDaemonStartErrorGoes(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "d.sock")
+	c, err := client.New("unix://" + socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, func(d *Deps) { d.Client = c })
+	ctx := context.Background()
+	e.cli.output = func([]string) (CLIResult, error) {
+		return CLIResult{Stderr: "Error: no runsc\n", Code: 1}, nil
+	}
+	if err := AutoStartDaemon(ctx, e.set.System); err == nil {
+		t.Fatal("AutoStartDaemon gave no error")
+	}
+	if st := e.set.System.State(ctx); st.Start.Error == nil {
+		t.Fatalf("the state after the failed start: %+v", st)
+	}
+	srv, err := clienttest.StartAt(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := e.set.System.State(ctx)
+	srv.Close()
+	if !st.Connected || st.Start.Error != nil {
+		t.Errorf("the state with a daemon: %+v", st)
+	}
+	if st := e.set.System.State(ctx); st.Connected || st.Start.Error != nil {
+		t.Errorf("the state after the daemon stopped: %+v", st)
 	}
 }

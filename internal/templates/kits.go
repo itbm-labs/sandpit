@@ -400,8 +400,8 @@ func (s *store) runKit(ctx context.Context, r kits.Ref, key string, c *call) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		// Before the waiters go on: during the sweep, the store looks busy
-		// (LeftoverBytes).
+		// Before the waiters go on, so that a pull that failed has no work
+		// left in the background.
 		s.sweep()
 	}
 	c.tmpl, c.err = t, err

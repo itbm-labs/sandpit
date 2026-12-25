@@ -2,10 +2,8 @@ package templates
 
 import (
 	"fmt"
-	"io"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -13,23 +11,19 @@ import (
 // change it.
 var progressEvery = 2 * time.Second
 
-// byteProgress counts the bytes of several files that a pull reads at the
-// same time, and shows one status line for all of them.
+// byteProgress shows one status line for all the files that a pull reads at
+// the same time.
 type byteProgress struct {
-	// what starts each line, for example "downloading the base image".
-	what  string
-	total int64
-	done  atomic.Int64
-	emit  func(string)
 	stop  chan struct{}
 	ended sync.WaitGroup
 }
 
 // newByteProgress shows the first line, and then a line after each time
-// progressEvery until close runs.
-func newByteProgress(what string, total int64, emit func(string)) *byteProgress {
-	p := &byteProgress{what: what, total: total, emit: emit, stop: make(chan struct{})}
-	emit(fmt.Sprintf("%s (%s)", what, formatBytes(total)))
+// progressEvery until close runs. what starts each line, for example
+// "downloading the base image". d counts the bytes.
+func newByteProgress(what string, d *download, emit func(string)) *byteProgress {
+	p := &byteProgress{stop: make(chan struct{})}
+	emit(fmt.Sprintf("%s (%s)", what, formatBytes(d.total)))
 	t := time.NewTicker(progressEvery)
 	p.ended.Go(func() {
 		defer t.Stop()
@@ -38,10 +32,8 @@ func newByteProgress(what string, total int64, emit func(string)) *byteProgress 
 			case <-p.stop:
 				return
 			case <-t.C:
-				// A registry can send more bytes than it told. writeBlob
-				// refuses them.
-				done := min(p.done.Load(), p.total)
-				emit(fmt.Sprintf("%s: %s of %s (%d%%)", what, formatBytes(done), formatBytes(total), percent(done, total)))
+				done := d.count()
+				emit(fmt.Sprintf("%s: %s of %s (%d%%)", what, formatBytes(done), formatBytes(d.total), percent(done, d.total)))
 			}
 		}
 	})
@@ -52,22 +44,6 @@ func newByteProgress(what string, total int64, emit func(string)) *byteProgress 
 func (p *byteProgress) close() {
 	close(p.stop)
 	p.ended.Wait()
-}
-
-// reader counts the bytes that a caller reads from rc.
-func (p *byteProgress) reader(rc io.ReadCloser) io.ReadCloser {
-	return &countReader{ReadCloser: rc, n: &p.done}
-}
-
-type countReader struct {
-	io.ReadCloser
-	n *atomic.Int64
-}
-
-func (c *countReader) Read(b []byte) (int, error) {
-	n, err := c.ReadCloser.Read(b)
-	c.n.Add(int64(n))
-	return n, err
 }
 
 // percent returns done of total in percent. The sizes of an image can be up

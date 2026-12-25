@@ -283,6 +283,14 @@ type PullOptions struct {
 	// the reference. It is the digest of an image, not of an index. Empty
 	// means the image of the tag.
 	Digest string
+	// Bytes gets the bytes of the download of the layers: how many the
+	// pull has, and how many it needs. The layers that the store has
+	// already do not count. PullWith calls it some times each second while
+	// it downloads, and with 0, 0 when the download ends. It can be nil. It
+	// does not select an artefact: concurrent pulls share one pull, and
+	// each caller gets the bytes. Derive tells the bytes of the base
+	// image. The other functions that take PullOptions ignore it.
+	Bytes func(done, total int64)
 }
 
 // Store keeps templates in a folder. It is safe for concurrent use.

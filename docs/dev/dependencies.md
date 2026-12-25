@@ -43,9 +43,9 @@ of this list: Go, GNU make, Git and a C compiler.
   6.0. On Debian and Ubuntu 24.04 or later, install `libgtk-4-dev` and
   `libwebkitgtk-6.0-dev`. See
   [Build the desktop app](building.md#build-the-desktop-app).
-- For the end-to-end tests of the desktop app: Xvfb, `xauth` and
-  `dbus-daemon` (packages `xvfb`, `xauth` and `dbus` on Debian and
-  Ubuntu).
+- For the end-to-end tests of the desktop app: Xvfb, `xauth`,
+  `dbus-daemon`, `xdotool` and `xclip` (packages `xvfb`, `xauth`, `dbus`,
+  `xdotool` and `xclip` on Debian and Ubuntu).
 - For the Linux packages of the desktop app: GNU tar. To make the PNG icons
   again after a change of `packaging/desktop/icons/sandpit.svg`:
   `rsvg-convert` (package `librsvg2-bin`) and

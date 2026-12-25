@@ -226,6 +226,13 @@ type Change struct {
 	src string
 }
 
+// IsFolder tells if the change is only a folder: the host and the sandbox
+// have a folder or nothing at the path. A folder that replaced a file is
+// not only a folder.
+func (c *Change) IsFolder() bool {
+	return (c.Old != nil || c.New != nil) && (c.Old == nil || c.Old.Type == TypeDir) && (c.New == nil || c.New.Type == TypeDir)
+}
+
 // Diff is the result of Compare.
 type Diff struct {
 	// Changes holds the changes, sorted by path, with each folder before

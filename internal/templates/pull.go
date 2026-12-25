@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,11 @@ type call struct {
 	next     int
 	canceled bool
 	last     string
+	// bytes are the functions of the waiters that get the bytes of the
+	// download, and doneBytes and totalBytes are the last bytes
+	// (download.go).
+	bytes                 map[int]func(done, total int64)
+	doneBytes, totalBytes int64
 	// emitMu makes the progress calls one at a time.
 	emitMu sync.Mutex
 }
@@ -50,6 +56,7 @@ func (c *call) join(progress func(string)) (int, bool) {
 func (c *call) leave(id int) {
 	c.mu.Lock()
 	delete(c.waiters, id)
+	delete(c.bytes, id)
 	if len(c.waiters) == 0 {
 		c.canceled = true
 		c.cancel()
@@ -86,15 +93,18 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 		return nil, err
 	}
 	// Pulls that make other artefacts do not share a call.
-	return s.share(ctx, src.norm+opts.key(), progress, func(ctx context.Context, emit func(string)) (*Template, error) {
-		return s.doPull(ctx, src, opts, emit)
+	return s.share(ctx, src.norm+opts.key(), opts.Bytes, progress, func(ctx context.Context, c *call) (*Template, error) {
+		opts.Bytes = c.emitBytes
+		return s.doPull(ctx, src, opts, c.emit)
 	})
 }
 
 // share runs fn, unless a call with the same key runs: then it waits for
 // that call. fn gets a context that ends when the contexts of all callers
-// ended, and a function for its status lines.
-func (s *store) share(ctx context.Context, key string, progress func(string), fn func(ctx context.Context, emit func(string)) (*Template, error)) (*Template, error) {
+// ended. It gives its status lines to c.emit and the bytes of its download to
+// c.emitBytes: all callers get them with progress and bytes, not only the
+// first one. progress and bytes can be nil.
+func (s *store) share(ctx context.Context, key string, bytes func(done, total int64), progress func(string), fn func(ctx context.Context, c *call) (*Template, error)) (*Template, error) {
 	s.mu.Lock()
 	c := s.inflight[key]
 	id, joined := 0, false
@@ -109,6 +119,7 @@ func (s *store) share(ctx context.Context, key string, progress func(string), fn
 		go s.run(pctx, key, c, fn)
 	}
 	s.mu.Unlock()
+	c.onBytes(id, bytes)
 
 	if joined {
 		c.replay(progress)
@@ -126,16 +137,16 @@ func (s *store) share(ctx context.Context, key string, progress func(string), fn
 	}
 }
 
-func (s *store) run(ctx context.Context, key string, c *call, fn func(ctx context.Context, emit func(string)) (*Template, error)) {
-	t, err := fn(ctx, c.emit)
+func (s *store) run(ctx context.Context, key string, c *call, fn func(ctx context.Context, c *call) (*Template, error)) {
+	t, err := fn(ctx, c)
 	s.mu.Lock()
 	if s.inflight[key] == c {
 		delete(s.inflight, key)
 	}
 	s.mu.Unlock()
 	if err != nil {
-		// Before the waiters go on: during the sweep, the store looks busy
-		// (LeftoverBytes).
+		// Before the waiters go on, so that a pull that failed has no work
+		// left in the background.
 		s.sweep()
 	}
 	c.tmpl, c.err = t, err
@@ -266,7 +277,7 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	if src.kind != kindRegistry {
 		what = "copying the image"
 	}
-	if err := s.writeLayers(ctx, img, mf.Layers, what, emit); err != nil {
+	if err := s.writeLayers(ctx, img, mf.Layers, what, emit, opts.Bytes); err != nil {
 		return nil, nil, err
 	}
 	if err := s.writeBlob(ctx, mf.Config.Digest, int64(len(rawCfg)), func() (io.ReadCloser, error) {
@@ -394,10 +405,14 @@ func imageConfig(cfg *v1.ConfigFile) ImageConfig {
 
 // writeLayers downloads the layer blobs that the store does not have, a few
 // at a time. what starts the status lines, for example "downloading the
-// image".
-func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, what string, emit func(string)) error {
+// image". bytes gets the bytes of the download, and 0, 0 at its end. It is
+// nil when nobody shows them, for example in an import.
+func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, what string, emit func(string), bytes func(done, total int64)) error {
+	if bytes == nil {
+		bytes = func(int64, int64) {}
+	}
 	missing := map[v1.Hash]bool{}
-	var total int64
+	dl := &download{report: bytes}
 	for _, l := range layers {
 		p, err := s.blobPath(l.Digest)
 		if err != nil {
@@ -406,15 +421,23 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() == l.Size {
 			continue
 		}
-		if !missing[l.Digest] {
-			missing[l.Digest] = true
-			total += max(l.Size, 0)
+		if missing[l.Digest] {
+			continue
+		}
+		missing[l.Digest] = true
+		// The sizes come from the registry, so the sum must not overflow.
+		if l.Size > 0 && l.Size <= math.MaxInt64-dl.total {
+			dl.total += l.Size
 		}
 	}
 	if len(missing) == 0 {
 		return ctx.Err()
 	}
-	progress := newByteProgress(what, total, emit)
+	if dl.total > 0 {
+		bytes(0, dl.total)
+		defer bytes(0, 0)
+	}
+	progress := newByteProgress(what, dl, emit)
 	defer progress.close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -448,7 +471,7 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 				if err != nil {
 					return nil, err
 				}
-				return progress.reader(rc), nil
+				return dl.reader(rc), nil
 			})
 			if err != nil {
 				mu.Lock()

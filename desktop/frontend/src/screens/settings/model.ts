@@ -145,9 +145,6 @@ export function defaultsUpdate(s: api.DaemonSettings, f: DefaultsForm): { update
   return { update: Object.keys(u).length > 0 ? u : null, problem: "" };
 }
 
-/** AgentConfigFeature is the name in SystemInfo.features of a daemon that can share the configuration of the user. */
-export const AgentConfigFeature = "agent-config";
-
 /** BackendOption is a choice of the backend field. */
 export interface BackendOption {
   value: string;

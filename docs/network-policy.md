@@ -1275,7 +1275,8 @@ Built-in rule IDs:
 | `approval:limit` | The gateway did not ask you, because 5 approvals already wait for the sandbox. |
 | `hook:<name>` | A decision hook made the decision. |
 
-The daemon writes each record to the disk at once. When it cannot write a
+The daemon writes each record to the disk at once. Only the
+[summary records](#many-records) come later. When the daemon cannot write a
 record, for example because the disk is full, the record is lost. The
 decision does not change: the daemon does not stop the traffic. The event
 stream still has the record. `sandpit doctor` and `sandpit system info`

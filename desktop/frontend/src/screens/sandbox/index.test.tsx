@@ -3,47 +3,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { startEvents } from "../../lib/events.ts";
+import { startJobs } from "../../lib/jobs.ts";
+import { type api, JobService } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock, sendEvents, servicesPkg } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import { MockError, registerMethod } from "../../mock/runtime.ts";
+import { FakeFitAddon, FakeSearchAddon, FakeTerminal } from "../../mock/xterm.ts";
 import type { Params } from "../../lib/router.ts";
 import SandboxScreen from "./index.tsx";
 
-const xterm = vi.hoisted(() => {
-  class FakeTerminal {
-    static count = 0;
-    cols = 80;
-    rows = 24;
-    constructor() {
-      FakeTerminal.count++;
-    }
-    loadAddon() {}
-    open() {}
-    write() {}
-    reset() {}
-    focus() {}
-    dispose() {}
-    onData() {
-      return { dispose: () => undefined };
-    }
-    onBinary() {
-      return { dispose: () => undefined };
-    }
-    onResize() {
-      return { dispose: () => undefined };
-    }
-    onTitleChange() {
-      return { dispose: () => undefined };
-    }
-  }
-  class FakeFitAddon {
-    fit() {}
-  }
-  return { FakeTerminal, FakeFitAddon };
-});
-
-vi.mock("@xterm/xterm", () => ({ Terminal: xterm.FakeTerminal }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: xterm.FakeFitAddon }));
+vi.mock("@xterm/xterm", () => ({ Terminal: FakeTerminal }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: FakeFitAddon }));
+vi.mock("@xterm/addon-search", () => ({ SearchAddon: FakeSearchAddon }));
 
 function renderScreen(params: Params) {
   const path = `/sandboxes/${params.id ?? ""}${params.tab ? `/${params.tab}` : ""}`;
@@ -66,18 +37,48 @@ describe("Sandbox screen", () => {
     await loaded();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("claude-sandpit");
     expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Running");
-    expect(tabNames()).toEqual(["Terminal", "Display", "Network", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Display", "Network", "Settings"]);
     const settings = screen.getByTestId("tab-settings");
     expect(settings.getAttribute("aria-current")).toBe("page");
     expect(settings.getAttribute("href")).toBe("#/sandboxes/sb-7f3a9c/settings");
     expect(screen.getByTestId("settings-tab")).toBeTruthy();
   });
 
+  it("shows the progress while a job makes the sandbox, and then the terminal", async () => {
+    const st = resetMock("demo", { opDelay: 0 });
+    st.jobHold = "create";
+    startEvents();
+    startJobs();
+    const job = await JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: "direct" as api.WorkspaceMode }, "" as never);
+    const id = job?.sandbox ?? "";
+    renderScreen({ id });
+    const panel = await screen.findByTestId("job-panel");
+    expect(panel.dataset.phase).toBe("create");
+    expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Creating");
+    expect(screen.queryByTestId("sandbox-tabs")).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    st.jobHold = "";
+    await loaded();
+    expect(screen.queryByTestId("job-panel")).toBeNull();
+    expect(screen.getByTestId("terminal-tab")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Running"));
+    expect(screen.queryByTestId("terminal-stopped")).toBeNull();
+  });
+
+  it("tells that the terminal waits for a sandbox that another program makes", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-c4e512")!;
+    sb.state = "creating" as api.SandboxState;
+    renderScreen({ id: sb.id });
+    await loaded();
+    expect((await screen.findByTestId("terminal-waits")).textContent).toContain("Sandpit makes the sandbox. The terminal opens when the sandbox runs.");
+    expect(screen.queryByTestId("terminal-stopped")).toBeNull();
+  });
+
   it("shows the Changes tab with the number of changes for a sandbox in review mode", async () => {
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await loaded();
-    expect(tabNames()).toEqual(["Terminal", "Network", "Changes7", "Settings"]);
-    await waitFor(() => expect(screen.getAllByTestId("change-row").length).toBe(3));
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Changes5", "Settings"]);
+    await waitFor(() => expect(screen.getAllByTestId("change-row").length).toBe(8));
   });
 
   it("takes the name of the sandbox in the route, and links the tabs with its ID", async () => {
@@ -86,6 +87,20 @@ describe("Sandbox screen", () => {
     expect(screen.getByTestId("tab-network").getAttribute("href")).toBe("#/sandboxes/sb-2b81d0/network");
     await waitFor(() => expect(mockCalls("NetworkService.Log").length).toBe(1));
     expect(mockCalls("NetworkService.Log")[0].args).toEqual([{ sandbox: "sb-2b81d0", limit: 200 }]);
+  });
+
+  it("shows the reason of a sandbox in the error state, and starts it again", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-7f3a9c")!;
+    sb.state = "error" as api.SandboxState;
+    sb.error = "the guest did not answer in 60 s";
+    renderScreen({ id: sb.id, tab: "overview" });
+    await loaded();
+    const note = await screen.findByTestId("sandbox-failed");
+    expect(note.getAttribute("role")).toBe("alert");
+    expect(note.textContent).toContain("the guest did not answer in 60 s");
+    expect(note.textContent).toContain("Start the sandbox again.");
+    fireEvent.click(screen.getByTestId("header-start"));
+    await waitFor(() => expect(screen.queryByTestId("sandbox-failed")).toBeNull());
   });
 
   it("tells that the sandbox is not there", async () => {
@@ -108,6 +123,7 @@ describe("Sandbox screen", () => {
   });
 
   it("opens the terminal by default and keeps it when another tab shows", async () => {
+    FakeTerminal.all = [];
     const view = renderScreen({ id: "sb-7f3a9c" });
     await loaded();
     expect(screen.getByTestId("terminal-tab")).toBeTruthy();
@@ -115,7 +131,7 @@ describe("Sandbox screen", () => {
     view.rerender(<SandboxScreen params={{ id: "sb-7f3a9c", tab: "network" }} path="/sandboxes/sb-7f3a9c/network" />);
     await waitFor(() => expect(screen.getByTestId("network-tab")).toBeTruthy());
     expect(screen.getByTestId("terminal-tab").closest("[hidden]")).not.toBeNull();
-    expect(xterm.FakeTerminal.count).toBe(1);
+    expect(FakeTerminal.all.length).toBe(1);
     expect(mockCalls("TerminalService.Open").length).toBe(1);
     expect(mockCalls("TerminalService.Close")).toEqual([]);
   });
@@ -170,7 +186,7 @@ describe("Sandbox screen", () => {
     });
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await waitFor(() => expect(screen.getByTestId("diff-unsupported")).toBeTruthy());
-    expect(tabNames()).toEqual(["Terminal", "Network", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Overview", "Network", "Settings"]);
   });
 
   it("shows the name of the xss scenario as text", async () => {

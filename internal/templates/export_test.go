@@ -94,7 +94,7 @@ func TestExportBlobs(t *testing.T) {
 }
 
 // TestSameLayers checks an image that has the same layer some times: the
-// store downloads the layer one time.
+// store downloads the layer one time, and its bytes count one time.
 func TestSameLayers(t *testing.T) {
 	s, _, _ := openStore(t)
 	same := map[string]string{"a": "1"}
@@ -105,11 +105,12 @@ func TestSameLayers(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var lines []string
+	var most, total int64
 	if err := s.impl.writeLayers(context.Background(), img, mf.Layers, "Download", func(m string) {
 		mu.Lock()
 		defer mu.Unlock()
 		lines = append(lines, m)
-	}); err != nil {
+	}, func(done, n int64) { most, total = max(most, done), max(total, n) }); err != nil {
 		t.Fatal(err)
 	}
 	// The progress has one line for all layers, with the size of the
@@ -117,6 +118,9 @@ func TestSameLayers(t *testing.T) {
 	want := "Download (" + formatBytes(mf.Layers[0].Size+mf.Layers[1].Size) + ")"
 	if len(lines) != 1 || lines[0] != want {
 		t.Errorf("the downloads are %q, want %q", lines, want)
+	}
+	if want := mf.Layers[0].Size + mf.Layers[1].Size; total != want || most != want {
+		t.Errorf("the download has %d of %d bytes, want %d", most, total, want)
 	}
 }
 

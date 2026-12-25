@@ -68,6 +68,9 @@ export type DiskUsage = components["schemas"]["DiskUsage"];
 /** The schema DisplaySize of the API. */
 export type DisplaySize = components["schemas"]["DisplaySize"];
 
+/** The schema Download of the API. */
+export type Download = components["schemas"]["Download"];
+
 /** The schema DriverPlugin of the API. */
 export type DriverPlugin = components["schemas"]["DriverPlugin"];
 

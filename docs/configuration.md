@@ -871,6 +871,7 @@ read the XDG variables there.
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |
 | `<data>/daemon-id` | The ID of the daemon. It stays the same when the daemon restarts. |
 | `<data>/agent-versions.json` | The versions of the agents that are not the pinned versions, with the checksums of their files, and the result of the last check for new versions. When you delete the file, the daemon gets the checksums from the vendors again. |
+| `<data>/layout.json` | The version of the layout of the data folder, and the version of the last daemon that used the folder. An earlier version of Sandpit does not start with a layout that it does not know. |
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
 | `<data>/host-mounts/` | The host mounts of kits. |
@@ -885,6 +886,7 @@ read the XDG variables there.
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
 | `<state>/cli-shown.json` | The warnings that the CLI shows one time and that it showed already. To see them again, remove this file. |
 | `<state>/setup/` | The files that `sandpit setup` writes for its `sudo` commands, for example the AppArmor profile. You can remove them. |
+| `<state>/desktop-folders.json` | The last 10 workspace folders of the **New sandbox** dialog of the desktop app. Mode 0600. You can remove the file. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
 | `<runtime>/sandpitd-remote.sock` | The remote socket (`remote.ssh`). Each request on it needs a token. On Windows, it is the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>`. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |
@@ -953,7 +955,9 @@ editor: code
 editor_remote: true
 notifications: true
 start_at_login: false
+start_daemon: true
 close_to_tray: true
+theme: system
 ```
 
 | Key | Default | Description |
@@ -963,7 +967,9 @@ close_to_tray: true
 | `editor_remote` | `true` | Open a sandbox in VS Code (`code`) and Cursor (`cursor`) over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open VS Code and Cursor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
 | `notifications` | `true` | Show native notifications for approvals and alerts. In the app, this is **Show notifications for approvals and alerts**. |
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
+| `start_daemon` | `true` | Start the daemon when the app starts and the daemon does not run. In the app, this is **Start the daemon when the app starts**. See [Start the app for the first time](desktop.md#start-the-app-for-the-first-time). |
 | `close_to_tray` | `true` | Keep the app running in the tray when you close the main window. In the app, this is **Keep the app in the tray when I close the window**. |
+| `theme` | `system` | The colours of the app: `system`, `light` or `dark`. `system` follows the theme of your desktop. In the app, this is **Theme**. |
 
 - A key that the file does not have gets its default.
 - The file can have at most 64 KiB. The app writes it with mode 0600, to a

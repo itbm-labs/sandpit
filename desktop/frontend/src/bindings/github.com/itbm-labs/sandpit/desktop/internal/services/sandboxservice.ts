@@ -98,6 +98,17 @@ export function OpenInEditor(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * OpenPort opens a published port of a sandbox in the browser of the host.
+ * The front end gives the sandbox and the host port, never a URL. The app
+ * makes the URL from the port that the daemon reports: http://IP:PORT/.
+ * hostIP selects the address when the port is published on more than one
+ * address; it can be empty.
+ */
+export function OpenPort(id: string, hostIP: string, hostPort: number): $CancellablePromise<void> {
+    return $Call.ByID(2286512982, id, hostIP, hostPort);
+}
+
+/**
  * Patch returns the unified diff of the changes of a sandbox in review
  * mode. contextLines is the number of context lines, from 0 to 100; a
  * negative number gives the default of the daemon. The patch is at most
@@ -169,6 +180,15 @@ export function Stop(id: string): $CancellablePromise<api$0.Operation | null> {
  */
 export function UnpublishPort(id: string, hostIP: string, hostPort: number): $CancellablePromise<void> {
     return $Call.ByID(2776908110, id, hostIP, hostPort);
+}
+
+/**
+ * Usage takes a sample of the resources of a sandbox, and returns the
+ * samples of the last minutes, oldest first. A sandbox that does not run
+ * has no samples. The history starts again when the app starts.
+ */
+export function Usage(id: string): $CancellablePromise<$models.UsagePoint[] | null> {
+    return $Call.ByID(360854908, id);
 }
 
 /**

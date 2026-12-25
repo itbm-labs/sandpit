@@ -233,6 +233,9 @@ func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) (
 			m.log.Warn("cannot remove a sandbox folder", "id", sb.ID, "backend", name, "err", err)
 		}
 	}
+	if err := m.logBook(e).remove(); err != nil {
+		m.log.Warn("cannot remove the logs of a sandbox", "sandbox", sb.Name, "err", err)
+	}
 	for _, d := range []string{m.paths.SandboxDataDir(sb.ID), m.paths.SandboxRuntimeDir(sb.ID)} {
 		if err := os.RemoveAll(d); err != nil {
 			return fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
@@ -271,7 +274,7 @@ func (m *manager) lostScopesWarning(id string) []string {
 	}
 	if m.custom != nil {
 		for _, c := range m.custom.List() {
-			scopes[c.Scope] = true
+			scopes[secrets.ScopeSandbox(c.Scope)] = true
 		}
 	}
 	if m.sec != nil {
@@ -280,11 +283,12 @@ func (m *manager) lostScopesWarning(id string) []string {
 			m.log.Warn("cannot list the secrets after the remove of a sandbox with an unknown name", "id", id, "err", cleanText(err.Error(), maxErrText))
 		}
 		for _, en := range list {
-			scopes[en.Scope] = true
+			scopes[secrets.ScopeSandbox(en.Scope)] = true
 		}
 	}
+	// The rules for all sandboxes, and the secrets of no sandbox: the global
+	// secrets, the secrets of the daemon and the accounts.
 	delete(scopes, "")
-	delete(scopes, secrets.ScopeGlobal)
 	m.mu.Lock()
 	for name := range m.byName {
 		delete(scopes, name)

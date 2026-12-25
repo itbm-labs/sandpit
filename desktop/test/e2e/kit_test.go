@@ -68,9 +68,9 @@ func demoKitApproval(id string) api.Approval {
 	}
 }
 
-// TestDesktopKits checks the Kits tab of the Templates screen and a kit
+// TestDesktopKits checks the Kits screen and a kit
 // approval in the approval window against the fake daemon: the lists of
-// the tab, the kit texts as text, Deny with the focus, the deny-only
+// the screen, the kit texts as text, Deny with the focus, the deny-only
 // notification, and an allow with an optional capability turned off.
 func TestDesktopKits(t *testing.T) {
 	bus := dbustest.StartBus(t)
@@ -81,8 +81,8 @@ func TestDesktopKits(t *testing.T) {
 	a := StartApp(t, AppOptions{Host: f.Host(), Bus: bus})
 	a.WaitWindow(t, "approval", false, 5*time.Second)
 
-	// 1. The Kits tab lists the kits, the volume and the host folder.
-	a.Go(t, "/templates/kits", "screen-kits")
+	// 1. The Kits screen lists the kits, the volume and the host folder.
+	a.Go(t, "/kits", "screen-kits")
 	var tab struct {
 		Kits    []string `json:"kits"`
 		Volumes int      `json:"volumes"`
@@ -97,10 +97,10 @@ return {
   error: norm(($('[data-testid="error-note"]') || {}).textContent || ""),
 };`, &tab)
 	if want := []string{"ghcr.io/acme/kits/docker:2", "ghcr.io/acme/kits/node-tools:1.4"}; !slices.Equal(tab.Kits, want) {
-		t.Errorf("the Kits tab lists %q, want %q", tab.Kits, want)
+		t.Errorf("the Kits screen lists %q, want %q", tab.Kits, want)
 	}
 	if tab.Volumes != 1 || tab.Mounts != 1 || tab.Error != "" {
-		t.Errorf("the Kits tab shows %d volumes, %d host folders and the error %q", tab.Volumes, tab.Mounts, tab.Error)
+		t.Errorf("the Kits screen shows %d volumes, %d host folders and the error %q", tab.Volumes, tab.Mounts, tab.Error)
 	}
 	screenshot(t, a, "main", "kits")
 
@@ -139,7 +139,7 @@ return {
 	a.EvalInto(t, "approval", `const card = $('[data-testid="approval-item"][data-id="kit1"]');
 await waitFor(() => document.activeElement && document.activeElement.dataset.testid === "approval-deny", 5000, "the focus on Deny");
 return {
-  title: norm($("h2", card).textContent),
+  title: norm($("h1", card).textContent),
   buttons: $$("button", card).map((b) => norm(b.textContent)),
   focused: document.activeElement.dataset.testid,
   widenings: $$('[data-testid="kit-widening"]', card).map((w) => norm(w.textContent)),
@@ -148,8 +148,8 @@ return {
   kits: norm(card.textContent),
   optional: $$('[data-testid="kit-optional-box"]', card).length,
 };`, &card)
-	if card.Title != "Kits ask for new permissions" {
-		t.Errorf("the window shows the title %q", card.Title)
+	if want := "The kits of " + nameClaude + " ask for new permissions"; card.Title != want {
+		t.Errorf("the window shows the headline %q, want %q", card.Title, want)
 	}
 	if want := []string{"Deny", "Allow once", "Always for these kits"}; !slices.Equal(card.Buttons, want) {
 		t.Errorf("the buttons are %q, want %q", card.Buttons, want)
@@ -174,6 +174,7 @@ return {
 	if card.Optional != 1 {
 		t.Errorf("the window shows %d optional boxes, want 1", card.Optional)
 	}
+	buttonsInView(t, a, false)
 	screenshot(t, a, "approval", "approval-window-kit")
 
 	// 3. Allow once with the optional port@1 turned off.

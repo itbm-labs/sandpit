@@ -63,17 +63,18 @@ var hostKinds = map[string]bool{
 
 // cancelKinds are the kinds of the operations that CancelOperation
 // cancels. A recreate cannot be cancelled: it removes the old sandbox
-// before it makes the new one.
+// before it makes the new one. The cancel of a template pull stops the
+// download, unless another operation pulls the same template.
 var cancelKinds = map[string]bool{
 	OpCreate:         true,
 	OpSecretLogin:    true,
+	OpTemplatePull:   true,
 	OpTemplateSave:   true,
 	OpSandboxImport:  true,
 	OpTemplateImport: true,
 	OpKitPull:        true,
 	OpMCPLogin:       true,
 	OpAgentUpdate:    true,
-	OpTemplatePull:   true,
 }
 
 // cancelHint is the hint of the error for an operation that cannot be

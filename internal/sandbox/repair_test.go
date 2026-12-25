@@ -62,6 +62,10 @@ func (te *testEnv) halfCreate(req CreateRequest) *Sandbox {
 // with a hint that has the text hint.
 func (te *testEnv) wantRefused(what, hint string, op *Operation, err error) {
 	te.t.Helper()
+	if err == nil && op == nil {
+		te.t.Errorf("%s: no error", what)
+		return
+	}
 	if err == nil {
 		o := te.wait(op)
 		if o.State != OpFailed {
@@ -105,6 +109,10 @@ func TestCreateRepair(t *testing.T) {
 			te.wantRefused("start", "Run the command that made the sandbox again", op, err)
 			op, err = te.m.SaveTemplate(bg, SaveRequest{Sandbox: sb.ID, Ref: "saved:1"})
 			te.wantRefused("save", "", op, err)
+			op, err = te.m.Restart(bg, sb.ID, 0)
+			te.wantRefused("restart", "Run the command that made the sandbox again", op, err)
+			_, err = te.m.Update(bg, sb.ID, UpdateRequest{Env: map[string]string{"A": "1"}})
+			te.wantRefused("update", "Run the command that made the sandbox again", nil, err)
 			if _, err := te.m.ExportManifest(bg, sb.ID); err == nil {
 				t.Error("export: no error")
 			}
@@ -121,7 +129,11 @@ func TestCreateRepair(t *testing.T) {
 			// The ports of the user stay, and the settings of the new
 			// request count.
 			req.Start, req.Env = true, map[string]string{"NEW": "1"}
-			got := te.create(req)
+			op = te.mustOp(te.m.Create(bg, req))
+			if op.Reused == nil || *op.Reused {
+				t.Error("the operation tells that it used a sandbox that was complete")
+			}
+			got := te.get(op.Sandbox.ID)
 			if got.ID != sb.ID || got.Name != sb.Name || got.State != StateRunning || got.Repair != "" || got.Error != "" {
 				t.Fatalf("after the create: %+v, want sandbox %s (%s) running", got, sb.Name, sb.ID)
 			}
@@ -188,7 +200,7 @@ func TestCreateRepairKits(t *testing.T) {
 
 // A create that completes a sandbox can give another account. The readers of
 // the secret store then use the new one at once.
-func TestCreateRepairAccounts(t *testing.T) {
+func TestCreateRepairRegistry(t *testing.T) {
 	accounts := secrets.NewAccounts()
 	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.Accounts = accounts })
 	for _, account := range []string{"work", "home"} {
@@ -320,8 +332,17 @@ func TestRecreateRepair(t *testing.T) {
 	te.wantRefused("start", "sandpit recreate kitty", op, err)
 	op, err = te.m.Create(bg, CreateRequest{Agent: "shell", Name: "kitty"})
 	te.wantRefused("create", "sandpit recreate kitty", op, err)
+	op, err = te.m.Restart(bg, sb.ID, 0)
+	te.wantRefused("restart", "sandpit recreate kitty", op, err)
+	// The recreate uses the settings, so they can change.
+	if up, err := te.m.Update(bg, sb.ID, UpdateRequest{Env: map[string]string{"A": "1"}}); err != nil || up.State != StateError || up.Repair != RepairRecreate {
+		t.Fatalf("update: %+v, %v", up, err)
+	}
 
 	te.mustOp(te.m.Recreate(bg, sb.ID, RecreateRequest{}))
+	if env := te.drv.spec(sb.ID).Guest.Env; env["A"] != "1" {
+		t.Errorf("the guest has no variable of the update: %v", env)
+	}
 	got = te.get(sb.ID)
 	if got.State != StateRunning || got.Repair != "" || got.StartAgain || !slices.Equal(got.Kit.Refs, []string{ref}) {
 		t.Errorf("after the recreate: %s %q again %v, kits %v", got.State, got.Repair, got.StartAgain, got.Kit.Refs)
@@ -402,6 +423,10 @@ func TestRemoveRepair(t *testing.T) {
 	}
 	op, err = te.m.Start(bg, sb.ID)
 	te.wantRefused("start", "sandpit rm -f web", op, err)
+	op, err = te.m.Restart(bg, sb.ID, 0)
+	te.wantRefused("restart", "sandpit rm -f web", op, err)
+	_, err = te.m.Update(bg, sb.ID, UpdateRequest{Env: map[string]string{"A": "1"}})
+	te.wantRefused("update", "sandpit rm -f web", nil, err)
 	fs.err = nil
 	te.mustOp(te.m.Remove(bg, sb.ID, false))
 }
@@ -521,6 +546,60 @@ func TestStartAgain(t *testing.T) {
 	}
 }
 
+// The daemon stops while it starts a sandbox again for a restart or a
+// recreate: the sandbox does not stay stopped.
+func TestStartAgainDaemonStops(t *testing.T) {
+	for name, run := range map[string]func(te *testEnv, id string) (*Operation, error){
+		"restart":  func(te *testEnv, id string) (*Operation, error) { return te.m.Restart(bg, id, 0) },
+		"recreate": func(te *testEnv, id string) (*Operation, error) { return te.m.Recreate(bg, id, RecreateRequest{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			te := newTestEnv(t, withKitGrants)
+			sb, _, _ := startKitBox(te, "kitty", restartKit(te, false))
+			te.drv.mu.Lock()
+			te.drv.startDelay = 200 * time.Millisecond
+			te.drv.mu.Unlock()
+			op, err := run(te, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the start", func() bool {
+				o, _ := te.m.Operation(op.ID)
+				return o != nil && o.Progress == "starting the sandbox"
+			})
+			te.reopenWithGrants()
+			eventually(t, "the sandbox runs", func() bool { return te.get(sb.ID).State == StateRunning })
+			if got := te.get(sb.ID); got.StartAgain || got.Repair != "" {
+				t.Errorf("the sandbox has the marks %v and %q", got.StartAgain, got.Repair)
+			}
+		})
+	}
+}
+
+// The daemon stops during the stop of a sandbox with automatic removal. The
+// next daemon finishes the stop, so it also removes the sandbox. It keeps a
+// sandbox that stopped because of its disk limit.
+func TestResumeStopRemoves(t *testing.T) {
+	te := newTestEnv(t)
+	user := te.create(CreateRequest{Agent: "shell", Name: "user", AutoRemove: true, Start: true})
+	disk := te.create(CreateRequest{Agent: "shell", Name: "disk", AutoRemove: true, Start: true})
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	te.editState(user.ID, func(sb *Sandbox, _ *agentState) { sb.State = StateStopping })
+	te.editState(disk.ID, func(sb *Sandbox, _ *agentState) {
+		sb.State, sb.StopReason, sb.Error = StateStopping, StopReasonDiskLimit, "the disk uses too much"
+	})
+	te.open(te.options())
+	te.settled()
+	if _, err := te.m.Get(bg, user.ID); err == nil {
+		t.Error("the sandbox stays after its stop")
+	}
+	if got := te.get(disk.ID); got.State != StateStopped || got.StopReason != StopReasonDiskLimit || got.Error != "the disk uses too much" {
+		t.Errorf("the sandbox above its disk limit is %s, stop reason %q, error %q", got.State, got.StopReason, got.Error)
+	}
+}
+
 // A sandbox whose state file the daemon cannot read is in the list, keeps
 // its file, and goes with a forced remove.
 func TestUnreadableState(t *testing.T) {
@@ -572,6 +651,10 @@ func TestUnreadableState(t *testing.T) {
 				te.wantRefused("start", "sandpit rm -f "+sb.ID, op, err)
 				op, err = te.m.Stop(bg, sb.ID, 0)
 				te.wantRefused("stop", "sandpit rm -f "+sb.ID, op, err)
+				op, err = te.m.Restart(bg, sb.ID, 0)
+				te.wantRefused("restart", "sandpit rm -f "+sb.ID, op, err)
+				_, err = te.m.Update(bg, sb.ID, UpdateRequest{Env: map[string]string{"A": "1"}})
+				te.wantRefused("update", "sandpit rm -f "+sb.ID, nil, err)
 				op, err = te.m.Remove(bg, sb.ID, false)
 				te.wantRefused("remove", "sandpit rm -f "+sb.ID, op, err)
 				if data, err := os.ReadFile(file); err != nil || string(data) != tc.data {
@@ -587,6 +670,9 @@ func TestUnreadableState(t *testing.T) {
 				}
 				if _, err := os.Stat(te.paths.SandboxDataDir(sb.ID)); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("the data folder stays: %v", err)
+				}
+				if _, err := os.Stat(te.paths.SandboxLogDir(sb.ID)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the log folder stays: %v", err)
 				}
 				te.mustOp(te.m.Start(bg, "good"))
 			})
@@ -631,8 +717,11 @@ func TestUnreadableScope(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := te.sec.Set(secrets.ScopeGlobal, "openai", []byte("value")); err != nil {
-				t.Fatal(err)
+			// These scopes never have a sandbox.
+			for _, scope := range []string{secrets.ScopeGlobal, secrets.ScopeSystem, secrets.AccountScope("work")} {
+				if err := te.sec.Set(scope, "openai", []byte("value")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := te.m.Close(); err != nil {
 				t.Fatal(err)
@@ -741,6 +830,11 @@ func TestUnreadableKeepsTemplates(t *testing.T) {
 	}
 	te.open(te.options())
 	te.mi.pruneTemplates()
+	_, err = te.m.PruneTemplates(bg, TemplatePrune{All: true})
+	te.wantRefused("prune", "sandpit rm -f "+sb.ID, nil, err)
+	if res, err := te.m.PruneTemplates(bg, TemplatePrune{All: true, DryRun: true}); err != nil {
+		t.Errorf("the dry run of a prune: %+v, %v", res, err)
+	}
 	if _, err := te.tpl.Get(sb.Template.Digest); err != nil {
 		t.Fatalf("the template is gone: %v", err)
 	}

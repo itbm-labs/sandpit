@@ -56,13 +56,14 @@ func (l *lineLog) wait(t *testing.T, from int, want string) int {
 func TestByteProgress(t *testing.T) {
 	setProgressEvery(t, time.Millisecond)
 	var log lineLog
-	p := newByteProgress("downloading x", 4<<20, log.add)
-	if _, err := io.Copy(io.Discard, p.reader(io.NopCloser(strings.NewReader(strings.Repeat("x", 1<<20))))); err != nil {
+	d := &download{total: 4 << 20, report: func(int64, int64) {}}
+	p := newByteProgress("downloading x", d, log.add)
+	if _, err := io.Copy(io.Discard, d.reader(io.NopCloser(strings.NewReader(strings.Repeat("x", 1<<20))))); err != nil {
 		t.Fatal(err)
 	}
 	log.wait(t, 0, "downloading x: 1.0 MiB of 4.0 MiB (25%)")
 	// More bytes than the registry told.
-	p.done.Add(9 << 20)
+	d.add(9 << 20)
 	log.wait(t, 0, "downloading x: 4.0 MiB of 4.0 MiB (100%)")
 	p.close()
 	n := len(log.all())

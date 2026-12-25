@@ -7,21 +7,26 @@ import {
   AttachSession,
   binaryToBytes,
   clampSize,
+  cleanPaste,
   cleanTitle,
   decodeFrame,
   encodeOpen,
   encodeResize,
   encodeSignal,
   encodeStdin,
+  FontSizes,
   Frame,
   httpsLink,
+  keepFontSize,
   MaxOutputFrame,
   MaxQueue,
   MaxStdin,
   parseExit,
   type SessionState,
   type SocketLike,
+  storedFontSize,
   StreamName,
+  terminalAction,
 } from "./terminal.ts";
 
 const enc = new TextEncoder();
@@ -328,5 +333,73 @@ describe("AttachSession", () => {
     });
     s.start();
     await expect.poll(() => message).toBe("the terminal session is not known");
+  });
+});
+
+describe("cleanPaste", () => {
+  it("keeps the text, the tabs and the lines", () => {
+    expect(cleanPaste("a\tb\r\nc\n\u00e9 \u{1f600}")).toBe("a\tb\r\nc\n\u00e9 \u{1f600}");
+  });
+
+  // ESC[201~ ends a bracketed paste: the rest of the text would go to the
+  // command as if the user typed it.
+  it("removes the characters that a terminal reads as a command", () => {
+    expect(cleanPaste("ls\u001b[201~\u0003rm\u009b1m\u007f")).toBe("ls[201~rm1m");
+  });
+
+  it("never returns a control character", () => {
+    for (let i = 0; i < 500; i++) {
+      const text = Array.from({ length: 40 }, () => String.fromCharCode(Math.floor(Math.random() * 0x180))).join("");
+      // eslint-disable-next-line no-control-regex
+      expect(cleanPaste(text)).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/);
+    }
+  });
+});
+
+describe("terminalAction", () => {
+  const ev = (over: Partial<KeyboardEvent>) => ({ key: "", code: "", ctrlKey: false, shiftKey: false, metaKey: false, altKey: false, ...over }) as KeyboardEvent;
+
+  it("reads the keys of Linux", () => {
+    expect(terminalAction(ev({ key: "C", code: "KeyC", ctrlKey: true, shiftKey: true }), false)).toBe("copy");
+    expect(terminalAction(ev({ key: "F", code: "KeyF", ctrlKey: true, shiftKey: true }), false)).toBe("find");
+    expect(terminalAction(ev({ key: "M", code: "KeyM", ctrlKey: true, shiftKey: true }), false)).toBe("leave");
+    expect(terminalAction(ev({ key: "+", ctrlKey: true, shiftKey: true }), false)).toBe("larger");
+    expect(terminalAction(ev({ key: "=", ctrlKey: true }), false)).toBe("larger");
+    expect(terminalAction(ev({ key: "-", ctrlKey: true }), false)).toBe("smaller");
+    expect(terminalAction(ev({ key: "0", ctrlKey: true }), false)).toBe("normal");
+  });
+
+  it("reads the keys of macOS", () => {
+    expect(terminalAction(ev({ key: "c", code: "KeyC", metaKey: true }), true)).toBe("copy");
+    expect(terminalAction(ev({ key: "f", code: "KeyF", metaKey: true }), true)).toBe("find");
+    expect(terminalAction(ev({ key: "+", metaKey: true }), true)).toBe("larger");
+  });
+
+  it("leaves the keys of the commands to the command", () => {
+    for (const mac of [true, false]) {
+      expect(terminalAction(ev({ key: "c", code: "KeyC", ctrlKey: true }), mac)).toBeNull();
+      expect(terminalAction(ev({ key: "f", code: "KeyF", ctrlKey: true }), mac)).toBeNull();
+      expect(terminalAction(ev({ key: "Tab" }), mac)).toBeNull();
+      expect(terminalAction(ev({ key: "c", code: "KeyC" }), mac)).toBeNull();
+      expect(terminalAction(ev({ key: "0", ctrlKey: true, altKey: true }), mac)).toBeNull();
+    }
+    expect(terminalAction(ev({ key: "c", code: "KeyC", metaKey: true }), false)).toBeNull();
+  });
+});
+
+describe("the size of the text", () => {
+  it("keeps a size in the limits", () => {
+    localStorage.clear();
+    expect(storedFontSize()).toBe(FontSizes.normal);
+    keepFontSize(17);
+    expect(storedFontSize()).toBe(17);
+    for (const bad of ["", "x", "1e9", "-3", "12.5"]) {
+      localStorage.setItem("sandpit.terminalFont", bad);
+      const n = storedFontSize();
+      expect(n).toBeGreaterThanOrEqual(FontSizes.min);
+      expect(n).toBeLessThanOrEqual(FontSizes.max);
+      expect(Number.isInteger(n)).toBe(true);
+    }
+    localStorage.clear();
   });
 });

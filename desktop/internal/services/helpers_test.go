@@ -96,7 +96,11 @@ func newEnv(t *testing.T, mod ...func(*Deps)) *env {
 		t.Fatal(err)
 	}
 	e.set = set
-	t.Cleanup(func() { _ = set.Template.ServiceShutdown() })
+	set.Job.jobs.poll = 5 * time.Millisecond
+	t.Cleanup(func() {
+		_ = set.Job.ServiceShutdown()
+		_ = set.Template.ServiceShutdown()
+	})
 	return e
 }
 
@@ -204,6 +208,8 @@ func (f *fakeWindows) ShowMain(route string) error {
 type fakeEmitter struct {
 	mu     sync.Mutex
 	events []BuildEvent
+	jobs   []Job
+	starts []DaemonStart
 	other  []string
 }
 
@@ -212,6 +218,14 @@ func (f *fakeEmitter) Emit(name string, data any) {
 	defer f.mu.Unlock()
 	if ev, ok := data.(BuildEvent); ok && name == EventBuild {
 		f.events = append(f.events, ev)
+		return
+	}
+	if j, ok := data.(Job); ok && name == EventJob {
+		f.jobs = append(f.jobs, j)
+		return
+	}
+	if st, ok := data.(DaemonStart); ok && name == EventDaemonStart {
+		f.starts = append(f.starts, st)
 		return
 	}
 	f.other = append(f.other, name)
@@ -225,6 +239,19 @@ func (f *fakeEmitter) buildEvents(id string) []BuildEvent {
 	for _, ev := range f.events {
 		if ev.ID == id {
 			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// jobEvents returns the events of a job.
+func (f *fakeEmitter) jobEvents(id string) []Job {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []Job
+	for _, j := range f.jobs {
+		if j.ID == id {
+			out = append(out, j)
 		}
 	}
 	return out

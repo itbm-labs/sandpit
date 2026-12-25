@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/realpath"
 )
@@ -18,6 +19,11 @@ import (
 // maxLinks is the number of links that Write follows at the end of a path.
 // A longer chain is a loop.
 const maxLinks = 40
+
+// maxRenameWait is the longest pause between two tries of the rename. The
+// pauses start at 1 millisecond and double, so all of them together take
+// about half a second.
+const maxRenameWait = 256 * time.Millisecond
 
 // Write replaces the content of the file at path with data. The file gets
 // the mode perm whatever the umask is. Write does not make the folder of
@@ -32,10 +38,15 @@ func Write(path string, data []byte, perm fs.FileMode) error {
 	return WriteIf(path, data, perm, nil)
 }
 
-// WriteIf is Write with a check. It calls check with the path of the file
-// that it replaces, just before the rename. When check returns an error,
-// WriteIf returns that error and changes nothing.
-func WriteIf(path string, data []byte, perm fs.FileMode, check func(target string) error) (err error) {
+// WriteIf is Write with a check. It calls check immediately before the
+// rename, when the new content is on the disk. When check returns an error,
+// WriteIf returns that error, and the old file stays. A nil check is no
+// check.
+//
+// On Windows, the rename fails while another program has the file open, for
+// example a virus scanner. WriteIf then tries again for a short time, and
+// calls check again before each try.
+func WriteIf(path string, data []byte, perm fs.FileMode, check func() error) (err error) {
 	target, err := resolve(path)
 	if err != nil {
 		return err
@@ -66,13 +77,20 @@ func WriteIf(path string, data []byte, perm fs.FileMode, check func(target strin
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if check != nil {
-		if err := check(target); err != nil {
+	for wait := time.Millisecond; ; wait *= 2 {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		err := os.Rename(tmp, target)
+		if err == nil {
+			break
+		}
+		if wait > maxRenameWait || !fileInUse(err) {
 			return err
 		}
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		return err
+		time.Sleep(wait)
 	}
 	SyncDir(dir)
 	return nil

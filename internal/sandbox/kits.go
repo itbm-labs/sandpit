@@ -1221,10 +1221,11 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	// of two kits, or the phase of the old kits with an empty disk.
 	if err := m.markRecreate(e); err != nil {
 		if startAgain {
-			if serr := m.doStart(ctx, e, opID); serr != nil {
+			serr := m.doStart(ctx, e, opID)
+			if serr != nil {
 				m.log.Warn("the sandbox did not start again", "sandbox", sb.Name, "err", asError(serr, CodeInternal).Message)
 			}
-			m.dropStartAgain(e)
+			m.endStartAgain(e, serr)
 		}
 		return nil, nil, newError(CodeInternal, "Free some disk space, then try again.",
 			"cannot write the state of sandbox %s, so its root disk did not change: %s", sb.Name, cleanText(err.Error(), maxErrText))
@@ -1275,7 +1276,7 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	m.log.Info("sandbox recreated from its kits", "sandbox", sb.Name, "kits", len(st.Refs), "asked", cp.asked)
 	if startAgain {
 		err := m.doStart(ctx, e, opID)
-		m.dropStartAgain(e)
+		m.endStartAgain(e, err)
 		if err != nil {
 			out, _ := m.snapshot(e)
 			return out, nil, err

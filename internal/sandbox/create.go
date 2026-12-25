@@ -387,7 +387,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		m.mu.Unlock()
 		start := req.Start
 		m.noteTerminal(ctx, reuse)
-		return m.runOp(OpCreate, id, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		reused := true
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runReuse(keepWithoutAgent(from, ctx), reuse, start, opID)
 		}))
 	}
@@ -474,9 +475,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	if broken != nil {
 		m.mu.Unlock()
-		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runRepair(ctx, broken, sb, plan, opID)
-		})
+		// The operation makes the sandbox, as for a new one.
+		m.noteTerminal(ctx, broken)
+		reused := false
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(broken, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+			return m.runRepair(keepWithoutAgent(from, ctx), broken, sb, plan, opID)
+		}))
 	}
 	e := newEntry(sb, agentState{})
 	if mode == ModeReview {
@@ -497,7 +501,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 
 	m.noteTerminal(ctx, e)
-	op, err := m.runOp(OpCreate, id, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	reused := false
+	op, err := m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		return m.runCreate(keepWithoutAgent(from, ctx), e, plan, opID)
 	}))
 	if err != nil {
@@ -752,7 +757,7 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 			if opCancelled(ctx) {
 				m.update(e, func(s *Sandbox) {
 					if s.State == StateError {
-						s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+						s.State, s.Error, s.StartedAt, s.KeepRunning = StateStopped, "", time.Time{}, false
 					}
 				})
 			}
@@ -920,6 +925,7 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 	defer cancel()
 	get := func(ref, base string) (*templates.Template, error) {
 		opts := m.pullOptions(ctx, e)
+		opts.Bytes = m.downloadBytes(ctx)
 		if tp != nil {
 			return m.makeOfficial(pctx, *tp, ref, base, refresh, opts, progress)
 		}

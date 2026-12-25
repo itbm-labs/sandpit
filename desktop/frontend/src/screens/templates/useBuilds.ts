@@ -1,6 +1,6 @@
 // useBuilds keeps the list of the builds of a build service and the
 // output of one build: the kept lines of BuildLog, joined with the lines
-// of the build events, with no line twice. The Kits tab uses it for the
+// of the build events, with no line twice. The Kits screen uses it for the
 // kit builds ("sandpit:kit-build").
 
 import { Events } from "@wailsio/runtime";

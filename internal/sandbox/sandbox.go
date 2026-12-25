@@ -446,9 +446,10 @@ type Sandbox struct {
 	// (repair.go).
 	Repair Repair `json:"repair,omitempty"`
 	// StartAgain tells that the manager stopped the running sandbox for an
-	// operation that starts it again at its end: a template save or a
-	// recreate. When the daemon stops during the operation, the next
-	// daemon starts the sandbox (startAgain). A start and a stop clear it.
+	// operation that starts it again at its end: a template save, a
+	// recreate or a restart. When the daemon stops during the operation,
+	// the next daemon starts the sandbox (startAgain). A start and a stop
+	// clear it.
 	StartAgain bool `json:"start_again,omitempty"`
 
 	Resources backend.Resources `json:"resources"`
@@ -781,6 +782,9 @@ type Operation struct {
 	Template   *templates.Template `json:"template,omitempty"`
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
+	// Reused is set only for OpCreate. It tells if the sandbox existed
+	// before the request, so that the client knows whose sandbox it is.
+	Reused *bool `json:"reused,omitempty"`
 	// Login is the OAuth login on the host of an operation of the kind
 	// OpSecretLogin or OpMCPLogin, or nil. The function of RunHostOp sets it with
 	// SetOperationLogin. Its AuthorizeURL has the state value of the
@@ -794,9 +798,21 @@ type Operation struct {
 	// the API answers of the operation show it.
 	Sandboxes []CredentialSandbox `json:"-"`
 
+	// Download is the download of the layers of a template while the
+	// operation pulls one, or nil. It changes some times each second, so no
+	// event tells about it, and it is not in the events. Only the API
+	// answers of the operation show it.
+	Download *Download `json:"-"`
+
 	// ended is FinishedAt with the reading of the monotonic clock, for the
 	// age of the operation (pruneOpsLocked).
 	ended time.Time
+}
+
+// Download is the state of a download.
+type Download struct {
+	DoneBytes  int64
+	TotalBytes int64
 }
 
 // ExecRequest is the input of Exec.

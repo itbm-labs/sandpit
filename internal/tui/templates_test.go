@@ -78,7 +78,7 @@ func TestTemplates(t *testing.T) {
 	h.goldenSub("form")
 	h.typeText("alpine:3.21")
 	h.press("enter")
-	h.waitText("Pulling alpine:3.21: step ")
+	h.waitText("Pulling alpine:3.21: downloading layer ")
 	h.waitText("1 pull runs.")
 	h.setOpPolls(0)
 	h.waitText("Pulled alpine:3.21 (sha256:abababababab, 1.0 MiB).")
@@ -143,7 +143,7 @@ func TestTemplateOps(t *testing.T) {
 	h.waitText("Pulling alpine:3: started")
 	h.waitText("Pulling alpine:edge: started")
 	h.press("r")
-	h.waitText("Pulling alpine:3: step 1")
+	h.waitText("Pulling alpine:3: downloading layer 2/2 (32 B)")
 	h.waitFor("the lost operation goes away", func(m *model) bool {
 		ops := templatesTabOf(m).ops
 		return len(ops) == 1 && ops[0].id == "op-slow"

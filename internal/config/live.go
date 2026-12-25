@@ -246,11 +246,12 @@ const updateTries = 5
 // updateFile changes the YAML file at path with edit. The root that edit
 // gets is the top-level map of the file. updateFile keeps the comments and
 // the other keys of the file. It writes the new file only when Load
-// accepts its content. The daemon and the CLI can both change the file, so
-// updateFile holds the lock of the file from the read to the write. An
-// editor of the user has no lock: updateFile calls edit again when the file
-// changed since it read it. An error in the old file is a *FileError, and an
-// error in the new file is a *ValueError.
+// accepts its content, and replaces the old file in one step. When path is
+// a symbolic link, it changes the target of the link. The daemon and the CLI
+// can both change the file, so updateFile holds the lock of the file from
+// the read to the write. An editor of the user has no lock: updateFile calls
+// edit again when the file changed since it read it. An error in the old
+// file is a *FileError, and an error in the new file is a *ValueError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
 	unlock, err := lockSettings(path)
 	if err != nil {
@@ -282,11 +283,10 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 var ErrFileChanged = errors.New("another program changed the settings file at the same time")
 
 // ReplaceFile writes data to the settings file at path when its content is
-// still old. A missing file has no content. It writes a temporary file in
-// the same folder first, and then it renames that file. When path is a
-// symbolic link, for example to a folder of dotfiles, it replaces the
-// target and keeps the link, also when the target does not exist yet.
-// ReplaceFile does not check data: use CheckFile.
+// still old. A missing file has no content. It replaces the file in one
+// step. When path is a symbolic link, for example to a folder of dotfiles,
+// it replaces the target and keeps the link, also when the target does not
+// exist yet. ReplaceFile does not check data: use CheckFile.
 func ReplaceFile(path string, old, data []byte) error {
 	unlock, err := lockSettings(path)
 	if err != nil {
@@ -299,8 +299,8 @@ func ReplaceFile(path string, old, data []byte) error {
 // replaceFile is ReplaceFile for a caller with the lock of the file.
 func replaceFile(path string, old, data []byte) error {
 	// The mode is 0600: the file can hold the password of a proxy.
-	return atomicfile.WriteIf(path, data, 0o600, func(target string) error {
-		cur, err := os.ReadFile(target)
+	return atomicfile.WriteIf(path, data, 0o600, func() error {
+		cur, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

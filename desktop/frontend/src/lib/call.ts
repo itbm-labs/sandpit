@@ -20,6 +20,20 @@ export async function attempt<T>(p: PromiseLike<T>): Promise<{ value?: T; error?
   }
 }
 
+/** MaxAtOnce is the most calls that an action on a list of things makes at the same time. */
+export const MaxAtOnce = 4;
+
+/** eachAtOnce runs fn for each item, at most limit at the same time. fn must not throw. */
+export async function eachAtOnce<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      await fn(items[next++]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
 /** CallState is the state of a load with useCall. */
 export interface CallState<T> {
   data: T | undefined;

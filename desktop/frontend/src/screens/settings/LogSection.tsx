@@ -183,7 +183,7 @@ function LogLine({ line }: { line: logs.Line }) {
   const fields = (line.fields ?? []).map((f) => `${cleanText(f.key, 64)}=${cleanText(f.value, 500)}`).join(" ");
   return (
     <div className="settings-log-line" data-testid="log-line" data-level={level}>
-      <span className="muted settings-log-time">{line.time ? formatTime(line.time) || cleanText(line.time, 40) : ""}</span>
+      <span className="muted settings-log-time">{line.time ? formatTime(line.time, true) || cleanText(line.time, 40) : ""}</span>
       {level ? <span className={`badge ${levelBadge(level)} settings-log-level`}>{level}</span> : null}
       <span className="settings-log-msg">
         <Untrusted value={line.message} max={Limits.message} />

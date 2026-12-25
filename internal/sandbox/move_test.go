@@ -654,6 +654,7 @@ func printable(s string) bool {
 }
 
 func TestCheckImportOptions(t *testing.T) {
+	setHostMemory(t, 64<<30)
 	ctx := context.Background()
 	dst := newMoveTarget(t)
 

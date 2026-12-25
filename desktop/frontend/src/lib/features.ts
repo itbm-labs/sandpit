@@ -7,6 +7,9 @@ import { SystemService } from "./services.ts";
 /** FeatureBaseTemplates: the daemon takes the short names of the base templates. */
 export const FeatureBaseTemplates = "base-templates";
 
+/** FeatureAgentConfig: a sandbox can get a copy of the user's own configuration of its agent. */
+export const FeatureAgentConfig = "agent-config";
+
 /**
  * useFeature tells if the daemon has a function. It is false until the daemon
  * answers, and with a daemon that does not tell its functions.

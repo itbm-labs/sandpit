@@ -63,8 +63,8 @@ func stoppedText(r Repair) string {
 	return "the daemon stopped before the remove finished; remove the sandbox again"
 }
 
-// checkRepair refuses to start, save or move a sandbox that needs a
-// repair. The error tells the user how to repair it.
+// checkRepair refuses to start, restart, save, move or change a sandbox that
+// needs a repair. The error tells the user how to repair it.
 func checkRepair(sb *Sandbox) *Error {
 	switch sb.Repair {
 	case "":
@@ -118,21 +118,29 @@ func (m *manager) dropMarker(e *entry) error {
 		m.mu.Unlock()
 		return nil
 	}
-	state, msg, repair := e.sb.State, e.sb.Error, e.sb.Repair
-	e.sb.State, e.sb.Error, e.sb.Repair = StateStopped, "", ""
+	old := *e.sb
+	e.sb.State, e.sb.Error, e.sb.StopReason, e.sb.Repair = StateStopped, "", "", ""
+	e.sb.settle()
 	id, name := e.sb.ID, e.sb.Name
 	m.mu.Unlock()
 	if err := m.save(e); err != nil {
 		m.mu.Lock()
-		e.sb.State, e.sb.Error, e.sb.Repair = state, msg, repair
+		e.sb.State, e.sb.Error, e.sb.StopReason, e.sb.Repair, e.sb.Pending = old.State, old.Error, old.StopReason, old.Repair, old.Pending
+		e.sb.setSettings(old.currentSettings())
 		m.mu.Unlock()
-		return newError(CodeInternal, "Free some disk space, then try again.",
-			"cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText))
+		return errStateWrite(name, err)
 	}
-	if state != StateStopped || msg != "" {
+	if old.State != StateStopped || old.Error != "" {
 		m.publishState(id, name, string(StateStopped), "")
 	}
 	return nil
+}
+
+// errStateWrite is the error of an operation that failed because the state
+// file of the sandbox name cannot be written.
+func errStateWrite(name string, err error) *Error {
+	return newError(CodeInternal, "Free some disk space, then try again.",
+		"cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText))
 }
 
 // createDone ends the create of a sandbox whose disk is ready. The create
@@ -148,7 +156,8 @@ func (m *manager) createDone(e *entry) error {
 // resumeStop finishes the stop of a sandbox that still runs after a restart
 // of the manager and has the state stopping: the last manager stopped
 // during the stop. The guest can have the shutdown request already, so the
-// sandbox cannot go on to run. It runs in the background, as an operation.
+// sandbox cannot go on to run. It keeps the reason of the stop. It runs in the
+// background, as an operation.
 func (m *manager) resumeStop(e *entry) {
 	sb, _ := m.snapshot(e)
 	if sb.State != StateStopping {
@@ -163,15 +172,26 @@ func (m *manager) resumeStop(e *entry) {
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
 		}
+		stopped := false
 		if sb, _ := m.snapshot(e); sb.State == StateStopping {
-			if err := m.doStop(ctx, e, defaultStopTimeout); err != nil {
+			if err := m.doStopFor(ctx, e, defaultStopTimeout, sb.StopReason, sb.Error); err != nil {
 				return nil, nil, err
 			}
+			stopped = true
 		}
 		sb, _ := m.snapshot(e)
-		if sb.StartAgain {
+		switch {
+		case sb.StartAgain:
 			// It gets the operation lock after this operation.
 			m.startAgain(e)
+		case stopped && sb.StopReason != StopReasonDiskLimit:
+			// The end of a run removes a sandbox with AutoRemove. A stop
+			// because of the disk limit never does (stopForDisk).
+			m.autoRemoveLater(e, false)
+			if xerr := m.checkGone(e); xerr != nil {
+				return nil, nil, nil
+			}
+			sb, _ = m.snapshot(e)
 		}
 		return sb, nil, nil
 	})
@@ -183,7 +203,8 @@ func (m *manager) resumeStop(e *entry) {
 // startAgain starts a sandbox that the last daemon stopped for an operation
 // and did not start again (Sandbox.StartAgain). The manager tries one time:
 // a start that ends the daemon must not run again at each start of the
-// daemon.
+// daemon. The restart policy (restart.go) asks for more tries, so the
+// sandbox gets the mark KeepRunning.
 func (m *manager) startAgain(e *entry) {
 	sb, _ := m.snapshot(e)
 	_, err := m.runOp(OpStart, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
@@ -198,10 +219,11 @@ func (m *manager) startAgain(e *entry) {
 			// A start or a stop came first.
 			return sb, nil, nil
 		}
-		m.dropStartAgain(e)
+		m.update(e, func(s *Sandbox) { s.StartAgain, s.KeepRunning = false, true })
 		m.log.Info("starting a sandbox that the last daemon stopped for an operation", "sandbox", sb.Name)
 		err := m.doStart(ctx, e, opID)
-		if err != nil {
+		m.endStartAgain(e, err)
+		if err != nil && m.ctx.Err() == nil {
 			xerr := asError(err, CodeInternal)
 			m.log.Warn("the sandbox did not start again", "sandbox", sb.Name, "err", xerr.Message)
 			// No user waits for this operation, so the sandbox shows the
@@ -218,6 +240,23 @@ func (m *manager) startAgain(e *entry) {
 	if err != nil {
 		m.log.Debug("cannot start a sandbox again", "sandbox", sb.Name, "err", err)
 	}
+}
+
+// endStartAgain ends an operation that stopped a sandbox and started it again.
+// err is the error of the start, or nil. When the daemon stops, that can be
+// the reason of the error. So the sandbox is then stopped and keeps the mark
+// Sandbox.StartAgain, and the next daemon starts it. The caller holds the
+// operation lock.
+func (m *manager) endStartAgain(e *entry, err error) {
+	if err == nil || m.ctx.Err() == nil {
+		m.dropStartAgain(e)
+		return
+	}
+	m.update(e, func(sb *Sandbox) {
+		if sb.Repair == "" && (sb.State == StateStopped || sb.State == StateError) {
+			sb.State, sb.Error, sb.StartAgain = StateStopped, "", true
+		}
+	})
 }
 
 // dropStartAgain clears the mark Sandbox.StartAgain.
@@ -262,6 +301,8 @@ func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *creat
 		// operation lock.
 		locked = false
 		unlockEntry(e)
+		reused := true
+		m.setOp(opID, old.Name, func(o *Operation) { o.Reused = &reused })
 		return m.runReuse(ctx, e, p.start, opID)
 	}
 	m.log.Info("making a sandbox complete whose create did not end", "sandbox", old.Name, "id", old.ID)

@@ -19,7 +19,8 @@ import (
 
 // fakeDockerd records its environment, its arguments and fd 3, accepts the
 // waiting connection with a small Go-free trick (it only checks that fd 3
-// is a socket), and runs until it gets SIGTERM.
+// is a socket), and runs until it gets SIGTERM. It shows its record only
+// when it can take the signal, because a test can stop the guest at once.
 const fakeDockerd = `#!/bin/sh
 trap 'echo stopped >> "$FAKE_OUT"; exit 0' TERM
 {

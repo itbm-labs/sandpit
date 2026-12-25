@@ -474,7 +474,7 @@ func (s *McpService) sandboxEnabled(ctx context.Context, scope, name string, on 
 		return nil, &Error{
 			Code:    CodeConflict,
 			Message: fmt.Sprintf("the global definition of the MCP server %s is off", name),
-			Hint:    "Turn it on for all sandboxes on the MCP servers tab of the Secrets screen.",
+			Hint:    "Turn it on for all sandboxes on the MCP servers screen.",
 		}
 	}
 	spec, err := mcpSpecOf(g)

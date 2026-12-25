@@ -59,8 +59,9 @@ func (c *slowFirst) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-// shortSniff is for the tests that wait for the end of the sniff time. Call
-// it before newHarness.
+// shortSniff is for the tests that wait for the end of the sniff time. It
+// makes the waits for the bytes of the guest short, so that a silent stream
+// goes raw soon. Call it before newHarness.
 func shortSniff(t *testing.T) { setSniff(t, 300*time.Millisecond) }
 
 func setSniff(t *testing.T, d time.Duration) {

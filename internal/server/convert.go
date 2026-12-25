@@ -151,7 +151,8 @@ func changedResources(now, next backend.Resources) *api.Resources {
 // apiReviewInfo converts the summary of the review state of a sandbox in
 // review mode. A sandbox with no summary yet has no pending changes.
 func apiReviewInfo(st *review.State) *api.ReviewInfo {
-	out := &api.ReviewInfo{}
+	files := st.Files()
+	out := &api.ReviewInfo{Files: &files}
 	if st != nil {
 		out.Pending = max(st.Pending, 0)
 		out.CheckedAt = timePtr(st.CheckedAt)
@@ -385,6 +386,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
 		Warnings:   slicePtr(op.Warnings),
+		Reused:     op.Reused,
 	}
 	if op.Err != nil {
 		e := apiSandboxError(op.Err)
@@ -399,6 +401,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		if op.Kind == sandbox.OpSecretLogin && op.State == sandbox.OpSucceeded {
 			out.Login.Sandboxes = apiCredentialSandboxes(op.Sandboxes)
 		}
+	}
+	if d := op.Download; d != nil {
+		out.Download = &api.Download{DoneBytes: d.DoneBytes, TotalBytes: d.TotalBytes}
 	}
 	if t := op.Template; t != nil {
 		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}

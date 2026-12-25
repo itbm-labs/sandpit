@@ -29,10 +29,10 @@ export function formatPercent(p: number | null | undefined): string {
 }
 
 /**
- * formatAge formats the time from an RFC 3339 time to now, for example
- * "5 min". It returns "" for a time that is not valid.
+ * formatAgo formats the time from an RFC 3339 time to now, for example
+ * "5 min ago". It returns "" for a time that is not valid.
  */
-export function formatAge(iso: string | null | undefined, now: number = Date.now()): string {
+export function formatAgo(iso: string | null | undefined, now: number = Date.now()): string {
   if (!iso) {
     return "";
   }
@@ -42,21 +42,21 @@ export function formatAge(iso: string | null | undefined, now: number = Date.now
   }
   const s = Math.max(0, Math.floor((now - t) / 1000));
   if (s < 60) {
-    return `${s} s`;
+    return `${s} s ago`;
   }
   const m = Math.floor(s / 60);
   if (m < 60) {
-    return `${m} min`;
+    return `${m} min ago`;
   }
   const h = Math.floor(m / 60);
   if (h < 48) {
-    return `${h} h`;
+    return `${h} h ago`;
   }
-  return `${Math.floor(h / 24)} d`;
+  return `${Math.floor(h / 24)} d ago`;
 }
 
-/** formatTime formats an RFC 3339 time in the local time zone. */
-export function formatTime(iso: string | null | undefined): string {
+/** formatTime formats an RFC 3339 time in the local time zone, with the seconds when the caller asks for them. */
+export function formatTime(iso: string | null | undefined, seconds = false): string {
   if (!iso) {
     return "";
   }
@@ -70,6 +70,7 @@ export function formatTime(iso: string | null | undefined): string {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    second: seconds ? "2-digit" : undefined,
   });
 }
 

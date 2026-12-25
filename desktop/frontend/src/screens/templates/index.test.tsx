@@ -4,14 +4,18 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { JobWatch } from "../../components/JobWatch.tsx";
+import { Toasts } from "../../components/Toasts.tsx";
 import { startEvents } from "../../lib/events.ts";
+import { startJobs } from "../../lib/jobs.ts";
+import { JobService } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import { emit } from "../../mock/runtime.ts";
 import TemplatesScreen from "./index.tsx";
 
 function renderScreen() {
-  return render(<TemplatesScreen params={{}} path="/templates" />);
+  return render(<TemplatesScreen />);
 }
 
 async function loaded(): Promise<void> {
@@ -35,12 +39,12 @@ function addSaved(): void {
     in_use: false,
     pulled_at: new Date().toISOString(),
     size_bytes: 900 << 20,
-    labels: { "org.opencontainers.image.base.name": "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest" },
+    labels: { "org.opencontainers.image.base.name": "sandpit.invalid/claude-code:3f1c9a7be204" },
   });
 }
 
-const claude = "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest";
-const shell = "ghcr.io/itbm-labs/sandpit-templates/shell:latest";
+const claude = "sandpit.invalid/claude-code:3f1c9a7be204";
+const shell = "ghcr.io/itbm-labs/sandpit/base:1";
 
 describe("Templates screen", () => {
   it("lists the templates and the saved templates", async () => {
@@ -51,7 +55,10 @@ describe("Templates screen", () => {
     expect(within(templateRow(claude)).getByText("5f1c0d9e7a2b")).toBeTruthy();
     const saved = screen.getAllByTestId("saved-row");
     expect(saved.map((r) => r.dataset.ref)).toEqual(["fix-login:1"]);
-    expect(within(saved[0]).getByTestId("saved-base").textContent).toBe(claude);
+    expect(within(saved[0]).getByTestId("saved-base").textContent).toBe("claude-code:3f1c9a7be204Built on this computer");
+    // The full reference is in the tooltip.
+    expect(within(templateRow(claude)).getByTestId("ref-name").title).toBe(claude);
+    expect(within(templateRow(shell)).getByTestId("ref-name").textContent).toBe("base:1ghcr.io/itbm-labs/sandpit");
     expect(screen.getByText("3 templates, 1 saved template")).toBeTruthy();
     expect(screen.getByTestId("builds-empty")).toBeTruthy();
     expect(mockCalls("TemplateService.List").length).toBe(1);
@@ -88,77 +95,148 @@ describe("Templates screen", () => {
   });
 
   it("pulls a template and shows its progress", async () => {
-    resetMock("demo", { opDelay: 600 });
+    resetMock("demo", { opDelay: 0 });
+    mockState().jobHold = "download";
     startEvents();
+    startJobs();
     renderScreen();
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     const dialog = screen.getByTestId("pull-dialog");
+    expect((within(dialog).getByTestId("pull-ref") as HTMLInputElement).placeholder).toBe("ghcr.io/itbm-labs/sandpit/base:1");
     const pull = within(dialog).getByRole("button", { name: "Pull" }) as HTMLButtonElement;
     expect(pull.disabled).toBe(true);
     fireEvent.change(within(dialog).getByTestId("pull-ref"), { target: { value: "  ghcr.io/acme/tools:2 " } });
     fireEvent.click(pull);
     await waitFor(() => expect(screen.queryByTestId("pull-dialog")).toBeNull());
-    expect(mockCalls("TemplateService.Pull").map((c) => c.args)).toEqual([["ghcr.io/acme/tools:2"]]);
-    const op = screen.getByTestId("tpl-op");
-    expect(op.dataset.kind).toBe("pull");
-    await waitFor(() => expect(within(op).getByTestId("tpl-op-progress").textContent).toBe("downloading layer 2 of 3"));
-    const opID = mockCalls("SandboxService.Wait")[0]?.args[0];
-    expect(opID).toMatch(/^op-/);
+    expect(mockCalls("JobService.PullTemplate").map((c) => c.args)).toEqual([["ghcr.io/acme/tools:2"]]);
+    const row = screen.getByTestId("tpl-job");
+    expect(row.dataset.kind).toBe("pull");
+    await waitFor(() => expect(within(row).getByTestId("tpl-job-progress").textContent).toBe("731 MiB of 1.43 GiB (50 %)"));
+    expect(within(row).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+    mockState().jobHold = "";
     await waitFor(() => expect(screen.getAllByTestId("template-row").length).toBe(4), { timeout: 3000 });
-    expect(screen.queryByTestId("tpl-op")).toBeNull();
-    expect(screen.getByTestId("templates-note").textContent).toContain("Pulled ghcr.io/acme/tools:2");
+    expect(screen.queryByTestId("tpl-job")).toBeNull();
+  });
+
+  it("cancels a pull", async () => {
+    mockState().jobHold = "download";
+    startJobs();
+    renderScreen();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
+    fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "ghcr.io/acme/tools:2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pull" }));
+    const row = await screen.findByTestId("tpl-job");
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel the job for ghcr.io/acme/tools:2" }));
+    await waitFor(() => expect(screen.queryByTestId("tpl-job")).toBeNull());
+    expect(mockCalls("JobService.Cancel")).toHaveLength(1);
+    expect(screen.getAllByTestId("template-row").length).toBe(3);
+  });
+
+  it("lists the official agent templates and builds one", async () => {
+    mockState().jobHold = "build";
+    startJobs();
+    renderScreen();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
+    const ready = await screen.findByTestId("official-codex");
+    expect(ready.textContent).toContain("Ready");
+    expect(within(ready).getByRole("button", { name: "Build again the template of Codex CLI" })).toBeTruthy();
+    const kiro = screen.getByTestId("official-kiro");
+    expect(kiro.textContent).toContain("Not built");
+    fireEvent.click(within(kiro).getByRole("button", { name: "Build the template of Kiro CLI" }));
+    await waitFor(() => expect(kiro.textContent).toContain("Building"));
+    expect(mockCalls("JobService.BuildTemplate").map((c) => c.args)).toEqual([["kiro"]]);
+    expect(within(kiro).getByRole("link", { name: "Show the job for Kiro CLI" }).getAttribute("href")).toMatch(/^#\/templates\/jobs\/job-/);
+    mockState().jobHold = "";
+    // The dialog and the list follow the end of the job.
+    await waitFor(() => expect(kiro.textContent).toContain("Ready"));
+    expect(screen.getAllByTestId("template-row").length).toBe(4);
+  });
+
+  it("keeps a failed build in the list, and builds it again", async () => {
+    mockState().jobError = { phase: "build", code: "internal", message: "step 3 failed", hint: "" };
+    startJobs();
+    renderScreen();
+    await loaded();
+    await JobService.BuildTemplate("gemini");
+    const row = await screen.findByTestId("tpl-job");
+    await waitFor(() => expect(row.dataset.state).toBe("failed"));
+    expect(row.textContent).toContain("step 3 failed");
+    fireEvent.click(within(row).getByRole("button", { name: "Try gemini again" }));
+    await waitFor(() => expect(screen.getAllByTestId("template-row").length).toBe(4));
+    expect(screen.queryByTestId("tpl-job")).toBeNull();
+  });
+
+  it("shows the first template action when there are no templates", async () => {
+    resetMock("empty", { opDelay: 0 });
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("templates-empty").textContent).toContain("There are no templates."));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template now" }));
+    expect(screen.getByTestId("pull-dialog")).toBeTruthy();
   });
 
   it("names the base templates only when the daemon knows them", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     await waitFor(() => expect(screen.getByTestId("pull-dialog").textContent).toContain("type slim, docker or full"));
     fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "docker" } });
     fireEvent.click(within(screen.getByTestId("pull-dialog")).getByRole("button", { name: "Pull" }));
     await waitFor(() => expect(screen.queryByTestId("pull-dialog")).toBeNull());
-    expect(mockCalls("TemplateService.Pull").map((c) => c.args)).toEqual([["docker"]]);
+    expect(mockCalls("JobService.PullTemplate").map((c) => c.args)).toEqual([["docker"]]);
 
     delete mockState().info.features;
     const asked = mockCalls("SystemService.Info").length;
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     await waitFor(() => expect(mockCalls("SystemService.Info").length).toBeGreaterThan(asked));
     await act(async () => undefined);
-    expect(screen.getByTestId("pull-dialog").textContent).toContain("Type a registry reference.");
+    expect(screen.getByTestId("pull-dialog").textContent).toContain("Type the reference of an image");
     expect(screen.getByTestId("pull-dialog").textContent).not.toContain("slim");
   });
 
   it("shows the warnings of a pull", async () => {
-    resetMock("demo", { opDelay: 300 });
+    mockState().jobHold = "download";
+    startEvents();
+    startJobs();
     renderScreen();
+    const { container } = render(
+      <>
+        <JobWatch />
+        <Toasts />
+      </>,
+    );
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "docker" } });
     fireEvent.click(within(screen.getByTestId("pull-dialog")).getByRole("button", { name: "Pull" }));
-    await screen.findByTestId("tpl-op");
-    mockState().operations.at(-1)!.warnings = ["The registry has no image for docker <img src=x>."];
-    const box = await screen.findByTestId("templates-warnings", {}, { timeout: 3000 });
-    expect(box.textContent).toContain("The registry has no image for docker <img");
-    expect(box.querySelector("img")).toBeNull();
+    await screen.findByTestId("tpl-job");
+    // The Go side makes one note of the warnings of the daemon.
+    mockState().jobs.at(-1)!.note = "The registry has no image for docker <img src=x>.";
+    mockState().jobHold = "";
+    const toast = await screen.findByTestId("toast", {}, { timeout: 3000 });
+    expect(toast.textContent).toContain("The template docker is ready.");
+    expect(toast.textContent).toContain("The registry has no image for docker <img");
+    expect(container.querySelector("img")).toBeNull();
   });
 
   it("refuses a bad template name before the call", async () => {
     renderScreen();
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     const dialog = screen.getByTestId("pull-dialog");
     fireEvent.change(within(dialog).getByTestId("pull-ref"), { target: { value: "bad name" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Pull" }));
     expect(within(dialog).getByRole("alert").textContent).toContain("spaces");
-    expect(mockCalls("TemplateService.Pull").length).toBe(0);
+    expect(mockCalls("JobService.PullTemplate").length).toBe(0);
   });
 
   it("shows the error of a pull that cannot start", async () => {
     renderScreen();
     await loaded();
     mockState().daemonUp = false;
-    fireEvent.click(screen.getByRole("button", { name: "Pull a template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
     const dialog = screen.getByTestId("pull-dialog");
     fireEvent.change(within(dialog).getByTestId("pull-ref"), { target: { value: "ghcr.io/acme/tools:2" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Pull" }));
@@ -183,7 +261,7 @@ describe("Templates screen", () => {
     await waitFor(() => expect(within(out).getByTestId("build-log-text").textContent).toContain("Built codex"), { timeout: 3000 });
     expect(within(out).getByTestId("build-log-text").textContent).toBe(
       [
-        "Step 1/3: FROM ghcr.io/itbm-labs/sandpit-templates/base:latest",
+        "Step 1/3: FROM ghcr.io/itbm-labs/sandpit/base:1",
         "Step 2/3: RUN apt-get install -y ripgrep",
         "Step 3/3: COPY . /opt/tools",
         "Built codex",
@@ -272,11 +350,11 @@ describe("Templates screen", () => {
     const select = within(dialog).getByTestId("save-sandbox") as HTMLSelectElement;
     expect(select.value).toBe("sb-7f3a9c");
     expect((within(dialog).getByTestId("save-ref") as HTMLInputElement).value).toBe("claude-sandpit:1");
-    // The sandbox runs: the save must stop it first.
-    const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // The sandbox runs: the save must stop it first. That is not an error.
+    expect(within(dialog).getByTestId("save-stops").textContent).toContain("Sandpit stops it for the save, then starts it again.");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    const save = within(dialog).getByRole("button", { name: "Stop and save" }) as HTMLButtonElement;
     expect((within(dialog).getByTestId("save-workspace") as HTMLInputElement).disabled).toBe(true);
-    fireEvent.click(within(dialog).getByTestId("save-stop"));
     fireEvent.change(within(dialog).getByTestId("save-exclude"), { target: { value: "~/.cache\n/opt/big\n" } });
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
@@ -286,7 +364,7 @@ describe("Templates screen", () => {
     ]);
     await waitFor(() => expect(screen.getAllByTestId("saved-row").map((r) => r.dataset.ref)).toEqual(["claude-sandpit:1"]));
     // The base is the template of the sandbox.
-    expect(within(screen.getByTestId("saved-row")).getByTestId("saved-base").textContent).toBe("ghcr.io/itbm-labs/sandpit-templates/claude:latest");
+    expect(within(screen.getByTestId("saved-row")).getByTestId("saved-base").querySelector("[data-ref]")?.getAttribute("data-ref")).toBe("sandpit.invalid/claude-code:3f1c9a7be204");
     expect(screen.getByTestId("templates-note").textContent).toContain("Saved the sandbox claude-sandpit as claude-sandpit:1");
   });
 
@@ -317,7 +395,7 @@ describe("Templates screen", () => {
     const dialog = await screen.findByTestId("save-dialog");
     fireEvent.change(within(dialog).getByTestId("save-sandbox"), { target: { value: "sb-c4e512" } });
     expect((within(dialog).getByTestId("save-ref") as HTMLInputElement).value).toBe("gemini-docs:1");
-    expect(within(dialog).queryByTestId("save-stop")).toBeNull();
+    expect(within(dialog).queryByTestId("save-stops")).toBeNull();
     const ws = within(dialog).getByTestId("save-workspace") as HTMLInputElement;
     expect(ws.disabled).toBe(false);
     fireEvent.click(ws);

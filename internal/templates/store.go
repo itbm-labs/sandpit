@@ -98,6 +98,11 @@ type store struct {
 	// the layer.
 	blobMu sync.RWMutex
 
+	// leftoverMu lets only one of LeftoverBytes and sweep run at a time.
+	// They only try to lock blobMu, and a lock of the other one looks like
+	// a pull. It is locked before blobMu, and never while blobMu is held.
+	leftoverMu sync.Mutex
+
 	// mu protects the fields below and the index files.
 	mu       sync.Mutex
 	recs     map[string]*record // by digest

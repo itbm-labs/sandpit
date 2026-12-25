@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { api, SandboxRow } from "../../lib/services.ts";
 import type { DaemonEvent } from "../../lib/events.ts";
-import { Agents, BaseTemplates, canDo, canOpenOverSSH, defaultName, editorTitle, hostFolder, isTransitional, listChanges, sortRows, startOrStop, summary } from "./model.ts";
+import { Agents, BaseTemplates, canDo, canOpenOverSSH, editorTitle, hostFolder, isTransitional, listChanges, sortRows, startOrStop, summary } from "./model.ts";
 
 // repo is the root folder of the Sandpit repository.
 const repo = join(__dirname, "..", "..", "..", "..", "..");
@@ -128,11 +128,5 @@ describe("sandboxes model", () => {
     expect(listChanges(ev("operation", {}))).toBe(true);
     // A progress text of a running operation changes nothing in the list.
     expect(listChanges(ev("operation", { state: "running", progress: "pulling the template" }))).toBe(false);
-  });
-
-  it("makes the default name", () => {
-    expect(defaultName("claude", "/home/u/webapp/")).toBe("claude-webapp");
-    expect(defaultName("codex", "C:\\Users\\u\\docs")).toBe("codex-docs");
-    expect(defaultName("shell", "")).toBe("shell");
   });
 });

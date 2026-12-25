@@ -19,12 +19,12 @@ import (
 
 func TestSpecs(t *testing.T) {
 	user := []config.EventSink{
-		{Name: "local", Type: config.SinkJSONL, Path: "/tmp/a"},
-		{Name: "siem", Type: config.SinkJSONL, Path: "/tmp/b"},
+		{Name: "local", Type: config.SinkJSONL, Path: absPath("/tmp/a")},
+		{Name: "siem", Type: config.SinkJSONL, Path: absPath("/tmp/b")},
 	}
 	org := []config.EventSink{
 		{Name: "siem", Type: config.SinkSyslog, Network: config.SyslogTCP, Address: "siem.example.com:6514"},
-		{Name: "siem", Type: config.SinkJSONL, Path: "/tmp/dup"},
+		{Name: "siem", Type: config.SinkJSONL, Path: absPath("/tmp/dup")},
 	}
 	specs, replaced := Specs(user, org)
 	if len(specs) != 2 {

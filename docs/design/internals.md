@@ -453,15 +453,30 @@ success before the file is right, and a move keeps the source sandbox.
 | `remove` | A remove, before it removes the policy rules; and an import, with the first state file. | Another remove. The manager removes an import that did not end by itself, because its bundle is gone. |
 | `state-file` | Never on the disk: the manager cannot read the state file. | `sandpit rm -f ID`. |
 
-`checkRepair` refuses a start, a save, an export and a create of a sandbox
-with a marker. When the manager finds a sandbox in the state `creating` with
-a template digest, only the last step of the create is open. The manager
-then ends the create itself, in the background.
+`checkRepair` refuses a start, a restart, a save, an export and a create of a
+sandbox with a marker. It also refuses an update, but not with the marker
+`recreate`: the recreate uses the settings of the sandbox. When the manager
+finds a sandbox in the state `creating` with a template digest, only the last
+step of the create is open. The manager then ends the create itself, in the
+background.
 
-`Sandbox.StartAgain` marks a sandbox that a save (`--stop`) or a recreate
-stopped. The next daemon starts it again, one time. When the sandbox runs
+`Sandbox.StartAgain` marks a sandbox that a save (`--stop`), a recreate or a
+restart stopped. The next daemon starts it again, one time. With the restart
+policy `unless-stopped`, it is not only one time. When the sandbox runs
 already, the next daemon removes the mark. When the helper runs with no
 runtime files, the next daemon stops the helper first (`recoverUnreachable`).
+When a normal stop of the daemon ends the start of such an operation, the
+sandbox keeps the mark (`endStartAgain`).
+
+### Updates
+
+An update (`updateSettings`) is one write of the state file, so a crash
+leaves all of the update or nothing. When the write fails, the update fails
+and changes nothing. The new settings of a sandbox whose guest can run wait
+in `Sandbox.Pending` until the sandbox stops. The guest can also run while
+the sandbox has the state `error`, for example when its driver plug-in does
+not run (`keepsSettings`). So `Sandbox` always shows the settings that the
+guest has.
 
 ### The load of the sandboxes
 
@@ -476,7 +491,8 @@ lock of the sandbox.
 
 A sandbox with the state `stopping` whose helper still runs does not go back
 to `running`: its guest can have the shutdown request already. The manager
-finishes the stop.
+finishes the stop. The sandbox keeps the reason of the stop, for example the
+idle timeout. With automatic removal, it goes after the stop.
 
 ### Faults in the daemon
 
@@ -494,12 +510,13 @@ the sandboxes.
 The manager lists a sandbox whose state file it cannot read
 (`internal/sandbox/unreadable.go`). It never writes that file, because a
 newer version or a person can still read it. It keeps the templates while it
-does not know which template such a sandbox uses. It reads the name also
-from a file that is damaged or cut (`readLoose`), because the policy rules
-and the secrets have that name. When it finds no name, a forced remove gives
-a warning with the names that have rules or secrets, but no sandbox. A folder
-with no state file whose helper runs is in the list too. A folder with no
-state file and no helper is left over, and the manager removes it.
+does not know which template such a sandbox uses, and it refuses the command
+`sandpit template prune`. It reads the name also from a file that is damaged
+or cut (`readLoose`), because the policy rules and the secrets have that name. When
+it finds no name, a forced remove gives a warning with the names that have
+rules or secrets, but no sandbox. A folder with no state file whose helper
+runs is in the list too. A folder with no state file and no helper is left
+over, and the manager removes it.
 
 ### Left-over files
 
@@ -534,16 +551,17 @@ stays is no error, and nobody must remove it.
 ### The crash tests
 
 `internal/sandbox/crash_test.go` checks the rules at each point of a create,
-a start, a stop, a recreate, a remove, a save with `--stop` and an import. A
-recorder copies the folders of the daemon after each write of a state file
+a start, a stop, a restart, an update, a recreate, a remove, a save with
+`--stop` and an import, and of the cancel of a create. A recorder copies the
+folders of the daemon after each write of a state file
 (`manager.stateWrite`), after each change of a secret, before and after each
 driver call, and in the kit phases. Each copy is what a kill of the daemon at
 that point leaves. The test opens a new manager on each copy, checks the
 rules, and gives the command again. It does the same for each point of the
 recovery. For a create, an import and a recreate, it also lets the last write
-of the state file fail. When you add a step to an operation, these tests check it with no
-change. When you add an operation that changes a sandbox, add a `crashTest`
-for it.
+of the state file fail. When you add a step to an operation, these tests
+check it with no change. When you add an operation that changes a sandbox,
+add a `crashTest` for it.
 
 ### The clock of the host
 
@@ -2180,12 +2198,48 @@ a React front end in `desktop/frontend`. The user guide is
   (package `tray`), the approval window (package `approvalui`), the
   notifications, the start at login and the updater. With package `main`,
   it is the only package that imports Wails, so the tests of the other
-  packages need no GTK.
+  packages need no GTK. Each service has the function
+  `services.MarshalError` in its own Wails options. Wails does not use the
+  function of the application for the errors of a service, and a service
+  with no function shows generic error texts.
 - Package `services` has the bound services. A page of the app can call
   each exported method, so the front end is not a trust boundary. Each
   method checks its own input. `OpenURL` opens only `https` URLs, after a
   native dialogue. `OpenFolder` and `OpenInEditor` take a sandbox ID, not
   a path. A secret value goes to the daemon only.
+- `JobService` (`services/job.go`) runs the long work of the app as jobs:
+  make a sandbox, build an official agent template, and pull a template.
+  A job runs in the app, not in a page, so it goes on when the user opens
+  another screen. Each change of a job goes to the pages as the event
+  `sandpit:job`, with a revision number that grows. The daemon does the
+  work: it makes an official agent template in the operation of the create
+  or of the pull (see
+  [Official agent templates](#official-agent-templates)).
+  A job follows this operation:
+  - A create job sends the create request first. A request that is not
+    valid fails here, before a long download. The page keeps the form.
+  - A folder with private data gives `sensitive_folder`. The app then asks
+    in a native dialogue, and sends the request again with
+    `allow_sensitive_folders`. A page cannot set this field.
+  - The phases of a job (download, build and create) come from the
+    template that the sandbox needs (`agents.go`), and from the bytes and
+    the progress text of the operation. A phase never goes back.
+    `agents.go` uses `officialtemplates.Choose` and `GET /v1/agents`, which
+    tells the versions of the agents.
+  - A cancel stops the pull (`DELETE /v1/operations/{id}`), or removes the
+    sandbox, which stops its create. It never removes a sandbox that the
+    daemon had before the job.
+- `TemplateService.Agents` tells which agents have their template on the
+  host. The agent picker shows this.
+- The app starts the daemon at its own start (`AutoStartDaemon`), one
+  time, unless the preference `start_daemon` is off or the app uses
+  another socket. The event `sandpit:daemon-start` tells the pages that a
+  start runs, or why it failed. `clierror.go` finds the message and the
+  hint in the output of the CLI.
+- In the front end, `lib/jobs.ts` keeps the jobs for all screens, and
+  `lib/toasts.ts` keeps the messages in the corner of the window.
+  `<JobWatch>` shows the end of a job on each screen, but not on the page
+  of the job.
 - Package `bridge` sends the event stream of the daemon to the page in
   batches, and serves the attach stream of a terminal. It accepts only the
   frames of the attach protocol, only the sessions that the app opened,

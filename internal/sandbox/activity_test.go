@@ -303,6 +303,35 @@ func TestLastUsed(t *testing.T) {
 	}
 }
 
+// TestCloseSavesUse checks that a normal stop of the daemon writes the last use
+// of a running sandbox to the state file. The next save of useLoop can be
+// minutes away.
+func TestCloseSavesUse(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Start: true})
+	old := time.Now().Add(-72 * time.Hour)
+
+	// The client went away before the stop of the daemon.
+	e, _ := te.mi.lookup(sb.ID)
+	te.mi.update(e, func(s *Sandbox) { s.LastUsedAt = old })
+	te.mi.use(e)()
+	used := te.get(sb.ID).LastUsedAt
+	te.reopen()
+	if got := te.get(sb.ID).LastUsedAt; !got.Equal(used) {
+		t.Errorf("the last use is %v after a restart of the daemon, want %v", got, used)
+	}
+
+	// The client is connected until the daemon stops.
+	e, _ = te.mi.lookup(sb.ID)
+	done := te.mi.use(e)
+	te.mi.update(e, func(s *Sandbox) { s.LastUsedAt = old })
+	te.reopen()
+	done()
+	if got := te.get(sb.ID); got.State != StateRunning || time.Since(got.LastUsedAt) > time.Hour {
+		t.Errorf("the sandbox is %s with the last use %v after a restart of the daemon with a connected client", got.State, got.LastUsedAt)
+	}
+}
+
 // TestStopIsUse checks that the time of a stop survives the daemon, and that
 // a stop of a stopped sandbox is not a use.
 func TestStopIsUse(t *testing.T) {
