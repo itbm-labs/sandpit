@@ -60,7 +60,8 @@ The screen has these parts, from the top to the bottom:
   terminal can cut its end. For the next steps, see
   [The disk of the host is full](troubleshooting.md#the-disk-of-the-host-is-full)
   and [A sandbox stops at its memory limit](troubleshooting.md#a-sandbox-stops-at-its-memory-limit).
-- The help line. It shows the keys that work now. Press `?` to see all the
+- The help line. It shows the keys that work now. On a narrow screen, it
+  leaves out some keys and shows `…` in their place. Press `?` to see all the
   keys.
 
 The dashboard has seven tabs:
