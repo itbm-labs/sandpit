@@ -417,7 +417,7 @@ func TestMirrorLocalImages(t *testing.T) {
 	}
 	t.Cleanup(func() { m.Close() })
 	for _, local := range []bool{true, false} {
-		h := mirrorHarness(t, mirrorPolicy, m, reg, func(h *harness, _ *Options) { h.sb.LocalImages = local })
+		h := mirrorHarness(t, mirrorPolicy, m, reg, func(h *harness, _ *Options) { h.sb.LocalImages = func() bool { return local } })
 		reg.mu.Lock()
 		reg.hits = nil
 		reg.mu.Unlock()
@@ -445,7 +445,7 @@ func TestMirrorLocalImagesDenyAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { m.Close() })
-	h := mirrorHarness(t, "default: deny-all\n", m, reg, func(h *harness, _ *Options) { h.sb.LocalImages = true })
+	h := mirrorHarness(t, "default: deny-all\n", m, reg, func(h *harness, _ *Options) { h.sb.LocalImages = func() bool { return true } })
 	c := h.client(false)
 	resp, body := get(t, c, http.MethodGet, manifestURL("registry.example"), nil, nil)
 	if resp.StatusCode != http.StatusOK || body != string(reg.manifest) {

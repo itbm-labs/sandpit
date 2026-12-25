@@ -370,17 +370,28 @@ func (m *manager) hasLease(e *entry, lease string) bool {
 	return !e.gone && e.sb.Builder.busy() && e.sb.Builder.Lease == lease
 }
 
-// freeBuilder ends the lease of a kept builder and keeps the builder.
-func (m *manager) freeBuilder(e *entry, lease string) {
-	if !m.hasLease(e, lease) {
-		return
-	}
+// endLease ends the lease of the builder e and changes its builder part to
+// info. It returns false when the builder does not have the lease any more:
+// the lease timer and a release of the client can run at the same time, and
+// only one of them ends the lease.
+func (m *manager) endLease(e *entry, lease string, info func(old BuilderInfo) *BuilderInfo) bool {
+	ok := false
 	m.update(e, func(sb *Sandbox) {
-		if b := sb.Builder.clone(); b != nil && b.Lease == lease {
-			b.InUse, b.Lease, b.UsedAt = false, "", time.Now().UTC()
-			sb.Builder = b
-			m.stopLeaseLocked(e)
+		if !sb.Builder.busy() || sb.Builder.Lease != lease {
+			return
 		}
+		ok = true
+		sb.Builder = info(*sb.Builder)
+		m.stopLeaseLocked(e)
+	})
+	return ok
+}
+
+// freeBuilder ends the lease of a kept builder and keeps the builder.
+func (m *manager) freeBuilder(e *entry, lease string) bool {
+	return m.endLease(e, lease, func(b BuilderInfo) *BuilderInfo {
+		b.InUse, b.Lease, b.UsedAt = false, "", time.Now().UTC()
+		return &b
 	})
 }
 
@@ -469,42 +480,42 @@ func (m *manager) releaseBuilder(key, lease string, keep bool) (*Operation, erro
 // becomes an ordinary sandbox and runs on. A builder with a cache stops and
 // stays for the next build. Another builder goes.
 func (m *manager) releaseEntry(e *entry, lease string, keep bool) (*Operation, error) {
-	if !m.hasLease(e, lease) {
-		return nil, errNoLease(m.nameOf(e))
-	}
 	m.mu.Lock()
-	id, name, state := e.sb.ID, e.sb.Name, e.sb.State
-	cache := e.sb.Builder.Cache
+	id, name, state, cache := e.sb.ID, e.sb.Name, e.sb.State, ""
+	ok := !e.gone && e.sb.Builder.busy() && e.sb.Builder.Lease == lease
+	if ok {
+		cache = e.sb.Builder.Cache
+	}
 	m.mu.Unlock()
+	if !ok {
+		return nil, errNoLease(name)
+	}
 	if keep {
 		return m.runOp(OpBuilderRelease, id, name, func(ctx context.Context, _ string) (*Sandbox, *templates.Template, error) {
 			if err := lockEntry(ctx, e); err != nil {
 				return nil, nil, err
 			}
 			defer unlockEntry(e)
-			if !m.hasLease(e, lease) {
+			if !m.endLease(e, lease, func(BuilderInfo) *BuilderInfo { return nil }) {
 				return nil, nil, errNoLease(name)
 			}
-			m.update(e, func(sb *Sandbox) {
-				sb.Builder = nil
-				m.stopLeaseLocked(e)
-			})
 			return m.answer(e), nil, nil
 		})
 	}
 	if state == StateCreating || state == StateError || cache == "" || m.settings().BuildCacheMaxBytes() <= 0 {
 		// With no cache key, no other build takes it. When the remove
 		// fails, pruneBuildCache and the next daemon try again.
-		m.update(e, func(sb *Sandbox) {
-			sb.Builder = &BuilderInfo{UsedAt: time.Now().UTC()}
-			m.stopLeaseLocked(e)
-		})
+		if !m.endLease(e, lease, func(BuilderInfo) *BuilderInfo { return &BuilderInfo{UsedAt: time.Now().UTC()} }) {
+			return nil, errNoLease(name)
+		}
 		// A forced remove cancels a pull that runs.
 		return m.remove(m.ctx, id, true)
 	}
 	// The builder is free from now on: the next build can take it before
 	// the stop, and then it does not stop.
-	m.freeBuilder(e, lease)
+	if !m.freeBuilder(e, lease) {
+		return nil, errNoLease(name)
+	}
 	return m.runOp(OpBuilderRelease, id, name, func(ctx context.Context, _ string) (*Sandbox, *templates.Template, error) {
 		return nil, nil, m.parkBuilder(ctx, e)
 	})

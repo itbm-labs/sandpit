@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	goruntime "runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 )
 
@@ -251,8 +254,18 @@ func TestBuilderAfterRestart(t *testing.T) {
 // TestBuilderKeep checks a release that keeps the builder as a sandbox.
 func TestBuilderKeep(t *testing.T) {
 	te := newTestEnv(t)
-	sb := te.builder(1)
+	req := te.builderReq(1)
+	req.Builder.LocalImages = true
+	sb := te.create(req)
+	var gsb *gateway.Sandbox
+	eventually(t, "the gateway sandbox", func() bool { gsb = te.gw.sandbox(sb.ID); return gsb != nil })
+	if !gsb.LocalImages() {
+		t.Error("the builder does not get the images of the host")
+	}
 	o := te.mustOp(te.m.ReleaseBuilder(sb.ID, testLease(1), true))
+	if gsb.LocalImages() {
+		t.Error("the kept sandbox still gets the images of the host")
+	}
 	if o.Sandbox == nil || o.Sandbox.Builder != nil {
 		t.Errorf("the operation shows %+v", o.Sandbox)
 	}
@@ -261,6 +274,38 @@ func TestBuilderKeep(t *testing.T) {
 	}
 	if next := te.builder(2); next.ID == sb.ID {
 		t.Error("a build uses a sandbox that the user kept")
+	}
+}
+
+// TestBuilderReleaseRace checks the end of the lease time at the same time
+// as a release with keep: one of them ends the lease, and a sandbox that the
+// user kept stays.
+func TestBuilderReleaseRace(t *testing.T) {
+	te := newTestEnv(t)
+	for i := range 30 {
+		sb := te.builder(1)
+		e, xerr := te.mi.lookup(sb.ID)
+		if xerr != nil {
+			t.Fatal(xerr)
+		}
+		var wg sync.WaitGroup
+		var op *Operation
+		wg.Go(func() { op, _ = te.m.ReleaseBuilder(sb.ID, testLease(1), true) })
+		wg.Go(func() {
+			for range i {
+				goruntime.Gosched()
+			}
+			_, _ = te.mi.releaseEntry(e, testLease(1), false)
+		})
+		wg.Wait()
+		if op == nil {
+			continue
+		}
+		if o := te.wait(op); o.State == OpSucceeded {
+			if got := te.get(sb.ID); got.Builder != nil || got.State != StateRunning {
+				t.Fatalf("the kept sandbox: %s %+v", got.State, got.Builder)
+			}
+		}
 	}
 }
 

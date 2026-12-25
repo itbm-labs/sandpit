@@ -456,10 +456,18 @@ func (f *flow) serveMirrorForward(w http.ResponseWriter, r *http.Request) {
 
 // mirrorHandler returns the handler of the mirror for the sandbox.
 func (f *flow) mirrorHandler(up http.RoundTripper, rec func(mirror.Access)) http.Handler {
-	if f.sb.LocalImages {
-		return f.g.opts.Mirror.BuilderHandler(f.sb.Name, up, rec)
+	h := f.g.opts.Mirror.SandboxHandler(f.sb.Name, up, rec)
+	if f.sb.LocalImages == nil {
+		return h
 	}
-	return f.g.opts.Mirror.SandboxHandler(f.sb.Name, up, rec)
+	builder := f.g.opts.Mirror.BuilderHandler(f.sb.Name, up, rec)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.sb.LocalImages() {
+			builder.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // connectMirror handles CONNECT to netconf.MirrorName on the forward

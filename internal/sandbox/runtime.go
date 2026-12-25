@@ -217,7 +217,12 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	// sandbox with no valid token, or with mcp.gateway off.
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb),
-		LocalImages: sb.Builder != nil && sb.Builder.LocalImages}
+		LocalImages: func() bool {
+			// Not after a release with keep: the sandbox is no builder then.
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return e.sb.Builder != nil && e.sb.Builder.LocalImages
+		}}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
 	n := 4
