@@ -20,11 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: base, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: mem, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: big, runner: macos-15-intel, cpus: 1, mem: 3GiB}
+          - {name: tiny, runner: macos-15-intel, cpus: 1, mem: 512MiB}
           - {name: hold, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: kill, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: slow, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: macos26, runner: macos-26-intel, cpus: 1, mem: 1GiB}
+          - {name: memhold, runner: macos-15-intel, cpus: 1, mem: 1GiB}
     env:
       TMPDIR: /tmp
       D: /Users/runner/vzdiag

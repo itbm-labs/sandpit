@@ -6,13 +6,36 @@ H=/tmp/vzd; mkdir -p $H/{c,d,s,r}; chmod 700 $H/r
 export SANDPIT_CONFIG_DIR=$H/c SANDPIT_DATA_DIR=$H/d SANDPIT_STATE_DIR=$H/s SANDPIT_RUNTIME_DIR=$H/r
 printf 'backend: vz\nresources:\n  cpus: %s\n  memory: %s\n' "$CPUS" "$MEM" > $H/c/settings.yaml
 say() { echo "$(date -u +%T) $*"; sync; }
+touchmem() { # MiB seconds : writes to each page of a block of memory
+  cat > /tmp/touch.c <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/mman.h>
+int main(int c, char **v) {
+  size_t n = (size_t)atol(v[1]) << 20;
+  char *p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+  unsigned long x = 88172645463325252UL;
+  for (size_t i = 0; i < n; i += 8) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; *(unsigned long *)(p + i) = x; if ((i & ((1UL << 30) - 1)) == 0) { printf("touched %zu MiB\n", i >> 20); fflush(stdout); } }
+  printf("touched all\n"); fflush(stdout);
+  sleep(atoi(v[2]));
+  return 0;
+}
+C
+  cc -O1 -o /tmp/touch /tmp/touch.c && /tmp/touch "$1" "$2"
+}
 {
+  case $KIND in
+    mem) say "touch 11 GiB"; touchmem 11264 20; say "touch end" ;;
+    memhold) say "hold 7 GiB"; touchmem 7168 7200 & sleep 40; say "hold on" ;;
+  esac
   sandpit daemon start && sandpit template pull alpine:3.22
   if [ "$KIND" = hold ]; then
-    sandpit create shell --mode mountless --template alpine:3.22 --name h
-    for n in $(seq 2000); do
+    sandpit create shell --mode mountless --template alpine:3.22 --name hold
+    for n in $(seq 240); do
       say "exec $n"
-      sandpit exec h -- sh -c 'dd if=/dev/zero of=/root/x bs=1M count=200 2>/dev/null; sync; i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; cat /proc/uptime'
+      sandpit exec hold -- sh -c 'dd if=/dev/zero of=/root/x bs=1M count=200 2>/dev/null; sync; i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; cat /proc/uptime'
     done
   fi
   for n in $(seq 400); do
@@ -22,6 +45,7 @@ say() { echo "$(date -u +%T) $*"; sync; }
     say "boot $n exec"
     sandpit exec s$n -- cat /proc/uptime
     case $KIND in
+      big) sandpit exec --user root s$n -- sh -c 'mount -t tmpfs -o size=2600m t /mnt && dd if=/dev/urandom of=/mnt/x bs=1M count=2500 2>&1 | tail -1' ;;
       kill) say "boot $n kill"; pkill -9 -f sandpit-vmm; pkill -9 -f com.apple.Virtualization.VirtualMachine; sleep 2 ;;
       slow) say "boot $n wait"; sleep 20 ;;
     esac
