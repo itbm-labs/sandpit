@@ -289,7 +289,7 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 	// Do not write a file that the daemon cannot read: the next start of
 	// the daemon would fail.
 	s := Defaults()
-	if err := yaml.Unmarshal(out, &s); err != nil {
+	if err := decodeSettings(out, &s); err != nil {
 		return fmt.Errorf("the new settings file is not valid: %w", err)
 	}
 	if err := s.Validate(); err != nil {

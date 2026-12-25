@@ -680,7 +680,6 @@ func TestReloadRemoteMCPSinkKeys(t *testing.T) {
 		t.Fatalf("after reload: %+v", got)
 	}
 	for _, bad := range []string{
-		"event_sinks:\n  - {name: c, type: kafka}\n",
 		"credentials:\n  rate_limits:\n    anthropic: 20/d\n",
 		"remote:\n  tls:\n    listen: nowhere\n",
 		"drivers:\n  plugins:\n    - {name: gvisor, path: /p, sha256: " + strings.Repeat("ab", 32) + "}\n",
@@ -695,5 +694,22 @@ func TestReloadRemoteMCPSinkKeys(t *testing.T) {
 		if got := l.Get(); len(got.EventSinks) != 1 || got.EventSinks[0].Name != "b" || got.Credentials.RateLimits["anthropic"].N != 20 {
 			t.Fatalf("%q: a bad reload changed the settings: %+v", bad, got)
 		}
+	}
+	// A bad event sink does not stop the reload of the other settings, and
+	// it does not stop a change of a setting. The change keeps the sink.
+	if err := os.WriteFile(p, []byte("event_sinks:\n  - {name: c, type: kafka}\n  - {name: d, queue: x}\ncredentials:\n  rate_limits:\n    anthropic: 30/m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetApprovals(true, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Get(); got.Credentials.RateLimits["anthropic"].N != 30 || !got.Approvals.Enabled || len(got.EventSinks) != 2 || got.EventSinks[0].Type != "kafka" || got.EventSinks[1].LoadError == "" {
+		t.Fatalf("after a reload with a bad sink: %+v", got)
+	}
+	if b, err := os.ReadFile(p); err != nil || !strings.Contains(string(b), "queue: x") {
+		t.Errorf("the file lost the bad sink: %v\n%s", err, b)
 	}
 }

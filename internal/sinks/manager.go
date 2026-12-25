@@ -49,6 +49,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -297,8 +298,8 @@ func (m *Manager) Lost() uint64 { return m.sub.Dropped() }
 // starts again each sink whose spec changed (with its queue and its
 // counters), adds the new sinks and stops the sinks that are not in specs.
 // When two specs have the same name, Apply uses the first. A spec that is
-// not valid (config.EventSink.Validate) gives a disabled sink. Apply
-// does nothing after Close.
+// not valid (config.EventSink.Validate) or that has a Problem gives a
+// disabled sink. Apply does nothing after Close.
 func (m *Manager) Apply(specs []Spec) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -306,12 +307,28 @@ func (m *Manager) Apply(specs []Spec) {
 		return
 	}
 	old := make(map[string]*sink)
+	var broken []*sink
 	for _, s := range *m.cur.Load() {
+		if s.spec.Problem != "" {
+			// It has no worker, and its name can be the name of a sink that
+			// runs.
+			broken = append(broken, s)
+			continue
+		}
 		old[s.spec.Name] = s
 	}
 	seen := make(map[string]bool, len(specs))
 	next := make([]*sink, 0, len(specs))
 	for _, sp := range specs {
+		if sp.Problem != "" {
+			i := slices.IndexFunc(broken, func(s *sink) bool { return s.spec.equal(sp) })
+			if i >= 0 {
+				next = append(next, broken[i]) // Do not log it again.
+			} else {
+				next = append(next, m.start(sp, nil))
+			}
+			continue
+		}
 		if seen[sp.Name] {
 			m.log.Warn("event sinks: two sinks have the same name; the daemon uses the first", "sink", cleanText(sp.Name, 64))
 			continue
@@ -394,7 +411,9 @@ func (m *Manager) start(sp Spec, prev *sink) *sink {
 		}
 	}
 	reason := ""
-	if err := sp.Validate(); err != nil {
+	if sp.Problem != "" {
+		reason = "The sink is not valid: " + sp.Problem
+	} else if err := sp.Validate(); err != nil {
 		reason = "The sink is not valid: " + err.Error()
 	} else if s.newSender = m.senderFor(sp.Type); s.newSender == nil {
 		reason = fmt.Sprintf("Event sinks of type %s are not available in this version of Sandpit.", sp.Type)
