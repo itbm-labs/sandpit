@@ -490,7 +490,8 @@ func TestSetupStop(t *testing.T) {
 func TestSetupFailedSteps(t *testing.T) {
 	s := newSetupHost(t)
 	s.daemon = func(srv *clienttest.Server) {
-		srv.FailCreate = &api.Error{Code: "internal", Message: "the helper does not start"}
+		srv.FailCreate = &api.Error{Code: "internal", Message: "the helper does not start",
+			Hint: ptr("See the logs of the sandbox: sandpit logs sandpit-setup-f8d695")}
 	}
 	if code := s.run("setup", "--no-input", "--format", "json"); code != 1 {
 		t.Errorf("exit %d", code)
@@ -500,7 +501,7 @@ func TestSetupFailedSteps(t *testing.T) {
 		t.Fatalf("%v: %s", err, s.out())
 	}
 	last := res.Steps[len(res.Steps)-1]
-	if res.Ready || last.Name != "test" || last.Status != "fail" || !strings.Contains(last.Message, "the helper does not start") {
+	if res.Ready || last.Name != "test" || last.Status != "fail" || !strings.Contains(last.Message, "the helper does not start") || !strings.Contains(last.Hint, "sandpit daemon logs") {
 		t.Errorf("json: %+v", res)
 	}
 
