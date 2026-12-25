@@ -67,7 +67,9 @@ function TokenRow({ token, busy, onRevoke }: { token: api.Token; busy: boolean; 
             <span className="badge bad">Expired</span>{" "}
           </>
         ) : null}
-        <Untrusted value={expiry.text} max={64} />
+        <span className="nowrap">
+          <Untrusted value={expiry.text} max={64} />
+        </span>
       </td>
       <td>
         <Ago value={token.last_used_at} empty="Never" />
@@ -80,7 +82,7 @@ function TokenRow({ token, busy, onRevoke }: { token: api.Token; busy: boolean; 
       <td className="num">
         <button
           type="button"
-          className="btn danger"
+          className="btn small danger"
           onClick={() => onRevoke(token)}
           disabled={busy}
           aria-label={`Revoke the token ${cleanText(token.name, 64)}`}
