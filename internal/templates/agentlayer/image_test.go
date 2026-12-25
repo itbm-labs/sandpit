@@ -109,8 +109,13 @@ var leftovers = map[string][]string{
 		// compiles node-pty.
 		"usr/local/lib/node_modules/npm/",
 	},
-	// An empty folder.
-	"opencode": {"usr/local/lib/node_modules/opencode-ai/node_modules/"},
+}
+
+// emptyFolders are the places where the download of an agent has folders
+// with no file. The layer does not have these folders.
+var emptyFolders = map[string]string{
+	"cursor":   "usr/local/lib/cursor-agent/",
+	"opencode": "usr/local/lib/node_modules/opencode-ai/",
 }
 
 // TestDockerfileImage compares the layer of each official template with the
@@ -157,6 +162,7 @@ func TestDockerfileImage(t *testing.T) {
 			if err := readNodes(got, pr); err != nil {
 				t.Fatal(err)
 			}
+			dropEmptyFolders(want, emptyFolders[name])
 			compareNodes(t, got, want, append(leftovers[""], leftovers[name]...))
 		})
 	}
@@ -231,6 +237,25 @@ func compareConfig(t *testing.T, cfg *v1.ConfigFile, l *officialtemplates.Layer)
 	}
 }
 
+// dropEmptyFolders removes the folders below prefix that have no file in
+// them.
+func dropEmptyFolders(nodes map[string]node, prefix string) {
+	if prefix == "" {
+		return
+	}
+	used := map[string]bool{}
+	for n, v := range nodes {
+		for d := path.Dir(n); v.typ != tar.TypeDir && d != "."; d = path.Dir(d) {
+			used[d] = true
+		}
+	}
+	for n, v := range nodes {
+		if v.typ == tar.TypeDir && !used[n] && strings.HasPrefix(n, prefix) {
+			delete(nodes, n)
+		}
+	}
+}
+
 // compareNodes reports each difference between the layer got and the files
 // want of the image. ignore are prefixes of files that only the image has.
 func compareNodes(t *testing.T, got, want map[string]node, ignore []string) {
@@ -264,5 +289,14 @@ func compareNodes(t *testing.T, got, want map[string]node, ignore []string) {
 	}
 	if len(got) == 0 {
 		t.Error("the layer is empty")
+	}
+}
+
+func TestDropEmptyFolders(t *testing.T) {
+	dir, file := node{typ: tar.TypeDir}, node{typ: tar.TypeReg}
+	nodes := map[string]node{"a": dir, "a/b": dir, "a/b/f": file, "a/c": dir, "a/c/d": dir, "x": dir, "x/e": dir}
+	dropEmptyFolders(nodes, "a/")
+	if got := slices.Sorted(maps.Keys(nodes)); !slices.Equal(got, []string{"a", "a/b", "a/b/f", "x", "x/e"}) {
+		t.Errorf("the folders are %q", got)
 	}
 }
