@@ -59,6 +59,8 @@ func TestPublishPort(t *testing.T) {
 	h.typeText("9090")
 	h.press("enter")
 	h.waitText("Published 127.0.0.1:9090 for the port 9090 of the sandbox.")
+	// The new list comes after the message.
+	h.waitFor("the port in the list", func(m *model) bool { return len(detailOf(m).ports) == 2 })
 	h.goldenSub("list")
 	for i, p := range h.published() {
 		if p.HostIp != nil {
