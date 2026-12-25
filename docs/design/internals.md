@@ -1602,7 +1602,10 @@ agent as an exec, collect the work, run the check, stop the sandbox.
 
 - `task.json` has the state after each step. The next daemon goes on with the
   step that did not end. The exec runs on in the guest, and the service
-  attaches to it again and continues the log.
+  attaches to it again and continues the log. The guest gives the last part of
+  the output again (`ringSize`), and `logFile.settle` leaves out the part that
+  the log has. A command that ended while no daemon ran keeps its exit code: the
+  time limit is only for a command that runs.
 - The result is a pack and a patch in the folder of the task. So a pick and a
   diff need no sandbox.
 - The label `io.sandpit.task` on a sandbox has the ID of its task. A fork, a

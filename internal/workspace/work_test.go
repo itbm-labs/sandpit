@@ -226,6 +226,26 @@ func TestTreeWorkFiles(t *testing.T) {
 	}
 }
 
+func TestHasFolder(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	repo := newRepo(t)
+	write(t, filepath.Join(repo, "web/*app/a.txt"), "a\n")
+	addSubmodule(t, repo, "lib")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "files")
+	head := git(t, repo, "rev-parse", "HEAD")
+	s := openStore(t, repo)
+	for p, want := range map[string]bool{"web": true, "web/*app": true, "web/*": false, "web/*app/a.txt": false, "lib": false, "none": false, "-r": false} {
+		if got, err := s.HasFolder(context.Background(), head, p); err != nil || got != want {
+			t.Errorf("%q: %v, %v", p, got, err)
+		}
+	}
+	if _, err := s.HasFolder(context.Background(), "HEAD", "web"); err == nil {
+		t.Error("a bad commit gave no error")
+	}
+}
+
 func TestBranchOf(t *testing.T) {
 	needGit(t)
 	isolateGit(t)

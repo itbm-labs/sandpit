@@ -317,7 +317,7 @@ func (s *server) PickTaskAttempt(w http.ResponseWriter, r *http.Request, task ap
 
 func apiTask(t *tasks.Task) api.Task {
 	out := api.Task{
-		Id: t.ID, Name: t.Name, Prompt: t.Prompt, Repository: t.Repository, Base: t.Base,
+		Id: t.ID, Name: t.Name, Prompt: t.Prompt, Repository: t.Repository, Base: t.Base, Folder: ptrIf(t.Folder),
 		Mode: api.WorkspaceMode(t.Sandbox.Mode), Active: t.Active(), CreatedAt: t.CreatedAt,
 		Check: ptrIf(t.Check), Parallel: ptrIf(t.Parallel), TimeoutS: ptrIf(int(t.Timeout / time.Second)),
 		Attempts: make([]api.TaskAttempt, 0, len(t.Attempts)),

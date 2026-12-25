@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -40,6 +42,16 @@ const (
 	// and maxAttach the largest number of attaches with no output.
 	attachRetry = time.Second
 	maxAttach   = 30
+	// drainTime is the time for the output of a command that has ended.
+	drainTime = time.Minute
+	// maxReplay is the largest output that the guest gives again after a new
+	// attach (ringSize in package agent). replayQuiet is a time with no output
+	// that tells that all of it came.
+	maxReplay   = 256 << 10
+	replayQuiet = time.Second
+	// minOverlap is the shortest end of a log that settle trusts, when the
+	// guest does not have the start of the output any more.
+	minOverlap = 64
 )
 
 // baseScript puts the clone $1 on the commit $2. A new clone has the HEAD of
@@ -89,13 +101,14 @@ func (s *Service) run(ctx context.Context, t *Task, a *Attempt) {
 // steps does the steps of an attempt. The fields of the attempt that it reads
 // change only in this goroutine.
 func (s *Service) steps(ctx context.Context, t *Task, a *Attempt) error {
-	if a.Exec == "" {
+	resumed := a.Exec != ""
+	if !resumed {
 		if err := s.start(ctx, t, a); err != nil {
 			return err
 		}
 	}
 	if a.EndedAt.IsZero() {
-		code, err := s.follow(ctx, a.Exec, s.file(t, a, "log"), a.StartedAt.Add(t.Timeout))
+		code, err := s.follow(ctx, a.Exec, s.file(t, a, "log"), a.StartedAt.Add(t.Timeout), resumed)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -164,12 +177,21 @@ func (s *Service) start(ctx context.Context, t *Task, a *Attempt) error {
 			return err
 		}
 	}
-	x, err := s.o.Sandboxes.Exec(ctx, a.SandboxID, sandbox.ExecRequest{Cmd: argv, Detach: true})
+	x, err := s.o.Sandboxes.Exec(ctx, a.SandboxID, sandbox.ExecRequest{Cmd: argv, Workdir: workdir(t, sb), Detach: true})
 	if err != nil {
 		return err
 	}
 	s.update(t, a, func(a *Attempt) { a.State, a.Exec, a.StartedAt = StateRunning, x.ID, time.Now().UTC() })
 	return nil
+}
+
+// workdir returns the guest folder where the agent and the check run. Empty
+// means the workspace of the sandbox.
+func workdir(t *Task, sb *sandbox.Sandbox) string {
+	if t.Sandbox.Mode != sandbox.ModeClone || t.Folder == "" || sb.Clone == nil {
+		return ""
+	}
+	return path.Join(sb.Clone.Path, t.Folder)
 }
 
 // agentCommand returns the prompt command of the agent. The agent arguments
@@ -194,7 +216,7 @@ func (s *Service) setBase(ctx context.Context, t *Task, a *Attempt, sb *sandbox.
 		return err
 	}
 	name := s.file(t, a, "log")
-	code, err := s.follow(ctx, x.ID, name, time.Now().Add(5*time.Minute))
+	code, err := s.follow(ctx, x.ID, name, time.Now().Add(5*time.Minute), false)
 	if err == nil && (code == nil || *code != 0) {
 		err = conflict("Look at the log of the attempt. Then run the task again.", "the clone does not have the commit %.12s of the repository", t.Base)
 	}
@@ -232,13 +254,26 @@ var errTimeLimit = errors.New("the command did not end in the time limit")
 
 // follow writes the output of an exec to the log file name until the exec
 // ends, and returns its exit code. At the end of the time it stops the exec.
-// It attaches again after a lost connection.
-func (s *Service) follow(ctx context.Context, execID, name string, deadline time.Time) (*int, error) {
+// It attaches again after a lost connection. resumed tells that an earlier
+// daemon started the exec, so that the log can have a part of its output.
+func (s *Service) follow(ctx context.Context, execID, name string, deadline time.Time, resumed bool) (*int, error) {
 	l, err := openLog(name)
 	if err != nil {
 		return nil, fmt.Errorf("open the log: %w", err)
 	}
 	defer l.close()
+	if resumed {
+		l.resume()
+		// The command can have ended while no daemon ran. The time limit is
+		// not for this time.
+		if x, err := s.o.Sandboxes.GetExec(ctx, execID); err == nil && !x.Running && x.ExitCode != nil {
+			_, _, _ = s.attach(ctx, execID, l, time.Time{})
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return x.ExitCode, nil
+		}
+	}
 	for try := 0; ; try++ {
 		got, code, err := s.attach(ctx, execID, l, deadline)
 		if code != nil || errors.Is(err, errTimeLimit) || ctx.Err() != nil {
@@ -264,12 +299,13 @@ func (s *Service) follow(ctx context.Context, execID, name string, deadline time
 			return nil, ctx.Err()
 		case <-time.After(attachRetry):
 		}
-		l.note("the connection to the command started again, so some lines can be here two times")
+		l.resume()
 	}
 }
 
 // attach copies the output of an exec to l until the exec ends or the
-// connection is lost. got tells that it copied some output.
+// connection is lost. got tells that it copied some output. At the deadline it
+// stops the exec. The zero deadline is for an exec that has ended.
 func (s *Service) attach(ctx context.Context, execID string, l *logFile, deadline time.Time) (got bool, code *int, err error) {
 	conn, err := s.o.Sandboxes.Attach(ctx, execID)
 	if err != nil {
@@ -309,12 +345,21 @@ func (s *Service) attach(ctx context.Context, execID string, l *logFile, deadlin
 		}
 		done <- r
 	}()
-	limit := time.NewTimer(time.Until(deadline))
+	left := drainTime
+	if !deadline.IsZero() {
+		left = time.Until(deadline)
+	}
+	limit := time.NewTimer(left)
 	defer limit.Stop()
 	select {
 	case r := <-done:
 		return r.got, r.code, r.err
 	case <-limit.C:
+	}
+	if deadline.IsZero() {
+		conn.Close()
+		r := <-done
+		return r.got, r.code, r.err
 	}
 	for _, k := range []struct {
 		signal string
@@ -363,15 +408,20 @@ func (s *Service) collect(ctx context.Context, t *Task, a *Attempt) error {
 
 // check runs the check command of the task in the sandbox.
 func (s *Service) check(ctx context.Context, t *Task, a *Attempt) error {
-	if a.CheckExec == "" {
-		x, err := s.o.Sandboxes.Exec(ctx, a.SandboxID, sandbox.ExecRequest{Cmd: []string{"sh", "-c", t.Check}, Detach: true})
+	resumed := a.CheckExec != ""
+	if !resumed {
+		sb, err := s.o.Sandboxes.Lookup(a.SandboxID)
+		if err != nil {
+			return fmt.Errorf("start the check command: %w", err)
+		}
+		x, err := s.o.Sandboxes.Exec(ctx, a.SandboxID, sandbox.ExecRequest{Cmd: []string{"sh", "-c", t.Check}, Workdir: workdir(t, sb), Detach: true})
 		if err != nil {
 			return fmt.Errorf("start the check command: %w", err)
 		}
 		s.update(t, a, func(a *Attempt) { a.State, a.CheckExec = StateChecking, x.ID })
 	}
 	began := time.Now()
-	code, err := s.follow(ctx, a.CheckExec, s.file(t, a, "check.log"), began.Add(t.Timeout))
+	code, err := s.follow(ctx, a.CheckExec, s.file(t, a, "check.log"), began.Add(t.Timeout), resumed)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -465,15 +515,24 @@ func writeFile(name string, data []byte) error {
 
 // logFile is the log of a command. It keeps the first maxLog bytes and the
 // last logTail bytes.
+//
+// After a new attach, the guest gives the last part of the output again. The
+// log has the start of this part already (resume).
 type logFile struct {
+	mu   sync.Mutex
 	f    *os.File
 	n    int64
 	tail []byte
 	lost bool
+	// replay is the output after a new attach, while waits is set. quiet
+	// ends the wait.
+	replay []byte
+	waits  bool
+	quiet  *time.Timer
 }
 
 func openLog(name string) (*logFile, error) {
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -485,7 +544,105 @@ func openLog(name string) (*logFile, error) {
 	return &logFile{f: f, n: fi.Size()}, nil
 }
 
+// resume prepares the log for the output after a new attach.
+func (l *logFile) resume() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.settle()
+	l.waits = l.n > 0
+}
+
+// settle writes the part of the output after a new attach that the log does
+// not have. The caller holds l.mu.
+func (l *logFile) settle() {
+	if !l.waits {
+		return
+	}
+	l.waits = false
+	if l.quiet != nil {
+		l.quiet.Stop()
+		l.quiet = nil
+	}
+	p := l.replay
+	l.replay = nil
+	if len(p) == 0 {
+		return
+	}
+	n := overlap(l.end(maxReplay), p)
+	if n < minOverlap && len(p) >= maxReplay/2 {
+		n = 0
+		l.put([]byte("\n[sandpit: the daemon connected to the command again, so some lines can be missing or can be here two times]\n"))
+	}
+	l.put(p[n:])
+}
+
+// end returns the last bytes of the log, at most max.
+func (l *logFile) end(max int) []byte {
+	if len(l.tail) >= max {
+		return l.tail[len(l.tail)-max:]
+	}
+	n := min(l.n, int64(max-len(l.tail)))
+	b := make([]byte, n, n+int64(len(l.tail)))
+	if _, err := l.f.ReadAt(b, l.n-n); err != nil {
+		return l.tail
+	}
+	return append(b, l.tail...)
+}
+
+// overlap returns the length of the longest end of a that b starts with.
+func overlap(a, b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+	// next is the failure function of Knuth, Morris and Pratt for b.
+	next := make([]int32, len(b))
+	step := func(k int, c byte) int {
+		for k > 0 && (k == len(b) || b[k] != c) {
+			k = int(next[k-1])
+		}
+		if b[k] == c {
+			k++
+		}
+		return k
+	}
+	for i := 1; i < len(b); i++ {
+		next[i] = int32(step(int(next[i-1]), b[i]))
+	}
+	k := 0
+	for _, c := range a {
+		k = step(k, c)
+	}
+	return k
+}
+
 func (l *logFile) write(p []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.waits {
+		l.put(p)
+		return
+	}
+	l.replay = append(l.replay, p...)
+	if len(l.replay) >= maxReplay {
+		l.settle()
+		return
+	}
+	if l.quiet != nil {
+		l.quiet.Stop()
+	}
+	var t *time.Timer
+	t = time.AfterFunc(replayQuiet, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.quiet == t {
+			l.settle()
+		}
+	})
+	l.quiet = t
+}
+
+// put adds p to the log. The caller holds l.mu.
+func (l *logFile) put(p []byte) {
 	if room := maxLog - l.n; room > 0 {
 		n, _ := l.f.Write(p[:min(int64(len(p)), room)])
 		l.n += int64(n)
@@ -501,9 +658,10 @@ func (l *logFile) write(p []byte) {
 	}
 }
 
-func (l *logFile) note(text string) { l.write([]byte("\n[sandpit: " + text + "]\n")) }
-
 func (l *logFile) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.settle()
 	if len(l.tail) > 0 {
 		if over := len(l.tail) - logTail; over > 0 {
 			l.tail, l.lost = l.tail[over:], true

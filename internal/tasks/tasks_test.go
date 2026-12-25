@@ -42,6 +42,7 @@ type fakeBoxes struct {
 
 type fakeExec struct {
 	argv []string
+	dir  string
 	end  chan int
 	code *int
 }
@@ -135,7 +136,7 @@ func (f *fakeBoxes) Exec(_ context.Context, key string, req sandbox.ExecRequest)
 	defer f.mu.Unlock()
 	f.next++
 	id := fmt.Sprintf("%s.%d", key, f.next)
-	x := &fakeExec{argv: req.Cmd, end: make(chan int, 1)}
+	x := &fakeExec{argv: req.Cmd, dir: req.Workdir, end: make(chan int, 1)}
 	f.execs[id] = x
 	if len(req.Cmd) > 2 && req.Cmd[2] == baseScript {
 		f.log = append(f.log, "base "+strings.Join(req.Cmd[4:], " "))
@@ -346,6 +347,64 @@ func TestTaskRun(t *testing.T) {
 	}
 }
 
+// The agent and the check run in the folder of the user, also in a clone.
+func TestTaskFolder(t *testing.T) {
+	f := newBoxes()
+	s := newService(t, f, t.TempDir(), 1)
+	repo := testRepo(t)
+	sub := filepath.Join(repo, "web", "app")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{Name: "web", Prompt: "x", Agents: []string{"claude"}, Check: "make test", Sandbox: SandboxSpec{Workspace: sub}}
+	if _, err := s.Create(bg, spec); !hasCode(err, sandbox.CodeInvalid) || !strings.Contains(err.Error(), "does not have the folder web/app") {
+		t.Fatalf("a folder that is not in the commit: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "."}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "web"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	task, err := s.Create(bg, spec)
+	if err != nil || task.Folder != "web/app" || task.Sandbox.Workspace != task.Repository {
+		t.Fatalf("task %+v: %v", task, err)
+	}
+	task = waitFor(t, s, "web", ended)
+	for _, id := range []string{task.Attempts[0].Exec, task.Attempts[0].CheckExec} {
+		if x := f.execs[id]; x == nil || x.dir != "/w/web/app" {
+			t.Errorf("exec %s: %+v", id, x)
+		}
+	}
+	// The workspace of review mode is the folder.
+	spec.Name, spec.Sandbox.Mode = "review", sandbox.ModeReview
+	if task, err = s.Create(bg, spec); err != nil || task.Folder != "web/app" || task.Sandbox.Workspace != sub {
+		t.Fatalf("task %+v: %v", task, err)
+	}
+	task = waitFor(t, s, "review", ended)
+	if x := f.execs[task.Attempts[0].Exec]; x.dir != "" {
+		t.Errorf("exec in review mode: %+v", x)
+	}
+}
+
+func TestTaskAgentHint(t *testing.T) {
+	hint := agentHint()
+	if !strings.Contains(hint, "claude, ") || strings.Contains(hint, "shell") {
+		t.Errorf("hint %q", hint)
+	}
+	for _, name := range []string{"nobody", "shell"} {
+		sp := Spec{Prompt: "x", Agents: []string{name}, Sandbox: SandboxSpec{Workspace: "/w"}}
+		var e *sandbox.Error
+		if err := sp.check(); !errors.As(err, &e) || e.Hint != hint {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestTaskFailures(t *testing.T) {
 	f := newBoxes()
 	f.code = func(argv []string, _ string) (int, bool) { return 7, argv[0] != "codex" }
@@ -428,6 +487,36 @@ func TestTaskRestart(t *testing.T) {
 	if n != 1 || task.Attempts[1].State != StateSucceeded {
 		t.Errorf("%d creates of the first sandbox, second attempt %+v", n, task.Attempts[1])
 	}
+	// The guest gives the output again to the new daemon.
+	if got := readLog(t, s, "job", 1, false); strings.Count(got, "output of claude") != 1 || strings.Contains(got, "[sandpit") {
+		t.Errorf("log %q", got)
+	}
+}
+
+// An agent that ends while no daemon runs did not reach its time limit.
+func TestTaskEndsWithNoDaemon(t *testing.T) {
+	f := newBoxes()
+	f.code = func(argv []string, _ string) (int, bool) { return 0, argv[0] == "sh" }
+	dir := t.TempDir()
+	s := newService(t, f, dir, 1)
+	if _, err := s.Create(bg, Spec{Name: "job", Prompt: "x", Agents: []string{"claude"}, Check: "true", Timeout: time.Second, Sandbox: SandboxSpec{Workspace: testRepo(t)}}); err != nil {
+		t.Fatal(err)
+	}
+	task := waitFor(t, s, "job", func(t *Task) bool { return t.Attempts[0].State == StateRunning })
+	s.Close()
+	f.mu.Lock()
+	x := f.execs[task.Attempts[0].Exec]
+	code := 0
+	x.code = &code
+	f.mu.Unlock()
+	x.end <- 0
+	x.end <- 0
+	time.Sleep(time.Until(task.Attempts[0].StartedAt.Add(1100 * time.Millisecond)))
+	s = newService(t, f, dir, 1)
+	task = waitFor(t, s, "job", ended)
+	if a := task.Attempts[0]; a.State != StateSucceeded || a.Error != "" || a.ExitCode == nil || !a.Check.Passed() {
+		t.Errorf("attempt %+v", a)
+	}
 }
 
 func TestTaskChecks(t *testing.T) {
@@ -463,6 +552,98 @@ func TestTaskChecks(t *testing.T) {
 			t.Errorf("slug(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// After a new attach, the guest gives the last part of the output again.
+func TestLogResume(t *testing.T) {
+	var all []byte
+	for i := range 60000 {
+		all = fmt.Appendf(all, "line %d\n", i)
+	}
+	last := func(n int) []byte { return all[max(0, n-maxReplay):n] }
+	for name, c := range map[string]struct {
+		have, replay, more []byte
+		note               bool
+	}{
+		"short output":         {all[:100], all[:200], all[200:300], false},
+		"nothing new":          {all[:100], all[:100], nil, false},
+		"end of a long output": {all[:400000], last(400050), all[400050:400100], false},
+		"lost lines":           {all[:100], last(400000), all[400000:400100], true},
+		"no output before":     {nil, all[:100], all[100:200], false},
+	} {
+		file := filepath.Join(t.TempDir(), "log")
+		l, err := openLog(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.write(c.have)
+		l.close()
+		if l, err = openLog(file); err != nil {
+			t.Fatal(err)
+		}
+		l.resume()
+		for part := range slices.Chunk(c.replay, 32<<10) {
+			l.write(part)
+		}
+		l.write(c.more)
+		l.close()
+		got, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := all[:len(c.have)]
+		if c.note {
+			want = slices.Concat(c.have, []byte("\n[sandpit: the daemon connected to the command again, so some lines can be missing or can be here two times]\n"), c.replay, c.more)
+		} else if n := bytes.Index(all, c.replay) + len(c.replay) + len(c.more); n > len(want) {
+			want = all[:n]
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s: the log has %d bytes, want %d", name, len(got), len(want))
+		}
+	}
+}
+
+// The output of a quiet command does not wait for the next output.
+func TestLogResumeQuiet(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "log")
+	l, err := openLog(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	l.write([]byte("one\n"))
+	l.resume()
+	l.write([]byte("one\ntwo\n"))
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) == "one\ntwo\n" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("log %q", b)
+		}
+	}
+}
+
+func FuzzOverlap(f *testing.F) {
+	f.Add([]byte("abcab"), []byte("abcd"))
+	f.Add([]byte("aaaa"), []byte("aa"))
+	f.Add([]byte(""), []byte("a"))
+	f.Fuzz(func(t *testing.T, a, b []byte) {
+		want := 0
+		for n := min(len(a), len(b)); n > 0; n-- {
+			if bytes.Equal(a[len(a)-n:], b[:n]) {
+				want = n
+				break
+			}
+		}
+		if got := overlap(a, b); got != want {
+			t.Errorf("overlap(%q, %q) = %d, want %d", a, b, got, want)
+		}
+	})
 }
 
 func TestLogFile(t *testing.T) {

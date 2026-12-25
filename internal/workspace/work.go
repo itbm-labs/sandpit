@@ -102,6 +102,19 @@ func (s *ObjectStore) TreeOf(ctx context.Context, commit string) (string, error)
 	return s.oneID(ctx, nil, s.env, "", "rev-parse", "--verify", "--quiet", commit+"^{tree}")
 }
 
+// HasFolder tells if a commit has the folder p. p is relative to the top
+// folder of the repository, with "/".
+func (s *ObjectStore) HasFolder(ctx context.Context, commit, p string) (bool, error) {
+	if !ValidObjectID(commit) || strings.IndexByte(p, 0) >= 0 {
+		return false, errors.New("bad object ID or path")
+	}
+	var out limitBuffer
+	if err := s.run(ctx, nil, &out, "ls-tree", "-d", "-z", commit, "--", p); err != nil {
+		return false, err
+	}
+	return strings.HasPrefix(out.String(), "040000 tree "), nil
+}
+
 // oneID runs a git command that prints one object ID.
 func (s *ObjectStore) oneID(ctx context.Context, stdin io.Reader, env []string, dir string, args ...string) (string, error) {
 	if dir == "" {

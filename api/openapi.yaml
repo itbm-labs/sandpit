@@ -4070,6 +4070,7 @@ components:
         prompt: {type: string}
         repository: {type: string, description: The folder of the host repository.}
         base: {type: string, description: The commit that the attempts start from.}
+        folder: {type: string, description: The folder of the repository where the agent and the check run. Not set for the top folder.}
         mode: {$ref: "#/components/schemas/WorkspaceMode"}
         check: {type: string, description: The check command.}
         parallel: {type: integer, minimum: 1}

@@ -182,10 +182,13 @@ type Task struct {
 	Spec
 	// Repository is the top folder of the host repository, and Base the
 	// commit that the attempts start from.
-	Repository string     `json:"repository"`
-	Base       string     `json:"base"`
-	CreatedAt  time.Time  `json:"created_at"`
-	Attempts   []*Attempt `json:"attempts"`
+	Repository string `json:"repository"`
+	Base       string `json:"base"`
+	// Folder is the folder of the repository where the agent and the check
+	// run, with "/". It is empty for the top folder.
+	Folder    string     `json:"folder,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	Attempts  []*Attempt `json:"attempts"`
 }
 
 // Active tells that an attempt has not ended.
@@ -549,13 +552,30 @@ func (sp *Spec) check() error {
 	for _, name := range sp.Agents {
 		a, ok := agents.Lookup(name)
 		if !ok {
-			return invalid("See the agents with: sandpit --help", "there is no agent %q", shorten(name, 80))
+			return invalid(agentHint(), "unknown agent %q", shorten(name, 80))
 		}
-		if _, ok := a.PromptArgv(sp.Prompt); !ok {
-			return invalid("Use an agent with a prompt mode, for example claude or codex.", "the agent %s has no prompt mode", name)
+		if !canPrompt(a) {
+			return invalid(agentHint(), "a task cannot use the agent %s, because it has no prompt mode", name)
 		}
 	}
 	return nil
+}
+
+// canPrompt tells if a task can use an agent.
+func canPrompt(a agents.Agent) bool {
+	_, ok := a.PromptArgv("x")
+	return ok && a.Available()
+}
+
+// agentHint names the agents that a task can use.
+func agentHint() string {
+	var names []string
+	for _, a := range agents.Builtin() {
+		if canPrompt(a) {
+			names = append(names, a.Name)
+		}
+	}
+	return "Use one of the agents: " + strings.Join(names, ", ") + "."
 }
 
 // slug makes a name from the first words of a prompt.
@@ -599,9 +619,22 @@ func (s *Service) Create(ctx context.Context, sp Spec) (*Task, error) {
 	if base == "" {
 		return nil, invalid("Make the first commit, then try again.", "the repository %s has no commit", info.WorkTree)
 	}
+	folder, err := filepath.Rel(info.WorkTree, info.RealPath)
+	if err != nil {
+		return nil, invalid("", "the folder %s is not in the repository %s", sp.Sandbox.Workspace, info.WorkTree)
+	}
+	if folder = filepath.ToSlash(folder); folder == "." {
+		folder = ""
+	}
 	if sp.Sandbox.Mode == sandbox.ModeClone {
-		// A clone is of the whole repository.
+		// A clone is of the whole repository. The commands run in the same
+		// folder of it.
 		sp.Sandbox.Workspace = info.WorkTree
+		if folder != "" {
+			if err := hasFolder(ctx, info.WorkTree, base, folder); err != nil {
+				return nil, err
+			}
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -623,7 +656,7 @@ func (s *Service) Create(ctx context.Context, sp Spec) (*Task, error) {
 			sp.Name = fmt.Sprintf("%s-%d", first, i)
 		}
 	}
-	t := &Task{ID: randomID(), Spec: sp, Repository: info.WorkTree, Base: base, CreatedAt: time.Now().UTC()}
+	t := &Task{ID: randomID(), Spec: sp, Repository: info.WorkTree, Base: base, Folder: folder, CreatedAt: time.Now().UTC()}
 	for i := range sp.Count {
 		for j, agent := range sp.Agents {
 			num := i*len(sp.Agents) + j + 1
@@ -640,6 +673,27 @@ func (s *Service) Create(ctx context.Context, sp Spec) (*Task, error) {
 	s.tasks[t.ID] = t
 	s.schedule()
 	return t.clone(), nil
+}
+
+// hasFolder checks that the commit base has a folder.
+func hasFolder(ctx context.Context, repo, base, folder string) error {
+	fail := func(err error) error {
+		return &sandbox.Error{Code: sandbox.CodeInternal, Message: "cannot read the repository " + repo + ": " + shorten(err.Error(), 400)}
+	}
+	store, err := workspace.OpenObjects(ctx, repo)
+	if err != nil {
+		return fail(err)
+	}
+	defer store.Close()
+	ok, err := store.HasFolder(ctx, base, folder)
+	if err != nil {
+		return fail(err)
+	}
+	if !ok {
+		return invalid("Commit the files of the folder, or run the task in the top folder of the repository, or use the mode review.",
+			"the commit %.10s does not have the folder %s, so the clones would not have it", base, shorten(folder, 400))
+	}
+	return nil
 }
 
 // taken tells why a task with n attempts cannot have a name, or returns "".
@@ -824,7 +878,11 @@ func (s *Service) Pick(ctx context.Context, key string, n int, branch string) (*
 		pack = f
 	}
 	if a.Result.Work.Empty() {
-		return nil, conflict("Pick another attempt.", "attempt %d of task %s changed no file", a.Number, t.Name)
+		hint := "Pick another attempt."
+		if len(a.Result.Work.Warnings) > 0 {
+			hint = "Read the warnings of the attempt with: sandpit task ls " + t.Name
+		}
+		return nil, conflict(hint, "attempt %d of task %s changed no file", a.Number, t.Name)
 	}
 	if branch == "" {
 		branch = "sandpit/" + a.Sandbox
