@@ -7,6 +7,11 @@
   gap: 24px;
 }
 
+/* The name of a sandbox can have 64 characters. */
+.usage-select {
+  max-width: 280px;
+}
+
 /* A period is a tile that the user selects. */
 button.tile {
   padding-bottom: 12px;

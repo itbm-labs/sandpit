@@ -138,9 +138,9 @@ export function SaveDialog({ sandboxes, onClose, onStarted }: SaveDialogProps) {
             disabled={!workspaceOK}
             data-testid="save-workspace"
           />{" "}
-          Also save the workspace
+          Also save the workspace{" "}
           <span className="help">
-            {workspaceOK ? " The workspace is on the sandbox disk." : " Only a sandbox in mountless or clone mode has its workspace on its disk."}
+            {workspaceOK ? "The workspace is on the sandbox disk." : "Only a sandbox in mountless or clone mode has its workspace on its disk."}
           </span>
         </label>
         <div className="field">

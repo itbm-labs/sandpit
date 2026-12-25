@@ -67,6 +67,19 @@ describe("<App>", () => {
     await waitFor(() => expect(screen.queryByTestId("agents-badge")).toBeNull());
   });
 
+  it("shows no old number in the sidebar when the daemon goes away", async () => {
+    startDaemonWatch();
+    render(<App />);
+    await screen.findByTestId("approvals-badge");
+    await screen.findByTestId("agents-badge");
+    act(() => {
+      mockState().daemonUp = false;
+      emit("sandpit:daemon", { connected: false, error: "the daemon stopped" });
+    });
+    expect(screen.queryByTestId("approvals-badge")).toBeNull();
+    expect(screen.queryByTestId("agents-badge")).toBeNull();
+  });
+
   it("shows a page with Start in place of a screen that cannot load", async () => {
     resetMock("down", { opDelay: 0 });
     startDaemonWatch();

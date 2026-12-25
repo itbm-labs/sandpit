@@ -220,7 +220,7 @@ function SinkRow({
   return (
     <tr data-testid="sink-row" data-name={name} data-state={cleanText(sink.state, 32)}>
       <td>
-        <span className="mono nowrap">
+        <span className={`mono ${name.length > 20 ? "sink-name" : "nowrap"}`}>
           <Untrusted value={sink.name} max={64} />
         </span>
         {sink.locked ? (
@@ -236,7 +236,7 @@ function SinkRow({
           <Untrusted value={sink.type} max={32} />
         </span>
         {detail ? (
-          <div className="muted">
+          <div className="muted sink-detail">
             <Untrusted value={detail} max={Limits.short} />
           </div>
         ) : null}
@@ -247,7 +247,7 @@ function SinkRow({
         </span>
         {sink.last_error ? (
           <div className="muted" data-testid="sink-error">
-            <span className="cell-clip narrow" title={cleanText(sink.last_error, Limits.message)}>
+            <span className="cell-wrap sink-error" title={cleanText(sink.last_error, Limits.message)}>
               <Untrusted value={sink.last_error} max={Limits.message} />
             </span>
           </div>
@@ -255,7 +255,10 @@ function SinkRow({
       </td>
       <td data-testid="sink-counters">
         <span className="nowrap">{`${counterText(sink.delivered)} sent`}</span>
-        <div className="muted">{`${counterText(sink.failed)} failed · ${counterText(sink.dropped)} dropped · ${counterText(sink.queued)} queued`}</div>
+        <div className="muted">
+          <span className="nowrap">{`${counterText(sink.failed)} failed ·`}</span> <span className="nowrap">{`${counterText(sink.dropped)} dropped ·`}</span>{" "}
+          <span className="nowrap">{`${counterText(sink.queued)} queued`}</span>
+        </div>
       </td>
       <td>
         <Ago value={sink.last_success} empty="Never" />

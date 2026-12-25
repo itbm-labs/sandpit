@@ -338,7 +338,7 @@ function UsageView({ only }: { only: string }) {
           </label>
           <select
             id="usage-sandbox"
-            className="input"
+            className="input usage-select"
             value={only}
             onChange={(e) => navigate(e.target.value ? pathFor("/usage/:sandbox", { sandbox: e.target.value }) : "/usage")}
             data-testid="usage-sandbox"

@@ -63,3 +63,72 @@ test("the columns with the least value go away in a narrow window", async ({ pag
   await page.setViewportSize({ width: 1400, height: 600 });
   await expect(heads).toHaveText(["Name", "Agent", "Workspace", "Backend", "State", "CPU", "Memory", "Actions"]);
 });
+
+test("long names stay whole, and do not break the buttons of a row", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto("/#/settings/app");
+  await expect(page.getByTestId("settings-tab-app")).toBeVisible();
+  const name = "claude-authentication-service-of-the-session-store-for-tenants-2";
+  await page.evaluate((n) => {
+    const s = window.__sandpitMock!.state();
+    s.sandboxes[0].name = n;
+    s.secrets[2].name = n;
+    s.templates[0].ref = `registry.example.com:5000/platform/${n}:1`;
+    window.location.hash = "#/sandboxes";
+  }, name);
+  // The buttons of a row are in one line.
+  const oneLine = async (testId: string) => {
+    const tops = await page.getByTestId(testId).first().locator(".actions button").evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)));
+    expect(tops.length).toBeGreaterThan(0);
+    expect(new Set(tops).size).toBe(1);
+  };
+  const link = page.getByRole("link", { name });
+  await expect(link).toBeVisible();
+  expect(await link.evaluate((a) => a.scrollWidth <= a.clientWidth)).toBe(true);
+  await oneLine("sandbox-row");
+  await page.goto("/#/secrets");
+  await expect(page.getByTestId("custom-row")).toContainText(name);
+  await oneLine("custom-row");
+  await page.goto("/#/templates");
+  await expect(page.getByTestId("template-row").first()).toBeVisible();
+  // "claude" is one word.
+  const agent = page.getByTestId("template-row").filter({ hasText: name }).getByText("claude", { exact: true });
+  expect((await agent.boundingBox())!.height).toBeLessThan(26);
+});
+
+for (const width of [800, 1000]) {
+  test(`the buttons cover no column of the event sinks and of the MCP servers at ${width} pixels`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    // The number of pixels that the table is wider than its frame.
+    const tooWide = (testId: string) =>
+      page.getByTestId(testId).evaluate((t) => {
+        const wrap = t.closest(".table-wrap")!;
+        return wrap.scrollWidth - wrap.clientWidth;
+      });
+    await page.goto("/#/settings/sinks");
+    await expect(page.getByTestId("sink-row")).toHaveCount(3);
+    expect(await tooWide("sinks-table")).toBe(0);
+    await page.evaluate(() => {
+      window.__sandpitMock!.state().sinks[1].name = "audit-collector-of-the-platform-team-in-europe";
+    });
+    await page.getByTestId("sinks-refresh").click();
+    await expect(page.getByTestId("sinks-table")).toContainText("audit-collector-of-the-platform-team-in-europe");
+    expect(await tooWide("sinks-table")).toBe(0);
+    await page.goto("/#/mcp");
+    await expect(page.getByTestId("mcp-row").first()).toBeVisible();
+    expect(await tooWide("mcp-table")).toBe(0);
+  });
+}
+
+test("the command palette keeps the name of a sandbox in one line beside a long folder", async ({ page }) => {
+  await page.goto("/#/settings/app");
+  await expect(page.getByTestId("settings-tab-app")).toBeVisible();
+  await page.evaluate(() => {
+    window.__sandpitMock!.state().sandboxes[0].workspace = "/home/dev/src/customers/acme-international/platform/services/session-store";
+  });
+  await page.getByTestId("nav-find").click();
+  const item = page.getByTestId("palette-item").filter({ hasText: "claude-sandpit" }).first();
+  await expect(item).toBeVisible();
+  const heights = await page.getByTestId("palette-item").evaluateAll((all) => all.map((x) => Math.round(x.getBoundingClientRect().height)));
+  expect(new Set(heights).size).toBe(1);
+});

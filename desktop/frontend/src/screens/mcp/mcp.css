@@ -10,6 +10,14 @@
   font-size: 0.86em;
 }
 
+/* A row can have four buttons, so they need two lines before those of the
+   other tables. */
+@container (max-width: 799px) {
+  .mcp-table .actions {
+    flex-wrap: wrap;
+  }
+}
+
 .mcp-states {
   display: inline-flex;
   flex-wrap: wrap;

@@ -292,7 +292,7 @@ describe("Changes tab", () => {
     await rows(demoRows);
     fireEvent.click(row("src/app.ts"));
     const rest = await screen.findByTestId("line-rest");
-    expect(rest.textContent).toContain("1006 characters not shown");
+    expect(rest.textContent).toContain("1,006 characters not shown");
     expect(screen.getByTestId("patch").textContent).not.toContain("run();");
     expect(screen.getByTestId("patch-cut-lines").textContent).toContain("The end of 1 long line is not shown.");
     fireEvent.click(button("Apply"));
@@ -469,7 +469,7 @@ describe("Changes tab", () => {
     fireEvent.click(row("src/new-feature.ts"));
     const more = await screen.findByTestId("patch-more");
     expect(screen.getAllByTestId("diff-line").length).toBe(2000);
-    expect(screen.getByText("2500 lines not shown.")).toBeTruthy();
+    expect(screen.getByText("2,500 lines not shown.")).toBeTruthy();
     // The user did not see all lines, so the app asks.
     fireEvent.click(button("Apply"));
     fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name: "Cancel" }));
