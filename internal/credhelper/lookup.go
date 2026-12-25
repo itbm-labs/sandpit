@@ -191,6 +191,20 @@ func (r *Runner) find(c Config, name string) (string, error) {
 // look in the next folders when the program is not safe.
 func (r *Runner) Find(name string) (string, error) { return r.find(r.config(), name) }
 
+// Check tells if a secret can get its value from the key of the helper name.
+// The daemon must find the program of the helper (Find). For ExecName, the
+// settings must have a command with the key, and its program must be safe.
+// Check does not run a program.
+func (r *Runner) Check(name, key string) error {
+	c := r.config()
+	if name == ExecName {
+		_, err := r.command(c, key)
+		return err
+	}
+	_, err := r.find(c, name)
+	return err
+}
+
 // checkProgram checks the program p in the folder dir of the search. It
 // returns the path with no symbolic links, or the problem.
 func (r *Runner) checkProgram(dir, p string) (string, string) {

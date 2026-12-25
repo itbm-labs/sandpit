@@ -51,13 +51,10 @@ func (f *fakeHelperRunner) List(context.Context, string) ([]credhelper.Key, erro
 	return slices.Clone(f.keys), f.listErr
 }
 
-func (f *fakeHelperRunner) Find(helper string) (string, error) {
+func (f *fakeHelperRunner) Check(string, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.findErr != nil {
-		return "", f.findErr
-	}
-	return "/usr/lib/sandpit/" + credhelper.ProgramName(helper), nil
+	return f.findErr
 }
 
 func (f *fakeHelperRunner) Helpers(context.Context) []credhelper.Helper {

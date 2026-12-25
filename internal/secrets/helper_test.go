@@ -61,11 +61,8 @@ func (f *fakeRunner) Get(_ context.Context, helper, key string) (credhelper.Valu
 
 func (f *fakeRunner) List(context.Context, string) ([]credhelper.Key, error) { return f.list, nil }
 
-func (f *fakeRunner) Find(helper string) (string, error) {
-	if f.findErr != nil {
-		return "", f.findErr
-	}
-	return "/usr/lib/sandpit/" + credhelper.ProgramName(helper), nil
+func (f *fakeRunner) Check(string, string) error {
+	return f.findErr
 }
 
 func (f *fakeRunner) Helpers(context.Context) []credhelper.Helper { return slices.Clone(f.helpers) }
@@ -119,6 +116,33 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+// A secret can use the helper exec, which has no program: the daemon runs a
+// command of the settings.
+func TestSetHelperExec(t *testing.T) {
+	prog := filepath.Join(t.TempDir(), "get-token")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\necho made-up-token\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := credhelper.Config{Timeout: 30 * time.Second, Commands: map[string][]string{"ci-token": {prog}}}
+	s := NewHelperStore(NewMemory(), HelperOptions{Runner: credhelper.NewRunner(credhelper.Options{Config: func() credhelper.Config { return c }})})
+	ref := HelperRef{Scope: ScopeGlobal, Name: "github", Helper: credhelper.ExecName, Key: "ci-token"}
+	if e, err := s.SetHelper(ref); err != nil || e.Helper != credhelper.ExecName {
+		t.Fatalf("link a secret to a command: %+v, %v", e, err)
+	}
+	if runtime.GOOS != "windows" { // The command is a shell script.
+		if v, err := s.Get(ScopeGlobal, "github"); err != nil || string(v) != "made-up-token" {
+			t.Errorf("value %q, %v", v, err)
+		}
+	}
+	ref.Key = "typo"
+	if _, err := s.SetHelper(ref); !errors.Is(err, credhelper.ErrNotFound) {
+		t.Errorf("a key with no command: %v", err)
+	}
+	if ref, _ := s.HelperRef(ScopeGlobal, "github"); ref.Key != "ci-token" {
+		t.Errorf("a wrong key replaced the link: %+v", ref)
+	}
 }
 
 func setHelper(t *testing.T, s *HelperStore, scope, name, key string, ttl time.Duration) {
