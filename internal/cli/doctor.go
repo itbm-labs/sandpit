@@ -164,6 +164,9 @@ fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
 
+The "notifications" line shows which program tells you that an agent needs
+you: the desktop app, the daemon, or only an attached terminal.
+
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not
@@ -882,7 +885,11 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	}
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
-	return append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	out = append(out, sc, checkMirror(info.Mirror))
+	if n := info.Notifications; n != nil {
+		out = append(out, checkNotifications(n))
+	}
+	return append(out, a.checkSSHAgent(ctx, info.SshAgent))
 }
 
 // remoteCertWarn is the time before the end of a certificate from which
@@ -1035,6 +1042,25 @@ func certCheck(name string, notAfter, now time.Time, hint string) check {
 		}
 		c.Status, c.Hint = checkWarn, hint
 		c.Message = fmt.Sprintf("expires at %s, in %s", notAfter.UTC().Format(time.RFC3339), when)
+	}
+	return c
+}
+
+// checkNotifications tells how the user hears of an agent that waits. An
+// older daemon has no notifications.
+func checkNotifications(n *api.NotificationInfo) check {
+	c := check{Name: "notifications", Status: checkOK}
+	switch {
+	case len(n.Events) == 0:
+		c.Status, c.Message = checkInfo, "off"
+		c.Hint = "The list notifications.events in settings.yaml is empty. Remove the key to get the default events."
+	case n.ShownBy == api.NotificationInfoShownByApp:
+		c.Message = "the desktop app shows them"
+	case n.ShownBy == api.NotificationInfoShownByDesktop:
+		c.Message = "the daemon shows them on this desktop"
+	default:
+		c.Status, c.Message = checkInfo, "only an attached terminal shows them"
+		c.Hint = str(n.Reason)
 	}
 	return c
 }

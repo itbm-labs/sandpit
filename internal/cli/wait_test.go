@@ -279,3 +279,37 @@ func TestActivityOutput(t *testing.T) {
 		t.Errorf("inspect c = %q", h.out())
 	}
 }
+
+// TestDoctorNotifications checks the line of doctor about the
+// notifications.
+func TestDoctorNotifications(t *testing.T) {
+	reason := "Cannot connect to the D-Bus session bus.\x1b[2J"
+	events := []string{"finished"}
+	for _, tc := range []struct {
+		info   api.NotificationInfo
+		status string
+		want   string
+	}{
+		{api.NotificationInfo{ShownBy: api.NotificationInfoShownByApp, Events: events}, checkOK, "the desktop app shows them"},
+		{api.NotificationInfo{ShownBy: api.NotificationInfoShownByDesktop, Events: events}, checkOK, "on this desktop"},
+		{api.NotificationInfo{ShownBy: api.NotificationInfoShownByNone, Events: events, Reason: &reason}, checkInfo, "only an attached terminal"},
+		{api.NotificationInfo{ShownBy: api.NotificationInfoShownByDesktop}, checkInfo, "off"},
+	} {
+		c := checkNotifications(&tc.info)
+		if c.Status != tc.status || !strings.Contains(c.Message, tc.want) || (c.Status == checkInfo) != (c.Hint != "") {
+			t.Errorf("%+v: %+v", tc.info, c)
+		}
+	}
+	h := newHarness(t)
+	h.run("doctor")
+	if strings.Contains(h.out(), "notifications") {
+		t.Errorf("doctor with an old daemon: %s", h.out())
+	}
+	h.srv.Lock()
+	h.srv.Info.Notifications = &api.NotificationInfo{ShownBy: api.NotificationInfoShownByNone, Events: events, Reason: &reason}
+	h.srv.Unlock()
+	h.run("doctor")
+	if o := h.out(); !strings.Contains(o, "only an attached terminal shows them") || !strings.Contains(o, "Cannot connect to the D-Bus session bus.") || strings.Contains(o, "\x1b") {
+		t.Errorf("doctor: %q", o)
+	}
+}

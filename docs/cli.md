@@ -3454,6 +3454,9 @@ fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
 
+The "notifications" line shows which program tells you that an agent needs
+you: the desktop app, the daemon, or only an attached terminal.
+
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not
