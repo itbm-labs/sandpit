@@ -471,6 +471,10 @@ and runs nothing. To run all setup lines again, use `--setup`:
 $ sandpit env up --setup web
 ```
 
+`sandpit recreate` makes the root disk of a sandbox again, but it keeps the
+labels. So `env up` does not run the setup lines after it. Use `--setup` then
+too.
+
 The label `io.sandpit.env.setup` of the sandbox keeps how many lines ran. A
 daemon of an older version cannot change a label. Then the setup does not run
 again after a failure: remove the sandbox (`sandpit rm -f NAME`) and run
@@ -572,8 +576,7 @@ These are the sensitive items:
 `sandpit inspect --format json NAME` shows them. `env up` and `env down`
 find each sandbox by these labels first. A sandbox that has no labels is
 found by the name of the entry, or by its workspace, agent and mode. Then
-`env up` shows a warning: labels are fixed at create, so recreate the
-sandbox to add them. A sandbox with the labels of another entry or of
+`env up` shows a warning: recreate the sandbox to add them. A sandbox with the labels of another entry or of
 another file is never used.
 
 ## What env up changes in a sandbox that exists

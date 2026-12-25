@@ -413,9 +413,13 @@ and mode exists, the operation returns it.
   `{"io.sandpit.env.key": "web"}`. A sandbox has at most 32 labels. A key
   has 1 to 128 characters: lower-case letters, digits, `.`, `_`, `/` and
   `-`. It starts and ends with a letter or a digit. A value has at most
-  512 bytes of printable text. The labels are fixed when the sandbox is
-  made. A request with other labels for an existing sandbox gives
-  `409 conflict`: "sandbox NAME exists with other labels".
+  512 bytes of printable text. A create with other labels for an existing
+  sandbox gives `409 conflict`: "sandbox NAME exists with other labels". To
+  change labels, see [Change a sandbox](#change-a-sandbox).
+- `base_image` is the registry reference of an image of your own, for example
+  the image of a dev container. The daemon makes the official template of the
+  agent on this image. It does not work with `template`. The daemon needs the
+  function `base-image`.
 - `mode: "clone"` needs a `workspace` that is the top folder of a Git
   repository, and no `shadows` and no `worktree`. Otherwise the request
   gives `400 invalid_argument`. When the host repository has a remote
@@ -537,11 +541,13 @@ $ curl --unix-socket "$SOCK" -X PATCH \
 
 The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
 `remove_mounts`, `allow_sensitive_folders`, `add_shadows`, `remove_shadows`,
-`restart_policy`, `idle_timeout_seconds` and `auto_remove`.
+`restart_policy`, `idle_timeout_seconds`, `auto_remove`, `labels` and
+`remove_labels`.
 
-- `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at once. The
-  other settings apply at the next start. While the sandbox runs, `pending`
-  has the settings that wait, with only the names of the environment variables.
+- `restart_policy`, `idle_timeout_seconds`, `auto_remove`, `labels` and
+  `remove_labels` apply at once. The other settings apply at the next start.
+  While the sandbox runs, `pending` has the settings that wait, with only the
+  names of the environment variables.
 - The disk limit of a microVM can only grow: a smaller `disk_bytes` gives
   `400 invalid_argument`.
 - `add_mounts` replaces the extra mount with the same `destination`.
@@ -549,6 +555,8 @@ The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
   folder in `add_mounts` that is a home folder, or that has keys or logins,
   needs `allow_sensitive_folders` and the `admin` scope, as at a create.
 - The mounts and the shadow folders of a sandbox with kits cannot change.
+- `labels` sets the labels in the body, and the other labels stay.
+  `remove_labels` lists keys. The daemon needs the function `update-labels`.
 
 ### The sandbox object
 
