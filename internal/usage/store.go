@@ -229,7 +229,10 @@ func (s *Store) add(r row) {
 		old.Sandbox = r.Sandbox
 		old.add(r.counts)
 	} else {
-		d.rows[r.rowKey] = &r
+		// The row of the map changes with the next request, and the alerts
+		// below use r with no lock.
+		own := r
+		d.rows[r.rowKey] = &own
 	}
 	d.dirty = true
 	if s.timer == nil && !s.closed {

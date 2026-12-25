@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -229,6 +231,34 @@ func TestBudget(t *testing.T) {
 	use(1000)
 	alerts("shop: The sandbox shop used its budget")
 }
+
+// TestAddTogether adds answers of one sandbox at the same time while its
+// budget gives an alert. The race detector looks at the rows.
+func TestAddTogether(t *testing.T) {
+	al := &countAlerts{}
+	set := config.Usage{Budget: config.Budget{Tokens: 1}}
+	s, err := Open(t.TempDir(), Options{Settings: func() config.Usage { return set }, Alerts: al})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	for i := range 20 {
+		box := Sandbox{ID: fmt.Sprint("id", i), Name: "shop", Agent: "claude"}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { s.Add(box, epA, BillingAPI, reply("test-large-1", 10, 1)) })
+		}
+		wg.Wait()
+	}
+	if n := al.n.Load(); n != 20 {
+		t.Errorf("%d alerts, want one for each sandbox", n)
+	}
+}
+
+// countAlerts counts the alerts of more than one goroutine.
+type countAlerts struct{ n atomic.Int64 }
+
+func (c *countAlerts) Alert(string, events.Alert) { c.n.Add(1) }
 
 func TestCostBudget(t *testing.T) {
 	c, set, al := newClock(), &config.Usage{}, &alertList{}
