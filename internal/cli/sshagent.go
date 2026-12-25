@@ -219,8 +219,8 @@ func (a *app) sameSocket(x, y string) bool {
 // sshCreateWarnings warns before the create of a sandbox with SSH agent
 // forwarding, when the daemon has no agent to forward, and when the agent has
 // no key for an --ssh-key. The sandbox still works, and a later agent or key
-// works too with no restart, so nothing is an error here. A daemon that does not tell about
-// its agent gives no warning.
+// works too with no restart, so nothing is an error here. A daemon that does
+// not tell about its agent gives no warning.
 func (a *app) sshCreateWarnings(ctx context.Context, c *client.Client, cfg *api.SSHAgentConfig) {
 	if cfg == nil || cfg.Enabled == nil || !*cfg.Enabled {
 		return
