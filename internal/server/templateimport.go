@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
 	"mime"
 	"net/http"
 	"strings"
@@ -139,10 +138,10 @@ func (b *importBody) done() {
 
 // fillSettingsImport sets the template fields of the daemon settings: the
 // base image of the templates (templates.base_image, or the default) and
-// the templates of the agents (agents, an empty map when the settings
-// have none). GetDaemonSettings and UpdateDaemonSettings call it. A
-// client, for example a CLI on another host, reads them here, not in the
-// settings file.
+// the templates of the agents (agents.<name>.template, an empty map when
+// the settings have none). GetDaemonSettings and UpdateDaemonSettings call
+// it. A client, for example a CLI on another host, reads them here, not in
+// the settings file.
 func (s *server) fillSettingsImport(out *api.DaemonSettings) {
 	traceHook("fillSettingsImport")
 	if s.opts.Settings == nil {
@@ -152,6 +151,10 @@ func (s *server) fillSettingsImport(out *api.DaemonSettings) {
 	base := cur.BaseImage()
 	out.TemplatesBaseImage = &base
 	agents := make(map[string]string, len(cur.Agents))
-	maps.Copy(agents, cur.Agents)
+	for name, a := range cur.Agents {
+		if a.Template != "" {
+			agents[name] = a.Template
+		}
+	}
 	out.Agents = &agents
 }

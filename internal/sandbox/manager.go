@@ -36,6 +36,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/templates/agentlayer"
+	"github.com/itbm-labs/sandpit/internal/templates/agentversions"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -245,6 +246,10 @@ type manager struct {
 	// layers makes the layers of the official agent templates
 	// (official.go).
 	layers layerMaker
+	// versions has the versions of the agents, and setAgentVersion is
+	// Options.SetAgentVersion, or nil (agentversions.go).
+	versions        agentVersions
+	setAgentVersion func(agent, version string) error
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
 }
@@ -310,6 +315,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	if m.log == nil {
 		m.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	m.versions = agentversions.Open(opts.Paths.AgentVersionsFile(), agentversions.NewSource(agentlayer.New(nil)), m.log)
+	m.setAgentVersion = opts.SetAgentVersion
 	for name, d := range opts.Drivers {
 		if d != nil {
 			m.drivers[name] = d

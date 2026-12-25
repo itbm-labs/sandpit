@@ -31,6 +31,10 @@
 //	file_events:
 //	  enabled: true
 //	  max_watches: 65536
+//	agents:
+//	  claude:
+//	    version: latest       # pinned | latest | a version number
+//	  codex: ghcr.io/example/codex:1   # a template of your own
 //	templates:
 //	  base_image: ghcr.io/itbm-labs/sandpit/base:1
 //	oauth:
@@ -126,9 +130,9 @@ type Settings struct {
 	DecisionHooks []DecisionHook `yaml:"decision_hooks" json:"decision_hooks"`
 	// Network holds settings of the egress proxy.
 	Network Network `yaml:"network" json:"network"`
-	// Agents maps an agent name to a template reference, to override the
-	// default template of an agent.
-	Agents map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// Agents has the settings of the agents, with the agent name as the
+	// key: another template, or another version of the agent.
+	Agents map[string]Agent `yaml:"agents,omitempty" json:"agents,omitempty"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -968,6 +972,9 @@ func (s Settings) Validate() error {
 		if _, err := officialtemplates.NormaliseBase(b); err != nil {
 			return fmt.Errorf("templates.base_image: %w", err)
 		}
+	}
+	if err := s.validateAgents(); err != nil {
+		return err
 	}
 	if err := s.Remote.TLS.validate(); err != nil {
 		return err

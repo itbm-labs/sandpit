@@ -866,11 +866,11 @@ func newTestEnv(t *testing.T, opts ...envOpt) *testEnv {
 	}
 	te.layout = writeTestLayout(t)
 	s := config.Defaults()
-	s.Agents = map[string]string{
-		"claude": "oci-layout:" + te.layout + ":claude",
-		"shell":  "oci-layout:" + te.layout + ":shell",
-		"codex":  "oci-layout:" + te.layout + ":codex",
-		"gemini": "oci-layout:" + te.layout + ":shell",
+	s.Agents = map[string]config.Agent{
+		"claude": {Template: "oci-layout:" + te.layout + ":claude"},
+		"shell":  {Template: "oci-layout:" + te.layout + ":shell"},
+		"codex":  {Template: "oci-layout:" + te.layout + ":codex"},
+		"gemini": {Template: "oci-layout:" + te.layout + ":shell"},
 	}
 	s.Resources = config.Resources{CPUs: 1, Memory: 512 << 20, Disk: 1 << 30}
 	te.settings = s

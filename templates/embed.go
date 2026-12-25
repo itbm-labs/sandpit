@@ -388,7 +388,14 @@ func IsCurrent(ref, base string) bool {
 	if !ok {
 		return false
 	}
-	want, err := RefFor(tmpl, base)
+	t, ok := Lookup(tmpl)
+	return ok && t.HasRef(ref, base)
+}
+
+// HasRef tells if ref is the name of the template t, with its version of
+// the agent, on the base image base.
+func (t Template) HasRef(ref, base string) bool {
+	want, err := t.Ref(base)
 	if err != nil {
 		return false
 	}

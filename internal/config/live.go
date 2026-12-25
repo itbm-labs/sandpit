@@ -21,8 +21,8 @@ import (
 //
 //   - At once. The daemon reads backend each time it makes a sandbox, and
 //     ssh_agent.socket each time it connects to the host SSH agent. It
-//     reads templates.base_image each time it makes a sandbox with the
-//     default template of an agent. It reads oauth.open_command each time
+//     reads agents and templates.base_image each time it makes a sandbox
+//     with the default template of an agent. It reads oauth.open_command each time
 //     it opens a login URL on the host. The registry mirror reads
 //     mirror.max_size and mirror.host_credentials each time it uses them.
 //     The MCP gateway reads mcp.call_timeout and mcp.max_result for each
@@ -43,8 +43,8 @@ import (
 //     remote.tls keys and drivers.plugins) only when it starts. The
 //     daemon log tells when a reload changes one of them.
 //
-// SetApprovals, SetDefaults and SetMCPGateway change the file and reload
-// it. They keep the comments and the other keys of the file.
+// SetApprovals, SetDefaults, SetMCPGateway and SetAgentVersion change the
+// file and reload it. They keep the comments and the other keys of the file.
 type Live struct {
 	path string
 	// wmu orders Reload and the Set methods: each holds it from

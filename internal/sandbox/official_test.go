@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +31,8 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/templates/agentlayer"
+	"github.com/itbm-labs/sandpit/internal/templates/agentversions"
+	"github.com/itbm-labs/sandpit/internal/templates/agentversions/versionstest"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -93,6 +96,8 @@ func (f *fakeLayers) count() int {
 type officialEnv struct {
 	*testEnv
 	layers *fakeLayers
+	// vendors has the versions of the agents.
+	vendors *versionstest.Registry
 	// base is the reference of the base image, and cur the name of the
 	// Kiro template on it.
 	base, cur string
@@ -102,8 +107,13 @@ type officialEnv struct {
 
 func newOfficialEnv(t *testing.T) *officialEnv {
 	t.Helper()
-	oe := &officialEnv{testEnv: newTestEnv(t), layers: &fakeLayers{}}
+	oe := &officialEnv{testEnv: newTestEnv(t), layers: &fakeLayers{}, vendors: versionstest.New(t)}
 	oe.mi.layers = oe.layers
+	oe.openVersions()
+	oe.mi.setAgentVersion = func(agent, version string) error {
+		oe.setAgent(agent, config.Agent{Version: version})
+		return nil
+	}
 	h := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if st := oe.down.Load(); st != 0 {
@@ -121,6 +131,21 @@ func newOfficialEnv(t *testing.T) *officialEnv {
 		t.Fatal(err)
 	}
 	return oe
+}
+
+// setAgent changes the settings of an agent. An operation can read the old
+// map at the same time.
+func (oe *officialEnv) setAgent(name string, a config.Agent) {
+	oe.setSettings(func(s *config.Settings) {
+		s.Agents = maps.Clone(s.Agents)
+		s.Agents[name] = a
+	})
+}
+
+// openVersions opens the record of the agent versions, as a start of the
+// daemon does.
+func (oe *officialEnv) openVersions() {
+	oe.mi.versions = agentversions.Open(oe.paths.AgentVersionsFile(), agentversions.NewSource(agentlayer.New(oe.vendors)), oe.mi.log)
 }
 
 // push pushes a base image with the label version.
@@ -315,7 +340,7 @@ func TestOfficialTemplateReuse(t *testing.T) {
 	const old = "sandpit.invalid/kiro:0123456789ab"
 	te.setSettings(func(s *config.Settings) {
 		s.Templates.BaseImage = "registry.example.com/sandpit/base:7"
-		s.Agents["kiro"] = old
+		s.Agents["kiro"] = config.Agent{Template: old}
 	})
 	again := te.create(CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "kiro-keep"})
 	if again.ID != first.ID || again.Template.Ref != cur {
@@ -353,7 +378,7 @@ func TestOfficialTemplateWorktree(t *testing.T) {
 	git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first")
 	wt := repo + ".worktrees/feature-k"
 	const old = "sandpit.invalid/kiro:0123456789ab"
-	te.setSettings(func(s *config.Settings) { s.Agents["kiro"] = old })
+	te.setSettings(func(s *config.Settings) { s.Agents["kiro"] = config.Agent{Template: old} })
 
 	_, err := te.m.Create(bg, CreateRequest{Agent: "kiro", Workspace: repo, Worktree: "feature-k"})
 	wantCode(t, err, CodeNotFound)
@@ -379,7 +404,7 @@ func TestOfficialTemplateWorktree(t *testing.T) {
 	}
 	// With an old name in the settings, the worktree and its sandbox stay
 	// usable.
-	te.setSettings(func(s *config.Settings) { s.Agents["kiro"] = old })
+	te.setSettings(func(s *config.Settings) { s.Agents["kiro"] = config.Agent{Template: old} })
 	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "kiro", Workspace: repo, Worktree: "feature-k"})); o.Sandbox.ID != first.ID {
 		t.Fatalf("no reuse for the worktree: %s, want %s", o.Sandbox.ID, first.ID)
 	}

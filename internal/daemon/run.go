@@ -508,6 +508,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// Kits that ask for more than their grant are a kit approval.
 		KitGrants: kitGrants,
 		AskKit:    d.appr.AskKit,
+		// An agent update writes the version into the settings file.
+		SetAgentVersion: d.live.SetAgentVersion,
 		// The limits of the organisation policy for each create and start.
 		Org: d.org.Constraints,
 	})

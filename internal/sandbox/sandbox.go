@@ -648,6 +648,8 @@ const (
 	OpRecreate = "sandbox.recreate"
 	// OpMCPLogin is an OAuth login on the host for an MCP server.
 	OpMCPLogin = "mcp.login"
+	// OpAgentUpdate makes the template with another version of an agent.
+	OpAgentUpdate = "agent.update"
 )
 
 // Operation is a long operation.
@@ -784,6 +786,9 @@ type Options struct {
 	// it only when approvals are on. With nil, such kits need a grant
 	// first.
 	AskKit KitAsker
+	// SetAgentVersion writes the setting agents.<name>.version
+	// (config.Live.SetAgentVersion). With nil, UpdateAgent gives an error.
+	SetAgentVersion func(agent, version string) error
 	// Org returns the limits of the organisation policy. The manager
 	// reads them at each create and at each start (see the package
 	// documentation). The kit code reads Constraints.KitAllowed and
@@ -1010,6 +1015,32 @@ type SaveRequest struct {
 // fails with CodeUnavailable when the disk has too little free space.
 func (m *Manager) SaveTemplate(ctx context.Context, req SaveRequest) (*Operation, error) {
 	return m.impl.saveTemplate(ctx, req)
+}
+
+// Agents returns the agents of this Sandpit version, with the version that
+// a new sandbox gets. With check, it first asks the vendor of each agent
+// for the newest version; a failed check is in AgentInfo.CheckError.
+func (m *Manager) Agents(ctx context.Context, check bool) []AgentInfo {
+	return m.impl.agentList(ctx, check)
+}
+
+// UpdateAgent starts an operation of the kind OpAgentUpdate, which gives
+// the new sandboxes of an agent another version of the agent: it makes the
+// template with this version, and then writes the setting
+// agents.<name>.version. The sandboxes that exist keep their template. Its
+// Target is the name of the agent, and Operation.Template is the template.
+//
+// version is a value of the setting: config.VersionPinned,
+// config.VersionLatest or a version number. An empty version is the newest
+// version, and the setting then stays config.VersionLatest, or gets the
+// number of this version. It never gives an older version.
+//
+// The error codes before the operation starts: CodeInvalid for an unknown
+// agent, an agent with no version and a bad version, CodeConflict for an
+// agent with a template in the settings, and CodeUnavailable with no
+// template store.
+func (m *Manager) UpdateAgent(ctx context.Context, name, version string) (*Operation, error) {
+	return m.impl.updateAgent(name, version)
 }
 
 // Templates returns the templates and their use.

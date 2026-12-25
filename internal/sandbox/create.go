@@ -69,6 +69,9 @@ type createPlan struct {
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
 	// tplRef is then empty until the kits are composed.
 	kits *kitRequest
+	// version is the version of the agent that the create asks the vendor
+	// for, or nil (agentversions.go). tplRef is then empty until the answer.
+	version *agentVersion
 	// move is the move import that makes the sandbox, or nil
 	// (move_import.go).
 	move *moveCreate
@@ -167,26 +170,29 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
 	tplRef := ""
+	var version *agentVersion
 	if mv != nil {
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
 		ref := req.Template
 		if ref == "" {
-			ref = s.Agents[ag.Name]
+			ref = s.Agents[ag.Name].Template
 		}
 		if ref == "" {
-			ref = ag.TemplateFor(s.BaseImage())
+			ref, version = m.agentTemplate(ag, s)
 		}
-		if ref == "" {
+		if ref == "" && version == nil {
 			return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
 		}
-		r, err := templates.NormaliseRef(ref)
-		if err != nil {
-			return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
-				"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+		if version == nil {
+			r, err := templates.NormaliseRef(ref)
+			if err != nil {
+				return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
+					"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+			}
+			tplRef = r
 		}
-		tplRef = r
 	}
 	extra, xerr := m.checkMounts(req.Mounts)
 	if xerr != nil {
@@ -262,7 +268,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, move: mv}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, version: version, move: mv}
 	// An official agent template that the daemon cannot make stops a new
 	// sandbox, not the reuse of an existing one.
 	var missing *Error
@@ -486,6 +492,16 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		cp      *composed
 		err     error
 	)
+	var warnings []string
+	if p.version != nil {
+		var warning string
+		if p.tplRef, warning, err = m.resolveVersion(ctx, e, p.version, progress); err != nil {
+			return fail(err)
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
 	if p.kits != nil {
 		// The composed image of the kits is the template.
 		if cp, err = m.composeKits(ctx, e, p.kits, false, nil, progress); err != nil {
@@ -526,9 +542,8 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if m.custom != nil {
 		creds.EnsureCustom(m.customFor(snap.Helper))
 	}
-	var warnings []string
 	if p.helper != nil {
-		warnings = m.helperWarnings(&p.helper.info)
+		warnings = append(warnings, m.helperWarnings(&p.helper.info)...)
 	}
 	for _, s := range skipped {
 		warnings = append(warnings, fmt.Sprintf("The template asks for the credential service %q, which this Sandpit version does not support.", s))
@@ -744,8 +759,12 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (*templates.Template, error) {
 	base := m.settings().BaseImage()
 	_, _, official := officialtemplates.ParseRef(ref)
-	if official && !officialtemplates.IsCurrent(ref, base) {
-		return nil, officialStale(ref)
+	var tp officialtemplates.Template
+	if official {
+		var ok bool
+		if tp, ok = m.officialTemplate(ref, base); !ok {
+			return nil, officialStale(ref)
+		}
 	}
 	cctx, done, ok := m.stopOnRemove(ctx, e)
 	if !ok {
@@ -757,7 +776,7 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 	var t *templates.Template
 	var err error
 	if official {
-		t, err = m.makeOfficial(pctx, ref, base, refresh, m.pullOptions(ctx, e), progress)
+		t, err = m.makeOfficial(pctx, tp, ref, base, refresh, m.pullOptions(ctx, e), progress)
 	} else {
 		t, err = m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
 	}

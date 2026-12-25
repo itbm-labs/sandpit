@@ -43,6 +43,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -56,6 +57,17 @@ const (
 	LabelAgentEnv      = "io.sandpit.agent.env"
 	LabelVersion       = "io.sandpit.template.version"
 )
+
+// AgentVersion returns the version of the agent from the labels of a
+// template. An image can have any text in its labels: a text that cannot be
+// a version gives an empty result.
+func AgentVersion(labels map[string]string) string {
+	v := labels[LabelAgentVersion]
+	if len(v) > 64 || strings.ContainsFunc(v, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return ""
+	}
+	return v
+}
 
 // ErrNotFound is returned for an unknown template.
 var ErrNotFound = errors.New("template not found")

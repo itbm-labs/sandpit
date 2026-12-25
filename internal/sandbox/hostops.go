@@ -24,9 +24,9 @@ import (
 // each change of state sends an operation event, and Close cancels it.
 //
 // CancelOperation cancels an operation that has not ended, when its kind
-// is in cancelKinds: all host kinds except OpRecreate. The context of the
-// operation then ends with the cause errOpCancelled. When the work returns an error, the operation ends
-// in the state failed, with the code CodeConflict and the message "the
+// is in cancelKinds: all host kinds except OpRecreate, and OpAgentUpdate.
+// The context of the operation then ends with the cause errOpCancelled.
+// When the work returns an error, the operation ends in the state failed, with the code CodeConflict and the message "the
 // operation was cancelled". When the work completes in spite of the
 // cancel, for example a login that saves its record at that moment, the
 // operation succeeds.
@@ -64,12 +64,13 @@ var cancelKinds = map[string]bool{
 	OpTemplateImport: true,
 	OpKitPull:        true,
 	OpMCPLogin:       true,
+	OpAgentUpdate:    true,
 }
 
 // cancelHint is the hint of the error for an operation that cannot be
 // cancelled.
 const cancelHint = "Only an OAuth login (secret.login or mcp.login), a template save (template.save), " +
-	"an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled."
+	"an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent update (agent.update) can be cancelled."
 
 // loginKinds are the kinds of the operations that SetOperationLogin
 // accepts.
@@ -101,9 +102,9 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 // CancelOperation cancels an operation that has not ended, and returns its
 // state. The operation ends soon after: see RunHostOp. Only an operation
 // of a kind of cancelKinds can be cancelled: OpSecretLogin, OpMCPLogin,
-// OpTemplateSave, OpSandboxImport, OpTemplateImport or OpKitPull. A
-// cancelled template save stops the export, and the template store
-// removes the part of the layer that it wrote.
+// OpTemplateSave, OpSandboxImport, OpTemplateImport, OpKitPull or
+// OpAgentUpdate. A cancelled template save stops the export, and the
+// template store removes the part of the layer that it wrote.
 //
 // The error codes: CodeNotFound for an unknown operation; CodeConflict for
 // an operation that has ended, and for an operation of another kind.

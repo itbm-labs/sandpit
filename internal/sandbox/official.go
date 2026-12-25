@@ -27,14 +27,33 @@ import (
 // the agent and needs no Docker. The daemon never pulls a reference with an
 // official name: the registry host of the name does not resolve.
 //
-// The daemon makes only the templates of its own version and of the base
-// image of the settings, because the name of a template is a hash of what
-// goes into it.
+// The name of a template is a hash of what goes into it. So the daemon
+// makes only the templates of its own version and of the base image of the
+// settings, with the pinned version of the agent or a version that this
+// computer used before (agentversions.go).
 
 // layerMaker writes the layer of an official agent template.
 // agentlayer.Maker implements it.
 type layerMaker interface {
 	Write(ctx context.Context, l *officialtemplates.Layer, w io.Writer, progress func(string)) error
+}
+
+// officialTemplate returns the official agent template with the name ref on
+// the base image base: the pinned one, or one of the record of the agent
+// versions. ok is false when the daemon cannot make a template with this
+// name.
+func (m *manager) officialTemplate(ref, base string) (_ officialtemplates.Template, ok bool) {
+	name, _, _ := officialtemplates.ParseRef(ref)
+	tp, ok := officialtemplates.Lookup(name)
+	if !ok {
+		return officialtemplates.Template{}, false
+	}
+	for _, t := range m.versions.All(tp) {
+		if t.HasRef(ref, base) {
+			return t, true
+		}
+	}
+	return officialtemplates.Template{}, false
 }
 
 // checkOfficial returns an error when ref is the name of an official agent
@@ -43,13 +62,11 @@ type layerMaker interface {
 // the base image of the settings. A reference that is not an official name
 // gives nil.
 func (m *manager) checkOfficial(ref, base string) *Error {
-	if _, _, ok := officialtemplates.ParseRef(ref); !ok || officialtemplates.IsCurrent(ref, base) {
+	if _, _, ok := officialtemplates.ParseRef(ref); !ok || m.hasTemplate(ref) {
 		return nil
 	}
-	if m.tpl != nil {
-		if _, err := m.tpl.Get(ref); err == nil {
-			return nil
-		}
+	if _, ok := m.officialTemplate(ref, base); ok {
+		return nil
 	}
 	return officialStale(ref)
 }
@@ -81,16 +98,20 @@ func officialStale(ref string) *Error {
 		"the official template %s is not on this host; the name is not the one of this Sandpit version and base image", cleanText(ref, 256))
 }
 
-// makeOfficial makes the official agent template ref on the base image base
-// and puts it into the template store. When the store has the template, it
-// returns it. With refresh, it looks for a new base image first. ref must
-// be a current name (officialtemplates.IsCurrent).
-func (m *manager) makeOfficial(ctx context.Context, ref, base string, refresh bool, opts templates.PullOptions, progress func(string)) (*templates.Template, error) {
-	name, _, _ := officialtemplates.ParseRef(ref)
-	tp, ok := officialtemplates.Lookup(name)
-	if !ok {
-		return nil, officialStale(ref)
+// hasTemplate tells if the template store has the template ref.
+func (m *manager) hasTemplate(ref string) bool {
+	if m.tpl == nil {
+		return false
 	}
+	_, err := m.tpl.Get(ref)
+	return err == nil
+}
+
+// makeOfficial makes the official agent template tp on the base image base
+// and puts it into the template store. When the store has the template, it
+// returns it. With refresh, it looks for a new base image first. ref is the
+// name of tp on base (officialTemplate).
+func (m *manager) makeOfficial(ctx context.Context, tp officialtemplates.Template, ref, base string, refresh bool, opts templates.PullOptions, progress func(string)) (*templates.Template, error) {
 	l, err := tp.Layer(officialtemplates.Platform{Arch: goruntime.GOARCH, AVX2: cpu.X86.HasAVX2})
 	if err != nil {
 		return nil, newError(CodeInternal, "", "cannot make the official template %s: %s", tp.Name, cleanText(err.Error(), maxErrText))
@@ -150,26 +171,41 @@ func officialError(tp officialtemplates.Template, base string, err error) error 
 		}
 		return e
 	}
-	hint := "Check the network, then try again: " + retry
+	hint := downloadHint(le, "try again: "+retry)
+	other := !isPinned(tp)
 	switch le.Reason {
-	case agentlayer.ReasonNetwork:
-		hint = fmt.Sprintf("Check that this computer can connect to %s. Behind a proxy, set HTTPS_PROXY for the daemon (see docs/troubleshooting.md). Then try again: %s", le.Host, retry)
-		var ce *tls.CertificateVerificationError
-		if errors.As(err, &ce) {
-			// Many company proxies make their own certificates. The daemon
-			// reads the trusted certificates only when it starts.
-			hint = "This computer does not trust the certificate of " + le.Host + ". When a proxy or a firewall in your network makes its own certificates, add its CA certificate to the trusted certificates of this computer. Start the daemon again, then try again: " + retry
-		}
 	case agentlayer.ReasonStatus:
 		if le.Status == http.StatusNotFound || le.Status == http.StatusGone {
 			hint = "The vendor does not have this version any more. Upgrade Sandpit."
+			if other {
+				hint = "The vendor does not have this version any more. Use another version: " + pinnedCommand(tp)
+			}
 		}
-	case agentlayer.ReasonRedirect:
-		hint = "Upgrade Sandpit. If you have the newest version, tell the Sandpit project about this error."
 	case agentlayer.ReasonChecksum:
 		hint = "A proxy or a filter in the network can change a download. Try again in another network: " + retry
 	case agentlayer.ReasonContent:
 		hint = "This is an error in Sandpit. Tell the Sandpit project about it."
+		if other {
+			hint = "This version of Sandpit cannot use this version of the agent. Upgrade Sandpit, or use the version that Sandpit was tested with: " + pinnedCommand(tp)
+		}
 	}
 	return newError(CodeUnavailable, hint, "cannot make the official template %s: %s", tp.Name, cleanText(le.Error(), maxErrText))
+}
+
+// downloadHint returns the hint for a failed download of a vendor. retry is
+// the text of the last step, for example "try again: sandpit run codex".
+func downloadHint(le *agentlayer.Error, retry string) string {
+	switch le.Reason {
+	case agentlayer.ReasonNetwork:
+		var ce *tls.CertificateVerificationError
+		if errors.As(le, &ce) {
+			// Many company proxies make their own certificates. The daemon
+			// reads the trusted certificates only when it starts.
+			return "This computer does not trust the certificate of " + le.Host + ". When a proxy or a firewall in your network makes its own certificates, add its CA certificate to the trusted certificates of this computer. Start the daemon again, then " + retry
+		}
+		return fmt.Sprintf("Check that this computer can connect to %s. Behind a proxy, set HTTPS_PROXY for the daemon (see docs/troubleshooting.md). Then %s", le.Host, retry)
+	case agentlayer.ReasonRedirect:
+		return "Upgrade Sandpit. If you have the newest version, tell the Sandpit project about this error."
+	}
+	return "Check the network, then " + retry
 }

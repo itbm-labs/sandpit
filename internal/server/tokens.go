@@ -711,8 +711,8 @@ func (s *server) reservedTemplate(norm string) bool {
 	}
 	st := s.opts.Settings.Get()
 	refs := []string{st.BaseImage()}
-	for _, ref := range st.Agents {
-		refs = append(refs, ref)
+	for _, a := range st.Agents {
+		refs = append(refs, a.Template)
 	}
 	for _, ref := range refs {
 		if n, err := templates.NormaliseRef(ref); err == nil && n == norm {

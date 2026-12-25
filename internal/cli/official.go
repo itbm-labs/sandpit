@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"os"
 	"path"
@@ -90,13 +89,13 @@ type daemonView struct {
 	noOfficial bool
 }
 
-// daemonView asks the daemon for its system information and for its
-// settings (getDaemonSettings): the base image of the templates and the
-// templates of the agents. The daemon can be on another computer, so the
-// CLI never reads the settings file of the daemon. The CLI reads the
-// template folder only for a local daemon (see sendBase). When the daemon
-// does not give its settings, the CLI uses the defaults and prints a
-// warning: the daemon then reports a template that does not exist.
+// daemonView asks the daemon for its system information and for the base
+// image of the templates in its settings (getDaemonSettings). The daemon
+// can be on another computer, so the CLI never reads the settings file of
+// the daemon. The CLI reads the template folder only for a local daemon
+// (see sendBase). When the daemon does not give its settings, the CLI uses
+// the defaults and prints a warning: the daemon then reports a template
+// that does not exist.
 func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 	v := daemonView{settings: config.Defaults(), arch: runtime.GOARCH}
 	if info, err := c.SystemInfo(ctx); err == nil {
@@ -121,9 +120,6 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 			return v
 		}
 		v.settings.Templates.BaseImage = b
-	}
-	if ds.Agents != nil {
-		v.settings.Agents = maps.Clone(*ds.Agents)
 	}
 	return v
 }

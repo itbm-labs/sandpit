@@ -977,3 +977,17 @@ func TestSplitLayoutTag(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentVersion(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "1.2.3": "1.2.3", "v1.2.3-rc.1+x": "v1.2.3-rc.1+x", "nightly": "nightly",
+		"1.2 3": "", "1.2.3\n": "", "\x1b[2J": "", "1.2.3\u202e": "", strings.Repeat("1", 65): "",
+	} {
+		if got := AgentVersion(map[string]string{LabelAgentVersion: in}); got != want {
+			t.Errorf("AgentVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := AgentVersion(nil); got != "" {
+		t.Errorf("no labels: %q", got)
+	}
+}
