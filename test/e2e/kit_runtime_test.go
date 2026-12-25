@@ -305,8 +305,12 @@ func TestKitLifecycle(t *testing.T) {
 	if err == nil {
 		t.Fatal("a failed startup hook did not stop the start")
 	}
-	if !strings.Contains(err.Error(), "exit code 3") || strings.Contains(err.Error(), secret) {
+	if !strings.Contains(err.Error(), "startup hook 1 of 1, ") || !strings.Contains(err.Error(), "exit code 3") || strings.Contains(err.Error(), secret) {
 		t.Errorf("start error: %v", err)
+	}
+	// The command of the hint shows the line of the guest agent for the hook.
+	if r := d.MustRun(t, "logs", failName, "--source", "helper"); !strings.Contains(r.Stdout, "kit startup hook 1: exit code 3 after ") || strings.Contains(r.Stdout, secret) {
+		t.Errorf("helper log:\n%s", r.Stdout)
 	}
 	if strings.Contains(d.Log(), secret) {
 		t.Error("the daemon log has the output of a hook")

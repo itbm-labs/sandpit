@@ -44,8 +44,8 @@ import (
 // Each step sends a kit.phase event (events.KitPhaseEvent) when it starts
 // and when it ends. A step that fails stops the sandbox, which gets the
 // error state. No event, error or log holds a hook output, an argument
-// value or a credential value: an error gives the kit reference, the
-// number of the hook and its exit code.
+// value or a credential value: an error gives the kit reference, the phase
+// and the number of the hook, and its exit code.
 
 // Time limits of the guest steps. A hook can also have its own limit,
 // which the guest agent applies.
@@ -387,14 +387,8 @@ func (m *manager) kitGuestPhases(ctx context.Context, e *entry, rt *runtime, kr 
 			return err
 		}
 		progress("starting the kits")
-		var hooks []guestproto.KitHook
-		for _, h := range cfg.Startup {
-			if !h.Background {
-				hooks = append(hooks, h)
-			}
-		}
 		return m.kitStep(sb, kits.PhaseRuntime, kitStepStart, func() error {
-			return m.kitGuestCall(ctx, rt, sb, guestproto.OpKitStart, hooks, kitStartTimeout)
+			return m.kitGuestCall(ctx, rt, sb, guestproto.OpKitStart, cfg.Startup, kitStartTimeout)
 		})
 	case len(cfg.Startup) > 0 || len(cfg.Files) > 0 || cfg.Dockerd != nil:
 		return kitGuestUnsupported(sb, kits.PhaseRuntime)
@@ -433,23 +427,32 @@ func kitGuestUnsupported(sb *Sandbox, phase string) *Error {
 }
 
 // kitGuestCall sends one kit operation to the guest and checks the hook
-// results. hooks are the hooks that can give a result, in their order. The
-// error gives the kit reference of the hook that failed, its number and
-// its exit code, but never its output or the error text of the guest.
+// results. hooks are the hooks of the step, in their order. The error gives
+// the kit reference of the hook that failed, its phase, its number and its
+// exit code, but never its output or the error text of the guest. The number
+// counts all the hooks of the step, as in the log of the guest agent.
 func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op string, hooks []guestproto.KitHook, timeout time.Duration) error {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// A background hook gives no result.
+	var results []int
+	for i, h := range hooks {
+		if !h.Background {
+			results = append(results, i)
+		}
+	}
 	// TimeoutMS makes the guest client wait for the answer for the time
 	// of the step. Without it, the stream of the call ends after the
 	// short call timeout of the client, while the hooks still run.
 	resp, err := rt.call(cctx, guestproto.Request{Op: op, TimeoutMS: int(timeout / time.Millisecond)})
-	if cerr := guestproto.CheckKitHookResults(resp.Kit, len(hooks)); cerr != nil {
+	if cerr := guestproto.CheckKitHookResults(resp.Kit, len(results)); cerr != nil {
 		return newError(CodeInternal, "", "sandbox %s: the guest gave results for %s that are not valid", sb.Name, op)
 	}
 	for i, r := range resp.Kit {
 		if r.Exit != 0 {
-			return newError(CodeInternal, "Sandpit does not show the output of a hook. To see it, run the command of the hook with sandpit exec in a sandbox without the kit. Then correct the kit or its arguments.",
-				"sandbox %s: hook %d of the kit %s ended with the exit code %d", sb.Name, i+1, cleanText(hooks[i].Kit, 512), r.Exit)
+			n := results[i]
+			return newError(CodeInternal, kitHookHint(sb.Name), "sandbox %s: %s hook %d of %d, from the kit %s, ended with the exit code %d",
+				sb.Name, kitHookPhase(op), n+1, len(hooks), cleanText(hooks[n].Kit, 512), r.Exit)
 		}
 	}
 	if err != nil {
@@ -474,6 +477,24 @@ func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op
 		return guestError(sb.Name, err)
 	}
 	return nil
+}
+
+// kitHookPhase returns the name of the hooks of the step op: install or
+// startup, as in the log of the guest agent.
+func kitHookPhase(op string) string {
+	if op == guestproto.OpKitInstall {
+		return "install"
+	}
+	return "startup"
+}
+
+// kitHookHint is the hint for a hook that failed. It tells how to find the
+// cause, because no error has the output of a hook. The log of the guest
+// agent has the start, the time limit and the exit code of each hook, and no
+// output.
+func kitHookHint(name string) string {
+	return "Sandpit does not show the output of a hook, because it can have credentials. To see the output, run the command of the hook with sandpit exec in a sandbox without the kit. " +
+		"To see if the hook started, and if it stopped at its time limit, run: sandpit logs " + name + " --source helper"
 }
 
 // kitUnfinished tells if the kit steps of the running sandbox e are perhaps

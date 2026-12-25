@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -781,9 +782,10 @@ func TestKitStepFailures(t *testing.T) {
 		}
 		var answer guestproto.Response
 		te.setKitGuest(sb.ID, func(string) guestproto.Response { return answer })
+		op := guestproto.OpKitInstall
 		call := func() *Error {
 			t.Helper()
-			err := te.mi.kitGuestCall(bg, rt, sb, guestproto.OpKitInstall, hooks, 5*time.Second)
+			err := te.mi.kitGuestCall(bg, rt, sb, op, hooks, 5*time.Second)
 			if err == nil {
 				return nil
 			}
@@ -801,7 +803,9 @@ func TestKitStepFailures(t *testing.T) {
 			t.Errorf("hooks that worked: %+v", xe)
 		}
 		answer = guestproto.Response{Error: private, Kit: []guestproto.KitHookResult{{Exit: 0, Output: []byte(private)}, {Exit: 7, Output: []byte(private)}}}
-		if xe := call(); xe == nil || !strings.Contains(xe.Message, "hook 2 of the kit example.com/kits/two:1") || !strings.Contains(xe.Message, "exit code 7") {
+		const failed = "sandbox hooks: %s hook %d of %d, from the kit example.com/kits/two:1"
+		if xe := call(); xe == nil || !strings.HasPrefix(xe.Message, fmt.Sprintf(failed, "install", 2, 2)) || !strings.HasSuffix(xe.Message, ", ended with the exit code 7") ||
+			!strings.HasSuffix(xe.Hint, "run: sandpit logs hooks --source helper") {
 			t.Errorf("failed hook: %+v", xe)
 		}
 		answer = guestproto.Response{OK: true, Kit: []guestproto.KitHookResult{{Exit: 0}, {Exit: 0}, {Exit: 0}}}
@@ -811,6 +815,14 @@ func TestKitStepFailures(t *testing.T) {
 		answer = guestproto.Response{Error: private}
 		if xe := call(); xe == nil || !strings.Contains(xe.Message, "could not run kit.install") {
 			t.Errorf("guest error: %+v", xe)
+		}
+		// A background hook gives no result, and the number of a startup hook
+		// counts it.
+		op = guestproto.OpKitStart
+		hooks = slices.Insert(hooks, 0, guestproto.KitHook{Kit: "example.com/kits/one:1", Argv: []string{"sleep", "9"}, Background: true})
+		answer = guestproto.Response{Error: private, Kit: []guestproto.KitHookResult{{Exit: 0}, {Exit: 124, Output: []byte(private)}}}
+		if xe := call(); xe == nil || !strings.HasPrefix(xe.Message, fmt.Sprintf(failed, "startup", 3, 3)) || !strings.HasSuffix(xe.Message, ", ended with the exit code 124") {
+			t.Errorf("failed startup hook: %+v", xe)
 		}
 	})
 }

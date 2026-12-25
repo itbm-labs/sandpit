@@ -109,6 +109,8 @@ Sandboxes and workspaces:
 - Saved templates and kits. Mixin kits also work on a built-in agent and on an
   agent file: `sandpit run claude --kit REF`. A kit can come from a commit of
   a Git repository, and `sandpit kit push` pushes and signs a kit.
+  When a hook of a kit fails, the error gives its phase, its number, its exit
+  code and the command that shows its log lines.
 - Skills for the agents of all sandboxes, or of one project: `sandpit skill
   add`. See [Skills](docs/skills.md).
 - A build cache for `sandpit template build` and `sandpit kit build`, and
