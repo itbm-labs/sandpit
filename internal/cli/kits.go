@@ -824,7 +824,7 @@ func printSandboxKit(w io.Writer, name string, sk *api.SandboxKit) {
 	} else {
 		t := newTable(w, "KIT", "PATH", "NAME", "TYPES")
 		for _, rec := range selected {
-			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(recTypes(rec, "members"), ", ")))
+			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(memberTypes(rec), ", ")))
 		}
 		_ = t.flush()
 	}
@@ -835,7 +835,7 @@ func printSandboxKit(w io.Writer, name string, sk *api.SandboxKit) {
 	} else {
 		t := newTable(w, "KIT", "PATH", "NAME", "TYPES", "REASON")
 		for _, rec := range skipped {
-			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(recTypes(rec, "members"), ", ")), kitCell(skipReason(rec)))
+			t.row(kitCell(recString(rec, "kit")), kitCell(recString(rec, "path")), kitCell(recString(rec, "name")), kitCell(strings.Join(memberTypes(rec), ", ")), kitCell(skipReason(rec)))
 		}
 		_ = t.flush()
 	}
@@ -864,6 +864,16 @@ func recTypes(rec map[string]any, key string) []string {
 		}
 	}
 	return out
+}
+
+// memberTypes returns the capability types of the members of a selection
+// record. An older daemon does not send the types: the function then
+// returns the paths of the members in the kit descriptor.
+func memberTypes(rec map[string]any) []string {
+	if t := recTypes(rec, "types"); len(t) > 0 {
+		return t
+	}
+	return recTypes(rec, "members")
 }
 
 // skipReason returns why a capability request was skipped: the types that

@@ -119,9 +119,24 @@ func TestCompose(t *testing.T) {
 	if len(c.Selections) != 2 {
 		t.Fatalf("Selections = %+v", c.Selections)
 	}
+	memberTypes := func(s Selection, rs []spec.SelectionRecord) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, s.MemberTypes(r)...)
+		}
+		slices.Sort(out)
+		return out
+	}
 	for _, s := range c.Selections {
 		switch s.Reference {
 		case agentRef:
+			// Each member has its type, also a member that is skipped.
+			if got := memberTypes(s, s.Selected); !slices.Equal(got, []string{"network-policy@2", "sbx@1"}) {
+				t.Errorf("types of the selected requests: %v", got)
+			}
+			if got := memberTypes(s, s.Skipped); !slices.Equal(got, []string{"kvm@1", "long-running@1", "port@1"}) {
+				t.Errorf("types of the skipped requests: %v", got)
+			}
 			if got := recordPaths(s.Selected); !slices.Equal(got, []string{"capabilities[0]", "capabilities[1]"}) {
 				t.Errorf("agent selected %v", got)
 			}

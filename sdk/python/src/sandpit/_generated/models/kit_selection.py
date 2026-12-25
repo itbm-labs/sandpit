@@ -18,11 +18,14 @@ T = TypeVar("T", bound="KitSelection")
 
 @_attrs_define
 class KitSelection:
-    """The selection record of the kit library. Its text comes from the kits, so it is untrusted.
+    """The selection record of the kit library. Its text comes from the
+    kits, so it is untrusted. In each record, `members` are the paths of
+    the requests in the kit descriptor, and `types` are the capability
+    types of these requests.
 
-    Attributes:
-        selected (list[KitSelectionSelectedItem] | Unset):
-        skipped (list[KitSelectionSkippedItem] | Unset):
+        Attributes:
+            selected (list[KitSelectionSelectedItem] | Unset):
+            skipped (list[KitSelectionSkippedItem] | Unset):
     """
 
     selected: list[KitSelectionSelectedItem] | Unset = UNSET

@@ -2124,7 +2124,10 @@ type KitRetainedVolume struct {
 	UsedBytes *int64 `json:"used_bytes,omitempty"`
 }
 
-// KitSelection The selection record of the kit library. Its text comes from the kits, so it is untrusted.
+// KitSelection The selection record of the kit library. Its text comes from the
+// kits, so it is untrusted. In each record, `members` are the paths of
+// the requests in the kit descriptor, and `types` are the capability
+// types of these requests.
 type KitSelection struct {
 	Selected *[]map[string]any `json:"selected,omitempty"`
 	Skipped  *[]map[string]any `json:"skipped,omitempty"`
@@ -3513,7 +3516,10 @@ type SandboxKit struct {
 	// name that the sandbox got again, with their data.
 	RetainedVolumes *[]KitRetainedVolume `json:"retained_volumes,omitempty"`
 
-	// Selection The selection record of the kit library. Its text comes from the kits, so it is untrusted.
+	// Selection The selection record of the kit library. Its text comes from the
+	// kits, so it is untrusted. In each record, `members` are the paths of
+	// the requests in the kit descriptor, and `types` are the capability
+	// types of these requests.
 	Selection *KitSelection `json:"selection,omitempty"`
 
 	// Surface The permission surface of the kits.
