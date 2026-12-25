@@ -741,8 +741,18 @@ offer_path() {
 	case $shell in
 	bash)
 		file=$HOME/.bashrc
-		# On macOS, a terminal starts a login shell, which reads this file.
-		[ "$os" != darwin ] || file=$HOME/.bash_profile
+		# On macOS, a terminal starts a login shell. It reads only the first
+		# of these files, so a new .bash_profile would hide the .profile of
+		# the user.
+		if [ "$os" = darwin ]; then
+			file=$HOME/.bash_profile
+			for f in .bash_profile .bash_login .profile; do
+				if [ -f "$HOME/$f" ]; then
+					file=$HOME/$f
+					break
+				fi
+			done
+		fi
 		;;
 	zsh) file=${ZDOTDIR:-$HOME}/.zshrc ;;
 	fish)

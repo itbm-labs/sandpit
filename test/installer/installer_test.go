@@ -1518,8 +1518,13 @@ func TestTerminal(t *testing.T) {
 		const pathQuestion, setupQuestion = "Add it in ", "Prepare this computer now?"
 		prefix := filepath.Join(h.home, "p")
 		rc := filepath.Join(h.home, ".bashrc")
+		newRC := rc // the file when the user has none
 		if runtime.GOOS == "darwin" {
-			rc = filepath.Join(h.home, ".bash_profile")
+			// bash does not read .profile when there is a .bash_profile.
+			newRC, rc = filepath.Join(h.home, ".bash_profile"), filepath.Join(h.home, ".profile")
+			if err := os.WriteFile(rc, []byte("export A=b\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		out, code := h.terminal([][2]string{{pathQuestion, "\n"}, {setupQuestion, "what\n"}, {"Type y for yes", "y\n"}, {"Setup question?", "blue\n"}},
 			"--prefix", prefix)
@@ -1545,9 +1550,9 @@ func TestTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, code = h.terminal([][2]string{{pathQuestion, "n\n"}, {setupQuestion, ctrlC}}, "--prefix", prefix)
-		h.check(out, code, 130, []string{"To add it, put this line", "Stopped."})
-		if _, err := os.Stat(rc); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s after no: %v", rc, err)
+		h.check(out, code, 130, []string{newRC + "? [Y/n]", "To add it, put this line", "Stopped."})
+		if _, err := os.Stat(newRC); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s after no: %v", newRC, err)
 		}
 		if v := h.version(prefix + "/bin/sandpit"); v != "0.1.0" {
 			t.Errorf("version %s", v)
