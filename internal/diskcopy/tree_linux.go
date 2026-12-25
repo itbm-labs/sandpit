@@ -214,7 +214,12 @@ func (c *treeCopy) dir(src, dst int, rel string, old *folder, depth int) (*folde
 	f := &folder{dev: uint64(st.Dev), ino: st.Ino}
 	names, err := readNames(c.ctx, src)
 	if err != nil {
-		return nil, pathError("read", rel, err)
+		if !c.live || depth == 0 || !gone(err) {
+			return nil, pathError("read", rel, err)
+		}
+		// The guest removed the folder after the copy opened it. The second
+		// pass removes the copy, or finds what is there then.
+		names = nil
 	}
 	if old != nil {
 		have := make(map[string]bool, len(names))
