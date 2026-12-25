@@ -413,7 +413,7 @@ the sandboxes that run. It works on up to 8 sandboxes at the same time.`,
 			a.working("Restarting", args)
 			return a.eachOperation(args, func(name string) (*api.Operation, error) {
 				return a.restartSandbox(cmd.Context(), c, name, t)
-			}, func(op *api.Operation) {
+			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
 			})

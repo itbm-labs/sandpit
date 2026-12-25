@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -285,6 +286,26 @@ func TestLastUsed(t *testing.T) {
 	}
 }
 
+// TestStopIsUse checks that the time of a stop survives the daemon, and that
+// a stop of a stopped sandbox is not a use.
+func TestStopIsUse(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Start: true})
+	e, _ := te.mi.lookup(sb.ID)
+	old := time.Now().Add(-72 * time.Hour)
+	te.mi.update(e, func(s *Sandbox) { s.LastUsedAt = old })
+	te.mustOp(te.m.Stop(bg, sb.ID, 0))
+	used := te.get(sb.ID).LastUsedAt
+	if time.Since(used) > time.Minute {
+		t.Fatalf("last use %v after a stop", used)
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, 0))
+	te.reopen()
+	if got := te.get(sb.ID).LastUsedAt; !got.Equal(used) {
+		t.Errorf("last use %v after a restart of the daemon, want %v", got, used)
+	}
+}
+
 // TestAutoRemove checks when the daemon removes a sandbox with AutoRemove,
 // and when it keeps it.
 func TestAutoRemove(t *testing.T) {
@@ -392,10 +413,61 @@ func TestAutoRemove(t *testing.T) {
 	if gone(sb) {
 		t.Fatal("the daemon removed a sandbox that crashed, after a restart of the daemon")
 	}
-	// The user stops it after the crash: now it goes.
+	// The user needs its files, so a stop does not remove it. After the next
+	// run, it goes.
+	op = te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	if gone(sb) || op.Sandbox == nil || !slices.ContainsFunc(op.Sandbox.Warnings, func(w string) bool { return strings.Contains(w, "sandpit rm stays") }) {
+		t.Fatalf("a stop of a stopped sandbox: %+v", op.Sandbox)
+	}
+	te.mustOp(te.m.Start(bg, sb.ID))
 	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
 	if !gone(sb) {
 		t.Error("the sandbox stays after a stop")
+	}
+}
+
+// A stop of a sandbox that does not run never removes it: the daemon kept
+// the sandbox because the user can need its files.
+func TestAutoRemoveStopped(t *testing.T) {
+	te := newTestEnv(t, withUseInterval)
+	fakeStats(te)
+	for _, tc := range []struct {
+		name  string
+		end   func(sb *Sandbox)
+		state State
+	}{
+		{"limit", func(sb *Sandbox) { te.drv.crashFor(sb.ID, StopReasonMemoryLimit) }, StateStopped},
+		{"crash", func(sb *Sandbox) { te.drv.crashFor(sb.ID, "") }, StateStopped},
+		{"disk", func(sb *Sandbox) { te.drv.setUsage(sb.ID, 2<<30) }, StateStopped},
+		{"error", func(sb *Sandbox) {
+			te.drv.mu.Lock()
+			te.drv.startErr = errors.New("no")
+			te.drv.mu.Unlock()
+			op, err := te.m.Restart(bg, sb.ID, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			te.wait(op)
+			te.drv.mu.Lock()
+			te.drv.startErr = nil
+			te.drv.mu.Unlock()
+		}, StateError},
+		{"never", nil, StateStopped},
+	} {
+		sb := te.create(CreateRequest{Name: tc.name, Agent: "shell", Workspace: workspaceDir(t, tc.name), Start: tc.end != nil, AutoRemove: true})
+		if tc.end != nil {
+			tc.end(sb)
+		}
+		eventually(t, tc.name+": the end of the sandbox", func() bool { return te.get(sb.ID).State == tc.state })
+		for _, timeout := range []time.Duration{time.Second, 0} {
+			op := te.mustOp(te.m.Stop(bg, sb.ID, timeout))
+			if op.Sandbox == nil || op.Sandbox.State != StateStopped || !slices.ContainsFunc(op.Sandbox.Warnings, func(w string) bool { return strings.Contains(w, "it did not run") }) {
+				t.Fatalf("%s: after a stop: %+v", tc.name, op.Sandbox)
+			}
+		}
+		if _, err := os.Stat(te.paths.SandboxDataDir(sb.ID)); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
 	}
 }
 

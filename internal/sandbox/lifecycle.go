@@ -616,25 +616,32 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
 		}
-		m.mu.Lock()
-		autoRemove := e.sb.AutoRemove
-		m.mu.Unlock()
+		sb, _ := m.snapshot(e)
+		// Only the end of a run removes a sandbox with AutoRemove. The
+		// daemon kept a sandbox that stopped before, so that the user can
+		// use its files.
+		ran := m.runs(ctx, e)
 		reviewed := false
-		if timeout > 0 || autoRemove {
+		if timeout > 0 || ran && sb.AutoRemove {
 			// A stop with a timeout of 0 kills the guest at once. But the
 			// daemon must know if it can remove the sandbox.
 			reviewed = m.reviewAtStop(ctx, e)
 		}
 		err := m.doStop(ctx, e, timeout)
 		var keep string
-		if err == nil {
-			m.touch(e)
+		switch {
+		case err != nil:
+		case ran:
+			// A stop is a use. The state file keeps its time.
+			m.update(e, func(s *Sandbox) { s.LastUsedAt = time.Now() })
 			var removed bool
 			if removed, keep, err = m.autoRemove(ctx, e, reviewed); removed {
 				return nil, nil, nil
 			}
+		case sb.AutoRemove:
+			keep = fmt.Sprintf("The daemon did not remove sandbox %[1]s, because it did not run. To remove it, run: sandpit rm %[1]s", sb.Name)
 		}
-		sb, _ := m.snapshot(e)
+		sb, _ = m.snapshot(e)
 		sb.PortStatus = m.portStatus(e)
 		if keep != "" {
 			sb.Warnings = append(sb.Warnings, keep)
@@ -645,6 +652,28 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		waitDone()
 	}
 	return op, err
+}
+
+// runs tells if the sandbox of e runs, starts or stops. The caller holds the
+// operation lock.
+func (m *manager) runs(ctx context.Context, e *entry) bool {
+	m.mu.Lock()
+	id, state, rt, drv := e.sb.ID, e.sb.State, e.rt, m.drivers[e.sb.Backend]
+	m.mu.Unlock()
+	switch state {
+	case StateRunning, StateStarting, StateStopping:
+		return true
+	}
+	return rt != nil || helperRuns(ctx, drv, id)
+}
+
+// helperRuns tells if the helper of the sandbox id runs. drv can be nil.
+func helperRuns(ctx context.Context, drv backend.Driver, id string) bool {
+	if drv == nil {
+		return false
+	}
+	st, err := drv.Status(ctx, id)
+	return err == nil && st.State == backend.StateRunning
 }
 
 // doStop stops a sandbox. The caller holds the operation lock.
@@ -665,13 +694,7 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 	rt := e.rt
 	m.mu.Unlock()
 	drv := m.drivers[sb.Backend]
-	running := rt != nil
-	if drv != nil {
-		if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
-			running = true
-		}
-	}
-	if !running {
+	if rt == nil && !helperRuns(ctx, drv, sb.ID) {
 		if sb.State != StateStopped || !sb.StartedAt.IsZero() || sb.KeepRunning {
 			m.update(e, func(s *Sandbox) {
 				if s.State != StateStopped {

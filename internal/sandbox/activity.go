@@ -32,14 +32,15 @@ import (
 // When the idle time reaches Sandbox.IdleTimeout, the manager stops the
 // sandbox with StopReasonIdleTimeout.
 //
-// The manager removes a sandbox with Sandbox.AutoRemove after a stop of a
-// user, after an idle stop, and when its agent ended and nobody uses the
+// The manager removes a sandbox with Sandbox.AutoRemove when a user stops its
+// run, after an idle stop, and when its agent ended and nobody uses the
 // sandbox: no client is connected, and the sandbox did not work for a
 // useInterval. In review mode, it first counts the changes that the user did not
 // apply. When there are changes, or when it cannot count them, the sandbox
 // stays, and the user gets a warning. The sandbox also stays when it ended
 // with an error or at a limit, or because the computer stopped: the user can
-// need its files then.
+// need its files then. A later stop does not remove it, because it does not
+// run.
 
 const (
 	// defaultUseInterval is the time between two measurements of the use.
@@ -73,13 +74,6 @@ func (m *manager) use(e *entry) (done func()) {
 		e.sb.LastUsedAt = time.Now()
 		m.mu.Unlock()
 	})
-}
-
-// touch tells that somebody or the agent used the sandbox of e now.
-func (m *manager) touch(e *entry) {
-	m.mu.Lock()
-	e.sb.LastUsedAt = time.Now()
-	m.mu.Unlock()
 }
 
 // useConn is a connection of a client to a sandbox that counts as use until

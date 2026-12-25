@@ -61,7 +61,7 @@ func eachParallel[T any](a *app, names []string, fn func(name string) (T, error)
 // eachOperation is eachParallel for operations. It prints each name when
 // its operation is done, or with --format json the operations of all the
 // names.
-func (a *app) eachOperation(names []string, fn func(name string) (*api.Operation, error), done func(op *api.Operation)) error {
+func (a *app) eachOperation(names []string, fn func(name string) (*api.Operation, error), done func(name string, op *api.Operation)) error {
 	ops := []api.Operation{}
 	err := eachParallel(a, names, fn, func(name string, op *api.Operation) {
 		ops = append(ops, *op)
@@ -69,7 +69,7 @@ func (a *app) eachOperation(names []string, fn func(name string) (*api.Operation
 			fmt.Fprintln(a.out, clean(name))
 		}
 		if done != nil {
-			done(op)
+			done(name, op)
 		}
 	})
 	if a.jsonOut() {

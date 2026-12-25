@@ -1392,7 +1392,7 @@ starts too. Use sandpit attach NAME to connect to it.`,
 					return nil, err
 				}
 				return a.waitOp(cmd.Context(), c, op.Id, "start "+name)
-			}, func(op *api.Operation) {
+			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
 			})
@@ -1415,9 +1415,9 @@ stay. Each program gets SIGTERM and the time of --timeout to end. A program
 with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
 programs get no time.
 
-The daemon also removes a sandbox that has --rm (see sandpit create). When
-the sandbox has changes of review mode that are not applied, it stays, and
-stop tells why.
+Stop also removes a running sandbox that has --rm (see sandpit create) and
+its disk. When the sandbox has changes of review mode that are not applied,
+it stays, and stop tells why. A sandbox that does not run also stays.
 
 Stop works on up to 8 sandboxes at the same time.`,
 		Args:              all.args,
@@ -1445,7 +1445,13 @@ Stop works on up to 8 sandboxes at the same time.`,
 					return nil, err
 				}
 				return a.waitOp(cmd.Context(), c, op.Id, "stop "+name)
-			}, func(op *api.Operation) { a.keptWarnings(op.Sandbox) })
+			}, func(name string, op *api.Operation) {
+				if op.Sandbox == nil {
+					a.infof("Removed sandbox %s and its disk, because it has --rm.", clean(name))
+					return
+				}
+				a.keptWarnings(op.Sandbox)
+			})
 		},
 	}
 	registerStopTimeout(cmd, &timeout)
