@@ -46,7 +46,7 @@ var wantScopes = map[string][]string{
 		"connectSandboxDisplay",
 	},
 	"admin": {
-		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret",
+		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret", "verifySecret",
 		"startSecretLogin", "submitOperationCode", "answerApproval", "clearMirror",
 		"updateDaemonSettings", "shutdownDaemon", "reloadDaemon",
 		"putKitGrant", "deleteKitGrant", "listTokens", "createToken", "deleteToken", "createTLSClient",

@@ -328,9 +328,9 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
-and `start` (default `true`). If a sandbox for the same workspace, agent
-and mode exists, the operation returns it.
+`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`,
+`accounts` and `start` (default `true`). If a sandbox for the same
+workspace, agent and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
   `docker-agent` or `shell`.
@@ -375,6 +375,11 @@ and mode exists, the operation returns it.
   sandbox is made. A request with other `ssh_agent` settings for an
   existing sandbox gives `409 conflict`. See
   [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+- `accounts` gives the name of an account for a service, for example
+  `{"github": "work"}`. The sandbox then uses the secret of the scope
+  `account_work` for `github`, and never the global secret. The secret must
+  exist. The accounts are fixed when the sandbox is made. See
+  [Accounts](credentials.md#accounts).
 - An official agent template that the host does not have gives
   `404 not_found` with a hint. The daemon does not build templates: the CLI
   builds them. See [Agent templates on first use](templates.md#agent-templates-on-first-use).
@@ -431,6 +436,7 @@ A sandbox object has these fields, and others:
 | `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). |
 | `ssh_agent` | `{"enabled": false}` with no forwarding. Else `enabled`, `keys` and `confirm`. |
 | `services` | The credential services with a placeholder in the sandbox. |
+| `accounts` | The name of the account of each service that does not use the global secret. |
 | `mode` | `direct`, `mountless`, `clone` or `review`. |
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
@@ -788,7 +794,8 @@ $ curl --unix-socket "$SOCK" -X POST \
 The result has the `decision` (`allow`, `deny` or `ask`), the `rule_id` and
 the `reason`. `intercept` is true when the gateway decrypts TLS for the host.
 With no `sandbox`, `intercept` counts the global custom secrets. `org` is
-true when a rule of the organisation policy made the decision.
+true when a rule of the organisation policy made the decision. When
+`credentials.only_injected` applies to the host, `reason` tells this.
 
 Each rule has a `source`: `user`, `preset`, `template`, `approval`, `org`,
 `env` or `kit`.
@@ -847,7 +854,10 @@ No endpoint returns a secret value.
 | --- | --- |
 | List the names and scopes | `GET /v1/secrets` |
 | Set a secret | `PUT /v1/secrets/{scope}/{name}` with `{"value": "..."}` |
-| Make or replace a custom secret | `PUT /v1/secrets/{scope}/{name}` with `{"value": "...", "custom": {"host": "api.stripe.com", "env": ["STRIPE_API_KEY"], "prefix": "sk_test_"}}` |
+| Make or replace a custom secret | `PUT /v1/secrets/{scope}/{name}` with `{"value": "...", "custom": {"hosts": ["api.stripe.com"], "env": ["STRIPE_API_KEY"], "prefix": "sk_test_"}}` |
+| Change a custom secret and keep its value | `PUT /v1/secrets/{scope}/{name}` with `{"value": "", "keep_value": true, "custom": {"places": ["header", "body"]}}` |
+| Check a value and change nothing | `PUT /v1/secrets/{scope}/{name}?dry_run=true` |
+| Ask the server of a service if it accepts the secret | `POST /v1/secrets/{scope}/{name}/verify` |
 | Remove a secret | `DELETE /v1/secrets/{scope}/{name}` |
 | Get the value of a secret from a credential helper | `PUT /v1/secrets/{scope}/{name}/helper` with `{"helper": "vault", "key": "...", "cache_seconds": 300}` |
 | List the credential helpers | `GET /v1/secret-helpers` |
@@ -857,11 +867,24 @@ No endpoint returns a secret value.
 | Cancel a login | `DELETE /v1/operations/{id}` |
 | List the built-in services | `GET /v1/services` |
 
-The scope is `global` or a sandbox name. The name is a service name, for
-example `anthropic`, or the name of a custom secret.
+The scope is `global`, a sandbox name, or `account_<name>` for an
+[account](credentials.md#accounts), for example `account_work`. The name is
+a service name, for example `anthropic`, or the name of a custom secret.
 
 - `GET /v1/secrets` gives the `kind` of each secret (`service` or
-  `custom`), its `hosts`, its guest variables (`env`) and its `store`.
+  `custom`), its `hosts`, its guest variables (`env`) and its `store`. A
+  custom secret also has `places`.
+- `status` tells if a secret works. It is absent when the daemon knows
+  nothing about the value. The daemon keeps it only in memory. Its `state`
+  is one of these:
+  - `ok`: the credential helper gave the value, or a server accepted the
+    value in a check.
+  - `rejected`: a server refused the value. `host`, `http_status` and
+    `sandbox` tell where.
+  - `helper_failed`: the credential helper did not give the value.
+
+  `message` tells what happened, and `hint` tells what to do. The `host`
+  can come from a sandbox. Do not trust it.
 - `store` is `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on
   Windows. See [Secret store](credentials.md#secret-store). For a secret
   that a credential helper gives, `store` is `helper:<name>`, and `helper`
@@ -882,12 +905,32 @@ example `anthropic`, or the name of a custom secret.
 - A `DELETE` of a secret of an `openai` OAuth login also revokes the tokens
   at the provider, for at most 15 seconds. When the revoke fails, the
   daemon still removes the secret. The other providers get no revoke.
-- For a custom secret, `custom.host` is one host name or IP address, with
-  an optional `:port`, and no `*` or `**`. `env` and `prefix` are
-  optional. The value must have at least 8 bytes. See
-  [Custom secrets](credentials.md#custom-secrets).
+- For a custom secret, `custom.hosts` has 1 to 32 hosts. A host is a host
+  name or an IP address, with an optional `:port`. A name can start with
+  `*.` or `**.`. See
+  [Hosts with a wildcard](credentials.md#hosts-with-a-wildcard). An older
+  client sends one name in `custom.host`. The daemon still accepts it.
+- `custom.places` tells where in a request the value can go: `header`,
+  `query` and `body`. The default is only `header`. See
+  [Places of a custom secret](credentials.md#places-of-a-custom-secret).
+- `env` and `prefix` are optional. The value must have at least 8 bytes.
+  See [Custom secrets](credentials.md#custom-secrets).
 - A `PUT` to the name of a custom secret with no `custom` changes only the
   value.
+- With `keep_value`, a `PUT` changes only the definition. Send an empty
+  `value`. A field that `custom` does not have stays as it is. A new host
+  gets the value that the secret has.
+- With `dry_run=true`, a `PUT` checks the scope, the name, `custom` and the
+  value, and changes nothing. An older daemon ignores the parameter and
+  stores the value. So first send a `dry_run` with an empty value. Send the
+  value only when that request gives no error.
+- The answer of a `PUT` has `warnings` when the value does not look like a
+  value of the service. The daemon stores the value also with a warning.
+- `POST /v1/secrets/{scope}/{name}/verify` sends one request with the value
+  to the server of the service. The request costs nothing. `result` is
+  `accepted`, `refused` or `unknown`. A service with no such request, an
+  OAuth login and a custom secret give `501 not_implemented`. See
+  [Check a secret](credentials.md#check-a-secret).
 - When the custom secret does not exist, a `PUT` with no `custom` stores a
   kit secret if a kit credential uses the name. In the scope of a sandbox,
   the kit credential must belong to that sandbox. In the global scope, it
@@ -900,7 +943,10 @@ example `anthropic`, or the name of a custom secret.
 - `PUT /v1/secrets/{scope}/{name}/helper` makes a helper secret. The daemon
   runs the program `sandpit-credential-<helper>` with `key` when it needs
   the value. It keeps the value in memory for `cache_seconds`; 0 means the
-  setting `credential_helpers.cache_ttl`. A later `PUT` of a value to the
+  setting `credential_helpers.cache_ttl`. The daemon runs the helper one
+  time before it answers. When the helper fails, the daemon keeps the
+  link, and `status` has the state `helper_failed` and the error of the
+  helper. A later `PUT` of a value to the
   same secret gives `409 conflict`: remove the secret first. See
   [Credential helpers](credentials.md#credential-helpers).
 - `GET /v1/secret-helpers` lists the helpers that the daemon finds, with
@@ -1527,6 +1573,8 @@ These are the alert kinds:
 | `driver-plugin` | A driver plug-in stopped or failed its health check. |
 | `auth-blocked` | The daemon blocks a source after 20 failed authentications in one minute. |
 | `credential-rate` | A credential binding of a sandbox is over its rate limit. See [Rate limits](credentials.md#rate-limits). |
+| `credential-rejected` | A server refused a credential that Sandpit wrote into a request. See [When a server refuses a secret](credentials.md#when-a-server-refuses-a-secret). |
+| `own-credential` | A sandbox used a credential that is not from the secret store, and `credentials.only_injected` is on. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). |
 
 No event has a token, an authorisation code, a PKCE verifier, the state
 value of a login or the content of a file. The `operation` events of a

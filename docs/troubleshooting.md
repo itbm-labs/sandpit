@@ -566,14 +566,17 @@ of this file.
 
 ## The agent says that its API key is not valid
 
-1. Check that the secret exists:
+1. Check that the secret exists, and read its state:
 
    ```console
    $ sandpit secret ls
    ```
 
 2. Set the secret if it is missing, for example with
-   `sandpit secret set anthropic`.
+   `sandpit secret set anthropic`. If the state is `rejected`, the server
+   refused the value. Make a new key at the service, and set the secret
+   again. To check a value, use `sandpit secret verify anthropic`. See
+   [Check a secret](credentials.md#check-a-secret).
 3. Restart the sandbox. A sandbox gets the placeholder of a new service
    only at start:
 
@@ -594,6 +597,24 @@ of this file.
 The key in the sandbox is always a placeholder, for example
 `sk-ant-sandpit-...`. This is correct. The gateway writes the real key into
 each request to the host of the service.
+
+## The gateway refuses a key that I gave to the sandbox
+
+The block page has the rule `builtin:only-injected`, or a request has no key
+and the server answers 401. The setting `credentials.only_injected` is on.
+Then the model APIs and the code hosts take only the credentials that
+Sandpit writes.
+
+- To use your own key, put it in the secret store. For example, run
+  `sandpit secret set openai`. Then remove the key from the sandbox.
+- To let the sandboxes use other keys with one host, add the host to
+  `credentials.own_key_hosts`:
+
+  ```console
+  $ sandpit settings set credentials.own_key_hosts api.example.com
+  ```
+
+See [Keys that are not yours](network-policy.md#keys-that-are-not-yours).
 
 ## An OAuth login needs a new login
 
@@ -672,20 +693,25 @@ needs an approval. With approvals off, it does not open. See
 The server gets the placeholder, for example `sandpit-cs-...`, and not the
 value.
 
-1. Check the definition. `sandpit secret ls` shows the host and the guest
-   variables of each custom secret:
+1. Check the definition. `sandpit secret ls` shows the hosts, the places
+   and the guest variables of each custom secret:
 
    ```console
    $ sandpit secret ls
    ```
 
-2. Make sure that the program sends the request over HTTPS to exactly that
-   host. The gateway replaces the placeholder only there. A placeholder in
-   a plain HTTP request, or in a request to another host, is misuse, and
-   the gateway blocks the request.
-3. Make sure that the placeholder is in a header value, in the query or in
-   the body. The gateway does not change the URL path, the header names or
-   a compressed body.
+2. Make sure that the program sends the request over HTTPS to a host of
+   the secret. The gateway replaces the placeholder only there. A
+   placeholder in a plain HTTP request, or in a request to another host, is
+   misuse, and the gateway blocks the request.
+3. Make sure that the placeholder is in a place of the secret. By default,
+   this is only a header value. When the program sends the key in the query
+   or in the body, the gateway blocks the request with the rule
+   `builtin:credential-place`. To add the place, use for example
+   `sandpit secret set-custom stripe --in header,query --keep-value`. The
+   gateway does not change the URL path, the header names or a compressed
+   body. See
+   [Places of a custom secret](credentials.md#places-of-a-custom-secret).
 4. Restart the sandbox after a new custom secret, new variables or a new
    prefix. A sandbox gets the variables and the placeholder at start:
 
@@ -1220,9 +1246,10 @@ the error and the start of the error output of the helper. See
 | "the helper program is not safe to run" | Make the program and its folder belong to the user of the daemon or to root. Remove the write access of the group and of other users, for example with `chmod go-w`. |
 | "the helper failed" | Run the helper by hand to find the problem. |
 
-While a helper fails, the sandbox gets `502 Bad Gateway` for its requests
-that the gateway decrypts. The daemon sends the alert `credential-helper`
-at most once each 5 minutes for each secret.
+While a helper fails, the sandbox gets `502 Bad Gateway` for its requests to
+the hosts of the secret. The requests to other hosts go as before.
+`sandpit secret ls` and `sandpit doctor` show the state. The daemon sends
+the alert `credential-helper` at most once each 5 minutes for each secret.
 
 ## A driver plug-in does not run
 

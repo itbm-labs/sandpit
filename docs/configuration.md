@@ -668,7 +668,7 @@ read the XDG variables there.
 | `<config>/ca.pem` | The public certificate of the Sandpit CA. The private key stays in the secret store. |
 | `<config>/secrets.json` | The file fallback of the secret store, mode 0600. |
 | `<config>/secrets-index.json` | The names and scopes of the secrets, with no values. |
-| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
+| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the hosts, the places, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
 | `<config>/env-trust.json` | The environment files (`sandpit.yaml`) that you trust: the absolute path and the SHA-256 digest of each file. Mode 0600. |
 | `<config>/desktop.yaml` | The settings of the desktop app. The daemon does not read this file. See [The settings of the desktop app](#the-settings-of-the-desktop-app). |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |

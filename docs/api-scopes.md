@@ -90,6 +90,7 @@ port on a loopback address only.
 | `putSecret` | PUT | `/v1/secrets/{scope}/{name}` | `admin` |
 | `putSecretHelper` | PUT | `/v1/secrets/{scope}/{name}/helper` | `admin` |
 | `startSecretLogin` | POST | `/v1/secrets/{scope}/{name}/login` | `admin` |
+| `verifySecret` | POST | `/v1/secrets/{scope}/{name}/verify` | `admin` |
 | `listServices` | GET | `/v1/services` | `read` |
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |

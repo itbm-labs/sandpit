@@ -82,6 +82,10 @@ mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
 
+With --account, the sandbox uses the secrets of an account and never the
+global secrets of these services. Make the account with "sandpit secret set
+SERVICE --account NAME".
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -103,6 +107,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account). |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -332,6 +337,11 @@ With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
 
+With --account, the sandbox uses the secrets of an account, for example the
+keys for your work, and never the global secrets of these services. Make the
+account with "sandpit secret set SERVICE --account NAME". The accounts are
+fixed when run makes the sandbox.
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -342,6 +352,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account). |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
@@ -381,6 +392,7 @@ $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
+$ sandpit run claude --account work
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
 
@@ -1346,6 +1358,11 @@ host that reads a password manager or a secret manager. The value stays in
 that manager. Set such a secret with "sandpit secret set NAME --helper
 HELPER --key KEY". List the helpers with "sandpit secret helpers ls".
 
+A secret is for all sandboxes (the global scope), for one sandbox
+(--sandbox), or for an account (--account). An account has another secret
+for a service, for example a key for your work. Only the sandboxes that you
+make with --account use it.
+
 ### sandpit secret helpers
 
 List the credential helpers and their keys.
@@ -1407,12 +1424,69 @@ version. The VERSION column shows "-" when the helper gives no version,
 when the verb fails, or when the daemon does not run the program because it
 is not safe. The daemon log tells why.
 
+### sandpit secret import
+
+Find the keys on this computer and store them as secrets.
+
+```text
+sandpit secret import [SERVICE]... [--env-file FILE]... [--sandbox NAME | --account NAME] [--force] [--dry-run] [--yes] [flags]
+```
+
+Import looks for the keys of the built-in services on this computer and
+stores them as secrets. It looks in this order:
+
+  - in each .env file that you give with --env-file
+  - in the environment of this command
+  - for github, in the login of the GitHub CLI ("gh auth token")
+
+Import never looks for .env files by itself. The first value that it finds for
+a service counts. With SERVICE names, import looks only for these services.
+
+Import first shows a table: the services, where the values come from, and
+what it will do. It never shows a value. Then it asks before it stores the
+values. With --yes, it does not ask. With --dry-run, it only shows the table.
+
+A secret that exists in the scope stays as it is. To replace it, give
+--force. Import never replaces a secret that gets its value from a credential
+helper. It also skips a value that is a placeholder, and a value that uses
+another variable or a command.
+
+Import only a file that you trust. An agent can change a .env file in its
+workspace. A key of another person in this file sends your requests to the
+account of this person.
+
+The token of the GitHub CLI can do most of what you can do on GitHub. A
+fine-grained token with few permissions is safer.
+
+The organisation policy can turn import off (secrets.import_env: off).
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
+| `--dry-run` | Show what import finds, and store nothing. |
+| `--env-file STRING` | Look in the .env file FILE too (repeatable). |
+| `--force` | Replace the secrets that exist. |
+| `--no-env` | Do not look in the environment. |
+| `--no-gh` | Do not ask the GitHub CLI for its token. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `-y, --yes` | Store the values with no question. |
+
+Examples:
+
+```console
+$ sandpit secret import
+$ sandpit secret import github anthropic --dry-run
+$ sandpit secret import --env-file ~/work/.env --account work --yes
+```
+
 ### sandpit secret import-env
 
 Copy an environment variable of this shell into the secret store.
 
 ```text
-sandpit secret import-env VAR [--service SERVICE] [--sandbox NAME] [flags]
+sandpit secret import-env VAR [--service SERVICE] [--sandbox NAME | --account NAME] [flags]
 ```
 
 Import-env reads the variable VAR from the environment of this command, one
@@ -1424,12 +1498,15 @@ For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
 AWS_SESSION_TOKEN is optional.
 
+To find and import many secrets at a time, use "sandpit secret import".
+
 The organisation policy can turn import-env off (secrets.import_env: off).
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--service STRING` | The service of the secret (default: the service that uses VAR). |
 
@@ -1446,7 +1523,7 @@ $ sandpit secret import-env AWS_ACCESS_KEY_ID
 Log in to a service with OAuth on the host.
 
 ```text
-sandpit secret login SERVICE [--sandbox NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m] [flags]
+sandpit secret login SERVICE [--sandbox NAME | --account NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m] [flags]
 ```
 
 Login runs an OAuth login of a service on the host, for example with your
@@ -1474,8 +1551,9 @@ computer. With --no-browser, login shows the URL and does not open it.
 On a remote host (--host), the browser method does not work, and the
 default is the manual or the device method. The tokens stay on the server.
 
-The scope is global, or one sandbox with --sandbox. A login replaces the
-secret of the service in that scope, also an API key. Running sandboxes
+The scope is global, one sandbox with --sandbox, or an account with
+--account. A login replaces the secret of the service in that scope, also an
+API key. Running sandboxes
 that use the login get its agent files at once. Other sandboxes get them at
 their next start.
 
@@ -1489,6 +1567,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--method STRING` | The method: browser, manual or device (default: browser, or the method that needs no browser on this computer). |
 | `--no-browser` | Show the URL, and do not open a browser. |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
@@ -1525,12 +1604,25 @@ failed: log in again with "sandpit secret login".
 For a secret that gets its value from a credential helper, the STORE
 column shows helper:HELPER. Ls does not run the helper.
 
+The STATE column shows what the daemon knows about the value since its
+start:
+
+  - ok: the server of the service accepted the value in a check, or the
+    credential helper gave the value.
+  - refused: a server refused the value with HTTP 401 or 403.
+  - helper failed: the credential helper did not give the value.
+  - login needed: the refresh of the OAuth login failed.
+  - "-": the daemon does not know.
+
+For each secret that does not work, ls tells on stderr what to do. To check a
+secret now, use "sandpit secret verify".
+
 ### sandpit secret rm
 
 Remove secrets.
 
 ```text
-sandpit secret rm NAME... [--sandbox NAME] [flags]
+sandpit secret rm NAME... [--sandbox NAME | --account NAME] [flags]
 ```
 
 Aliases: `remove`.
@@ -1550,6 +1642,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 
 ### sandpit secret services
@@ -1560,11 +1653,11 @@ List the built-in credential services.
 sandpit secret services
 ```
 
-Services lists the built-in credential services of the daemon. The PHASE
-column shows the phase of the Sandpit plan that added each service. The
-AVAILABLE column shows "yes" for a service that you can use now. It shows
-"later" for a service that the daemon does not support. Only a later
-version of Sandpit can use that service. You cannot set a secret for it.
+Services lists the built-in credential services of the daemon. The SET
+column shows the scopes that have a secret for the service: global, the name
+of a sandbox, or the name of an account. It shows "not available" for a
+service that this daemon does not support. A later version of Sandpit can
+support it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
@@ -1575,7 +1668,7 @@ a token.
 Set the secret of a service.
 
 ```text
-sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]] [flags]
+sandpit secret set SERVICE [--sandbox NAME | --account NAME] [--verify] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
 Set stores the secret of a built-in service, for example anthropic, in the
@@ -1588,6 +1681,15 @@ server.
 
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
+
+With --account NAME, the secret is for the account NAME. Only a sandbox that
+you make with "sandpit run --account NAME" uses it. This sandbox does not
+use the global secret of the service.
+
+Set warns when the value does not look like a value of the service. With
+--verify, the daemon then asks the server of the service if it accepts the
+value. Set returns exit code 1 when the server refuses it. The secret stays
+set.
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
@@ -1612,14 +1714,17 @@ sandpit-credential-HELPER on the host when a sandbox needs the value. The
 daemon removes the value that its store has for the secret. The daemon
 keeps the value of the helper in memory for the time of --cache. The
 default is the setting credential_helpers.cache_ttl (5 minutes). The time
-is 0, or from 10s to 24h. --helper also works for a custom secret that
-exists. List the helpers with "sandpit secret helpers ls", and the keys of
-a helper with "sandpit secret helpers keys HELPER".
+is 0, or from 10s to 24h. Set runs the helper one time. When the helper
+fails, set shows its error and returns exit code 1, and the secret stays
+set. --helper also works for a custom secret that exists. List the helpers
+with "sandpit secret helpers ls", and the keys of a helper with "sandpit
+secret helpers keys HELPER".
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
 | `--from-file STRING` | Read the value from FILE on this computer. |
 | `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
@@ -1627,12 +1732,14 @@ Options:
 | `--oauth` | Run an OAuth login on the host in place of a value (see: sandpit secret login). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
+| `--verify` | Ask the service if it accepts the value. |
 
 Examples:
 
 ```console
 $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
+$ sandpit secret set github --account work --verify
 $ sandpit secret set openai --oauth
 $ pass show openai | sandpit secret set openai --value-stdin
 $ sandpit secret set github --from-file ~/.config/tokens/github
@@ -1642,15 +1749,15 @@ $ aws configure export-credentials --format process | sandpit secret set aws --v
 
 ### sandpit secret set-custom
 
-Set a custom secret for one host.
+Set a custom secret for one or more hosts.
 
 ```text
-sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE | --helper HELPER --key KEY [--cache D]] [flags]
+sandpit secret set-custom NAME --host HOST [--host HOST]... [--in header,query,body] [--env VAR]... [--prefix P] [--sandbox NAME] [--allow] [--value-stdin | --from-file FILE | --keep-value | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
-Set-custom stores a secret of your own for one host, for example the API key
-of a service that is not built in. In a terminal, set-custom asks for the
-value with no echo. Else it reads the value from stdin. With --from-file
+Set-custom stores a secret of your own for one or more hosts, for example the
+API key of a service that is not built in. In a terminal, set-custom asks for
+the value with no echo. Else it reads the value from stdin. With --from-file
 FILE, set-custom reads the value from a file on this computer. The command
 line never holds the value.
 
@@ -1660,19 +1767,31 @@ placeholder is the prefix and 32 random characters. The default prefix is
 sandpit-cs-. Give --prefix when a tool checks the start of the key.
 
 The gateway replaces the placeholder with the value only in HTTPS requests
-to HOST: in the header values, in the query and in the body. It does not
-change the URL path. The placeholder or the value in a request to another
-host is misuse, and the gateway blocks the request.
+to the hosts of --host, and only in the header values. When the service needs
+the value in the query of the URL or in the body, give the places with --in,
+for example --in header,body. An agent that can write the value into a body
+can also write it into a text that it reads again, for example a comment or a
+file on the same service. So give only the places that the service needs. The
+gateway does not change the URL path. The placeholder in another place, and
+the placeholder or the value in a request to another host, stops the request.
 
-HOST is one host name or IP address, with an optional :PORT. Wildcards are
-not valid. The value must have at least 8 bytes. The scope is global, or
-one sandbox with --sandbox. Set-custom warns when a variable is also a
-variable of a built-in service, and when the network policy does not allow
-HOST.
+HOST is a host name or an IP address, with an optional :PORT. Give --host
+again for each host, 32 at most. "*.example.com" is for the names with one
+more label, and "**.example.com" is for all names below example.com. The
+domain must belong to one owner: "*.com" and "*.github.io" are not valid. Give
+the exact names when you know them. Put a wildcard in quotes, because the
+shell also uses the character.
+
+The value must have at least 8 bytes. The scope is global, or one sandbox with
+--sandbox. Set-custom warns when a variable is also a variable of a built-in
+service, and when the network policy does not allow a host. With --allow,
+set-custom adds an allow rule for these hosts, in the same scope.
 
 A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. To
-change only the value, run "sandpit secret set NAME".
+has an effect at once. Run set-custom again to replace the definition. With
+--keep-value, set-custom asks for no value: it changes only the parts of the
+definition that you give, and keeps the value and the other parts. To change
+only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with
@@ -1684,11 +1803,14 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow` | Allow the hosts in the network policy, in the same scope. |
 | `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
 | `--env STRING` | A guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case). |
 | `--from-file STRING` | Read the value from FILE on this computer. |
 | `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
-| `--host STRING` | The one host that gets the value: HOST or HOST:PORT (required). |
+| `--host STRING` | A host that gets the value: HOST, HOST:PORT or a wildcard such as '*.example.com'; repeat it, or give hosts with commas (required). |
+| `--in STRING` | The places of a request that get the value: header, query and body; repeat it, or give places with commas (default: header). |
+| `--keep-value` | Change the definition of a custom secret, and keep its value. |
 | `--key STRING` | The key of the value in the helper (with --helper). |
 | `--prefix STRING` | The start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
@@ -1699,8 +1821,44 @@ Examples:
 ```console
 $ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
 $ pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
-$ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app
+$ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app --allow
+$ sandpit secret set-custom tracker --host api.example.com --host uploads.example.com
+$ sandpit secret set-custom tracker --in header,body --keep-value
 $ sandpit secret set-custom jira --host jira.example.com --helper vault --key kv/jira
+```
+
+### sandpit secret verify
+
+Ask a service if it accepts a stored secret.
+
+```text
+sandpit secret verify SERVICE [--sandbox NAME | --account NAME] [flags]
+```
+
+Verify asks the server of a built-in service if it accepts the stored value.
+The daemon sends one request that costs nothing, for example a request for
+the list of models. The value goes only to the host of the service. A secret
+of a credential helper runs the helper.
+
+Verify returns exit code 0 when the server accepts the value, and exit code 1
+in each other case. Some services have no such request. For these services,
+verify gives an error.
+
+"sandpit secret ls" shows the result in the STATE column until the daemon
+stops or the value changes.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit secret verify github
+$ sandpit secret verify anthropic --account work
 ```
 
 ### sandpit services
@@ -1711,11 +1869,11 @@ List the built-in credential services.
 sandpit services
 ```
 
-Services lists the built-in credential services of the daemon. The PHASE
-column shows the phase of the Sandpit plan that added each service. The
-AVAILABLE column shows "yes" for a service that you can use now. It shows
-"later" for a service that the daemon does not support. Only a later
-version of Sandpit can use that service. You cannot set a secret for it.
+Services lists the built-in credential services of the daemon. The SET
+column shows the scopes that have a secret for the service: global, the name
+of a sandbox, or the name of an account. It shows "not available" for a
+service that this daemon does not support. A later version of Sandpit can
+support it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
@@ -3561,8 +3719,8 @@ Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store, the registry mirror and
-the SSH agent of the host. Each check shows ok, warn, fail or info, and a
+backends, the resource limits, the secret store, the secrets, the registry
+mirror and the SSH agent of the host. Each check shows ok, warn, fail or info, and a
 hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)

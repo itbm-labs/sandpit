@@ -362,7 +362,9 @@ also reads the policy again when the daemon sends a change event.
 - **Secrets** lists the services, the custom secrets and the secrets of
   one sandbox, with their hosts. Use **Set key** to set the key of a
   service, **Add a custom secret** to give a key to one host, and
-  **Remove** to remove a secret. Use **Sign in** to log in to a service
+  **Remove** to remove a secret. For a custom secret with more than one
+  host, or for a value in the query or the body, use
+  `sandpit secret set-custom`. Use **Sign in** to log in to a service
   with OAuth, with the browser, manual or device method. The app never
   shows a secret value. See [credentials.md](credentials.md) and
   [OAuth logins](credentials.md#oauth-logins). Use **Use a helper** or

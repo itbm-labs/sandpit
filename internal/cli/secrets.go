@@ -207,10 +207,11 @@ sandpit-credential-HELPER on the host when a sandbox needs the value. The
 daemon removes the value that its store has for the secret. The daemon
 keeps the value of the helper in memory for the time of --cache. The
 default is the setting credential_helpers.cache_ttl (5 minutes). The time
-is 0, or from 10s to 24h. Set runs the helper one time and shows its error.
-Set then returns exit code 1, and the secret stays set. --helper also works for a custom secret that
-exists. List the helpers with "sandpit secret helpers ls", and the keys of
-a helper with "sandpit secret helpers keys HELPER".`,
+is 0, or from 10s to 24h. Set runs the helper one time. When the helper
+fails, set shows its error and returns exit code 1, and the secret stays
+set. --helper also works for a custom secret that exists. List the helpers
+with "sandpit secret helpers ls", and the keys of a helper with "sandpit
+secret helpers keys HELPER".`,
 		Example: `  sandpit secret set anthropic
   sandpit secret set github --sandbox claude-my-app
   sandpit secret set github --account work --verify
