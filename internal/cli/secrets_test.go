@@ -238,6 +238,24 @@ func TestSecretSandboxes(t *testing.T) {
 			}
 		}
 
+		// The agent goes on with its conversation, when it can.
+		h.srv.AddSandbox(api.Sandbox{Name: "b", Agent: "claude"})
+		h.srv.AddSandbox(api.Sandbox{Name: "d", Agent: "shell"})
+		h.srv.AddSandbox(api.Sandbox{Name: "e", Agent: "codex"})
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		for _, want := range []string{"\n  sandpit run claude --name b --continue\n", "\n  sandpit attach d\n", "\n  sandpit stop c && sandpit start c\n", "\n  sandpit stop e && sandpit run codex --name e --continue\n"} {
+			if !strings.Contains(h.errs(), want) {
+				t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+			}
+		}
+		h.srv.CredentialSandboxes = list
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		if want := "exit the agent, then run: sandpit run claude --name b --continue\n"; !strings.Contains(h.errs(), want) {
+			t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+		}
+
 		// No running sandbox needs a restart.
 		h.srv.CredentialSandboxes = list[:1]
 		h.stdin = strings.NewReader("VERYSECRETVALUE")

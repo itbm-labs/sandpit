@@ -45,11 +45,16 @@ its credential at its start. So `sandpit secret set`, `set-custom` and
 `login` name each running sandbox where a step is necessary:
 
 - The agent of a sandbox runs since before the change. Exit the agent, then
-  start it again with `sandpit attach NAME`. The sandbox and the other
-  programs in it run on.
+  start it again with `sandpit run AGENT --name NAME --continue`. The agent
+  goes on with its conversation. The sandbox and the other programs in it
+  run on.
 - A sandbox gets the credential at its next start. This is a sandbox that
   started with an earlier version of Sandpit, or a sandbox that did not
-  answer. Run `sandpit stop NAME`, then `sandpit start NAME`.
+  answer. Run `sandpit stop NAME`, then
+  `sandpit run AGENT --name NAME --continue`.
+
+For an agent with no conversations, for example `shell`, the commands are
+`sandpit attach NAME` and `sandpit start NAME`.
 
 When you remove a secret, the new sessions of the running sandboxes do not
 have its variables.

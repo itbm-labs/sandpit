@@ -348,7 +348,7 @@ func (a *app) putSecret(ctx context.Context, c *client.Client, scope, name, valu
 	if _, err := fmt.Fprintf(a.out, "Secret %s is set for %s%s.\n", clean(s.Name), clean(s.Scope), clean(store)); err != nil {
 		return err
 	}
-	a.secretSandboxes(s)
+	a.secretSandboxes(ctx, c, s)
 	return nil
 }
 
@@ -508,7 +508,7 @@ func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, s
 		return nil
 	}
 	a.infof("A stopped sandbox gets the placeholder at its next start.")
-	a.tellSandboxes(*s.Sandboxes)
+	a.tellSandboxes(ctx, c, *s.Sandboxes)
 	return nil
 }
 
@@ -759,7 +759,7 @@ func (a *app) oauthLogin(parent context.Context, path, service string, o loginOp
 	}
 	a.infof("The tokens stay on the host. Running sandboxes that use the login get its agent files now. Other sandboxes get them at their next start.")
 	if l := final.Login; l != nil && l.Sandboxes != nil {
-		a.tellSandboxes(*l.Sandboxes)
+		a.tellSandboxes(ctx, c, *l.Sandboxes)
 	}
 	return nil
 }
@@ -1395,7 +1395,7 @@ func (a *app) setHelperSecret(ctx context.Context, c *client.Client, scope, name
 	if _, err := fmt.Fprintf(a.out, "Secret %s is set for %s: %s.\n", clean(s.Name), clean(s.Scope), helperText(s)); err != nil {
 		return err
 	}
-	a.secretSandboxes(s)
+	a.secretSandboxes(ctx, c, s)
 	return nil
 }
 
@@ -1566,10 +1566,10 @@ admin scope.`,
 
 // secretSandboxes tells what the running sandboxes need for the secret s of a
 // built-in service that the user set.
-func (a *app) secretSandboxes(s *api.Secret) {
+func (a *app) secretSandboxes(ctx context.Context, c *client.Client, s *api.Secret) {
 	switch {
 	case s.Sandboxes != nil:
-		a.tellSandboxes(*s.Sandboxes)
+		a.tellSandboxes(ctx, c, *s.Sandboxes)
 	case s.Scope != "global" && s.Kind != api.SecretKindCustom:
 		// A daemon of an earlier version.
 		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
@@ -1578,8 +1578,9 @@ func (a *app) secretSandboxes(s *api.Secret) {
 
 // tellSandboxes names the running sandboxes whose agent does not have a new
 // credential, with the commands that give it. The other sandboxes need
-// nothing.
-func (a *app) tellSandboxes(list []api.CredentialSandbox) {
+// nothing. The commands go on with the conversation of the agent, when the
+// agent can do it: a plain attach would show an empty one.
+func (a *app) tellSandboxes(ctx context.Context, c *client.Client, list []api.CredentialSandbox) {
 	var agent, restart []string
 	for _, s := range list {
 		switch s.Restart {
@@ -1589,18 +1590,42 @@ func (a *app) tellSandboxes(list []api.CredentialSandbox) {
 			restart = append(restart, clean(s.Name))
 		}
 	}
+	if len(agent)+len(restart) == 0 {
+		return
+	}
+	resume := map[string]string{}
+	// With no list, the commands do not continue the conversation.
+	if boxes, err := c.ListSandboxes(ctx, nil); err == nil {
+		for _, sb := range boxes {
+			if canResume(&sb) {
+				resume[clean(sb.Name)] = namedRun(&sb) + " --continue"
+			}
+		}
+	}
+	command := func(name, plain string) string {
+		if s := resume[name]; s != "" {
+			return s
+		}
+		return "sandpit " + plain + " " + name
+	}
 	switch len(agent) {
 	case 0:
 	case 1:
-		a.infof("The agent of sandbox %s runs since before the change. To use the credential, exit the agent, then run: sandpit attach %s", agent[0], agent[0])
+		a.infof("The agent of sandbox %s runs since before the change. To use the credential, exit the agent, then run: %s", agent[0], command(agent[0], "attach"))
 	default:
-		a.infof("The agents of these sandboxes run since before the change: %s. To use the credential, exit each agent, then run: sandpit attach NAME", strings.Join(agent, ", "))
+		a.infof("The agents of these sandboxes run since before the change: %s. To use the credential, exit each agent, then run its command:", strings.Join(agent, ", "))
+		for _, name := range agent {
+			a.infof("  %s", command(name, "attach"))
+		}
 	}
 	switch len(restart) {
 	case 0:
 	case 1:
-		a.infof("Sandbox %s gets the credential at its next start. Run: sandpit stop %s && sandpit start %s", restart[0], restart[0], restart[0])
+		a.infof("Sandbox %s gets the credential at its next start. Run: sandpit stop %s && %s", restart[0], restart[0], command(restart[0], "start"))
 	default:
-		a.infof("These sandboxes get the credential at their next start: %s. Run for each: sandpit stop NAME && sandpit start NAME", strings.Join(restart, ", "))
+		a.infof("These sandboxes get the credential at their next start: %s. Run for each sandbox:", strings.Join(restart, ", "))
+		for _, name := range restart {
+			a.infof("  sandpit stop %s && %s", name, command(name, "start"))
+		}
 	}
 }
