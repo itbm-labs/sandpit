@@ -2,7 +2,7 @@ module github.com/itbm-labs/sandpit/desktop
 
 go 1.27.3
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 // The npm packages of the front end can hold Go files. They are not part
 // of this module.
