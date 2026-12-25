@@ -967,6 +967,11 @@ func (a *app) checkGit() check {
 		// /usr/bin/git of macOS is there on each Mac, but it works only with
 		// the command line tools.
 		c.Status, c.Message = checkWarn, path+" does not work. Clone mode needs Git on the host."
+		if l := firstLine(strings.TrimSpace(v)); l != "" {
+			// Git can also fail for another reason, for example because the
+			// user did not accept the licence of Xcode.
+			c.Message += " Git says: " + clean(truncate(l, 200))
+		}
 		c.Hint = "Install the command line tools of macOS. Run: xcode-select --install"
 		return c
 	}

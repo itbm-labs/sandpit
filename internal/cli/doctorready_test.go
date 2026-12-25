@@ -290,7 +290,7 @@ func TestDoctorMacGit(t *testing.T) {
 			return "xcode-select: note: No developer tools were found, requesting install.\n", errors.New("exit status 1")
 		},
 	}}
-	if c := a.checkGit(); c.Status != checkWarn || !strings.Contains(c.Hint, "xcode-select --install") {
+	if c := a.checkGit(); c.Status != checkWarn || !strings.Contains(c.Hint, "xcode-select --install") || !strings.Contains(c.Message, "No developer tools were found") {
 		t.Errorf("no command line tools: %+v", c)
 	}
 	works = true
