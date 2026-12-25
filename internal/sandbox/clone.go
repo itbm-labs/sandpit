@@ -407,6 +407,9 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 		s.State, s.Error = StateRunning, ""
 	})
 	m.log.Info("made the clone of a sandbox", "sandbox", sb.Name, "path", sb.Clone.Path)
+	if IsWithoutAgent(ctx) {
+		return nil
+	}
 	resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
 	if err != nil {
 		m.log.Warn("cannot start the agent session after the clone", "sandbox", sb.Name, "err", guestCallError(sb.Name, resp, err).Message)
