@@ -83,10 +83,46 @@ type MoveResult struct {
 	// Sandbox is the sandbox on the target daemon. It has a new ID.
 	Sandbox api.Sandbox
 	// Warnings tell what the move changed, for example the secrets that
-	// did not move. The text is cleaned for a terminal.
+	// did not move. The text is cleaned for a terminal. It is the Message
+	// of each item of WarningDetails.
 	Warnings []string
+	// WarningDetails are the same warnings with their kinds, so that a
+	// program can add its own next step.
+	WarningDetails []MoveWarning
 	// SourceRemoved is true when Move removed the source sandbox.
 	SourceRemoved bool
+}
+
+// MoveWarningKind is the kind of a MoveWarning.
+type MoveWarningKind string
+
+// The kinds of the warnings of Move.
+const (
+	// MoveWarningTarget is a warning of the target daemon about the new
+	// sandbox.
+	MoveWarningTarget MoveWarningKind = "target"
+	// MoveWarningSourceStopped: with MoveOptions.Keep, the source sandbox
+	// ran before the move, and it is stopped now.
+	MoveWarningSourceStopped MoveWarningKind = "source_stopped"
+	// MoveWarningSourceStays: Move could not remove the source sandbox.
+	MoveWarningSourceStays MoveWarningKind = "source_stays"
+)
+
+// MoveWarning is one warning of Move.
+type MoveWarning struct {
+	Kind MoveWarningKind
+	// Message is the text for a user. It names no command, because Move
+	// does not know how the user reaches the source daemon.
+	Message string
+	// Sandbox is the name of the source sandbox, or "" for
+	// MoveWarningTarget.
+	Sandbox string
+}
+
+// warn adds a warning to the result.
+func (r *MoveResult) warn(w MoveWarning) {
+	r.Warnings = append(r.Warnings, w.Message)
+	r.WarningDetails = append(r.WarningDetails, w)
 }
 
 var (
@@ -291,12 +327,13 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 	}
 	res := &MoveResult{Sandbox: *got}
 	for _, w := range moveValue(plan.Warnings) {
-		res.Warnings = append(res.Warnings, cleanMessage(w))
+		res.warn(MoveWarning{Kind: MoveWarningTarget, Message: cleanMessage(w)})
 	}
+	source := cleanText(sb.Name, maxMoveName)
 	if m.o.Keep {
 		if m.ran {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("Sandbox %s on the source daemon is stopped. Start it with: sandpit start %s",
-				cleanText(sb.Name, maxMoveName), cleanText(sb.Name, maxMoveName)))
+			res.warn(MoveWarning{Kind: MoveWarningSourceStopped, Sandbox: source,
+				Message: fmt.Sprintf("Sandbox %s on the source daemon is stopped.", source)})
 		}
 		return res, nil
 	}
@@ -306,12 +343,22 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 		_, err = m.src.Wait(ctx, op.Id)
 	}
 	if err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("Sandbox %s is still on the source daemon (%s). Remove it there with: sandpit rm %s",
-			cleanText(sb.Name, maxMoveName), cleanText(err.Error(), maxMessage), cleanText(sb.Name, maxMoveName)))
+		res.warn(MoveWarning{Kind: MoveWarningSourceStays, Sandbox: source,
+			Message: fmt.Sprintf("Sandbox %s is still on the source daemon (%s).", source, reason(err))})
 		return res, nil
 	}
 	res.SourceRemoved = true
 	return res, nil
+}
+
+// reason returns the text of an error for a warning. A hint of the daemon
+// names a command with no --host, so reason leaves it out.
+func reason(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.Message != "" {
+		return cleanText(e.Message, maxMessage)
+	}
+	return cleanText(err.Error(), maxMessage)
 }
 
 // copy streams the bundle of the source sandbox into an import on the
@@ -378,7 +425,7 @@ func (m *mover) fail(ctx context.Context, err error) (*MoveResult, error) {
 	}
 	if rerr != nil {
 		return nil, fmt.Errorf("%w; sandbox %s did not start again on the source daemon: %s",
-			err, cleanText(m.name, maxMoveName), cleanText(rerr.Error(), maxMessage))
+			err, cleanText(m.name, maxMoveName), reason(rerr))
 	}
 	return nil, err
 }

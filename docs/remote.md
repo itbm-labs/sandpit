@@ -385,7 +385,8 @@ The move does these steps:
 4. It starts the sandbox on the target when it ran on the source. `--start`
    and `--no-start` change this.
 5. It removes the sandbox on the source. With `--keep`, the sandbox stays
-   on the source, stopped.
+   on the source, stopped. The warning at the end shows the command that
+   starts it, with the `--host` of the source.
 
 The sandbox gets a new ID on the target. `--name NEW` gives it another
 name.

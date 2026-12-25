@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
@@ -317,6 +318,38 @@ func TestMoveCancelHint(t *testing.T) {
 		if err := a.moveError(tc.err, "box", "other"); !errors.As(err, &ce) || ce.msg != "the move was cancelled" || !strings.Contains(ce.hint, tc.want) {
 			t.Errorf("%v: got %#v", tc.err, err)
 		}
+	}
+}
+
+// The next step of a warning about the source sandbox goes to the source
+// daemon, not to the local daemon.
+func TestMoveSourceHints(t *testing.T) {
+	h := newHarness(t)
+	dst, _ := moveFakes(t, h, api.SandboxStateRunning)
+	source := h.srv.Host()
+	h.mustRun(0, "--host", source, "move", "box", dst.Host(), "--keep")
+	if want := "Warning: Sandbox box on the source daemon is stopped. Start it with: sandpit --host " + source + " start box\n"; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr has no %q:\n%s", want, h.errs())
+	}
+
+	a := newApp(h.deps())
+	res := &client.MoveResult{WarningDetails: []client.MoveWarning{
+		{Kind: client.MoveWarningTarget, Message: "Port 80 changed."},
+		{Kind: client.MoveWarningSourceStays, Message: "Sandbox box is still on the source daemon (busy).", Sandbox: "box"},
+	}}
+	for _, tc := range []struct{ host, want string }{
+		{"", "Sandbox box is still on the source daemon (busy). Remove it there with: sandpit rm box"},
+		{"build", "Sandbox box is still on the source daemon (busy). Remove it there with: sandpit --host build rm box"},
+	} {
+		a.host = tc.host
+		if got := a.moveWarnings(res); len(got) != 2 || got[0] != "Port 80 changed." || got[1] != tc.want {
+			t.Errorf("host %q: warnings %q, want %q", tc.host, got, tc.want)
+		}
+	}
+	err := a.moveError(errors.New("target daemon: no space; sandbox box did not start again on the source daemon: no disk"), "box", "other")
+	var se *sandpitError
+	if !errors.As(err, &se) || se.hint != "Start the sandbox on the source with: sandpit --host build start box" {
+		t.Errorf("got %#v", err)
 	}
 }
 

@@ -1930,6 +1930,9 @@ gives an error that matches `client.ErrSameDaemon`. A problem of the
 import check gives a `*client.MoveCheckError`. A sandbox with secrets in
 its own scope gives an error that matches `client.ErrSecretsStay`, unless
 `MoveOptions` keeps the source or forces the move.
+`MoveResult.WarningDetails` gives each warning a kind, for example
+`client.MoveWarningSourceStopped`, so that your program can show the next
+step. `MoveResult.Warnings` has the same texts.
 
 See the package documentation for all helpers:
 

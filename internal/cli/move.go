@@ -260,18 +260,52 @@ func (a *app) moveError(err error, name, host string) error {
 			hint: "Give another HOST. List the saved hosts with: sandpit host ls",
 		}
 	case errors.Is(err, context.Canceled):
-		hint := "When the move stopped the sandbox, it started it again on the source. See the sandbox with: sandpit ps"
-		if strings.Contains(err.Error(), "did not start again") {
-			// client.Move could not start the source sandbox again.
-			start := "sandpit start " + shellWord(name)
-			if a.host != "" {
-				start = "sandpit --host " + shellWord(a.host) + " start " + shellWord(name)
-			}
-			hint = "The sandbox did not start again on the source. Start it with: " + start
+		hint := "When the move stopped the sandbox, it started it again on the source. See the sandbox with: " + a.sourceCommand("ps", "")
+		if notRestarted(err) {
+			hint = "The sandbox did not start again on the source. Start it with: " + a.sourceCommand("start", name)
 		}
 		return &cmdError{msg: "the move was cancelled", hint: hint}
+	case notRestarted(err):
+		return &sandpitError{msg: err.Error(), hint: "Start the sandbox on the source with: " + a.sourceCommand("start", name)}
 	}
 	return err
+}
+
+// notRestarted tells if client.Move stopped the source sandbox and could not
+// start it again.
+func notRestarted(err error) bool {
+	return strings.Contains(err.Error(), "did not start again on the source daemon")
+}
+
+// sourceCommand returns a command line for the source daemon of a move, for
+// a hint. The words are quoted for a shell.
+func (a *app) sourceCommand(command, name string) string {
+	parts := []string{"sandpit"}
+	if a.host != "" {
+		parts = append(parts, "--host", shellWord(a.host))
+	}
+	parts = append(parts, command)
+	if name != "" {
+		parts = append(parts, shellWord(name))
+	}
+	return strings.Join(parts, " ")
+}
+
+// moveWarnings returns the warnings of a move. A warning about the source
+// sandbox gets the command that corrects it.
+func (a *app) moveWarnings(res *client.MoveResult) []string {
+	out := make([]string, 0, len(res.WarningDetails))
+	for _, w := range res.WarningDetails {
+		text := w.Message
+		switch w.Kind {
+		case client.MoveWarningSourceStopped:
+			text += " Start it with: " + a.sourceCommand("start", w.Sandbox)
+		case client.MoveWarningSourceStays:
+			text += " Remove it there with: " + a.sourceCommand("rm", w.Sandbox)
+		}
+		out = append(out, text)
+	}
+	return out
 }
 
 // movedJSON is the JSON output of sandpit move.
@@ -284,14 +318,11 @@ type movedJSON struct {
 
 // printMoved shows the result of a move.
 func (a *app) printMoved(res *client.MoveResult, host string) error {
+	warnings := a.moveWarnings(res)
 	if a.jsonOut() {
-		w := res.Warnings
-		if w == nil {
-			w = []string{}
-		}
-		return a.printJSON(movedJSON{Sandbox: res.Sandbox, Target: host, Warnings: w, SourceRemoved: res.SourceRemoved})
+		return a.printJSON(movedJSON{Sandbox: res.Sandbox, Target: host, Warnings: warnings, SourceRemoved: res.SourceRemoved})
 	}
-	for _, w := range res.Warnings {
+	for _, w := range warnings {
 		a.warnf("%s", oneLine(w))
 	}
 	if a.quiet {
