@@ -137,16 +137,16 @@ func (a *app) setupCmd() *cobra.Command {
 		Short: "Prepare this computer for the first sandbox, step by step",
 		Long: `Setup prepares this computer, step by step:
 
-  host         Look for problems that stop the sandboxes. Show the command
-               that corrects each problem, and offer to run it.
-  service      Install the daemon as a service of your user, and start it.
-  linger       On a Linux server, keep the sandboxes after you log out.
-  preset       Select the network access of the sandboxes.
-  credentials  Find your API keys, and offer to import each one.
-  agent        Select an agent, and log in or set its key.
-  template     Prepare the template of the agent.
-  completion   Turn on the completion of the commands in your shell.
-  test         Start a small sandbox, and remove it.
+  - host: look for problems that stop the sandboxes. Show the command that
+    corrects each problem, and offer to run it.
+  - service: install the daemon as a service of your user, and start it.
+  - linger: on a Linux server, keep the sandboxes after you log out.
+  - preset: select the network access of the sandboxes.
+  - credentials: find your API keys, and offer to import each one.
+  - agent: select an agent, and log in or set its key.
+  - template: prepare the template of the agent.
+  - completion: turn on the completion of the commands in your shell.
+  - test: start a small sandbox, and remove it.
 
 At the end, setup shows the next command. You can run setup again at any
 time: it shows what is good already, and asks only about the rest. Ctrl-C
@@ -157,19 +157,22 @@ answer yes. Do not run setup itself with sudo.
 
 In a script, use one of these flags:
 
-  --yes       Take the default answer of each question. This selects the
-              agent that fits this computer, and can download its template
-              (about 1.5 GB). Setup does not run a command with sudo.
-  --no-input  Ask nothing, and change only what a flag selects. Setup
-              installs and starts the service, and keeps the preset.
-              Setup also works like this when it has no terminal.
+  - --yes: take the default answer of each question. This selects the agent
+    that fits this computer, and can download its template (about 1.5 GB).
+    Setup does not run a command with sudo.
+  - --no-input: ask nothing, and change only what a flag selects. Setup
+    installs and starts the service, and keeps the preset. Setup also works
+    like this when it has no terminal.
 
 With --fix, setup also runs the commands that correct the host and does not
 ask. They use sudo, which must then need no password.
 
-Exit codes: 0 when each step is good, or waits for you ("todo"). 1 when a
-step failed or this computer cannot run a sandbox. 125 when a flag is wrong
-or setup cannot start. 130 after Ctrl-C.`,
+The exit codes are:
+
+  - 0: each step is good, is skipped, or waits for you ("todo").
+  - 1: a step failed, or this computer cannot run a sandbox.
+  - 125: a flag is wrong, or setup cannot start.
+  - 130: you pressed Ctrl-C.`,
 		Example: `  sandpit setup
   sandpit setup --yes
   sandpit setup --no-input --agent claude --preset balanced

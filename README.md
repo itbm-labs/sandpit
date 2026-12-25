@@ -158,16 +158,12 @@ requirements.
    $ sudo dnf install ./sandpit-*.x86_64.rpm     # Fedora
    ```
 
-3. Start the daemon as your own user:
+3. Prepare your computer. This command starts the daemon, looks for
+   problems of the host, offers to import your API keys, and shows the
+   command that starts your agent:
 
    ```console
-   $ systemctl --user enable --now sandpitd
-   ```
-
-4. Check the host:
-
-   ```console
-   $ sandpit doctor
+   $ sandpit setup
    ```
 
 The packages contain gVisor `runsc` and the files of the libkrun backend:
@@ -189,11 +185,10 @@ libkrun, the guest kernel and `mke2fs`.
    $ sudo make install
    ```
 
-4. Start the daemon:
+4. Prepare your computer, and start the daemon:
 
    ```console
-   $ systemctl --user daemon-reload
-   $ systemctl --user enable --now sandpitd
+   $ sandpit setup
    ```
 
 5. Optional: build the desktop app. It needs Node.js and npm, and the
@@ -217,7 +212,7 @@ $ sandpit stop claude-my-app
 ```
 
 1. `sandpit secret set anthropic` puts your Anthropic API key in the host
-   keychain.
+   keychain. You do not need this step when `sandpit setup` imported the key.
 2. `sandpit run claude` makes the sandbox `claude-my-app` for this folder,
    starts Claude Code in it, and attaches your terminal. The sandbox sees
    `~/src/my-app` at the same path. The first run builds the Claude Code

@@ -1,7 +1,8 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-and libkrun backends, and start the daemon. The releases are for Linux
+and libkrun backends, and start the daemon. After you install the files, one
+command does the rest: see [Set up Sandpit](#set-up-sandpit). The releases are for Linux
 hosts. The code also has the vz backend for macOS and the openvmm backend
 for Windows. The releases have no macOS or Windows files yet (see
 [macOS](#macos) and [Windows](#windows)). The optional desktop app has its
@@ -459,9 +460,13 @@ before you install a package.
    $ sudo dnf install ./sandpit-0.1.0-1.x86_64.rpm
    ```
 
-6. Add subordinate IDs if your user has none. See
-   [Add subordinate IDs](#add-subordinate-ids).
-7. Start the daemon. See [Start the daemon](#start-the-daemon).
+6. Prepare the computer and start the daemon:
+
+   ```console
+   $ sandpit setup
+   ```
+
+   See [Set up Sandpit](#set-up-sandpit).
 
 The package installs these files:
 
@@ -538,7 +543,8 @@ The tarball does not contain `runsc`.
        /usr/lib/sandpit/guest/amd64/mke2fs
    ```
 
-7. Start the daemon. See [Start the daemon](#start-the-daemon).
+7. Prepare the computer and start the daemon with `sandpit setup`. See
+   [Set up Sandpit](#set-up-sandpit).
 
 Use `install` and not `cp` for the files of a new version. `install`
 replaces each file with a new file. `cp` writes into the old file. A
@@ -592,7 +598,8 @@ when `cp` changes them.
    [The files of the libkrun backend](#the-files-of-the-libkrun-backend).
 
 6. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
-7. Start the daemon. See [Start the daemon](#start-the-daemon).
+7. Prepare the computer and start the daemon with `sandpit setup`. See
+   [Set up Sandpit](#set-up-sandpit).
 
 `make install` replaces each file in `LIBDIR` by rename. A running sandbox
 keeps the old file.
@@ -637,6 +644,93 @@ the same value for both:
 - A binary with a value that is not valid stops at start with an error.
 - The setting `templates.base_image` changes the base template at run time
   (see [Configuration](configuration.md)).
+
+## Set up Sandpit
+
+After you install the files, run `sandpit setup` as your own user. It
+prepares the computer step by step, and it ends with the command that starts
+your first agent:
+
+```console
+$ sandpit setup
+```
+
+Setup looks at each step first. It does only what is missing, so you can run
+it again at any time.
+
+| Step | What setup does |
+| --- | --- |
+| `host` | Looks for problems that stop the sandboxes: `newuidmap` and `newgidmap`, the [subordinate IDs](#add-subordinate-ids), [AppArmor](#apparmor-on-ubuntu) and [`/dev/kvm`](#prepare-the-host-for-the-libkrun-backend). On macOS, it checks the version of macOS and the entitlement of `sandpit-vmm`. For each problem, it shows the command that corrects it, and offers to run it. |
+| `service` | Installs the daemon as a [service of your user](#start-the-daemon), starts it, and checks that it can run a sandbox. |
+| `linger` | On a Linux server, offers to keep the daemon and the sandboxes after you log out. |
+| `preset` | Asks which hosts the sandboxes can open. See [Presets](network-policy.md#presets). |
+| `credentials` | Finds the API keys of this computer, and offers to import each one. It shows the names of the keys, never their values. See [Import the keys of this computer](credentials.md#import-the-keys-of-this-computer). |
+| `agent` | Asks which agent you want to use. When the agent has no credential, you can log in with your account or type a key. |
+| `template` | Offers to prepare the template of the agent. If you say no, the first run of the agent does it. See [The first run of an agent](#the-first-run-of-an-agent). |
+| `completion` | Offers to complete the `sandpit` commands with the Tab key in Bash, Zsh or fish. |
+| `test` | Starts a small sandbox, runs a command in it, and removes it. |
+
+- To take the default answer of a question, press Enter.
+- To stop, press Ctrl-C. The finished steps stay. To go on, run
+  `sandpit setup` again.
+- To skip steps, use `--skip`, for example `--skip completion,test`.
+- Each result is one line that starts with `ok`, `skip`, `todo` or `fail`.
+  `todo` is a step that waits for you. The end of setup shows what to do for
+  it.
+- Setup prints plain lines only, with no colours and no lines that change.
+  So it also works with a screen reader and in a simple terminal.
+
+### Commands that need sudo
+
+Most problems of the host need an administrator. Setup shows the full
+command, and runs it only after you type `y`:
+
+```text
+Your user has no range of 65536 subordinate IDs in /etc/subuid and /etc/subgid. gVisor gives them to the users in a sandbox.
+This command corrects it:
+  sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 user
+Run it now? It can ask for your password. [y/N]
+```
+
+- Do not run setup itself with `sudo`. The daemon, the secrets and the
+  settings are for your own user.
+- For the AppArmor profile, setup writes the file
+  `~/.local/state/sandpit/setup/sandpit.apparmor` with the paths of your
+  programs. You can read the file before you type `y`. The commands copy it
+  to `/etc/apparmor.d` and load it.
+- After setup adds your user to the `kvm` group, log out and log in again.
+
+### Set up Sandpit in a script
+
+| Flag | Use |
+| --- | --- |
+| `--yes` | Take the default answer of each question. Setup selects the agent that fits the computer, and can download its template. It does not run a command with `sudo`. |
+| `--no-input` | Ask nothing, and change only what a flag selects. Setup installs and starts the service, and keeps the preset. Setup also works like this when it has no terminal. |
+| `--agent NAME` | Prepare this agent. `--agent none` prepares no agent. |
+| `--preset PRESET` | Set the preset: `allow-all`, `balanced` or `deny-all`. |
+| `--import` | Import each API key that setup finds, also the token of the GitHub CLI. |
+| `--linger` | Keep the daemon and the sandboxes after you log out. |
+| `--completion` | Turn on the completion. |
+| `--fix` | Also run the commands that correct the host, and do not ask. `sudo` must then need no password. |
+
+For example, this command prepares a build server:
+
+```console
+$ sandpit setup --no-input --fix --linger --import --agent claude --preset balanced
+```
+
+With `--format json`, setup writes one JSON object to the standard output:
+the field `ready`, each step with its `status` and its `hint`, and the next
+commands.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Each step is good, is skipped, or waits for you (`todo`). |
+| 1 | A step failed, or this computer cannot run a sandbox. |
+| 125 | A flag is wrong, or setup cannot start. |
+| 130 | You pressed Ctrl-C. |
+
+The next sections tell you how to do each step yourself.
 
 ## Install gVisor runsc
 
@@ -705,8 +799,10 @@ this.
 4. Restart the daemon if it runs:
 
    ```console
-   $ sandpit daemon restart
+   $ systemctl --user restart sandpitd
    ```
+
+`sandpit setup` does these steps for you.
 
 ## AppArmor on Ubuntu
 
@@ -719,7 +815,8 @@ user and network namespaces. An AppArmor profile permits them for
 programs.
 
 The `.deb` package installs and loads the profile when the host has
-AppArmor 4.0 or later. For a tarball or a source install, install the
+AppArmor 4.0 or later. For a tarball or a source install, `sandpit setup`
+offers to install the profile with the paths of your programs. To install the
 profile yourself:
 
 1. Copy the profile:
@@ -747,6 +844,7 @@ The libkrun backend runs each sandbox in a microVM with its own Linux
 kernel. The backend `auto` selects it when it works on the host. The
 backend needs `/dev/kvm`, the files of the libkrun backend, and on Ubuntu
 the AppArmor profile (see [AppArmor on Ubuntu](#apparmor-on-ubuntu)).
+`sandpit setup` offers to add your user to the `kvm` group (step 2).
 
 1. Make sure that the host has `/dev/kvm`:
 
@@ -886,7 +984,8 @@ The command checks these items:
   A mirror that is on in the settings but does not work gives a warning.
   See [Registry mirror](templates.md#registry-mirror).
 
-For each problem, it shows a hint. For the lines on Windows, see
+For each problem, it shows a hint. `sandpit setup` offers to correct the
+problems that stop the sandboxes. For the lines on Windows, see
 [Check the host on Windows](#check-the-host-on-windows).
 
 ## The first run of an agent

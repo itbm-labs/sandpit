@@ -88,6 +88,9 @@ The `default` key selects the preset.
 | `balanced` | The hosts of the preset rules and of your allow rules. This is the default. |
 | `deny-all` | Only the hosts of your allow rules and of the agent rules. |
 
+[`sandpit setup`](install.md#set-up-sandpit) asks for the preset when the file
+names none. To change it later, use `sandpit policy init --preset PRESET`.
+
 In all presets, deny rules win, and the
 [blocked ranges](#private-addresses-and-cidr-rules) stay blocked.
 

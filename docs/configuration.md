@@ -556,7 +556,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
-| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
+| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `setup/` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
 The daemon makes the folders with mode 0700. It does not start if the
@@ -638,6 +638,7 @@ read the XDG variables there.
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
+| `<state>/setup/` | The files that `sandpit setup` writes for its `sudo` commands, for example the AppArmor profile. You can remove them. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
 | `<runtime>/sandpitd-remote.sock` | The remote socket (`remote.ssh`). Each request on it needs a token. On Windows, it is the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>`. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |

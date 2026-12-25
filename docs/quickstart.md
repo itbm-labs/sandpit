@@ -17,13 +17,18 @@ same.
 ## Before you start
 
 1. Install Sandpit. See [Install](install.md).
-2. Make sure that the daemon runs:
+2. Prepare your computer:
 
    ```console
-   $ systemctl --user status sandpitd
+   $ sandpit setup
    ```
 
-3. Check the host:
+   Setup starts the daemon, looks for problems of the host, asks for the
+   network preset, imports your API keys and prepares an agent. At the end,
+   it shows the command to run in the folder of your project. See
+   [Set up Sandpit](install.md#set-up-sandpit).
+
+3. Optional: look at all checks of the host:
 
    ```console
    $ sandpit doctor
@@ -37,6 +42,9 @@ same.
    See [Backend](concepts.md#backend).
 
 ## Put your API key in the keychain
+
+If `sandpit setup` imported your key or logged you in, go to
+[Start the agent in your project](#start-the-agent-in-your-project).
 
 1. Run this command:
 
@@ -52,11 +60,12 @@ key. It sees a placeholder, such as `sk-ant-sandpit-...`, in
 `ANTHROPIC_API_KEY`. The gateway writes the real key into each request to
 `api.anthropic.com`. See [Credentials](credentials.md).
 
-If the key is already in a variable of your shell, you can copy it into the
-keychain one time:
+If the key is already in a variable of your shell or in a file of an agent,
+Sandpit can find it. This command shows the names of the keys that it finds,
+and asks before it copies each one into the keychain:
 
 ```console
-$ sandpit secret import-env ANTHROPIC_API_KEY
+$ sandpit secret import
 ```
 
 ## Log in with your account in place of an API key
@@ -421,16 +430,11 @@ the server `build.example.com` and the user `me`.
 Do these steps on the server:
 
 1. Install Sandpit. See [Install](install.md).
-2. Start the daemon as a systemd user service:
+2. Prepare the server. This command starts the daemon as a systemd user
+   service, and keeps it running when you are not logged in:
 
    ```console
-   $ systemctl --user enable --now sandpitd
-   ```
-
-3. Keep the daemon running when you are not logged in:
-
-   ```console
-   $ loginctl enable-linger "$(id -un)"
+   $ sandpit setup --linger
    ```
 
 See [Prepare the server](remote.md#prepare-the-server) for the other

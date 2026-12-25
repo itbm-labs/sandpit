@@ -49,13 +49,19 @@ Do these steps on the server.
 
 1. Install Sandpit. See [Install Sandpit](install.md).
 
-2. Start the daemon as a systemd user service. See
-   [Start the daemon](install.md#start-the-daemon).
-
-3. Enable lingering, so that the daemon runs when you are not logged in:
+2. Prepare the server and start the daemon as a systemd user service:
 
    ```console
-   $ loginctl enable-linger "$(id -un)"
+   $ sandpit setup --linger
+   ```
+
+   See [Set up Sandpit](install.md#set-up-sandpit).
+
+3. Check that lingering is on, so that the daemon runs when you are not
+   logged in. The output must be `Linger=yes`:
+
+   ```console
+   $ loginctl show-user "$(id -un)" --property=Linger
    ```
 
    Without lingering, systemd stops the daemon and the sandboxes when your

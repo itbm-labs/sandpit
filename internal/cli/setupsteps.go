@@ -60,6 +60,14 @@ func (s *setupRun) correct(ctx context.Context, p hostProblem) error {
 	if !able {
 		byHand = "Run as root: " + strings.Join(lines, " && ")
 	}
+	// The user can read the files of the commands before the answer, and run
+	// the commands later.
+	if p.prepare != nil {
+		if err := p.prepare(); err != nil {
+			s.say(stepFail, p.name, "cannot write the file for the command: "+err.Error(), p.hint)
+			return nil
+		}
+	}
 	yes := s.o.fix
 	switch {
 	case !able:
@@ -81,14 +89,6 @@ func (s *setupRun) correct(ctx context.Context, p hostProblem) error {
 		var err error
 		if yes, err = s.choose(ctx, q, false, false); err != nil {
 			return err
-		}
-	}
-	// The files of the commands must also be there when the user runs the
-	// commands later.
-	if p.prepare != nil {
-		if err := p.prepare(); err != nil {
-			s.say(stepFail, p.name, "cannot write the file for the command: "+err.Error(), p.hint)
-			return nil
 		}
 	}
 	if !yes {

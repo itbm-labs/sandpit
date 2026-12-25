@@ -752,7 +752,7 @@ endif
 	sed 's|/usr/bin/sandpitd|$(BINDIR)/sandpitd|' packaging/systemd/sandpitd.service \
 		> $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	chmod 0644 $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
-	@echo "Installed. Start the daemon with: systemctl --user daemon-reload && systemctl --user enable --now sandpitd"
+	@echo "Installed. Prepare this computer and start the daemon, as your own user, with: sandpit setup"
 
 ## uninstall: remove the installed files.
 uninstall:

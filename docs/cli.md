@@ -3662,6 +3662,76 @@ Options:
 | --- | --- |
 | `-f, --force` | Do not ask for a confirmation. |
 
+### sandpit setup
+
+Prepare this computer for the first sandbox, step by step.
+
+```text
+sandpit setup [--yes | --no-input] [--agent NAME] [--preset PRESET] [flags]
+```
+
+Setup prepares this computer, step by step:
+
+  - host: look for problems that stop the sandboxes. Show the command that
+    corrects each problem, and offer to run it.
+  - service: install the daemon as a service of your user, and start it.
+  - linger: on a Linux server, keep the sandboxes after you log out.
+  - preset: select the network access of the sandboxes.
+  - credentials: find your API keys, and offer to import each one.
+  - agent: select an agent, and log in or set its key.
+  - template: prepare the template of the agent.
+  - completion: turn on the completion of the commands in your shell.
+  - test: start a small sandbox, and remove it.
+
+At the end, setup shows the next command. You can run setup again at any
+time: it shows what is good already, and asks only about the rest. Ctrl-C
+stops setup, and the finished steps stay.
+
+Setup runs a command with sudo only after it shows the full command and you
+answer yes. Do not run setup itself with sudo.
+
+In a script, use one of these flags:
+
+  - --yes: take the default answer of each question. This selects the agent
+    that fits this computer, and can download its template (about 1.5 GB).
+    Setup does not run a command with sudo.
+  - --no-input: ask nothing, and change only what a flag selects. Setup
+    installs and starts the service, and keeps the preset. Setup also works
+    like this when it has no terminal.
+
+With --fix, setup also runs the commands that correct the host and does not
+ask. They use sudo, which must then need no password.
+
+The exit codes are:
+
+  - 0: each step is good, is skipped, or waits for you ("todo").
+  - 1: a step failed, or this computer cannot run a sandbox.
+  - 125: a flag is wrong, or setup cannot start.
+  - 130: you pressed Ctrl-C.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | The agent to prepare, for example claude, or none. |
+| `--completion` | Turn on the completion of the commands in your shell. |
+| `--fix` | Run the commands that correct this computer, also with sudo, and do not ask. |
+| `--import` | Import each API key that setup finds, also the GitHub token. |
+| `--linger` | Keep the daemon and the sandboxes running after you log out (Linux with systemd). |
+| `--preset STRING` | The network preset: allow-all, balanced or deny-all. |
+| `--skip STRING` | Steps to skip: host, service, linger, preset, credentials, agent, template, completion, test. |
+| `-y, --yes` | Take the default answer of each question. |
+
+Examples:
+
+```console
+$ sandpit setup
+$ sandpit setup --yes
+$ sandpit setup --no-input --agent claude --preset balanced
+$ sandpit setup --no-input --fix --linger --import --agent codex
+$ sandpit setup --skip completion,test
+```
+
 ### sandpit system
 
 Show daemon and host information.

@@ -53,10 +53,10 @@ The logs never contain secret values, header values or request bodies.
    $ systemctl --user status sandpitd
    ```
 
-2. Start it if it does not run:
+2. Install the service and start the daemon if it does not run:
 
    ```console
-   $ systemctl --user enable --now sandpitd
+   $ sandpit daemon install
    ```
 
 3. Check that `XDG_RUNTIME_DIR` is set in your shell:
@@ -105,7 +105,7 @@ systemd stops your user services when your last session ends. Enable
 lingering:
 
 ```console
-$ loginctl enable-linger "$(id -un)"
+$ sandpit daemon install --linger
 ```
 
 ## A sandbox keeps running after the daemon stops
@@ -389,7 +389,7 @@ needs:
 - The daemon as the systemd user service:
 
   ```console
-  $ systemctl --user enable --now sandpitd
+  $ sandpit daemon install
   ```
 
 - The D-Bus user bus, and the systemd user manager on it. On Debian and
