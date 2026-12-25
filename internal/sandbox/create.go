@@ -475,8 +475,14 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// Before the template pull, so that a remote with another URL
 		// fails the create at once. The rollback removes the remote.
 		progress("adding the Git remote " + cloneRemote(name))
-		if xerr := m.addCloneRemote(ctx, snap); xerr != nil {
+		w, xerr := m.addCloneRemote(ctx, snap)
+		if xerr != nil {
 			return fail(xerr)
+		}
+		if w != "" {
+			m.mu.Lock()
+			e.sb.Warnings = append(e.sb.Warnings, w)
+			m.mu.Unlock()
 		}
 	}
 	var (
@@ -657,7 +663,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	m.kitRemoved(e)
 	if snap.Clone != nil {
 		// A remote with another URL stays: the user made it.
-		if w := m.removeCloneRemote(snap); w != "" {
+		if w, _ := m.removeCloneRemote(snap); w != "" {
 			m.log.Info("the Git remote of a sandbox whose create failed stays", "sandbox", name, "reason", w)
 		}
 	}

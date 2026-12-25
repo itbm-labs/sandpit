@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -131,6 +132,20 @@ type cloneGuest struct {
 }
 
 func (g *cloneGuest) Serve(req guestproto.Request, st net.Conn) {
+	if req.Op == guestproto.OpExecAttach && strings.HasPrefix(req.ExecID, cloneProbeExecID) {
+		// The state of a clone with no commit of its own.
+		defer st.Close()
+		g.mu.Lock()
+		g.reqs = append(g.reqs, req)
+		g.exited[req.ExecID] = 0
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true})
+		_, _, _ = guestproto.ReadTyped(st)
+		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, []byte("\x00refs/heads/main\x00\x000\x00\x00"))
+		b, _ := json.Marshal(guestproto.Exit{})
+		_ = guestproto.WriteTyped(st, guestproto.FrameExit, b)
+		return
+	}
 	if req.ExecID != cloneExecID && req.ExecID != cloneCheckExecID {
 		g.fakeGuest.Serve(req, st)
 		return
@@ -297,7 +312,7 @@ func TestCloneCreateStartRemove(t *testing.T) {
 		t.Fatalf("sandbox %+v", sb)
 	}
 	want := &CloneState{Source: repo, Remote: "sandpit-cl", Path: repo}
-	if sb.Clone == nil || *sb.Clone != *want {
+	if !reflect.DeepEqual(sb.Clone, want) {
 		t.Fatalf("clone %+v, want %+v", sb.Clone, want)
 	}
 	if len(sb.Mounts) != 1 || sb.Mounts[0] != (backend.Mount{Source: repo, Destination: cloneSourceDir, ReadOnly: true}) {

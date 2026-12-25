@@ -820,6 +820,9 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 		// An operation stopped or removed the sandbox first.
 		return
 	}
+	// The sandbox cannot start again above its limit, so this is the last
+	// time that its commits can be fetched.
+	m.cloneAtStop(m.ctx, e, cloneDiskStopTimeout, nil)
 	if err := m.doStop(m.ctx, e, diskStopTimeout); err != nil {
 		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
 		return

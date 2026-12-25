@@ -127,6 +127,13 @@ type entry struct {
 	// and before manager.mu.
 	reviewLock chan struct{}
 
+	// cloneLock serialises the checks of the clone of a sandbox in clone
+	// mode (clonesync.go). It has a capacity of one. Take it after the
+	// operation lock. cloneHost is the last count of the commits on the
+	// host. It is guarded by manager.mu.
+	cloneLock chan struct{}
+	cloneHost cloneHostCounts
+
 	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
 	// guarded by manager.mu.
 	helper *helperUse
@@ -144,7 +151,7 @@ type entry struct {
 var _ kitGrantSource = (*manager)(nil)
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
-	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
+	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), cloneLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
 }
 
 type manager struct {
@@ -862,6 +869,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	}
 	sb, ag := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
+	m.refreshClone(ctx, e, sb)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
@@ -989,6 +997,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	for _, e := range es {
 		sb, _ := m.snapshot(e)
 		sb.DiskUsage = m.usageFor(ctx, e, false)
+		m.refreshClone(ctx, e, sb)
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}

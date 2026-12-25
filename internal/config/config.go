@@ -31,6 +31,8 @@
 //	file_events:
 //	  enabled: true
 //	  max_watches: 65536
+//	clone:
+//	  auto_fetch: true        # get the commits of clone mode sandboxes
 //	templates:
 //	  base_image: ghcr.io/itbm-labs/sandpit/base:1
 //	oauth:
@@ -136,6 +138,8 @@ type Settings struct {
 	SSHAgent SSHAgent `yaml:"ssh_agent" json:"ssh_agent"`
 	// FileEvents configures the replay of host file events in the guest.
 	FileEvents FileEvents `yaml:"file_events" json:"file_events"`
+	// Clone configures clone mode.
+	Clone Clone `yaml:"clone" json:"clone"`
 	// Templates configures the official templates.
 	Templates Templates `yaml:"templates" json:"templates"`
 	// OAuth configures the OAuth logins of agents.
@@ -745,6 +749,19 @@ const (
 	// MaxWatchesLimit is the highest value of file_events.max_watches.
 	MaxWatchesLimit = 1 << 20
 )
+
+// Clone configures clone mode, in which the agent works in a Git clone on the
+// disk of the sandbox.
+type Clone struct {
+	// AutoFetch gets the commits of a sandbox into the host repository when
+	// the sandbox stops and when an agent session ends. Nil means on. Use
+	// CloneAutoFetch to read it.
+	AutoFetch *bool `yaml:"auto_fetch,omitempty" json:"auto_fetch,omitempty"`
+}
+
+// CloneAutoFetch tells if the daemon fetches the commits of the sandboxes in
+// clone mode.
+func (s Settings) CloneAutoFetch() bool { return s.Clone.AutoFetch == nil || *s.Clone.AutoFetch }
 
 // DockerEnabled tells if the Docker Engine is on in new sandboxes.
 func (s Settings) DockerEnabled() bool { return s.Docker == nil || *s.Docker }

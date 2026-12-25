@@ -202,6 +202,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// The Git guard takes its snapshot before the guest can change files,
 	// and keeps it as the baseline for a reconnect.
 	guard := m.startGuard(sb)
+	m.cloneStarted(e)
 	progress("starting the sandbox")
 	began := time.Now()
 	sctx, cancel := context.WithTimeout(ctx, m.startTimeout)
@@ -623,6 +624,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		if timeout > 0 {
 			// A stop with a timeout of 0 kills the guest at once.
 			m.reviewAtStop(ctx, e)
+			m.cloneAtStop(ctx, e, cloneStopTimeout, m.progress(opID, sb.Name))
 		}
 		err := m.doStop(ctx, e, timeout)
 		sb, _ := m.snapshot(e)
@@ -689,6 +691,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 		if st, serr := drv.Status(context.WithoutCancel(ctx), sb.ID); serr == nil && st.State == backend.StateRunning {
 			// It still runs: connect to it again.
 			m.setState(e, StateRunning, "")
+			m.cloneStarted(e)
 			m.startRuntime(e, nil)
 			return xerr
 		}
@@ -804,6 +807,10 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, asError(err, CodeUnavailable)
 	}
 	defer unlockReview(e)
+	if running {
+		m.cloneAtStop(ctx, e, cloneRemoveTimeout, nil)
+		sb, _ = m.snapshot(e)
+	}
 	// The processes of a helper sandbox end because the host removes it,
 	// and the helpers of a sandbox go with it (mcphelper.go).
 	m.markHelperStop(e)

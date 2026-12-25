@@ -296,6 +296,7 @@ func (m *manager) runSave(ctx context.Context, opID string, e *entry, ref string
 		// during the stop does not leave the sandbox half stopped. The
 		// save then stops, and the sandbox starts again.
 		m.reviewAtStop(m.ctx, e)
+		m.cloneAtStop(m.ctx, e, cloneStopTimeout, progress)
 		if err := m.doStop(m.ctx, e, defaultStopTimeout); err != nil {
 			out, _ := m.snapshot(e)
 			return out, nil, err

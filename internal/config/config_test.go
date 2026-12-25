@@ -227,6 +227,25 @@ func TestNewKeys(t *testing.T) {
 
 // A reload applies a new ssh_agent.socket at once, and keeps the old
 // settings when the new file has an error.
+func TestCloneKeys(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":                              true,
+		"clone:\n":                      true,
+		"clone:\n  auto_fetch: ~\n":     true,
+		"clone:\n  auto_fetch: true\n":  true,
+		"clone:\n  auto_fetch: false\n": false,
+	} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(p)
+		if err != nil || s.CloneAutoFetch() != want {
+			t.Errorf("%q: %v %v, want %v", in, s.CloneAutoFetch(), err, want)
+		}
+	}
+}
+
 func TestReloadNewKeys(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.yaml")
 	if err := os.WriteFile(p, []byte("ssh_agent:\n  socket: /run/a.sock\n"), 0o600); err != nil {

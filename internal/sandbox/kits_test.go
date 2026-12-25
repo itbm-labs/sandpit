@@ -1029,8 +1029,8 @@ func TestCheckRecreateData(t *testing.T) {
 	if xerr := checkRecreateData(sb, dm); xerr == nil || xerr.Code != CodeConflict {
 		t.Errorf("review mode on a disk image backend: %v", xerr)
 	}
-	sb = &Sandbox{Name: "box", Mode: ModeClone, Clone: &CloneState{Ready: true}}
-	if xerr := checkRecreateData(sb, drv); xerr == nil || !strings.Contains(xerr.Hint, "Push the changes") {
+	sb = &Sandbox{Name: "box", Mode: ModeClone, Clone: &CloneState{Ready: true, Remote: "sandpit-box"}}
+	if xerr := checkRecreateData(sb, drv); xerr == nil || !strings.Contains(xerr.Hint, "git fetch sandpit-box") {
 		t.Errorf("a ready clone: %v", xerr)
 	}
 	sb.Clone.Ready = false

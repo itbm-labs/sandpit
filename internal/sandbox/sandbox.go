@@ -178,6 +178,21 @@
 // clone that fails stops the sandbox with the state error. A stop during
 // the clone stops git and the sandbox. The next start tries again.
 //
+// The commits of the agent are only on the sandbox disk. At a stop, before a
+// forced remove of a running sandbox, and in CheckClone, the manager counts
+// the commits that no ref of the host repository has and the files that are
+// not committed, and keeps the numbers in CloneState. With the setting
+// clone.auto_fetch, it first gets the commits: git in the guest writes a
+// bundle, and the manager imports it and writes the branches
+// refs/remotes/sandpit-<name>/*. A check that does not work never stops the
+// operation. CloneState.Unknown then tells that the numbers can be too
+// small, and the remove gives a warning. Get and List count the commits on
+// the host again when its refs changed.
+//
+// Remove keeps the branches refs/remotes/sandpit-<name>/* that have commits
+// that no other ref has, and gives a warning with their names. The next
+// create with the same name moves such branches to sandpit-<name>_<N>.
+//
 // Remove removes the remote, but only when its URL is still
 // sandpit::<name>. A remote that the user changed stays. A remote that the
 // manager cannot remove gives a warning, not an error: the remove
@@ -514,6 +529,36 @@ type CloneState struct {
 	Path string `json:"path"`
 	// Ready tells that the clone is complete. The first start makes it.
 	Ready bool `json:"ready"`
+
+	// The result of the last check of the clone (clonesync.go). Unknown
+	// tells if it can be too old.
+
+	// CheckedAt is the time of the last check that worked.
+	CheckedAt time.Time `json:"checked_at,omitzero"`
+	// Unchecked tells that the sandbox started after the last check that a
+	// stop made, so the clone can have more commits and changes.
+	Unchecked bool `json:"unchecked,omitempty"`
+	// UnfetchedCommits is the number of commits that are only on the
+	// sandbox disk: no ref of the host repository has them.
+	UnfetchedCommits int `json:"unfetched_commits,omitempty"`
+	// UnmergedCommits is the number of commits that the host repository has
+	// only in the refs refs/remotes/<Remote>/*.
+	UnmergedCommits int `json:"unmerged_commits,omitempty"`
+	// UncommittedFiles is the number of files that git status shows in the
+	// clone.
+	UncommittedFiles int `json:"uncommitted_files,omitempty"`
+	// Stashes is the number of Git stash entries of the clone.
+	Stashes int `json:"stashes,omitempty"`
+	// Branch is the branch of HEAD, or empty for a detached HEAD, and Head
+	// is its commit.
+	Branch string `json:"branch,omitempty"`
+	Head   string `json:"head,omitempty"`
+	// Branches are the branches of the clone. The list is empty when there
+	// are more than maxStoredBranches.
+	Branches []CloneBranch `json:"branches,omitempty"`
+	// Note tells why the last check or the last automatic fetch did not
+	// work, or is empty.
+	Note string `json:"note,omitempty"`
 }
 
 // CreateRequest is the input of Create.
@@ -971,6 +1016,14 @@ func (m *Manager) Patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 // changes when the list of the changes is not complete.
 func (m *Manager) Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error) {
 	return m.impl.apply(ctx, key, req)
+}
+
+// CheckClone counts the commits and the files that are only in the clone of a
+// running sandbox in clone mode, and returns the sandbox with the numbers.
+// With clone.auto_fetch, it first fetches the commits into the host
+// repository. For a stopped sandbox, it returns the numbers of its stop.
+func (m *Manager) CheckClone(ctx context.Context, key string) (*Sandbox, error) {
+	return m.impl.checkCloneNow(ctx, key)
 }
 
 // PullTemplate starts a template pull operation.
