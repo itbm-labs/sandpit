@@ -3379,6 +3379,8 @@ components:
         new_digest: {type: string}
     ReviewPatch:
       type: object
+      # A field with no default is newer than the others. An SDK sends each
+      # default, and an older daemon refuses a request with an unknown field.
       properties:
         paths:
           type: array
@@ -3393,15 +3395,12 @@ components:
           description: The number of context lines around each change.
         binary:
           type: boolean
-          default: false
           description: Put the content of the binary files in the patch, as `git diff --binary` does.
         git:
           type: boolean
-          default: false
           description: Also show the changes in the `.git` folders. The patch then has no part for them, because the daemon never applies them.
         ignored:
           type: boolean
-          default: false
           description: Also show the changes of the paths that `.gitignore` ignores.
         expect:
           type: array
@@ -3410,6 +3409,8 @@ components:
           items: {$ref: "#/components/schemas/ReviewExpect"}
     ReviewApply:
       type: object
+      # A field with no default is newer than the others. An SDK sends each
+      # default, and an older daemon refuses a request with an unknown field.
       properties:
         paths:
           type: array
@@ -3433,7 +3434,6 @@ components:
           description: Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
         merge:
           type: boolean
-          default: false
           description: |
             Merge the text files that the host and the sandbox changed, as
             `git merge-file` does. The merge starts from the version of the
@@ -3442,18 +3442,15 @@ components:
             stays in conflict.
         conflict_markers:
           type: boolean
-          default: false
           description: |
             Write also the merged files that have changes to the same lines.
             Such a file has both versions between conflict markers. It needs
             `merge`.
         skip_conflicts:
           type: boolean
-          default: false
           description: Leave out the changes that are in conflict, and the changes that need them, and apply the others.
         ignored:
           type: boolean
-          default: false
           description: Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
         expect:
           type: array

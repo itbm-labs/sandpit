@@ -265,6 +265,10 @@ export interface DiffOptions extends CallOptions {
   paths?: string[];
   /** Count the added and deleted lines of each text file. */
   stat?: boolean;
+  /** Also list the changes in the .git folders. */
+  git?: boolean;
+  /** Also list the changes of the paths that .gitignore ignores. */
+  ignored?: boolean;
 }
 
 /** The options of sandboxPatch. */
@@ -273,6 +277,10 @@ export interface PatchOptions extends CallOptions {
   paths?: string[];
   /** The number of context lines around each change, from 0 to 100. The default of the daemon is 3. */
   context?: number;
+  /** Put the content of the binary files in the patch, as git diff --binary does. */
+  binary?: boolean;
+  /** Also show the changes of the paths that .gitignore ignores. */
+  ignored?: boolean;
   /**
    * The digests of the changes that you saw, from the ReviewDiff of
    * sandboxDiff. With items, the call uses POST, and the daemon gives a
@@ -864,6 +872,12 @@ export class Sandpit {
     if (o.stat) {
       query.stat = true;
     }
+    if (o.git) {
+      query.git = true;
+    }
+    if (o.ignored) {
+      query.ignored = true;
+    }
     return this.#json(
       200,
       this.api.GET("/v1/sandboxes/{id}/diff", { params: { path: { id: sandbox }, query }, signal: o.signal }),
@@ -889,6 +903,12 @@ export class Sandpit {
       if (o.context !== undefined) {
         body.context = o.context;
       }
+      if (o.binary) {
+        body.binary = true;
+      }
+      if (o.ignored) {
+        body.ignored = true;
+      }
       res = await this.fetch(base, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -902,6 +922,12 @@ export class Sandpit {
       }
       if (o.context !== undefined) {
         q.set("context", String(o.context));
+      }
+      if (o.binary) {
+        q.set("binary", "true");
+      }
+      if (o.ignored) {
+        q.set("ignored", "true");
       }
       const qs = q.toString();
       res = await this.fetch(qs === "" ? base : `${base}?${qs}`, { signal: o.signal });

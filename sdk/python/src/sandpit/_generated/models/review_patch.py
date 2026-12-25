@@ -22,20 +22,19 @@ class ReviewPatch:
         paths (list[str] | Unset): Show only the changes at these paths, or in these folders, relative to the workspace
             or absolute in the workspace. Empty means all changes.
         context (int | Unset): The number of context lines around each change. Default: 3.
-        binary (bool | Unset): Put the content of the binary files in the patch, as `git diff --binary` does. Default:
-            False.
+        binary (bool | Unset): Put the content of the binary files in the patch, as `git diff --binary` does.
         git (bool | Unset): Also show the changes in the `.git` folders. The patch then has no part for them, because
-            the daemon never applies them. Default: False.
-        ignored (bool | Unset): Also show the changes of the paths that `.gitignore` ignores. Default: False.
+            the daemon never applies them.
+        ignored (bool | Unset): Also show the changes of the paths that `.gitignore` ignores.
         expect (list[ReviewExpect] | Unset): The digests of the changes that the client saw. With items, each change of
             the patch must be one of them, with the same digests.
     """
 
     paths: list[str] | Unset = UNSET
     context: int | Unset = 3
-    binary: bool | Unset = False
-    git: bool | Unset = False
-    ignored: bool | Unset = False
+    binary: bool | Unset = UNSET
+    git: bool | Unset = UNSET
+    ignored: bool | Unset = UNSET
     expect: list[ReviewExpect] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

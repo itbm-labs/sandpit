@@ -985,13 +985,23 @@ class Client(_Common):
 
     # Review mode. The paths, link targets and patches come from the guest.
 
-    def sandbox_diff(self, sandbox: str, *, paths: Sequence[str] | None = None, stat: bool = False) -> ReviewDiff:
+    def sandbox_diff(
+        self,
+        sandbox: str,
+        *,
+        paths: Sequence[str] | None = None,
+        stat: bool = False,
+        git: bool = False,
+        ignored: bool = False,
+    ) -> ReviewDiff:
         """List the changes of a sandbox in review mode.
 
         paths selects the changes at these paths, or in these folders. stat
-        counts the added and the deleted lines of each text file.
+        counts the added and the deleted lines of each text file. The list
+        does not have the changes in .git folders and the changes of the
+        paths that .gitignore ignores: git and ignored add them.
         """
-        return self._execute(_ops.sandbox_diff(sandbox, paths, stat))
+        return self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
     def sandbox_patch(
         self,
@@ -1000,17 +1010,21 @@ class Client(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
     ) -> ByteStream:
         """Return the changes of a sandbox in review mode as a patch in the format of git diff.
 
         context is the number of context lines, from 0 to 100. expect has
         the digests of the changes that you saw, from sandbox_diff: the
         daemon then gives a conflict when the changes of the patch are not
-        exactly these changes. The patch comes from the guest: escape the
+        exactly these changes. binary puts the content of the binary files
+        in the patch, and ignored adds the paths that .gitignore ignores.
+        The patch comes from the guest: escape the
         control characters before you show it on a terminal. Do not use a
         patch whose read failed. Close the stream at the end.
         """
-        return self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect))
+        return self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect, binary, ignored))
 
     def sandbox_patch_text(
         self,
@@ -1019,12 +1033,16 @@ class Client(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
         max_bytes: int | None = None,
     ) -> str:
         """Read the whole patch of sandbox_patch as UTF-8 text, up to max_bytes (default 64 MiB)."""
         limit = max_bytes if max_bytes and max_bytes > 0 else DEFAULT_MAX_PATCH_BYTES
         data = bytearray()
-        with self.sandbox_patch(sandbox, paths=paths, context=context, expect=expect) as s:
+        with self.sandbox_patch(
+            sandbox, paths=paths, context=context, expect=expect, binary=binary, ignored=ignored
+        ) as s:
             for chunk in s.response.iter_raw():
                 data += chunk
                 if len(data) > limit:
@@ -1737,9 +1755,17 @@ class AsyncClient(_Common):
         """Remove a published port. See Client.unpublish_port."""
         await self._execute(_ops.unpublish_port(sandbox, host_port, host_ip))
 
-    async def sandbox_diff(self, sandbox: str, *, paths: Sequence[str] | None = None, stat: bool = False) -> ReviewDiff:
+    async def sandbox_diff(
+        self,
+        sandbox: str,
+        *,
+        paths: Sequence[str] | None = None,
+        stat: bool = False,
+        git: bool = False,
+        ignored: bool = False,
+    ) -> ReviewDiff:
         """List the changes of a sandbox in review mode."""
-        return await self._execute(_ops.sandbox_diff(sandbox, paths, stat))
+        return await self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
     async def sandbox_patch(
         self,
@@ -1748,9 +1774,11 @@ class AsyncClient(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
     ) -> AsyncByteStream:
         """Return the changes of a sandbox in review mode as a patch. See Client.sandbox_patch."""
-        return await self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect))
+        return await self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect, binary, ignored))
 
     async def sandbox_patch_text(
         self,
@@ -1759,12 +1787,16 @@ class AsyncClient(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
         max_bytes: int | None = None,
     ) -> str:
         """Read the whole patch as UTF-8 text, up to max_bytes (default 64 MiB)."""
         limit = max_bytes if max_bytes and max_bytes > 0 else DEFAULT_MAX_PATCH_BYTES
         data = bytearray()
-        async with await self.sandbox_patch(sandbox, paths=paths, context=context, expect=expect) as s:
+        async with await self.sandbox_patch(
+            sandbox, paths=paths, context=context, expect=expect, binary=binary, ignored=ignored
+        ) as s:
             async for chunk in s.response.aiter_raw():
                 data += chunk
                 if len(data) > limit:

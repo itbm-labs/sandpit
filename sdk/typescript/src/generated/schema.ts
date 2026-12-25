@@ -2796,20 +2796,11 @@ export interface components {
              * @default 3
              */
             context?: number;
-            /**
-             * @description Put the content of the binary files in the patch, as `git diff --binary` does.
-             * @default false
-             */
+            /** @description Put the content of the binary files in the patch, as `git diff --binary` does. */
             binary?: boolean;
-            /**
-             * @description Also show the changes in the `.git` folders. The patch then has no part for them, because the daemon never applies them.
-             * @default false
-             */
+            /** @description Also show the changes in the `.git` folders. The patch then has no part for them, because the daemon never applies them. */
             git?: boolean;
-            /**
-             * @description Also show the changes of the paths that `.gitignore` ignores.
-             * @default false
-             */
+            /** @description Also show the changes of the paths that `.gitignore` ignores. */
             ignored?: boolean;
             /** @description The digests of the changes that the client saw. With items, each change of the patch must be one of them, with the same digests. */
             expect?: components["schemas"]["ReviewExpect"][];
@@ -2840,25 +2831,17 @@ export interface components {
              *     file that the sandbox started from. When both sides changed the
              *     same lines, or the daemon does not have that version, the change
              *     stays in conflict.
-             * @default false
              */
             merge?: boolean;
             /**
              * @description Write also the merged files that have changes to the same lines.
              *     Such a file has both versions between conflict markers. It needs
              *     `merge`.
-             * @default false
              */
             conflict_markers?: boolean;
-            /**
-             * @description Leave out the changes that are in conflict, and the changes that need them, and apply the others.
-             * @default false
-             */
+            /** @description Leave out the changes that are in conflict, and the changes that need them, and apply the others. */
             skip_conflicts?: boolean;
-            /**
-             * @description Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
-             * @default false
-             */
+            /** @description Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path. */
             ignored?: boolean;
             expect?: components["schemas"]["ReviewExpect"][];
         };

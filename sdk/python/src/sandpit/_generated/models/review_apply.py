@@ -33,15 +33,13 @@ class ReviewApply:
             file that the sandbox started from. When both sides changed the
             same lines, or the daemon does not have that version, the change
             stays in conflict.
-             Default: False.
         conflict_markers (bool | Unset): Write also the merged files that have changes to the same lines.
             Such a file has both versions between conflict markers. It needs
             `merge`.
-             Default: False.
         skip_conflicts (bool | Unset): Leave out the changes that are in conflict, and the changes that need them, and
-            apply the others. Default: False.
+            apply the others.
         ignored (bool | Unset): Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon
-            leaves them out, unless an item of `paths` is such a path. Default: False.
+            leaves them out, unless an item of `paths` is such a path.
         expect (list[ReviewExpect] | Unset):
     """
 
@@ -49,10 +47,10 @@ class ReviewApply:
     discard: bool | Unset = False
     dry_run: bool | Unset = False
     overwrite: bool | Unset = False
-    merge: bool | Unset = False
-    conflict_markers: bool | Unset = False
-    skip_conflicts: bool | Unset = False
-    ignored: bool | Unset = False
+    merge: bool | Unset = UNSET
+    conflict_markers: bool | Unset = UNSET
+    skip_conflicts: bool | Unset = UNSET
+    ignored: bool | Unset = UNSET
     expect: list[ReviewExpect] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

@@ -366,8 +366,14 @@ def unpublish_port(sandbox: str, host_port: int, host_ip: str | None) -> Call[No
     return _empty(_unpublish_port._get_kwargs(sandbox, host_port=host_port, host_ip=_u(host_ip)))
 
 
-def sandbox_diff(sandbox: str, paths: Sequence[str] | None, stat: bool) -> Call[ReviewDiff]:
-    kw = _get_sandbox_diff._get_kwargs(sandbox, path=list(paths) if paths else UNSET, stat=stat or UNSET)
+def sandbox_diff(sandbox: str, paths: Sequence[str] | None, stat: bool, git: bool, ignored: bool) -> Call[ReviewDiff]:
+    kw = _get_sandbox_diff._get_kwargs(
+        sandbox,
+        path=list(paths) if paths else UNSET,
+        stat=stat or UNSET,
+        git=git or UNSET,
+        ignored=ignored or UNSET,
+    )
     return _json(kw, 200, ReviewDiff.from_dict)
 
 
@@ -376,6 +382,8 @@ def sandbox_patch(
     paths: Sequence[str] | None,
     context: int | None,
     expect: Sequence[ReviewExpect | Mapping[str, Any]] | None,
+    binary: bool,
+    ignored: bool,
 ) -> dict[str, Any]:
     """Return the arguments of the stream request of sandbox_patch.
 
@@ -389,8 +397,19 @@ def sandbox_patch(
             body.context = context
         else:
             body.context = UNSET
+        if binary:
+            body.binary = True
+        if ignored:
+            body.ignored = True
         return _post_sandbox_patch._get_kwargs(sandbox, body=body)
-    return _get_sandbox_patch._get_kwargs(sandbox, path=list(paths) if paths else UNSET, context=_u(context))
+    return _get_sandbox_patch._get_kwargs(
+        sandbox,
+        path=list(paths) if paths else UNSET,
+        context=_u(context),
+        binary=binary or UNSET,
+        git=UNSET,
+        ignored=ignored or UNSET,
+    )
 
 
 def apply_sandbox_changes(sandbox: str, req: ReviewApply | Mapping[str, Any], key: str) -> Call[ReviewApplyResult]:
