@@ -190,7 +190,8 @@ const (
 	// (kitArgsLabel). An entry with no kits does not have it.
 	LabelKitArgs = "io.sandpit.env.kit-args"
 	// LabelPorts names the published ports that Apply published (portID). It
-	// is noPorts for none. A daemon with no api.FeatureUpdateLabels does not
+	// is noPorts for none, and starts with partialPorts when the sandbox has
+	// ports from before the record. A daemon with no api.FeatureUpdateLabels does not
 	// have it.
 	LabelPorts = "io.sandpit.env.ports"
 )

@@ -3097,9 +3097,11 @@ is [Templates](../templates.md).
   `io.sandpit.env.file` and `io.sandpit.env.key`. The label
   `io.sandpit.env.vars` has 16 bits of the digest of `env`, so that `env up`
   finds a change. It is too short to confirm a guess of a value.
-  `io.sandpit.env.kit-args` has the same for the `args` of the kits. A sandbox
-  can have at most 32 labels. The create sets them, and they are fixed from
-  then on.
+  `io.sandpit.env.kit-args` has the same for the `args` of the kits.
+  `io.sandpit.env.ports` has a short digest of each port that `env up`
+  published, with the time of the publish. So `env up` removes only its own
+  ports. A sandbox can have at most 32 labels. The create sets them, and
+  `PATCH /v1/sandboxes/{id}` changes them.
   `GET /v1/sandboxes?label=key=value` returns only the sandboxes with all
   the labels of the request.
 - The network rules of a file are policy rules with the source `env`. Such

@@ -733,7 +733,11 @@ func (a *applier) savePorts(ctx context.Context, it *Item, made []string, ri *Re
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), labelWait)
 	defer cancel()
-	labels := map[string]string{LabelPorts: strings.Join(slices.Concat(it.madePorts, made), " ")}
+	ids := slices.Concat(it.madePorts, made)
+	if it.oldPorts {
+		ids = slices.Insert(ids, 0, partialPorts)
+	}
+	labels := map[string]string{LabelPorts: strings.Join(ids, " ")}
 	if _, err := a.c.UpdateSandbox(ctx, it.Sandbox.Name, api.SandboxUpdate{Labels: &labels}); err != nil {
 		a.warn(ri, "cannot record the published ports, so env up does not remove them when the file changes: "+cleanText(err.Error(), 512))
 	}

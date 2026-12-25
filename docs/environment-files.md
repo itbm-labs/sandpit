@@ -688,7 +688,7 @@ These are the sensitive items:
 | `io.sandpit.env.vars` | The version of `env`: 4 hex digits of its digest. |
 | `io.sandpit.env.kit-args` | The version of the `args` of the `kits`: 4 hex digits of their digest, for an entry with kits. |
 | `io.sandpit.env.setup` | How many setup lines ran, for an entry with setup lines. |
-| `io.sandpit.env.ports` | The published ports that `env up` published: 8 hex digits of a digest for each port, or `none`. |
+| `io.sandpit.env.ports` | The published ports that `env up` published: 8 hex digits of a digest for each port, or `none`. The word `partial` comes first when the sandbox also has ports from before the first record. |
 
 `sandpit inspect --format json NAME` shows them. `env up` and `env down`
 find each sandbox by these labels first. A sandbox that has no labels is
@@ -709,7 +709,8 @@ For a sandbox that exists, `env up` does these steps:
    publishes the missing ports. It also tries again to open a port of the file
    with the state [`failed`](ports.md). It keeps the other ports. A sandbox of
    an earlier version has no record of the ports of `env up`. There, `env up`
-   keeps the old port and shows a warning with the command that removes it.
+   keeps the old port. When the file has a new host port for the same guest
+   port, a warning shows the command that removes the old one.
 4. It removes the MCP server definitions with the source `env` that the
    file does not have, and puts each server that is new or that changed.
    See [MCP servers](#mcp-servers).

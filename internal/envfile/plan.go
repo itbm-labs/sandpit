@@ -157,6 +157,9 @@ type Item struct {
 	// madePorts are the IDs (portID) of the ports of the file that an
 	// earlier Apply published and that stay.
 	madePorts []string
+	// oldPorts tells that the sandbox has ports from before its first record
+	// (partialPorts).
+	oldPorts bool
 }
 
 // The reasons of an MCPChange.
@@ -1557,6 +1560,10 @@ func apiMapping(p api.Port) portfwd.Mapping {
 // noPorts is the value of LabelPorts when Apply published no port.
 const noPorts = "none"
 
+// partialPorts is the first word of LabelPorts when the sandbox had ports
+// before Apply made the first record. Apply cannot tell who published them.
+const partialPorts = "partial"
+
 // portID identifies a published port in LabelPorts: 8 hex digits of a digest
 // of its addresses and the time of its publish. So a port that the user
 // published again after sandpit port rm is another port. It returns "" for a
@@ -1582,7 +1589,8 @@ func (it *Item) diffLivePorts(have []api.Port) {
 		record, known = (*l)[LabelPorts]
 	}
 	made := strings.Fields(record)
-	it.madePorts = nil
+	known = known && !slices.Contains(made, partialPorts)
+	it.madePorts, it.oldPorts = nil, false
 	for _, h := range have {
 		m := apiMapping(h)
 		id := portID(h)
@@ -1594,12 +1602,17 @@ func (it *Item) diffLivePorts(have []api.Port) {
 		}):
 			if mine {
 				it.madePorts = append(it.madePorts, id)
+			} else if !known {
+				it.oldPorts = true
 			}
 		case mine:
 			it.RemovePorts = append(it.RemovePorts, h)
-		case !known && (h.Auto == nil || !*h.Auto) && slices.ContainsFunc(it.AddPorts, func(p api.Port) bool { return p.GuestPort == h.GuestPort }):
-			it.Warnings = append(it.Warnings, fmt.Sprintf("the published port %s stays, and the file does not have it. To remove it, run: sandpit port rm %s %s",
-				portText(h), cleanText(it.Sandbox.Name, 128), m.HostAddr()))
+		case !known && (h.Auto == nil || !*h.Auto):
+			it.oldPorts = true
+			if slices.ContainsFunc(it.AddPorts, func(p api.Port) bool { return p.GuestPort == h.GuestPort }) {
+				it.Warnings = append(it.Warnings, fmt.Sprintf("the published port %s stays, and the file does not have it. To remove it, run: sandpit port rm %s %s",
+					portText(h), cleanText(it.Sandbox.Name, 128), m.HostAddr()))
+			}
 		}
 	}
 }

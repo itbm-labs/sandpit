@@ -443,6 +443,35 @@ func TestApplyChangedPort(t *testing.T) {
 		up(`"18091:3000"`)
 		check(t, e, 18080, 18091, 19000)
 	})
+	t.Run("a new port before the change of an old one", func(t *testing.T) {
+		e, up, _ := setup(t)
+		up(`"18080:3000"`)
+		e.srv.Lock()
+		for _, sb := range e.srv.Sandboxes {
+			delete(*sb.Labels, LabelPorts)
+		}
+		e.srv.Unlock()
+		if w := up(`"18080:3000", "18081:3001"`); len(w) != 0 {
+			t.Errorf("warnings %q", w)
+		}
+		want := "the published port 127.0.0.1:18080 -> 3000/tcp stays, and the file does not have it. To remove it, run: sandpit port rm web 127.0.0.1:18080"
+		if w := up(`"18090:3000", "18091:3001"`); !slices.Equal(w, []string{want}) {
+			t.Errorf("warnings %q", w)
+		}
+		check(t, e, 18080, 18090, 18091)
+		// With no old port, the record is complete.
+		if err := e.c.UnpublishPort(ctx, "web", 18080); err != nil {
+			t.Fatal(err)
+		}
+		up(`"18090:3000", "18092:3001"`)
+		if _, err := e.c.PublishPort(ctx, "web", api.Port{HostPort: 19000, GuestPort: 3000}); err != nil {
+			t.Fatal(err)
+		}
+		if w := up(`"18093:3000", "18092:3001"`); len(w) != 0 {
+			t.Errorf("warnings %q", w)
+		}
+		check(t, e, 18092, 18093, 19000)
+	})
 	t.Run("a publish that fails", func(t *testing.T) {
 		e, up, _ := setup(t)
 		up("")
