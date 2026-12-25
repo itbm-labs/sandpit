@@ -245,7 +245,7 @@ function Budgets({ list, onEdit }: { list: readonly Budgeted[]; onEdit: (b: Budg
                   </td>
                   <td className="actions-cell">
                     <div className="actions">
-                      <button type="button" className="btn small" onClick={() => onEdit(b)} aria-label={`${st.limited ? "Change" : "Set"} the budget of ${name}`}>
+                      <button type="button" className="btn small" onClick={() => onEdit(b)} aria-label={st.limited ? `Change the budget of ${name}` : `Set a budget for ${name}`}>
                         {st.limited ? "Change" : "Set a budget"}
                       </button>
                     </div>
