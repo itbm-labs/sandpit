@@ -220,6 +220,10 @@ func (a *applier) warn(ri *ResultItem, msg string) {
 
 func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 	ri := ResultItem{Key: it.Key, Name: it.Name()}
+	if sb := it.Sandbox; sb != nil {
+		// An error before the first change shows the state too.
+		ri.Sandbox, ri.State = sb, string(sb.State)
+	}
 	a.values = map[string]string{}
 	defer func() { a.values = nil }()
 	for _, w := range it.Warnings {
@@ -230,7 +234,11 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 		return ri, err
 	}
 	if missing := missingSecrets(it.Spec, it.Name(), secrets); len(missing) > 0 {
-		return ri, fmt.Errorf("the required secrets %s do not exist; set them first", strings.Join(missing, ", "))
+		name := missing[0]
+		if len(missing) > 1 {
+			name = "NAME"
+		}
+		return ri, fmt.Errorf("the required secrets %s do not exist; set each one with: sandpit secret set %s", strings.Join(missing, ", "), name)
 	}
 	sb := it.Sandbox
 	action := ""
@@ -270,6 +278,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 			// with the sandbox, but later. Remove the definitions of the
 			// file now, so that the new sandbox gets new definitions.
 			a.removeMCP(ctx, it.Key, sb.Name, &ri)
+			ri.Sandbox, ri.State = nil, ""
 			sb, action = nil, ResultRecreated
 		} else {
 			for _, d := range it.Drift {

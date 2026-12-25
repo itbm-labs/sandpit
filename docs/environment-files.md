@@ -924,7 +924,7 @@ A script cannot give the value of a custom secret. For a new sandbox,
 | `the MCP server NAME uses the secret SECRET, which does not exist` | Set the secret with `sandpit secret set SECRET`. |
 | `setup line N exited with code C` | Correct the line, and run `env up` again. It continues with this line. |
 | `the setup lines changed after they ran` | Run them again with `sandpit env up --setup KEY`. |
-| `there is no agent NAME` | Correct `agent`. `sandpit agents` lists the agents. |
+| `there is no agent NAME` | Correct `agent`. `sandpit agent ls` lists the agents. |
 | `the argument NAME has no value` | Give it with `--arg NAME=VALUE`, or put a default value in `args`. |
 | `sandbox NAME belongs to the entry KEY of FILE` | Give the entry another name. |
 | `more than one sandbox has the labels of this entry` | Remove the extra sandboxes. |
