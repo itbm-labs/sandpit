@@ -416,28 +416,37 @@ func (c *Config) validateReview() error {
 }
 
 // Load reads and checks a configuration file.
-//
-// After an update of Sandpit, the daemon of the version before runs until
-// the user starts it again. It starts the new helper, but it writes the one
-// folder of the template as lower_dir. So Load reads that key too.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	c, err := parse(data)
+	if err == nil {
+		err = c.Validate()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// parse reads a configuration, and does not check it.
+//
+// After an update of Sandpit, the daemon of the version before runs until
+// the user starts it again. It starts the new helper, but it writes the one
+// folder of the template as lower_dir. So parse reads that key too.
+func parse(data []byte) (*Config, error) {
 	var f struct {
 		Config
 		LowerDir string `json:"lower_dir"`
 	}
 	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, err
 	}
 	c := &f.Config
 	if len(c.LowerDirs) == 0 && f.LowerDir != "" {
 		c.LowerDirs = []string{f.LowerDir}
-	}
-	if err := c.Validate(); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	return c, nil
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -150,10 +151,19 @@ func TestLoadOldDaemon(t *testing.T) {
 	}{
 		{"one folder", dir, "", []string{dir}, ""},
 		{"no folder", "", "", nil, "lower_dirs has 0 folders"},
-		{"bad folder", "/a/../b", "", nil, "lower_dirs[0]"},
+		{"bad folder", "/a/../b", "", []string{"/a/../b"}, "lower_dirs[0]"},
 		{"both keys", dir, `, "lower_dirs": ["/new"]`, []string{"/new"}, ""},
 	} {
-		if err := os.WriteFile(p, fmt.Appendf(nil, old, c.dir, c.more), 0o600); err != nil {
+		data := fmt.Appendf(nil, old, c.dir, c.more)
+		if got, err := parse(data); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if !slices.Equal(got.LowerDirs, c.want) {
+			t.Errorf("%s: parse gives %q, want %q", c.name, got.LowerDirs, c.want)
+		}
+		if runtime.GOOS == "windows" {
+			continue // The gVisor backend is only for Linux, and Validate refuses the paths of Windows.
+		}
+		if err := os.WriteFile(p, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		got, err := Load(p)
