@@ -130,10 +130,19 @@ func TestStartReason(t *testing.T) {
 	te := newTestEnv(t)
 	sb := &Sandbox{ID: "0123456789ab", Name: "box"}
 	info := `time=2026-12-25T20:00:00Z level=INFO msg="starting runsc" args="` + strings.Repeat("x", 900) + `"`
-	const head = "sandbox box did not start: start sandbox 0123: the helper stopped"
+	const (
+		head    = "sandbox box did not start: start sandbox 0123: the helper stopped"
+		killed  = `time=2026-12-25T20:00:01Z level=INFO msg="guest stopped" runsc="signal: killed"`
+		stopped = `time=2026-12-25T20:00:01Z level=INFO msg="guest stopped" runsc="exit status 0"`
+	)
 	for _, tc := range []struct{ name, log, want string }{
 		{"no log", "", head},
 		{"info only", "\nthe end of /r/vmm.log:\n" + info + "\n", head},
+		{"killed runsc", "\nthe end of /r/vmm.log:\n" + info + "\n" + killed + "\n" + info + "\n",
+			head + ". The log of the helper ends with: " + killed},
+		{"runsc with no error", "\nthe end of /r/vmm.log:\n" + info + "\n" + stopped + "\n", head},
+		{"killed runsc and a cause", "\nthe end of /r/vmm.log:\nrunning container: no permission\n" + killed + "\n",
+			head + ". The log of the helper ends with: running container: no permission"},
 		{"cause", "\nthe end of /r/vmm.log:\n" + info + "\nrunning container: no permission\n" + info + "\ntime=x level=ERROR msg=bad",
 			head + ". The log of the helper ends with: running container: no permission; time=x level=ERROR msg=bad"},
 		{"first lines go", "\nthe end of /r/vmm.log:\n" + strings.Repeat("a", 600) + "\n" + strings.Repeat("b", 600) + "\ncause",
