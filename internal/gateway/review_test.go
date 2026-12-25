@@ -1308,7 +1308,9 @@ func TestAuditRateLimit(t *testing.T) {
 // TestAuditRepeats checks that the same query again and again gives some full
 // records, and one summary for this name.
 func TestAuditRepeats(t *testing.T) {
+	// All queries are in one window, also on a busy computer.
 	setAuditLimits(t, 3, 1, 100)
+	auditLimits.Window = time.Hour
 	h := newHarness(t, testPolicy)
 	for range 20 {
 		h.query(question("again.example", dns.TypeA), "udp")
